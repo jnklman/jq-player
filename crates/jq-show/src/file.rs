@@ -564,7 +564,12 @@ mod tests {
         let sound = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
         show.cues.push(sound.clone());
         let file: serde_json::Value = serde_json::from_slice(&show_file_json(&show)).unwrap();
-        let keys = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        // Sorted: with serde_json's `preserve_order` (which GPUI enables in a workspace build) maps keep their order.
+        let keys = |value: &serde_json::Value| {
+            let mut keys = value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            keys.sort();
+            keys
+        };
         assert_eq!(keys(&file), ["cues", "format", "id", "name", "version"]);
         assert_eq!(keys(&file["cues"][0]), ["file", "id", "type"]);
         // The UI still gets every field.

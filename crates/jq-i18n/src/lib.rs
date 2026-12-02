@@ -120,13 +120,23 @@ fn lookup(lang: Lang, key: &str) -> Option<&'static str> {
 
 /// The text of `key` in `lang` with the arguments filled in. See the module documentation.
 pub fn translate_in(lang: Lang, key: &str, args: &[(&str, &dyn Display)]) -> String {
+    render(|key| lookup(lang, key), key, args)
+}
+
+/// The text of `key` as `lookup` finds it, with the arguments filled in and the plural form chosen by `count`, as
+/// described in the module documentation; for a catalog of another frontend (the native UI has the web UI's).
+pub fn render<'a>(
+    lookup: impl Fn(&str) -> Option<&'a str>,
+    key: &str,
+    args: &[(&str, &dyn Display)],
+) -> String {
     let args: Vec<(&str, String)> = args.iter().map(|(name, value)| (*name, value.to_string())).collect();
     // English and German alike: the singular form for exactly 1.
     let plural = args.iter().find(|(name, _)| *name == "count").map(|(_, count)| {
         let form = if count == "1" { "one" } else { "other" };
         format!("{key}.{form}")
     });
-    let template = plural.as_deref().and_then(|plural| lookup(lang, plural)).or_else(|| lookup(lang, key));
+    let template = plural.as_deref().and_then(&lookup).or_else(|| lookup(key));
     let Some(template) = template else { return key.to_owned() };
 
     let mut out = String::with_capacity(template.len() + 16);

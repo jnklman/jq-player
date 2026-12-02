@@ -44,9 +44,33 @@ function licenseTexts(dir) {
 
 // --- Rust ------------------------------------------------------------------
 
+/** `name@version` of what the app's build of `target` compiles in. `cargo metadata` resolves features for the whole
+ * workspace at once, so crates another member (the native frontend) enables would count too; `cargo tree -p`
+ * resolves them for the app alone, like its build. */
+function builtFor(target) {
+  const tree = execFileSync(
+    'cargo',
+    ['tree', '--locked', '-p', 'jq-player', '--all-features', '-e', 'normal', '--target', target].concat([
+      '--prefix',
+      'none',
+      '--format',
+      '{p}',
+    ]),
+    { cwd: rootDir, maxBuffer: 1 << 29, encoding: 'utf8' },
+  );
+  return new Set(
+    tree
+      .split('\n')
+      .map((line) => line.split(' '))
+      .filter(([name, version]) => name && version?.startsWith('v'))
+      .map(([name, version]) => `${name}@${version.slice(1)}`),
+  );
+}
+
 function cargoPackages() {
   const found = new Map();
   for (const target of TARGETS) {
+    const built = builtFor(target);
     const meta = JSON.parse(
       execFileSync(
         'cargo',
@@ -71,6 +95,7 @@ function cargoPackages() {
     for (const id of seen) {
       if (workspace.has(id)) continue;
       const p = byId.get(id);
+      if (!built.has(`${p.name}@${p.version}`)) continue;
       found.set(`${p.name}@${p.version}`, {
         name: p.name,
         version: p.version,
