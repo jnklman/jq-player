@@ -8,4 +8,4 @@ authors.workspace = true
 
 [dependencies]
 jq-i18n = { path = "../jq-i18n" }
-midir = "0.11.1"
+midir = "0.11.2"

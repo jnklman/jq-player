@@ -32,7 +32,7 @@ jq-library = { path = "../../crates/jq-library" }
 jq-media = { path = "../../crates/jq-media" }
 jq-midi = { path = "../../crates/jq-midi" }
 jq-show = { path = "../../crates/jq-show" }
-uuid = { version = "1.29.2", features = ["v4", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 
 # ASIO host on Windows, see crates/jq-audio/Cargo.toml.
@@ -44,10 +44,10 @@ portable = []
 
 [target.'cfg(windows)'.dependencies]
 # Message box before Tauri starts (already in the tree via tauri-plugin-dialog).
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.18", default-features = false }
 # Window border colour (already in the tree via Tauri).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Key labels of the current layout (already in the tree via Tauri).
-gtk = "0.18"
+gtk = "0.19"
