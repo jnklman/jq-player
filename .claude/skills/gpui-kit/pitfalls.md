@@ -51,7 +51,8 @@
 ## Windows and platforms
 
 - **`start_window_move` does nothing on Windows**; mark the draggable area `.window_control_area(WindowControlArea::Drag)`
-  (and caption buttons `Min`/`Max`/`Close`) like gpui-component's `TitleBar`.
+  (and caption buttons `Min`/`Max`/`Close`) like gpui-component's `TitleBar`, and `.occlude()` every control inside
+  the drag area: Windows takes the first control area under the pointer in paint order, the parent's `Drag`.
 - On macOS a title-bar double click should call `window.titlebar_double_click()` (honours the system setting).
 - The test platform's `start_window_move` is `unimplemented!()`: don't trigger a window move in tests.
 
@@ -65,7 +66,9 @@
   executor timers do follow the test clock.
 - `cx.run_until_parked()` outside `update_window` to let deferred work and spawned tasks run.
 - `std::sync::mpsc` replies from the backend: tests hold the receiver; a request whose reply sender is dropped
-  resolves to `None`/`Err` without waiting.
+  resolves to `None`/`Err` without waiting. Take the requests out of the receiver (dropping their reply senders)
+  **before** `cx.run_until_parked()`: the test executor runs `Store::request`'s waiting task on its own thread, and a
+  reply sender still in the channel blocks it, and the test, forever.
 
 ## Lifetimes
 

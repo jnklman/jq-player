@@ -3,9 +3,10 @@
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, SharedString, Window, div, px, rgb};
+use gpui_kit::{App, Div, ElementId, SharedString, Window, WindowControlArea, div, px, rgb};
 
 use crate::assets::Icon;
+use crate::i18n::t;
 use crate::theme::{color, radius, space};
 use crate::widgets::{button, icon};
 
@@ -39,6 +40,26 @@ impl WindowButton {
         }
     }
 
+    /// The name for accessibility clients (`aria-label`).
+    fn label(self, maximized: bool) -> String {
+        match self {
+            WindowButton::Minimize => t!("window.minimize"),
+            WindowButton::Zoom if maximized => t!("window.restore"),
+            WindowButton::Zoom => t!("window.maximize"),
+            WindowButton::Close => t!("common.close"),
+        }
+    }
+
+    /// What it is to Windows, which handles a press on it as on its own caption buttons (the drag area around it
+    /// would take the press otherwise).
+    fn area(self) -> WindowControlArea {
+        match self {
+            WindowButton::Minimize => WindowControlArea::Min,
+            WindowButton::Zoom => WindowControlArea::Max,
+            WindowButton::Close => WindowControlArea::Close,
+        }
+    }
+
     /// Closing quits for now; asking first (unsaved changes, running cues: `CloseCheck`) is a later step.
     fn run(self, window: &mut Window, cx: &mut App) {
         match self {
@@ -65,9 +86,14 @@ pub fn window_controls(maximized: bool, window: &mut Window, cx: &mut App) -> Di
             .rounded(radius::FULL)
             .bg(rgb(color::DIM))
             .tab_stop(false)
-            .on_hover(move |now, window, cx| {
-                hovered.update(cx, |hovered, _| *hovered = *now);
-                window.refresh();
+            .accessibility_label(kind.label(maximized))
+            .window_control_area(kind.area())
+            .occlude()
+            .on_hover(move |now, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *now;
+                    cx.notify();
+                });
             })
             .on_click(move |_, window, cx| kind.run(window, cx))
             .when(shown, |this| {

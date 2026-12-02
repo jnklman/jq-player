@@ -11,13 +11,16 @@ use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::animation::Lerp;
-use gpui_kit::base::{Easing, MotionStatus, Transition, transition, transition_with_status};
+use gpui_kit::base::{
+    Easing, MotionStatus, Switch as BaseSwitch, Toggle as BaseToggle, ToggleGroup as BaseToggleGroup,
+    Transition, transition, transition_with_status,
+};
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Div, ElementId, FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful, Window,
-    canvas, div, px, rgb, transparent_black,
+    App, Bounds, Div, ElementId, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba,
+    SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
 };
 
 use super::icon;
@@ -115,20 +118,50 @@ impl Lerp for Paint {
     }
 }
 
+/// The keyboard focus ring of the web UI (`:focus-visible` in `styles.css`: `outline: 2px solid ring`), `offset`
+/// px outside the box (`outline-offset`, 1 px; −2 px draws it inside, `-outline-offset-2`), on a box with `radius`
+/// corners. For a control that keeps its own focus handle: drawn while `focus` is focused by the keyboard.
+fn focus_outline(radius: Pixels, offset: f32) -> Div {
+    let reach = px(2.0 + offset);
+    div()
+        .absolute()
+        .top(-reach)
+        .bottom(-reach)
+        .left(-reach)
+        .right(-reach)
+        .rounded(radius + reach)
+        .border_2()
+        .border_color(rgb(color::RING))
+}
+
+/// Whether `focus` shows the focus ring: focused, and the last input came from the keyboard (`:focus-visible`).
+fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// A focus handle that lives with the element `key` names.
+fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window.use_keyed_state(ElementId::Name(key.into()), cx, |_, cx| cx.focus_handle()).read(cx).clone()
+}
+
 /// The switch (`switch.svelte`): `h-4 w-7 rounded-full p-0.5`, green when on; `failed` turns the off track red
-/// (keep awake). Only the look: the label around it takes the click. A change slides the thumb and fades the
-/// colours (`transition duration-200`, Tailwind's default easing); `id` keeps the transitions between frames.
+/// (keep awake). A change slides the thumb and fades the colours (`transition duration-200`, Tailwind's default
+/// easing); `id` keeps the transitions between frames.
 ///
-/// Not gpui-component's `Switch`: its thumb has one colour (shadcn's turns from muted to the track's foreground),
-/// moves on a spring and its track changes colour at once.
+/// gpui-base's `Switch` gives it its role, state, name (`label`) and keyboard: a Tab stop, Enter switches; Space is
+/// GO (`keys`). A click does not take the focus (the web UI's `releasePointerFocus`) and is not passed on, so a
+/// label around it may switch on a click of its own. Not gpui-component's `Switch`: its thumb has one colour
+/// (shadcn's turns from muted to the track's foreground), moves on a spring and its track changes colour at once.
 pub fn switch(
-    id: impl Into<ElementId>,
+    id: impl Into<SharedString>,
     checked: bool,
     failed: bool,
+    label: SharedString,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> Div {
-    let id = id.into();
+) -> BaseSwitch {
+    let id: SharedString = id.into();
     let track = match (checked, failed) {
         (true, _) => color::GO,
         (false, true) => color::STOP,
@@ -136,10 +169,22 @@ pub fn switch(
     };
     let (thumb, offset) = if checked { (color::GO_FG, 12.0) } else { (color::MUTED_FOREGROUND, 0.0) };
     let policy = || Transition::new(DURATION_200).easing(EASE_IN_OUT);
-    let track = transition((id.clone(), "track"), Paint(rgb(track)), policy(), window, cx);
-    let thumb = transition((id.clone(), "thumb"), Paint(rgb(thumb)), policy(), window, cx);
-    let offset = transition((id, "offset"), px(offset), policy(), window, cx);
-    div()
+    let key = ElementId::Name(id.clone());
+    let track = transition((key.clone(), "track"), Paint(rgb(track)), policy(), window, cx);
+    let thumb = transition((key.clone(), "thumb"), Paint(rgb(thumb)), policy(), window, cx);
+    let offset = transition((key, "offset"), px(offset), policy(), window, cx);
+    let focus = focus_handle(format!("{id}-focus"), window, cx);
+    let ring = focus_visible(&focus, window);
+    BaseSwitch::new(id)
+        .checked(checked)
+        .accessibility_label(label)
+        .track_focus(&focus)
+        .on_change(move |next, _, window, cx| {
+            on_change(next, window, cx);
+            cx.stop_propagation();
+        })
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -149,6 +194,7 @@ pub fn switch(
         .rounded(radius::FULL)
         .bg(track.0)
         .child(div().size(space(3.0)).rounded(radius::FULL).bg(thumb.0).ml(offset))
+        .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0)))
 }
 
 /// A toggle's label: `text-[13px]` on the inherited `text-sm` line height (1.43, Tailwind's ratio for 14/20 px).
@@ -162,9 +208,10 @@ pub struct Toggle<T> {
     pub label: SharedString,
 }
 
-/// Where a toggle group's items were drawn, for its sliding highlight, and which one the pointer is over.
+/// What a toggle group keeps between frames: where its items were drawn (for the sliding highlight), which one the
+/// pointer is over, and the items' focus.
 #[derive(Default)]
-struct Measured {
+struct GroupState {
     /// The group's inner box, the frame of its absolute children.
     frame: Bounds<Pixels>,
     items: Vec<Bounds<Pixels>>,
@@ -172,6 +219,7 @@ struct Measured {
     /// while it has one, so the item that became chosen (no hover look) would keep a stale hover for when it is
     /// no longer chosen.
     hovered: Option<usize>,
+    focus: Vec<FocusHandle>,
 }
 
 /// A single-choice toggle group, `variant="outline"` (`toggle-group.svelte`, `toggle.svelte`): a bordered row of
@@ -179,8 +227,11 @@ struct Measured {
 /// does not shift the row. A change slides the highlight to the new item (`transition-[left,top,width,height]
 /// duration-200 ease-out`); not on the first frame.
 ///
-/// Not gpui-component's `ToggleGroup`: it has no sliding highlight to put beneath its items, hovering an item fills
-/// it, and choosing the chosen item again unchecks it.
+/// gpui-base's `ToggleGroup` and `Toggle` give it roles, the pressed state and the keyboard, as bits-ui's: the chosen
+/// item is the group's Tab stop, the left and right arrows move the focus between the items (round), Enter chooses
+/// the focused one; Space is GO (`keys`). A click does not take the focus. Not gpui-component's `ToggleGroup`: it has
+/// no sliding highlight to put beneath its items, hovering an item fills it, and choosing the chosen item again
+/// unchecks it.
 pub fn toggle_group<T: Copy + PartialEq + 'static>(
     id: impl Into<SharedString>,
     items: Vec<Toggle<T>>,
@@ -193,17 +244,23 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
     let on_change = Rc::new(on_change);
     let count = items.len();
     let chosen = items.iter().position(|item| item.value == value).unwrap_or(0);
-    let measured = window
-        .use_keyed_state(ElementId::Name(format!("{id}-measured").into()), cx, |_, _| Measured::default());
+    let state = window
+        .use_keyed_state(ElementId::Name(format!("{id}-state").into()), cx, |_, _| GroupState::default());
+    let focus = state.update(cx, |state, cx| {
+        if state.focus.len() != count {
+            state.focus = (0..count).map(|_| cx.focus_handle()).collect();
+        }
+        state.focus.clone()
+    });
     // The highlight's box relative to the frame while it slides; it starts once the items were measured.
     let (target, width, hovered) = {
-        let measured = measured.read(cx);
-        let target = measured
+        let state = state.read(cx);
+        let target = state
             .items
             .get(chosen)
-            .filter(|_| measured.items.len() == count)
-            .map(|bounds| Bounds { origin: bounds.origin - measured.frame.origin, size: bounds.size });
-        (target, measured.frame.size.width, measured.hovered)
+            .filter(|_| state.items.len() == count)
+            .map(|bounds| Bounds { origin: bounds.origin - state.frame.origin, size: bounds.size });
+        (target, state.frame.size.width, state.hovered)
     };
     let slide = target
         .map(|target| {
@@ -215,15 +272,15 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
     // GPUI clips to the group's box, not its rounded corners: what touches them rounds itself.
     let inner = radius::LG - px(1.0);
     let measure_frame = {
-        let measured = measured.clone();
+        let state = state.clone();
         canvas(
             move |bounds, window, cx| {
-                measured.update(cx, |measured, _| {
+                state.update(cx, |state, _| {
                     // The first measurement: draw again, so the highlight's transition starts from there.
-                    if measured.items.is_empty() {
+                    if state.items.is_empty() {
                         window.request_animation_frame();
                     }
-                    measured.frame = bounds;
+                    state.frame = bounds;
                 })
             },
             |_, _, _, _| {},
@@ -233,9 +290,122 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
         .left_0()
         .size_full()
     };
+    // The arrows move the focus round the items.
+    let roving = {
+        let focus = focus.clone();
+        move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+            let step = match e.keystroke.key.as_str() {
+                "right" => 1,
+                "left" => count - 1,
+                _ => return,
+            };
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            if let Some(at) = focus.iter().position(|focus| focus.is_focused(window)) {
+                window.focus(&focus[(at + step) % count], cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }
+    };
+    let toggles = items.into_iter().enumerate().map(|(i, item)| {
+        let on = i == chosen;
+        let on_change = on_change.clone();
+        let measure = {
+            let state = state.clone();
+            canvas(
+                move |bounds, _, cx| {
+                    state.update(cx, |state, _| {
+                        if state.items.len() != count {
+                            state.items = vec![Bounds::default(); count];
+                        }
+                        state.items[i] = bounds;
+                    })
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+        let track_hover = {
+            let state = state.clone();
+            move |now: &bool, _: &mut Window, cx: &mut App| {
+                state.update(cx, |state, cx| {
+                    if *now {
+                        state.hovered = Some(i);
+                    } else if state.hovered == Some(i) {
+                        state.hovered = None;
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        let ring = focus_visible(&focus[i], window);
+        BaseToggle::new(("toggle", i))
+            .pressed(on)
+            .accessibility_label(item.label.clone())
+            .track_focus(&focus[i])
+            .tab_stop(on)
+            .on_change(move |_, _, window, cx| {
+                if !on {
+                    on_change(item.value, window, cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_hover(track_hover)
+            .relative()
+            .min_h(space(8.0))
+            .min_w(space(8.0))
+            .px(space(3.5))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(i == 0, |this| this.rounded_l(inner))
+            .when(i + 1 == count, |this| this.rounded_r(inner))
+            // While the highlight slides, it is drawn beneath the items.
+            .when(on && slide.is_none(), |this| this.bg(rgb(color::MODE)))
+            // `hover:text-foreground`, which the chosen item has anyway.
+            .text_color(rgb(if on || hovered == Some(i) {
+                color::FOREGROUND
+            } else {
+                color::MUTED_FOREGROUND
+            }))
+            .child(measure)
+            .when(!on && hovered == Some(i), |this| {
+                this.child(div().id(("toggle-hovered", i)).absolute().size_0().test_support())
+            })
+            .child(
+                label()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(transparent_black())
+                    .child(item.label.clone()),
+            )
+            .child(
+                label()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(on, |this| this.font_weight(FontWeight::SEMIBOLD))
+                    .child(item.label),
+            )
+            // `focus-visible:-outline-offset-2`: inside, as the group clips its items.
+            .when(ring, |this| {
+                this.child(
+                    focus_outline(px(0.0), -2.0)
+                        .when(i == 0, |this| this.rounded_l(inner))
+                        .when(i + 1 == count, |this| this.rounded_r(inner)),
+                )
+            })
+    });
     clickable(
         div()
-            .id(ElementId::Name(id))
+            .id(ElementId::Name(id.clone()))
             .relative()
             .flex()
             .flex_none()
@@ -244,6 +414,7 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
             .rounded(radius::LG)
             .border_1()
             .border_color(rgb(color::INPUT))
+            .on_key_down(roving)
             .child(measure_frame)
             .when_some(slide, |this, bounds| {
                 let corner = f32::from(inner);
@@ -262,90 +433,9 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
                         .test_support(),
                 )
             })
-            .children(items.into_iter().enumerate().map(|(i, item)| {
-                let on = i == chosen;
-                let on_change = on_change.clone();
-                let measure = {
-                    let measured = measured.clone();
-                    canvas(
-                        move |bounds, _, cx| {
-                            measured.update(cx, |measured, _| {
-                                if measured.items.len() != count {
-                                    measured.items = vec![Bounds::default(); count];
-                                }
-                                measured.items[i] = bounds;
-                            })
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                };
-                div()
-                    .id(("toggle", i))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .min_h(space(8.0))
-                    .min_w(space(8.0))
-                    .px(space(3.5))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .when(i == 0, |this| this.rounded_l(inner))
-                    .when(i + 1 == count, |this| this.rounded_r(inner))
-                    // While the highlight slides, it is drawn beneath the items.
-                    .when(on && slide.is_none(), |this| this.bg(rgb(color::MODE)))
-                    // `hover:text-foreground`, which the chosen item has anyway.
-                    .text_color(rgb(if on || hovered == Some(i) {
-                        color::FOREGROUND
-                    } else {
-                        color::MUTED_FOREGROUND
-                    }))
-                    .on_hover({
-                        let measured = measured.clone();
-                        move |now, window, cx| {
-                            measured.update(cx, |measured, _| {
-                                if *now {
-                                    measured.hovered = Some(i);
-                                } else if measured.hovered == Some(i) {
-                                    measured.hovered = None;
-                                }
-                            });
-                            window.refresh();
-                        }
-                    })
-                    .child(measure)
-                    .when(!on && hovered == Some(i), |this| {
-                        this.child(div().id(("toggle-hovered", i)).absolute().size_0().test_support())
-                    })
-                    .child(
-                        label()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(transparent_black())
-                            .child(item.label.clone()),
-                    )
-                    .child(
-                        label()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(on, |this| this.font_weight(FontWeight::SEMIBOLD))
-                            .child(item.label),
-                    )
-                    .on_click(move |_, window, cx| {
-                        if !on {
-                            on_change(item.value, window, cx);
-                        }
-                    })
-                    .test_support()
-            })),
+            .child(
+                BaseToggleGroup::new(ElementId::Name(format!("{id}-items").into())).flex().children(toggles),
+            ),
     )
 }
 

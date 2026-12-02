@@ -59,6 +59,7 @@ impl AudioStatus {
 pub fn audio_status(status: AudioStatus, cx: &App) -> Button {
     let dot = rgb(if status.fault { color::STOP_SOFT } else { color::GO });
     button("audio", color::MUTED_FOREGROUND, None, cx)
+        .accessibility_label(t!("header.audio_device", name = status.device.as_str()))
         .min_w_0()
         .max_w(px(320.0))
         .with_tip(Tip::new(status.tip).side(Side::Bottom))

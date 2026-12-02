@@ -8,6 +8,7 @@ use gpui_kit::{App, FontWeight, div, px, rgb};
 
 use crate::assets::Icon;
 use crate::format::{countdown, watch_time};
+use crate::i18n::t;
 use crate::model::{RunState, View};
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{icon, pill};
@@ -50,7 +51,12 @@ pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
 /// text-xs hover:bg-accent`.
 pub fn watch_button(i: usize, watch: Watch, cx: &App) -> Button {
     let foreground = if watch.running { color::FG } else { color::MUTED_FOREGROUND };
-    pill(("watch", i), foreground, cx).child(
+    let label = if watch.countdown {
+        t!("stopwatches.countdown_named", name = watch.name.as_str())
+    } else {
+        t!("stopwatches.watch_named", name = watch.name.as_str())
+    };
+    pill(("watch", i), foreground, cx).accessibility_label(label).child(
         div()
             .flex()
             .items_center()

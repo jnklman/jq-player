@@ -198,6 +198,10 @@ pub fn style_components(cx: &mut App) {
         colors.switch = paint(color::LINE_STRONG);
         colors.window_border = paint(color::LINE_STRONG);
         theme.window_radius = px(10.0);
+        // Root's overlays (dialogs, notifications) take the fonts from here. `font_size` stays 16 px: Root makes it
+        // the window's rem, which is Tailwind's.
+        theme.font_family = font::SANS.into();
+        theme.mono_font_family = font::MONO.into();
     });
 }
 
@@ -224,3 +228,23 @@ pub trait StyleExt: gpui_kit::Styled + Sized {
 }
 
 impl<E: gpui_kit::Styled> StyleExt for E {}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::Theme;
+
+    use super::*;
+
+    /// gpui-component draws in the app's fonts, on a 16 px rem (Tailwind's).
+    #[gpui_kit::test]
+    fn components_use_the_bundled_fonts_on_tailwinds_rem(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            assert_eq!(theme.font_family.as_ref(), font::SANS);
+            assert_eq!(theme.mono_font_family.as_ref(), font::MONO);
+            assert_eq!(theme.font_size, px(16.0));
+        });
+    }
+}

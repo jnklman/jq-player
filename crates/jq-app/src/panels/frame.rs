@@ -3,10 +3,11 @@
 //! With `fit`, the content keeps its natural height and the layout gives the panel that much room.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FontWeight, SharedString, ViewElement, Window, div, relative, rgb};
+use gpui_kit::{AnyElement, App, FontWeight, SharedString, Window, div, relative, rgb};
 
 use crate::theme::{StyleExt, color, radius, space, text};
 
+#[derive(IntoElement)]
 pub struct PanelFrame {
     title: SharedString,
     fit: bool,
@@ -68,14 +69,5 @@ impl RenderOnce for PanelFrame {
             .border_color(rgb(color::LINE))
             .child(head)
             .child(if self.fit { body } else { body.flex_1() })
-    }
-}
-
-// By hand: `#[derive(IntoElement)]` names the crate `gpui`, which gpui-kit renames.
-impl IntoElement for PanelFrame {
-    type Element = ViewElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        ViewElement::new(self)
     }
 }

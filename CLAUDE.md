@@ -121,8 +121,11 @@
   slider, scroll, table, list, tabs, notification, title bar, progress, …; source in
   `~/.cargo/registry/src/*/gpui-component-*/src`). Before building a widget, look there first and style the premade
   one to match its shadcn counterpart (our palette is mapped onto gpui-component's theme colours in `theme.rs`,
-  the rest by style overrides). Build or extend one only where the web UI's look or behaviour cannot be reached
-  that way, and say why in its doc comment. Shared widgets live in `src/widgets/`, so later regions reuse them.
+  the rest by style overrides); where its look or behaviour can't be matched, take gpui-base's unstyled primitive
+  (`gpui_kit::base`: role, focus, keyboard) and draw it ourselves. Build one from scratch only where neither works,
+  and say why in its doc comment. Shared widgets live in `src/widgets/`, so later regions reuse them. Every
+  control has an accessible name (`accessibility_label`; a tooltip is not one). The skill `.claude/skills/gpui-kit`
+  has the details.
 
 ## Commands
 

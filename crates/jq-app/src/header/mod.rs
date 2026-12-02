@@ -1,6 +1,9 @@
 //! The header (`app/src/components/Header.svelte`), which doubles as the title bar (the window has no system one).
 //! Row 1: the app menu, the show's name (its menu), undo/redo, save with the unsaved mark; the clock in the middle;
-//! the window's buttons. Everything in it that is no control moves the window, a double click maximizes it.
+//! the window's buttons. Everything in it that is no control moves the window, a double click maximizes it (as
+//! gpui-component's `TitleBar` does it): on Windows the row is the window's caption (`WindowControlArea::Drag`), and
+//! its controls block the pointer from it (`occlude`), the window buttons being the caption's buttons; elsewhere a
+//! press and a move start the window's move, and on Linux a right click opens the window menu.
 //! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
 //! The menus behind the app name, the show name, the audio status, layout and settings open in a later step.
 
@@ -15,7 +18,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful,
-    Task, Window, div, img, px, rgb,
+    Task, Window, WindowControlArea, div, img, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
@@ -133,7 +136,12 @@ impl Header {
         }
         if e.click_count == 2 {
             self.should_move = false;
-            window.zoom_window();
+            if cfg!(target_os = "macos") {
+                // As the system settings say (zoom or minimize).
+                window.titlebar_double_click();
+            } else {
+                window.zoom_window();
+            }
         } else {
             self.should_move = true;
         }
@@ -142,9 +150,14 @@ impl Header {
     fn on_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, _: &mut Context<Self>) {
         if e.pressed_button != Some(MouseButton::Left) {
             self.should_move = false;
-        } else if self.should_move {
-            self.should_move = false;
+        } else if std::mem::take(&mut self.should_move) {
             window.start_window_move();
+        }
+    }
+
+    fn on_menu_down(&mut self, e: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>) {
+        if cfg!(target_os = "linux") && !window.default_prevented() {
+            window.show_window_menu(e.position);
         }
     }
 
@@ -164,6 +177,8 @@ impl Header {
                 .when(controls.history, |this| {
                     this.child(
                         icon_button("undo", Icon::ArrowUUpLeft, 16.8, controls.can_undo, cx)
+                            .occlude()
+                            .accessibility_label(t!("header.undo"))
                             .with_tip(
                                 Tip::new(t!("header.undo")).keys(format!("{ctrl} + Z")).side(Side::Bottom),
                             )
@@ -171,6 +186,8 @@ impl Header {
                     )
                     .child(
                         icon_button("redo", Icon::ArrowUUpRight, 16.8, controls.can_redo, cx)
+                            .occlude()
+                            .accessibility_label(t!("header.redo"))
                             .with_tip(
                                 Tip::new(t!("header.redo")).keys(format!("{ctrl} + Y")).side(Side::Bottom),
                             )
@@ -178,9 +195,15 @@ impl Header {
                     )
                 })
                 .when(controls.save, |this| {
-                    let tip_text = if controls.dirty { t!("header.save_dirty") } else { t!("common.save") };
+                    let (tip_text, label) = if controls.dirty {
+                        (t!("header.save_dirty"), t!("header.save_dirty_label"))
+                    } else {
+                        (t!("common.save"), t!("common.save"))
+                    };
                     this.child(
                         icon_button("save", Icon::FloppyDisk, 16.0, true, cx)
+                            .occlude()
+                            .accessibility_label(label)
                             .with_tip(Tip::new(tip_text).keys(format!("{ctrl} + S")).side(Side::Bottom))
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
                             .when(controls.dirty, |this| {
@@ -217,7 +240,10 @@ impl Header {
             .px(space(5.0))
             .pt(space(2.5))
             .pb(space(1.5))
+            .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_drag_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_menu_down))
+            .on_mouse_down_out(cx.listener(|this, _, _, _| this.should_move = false))
             .on_mouse_move(cx.listener(Self::on_drag_move))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.should_move = false))
             .child(left)
@@ -308,10 +334,12 @@ impl Header {
                 )
                 .child(
                     pill_button("layout", Icon::Layout, cx)
+                        .accessibility_label(t!("layout.view"))
                         .with_tip(Tip::new(t!("layout.view")).side(Side::Bottom)),
                 )
                 .child(
                     pill_button("settings", Icon::GearSix, cx)
+                        .accessibility_label(t!("header.settings"))
                         .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom)),
                 ),
         )
@@ -322,6 +350,8 @@ impl Header {
 /// rounded-md px-1.5 py-0.5 hover:bg-hover`).
 fn app_menu(cx: &App) -> Button {
     button("app-menu", color::FG, Some(color::HOVER), cx)
+        .occlude()
+        .accessibility_label(t!("appmenu.label"))
         .flex_none()
         .ml(space(-1.5))
         .rounded(radius::MD)
@@ -352,6 +382,7 @@ fn app_menu(cx: &App) -> Button {
 /// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`).
 fn show_menu(name: String, cx: &App) -> Button {
     button("show-menu", color::FG, Some(color::HOVER), cx)
+        .occlude()
         .min_w_0()
         .rounded(radius::MD)
         .with_tip(Tip::new(t!("header.show_settings")).side(Side::Bottom))
@@ -403,8 +434,20 @@ impl Header {
             .into_any_element()
         });
         let failed = matches!(keep_alive, KeepAlive::Failed(_));
-        let switch = switch("keep-awake-switch", keep_alive == KeepAlive::Active, failed, window, cx)
-            .into_any_element();
+        let label = if failed { t!("header.keep_awake_failed") } else { t!("header.keep_awake") };
+        // As the web UI: a failed keep-awake is switched off.
+        let enable = keep_alive == KeepAlive::Off;
+        let store = self.store.clone();
+        let switch = switch(
+            "keep-awake-switch",
+            keep_alive == KeepAlive::Active,
+            failed,
+            label.into(),
+            move |_, _, cx| store.read(cx).send(|reply| Request::SetKeepAwake(enable, reply), cx),
+            window,
+            cx,
+        )
+        .into_any_element();
         Parts { mode, switch }
     }
 }

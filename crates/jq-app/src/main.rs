@@ -4,6 +4,9 @@
 //!
 //! Usage: `jq-app [show file]`.
 
+// GPUI's derives (`#[derive(IntoElement)]`) name the crate `gpui`; gpui-kit's documented alias.
+extern crate gpui_kit as gpui;
+
 mod assets;
 mod bridge;
 mod errors;
@@ -11,6 +14,7 @@ mod footer;
 mod format;
 mod header;
 mod i18n;
+mod keys;
 mod layout;
 mod model;
 mod panels;
@@ -23,14 +27,15 @@ use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, rgb, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
-use jq_core::Action;
 
 use footer::Footer;
 use header::Header;
+use keys::{Focused, global_action};
+use layout::Mode;
 use model::ShowModel;
 use store::Store;
 use theme::{StyleExt, color, font, text};
@@ -39,16 +44,17 @@ use workspace::Workspace;
 /// The main window: header, the panels, footer.
 struct Root {
     store: Entity<Store>,
+    /// The window's own focus, which the global keys go through (see [`keys`]); it comes back whenever the focused
+    /// element is gone, so they never stop working.
     focus: FocusHandle,
     header: Entity<Header>,
     workspace: Entity<Workspace>,
     footer: Entity<Footer>,
+    _focus_lost: Subscription,
 }
 
 impl Root {
     fn new(started: bridge::Started, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
         let bridge::Started { backend, mailbox, wake } = started;
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -68,28 +74,36 @@ impl Root {
             }
         })
         .detach();
+        Self::with_store(store, window, cx)
+    }
+
+    fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let _focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
             store,
             focus,
+            _focus_lost,
         }
     }
 
-    fn on_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        // A held key repeats: GO only once per press.
-        if e.is_held {
+    /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
+    /// turn its release into a click, and kept from everything below.
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.store.read(cx).show.as_ref().map_or(Mode::Show, |show| show.mode());
+        let Some(action) = global_action(&e.keystroke, mode, Focused::of(window)) else {
             return;
-        }
-        let action = match e.keystroke.key.as_str() {
-            "space" => Action::Go,
-            "escape" => Action::Panic,
-            "down" => Action::PlayheadNext,
-            "up" => Action::PlayheadPrev,
-            _ => return,
         };
-        self.store.read(cx).act(action);
+        window.prevent_default();
+        cx.stop_propagation();
+        // A held key repeats: GO only once per press.
+        if !e.is_held {
+            self.store.read(cx).act(action);
+        }
     }
 }
 
@@ -105,7 +119,7 @@ impl Render for Root {
             .font_family(font::SANS)
             .text(text::SM)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
+            .capture_key_down(cx.listener(Self::on_key))
             .child(self.header.clone())
             .child(self.workspace.clone())
             .child(self.footer.clone())
@@ -141,6 +155,132 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, window, cx)))
             .expect("open the window");
+        // The window closes itself on Windows (its close button is the system's caption button): then the app ends.
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::Receiver;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AnyWindowHandle, ElementId, TestAppContext};
+    use jq_backend::channel::Backend;
+    use jq_core::Action;
+
+    use super::*;
+    use crate::model::View;
+
+    /// The main window as `main` opens it (in gpui-kit's Root, which moves the focus with Tab), on a show in edit
+    /// mode (save shown).
+    fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Store>, Receiver<Request>) {
+        theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let view = View { name: "Show".into(), ..View::default() };
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let window = cx
+            .update(|cx| {
+                let store = store.clone();
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| Root::with_store(store, window, cx))
+                })
+            })
+            .unwrap()
+            .0;
+        (window, store, rx)
+    }
+
+    /// Moves the focus with Tab until `id` has it.
+    fn tab_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+        let id = id.into();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            for _ in 0..20 {
+                if window.find(id.clone()).focused() == Some(true) {
+                    return;
+                }
+                window.press("tab", cx);
+            }
+            panic!("Tab never reached {id:?}");
+        })
+        .unwrap();
+    }
+
+    fn requests(rx: &Receiver<Request>) -> Vec<String> {
+        rx.try_iter()
+            .map(|request| match request {
+                Request::Action(action) => format!("{action:?}"),
+                Request::Save(_) => "Save".to_owned(),
+                Request::SetKeepAwake(..) => "SetKeepAwake".to_owned(),
+                Request::SetShowMode(..) => "SetShowMode".to_owned(),
+                _ => "another request".to_owned(),
+            })
+            .collect()
+    }
+
+    /// Space with a header button focused is one GO, and the button does not click as well (`onKeyup` in
+    /// `shortcuts.ts`); Enter still clicks it.
+    #[gpui_kit::test]
+    fn space_on_a_focused_button_is_one_go(cx: &mut TestAppContext) {
+        let (window, _store, rx) = open(cx);
+        tab_to(cx, window, "save");
+        cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+        // Taken (and their reply channels dropped) before the tasks that wait for the replies run.
+        assert_eq!(requests(&rx), ["Save"]);
+        cx.run_until_parked();
+    }
+
+    /// The focused button disappears (show mode hides save): Space is still GO, the window takes the focus back.
+    #[gpui_kit::test]
+    fn go_survives_the_focused_element(cx: &mut TestAppContext) {
+        let (window, store, rx) = open(cx);
+        tab_to(cx, window, "save");
+        store.update(cx, |store, cx| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.settings.show_mode = true;
+            }
+            cx.notify();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("save").is_none());
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
+        cx.run_until_parked();
+    }
+
+    /// The mode toggle and the keep-awake switch are Tab stops; Enter works them, Space stays GO.
+    #[gpui_kit::test]
+    fn toggles_and_switches_take_enter_but_not_space(cx: &mut TestAppContext) {
+        let (window, _store, rx) = open(cx);
+        tab_to(cx, window, "keep-awake-switch");
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(window.find("keep-awake-switch").checked(), Some(false));
+            window.press("space", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go), "SetKeepAwake".to_owned()]);
+        cx.run_until_parked();
+        // In edit mode the chosen item, Edit, is the group's Tab stop; the arrow moves on to Show.
+        tab_to(cx, window, ("toggle", 0usize));
+        cx.update_window(window, |_, window, cx| {
+            window.press("right", cx);
+            assert_eq!(window.within("mode").find(("toggle", 1usize)).focused(), Some(true));
+            window.press("space", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go), "SetShowMode".to_owned()]);
+        cx.run_until_parked();
+    }
 }

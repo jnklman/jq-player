@@ -157,6 +157,12 @@ div().id("title")
 // caption buttons on Windows: .window_control_area(WindowControlArea::Min / Max / Close)
 ```
 
+Windows asks GPUI which control area is under the pointer and takes the **first** registered one (paint order, so
+the parent's `Drag` before its children's areas) whose hitbox is in the mouse hit test. A control inside the drag area
+therefore needs `.occlude()` (its hitbox then hides the parent's), or Windows treats a press on it as a caption drag
+and the control never sees it (`header/mod.rs`, `header/window_controls.rs`). A caption `Close` closes the window
+through the system: quit in `cx.on_window_closed`.
+
 ## Tests
 
 ```rust

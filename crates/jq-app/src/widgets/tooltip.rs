@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{Easing, Placement, Positioner};
+use gpui_kit::base::{Easing, Placement, Positioner, Tooltip};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
@@ -327,7 +327,7 @@ fn positioned(trigger: &Trigger, side: Side, content: AnyElement) -> Positioner 
 /// The tooltip itself. `tooltip-content.svelte`: max-w-xs rounded-md border border-input bg-popover px-2.5 py-1.5
 /// text-xs leading-snug text-center shadow-xl; `kbd.svelte` in it (gpui-component's `Kbd`): ml-1.5 rounded border
 /// border-input px-1.5 py-px font-mono text-[11px] text-fg-2.
-fn popup(tip: &Tip, id: &'static str) -> gpui_kit::Div {
+fn popup(tip: &Tip, id: &'static str) -> Tooltip {
     let content = div()
         .id(id)
         .max_w(px(320.0))
@@ -370,8 +370,9 @@ fn popup(tip: &Tip, id: &'static str) -> gpui_kit::Div {
             )
         })
         .test_support();
-    // A wrapper for the animations (the test hook above changes the element's type).
-    div().relative().child(content)
+    // A wrapper for the animations (the test hook above changes the element's type), which is also the tooltip's
+    // node for accessibility clients (`Role::Tooltip`).
+    Tooltip::new(format!("{id}-role")).relative().child(content)
 }
 
 /// The tooltips of each window.

@@ -65,5 +65,12 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
 - `Progress`: 20 % track, eased fill → `widgets::progress`.
 - `TitleBar`: fixed geometry/look and own caption buttons → header draws its own (`header/window_controls.rs`).
 - `Button` pressed state resets the foreground → `icon_button` drives the icon colour by a group hover.
+- Focus ring: `Button` draws gpui-component's own (`focus_style`: a 3 px band at 50 % `ring`, or a 1 px line), not
+  the web UI's 2 px `ring` outline 1 px outside, and its focus handle is internal. Controls that keep their own handle
+  (`widgets::switch`, `widgets::toggle_group`) draw the web's ring as an absolute bordered child while
+  `focus.is_focused(window) && window.last_input_was_keyboard()` (`focus_outline` in `widgets/controls.rs`); box
+  shadows can't do it (they fill under a transparent control).
+- `base::ToggleGroup` has no roving focus (arrows) and no accessible name setter; `widgets::toggle_group` moves the
+  focus with Left/Right itself and makes only the chosen item a Tab stop, as bits-ui does.
 - gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it): pass texts explicitly
   (`ok_text`, `placeholder`, ...) from `t!`.
