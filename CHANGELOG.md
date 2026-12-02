@@ -53,10 +53,13 @@ different in the app, not how the code changed). The Release workflow turns
 
 - In a narrow Transport panel, Fade all, Pause all and Stop all sit side by side under GO instead of each
   taking a row of its own, so the panel takes less height.
+- The OSC and MIDI settings show whether they receive (and on which port or device) in a box at the
+  top, like the audio device; the OSC settings say what they are for.
 
 ### Fixed
 
 - In a narrow Stopwatches panel the time no longer runs into the buttons; they move below it.
+- When the OSC port could not be opened, the OSC settings showed no readable reason.
 - The German installer showed an English message when it was not allowed to close a running jQ Player.
 
 ## 0.4.0 – 2026-11-23

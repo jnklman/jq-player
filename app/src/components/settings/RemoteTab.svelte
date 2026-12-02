@@ -17,6 +17,7 @@
   import SettingGroup from './SettingGroup.svelte';
   import SettingRow from './SettingRow.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
+  import StatusBar from './StatusBar.svelte';
 
   // The web remote: whether the server runs and on which port (in the draft, applied with the dialog), where devices
   // find it, and the devices themselves; letting them in, their roles and removing them apply at once, also in show
@@ -52,20 +53,22 @@
   }
 </script>
 
-<SettingsPanel tab="remote">
+<SettingsPanel tab="remote" description={t('remote_tab.description')}>
+  <StatusBar state={status?.error ? 'error' : listening ? 'running' : 'off'}>
+    {#if status?.error}
+      <span class="text-stop-soft">{noticeText({ level: 'error', ...status.error })}</span>
+    {:else if listening}
+      {t('remote_tab.listening', { port: listening })}
+    {:else}
+      {t('remote_tab.not_listening')}
+    {/if}
+  </StatusBar>
   <SettingGroup title={t('remote_tab.server')}>
     <SettingRow label={t('remote_tab.enabled')} keywords={t('remote_tab.enabled_keywords')}>
       <Label class="{check} pt-1.5">
         <Checkbox bind:checked={draft.remote.enabled} />
         {t('remote_tab.enable')}
       </Label>
-      <span class="{hint} {status?.error ? 'text-stop-soft' : listening ? 'text-go' : ''}">
-        {status?.error
-          ? noticeText({ level: 'error', ...status.error })
-          : listening
-            ? t('remote_tab.listening', { port: listening })
-            : t('remote_tab.not_listening')}
-      </span>
     </SettingRow>
     <SettingRow label={t('midi_tab.port')} keywords={t('remote_tab.port_keywords')}>
       <Input

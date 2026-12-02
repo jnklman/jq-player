@@ -231,7 +231,7 @@ describe('Media and MIDI tabs', () => {
     await openTab(user, dialog, 'remote');
     expect(within(dialog).getByText('http://10.0.0.5:8642/')).toBeInTheDocument();
     expect(within(dialog).getByRole('img', { name: 'QR code of http://10.0.0.5:8642/' })).toBeInTheDocument();
-    expect(within(dialog).getByText('listening on 8642')).toBeInTheDocument();
+    expect(within(dialog).getByText('Listening on port 8642')).toBeInTheDocument();
     expect(within(dialog).getByText(/^Own keys: .* F1$/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'FOH tablet: use the host keys again' }));
     expect(backend.invoked('set_remote_keys')).toEqual([{ id: 'k', keys: null }]);
