@@ -372,6 +372,11 @@ describe('dialogs', () => {
     expect(apply).toBeDisabled();
   });
 
+  it('opens the settings on the tab asked for', async () => {
+    const { dialog } = await open(() => (ui.settingsOpen = 'remote'));
+    expect(within(dialog).getByRole('tab', { name: /^Web remote/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('keeps a setting in range: an emptied field gets its value back, a negative one is clamped', async () => {
     const { user, dialog } = await open(() => (ui.settingsOpen = true));
     await user.click(within(dialog).getByRole('tab', { name: /^Flow/ }));

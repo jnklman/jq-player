@@ -203,6 +203,30 @@ pub enum AppError {
         set: bool,
     },
 
+    RemotePort,
+
+    // Web remote
+    /// The device's role does not allow the call, or no device may make it.
+    RemoteNotAllowed,
+    /// A call the remote page should not send.
+    RemoteBadCall {
+        error: String,
+    },
+    RemoteCrashed,
+    RemoteTooManyRequests,
+    RemoteNameMissing,
+    RemoteBadRole,
+    RemoteUnknownClient,
+    /// Previews only while no cue runs (`RemoteSettings::preview_idle_only`).
+    RemotePreviewBusy,
+    RemotePreviewSlow,
+    /// A device's own keys are only for the actions of the whole show.
+    RemoteKeyAction {
+        action: ControlAction,
+    },
+    PreviewNotSound,
+    PreviewPlaceholder,
+
     // Updates
     UpdateCheckFailed {
         error: String,
@@ -224,6 +248,15 @@ pub enum AppError {
 impl From<AppError> for Error {
     fn from(e: AppError) -> Self {
         Self::App(e)
+    }
+}
+
+impl From<jq_core::NoPreview> for Error {
+    fn from(e: jq_core::NoPreview) -> Self {
+        Self::App(match e {
+            jq_core::NoPreview::NotSound => AppError::PreviewNotSound,
+            jq_core::NoPreview::Placeholder => AppError::PreviewPlaceholder,
+        })
     }
 }
 

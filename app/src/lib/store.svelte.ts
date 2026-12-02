@@ -14,8 +14,10 @@ import {
   type FadingState,
   type GapState,
   type ImportClash,
+  type KeyBinding,
   type Notice,
   type OnClash,
+  type RemoteStatus,
   type Revision,
   type RuntimeState,
   type SelectionMode,
@@ -28,6 +30,7 @@ import { errorText, isCommandError } from './errors';
 import { setLanguage, t } from './i18n/index.svelte';
 import { noticeKey, noticeText } from './notices';
 import { Revisions } from './revision';
+import type { SettingsTab } from './settings';
 
 export type Mode = 'edit' | 'show';
 
@@ -85,6 +88,19 @@ export interface ShownNotice {
   message?: string;
 }
 
+/** On the remote page (a browser on another device): what the host lets this device do and whether it is connected.
+ * Null in the app itself. */
+export interface RemoteState {
+  role: 'pending' | 'view' | 'control';
+  connected: boolean;
+  /** The operator locked the controls on this device (against a GO from a pocket). */
+  locked: boolean;
+  /** The device's own keys for the show's global actions, in place of the host's; null = the host's. */
+  keys: KeyBinding[] | null;
+  /** The host lets the device preview cues on itself (`api.localPreview`). */
+  preview: boolean;
+}
+
 // The backend replaces these whole (a large show's view is several hundred
 // kB, the runtime state comes ~30×/s), so they are not made deeply reactive:
 // wrapping every cue in a proxy made each update, and rendering the cue list,
@@ -111,7 +127,8 @@ export const ui = $state({
   marked: [] as CueId[],
   /** Moving end of a Shift range, which runs from `selected` to here; set with `extendSelection`. */
   rangeEnd: null as CueId | null,
-  settingsOpen: false,
+  /** The settings dialog is open; with a tab, it opens on that one (else on the first). */
+  settingsOpen: false as boolean | SettingsTab,
   aboutOpen: false,
   devicesOpen: false,
   outputsOpen: false,
@@ -147,13 +164,40 @@ export const ui = $state({
   notices: [] as ShownNotice[],
   /** The newer release the start-up check found; the About dialog offers it without a new check. */
   update: null as UpdateInfo | null,
+  remote: null as RemoteState | null,
+  /** The remote-control server and its devices, as the host sees them (main window only). */
+  remoteStatus: null as RemoteStatus | null,
 });
 
+/** Whether the controls operate the show: always in the app; on the remote page only with the role "control", while
+ * connected and not locked on the device. */
+export function canControl(): boolean {
+  const remote = ui.remote;
+  return !remote || (remote.role === 'control' && remote.connected && !remote.locked);
+}
+
+/** The keys of the global actions here: the show's (`settings.keys`), on a remote device with keys of its own those. */
+export function globalKeys(): KeyBinding[] {
+  return ui.remote?.keys ?? ui.view?.settings.keys ?? [];
+}
+
 // The revision of `ui.view` (see `Revision`).
-const revisions = new Revisions();
+let revisions = new Revisions();
 /** Longest wait for the `show` event of a command's change (it is sent before the reply, so it is normally there
  * already or comes within milliseconds); past it the caller goes on with the view it has. */
 const SHOWN_TIMEOUT = 2000;
+
+/** Forgets the revision shown, for a backend that counts from the start again (the remote page's host restarted):
+ * its views would all look older. Callers waiting for a revision go on at their timeout. */
+export function resetRevisions() {
+  revisions = new Revisions();
+}
+
+/** Asks for the current view (and state) again, e.g. after a connection was lost. */
+export async function reloadShow() {
+  const shown = await attempt(api.getShow());
+  if (shown) showView(shown);
+}
 
 /** Shows a view from the backend unless a newer one is shown already (a late `getShow` answer). */
 function showView({ revision, view: next }: ShowEvent) {
@@ -359,6 +403,10 @@ export async function init(main: boolean) {
 
 async function listenAsMain() {
   await events.onNotice(notify);
+  await events.onRemote((status) => {
+    ui.remoteStatus = status;
+  });
+  ui.remoteStatus = (await attempt(api.getRemote())) ?? null;
   await events.onUpdateAvailable((info) => {
     ui.update = info;
     notify({ level: 'warning', message: t('update.available_notice', { version: info.version }) });

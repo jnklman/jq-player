@@ -14,6 +14,18 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- Web remote (Settings › Web remote): tablets, phones and other computers on the show network open the
+  show in a browser, without installing anything, and see the next cue, the running cues with their
+  times, the cue list, the notes and the stopwatches. A new device asks to join by name; on the jQ
+  Player computer it is let in to watch or to operate (GO, stops, playhead, stopping
+  cues, stopwatches), and can be changed or removed at any time. Nothing can be edited remotely. The
+  page adapts to phones and tablets, says clearly when the connection is lost, has a lock against
+  operating by accident and takes the global keys of a connected keyboard, or keys of its own set
+  on the device (kept on the jQ Player computer, which can reset them). Devices the jQ Player
+  computer allows to can preview a sound cue on themselves, sounding as the preview there (by
+  default only while no cue runs). Off by default; the address is shown with a QR code. The
+  connection is not encrypted: use it only on a trusted network. The settings say what to do when
+  the firewall blocks it.
 - Cue libraries: "From library…" in every add menu opens ready-made cues to pick from, with a search,
   recently used presets and favorites. Parameters (such as the channel or the level) are filled in
   before inserting. Two libraries come with jQ Player: Behringer X32 / Midas M32 (mutes, faders,
@@ -37,8 +49,17 @@ different in the app, not how the code changed). The Release workflow turns
   devices, the order, texts and parameter ranges of the presets) and copy any other library to edit it.
   Cues made from a changed preset offer the update. "Export…" saves a library as a .jqlibrary file to share.
 
+### Changed
+
+- In a narrow Transport panel, Fade all, Pause all and Stop all sit side by side under GO instead of each
+  taking a row of its own, so the panel takes less height.
+- The OSC and MIDI settings show whether they receive (and on which port or device) in a box at the
+  top, like the audio device; the OSC settings say what they are for.
+
 ### Fixed
 
+- In a narrow Stopwatches panel the time no longer runs into the buttons; they move below it.
+- When the OSC port could not be opened, the OSC settings showed no readable reason.
 - The German installer showed an English message when it was not allowed to close a running jQ Player.
 
 ## 0.4.0 – 2026-11-23

@@ -14,12 +14,16 @@
   import SettingGroup from './SettingGroup.svelte';
   import SettingRow from './SettingRow.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
+  import StatusBar from './StatusBar.svelte';
 
   // MIDI input and output, MSC. The learned bindings are in the shortcut table.
   let { draft = $bindable() }: { draft: LocalSettings } = $props();
 
   const view = $derived(ui.view!);
   const settings = settingsView();
+  const midiState = $derived(
+    view.midi.error || view.midi.out_error ? 'error' : view.midi.port || view.midi.out ? 'running' : 'off',
+  );
 
   let inputs = $state<string[]>([]);
   let outputs = $state<string[]>([]);
@@ -45,6 +49,23 @@
       </button>.
     </p>
   {/if}
+  <StatusBar state={midiState}>
+    {#if view.midi.error}
+      <span class="text-stop-soft">{t('midi_tab.status_input_error', { error: errorText(view.midi.error) })}</span>
+    {:else if view.midi.port}
+      {t('midi_tab.status_input', { name: view.midi.port })}
+    {:else}
+      {t('midi_tab.status_no_input')}
+    {/if}
+    ·
+    {#if view.midi.out_error}
+      <span class="text-stop-soft">{t('midi_tab.status_output_error', { error: errorText(view.midi.out_error) })}</span>
+    {:else if view.midi.out}
+      {t('midi_tab.status_output', { name: view.midi.out })}
+    {:else}
+      {t('midi_tab.status_no_output')}
+    {/if}
+  </StatusBar>
   <SettingGroup title={t('midi_tab.input')}>
     <SettingRow label={t('midi_tab.port')} keywords={t('midi_tab.input_keywords')}>
       <SimpleSelect
@@ -54,12 +75,8 @@
         options={portOptions(inputs, t('midi_tab.no_midi'), draft.midi_port)}
         onchange={(port) => (draft.midi_port = port || null)}
       />
-      {#if view.midi.error}
-        <span class="text-xs text-stop-soft">{t('midi_tab.error_retry', { error: errorText(view.midi.error) })}</span>
-      {:else if draft.midi_port !== view.settings.midi_port}
+      {#if draft.midi_port !== view.settings.midi_port}
         <span class={hint}>{t('midi_tab.opens_on_apply')}</span>
-      {:else if view.midi.port}
-        <span class="text-xs text-go">{t('midi_tab.connected', { name: view.midi.port })}</span>
       {/if}
     </SettingRow>
     <SettingRow label={t('midi_tab.msc_id')} keywords="MIDI Show Control">
@@ -89,11 +106,6 @@
         options={portOptions(outputs, t('midi_tab.no_output'), draft.midi_out)}
         onchange={(port) => (draft.midi_out = port || null)}
       />
-      {#if view.midi.out_error}
-        <span class="text-xs text-stop-soft">
-          {t('midi_tab.error_retry', { error: errorText(view.midi.out_error) })}
-        </span>
-      {/if}
     </SettingRow>
   </SettingGroup>
 </SettingsPanel>

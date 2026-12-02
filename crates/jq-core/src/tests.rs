@@ -1319,6 +1319,27 @@ fn preview_plays_without_touching_the_show() {
 }
 
 #[test]
+fn a_preview_sounds_as_the_cue_in_the_show() {
+    let mut song = with_speed(sound("1", "len2000.wav"), 50.0, true, 3.0);
+    if let CueKind::Sound(s) = &mut song.kind {
+        (s.start, s.end, s.pan, s.volume_db) = (0.5, Some(1.5), 2.0, -6.0);
+    }
+    let (id, other) = (song.id, wait("2", 1.0));
+    let other_id = other.id;
+    let rig = Rig::new(vec![song, other]);
+    let sound = rig.runner.preview_sound(id).unwrap();
+    assert_eq!((sound.start, sound.end, sound.pan), (0.5, Some(1.5), 1.0), "pan clamped");
+    assert!(sound.path.ends_with("len2000.wav"));
+    assert!((sound.gain - jq_engine::db_to_gain(-6.0)).abs() < 1e-4);
+    assert_eq!(sound.rate, 0.5);
+    assert!((sound.pitch - 2f32.powf(3.0 / 12.0)).abs() < 1e-4, "{}", sound.pitch);
+    let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(48_000, vec![0.0; 96_000 * 2]));
+    let voice = sound.voice(buffer, 24_000, 72_000, 2, 480);
+    assert_eq!((voice.start, voice.end, voice.output_channel, voice.rate), (24_000, Some(72_000), 2, 0.5));
+    assert!(rig.runner.preview_sound(other_id).is_err(), "not a sound cue");
+}
+
+#[test]
 fn preview_toggles_and_switches_cues() {
     let (a, b) = (sound("1", "len2000.wav"), sound("2", "len2000.wav"));
     let (ida, idb) = (a.id, b.id);
@@ -4267,25 +4288,25 @@ fn stopwatches_run_by_cue_and_command_regardless_of_stop_all() {
     show.stopwatches.push(Stopwatch { id: "w".into(), name: "Vorstellung".into(), countdown: None });
     rig.runner.set_show(show.clone());
     let watch = |rig: &Rig| rig.runner.state(rig.now()).stopwatches[0].clone();
-    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0.0, false));
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, false));
     rig.act(Action::Go);
-    rig.run(300);
+    rig.run(1300);
     rig.act(Action::StopAll);
     rig.act(Action::PauseAll);
     rig.run(200);
-    assert!(watch(&rig).running && (watch(&rig).elapsed - 0.5).abs() < 1e-6);
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (1, true), "whole seconds, rounded down");
     rig.act(Action::Go);
     rig.run(1000);
-    assert!(!watch(&rig).running && (watch(&rig).elapsed - 0.5).abs() < 1e-6, "stood still");
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (1, false), "stood still");
     let now = rig.now();
     rig.runner.stopwatch("w", StopwatchAction::Start, now);
-    rig.run(100);
-    assert!((watch(&rig).elapsed - 0.6).abs() < 1e-6, "runs on from its time");
+    rig.run(700);
+    assert_eq!(watch(&rig).elapsed, 2, "runs on from its time (2.2 s)");
     rig.runner
         .control(Control::Stopwatch { watch: "VORSTELLUNG".into(), action: StopwatchAction::Restart }, now);
-    assert!(watch(&rig).running && (watch(&rig).elapsed - 0.1).abs() < 1e-6);
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, true));
     rig.runner.stopwatch("w", StopwatchAction::Reset, now);
-    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0.0, false));
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, false));
     rig.act(Action::Go);
     assert_eq!(rig.runner.take_notices(), [Notice::NoStopwatchChosen { cue: number("3") }]);
     show.stopwatches.clear();
@@ -4743,21 +4764,26 @@ fn a_countdown_counts_down_into_overtime() {
         CueKind::Stopwatch(StopwatchCue { watch: Some("p".into()), action: StopwatchAction::Restart }),
     )]);
     let mut show = rig.runner.show().clone();
-    show.stopwatches.push(Stopwatch { id: "p".into(), name: "Pause".into(), countdown: Some(1.0) });
+    show.stopwatches.push(Stopwatch { id: "p".into(), name: "Pause".into(), countdown: Some(2.0) });
     show.stopwatches.push(Stopwatch { id: "w".into(), name: "Vorstellung".into(), countdown: None });
     rig.runner.set_show(show);
     let watch = |rig: &Rig, i: usize| rig.runner.state(rig.now()).stopwatches[i].clone();
-    assert_eq!(watch(&rig, 0).remaining, Some(1.0), "stands at its start time");
+    assert_eq!(watch(&rig, 0).remaining, Some(2), "stands at its start time");
     assert_eq!(watch(&rig, 1).remaining, None, "counts up");
     rig.act(Action::Go);
+    assert_eq!(watch(&rig, 0).remaining, Some(2), "just started");
     rig.run(400);
-    assert!((watch(&rig, 0).remaining.unwrap() - 0.6).abs() < 1e-6);
+    assert_eq!(watch(&rig, 0).remaining, Some(2), "whole seconds, rounded up");
     rig.run(1000);
-    assert!((watch(&rig, 0).remaining.unwrap() + 0.4).abs() < 1e-6, "runs on past 0");
+    assert_eq!(watch(&rig, 0).remaining, Some(1));
+    rig.run(1000);
+    assert_eq!(watch(&rig, 0).remaining, Some(0), "the second it runs out");
+    rig.run(1000);
+    assert_eq!(watch(&rig, 0).remaining, Some(-1), "runs on past 0");
     assert!(watch(&rig, 0).running);
     let now = rig.now();
     rig.runner.stopwatch("p", StopwatchAction::Reset, now);
-    assert_eq!(watch(&rig, 0).remaining, Some(1.0));
+    assert_eq!(watch(&rig, 0).remaining, Some(2));
 }
 
 fn edit_playlist(rig: &mut Rig, number: &str, f: impl FnOnce(&mut PlaylistCue)) {

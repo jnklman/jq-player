@@ -74,6 +74,10 @@ const every: { [K in NoticeKind['kind']]: Omit<Extract<NoticeKind, { kind: K }>,
   autosave_failed: { error },
   writer_panicked: {},
   internal_error: {},
+  remote_stopped: { error },
+  remote_listen_failed: { port: 8642, error },
+  remote_clients_not_saved: { error },
+  remote_join_request: { name: 'FOH tablet' },
 };
 
 const notices = Object.entries(every).map(([kind, data]) => ({ level: 'warning', kind, ...data }) as Notice);

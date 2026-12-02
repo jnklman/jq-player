@@ -53,7 +53,7 @@
 
   function openSettings() {
     onclose();
-    ui.settingsOpen = true;
+    ui.settingsOpen = 'device';
   }
 </script>
 

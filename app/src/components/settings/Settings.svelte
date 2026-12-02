@@ -14,6 +14,7 @@
   import MediaTab from './MediaTab.svelte';
   import MidiTab from './MidiTab.svelte';
   import OscTab from './OscTab.svelte';
+  import RemoteTab from './RemoteTab.svelte';
   import RoutingTab from './RoutingTab.svelte';
   import SettingsNav from './SettingsNav.svelte';
   import ShortcutsTab from './ShortcutsTab.svelte';
@@ -35,10 +36,12 @@
     () => draft,
     () => ui.view!,
   );
-  const problems = $derived(tabProblems(ui.view!, draft, setup));
+  const problems = $derived(tabProblems(ui.view!, draft, setup, ui.remoteStatus));
 
   const view = new SettingsView();
   provideSettingsView(view);
+  // Opened for a tab (e.g. the web remote's from the header).
+  if (typeof ui.settingsOpen === 'string') view.tab = ui.settingsOpen;
   let search = $state<HTMLInputElement | null>(null);
   let scroller = $state<HTMLElement | null>(null);
 
@@ -115,6 +118,7 @@
       <ShortcutsTab bind:draft {openMidiPort} />
       <MidiTab bind:draft />
       <OscTab bind:draft />
+      <RemoteTab bind:draft />
       <LibraryTab />
       <UiTab bind:draft />
       <MediaTab bind:draft />

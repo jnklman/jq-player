@@ -163,6 +163,14 @@ export function noticeText(n: Notice): string {
       return t('notice.writer_panicked');
     case 'internal_error':
       return t('notice.internal_error');
+    case 'remote_stopped':
+      return t('notice.remote_stopped', { error: errorText(n.error) });
+    case 'remote_listen_failed':
+      return t('notice.remote_listen_failed', { port: n.port, error: errorText(n.error) });
+    case 'remote_clients_not_saved':
+      return t('notice.remote_clients_not_saved', { error: errorText(n.error) });
+    case 'remote_join_request':
+      return t('notice.remote_join_request', { name: n.name });
   }
 }
 
@@ -204,7 +212,12 @@ export function noticeKey(n: Notice): string {
     case 'relinked_some':
     case 'normalize_waiting':
     case 'writes_pending':
+    case 'remote_clients_not_saved':
       return n.kind;
+    // Whether the web remote runs: the newer state replaces the older.
+    case 'remote_stopped':
+    case 'remote_listen_failed':
+      return 'remote_server';
     default:
       return JSON.stringify(n);
   }

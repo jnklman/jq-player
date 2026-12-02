@@ -83,6 +83,23 @@
   portable .exe (feature `portable`: config, cache and webview data in `jQ Player Data` next to the exe,
   see `app/src-tauri/src/paths.rs`; `install_update` refuses).
 
+- **Web remote** (`app/src-tauri/src/remote/`, `app/src/remote/`): a server on a thread and tokio runtime of its
+  own (`server.rs`, axum) serves `remote.html` (a second Vite entry) and a WebSocket. The show thread feeds it only
+  through `hub.rs` (`watch` channels: latest frame wins, nothing serialized without a client) and never waits for it;
+  calls go into the same request queue as Tauri's commands (`channel.rs`, `Backend`); a reply's `err` and a
+  refused join are the same typed `Error` as a command's rejection (worded by `lib/errors.ts`). What a role may call is a
+  whitelist in `protocol.rs`, checked on the server: never edits, never the host's preview. Devices and roles live
+  in `clients.rs` (`remote-clients.json` in the config folder, only token hashes, plus a device's own keys, set by
+  `set_own_keys` and limited to `REMOTE_ACTIONS`); the token is an HttpOnly cookie,
+  WebSocket and join check `Origin`. The UI reaches the backend only through `lib/transport.ts` (Tauri by default,
+  the remote page's `socket.ts` with `useTransport`); the remote page must not import Tauri or window/edit modules
+  (ESLint `no-restricted-imports` for `src/remote`). Buttons of panels it reuses take `disabled={!canControl()}`
+  (always true in the app). A device's own preview (`render.rs`): the show thread only says how the cue sounds
+  (`PreviewSound`, the same as the host's preview); a thread of the server opens the file itself, renders it with an
+  offline engine into a WAV file (cache folder, `remote-previews`, emptied at start and on `RunEvent::Exit`) and
+  serves it (`/media/<id>.wav`, ranges) while rendering. In a development
+  build the server takes the page from the Vite dev server.
+
 ## Commands
 
 - `cargo test`, `cargo clippy --all-targets`, `cargo fmt`, `cargo coverage` (alias in `.cargo/config.toml`

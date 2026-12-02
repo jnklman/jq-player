@@ -15,15 +15,19 @@
 //             see `setPanelWindows`), `app_focus` (boolean),
 //             `commit_fields` (to every window before it or the program
 //             closes: commit the field being typed in, then `fieldsCommitted`).
-//             `notice`, `close_requested`, `open_requested` and the panel
-//             window events are meant for the main window only; panel
+//             `remote` (RemoteStatus).
+//             `notice`, `close_requested`, `open_requested`, `remote` and the
+//             panel window events are meant for the main window only; panel
 //             windows don't listen to them.
+// - Transport: `lib/transport.ts`. On the remote page (`src/remote`) the same commands and events go over a
+//             WebSocket; the server lets only `get_show`, `get_language`, `action`, `stopwatch`, `set_own_keys` and
+//             `local_preview` through, by the device's role (`app/src-tauri/src/remote/protocol.rs`), and sends `show`, `state` and
+//             `language_changed`.
 //
 // Types mirror the Rust serde types in crates/jq-show/src/model.rs,
 // crates/jq-core/src/runner.rs and app/src-tauri/src/session.rs.
 
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke, listen, type UnlistenFn } from './transport';
 
 export type CueId = string;
 
@@ -665,6 +669,84 @@ export interface LocalSettings {
   layout: unknown;
   /** Set with `setSelectionMode`. */
   selection_mode: SelectionMode;
+  /** The remote control: a web page for other devices on the network (see `RemoteStatus`). */
+  remote: RemoteSettings;
+}
+
+/** The remote-control server; it runs without a show too, as last set. Port 1–65535 (`setSettings` refuses 0); a port
+ * taken by another program gives a warning and `RemoteStatus.error`. Default off, port 8642. */
+export interface RemoteSettings {
+  enabled: boolean;
+  port: number;
+  /** Devices allowed to preview (`RemoteClient.preview`) may do so only while no cue runs. Default true. */
+  preview_idle_only: boolean;
+}
+
+/** What a device may do: `pending` asked and sees nothing, `view` watches, `control` also operates (GO, stops,
+ * playhead, stopwatches; never edits, never the host's preview). */
+export type RemoteRole = 'pending' | 'view' | 'control';
+
+/** A device of the remote control: let in (`view`/`control`, kept across restarts) or asking (`pending`, until
+ * answered or the program ends). */
+export interface RemoteClient {
+  id: string;
+  name: string;
+  role: RemoteRole;
+  /** Open pages (one device may have it open twice). */
+  connected: number;
+  /** Network address of its last connection. */
+  address: string | null;
+  /** Milliseconds since 1970 of its last connection or request; null before one since the program started. */
+  last_seen: number | null;
+  /** A request named like a device let in before: probably that one with a new cookie (the host's address changed,
+   * browser data deleted). */
+  known_name: boolean;
+  /** Keys of its own for the show's global actions (in place of `settings.keys`, see `setOwnKeys`); null = the
+   * host's. */
+  keys: KeyBinding[] | null;
+  /** May preview cues on the device (`localPreview`); off unless the host allows it. */
+  preview: boolean;
+}
+
+/** A cue's preview for a remote device, rendered as it is played (`localPreview`). */
+export interface LocalPreview {
+  id: string;
+  /** Of the WAV, on the remote server (`/media/<id>.wav`); the device's cookie goes along. */
+  url: string;
+  /** Seconds. */
+  duration: number;
+}
+
+/** How far a remote device's preview is rendered (`preview_progress`, every second of sound and at the end). The
+ * player can only move to what is rendered: a request past it waits. */
+export interface PreviewProgress {
+  /** Of the preview (`LocalPreview.id`). */
+  id: string;
+  /** Seconds from the start. */
+  rendered: number;
+  done: boolean;
+  /** It stopped with an error; the rest never comes. */
+  failed: boolean;
+}
+
+/** An address of this machine the remote page is reached at. */
+export interface RemoteAddress {
+  /** Network interface ("Ethernet", "wlan0"). */
+  interface: string;
+  /** `http://<ip>:<port>/`. */
+  url: string;
+  /** The URL as a QR code: an SVG document (black on white). */
+  qr_svg: string;
+}
+
+/** The server and its devices (`getRemote`, then `remote` events). */
+export interface RemoteStatus {
+  /** Port it listens on, on every network interface; null = off. */
+  listening: number | null;
+  /** Why it does not listen although it should (port taken, stopped by an error); worded by `noticeText`. */
+  error: RemoteNotice | null;
+  /** Let-in devices first, then requests, each in the order they came. */
+  clients: RemoteClient[];
 }
 
 /** A panel window: a normal window, or an overlay that stays above other programs and is not in the taskbar. */
@@ -1038,6 +1120,7 @@ export type CommandError =
   | { kind: 'msc_device' }
   | { kind: 'buffer_size'; min: number; max: number }
   | { kind: 'osc_port' }
+  | { kind: 'remote_port' }
   | { kind: 'channels_from_one' }
   | { kind: 'min_channels' }
   | { kind: 'settings_show_mode_locked' }
@@ -1053,6 +1136,22 @@ export type CommandError =
       limit: number;
       set: boolean;
     }
+  // Web remote
+  /** The device's role does not allow the call, or no device may make it. */
+  | { kind: 'remote_not_allowed' }
+  | { kind: 'remote_bad_call'; error: string }
+  | { kind: 'remote_crashed' }
+  | { kind: 'remote_too_many_requests' }
+  | { kind: 'remote_name_missing' }
+  | { kind: 'remote_bad_role' }
+  | { kind: 'remote_unknown_client' }
+  /** Previews only while no cue runs (`RemoteSettings.preview_idle_only`). */
+  | { kind: 'remote_preview_busy' }
+  | { kind: 'remote_preview_slow' }
+  /** A device's own keys are only for the actions of the whole show. */
+  | { kind: 'remote_key_action'; action: ControlAction }
+  | { kind: 'preview_not_sound' }
+  | { kind: 'preview_placeholder' }
   // Updates
   | { kind: 'update_check_failed'; error: string }
   | { kind: 'update_install_failed'; error: string }
@@ -1346,8 +1445,9 @@ export interface RuntimeState {
   imports: { file: string; progress: number }[];
   /** A search for missing files (`relink`) is under way; its repairs arrive as a new `show`. */
   searching: boolean;
-  /** The show's stopwatches in its order; `elapsed` in seconds since the last reset, `remaining` a countdown's time
-   * left (`countdown − elapsed`, negative in overtime; null for one counting up). */
+  /** The show's stopwatches in its order, in whole seconds as shown (so the state changes only once a second while
+   * one runs): `elapsed` since the last reset (rounded down), `remaining` a countdown's time left (rounded up, 0 for
+   * the second it runs out, negative in overtime; null for one counting up). */
   stopwatches: { id: string; elapsed: number; remaining: number | null; running: boolean }[];
 }
 
@@ -1461,7 +1561,17 @@ export type NoticeKind =
   | { kind: 'settings_not_saved'; error: Detail }
   | { kind: 'autosave_failed'; error: Detail }
   | { kind: 'writer_panicked' }
-  | { kind: 'internal_error' };
+  | { kind: 'internal_error' }
+  | RemoteNotice
+  | { kind: 'remote_clients_not_saved'; error: Detail }
+  /** A device asks to be let in. */
+  | { kind: 'remote_join_request'; name: string };
+
+/** Why the web remote does not listen although it should (also `RemoteStatus.error`). */
+export type RemoteNotice =
+  | { kind: 'remote_stopped'; error: Detail }
+  /** It could not start on `port` (e.g. taken by another program). */
+  | { kind: 'remote_listen_failed'; port: number; error: Detail };
 
 export type Action =
   | { action: 'go' }
@@ -2061,6 +2171,27 @@ export const api = {
   appFocused: () => invoke<boolean>('app_focused'),
   /** Brings the main window to the front. */
   focusMain: () => invoke<void>('focus_main'),
+  /** The remote-control server and its devices; works without a show. */
+  getRemote: () => invoke<RemoteStatus>('get_remote'),
+  /** Lets a device in as `view` or `control`, or changes its role (also in show mode: it is part of operating). Its
+   * page follows at once. */
+  setRemoteClient: (id: string, role: 'view' | 'control') => invoke<void>('set_remote_client', { id, role }),
+  /** The addresses (IPv4) of this machine's network interfaces with the server's port; empty while it is off. */
+  remoteInfo: () => invoke<RemoteAddress[]>('remote_info'),
+  /** Removes a device or turns its request down; its pages are disconnected and it has to ask again. */
+  removeRemoteClient: (id: string) => invoke<void>('remove_remote_client', { id }),
+  /** Gives a device keys of its own (see `setOwnKeys`), or with null the host's again. */
+  setRemoteKeys: (id: string, keys: KeyBinding[] | null) => invoke<void>('set_remote_keys', { id, keys }),
+  /** Remote page only, role `control`: the device's own keys, which replace the host's there; only for the show's
+   * global actions (`REMOTE_ACTIONS` in `src/remote/keys.ts`) and by the rules of `settings.keys`, else refused
+   * with the reason. null = the host's again. */
+  setOwnKeys: (keys: KeyBinding[] | null) => invoke<void>('set_own_keys', { keys }),
+  /** Lets a device preview cues on itself (`localPreview`), or no longer; who may, can also keep their sound. */
+  setRemotePreview: (id: string, allowed: boolean) => invoke<void>('set_remote_preview', { id, allowed }),
+  /** Remote page only, if the host lets the device preview (`RemoteClient.preview`): a sound cue rendered as the
+   * host's preview plays it (part, level, balance, speed, pitch; no fades, loops or other cues), at most 20 minutes.
+   * Refused while cues run if `RemoteSettings.preview_idle_only`. A new one replaces the device's last. */
+  localPreview: (cue: CueId) => invoke<LocalPreview>('local_preview', { cue }),
   /** Output devices of `host` (default: system host); may take a moment. */
   audioDevices: (host?: string) => invoke<AudioDevices>('audio_devices', { host: host ?? null }),
   // Cue libraries; they work without a show. Changes also come to every window as `libraries`.
@@ -2104,41 +2235,42 @@ export const api = {
 export const events = {
   /** The language setting changed (`setSettings`); sent to all windows. */
   onLanguageChanged: (handler: (info: LanguageInfo) => void): Promise<UnlistenFn> =>
-    listen<LanguageInfo>('language_changed', (e) => handler(e.payload)),
+    listen<LanguageInfo>('language_changed', handler),
   /** To every window after every change; see `ShowEvent`. */
-  onShow: (handler: (event: ShowEvent) => void): Promise<UnlistenFn> =>
-    listen<ShowEvent>('show', (e) => handler(e.payload)),
+  onShow: (handler: (event: ShowEvent) => void): Promise<UnlistenFn> => listen<ShowEvent>('show', handler),
   /** Sent only when the state changed (up to 20 times a second), and with `getShow`. */
-  onState: (handler: (state: RuntimeState) => void): Promise<UnlistenFn> =>
-    listen<RuntimeState>('state', (e) => handler(e.payload)),
-  onNotice: (handler: (notice: Notice) => void): Promise<UnlistenFn> =>
-    listen<Notice>('notice', (e) => handler(e.payload)),
+  onState: (handler: (state: RuntimeState) => void): Promise<UnlistenFn> => listen<RuntimeState>('state', handler),
+  onNotice: (handler: (notice: Notice) => void): Promise<UnlistenFn> => listen<Notice>('notice', handler),
   onCloseRequested: (handler: (check: CloseCheck) => void): Promise<UnlistenFn> =>
-    listen<CloseCheck>('close_requested', (e) => handler(e.payload)),
+    listen<CloseCheck>('close_requested', handler),
   /** The start-up check (setting `check_updates`) found a newer release; sent once, never while installing. */
   onUpdateAvailable: (handler: (info: UpdateInfo) => void): Promise<UnlistenFn> =>
-    listen<UpdateInfo>('update_available', (e) => handler(e.payload)),
+    listen<UpdateInfo>('update_available', handler),
   /** Download progress of `installUpdate`; `total` is null if the server does not tell the size. */
   onUpdateProgress: (handler: (progress: UpdateProgress) => void): Promise<UnlistenFn> =>
-    listen<UpdateProgress>('update_progress', (e) => handler(e.payload)),
+    listen<UpdateProgress>('update_progress', handler),
   /** The cue libraries or their preferences changed (install, remove, favorites, recently used); to every window. */
   onLibraries: (handler: (view: LibrariesView) => void): Promise<UnlistenFn> =>
-    listen<LibrariesView>('libraries', (e) => handler(e.payload)),
+    listen<LibrariesView>('libraries', handler),
   /** A library file was opened from outside (double-click while running): show it and offer to install it. */
   onLibraryRequested: (handler: (path: string) => void): Promise<UnlistenFn> =>
-    listen<string>('library_requested', (e) => handler(e.payload)),
+    listen<string>('library_requested', handler),
   /** Open it like `openShow`, asking first; the backend opens nothing itself. */
-  onOpenRequested: (handler: (path: string) => void): Promise<UnlistenFn> =>
-    listen<string>('open_requested', (e) => handler(e.payload)),
+  onOpenRequested: (handler: (path: string) => void): Promise<UnlistenFn> => listen<string>('open_requested', handler),
   /** A panel window was moved or resized; may come many times a second while dragging. */
   onPanelWindowMoved: (handler: (rect: PanelWindowRect) => void): Promise<UnlistenFn> =>
-    listen<PanelWindowRect>('panel_window_moved', (e) => handler(e.payload)),
+    listen<PanelWindowRect>('panel_window_moved', handler),
   /** The operator closed a panel window (its × or Alt+F4); not sent when `setPanelWindows` closes it. */
   onPanelWindowClosed: (handler: (panel: string) => void): Promise<UnlistenFn> =>
-    listen<{ panel: string }>('panel_window_closed', (e) => handler(e.payload.panel)),
+    listen<{ panel: string }>('panel_window_closed', (closed) => handler(closed.panel)),
   /** To every window before the program or a panel window closes; answer with `fieldsCommitted`. */
   onCommitFields: (handler: () => void): Promise<UnlistenFn> => listen<null>('commit_fields', () => handler()),
+  /** The remote control changed: a device asked, connected, left or got another role, or the server started or
+   * stopped. Main window only. */
+  onRemote: (handler: (status: RemoteStatus) => void): Promise<UnlistenFn> => listen<RemoteStatus>('remote', handler),
   /** Whether any window of the app has the keyboard focus; sent once it settled (not while moving between them). */
-  onAppFocus: (handler: (focused: boolean) => void): Promise<UnlistenFn> =>
-    listen<boolean>('app_focus', (e) => handler(e.payload)),
+  onAppFocus: (handler: (focused: boolean) => void): Promise<UnlistenFn> => listen<boolean>('app_focus', handler),
+  /** Remote page only: how far the device's preview is rendered. */
+  onPreviewProgress: (handler: (progress: PreviewProgress) => void): Promise<UnlistenFn> =>
+    listen<PreviewProgress>('preview_progress', handler),
 };

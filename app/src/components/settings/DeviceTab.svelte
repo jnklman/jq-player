@@ -10,7 +10,6 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { liveNumber } from '../../lib/input';
   import { KEEP_ALIVE_RANGE, positiveOrNull } from '../../lib/settings';
-  import { settingsView } from '../../lib/settingsView.svelte';
   import { ui } from '../../lib/store.svelte';
   import { check, hint } from '../../lib/ui';
   import SliderField from '../fields/SliderField.svelte';
@@ -19,41 +18,28 @@
   import SettingGroup from './SettingGroup.svelte';
   import SettingRow from './SettingRow.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
+  import StatusBar from './StatusBar.svelte';
 
   // Host, device, channel count and buffer size.
   let { draft = $bindable(), setup }: { draft: LocalSettings; setup: AudioSetup } = $props();
 
   const view = $derived(ui.view!);
-  const settings = settingsView();
 </script>
 
 <SettingsPanel tab="device" description={t('device.description')}>
-  {#if !settings.searching}
-    <div
-      class={[
-        'flex flex-wrap items-center gap-2.5 rounded-lg border bg-panel-2 px-3 py-2.5 text-xs text-fg-2 tabular-nums',
-        view.audio_error ? 'border-stop-line' : 'border-line',
-      ]}
-    >
-      <span
-        class={[
-          'size-2 shrink-0 rounded-full',
-          view.audio_error ? 'bg-stop-soft ring-3 ring-stop-soft/15' : 'bg-go ring-3 ring-go/15',
-        ]}
-      ></span>
-      {#if view.audio_error}
-        <span class="text-stop-soft">{t('device.unavailable', { error: errorText(view.audio_error) })}</span>
-      {:else}
-        {t('device.running')} · {view.audio.sample_rate} Hz · {t('header.channels', { count: view.audio.channels })}
-        {#if view.audio_frames !== null}
-          · {t('device.frames', { frames: view.audio_frames, latency: setup.latency(view.audio_frames) })}
-          {#if view.settings.buffer_frames !== null && view.settings.buffer_frames !== view.audio_frames && view.audio.host !== 'JACK'}
-            <span class="text-fade-soft">· {t('device.requested', { frames: view.settings.buffer_frames })}</span>
-          {/if}
+  <StatusBar state={view.audio_error ? 'error' : 'running'}>
+    {#if view.audio_error}
+      <span class="text-stop-soft">{t('device.unavailable', { error: errorText(view.audio_error) })}</span>
+    {:else}
+      {t('device.running')} · {view.audio.sample_rate} Hz · {t('header.channels', { count: view.audio.channels })}
+      {#if view.audio_frames !== null}
+        · {t('device.frames', { frames: view.audio_frames, latency: setup.latency(view.audio_frames) })}
+        {#if view.settings.buffer_frames !== null && view.settings.buffer_frames !== view.audio_frames && view.audio.host !== 'JACK'}
+          <span class="text-fade-soft">· {t('device.requested', { frames: view.settings.buffer_frames })}</span>
         {/if}
       {/if}
-    </div>
-  {/if}
+    {/if}
+  </StatusBar>
   <SettingGroup>
     <SettingRow label={t('device.host')} keywords={t('device.host_keywords')}>
       <SimpleSelect

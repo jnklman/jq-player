@@ -9,8 +9,8 @@
   import { controlStatus, isControl, typeColors, typeLabel } from '../lib/control';
   import { fmtSecs } from '../lib/format';
   import { t } from '../lib/i18n/index.svelte';
-  import { boundKeys } from '../lib/keys.svelte';
-  import { allCues, cueById, cues, previousOf, ui } from '../lib/store.svelte';
+  import { boundKeys, keyboard } from '../lib/keys.svelte';
+  import { allCues, canControl, cueById, cues, globalKeys, previousOf, ui } from '../lib/store.svelte';
   import { tw } from '../lib/ui';
   import PanelFrame from './layout/PanelFrame.svelte';
 
@@ -67,40 +67,52 @@
     return { text: `${typeLabel(next)} ${status.text}`, color: typeColors[next.type] };
   });
 
-  // The keys as set in the settings. The pause button toggles, so a key that only pauses or only resumes counts
+  // The keys as set in the settings (or for this remote device). The pause button toggles, so a key that only pauses or only resumes counts
   // when it fits; the stop button stops at once, so without a key of its own it shows the panic key (Esc).
-  const keys = $derived(ui.view?.settings.keys ?? []);
-  const goKeys = $derived(boundKeys(keys, 'go'));
-  const fadeKeys = $derived(boundKeys(keys, 'fade_all'));
-  const pauseKeys = $derived(boundKeys(keys, 'toggle_pause_all', resumes ? 'resume_all' : 'pause_all'));
-  const stopKeys = $derived(boundKeys(keys, 'stop_all', 'panic'));
+  // None without a physical keyboard (a phone or tablet): there they would only take room.
+  const keys = $derived(globalKeys());
+  const shown = (text: string) => (keyboard.present ? text : '');
+  const goKeys = $derived(shown(boundKeys(keys, 'go')));
+  const fadeKeys = $derived(shown(boundKeys(keys, 'fade_all')));
+  const pauseKeys = $derived(shown(boundKeys(keys, 'toggle_pause_all', resumes ? 'resume_all' : 'pause_all')));
+  const stopKeys = $derived(shown(boundKeys(keys, 'stop_all', 'panic')));
+
+  // With a keyboard an unbound button keeps an empty second line, so all labels line up; without one there are no
+  // keys at all, so the line is left out and the label sits in the middle.
+  const hint = (text: string) => text || (keyboard.present ? '\u00a0' : '');
+  const goHint = $derived(hint(rejected ? t('transport.too_fast') : goKeys));
+  const pauseHint = $derived(hint(pauseKeys));
+  const stopHint = $derived(hint(stopKeys));
 
   const sub = tw`text-xs font-medium tracking-normal`;
-  // Equally wide; in a narrow panel the label wraps instead of overflowing. Stacked (portrait) they are lower, so
-  // the panel doesn't take the whole height.
-  const stopButton = tw`min-h-16 min-w-0 px-2 text-center text-[17px] leading-tight whitespace-normal @[40rem]:min-h-24 @[60rem]:min-w-30`;
+  // Equally wide; in a narrow panel the label wraps instead of overflowing. Under GO (portrait) they are lower and
+  // smaller, so the panel doesn't take the whole height.
+  const stopButton = tw`min-h-16 min-w-0 px-2 text-center text-[15px] leading-tight whitespace-normal @[40rem]:min-h-24 @[40rem]:text-[17px] @[60rem]:min-w-30`;
 </script>
 
 <!-- Laid out by the panel's width: in one row where all fits; else the next cue on top and all buttons
-     in a row below it; in a narrow (portrait) panel the next cue and each button in a row of its own. -->
+     in a row below it; in a narrow (portrait) panel the next cue, GO and the three stop buttons in a row each. -->
 <PanelFrame title={t('transport.title')} fit>
   <div class="@container">
     <div
-      class="grid grid-cols-1 gap-3 px-4 py-3 @[40rem]:grid-cols-[minmax(200px,2fr)_repeat(3,minmax(0,1fr))] @[60rem]:grid-cols-[auto_minmax(0,1fr)_repeat(3,auto)]"
+      class="grid grid-cols-3 gap-3 px-4 py-3 @[40rem]:grid-cols-[minmax(200px,2fr)_repeat(3,minmax(0,1fr))] @[60rem]:grid-cols-[auto_minmax(0,1fr)_repeat(3,auto)]"
     >
       <Button
         variant="go"
         size="transport"
-        class={['text-[34px] tracking-[2px] @[60rem]:min-w-50', rejected && 'ring-4 ring-stop-soft']}
-        disabled={!next}
+        class={[
+          'col-span-3 text-[34px] tracking-[2px] @[40rem]:col-span-1 @[60rem]:min-w-50',
+          rejected && 'ring-4 ring-stop-soft',
+        ]}
+        disabled={!next || !canControl()}
         onclick={() => api.action({ action: 'go' })}
       >
-        GO<span class={sub}>{rejected ? t('transport.too_fast') : goKeys || '\u00a0'}</span>
+        GO{#if goHint}<span class={sub}>{goHint}</span>{/if}
       </Button>
 
       <!-- Fixed-height rows that never wrap, so stepping through cues doesn't shift the layout. -->
       <div
-        class="order-first flex min-w-0 flex-col justify-center gap-1.5 rounded-xl border border-input bg-secondary px-4.5 py-3.5 @[40rem]:col-span-4 @[60rem]:order-none @[60rem]:col-span-1"
+        class="order-first col-span-3 flex min-w-0 flex-col justify-center gap-1.5 rounded-xl border border-input bg-secondary px-4.5 py-3.5 @[40rem]:col-span-4 @[60rem]:order-none @[60rem]:col-span-1"
       >
         <div class="flex h-5 min-w-0 items-center gap-2">
           <span class="shrink-0 text-[11px] font-semibold tracking-[1px] text-muted-foreground uppercase">
@@ -144,19 +156,34 @@
         </div>
       </div>
 
-      <Button variant="fade" size="transport" class={stopButton} onclick={() => api.action({ action: 'fade_all' })}>
+      <Button
+        variant="fade"
+        size="transport"
+        class={stopButton}
+        disabled={!canControl()}
+        onclick={() => api.action({ action: 'fade_all' })}
+      >
         {t('action.fade_all')}<span class={sub}>{fadeKeys ? `${fadeKeys} · ` : ''}{fmtSecs(fadeAll)}</span>
       </Button>
       <Button
         variant="pause"
         size="transport"
         class={stopButton}
+        disabled={!canControl()}
         onclick={() => api.action({ action: 'toggle_pause_all' })}
       >
-        {resumes ? t('action.resume_all') : t('action.pause_all')}<span class={sub}>{pauseKeys || '\u00a0'}</span>
+        {resumes ? t('action.resume_all') : t('action.pause_all')}{#if pauseHint}<span class={sub}>
+            {pauseHint}
+          </span>{/if}
       </Button>
-      <Button variant="stop" size="transport" class={stopButton} onclick={() => api.action({ action: 'stop_all' })}>
-        {t('action.stop_all')}<span class={sub}>{stopKeys || '\u00a0'}</span>
+      <Button
+        variant="stop"
+        size="transport"
+        class={stopButton}
+        disabled={!canControl()}
+        onclick={() => api.action({ action: 'stop_all' })}
+      >
+        {t('action.stop_all')}{#if stopHint}<span class={sub}>{stopHint}</span>{/if}
       </Button>
     </div>
   </div>

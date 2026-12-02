@@ -1474,6 +1474,9 @@ impl Session {
         if settings.osc_listen == Some(0) {
             return Err(AppError::OscPort.into());
         }
+        if settings.remote.port == 0 {
+            return Err(AppError::RemotePort.into());
+        }
         if settings.outputs.values().any(|&c| c == 0) || settings.preview_channel == Some(0) {
             return Err(AppError::ChannelsFromOne.into());
         }
@@ -1616,6 +1619,21 @@ impl Session {
     /// disk here (layout, selection mode and the like change mid-show too).
     /// Only the newest of several queued states is written; a failure comes
     /// back as a notice from the writer.
+    pub fn settings(&self) -> &LocalSettings {
+        &self.settings
+    }
+
+    /// How cue `id` sounds in a remote device's preview, which the remote
+    /// server renders itself, and whether cues run (it then renders gently);
+    /// refused while cues run if the settings say so.
+    pub fn remote_preview(&self, id: CueId) -> Result<(jq_core::PreviewSound, bool), Error> {
+        let busy = !self.runner.is_idle();
+        if self.settings.remote.preview_idle_only && busy {
+            return Err(AppError::RemotePreviewBusy.into());
+        }
+        Ok((self.runner.preview_sound(id)?, busy))
+    }
+
     fn save_settings(&self) {
         let (settings, path, show) =
             (self.settings.clone(), self.settings_path.clone(), self.file.show.id.to_string());
@@ -4336,8 +4354,7 @@ mod tests {
         old.carry_over(&mut new);
         let later = start + Duration::from_secs(90);
         let w = &new.state(later).stopwatches[0];
-        assert!(w.running && (w.elapsed - 90.0).abs() < 1e-6, "{:?}", (w.running, w.elapsed));
-        assert_eq!(w.remaining.map(f64::round), Some(510.0));
+        assert_eq!((w.running, w.elapsed, w.remaining), (true, 90, Some(510)));
     }
 
     #[test]

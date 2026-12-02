@@ -273,6 +273,24 @@ pub enum Notice {
     },
     WriterPanicked,
     InternalError,
+
+    // Web remote
+    /// The server stopped while running; `error` as with `LearnFailed`.
+    RemoteStopped {
+        error: Detail,
+    },
+    /// The server could not start on `port` (e.g. taken by another program).
+    RemoteListenFailed {
+        port: u16,
+        error: Detail,
+    },
+    RemoteClientsNotSaved {
+        error: Detail,
+    },
+    /// A device asks to be let in.
+    RemoteJoinRequest {
+        name: String,
+    },
 }
 
 impl Notice {
@@ -295,7 +313,8 @@ impl Notice {
             | SearchAborted
             | StartupOpenFailed { .. }
             | WriterPanicked
-            | InternalError => Level::Error,
+            | InternalError
+            | RemoteStopped { .. } => Level::Error,
             _ => Level::Warning,
         }
     }

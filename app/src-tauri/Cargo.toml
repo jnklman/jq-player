@@ -32,8 +32,24 @@ jq-library = { path = "../../crates/jq-library" }
 jq-media = { path = "../../crates/jq-media" }
 jq-midi = { path = "../../crates/jq-midi" }
 jq-show = { path = "../../crates/jq-show" }
+# Remote control (src/remote): web page and WebSocket for other devices, on a
+# thread and runtime of their own (tokio is in the tree via Tauri).
+axum = { version = "0.8", default-features = false, features = ["ws", "tokio", "http1", "json"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+getrandom = "0.3"
+sha2 = "0.11"
+# The addresses the remote page is reached at, and a QR code of each.
+if-addrs = "0.15"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# A preview's WAV, sent while it is rendered (already in the tree via axum).
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
+[dev-dependencies]
+# A WebSocket client for the remote server's tests.
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
+tokio = { version = "1", features = ["io-util"] }
 
 # ASIO host on Windows, see crates/jq-audio/Cargo.toml.
 [features]

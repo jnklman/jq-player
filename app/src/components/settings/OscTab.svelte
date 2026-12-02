@@ -3,6 +3,7 @@
   import { Kbd } from '$lib/components/ui/kbd';
 
   import type { LocalSettings } from '../../lib/api';
+  import { errorText } from '../../lib/errors';
   import { t } from '../../lib/i18n/index.svelte';
   import { liveNumber } from '../../lib/input';
   import { positiveOrNull } from '../../lib/settings';
@@ -11,6 +12,7 @@
   import SettingRow from './SettingRow.svelte';
   import SettingsBadge from './SettingsBadge.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
+  import StatusBar from './StatusBar.svelte';
 
   // The OSC port this machine listens on, and its own addresses of the show's devices.
   let { draft = $bindable() }: { draft: LocalSettings } = $props();
@@ -27,33 +29,31 @@
   ];
 </script>
 
-<SettingsPanel tab="osc">
+<SettingsPanel tab="osc" description={t('osc_tab.description')}>
+  <StatusBar state={view.osc.error ? 'error' : view.osc.listening ? 'running' : 'off'}>
+    {#if view.osc.error}
+      <span class="text-stop-soft">{t('osc_tab.error_retry', { error: errorText(view.osc.error) })}</span>
+    {:else if view.osc.listening}
+      {t('osc_tab.listening', { port: view.osc.listening })}
+    {:else}
+      {t('osc_tab.not_listening')}
+    {/if}
+  </StatusBar>
   <SettingGroup title={t('osc_tab.receive')}>
     <SettingRow label={t('midi_tab.port')} keywords={t('osc_tab.port_keywords')}>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <Input
-          class="w-24"
-          type="number"
-          min="1"
-          max="65535"
-          placeholder={t('common.off')}
-          aria-label={t('osc_tab.port_label')}
-          value={draft.osc_listen ?? ''}
-          {...liveNumber(
-            () => draft.osc_listen,
-            (text) => (draft.osc_listen = positiveOrNull(text)),
-          )}
-        />
-        <span
-          class={[
-            'text-xs',
-            view.osc.error ? 'text-stop-soft' : view.osc.listening ? 'text-go' : 'text-muted-foreground',
-          ]}
-        >
-          {view.osc.error ??
-            (view.osc.listening ? t('osc_tab.listening', { port: view.osc.listening }) : t('osc_tab.not_listening'))}
-        </span>
-      </div>
+      <Input
+        class="w-24"
+        type="number"
+        min="1"
+        max="65535"
+        placeholder={t('common.off')}
+        aria-label={t('osc_tab.port_label')}
+        value={draft.osc_listen ?? ''}
+        {...liveNumber(
+          () => draft.osc_listen,
+          (text) => (draft.osc_listen = positiveOrNull(text)),
+        )}
+      />
     </SettingRow>
     <SettingRow label={t('osc_tab.commands')} keywords={t('osc_tab.commands_keywords')}>
       <div class="flex flex-wrap gap-1.5 pt-1">

@@ -173,6 +173,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.buffer_size', { min: e.min, max: e.max });
     case 'osc_port':
       return t('error.osc_port');
+    case 'remote_port':
+      return t('error.remote_port');
     case 'channels_from_one':
       return t('error.channels_from_one');
     case 'min_channels':
@@ -193,6 +195,30 @@ function commandErrorText(e: CommandError): string {
       };
       return e.set ? t('error.pair_missing_set', params) : t('error.pair_missing_has', params);
     }
+    case 'remote_not_allowed':
+      return t('error.remote_not_allowed');
+    case 'remote_bad_call':
+      return t('error.remote_bad_call', { error: e.error });
+    case 'remote_crashed':
+      return t('error.remote_crashed');
+    case 'remote_too_many_requests':
+      return t('error.remote_too_many_requests');
+    case 'remote_name_missing':
+      return t('error.remote_name_missing');
+    case 'remote_bad_role':
+      return t('error.remote_bad_role');
+    case 'remote_unknown_client':
+      return t('error.remote_unknown_client');
+    case 'remote_preview_busy':
+      return t('error.remote_preview_busy');
+    case 'remote_preview_slow':
+      return t('error.remote_preview_slow');
+    case 'remote_key_action':
+      return t('error.remote_key_action', { action: actionName(e.action) });
+    case 'preview_not_sound':
+      return t('error.preview_not_sound');
+    case 'preview_placeholder':
+      return t('notice.preview_placeholder');
     case 'update_check_failed':
       return t('error.update_check_failed', { error: e.error });
     case 'update_install_failed':

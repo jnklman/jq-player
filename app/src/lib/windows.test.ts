@@ -132,14 +132,14 @@ describe('a panel window', () => {
   it('forwards dialogs opened in a panel window to the main window', async () => {
     forwardDialogs();
     ui.waveformOpen = 'cue';
-    ui.settingsOpen = true;
+    ui.settingsOpen = 'remote';
     await settle();
     expect(ui.waveformOpen).toBeNull();
     expect(ui.settingsOpen).toBe(false);
     expect(sentToMain().map((args) => args.payload)).toEqual(
       expect.arrayContaining([
         { dialog: 'waveformOpen', value: 'cue' },
-        { dialog: 'settingsOpen', value: true },
+        { dialog: 'settingsOpen', value: 'remote' },
       ]),
     );
   });
