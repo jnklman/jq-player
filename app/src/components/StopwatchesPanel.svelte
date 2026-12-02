@@ -14,6 +14,8 @@
 
   // The show's stopwatches and countdowns large, e.g. as an overlay on the
   // second screen; the header shows them small. They run in the backend, also without the UI.
+  // A row wraps the buttons under the time where both don't fit: the column is at least as wide as the time, while
+  // the name (`w-0 min-w-full`) takes the column's width without widening it and is truncated.
   const watches = $derived(watchViews());
 </script>
 
@@ -23,8 +25,10 @@
       <div class="flex flex-col gap-3 px-4 py-3">
         {#each watches as watch (watch.id)}
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div class="flex min-w-0 flex-1 flex-col">
-              <span class={['truncate text-[13px] font-semibold', !watch.running && 'text-muted-foreground']}>
+            <div class="flex flex-1 flex-col">
+              <span
+                class={['w-0 min-w-full truncate text-[13px] font-semibold', !watch.running && 'text-muted-foreground']}
+              >
                 {watch.name}{#if watch.overtime}<span class="font-normal text-stop-soft">
                     · {t('stopwatches.overtime')}
                   </span>{/if}
@@ -38,7 +42,7 @@
                 {watch.time}
               </span>
             </div>
-            <div class="flex gap-1.5">
+            <div class="flex flex-wrap gap-1.5">
               {#if watch.running}
                 <Button disabled={!canControl()} onclick={() => attempt(api.stopwatch(watch.id, 'stop'))}>
                   <Pause class="size-3.5" />

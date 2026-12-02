@@ -24,14 +24,15 @@
   import { remote, setLocked } from './remote.svelte';
   import RemoteCueList from './RemoteCueList.svelte';
 
-  // The remote page: a status bar, then the panels laid out by the screen. A phone (portrait) has the transport on
-  // top and the rest in tabs; a tablet in portrait running cues and cue list side by side under it; a wide screen the
-  // cue list on the left and the transport, running cues and notes stacked on the right. Without a connection
+  // The remote page: a status bar, then the panels laid out by the screen, every panel reachable on every size. Up to
+  // a tablet the transport is on top and the rest in tabs (stacked panels leave each too little height under the
+  // transport's buttons); a wide screen has the cue list on the left and the transport on the right, over the other
+  // panels stacked where the screen is tall enough and in tabs where not (a tablet in landscape). Without a connection
   // everything is covered: frozen times would mislead.
 
   type Tab = 'active' | 'cues' | 'playhead' | 'stopwatches';
   let tab = $state<Tab>('active');
-  const tabs: { id: Tab; key: 'active.title' | 'cuelist.title' | 'playhead.title' | 'stopwatches.title' }[] = [
+  const allTabs: { id: Tab; key: 'active.title' | 'cuelist.title' | 'playhead.title' | 'stopwatches.title' }[] = [
     { id: 'active', key: 'active.title' },
     { id: 'cues', key: 'cuelist.title' },
     { id: 'playhead', key: 'playhead.title' },
@@ -48,9 +49,14 @@
     if (!keysOffered) keysOpen = false;
   });
 
-  // Tailwind's `lg` and `md`; one layout is rendered, not three hidden ones following every state.
+  const hasWatches = $derived(!!ui.view?.show.stopwatches.length);
+
+  // Tailwind's `lg`; one layout is rendered, not several hidden ones following every state.
   const wide = new MediaQuery('(min-width: 64rem)');
-  const medium = new MediaQuery('(min-width: 48rem)');
+  const tall = new MediaQuery('(min-height: 56rem)');
+  // Beside the cue list it has no tab of its own.
+  const tabs = $derived(wide.current ? allTabs.filter((item) => item.id !== 'cues') : allTabs);
+  const shown = $derived(tabs.some((item) => item.id === tab) ? tab : 'active');
 
   let now = $state(new Date());
   $effect(() => {
@@ -63,6 +69,33 @@
 </script>
 
 <svelte:window onkeydown={onRemoteKey} />
+
+{#snippet tabbed()}
+  <ToggleGroup.Root
+    type="single"
+    value={shown}
+    onValueChange={(value) => value && (tab = value as Tab)}
+    class="w-full"
+    aria-label={t('remote.views')}
+  >
+    {#each tabs as item (item.id)}
+      <ToggleGroup.Item value={item.id} class="min-w-0 flex-1 truncate px-1 text-xs">
+        {t(item.key)}
+      </ToggleGroup.Item>
+    {/each}
+  </ToggleGroup.Root>
+  <div class="min-h-0 flex-1">
+    {#if shown === 'active'}
+      <ActiveCues />
+    {:else if shown === 'cues'}
+      <RemoteCueList />
+    {:else if shown === 'playhead'}
+      <PlayheadCue />
+    {:else}
+      <StopwatchesPanel />
+    {/if}
+  </div>
+{/snippet}
 
 <Tooltip.Provider delayDuration={500} ignoreNonKeyboardFocus>
   <div class="flex h-dvh touch-manipulation flex-col bg-canvas text-fg [-webkit-tap-highlight-color:transparent]">
@@ -111,52 +144,27 @@
           <div class="m-auto p-4 text-[13px] text-muted-foreground">{t('remote.no_show')}</div>
         {:else}
           {#if wide.current}
-            <!-- Wide: cue list left, the rest stacked on the right. -->
+            <!-- Wide: cue list left, the transport and the rest on the right. -->
             <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2 p-2">
               <RemoteCueList />
               <div class="flex min-h-0 flex-col gap-2">
                 <div class="flex-none"><Transport /></div>
-                <div class="min-h-0 flex-1"><ActiveCues /></div>
-                <div class="min-h-0 basis-1/4"><PlayheadCue /></div>
-              </div>
-            </div>
-          {:else if medium.current}
-            <!-- Tablet portrait: transport on top, running cues and cue list side by side. -->
-            <div class="flex min-h-0 flex-1 flex-col gap-2 p-2">
-              <div class="flex-none"><Transport /></div>
-              <div class="grid min-h-0 flex-1 grid-cols-2 gap-2">
-                <ActiveCues />
-                <RemoteCueList />
+                {#if tall.current}
+                  <!-- Shares of what the transport leaves, not of the column: a fixed basis left the running cues
+                       nothing under a tall transport. -->
+                  <div class="min-h-0 flex-[2_1_0]"><ActiveCues /></div>
+                  {#if hasWatches}<div class="min-h-0 flex-[1_1_0]"><StopwatchesPanel /></div>{/if}
+                  <div class="min-h-0 flex-[1_1_0]"><PlayheadCue /></div>
+                {:else}
+                  {@render tabbed()}
+                {/if}
               </div>
             </div>
           {:else}
-            <!-- Phone: transport on top, the rest in tabs. -->
+            <!-- Phone and tablet: transport on top, the rest in tabs. -->
             <div class="flex min-h-0 flex-1 flex-col gap-2 p-2">
               <div class="flex-none"><Transport /></div>
-              <ToggleGroup.Root
-                type="single"
-                value={tab}
-                onValueChange={(value) => value && (tab = value as Tab)}
-                class="w-full"
-                aria-label={t('remote.views')}
-              >
-                {#each tabs as item (item.id)}
-                  <ToggleGroup.Item value={item.id} class="min-w-0 flex-1 truncate px-1 text-xs">
-                    {t(item.key)}
-                  </ToggleGroup.Item>
-                {/each}
-              </ToggleGroup.Root>
-              <div class="min-h-0 flex-1">
-                {#if tab === 'active'}
-                  <ActiveCues />
-                {:else if tab === 'cues'}
-                  <RemoteCueList />
-                {:else if tab === 'playhead'}
-                  <PlayheadCue />
-                {:else}
-                  <StopwatchesPanel />
-                {/if}
-              </div>
+              {@render tabbed()}
             </div>
           {/if}
         {/if}

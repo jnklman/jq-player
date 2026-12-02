@@ -49,8 +49,14 @@ different in the app, not how the code changed). The Release workflow turns
   devices, the order, texts and parameter ranges of the presets) and copy any other library to edit it.
   Cues made from a changed preset offer the update. "Export…" saves a library as a .jqlibrary file to share.
 
+### Changed
+
+- In a narrow Transport panel, Fade all, Pause all and Stop all sit side by side under GO instead of each
+  taking a row of its own, so the panel takes less height.
+
 ### Fixed
 
+- In a narrow Stopwatches panel the time no longer runs into the buttons; they move below it.
 - The German installer showed an English message when it was not allowed to close a running jQ Player.
 
 ## 0.4.0 – 2026-11-23

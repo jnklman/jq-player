@@ -85,22 +85,25 @@
   const stopHint = $derived(hint(stopKeys));
 
   const sub = tw`text-xs font-medium tracking-normal`;
-  // Equally wide; in a narrow panel the label wraps instead of overflowing. Stacked (portrait) they are lower, so
-  // the panel doesn't take the whole height.
-  const stopButton = tw`min-h-16 min-w-0 px-2 text-center text-[17px] leading-tight whitespace-normal @[40rem]:min-h-24 @[60rem]:min-w-30`;
+  // Equally wide; in a narrow panel the label wraps instead of overflowing. Under GO (portrait) they are lower and
+  // smaller, so the panel doesn't take the whole height.
+  const stopButton = tw`min-h-16 min-w-0 px-2 text-center text-[15px] leading-tight whitespace-normal @[40rem]:min-h-24 @[40rem]:text-[17px] @[60rem]:min-w-30`;
 </script>
 
 <!-- Laid out by the panel's width: in one row where all fits; else the next cue on top and all buttons
-     in a row below it; in a narrow (portrait) panel the next cue and each button in a row of its own. -->
+     in a row below it; in a narrow (portrait) panel the next cue, GO and the three stop buttons in a row each. -->
 <PanelFrame title={t('transport.title')} fit>
   <div class="@container">
     <div
-      class="grid grid-cols-1 gap-3 px-4 py-3 @[40rem]:grid-cols-[minmax(200px,2fr)_repeat(3,minmax(0,1fr))] @[60rem]:grid-cols-[auto_minmax(0,1fr)_repeat(3,auto)]"
+      class="grid grid-cols-3 gap-3 px-4 py-3 @[40rem]:grid-cols-[minmax(200px,2fr)_repeat(3,minmax(0,1fr))] @[60rem]:grid-cols-[auto_minmax(0,1fr)_repeat(3,auto)]"
     >
       <Button
         variant="go"
         size="transport"
-        class={['text-[34px] tracking-[2px] @[60rem]:min-w-50', rejected && 'ring-4 ring-stop-soft']}
+        class={[
+          'col-span-3 text-[34px] tracking-[2px] @[40rem]:col-span-1 @[60rem]:min-w-50',
+          rejected && 'ring-4 ring-stop-soft',
+        ]}
         disabled={!next || !canControl()}
         onclick={() => api.action({ action: 'go' })}
       >
@@ -109,7 +112,7 @@
 
       <!-- Fixed-height rows that never wrap, so stepping through cues doesn't shift the layout. -->
       <div
-        class="order-first flex min-w-0 flex-col justify-center gap-1.5 rounded-xl border border-input bg-secondary px-4.5 py-3.5 @[40rem]:col-span-4 @[60rem]:order-none @[60rem]:col-span-1"
+        class="order-first col-span-3 flex min-w-0 flex-col justify-center gap-1.5 rounded-xl border border-input bg-secondary px-4.5 py-3.5 @[40rem]:col-span-4 @[60rem]:order-none @[60rem]:col-span-1"
       >
         <div class="flex h-5 min-w-0 items-center gap-2">
           <span class="shrink-0 text-[11px] font-semibold tracking-[1px] text-muted-foreground uppercase">
