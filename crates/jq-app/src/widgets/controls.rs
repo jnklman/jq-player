@@ -30,12 +30,12 @@ use crate::theme::{color, radius, space, text};
 /// `duration-200` (switch, the mode toggle's indicator).
 const DURATION_200: Duration = Duration::from_millis(200);
 /// Tailwind's default `transition` timing, `cubic-bezier(0.4, 0, 0.2, 1)` (not CSS's `ease-in-out`).
-const EASE_IN_OUT: Easing = Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.2, y2: 1.0 };
+pub(super) const EASE_IN_OUT: Easing = Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.2, y2: 1.0 };
 /// Tailwind's `ease-out`, `cubic-bezier(0, 0, 0.2, 1)` (not CSS's).
 const EASE_OUT: Easing = Easing::CubicBezier { x1: 0.0, y1: 0.0, x2: 0.2, y2: 1.0 };
 
 /// Marks a press as handled by a control and gives it the pointer cursor (see the module documentation).
-fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
+pub(super) fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
     element.cursor_pointer().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
@@ -121,7 +121,7 @@ impl Lerp for Paint {
 /// The keyboard focus ring of the web UI (`:focus-visible` in `styles.css`: `outline: 2px solid ring`), `offset`
 /// px outside the box (`outline-offset`, 1 px; −2 px draws it inside, `-outline-offset-2`), on a box with `radius`
 /// corners. For a control that keeps its own focus handle: drawn while `focus` is focused by the keyboard.
-fn focus_outline(radius: Pixels, offset: f32) -> Div {
+pub(super) fn focus_outline(radius: Pixels, offset: f32) -> Div {
     let reach = px(2.0 + offset);
     div()
         .absolute()
@@ -135,12 +135,12 @@ fn focus_outline(radius: Pixels, offset: f32) -> Div {
 }
 
 /// Whether `focus` shows the focus ring: focused, and the last input came from the keyboard (`:focus-visible`).
-fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
+pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
     focus.is_focused(window) && window.last_input_was_keyboard()
 }
 
 /// A focus handle that lives with the element `key` names.
-fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub(super) fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> FocusHandle {
     window.use_keyed_state(ElementId::Name(key.into()), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 

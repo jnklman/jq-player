@@ -74,3 +74,16 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   focus with Left/Right itself and makes only the chosen item a Tab stop, as bits-ui does.
 - gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it): pass texts explicitly
   (`ok_text`, `placeholder`, ...) from `t!`.
+- `Button` (styled) sets its own `active` style (colours only) and replaces any the caller gives, so a press can't move
+  or reshape it → `widgets::transport_button` is `base::Button` with its pressed state kept in keyed state (moved in a
+  `transition`). A `prevent_default` in the caller's `on_mouse_down` (no focus on click) does not stop GPUI's own
+  `active` state: element listeners registered later run first in the bubble phase.
+- No `letter-spacing` in GPUI's text → `widgets::tracked` (shapes the text once, keeps its kerning, places each
+  character at its shaped x plus the spacing before it). One div per character drifts (each re-shaped alone).
+- `items_baseline()` has no text baselines to align (GPUI's text gives taffy only a size) → compute the offset from
+  `window.text_system().shape_line(..)`'s `ascent`/`descent` (`(line - ascent - descent) / 2 + ascent`, as GPUI paints
+  it). Shape the actual text: a character the font lacks (box drawing "─") comes from a taller fallback font and
+  moves the baseline; the font's own metrics (`baseline_offset`) miss that.
+- No container queries → measure the panel with an absolute `canvas` in prepaint, keep the width in the view and
+  `cx.notify()` when it changed (layout follows one frame later); see `panels/transport.rs`.
+- Outline badge (`badge.svelte`): `widgets::badge` (gpui-component's `Tag`/`Badge` don't take `border-current`).

@@ -58,6 +58,10 @@
 
 ## Tests
 
+- **Resizing a test window**: `window.resize(..)` inside `update_window` does not change the layout's viewport; use
+  `cx.simulate_window_resize(handle.into(), size)` and render two frames when a view measures its own width.
+- Laid-out sizes are not rounded (`152.5px`): compare flexible widths with a tolerance.
+
 - **No text widths** in the default test platform: text has no width, so layouts can't be checked for text-driven
   sizes; check structure and fixed geometry.
 - `WindowHandle::update` borrows the root view: use `cx.update_window(handle.into(), ..)` to render frames.

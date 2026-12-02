@@ -9,6 +9,7 @@ extern crate gpui_kit as gpui;
 
 mod assets;
 mod bridge;
+mod control;
 mod errors;
 mod footer;
 mod format;
@@ -35,7 +36,6 @@ use jq_backend::backend::Request;
 use footer::Footer;
 use header::Header;
 use keys::{Focused, global_action};
-use layout::Mode;
 use model::ShowModel;
 use store::Store;
 use theme::{StyleExt, color, font, text};
@@ -94,8 +94,12 @@ impl Root {
     /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
     /// turn its release into a click, and kept from everything below.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = self.store.read(cx).show.as_ref().map_or(Mode::Show, |show| show.mode());
-        let Some(action) = global_action(&e.keystroke, mode, Focused::of(window)) else {
+        // Without a show no key acts (`onKeydown`).
+        let Some(show) = self.store.read(cx).show.as_ref() else {
+            return;
+        };
+        let keys = &show.view.settings.keys;
+        let Some(action) = global_action(&e.keystroke, show.mode(), Focused::of(window), keys) else {
             return;
         };
         window.prevent_default();
@@ -232,6 +236,20 @@ mod tests {
         cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
         // Taken (and their reply channels dropped) before the tasks that wait for the replies run.
         assert_eq!(requests(&rx), ["Save"]);
+        cx.run_until_parked();
+    }
+
+    /// The keys bound in the settings act from anywhere: FADE ALL's (F by default), once per press.
+    #[gpui_kit::test]
+    fn bound_keys_act(cx: &mut TestAppContext) {
+        let (window, _store, rx) = open(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("f", cx);
+            window.press("ctrl-f", cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::FadeAll)]);
         cx.run_until_parked();
     }
 

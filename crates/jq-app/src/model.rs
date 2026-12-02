@@ -105,6 +105,25 @@ impl ShowModel {
     pub fn row(&self, cue: CueId) -> Option<&Row> {
         self.index.get(&cue).and_then(|&i| self.rows.get(i))
     }
+
+    /// The cue `id`, also inside groups (`cueById`).
+    pub fn cue(&self, id: CueId) -> Option<&Cue> {
+        self.siblings_of(id).iter().find(|cue| cue.id == id)
+    }
+
+    /// The list holding the cue `id`: the main list or a group's; empty if there is no such cue (`siblingsOf`).
+    pub fn siblings_of(&self, id: CueId) -> &[Cue] {
+        fn find(list: &[Cue], id: CueId) -> Option<&[Cue]> {
+            if list.iter().any(|cue| cue.id == id) {
+                return Some(list);
+            }
+            list.iter().find_map(|cue| match &cue.kind {
+                CueKind::Group(group) => find(&group.cues, id),
+                _ => None,
+            })
+        }
+        find(&self.view.show.cues, id).unwrap_or(&[])
+    }
 }
 
 fn flatten(cues: &[Cue], depth: usize, rows: &mut Vec<Row>) {
@@ -141,6 +160,16 @@ pub struct Active {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Fading {
     pub cue: CueId,
+    #[serde(default)]
+    pub paused: bool,
+}
+
+/// What the transport reads of a cue in its pre-wait (`RuntimeState.waiting`) or of a playlist between two items
+/// (`GapState`): whether it is paused.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Pausable {
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// `RuntimeState`.
@@ -151,6 +180,14 @@ pub struct RunState {
     pub active: Vec<Active>,
     pub fading: Vec<Fading>,
     pub playhead_armed: bool,
+    /// Cues in their pre-wait.
+    pub waiting: Vec<Pausable>,
+    /// Playlists between two items.
+    pub gaps: Vec<Pausable>,
+    /// GOs dropped by the GO lockout so far; GO flashes when it grows.
+    pub go_rejected: u64,
+    /// Something is paused: PAUSE ALL then resumes.
+    pub any_paused: bool,
     pub stopwatches: Vec<WatchState>,
 }
 
@@ -172,5 +209,18 @@ impl RunState {
 
     pub fn fading(&self, cue: CueId) -> bool {
         self.fading.iter().any(|fading| fading.cue == cue)
+    }
+
+    /// Anything still plays: running, waiting, fading or between items, and not paused. Like the backend's toggle,
+    /// PAUSE ALL pauses then, else it resumes what is paused.
+    pub fn playing(&self) -> bool {
+        self.active.iter().any(|active| !active.paused)
+            || self.fading.iter().any(|fading| !fading.paused)
+            || self.waiting.iter().chain(&self.gaps).any(|other| !other.paused)
+    }
+
+    /// PAUSE ALL resumes: nothing plays and something is paused.
+    pub fn resumes(&self) -> bool {
+        !self.playing() && self.any_paused
     }
 }

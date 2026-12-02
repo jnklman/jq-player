@@ -23,6 +23,11 @@ fn number_in(lang: Lang, value: f64, digits: Option<usize>) -> String {
     }
 }
 
+/// `fmtSecs`: seconds with one decimal, "5,0 s".
+pub fn secs(value: f64) -> String {
+    format!("{} s", number(value, Some(1)))
+}
+
 /// `clock`: the time of day as `toLocaleTimeString(…, { hour12: false })` writes it in both languages, "20:02:42".
 pub fn time_of_day(now: &impl Timelike) -> String {
     format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
@@ -84,6 +89,7 @@ mod tests {
         assert_eq!(number_in(Lang::De, 44.1, None), "44,1");
         assert_eq!(number_in(Lang::De, 48.0, None), "48");
         assert_eq!(number_in(Lang::De, 2.5, Some(2)), "2,50");
+        assert_eq!(secs(5.0).replace(',', "."), "5.0 s");
     }
 
     #[test]

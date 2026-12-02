@@ -346,11 +346,12 @@ fn popup(tip: &Tip, id: &'static str) -> Tooltip {
         .items_center()
         .gap(space(1.5))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .children(tip.text.split('\n').map(|line| div().text_center().child(line.to_owned()))),
+            // Shrinks to the width left, so a long text wraps inside `max-w-xs`.
+            div().flex_shrink(1.0).min_w_0().flex().flex_col().items_center().children(
+                tip.text
+                    .split('\n')
+                    .map(|line| div().max_w_full().text_center().whitespace_normal().child(line.to_owned())),
+            ),
         )
         .when_some(tip.keys.clone(), |this, keys| {
             this.child(
