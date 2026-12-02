@@ -1,0 +1,558 @@
+//! The header (`app/src/components/Header.svelte`), which doubles as the title bar (the window has no system one).
+//! Row 1: the app menu, the show's name (its menu), undo/redo, save with the unsaved mark; the clock in the middle;
+//! the window's buttons. Everything in it that is no control moves the window, a double click maximizes it.
+//! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
+//! The menus behind the app name, the show name, the audio status, layout and settings open in a later step.
+
+mod audio;
+mod stopwatches;
+mod window_controls;
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::TestSupportExt;
+use gpui_kit::component::button::Button;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful,
+    Task, Window, div, img, px, rgb,
+};
+use jq_backend::backend::Request;
+use jq_backend::session::EditOp;
+
+use crate::assets::{APP_ICON, Icon};
+use crate::i18n::t;
+use crate::layout::Mode;
+use crate::model::{KeepAlive, RunState, View};
+use crate::store::Store;
+use crate::theme::{StyleExt, color, radius, space, text};
+use crate::widgets::{
+    Side, Tip, TipExt, Toggle, button, icon, icon_button, pill_button, switch, toggle_group,
+};
+use audio::{AudioStatus, audio_status};
+use stopwatches::{watch_button, watches};
+use window_controls::window_controls;
+
+/// How long "Saved" stays after saving.
+const SAVED_FOR: Duration = Duration::from_secs(2);
+
+pub struct Header {
+    store: Entity<Store>,
+    /// The left button went down on the draggable area and the window moves with the next motion.
+    should_move: bool,
+    /// The last save that worked, for "Saved".
+    saved: Option<Instant>,
+    /// Redraws the clock every second.
+    _ticker: Task<()>,
+}
+
+/// What row 1 offers beside the name, from the show's state (`Header.svelte`'s conditions).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Controls {
+    /// Undo and redo are shown (edit mode).
+    pub history: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Save is shown: in edit mode, and in show mode while there is something to save.
+    pub save: bool,
+    pub dirty: bool,
+    /// "Saved" is shown.
+    pub saved: bool,
+    /// Show mode is locked in the show: the lock in place of the Edit/Show switch.
+    pub locked: bool,
+    pub mode: Mode,
+}
+
+impl Controls {
+    pub fn of(view: &View, just_saved: bool) -> Self {
+        let show_mode = view.settings.show_mode;
+        Self {
+            history: !show_mode,
+            can_undo: view.can_undo,
+            can_redo: view.can_redo,
+            save: !show_mode || view.dirty,
+            dirty: view.dirty,
+            saved: just_saved && !view.dirty,
+            locked: view.show.show_mode_locked,
+            mode: if show_mode { Mode::Show } else { Mode::Edit },
+        }
+    }
+}
+
+impl Header {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                // At the turn of the second, so the clock ticks with the system's.
+                let into = chrono::Local::now().timestamp_subsec_millis();
+                let wait = Duration::from_millis(u64::from(1000 - into.min(999)));
+                cx.background_executor().timer(wait).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { store, should_move: false, saved: None, _ticker: ticker }
+    }
+
+    fn just_saved(&self) -> bool {
+        self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let answer = self.store.read(cx).request(Request::Save, cx);
+        cx.spawn(async move |this, cx| {
+            match answer.await {
+                Some(Ok(_)) => {}
+                Some(Err(e)) => {
+                    eprintln!("save refused: {e:?}");
+                    return;
+                }
+                None => return,
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.saved = Some(Instant::now());
+                cx.notify();
+            });
+            cx.background_executor().timer(SAVED_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn edit(&self, op: EditOp, cx: &Context<Self>) {
+        self.store.read(cx).send(|reply| Request::Edit(Box::new(op), reply), cx);
+    }
+
+    fn on_drag_down(&mut self, e: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>) {
+        // A control took the press (see `widgets::controls`).
+        if window.default_prevented() {
+            self.should_move = false;
+            return;
+        }
+        if e.click_count == 2 {
+            self.should_move = false;
+            window.zoom_window();
+        } else {
+            self.should_move = true;
+        }
+    }
+
+    fn on_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, _: &mut Context<Self>) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.should_move = false;
+        } else if self.should_move {
+            self.should_move = false;
+            window.start_window_move();
+        }
+    }
+
+    /// Row 1: menus, history and save; the clock; the window's buttons. `grid-cols-[1fr_auto_1fr] gap-4 px-5
+    /// pt-2.5 pb-1.5`.
+    fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
+        let controls = view.map(|view| Controls::of(view, self.just_saved()));
+        let ctrl = t!("key.ctrl");
+        let mut left = div().flex().flex_1().min_w_0().items_center().gap(space(2.5)).child(app_menu(cx));
+        if let Some(view) = view {
+            left = left
+                .child(div().text_color(rgb(color::MUTED_FOREGROUND)).child("·"))
+                .child(show_menu(view.name.clone(), cx));
+        }
+        if let Some(controls) = controls {
+            left = left
+                .when(controls.history, |this| {
+                    this.child(
+                        icon_button("undo", Icon::ArrowUUpLeft, 16.8, controls.can_undo, cx)
+                            .with_tip(
+                                Tip::new(t!("header.undo")).keys(format!("{ctrl} + Z")).side(Side::Bottom),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Undo, cx))),
+                    )
+                    .child(
+                        icon_button("redo", Icon::ArrowUUpRight, 16.8, controls.can_redo, cx)
+                            .with_tip(
+                                Tip::new(t!("header.redo")).keys(format!("{ctrl} + Y")).side(Side::Bottom),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Redo, cx))),
+                    )
+                })
+                .when(controls.save, |this| {
+                    let tip_text = if controls.dirty { t!("header.save_dirty") } else { t!("common.save") };
+                    this.child(
+                        icon_button("save", Icon::FloppyDisk, 16.0, true, cx)
+                            .with_tip(Tip::new(tip_text).keys(format!("{ctrl} + S")).side(Side::Bottom))
+                            .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+                            .when(controls.dirty, |this| {
+                                // `absolute top-0.5 right-0.5 size-1.5 rounded-full bg-fade ring-2 ring-panel`
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(0.0))
+                                        .right(px(0.0))
+                                        .size(px(10.0))
+                                        .rounded(radius::FULL)
+                                        .border_2()
+                                        .border_color(rgb(color::PANEL))
+                                        .bg(rgb(color::FADE)),
+                                )
+                            }),
+                    )
+                })
+                .when(controls.saved, |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .text(text::XS)
+                            .text_color(rgb(color::MUTED_FOREGROUND))
+                            .child(t!("header.saved")),
+                    )
+                });
+        }
+        let clock = crate::format::time_of_day(&chrono::Local::now());
+        div()
+            .id("title")
+            .flex()
+            .gap(space(4.0))
+            .px(space(5.0))
+            .pt(space(2.5))
+            .pb(space(1.5))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_drag_down))
+            .on_mouse_move(cx.listener(Self::on_drag_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.should_move = false))
+            .child(left)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .mono()
+                    .text_size(text::XL.size)
+                    .line_height(text::XL.size)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(clock),
+            )
+            .child(div().flex().flex_1().min_w_0().items_center().justify_end().child(window_controls))
+    }
+
+    /// Row 2: `flex min-h-12.5 flex-wrap items-center gap-4 px-5 pt-1.5 pb-2.5`.
+    fn tool_row(&self, view: Option<&View>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
+        let row = div().flex().flex_wrap().items_center().gap(space(4.0)).min_h(px(50.0)).px(space(5.0));
+        let row = row.pt(space(1.5)).pb(space(2.5));
+        let Some(view) = view else {
+            return row;
+        };
+        let controls = Controls::of(view, false);
+        let row = if controls.locked {
+            row.child(
+                div()
+                    .id("locked")
+                    .flex()
+                    .min_h(space(7.0))
+                    .items_center()
+                    .gap(space(1.5))
+                    .text(text::XS)
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .with_tip(Tip::new(t!("header.locked_tip")).side(Side::Bottom))
+                    .child(icon(Icon::LockSimple, px(16.0)).text_color(rgb(color::MUTED_FOREGROUND)))
+                    .child(t!("header.locked"))
+                    .test_support(),
+            )
+        } else {
+            row.children(parts.mode)
+        };
+        let row = row.children(
+            watches(view, state).into_iter().enumerate().map(|(i, watch)| watch_button(i, watch, cx)),
+        );
+        let keep_alive = &view.keep_alive;
+        let (keep_label, keep_tip) = match keep_alive {
+            KeepAlive::Failed(error) => {
+                (t!("header.keep_awake_failed"), t!("header.keep_awake_error", error = error))
+            }
+            _ => (t!("header.keep_awake"), t!("header.keep_awake_tip")),
+        };
+        let enable = *keep_alive == KeepAlive::Off;
+        row.child(div().flex_1()).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(space(3.5))
+                .text(text::XS)
+                .text_color(rgb(color::MUTED_FOREGROUND))
+                .child(audio_status(AudioStatus::of(view), cx))
+                .child(
+                    // `flex min-h-7 items-center gap-2 rounded-full border border-input bg-secondary pr-2.5 pl-1.5`
+                    div()
+                        .id("keep-awake")
+                        .flex()
+                        .flex_none()
+                        .min_h(space(7.0))
+                        .items_center()
+                        .gap(space(2.0))
+                        .pl(space(1.5))
+                        .pr(space(2.5))
+                        .rounded(radius::FULL)
+                        .border_1()
+                        .border_color(rgb(color::INPUT))
+                        .bg(rgb(color::SECONDARY))
+                        .text_color(rgb(color::FG))
+                        .cursor_pointer()
+                        .with_tip(Tip::new(keep_tip).side(Side::Bottom))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.store.read(cx).send(|reply| Request::SetKeepAwake(enable, reply), cx);
+                        }))
+                        .child(parts.switch)
+                        .child(keep_label)
+                        .test_support(),
+                )
+                .child(
+                    pill_button("layout", Icon::Layout, cx)
+                        .with_tip(Tip::new(t!("layout.view")).side(Side::Bottom)),
+                )
+                .child(
+                    pill_button("settings", Icon::GearSix, cx)
+                        .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom)),
+                ),
+        )
+    }
+}
+
+/// The app menu's trigger: icon and "jQ Player" (`AppMenu.svelte`: `-ml-1.5 flex shrink-0 items-center gap-2.5
+/// rounded-md px-1.5 py-0.5 hover:bg-hover`).
+fn app_menu(cx: &App) -> Button {
+    button("app-menu", color::FG, Some(color::HOVER), cx)
+        .flex_none()
+        .ml(space(-1.5))
+        .rounded(radius::MD)
+        .with_tip(Tip::new(t!("appmenu.tip")).side(Side::Bottom))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(space(2.5))
+                .px(space(1.5))
+                .py(space(0.5))
+                .child(img(APP_ICON).size(space(6.0)).flex_none())
+                .child(
+                    // The product name, not a text of the catalogs.
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(space(1.0))
+                        .text_size(px(15.0))
+                        .line_height(px(15.0))
+                        .child(div().font_weight(FontWeight::EXTRA_BOLD).child("jQ"))
+                        .child(div().text_color(rgb(color::FG_2)).child("Player")),
+                ),
+        )
+}
+
+/// The show menu's trigger: the show's name and a caret (`Header.svelte`: `flex max-w-full items-center gap-1
+/// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`).
+fn show_menu(name: String, cx: &App) -> Button {
+    button("show-menu", color::FG, Some(color::HOVER), cx)
+        .min_w_0()
+        .rounded(radius::MD)
+        .with_tip(Tip::new(t!("header.show_settings")).side(Side::Bottom))
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(space(1.0))
+                .px(space(1.5))
+                .py(space(0.5))
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().min_w_0().truncate().child(name))
+                .child(icon(Icon::CaretDown, px(16.0)).text_color(rgb(color::MUTED_FOREGROUND))),
+        )
+}
+
+/// The parts of row 2 that keep state between frames (their transitions), built before the store is read.
+struct Parts {
+    mode: Option<AnyElement>,
+    switch: AnyElement,
+}
+
+impl Header {
+    fn parts(&self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let (mode, locked, keep_alive) = match self.store.read(cx).show.as_ref() {
+            Some(show) => {
+                let view = &show.view;
+                (show.mode(), view.show.show_mode_locked, view.keep_alive.clone())
+            }
+            None => (Mode::Show, false, KeepAlive::Off),
+        };
+        let store = self.store.clone();
+        let mode = (!locked).then(|| {
+            toggle_group(
+                "mode",
+                vec![
+                    Toggle { value: Mode::Edit, label: t!("header.edit").into() },
+                    Toggle { value: Mode::Show, label: t!("header.show").into() },
+                ],
+                mode,
+                move |mode, _, cx| {
+                    store.read(cx).send(|reply| Request::SetShowMode(mode == Mode::Show, reply), cx);
+                },
+                window,
+                cx,
+            )
+            .test_support()
+            .into_any_element()
+        });
+        let failed = matches!(keep_alive, KeepAlive::Failed(_));
+        let switch = switch("keep-awake-switch", keep_alive == KeepAlive::Active, failed, window, cx)
+            .into_any_element();
+        Parts { mode, switch }
+    }
+}
+
+impl Render for Header {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let parts = self.parts(window, cx);
+        // Also keeps state (which button is hovered).
+        let controls = window_controls(window.is_maximized(), window, cx);
+        let store = self.store.clone();
+        let store = store.read(cx);
+        let view = store.show.as_ref().map(|show| &show.view);
+        let title = self.title_row(view, controls, cx);
+        let tools = self.tool_row(view, &store.state, parts, cx);
+        div()
+            .id("header")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .bg(rgb(color::PANEL))
+            .border_b_1()
+            .border_color(rgb(color::LINE))
+            .child(title)
+            .child(tools)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_mode_offers_history_and_save() {
+        let mut view = View { can_undo: true, ..View::default() };
+        let controls = Controls::of(&view, false);
+        assert_eq!(
+            controls,
+            Controls {
+                history: true,
+                can_undo: true,
+                can_redo: false,
+                save: true,
+                dirty: false,
+                saved: false,
+                locked: false,
+                mode: Mode::Edit,
+            }
+        );
+        view.dirty = true;
+        assert!(!Controls::of(&view, true).saved, "no \"Saved\" over newer changes");
+        view.dirty = false;
+        assert!(Controls::of(&view, true).saved);
+    }
+
+    #[test]
+    fn show_mode_hides_history_and_saves_only_changes() {
+        let mut view = View::default();
+        view.settings.show_mode = true;
+        view.show.show_mode_locked = true;
+        let controls = Controls::of(&view, false);
+        assert!(!controls.history && !controls.save && controls.locked);
+        assert_eq!(controls.mode, Mode::Show);
+        view.dirty = true;
+        assert!(Controls::of(&view, false).save);
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use std::sync::mpsc::Receiver;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, TestAppContext};
+    use jq_backend::channel::Backend;
+
+    use super::*;
+    use crate::model::ShowModel;
+
+    fn header(cx: &mut TestAppContext, view: View) -> (gpui_kit::WindowHandle<Header>, Receiver<Request>) {
+        crate::theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        (cx.add_window(|_, cx| Header::new(store, cx)), rx)
+    }
+
+    /// Edit mode: undo, redo and save are there, undo sends its edit and a disabled redo nothing; the mode switch asks
+    /// for show mode.
+    #[gpui_kit::test]
+    fn edit_mode_controls_send_their_requests(cx: &mut TestAppContext) {
+        let view = View { name: "Show".into(), can_undo: true, ..View::default() };
+        let (window, requests) = header(cx, view);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in ["undo", "redo", "save", "keep-awake"] {
+                assert!(window.try_find(id).is_some(), "{id}");
+            }
+            // Redo is disabled (nothing to redo): its click goes nowhere.
+            window.click("redo", cx);
+            window.click("undo", cx);
+            window.within("mode").click(("toggle", 1usize), cx);
+        })
+        .unwrap();
+        // The replies' senders go with the requests, so nothing waits for them.
+        assert!(matches!(requests.try_recv(), Ok(Request::Edit(op, _)) if matches!(*op, EditOp::Undo)));
+        assert!(matches!(requests.try_recv(), Ok(Request::SetShowMode(true, _))));
+        cx.run_until_parked();
+    }
+
+    /// A window button shows its glyph while the pointer is over it, and only that one.
+    #[gpui_kit::test]
+    fn window_buttons_show_their_glyph_on_hover(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View { name: "Show".into(), ..View::default() });
+        let glyphs = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                (0..3usize).map(|i| window.try_find(("window-glyph", i)).is_some()).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        assert_eq!(glyphs(cx), [false, false, false]);
+        for (i, id) in ["window-Minimize", "window-Zoom", "window-Close"].into_iter().enumerate() {
+            cx.update_window(window.into(), |_, window, cx| window.hover(id, cx)).unwrap();
+            let shown = glyphs(cx);
+            assert!(shown.iter().enumerate().all(|(glyph, shown)| *shown == (glyph == i)), "{id}: {shown:?}");
+        }
+        cx.update_window(window.into(), |_, window, cx| window.hover("keep-awake", cx)).unwrap();
+        assert_eq!(glyphs(cx), [false, false, false], "the pointer left them");
+        cx.run_until_parked();
+    }
+
+    /// Show mode without changes: no history and no save; a locked show shows the lock instead of the switch.
+    #[gpui_kit::test]
+    fn show_mode_hides_editing(cx: &mut TestAppContext) {
+        let mut view = View { name: "Show".into(), ..View::default() };
+        view.settings.show_mode = true;
+        view.show.show_mode_locked = true;
+        let (window, requests) = header(cx, view);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in ["undo", "redo", "save"] {
+                assert!(window.try_find(id).is_none(), "{id}");
+            }
+            assert!(window.try_find("mode").is_none());
+            assert!(window.try_find("locked").is_some());
+            window.click("keep-awake", cx);
+        })
+        .unwrap();
+        assert!(matches!(requests.try_recv(), Ok(Request::SetKeepAwake(true, _))));
+        cx.run_until_parked();
+    }
+}

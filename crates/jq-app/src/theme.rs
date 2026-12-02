@@ -138,7 +138,9 @@ pub fn space(steps: f32) -> Pixels {
 }
 
 /// The font files: Inter (regular to extra bold, italics for notes) and JetBrains Mono; both under the SIL Open
-/// Font License (`fonts/*-OFL.txt`). Static weights, since GPUI shapes a variable font with its default advances.
+/// Font License (`fonts/*-OFL.txt`). Static weights, since GPUI shapes a variable font with its default advances;
+/// their TrueType hinting removed (fontTools), since GPUI runs it and grid-fits sizes such as 13 px a pixel taller
+/// than the browser draws them (unhinted, like the web UI's fontsource files).
 const FONTS: [&[u8]; 11] = [
     include_bytes!("../fonts/Inter-Regular.ttf"),
     include_bytes!("../fonts/Inter-Medium.ttf"),
@@ -159,6 +161,53 @@ pub fn load_fonts(cx: &mut App) {
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("could not load the bundled fonts: {e}");
     }
+}
+
+/// Maps the palette onto gpui-component's theme, as `styles.css` maps it onto shadcn's tokens, so its components
+/// draw in the app's colours where a region uses them as they are; anything else a region sets on the component.
+/// Also the window's frame (gpui-component draws it, with a shadow and resize edges, as the window has no system
+/// one): rounded and edged like the web UI's body (`rounded-[10px] inset-ring-line-strong`); square while maximized.
+pub fn style_components(cx: &mut App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    // The app is dark only; a mode switch loads that mode's theme, so it comes before the colours.
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::update(cx, |theme| {
+        let paint = |value: u32| -> Hsla { rgb(value).into() };
+        let colors = &mut theme.colors;
+        colors.background = paint(color::BACKGROUND);
+        colors.foreground = paint(color::FOREGROUND);
+        colors.popover = paint(color::POPOVER);
+        colors.popover_foreground = paint(color::FOREGROUND);
+        colors.primary = paint(color::PRIMARY);
+        colors.primary_foreground = paint(color::PRIMARY_FOREGROUND);
+        colors.secondary = paint(color::SECONDARY);
+        colors.secondary_foreground = paint(color::FOREGROUND);
+        colors.secondary_hover = paint(color::ACCENT);
+        colors.muted = paint(color::MUTED);
+        colors.muted_foreground = paint(color::MUTED_FOREGROUND);
+        colors.accent = paint(color::ACCENT);
+        colors.accent_foreground = paint(color::FOREGROUND);
+        colors.danger = paint(color::DESTRUCTIVE);
+        colors.border = paint(color::BORDER);
+        colors.input = paint(color::INPUT);
+        colors.ring = paint(color::RING);
+        colors.progress_bar = paint(color::PROGRESS);
+        colors.success = paint(color::GO);
+        colors.warning = paint(color::FADE);
+        colors.switch = paint(color::LINE_STRONG);
+        colors.window_border = paint(color::LINE_STRONG);
+        theme.window_radius = px(10.0);
+    });
+}
+
+/// gpui-component and the app's theme in a test's app, as `main` sets them up.
+#[cfg(test)]
+pub fn init_test(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        style_components(cx);
+    });
 }
 
 /// Tailwind-like shorthands for what GPUI spells out.

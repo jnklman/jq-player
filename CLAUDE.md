@@ -116,6 +116,13 @@
   `store::Store` entity, which views observe; GO and other actions are fire-and-forget (`Store::act`). One module
   per region, tests for its logic (GPUI's headless test platform checks structure, not text widths). The Svelte
   UI stays as it is.
+  UI building blocks: like the web UI takes shadcn-svelte's, the native one takes gpui-component's
+  (`gpui_kit::component`: button, toggle, switch, tooltip, kbd, icon, menu, popover, dialog, select, input,
+  slider, scroll, table, list, tabs, notification, title bar, progress, …; source in
+  `~/.cargo/registry/src/*/gpui-component-*/src`). Before building a widget, look there first and style the premade
+  one to match its shadcn counterpart (our palette is mapped onto gpui-component's theme colours in `theme.rs`,
+  the rest by style overrides). Build or extend one only where the web UI's look or behaviour cannot be reached
+  that way, and say why in its doc comment. Shared widgets live in `src/widgets/`, so later regions reuse them.
 
 ## Commands
 

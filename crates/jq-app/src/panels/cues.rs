@@ -227,7 +227,7 @@ mod tests {
         ];
         let (playhead, running) = (cues[1].id, cues[2].id);
         let show = Show { cues, ..Show::default() };
-        let view = View { name: "Show".into(), dirty: false, show, settings: Default::default() };
+        let view = View { name: "Show".into(), show, ..View::default() };
         let (tx, _rx) = std::sync::mpsc::channel();
         let store = cx.new(|_| {
             let mut store = Store::new(Backend::new(tx), Some(ShowModel::new(view)));

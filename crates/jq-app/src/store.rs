@@ -2,9 +2,10 @@
 //! by every event (the UI holds no show state of its own), and the layout of the current mode, read from the
 //! settings. Views observe it; requests go to the show thread through [`Store::act`].
 
-use gpui_kit::{Context, EventEmitter};
-use jq_backend::backend::Request;
+use gpui_kit::{App, Context, EventEmitter, Task};
+use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
+use jq_backend::error::Error;
 use jq_core::Action;
 use jq_show::CueId;
 
@@ -45,6 +46,34 @@ impl Store {
     /// Fire and forget, like GO from the web UI: the show thread never answers an action.
     pub fn act(&self, action: Action) {
         let _ = self.backend.send(Request::Action(action));
+    }
+
+    /// Sends a request that answers (`make` puts the reply channel in); the answer is awaited off the UI thread, so
+    /// the UI never waits for the show thread. `None`: the show thread has ended. What the request changes arrives
+    /// as the next `show`/`state` event anyway; the task is for what the answer itself says.
+    pub fn request<T: Send + 'static>(
+        &self,
+        make: impl FnOnce(Reply<T>) -> Request,
+        cx: &App,
+    ) -> Task<Option<Result<T, Error>>> {
+        let (reply, answer) = std::sync::mpsc::channel();
+        if self.backend.send(make(reply)).is_err() {
+            return Task::ready(None);
+        }
+        cx.background_executor().spawn(async move { answer.recv().ok() })
+    }
+
+    /// [`Store::request`] whose answer only matters when it is a refusal, which is logged until errors are
+    /// worded and shown (`lib/errors.ts`).
+    pub fn send<T: Send + 'static>(&self, make: impl FnOnce(Reply<T>) -> Request, cx: &App) {
+        let answer = self.request(make, cx);
+        cx.background_executor()
+            .spawn(async move {
+                if let Some(Err(e)) = answer.await {
+                    eprintln!("refused: {e:?}");
+                }
+            })
+            .detach();
     }
 
     pub fn receive(&mut self, inbox: Inbox, cx: &mut Context<Self>) {

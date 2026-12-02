@@ -1,0 +1,444 @@
+//! Buttons, the switch and the toggle group as the web UI draws them (classes of the shadcn components and of
+//! `Header.svelte`). Buttons are gpui-component's `Button` (focus, keyboard, disabled state, accessibility), given
+//! the web UI's colours and boxes; they report clicks, what a click does is the caller's. A press on a button is
+//! marked handled (`prevent_default`; a disabled one stops it), so a draggable area around it (the header) does not
+//! move the window. Like a `<button>` in the web UI (`styles.css`), an enabled control shows the pointer cursor, a
+//! disabled one the not-allowed cursor. The switch and the toggle group animate a change as their web originals
+//! do, with gpui-base's value transitions.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::animation::Lerp;
+use gpui_kit::base::{Easing, MotionStatus, Transition, transition, transition_with_status};
+use gpui_kit::component::Disableable;
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Div, ElementId, FontWeight, MouseButton, Pixels, Rgba, SharedString, Stateful, Window,
+    canvas, div, px, rgb, transparent_black,
+};
+
+use super::icon;
+use crate::assets::Icon;
+use crate::theme::{color, radius, space, text};
+
+/// `duration-200` (switch, the mode toggle's indicator).
+const DURATION_200: Duration = Duration::from_millis(200);
+/// Tailwind's default `transition` timing, `cubic-bezier(0.4, 0, 0.2, 1)` (not CSS's `ease-in-out`).
+const EASE_IN_OUT: Easing = Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.2, y2: 1.0 };
+/// Tailwind's `ease-out`, `cubic-bezier(0, 0, 0.2, 1)` (not CSS's).
+const EASE_OUT: Easing = Easing::CubicBezier { x1: 0.0, y1: 0.0, x2: 0.2, y2: 1.0 };
+
+/// Marks a press as handled by a control and gives it the pointer cursor (see the module documentation).
+fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
+    element.cursor_pointer().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// A button as the caller draws it: no fill, border or padding of its own and the height of its content, text and
+/// icons in `foreground` (also while hovered and pressed), on `hover` under the pointer (`hover:bg-…`).
+/// gpui-component lays out the children in a centred row with its own gap: give it one child.
+pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>, cx: &App) -> Button {
+    let hover = hover.map_or(transparent_black(), |hover| rgb(hover).into());
+    Button::new(id)
+        .custom(ButtonCustomVariant::new(cx).foreground(rgb(foreground).into()).hover(hover).active(hover))
+        .h_auto()
+        .p_0()
+        .text_size(text::SM.size)
+        .line_height(text::SM.line)
+        .cursor_pointer()
+}
+
+/// A small icon button (undo, redo, save in the header): `size-6 rounded-md text-muted-foreground`, on hover
+/// `bg-hover text-fg`; disabled at 60 % without hover. `icon_size`: 1.2 em of the 14 px text, or `size-4`.
+pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enabled: bool, cx: &App) -> Button {
+    // The icon's colour follows the hover through a group: the button's own hover colour would fall back to
+    // its resting one while pressed. The group's element has an id, so its hover is known while the icon (which
+    // takes its colour then) is laid out, not only once painted.
+    let group = SharedString::from("icon-button");
+    button(id, color::MUTED_FOREGROUND, Some(color::HOVER), cx)
+        .group(group.clone())
+        .size(space(6.0))
+        .rounded(radius::MD)
+        .disabled(!enabled)
+        .when(!enabled, |this| this.opacity(0.6).cursor_not_allowed())
+        .child(
+            div()
+                .id("icon")
+                .text_color(rgb(color::MUTED_FOREGROUND))
+                .when(enabled, |this| this.group_hover(group, |style| style.text_color(rgb(color::FG))))
+                .child(icon(glyph, px(icon_size))),
+        )
+}
+
+/// A round bordered button with text (the stopwatches): `min-h-7 rounded-full border border-input bg-secondary
+/// hover:bg-accent`. [`pill_button`] is the one with only an icon.
+pub fn pill(id: impl Into<ElementId>, foreground: u32, cx: &App) -> Button {
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                // Also the border, which the hover keeps.
+                .color(rgb(color::INPUT).into())
+                .foreground(rgb(foreground).into())
+                .hover(rgb(color::ACCENT).into())
+                .active(rgb(color::ACCENT).into()),
+        )
+        .h_auto()
+        .min_h(space(7.0))
+        .p_0()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(rgb(color::INPUT))
+        .bg(rgb(color::SECONDARY))
+        .cursor_pointer()
+}
+
+/// A round bordered icon button (settings, layout menu): [`pill`] in `size-7 text-fg`, with a `size-4` icon.
+pub fn pill_button(id: impl Into<ElementId>, glyph: Icon, cx: &App) -> Button {
+    pill(id, color::FG, cx).size(space(7.0)).child(icon(glyph, px(16.0)))
+}
+
+/// A colour that transitions in sRGB, as CSS mixes them.
+#[derive(Clone, PartialEq)]
+struct Paint(Rgba);
+
+impl Lerp for Paint {
+    fn lerp(&self, target: &Self, progress: f32) -> Self {
+        let (from, to) = (self.0, target.0);
+        Paint(Rgba {
+            r: from.r.lerp(&to.r, progress),
+            g: from.g.lerp(&to.g, progress),
+            b: from.b.lerp(&to.b, progress),
+            a: from.a.lerp(&to.a, progress),
+        })
+    }
+}
+
+/// The switch (`switch.svelte`): `h-4 w-7 rounded-full p-0.5`, green when on; `failed` turns the off track red
+/// (keep awake). Only the look: the label around it takes the click. A change slides the thumb and fades the
+/// colours (`transition duration-200`, Tailwind's default easing); `id` keeps the transitions between frames.
+///
+/// Not gpui-component's `Switch`: its thumb has one colour (shadcn's turns from muted to the track's foreground),
+/// moves on a spring and its track changes colour at once.
+pub fn switch(
+    id: impl Into<ElementId>,
+    checked: bool,
+    failed: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let id = id.into();
+    let track = match (checked, failed) {
+        (true, _) => color::GO,
+        (false, true) => color::STOP,
+        (false, false) => color::LINE_STRONG,
+    };
+    let (thumb, offset) = if checked { (color::GO_FG, 12.0) } else { (color::MUTED_FOREGROUND, 0.0) };
+    let policy = || Transition::new(DURATION_200).easing(EASE_IN_OUT);
+    let track = transition((id.clone(), "track"), Paint(rgb(track)), policy(), window, cx);
+    let thumb = transition((id.clone(), "thumb"), Paint(rgb(thumb)), policy(), window, cx);
+    let offset = transition((id, "offset"), px(offset), policy(), window, cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(space(4.0))
+        .w(space(7.0))
+        .p(space(0.5))
+        .rounded(radius::FULL)
+        .bg(track.0)
+        .child(div().size(space(3.0)).rounded(radius::FULL).bg(thumb.0).ml(offset))
+}
+
+/// A toggle's label: `text-[13px]` on the inherited `text-sm` line height (1.43, Tailwind's ratio for 14/20 px).
+fn label() -> Div {
+    div().text_size(px(13.0)).line_height(px(13.0 * 20.0 / 14.0))
+}
+
+/// An item of a [`toggle_group`].
+pub struct Toggle<T> {
+    pub value: T,
+    pub label: SharedString,
+}
+
+/// Where a toggle group's items were drawn, for its sliding highlight, and which one the pointer is over.
+#[derive(Default)]
+struct Measured {
+    /// The group's inner box, the frame of its absolute children.
+    frame: Bounds<Pixels>,
+    items: Vec<Bounds<Pixels>>,
+    /// The item under the pointer. Kept here rather than as a hover style: GPUI updates an element's hover only
+    /// while it has one, so the item that became chosen (no hover look) would keep a stale hover for when it is
+    /// no longer chosen.
+    hovered: Option<usize>,
+}
+
+/// A single-choice toggle group, `variant="outline"` (`toggle-group.svelte`, `toggle.svelte`): a bordered row of
+/// items, the chosen one on `bg-mode` in semibold. Each item keeps the width of its semibold label, so choosing
+/// does not shift the row. A change slides the highlight to the new item (`transition-[left,top,width,height]
+/// duration-200 ease-out`); not on the first frame.
+///
+/// Not gpui-component's `ToggleGroup`: it has no sliding highlight to put beneath its items, hovering an item fills
+/// it, and choosing the chosen item again unchecks it.
+pub fn toggle_group<T: Copy + PartialEq + 'static>(
+    id: impl Into<SharedString>,
+    items: Vec<Toggle<T>>,
+    value: T,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let id = id.into();
+    let on_change = Rc::new(on_change);
+    let count = items.len();
+    let chosen = items.iter().position(|item| item.value == value).unwrap_or(0);
+    let measured = window
+        .use_keyed_state(ElementId::Name(format!("{id}-measured").into()), cx, |_, _| Measured::default());
+    // The highlight's box relative to the frame while it slides; it starts once the items were measured.
+    let (target, width, hovered) = {
+        let measured = measured.read(cx);
+        let target = measured
+            .items
+            .get(chosen)
+            .filter(|_| measured.items.len() == count)
+            .map(|bounds| Bounds { origin: bounds.origin - measured.frame.origin, size: bounds.size });
+        (target, measured.frame.size.width, measured.hovered)
+    };
+    let slide = target
+        .map(|target| {
+            let policy = Transition::new(DURATION_200).easing(EASE_OUT);
+            transition_with_status((ElementId::Name(id.clone()), "indicator"), target, policy, window, cx)
+        })
+        .filter(|motion| matches!(motion.status, MotionStatus::Delayed | MotionStatus::Running))
+        .map(|motion| motion.value);
+    // GPUI clips to the group's box, not its rounded corners: what touches them rounds itself.
+    let inner = radius::LG - px(1.0);
+    let measure_frame = {
+        let measured = measured.clone();
+        canvas(
+            move |bounds, window, cx| {
+                measured.update(cx, |measured, _| {
+                    // The first measurement: draw again, so the highlight's transition starts from there.
+                    if measured.items.is_empty() {
+                        window.request_animation_frame();
+                    }
+                    measured.frame = bounds;
+                })
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
+    clickable(
+        div()
+            .id(ElementId::Name(id))
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .overflow_hidden()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(rgb(color::INPUT))
+            .child(measure_frame)
+            .when_some(slide, |this, bounds| {
+                let corner = f32::from(inner);
+                let (left, right) = (f32::from(bounds.left()), f32::from(bounds.right()));
+                this.child(
+                    div()
+                        .id("toggle-indicator")
+                        .absolute()
+                        .left(bounds.left())
+                        .top(bounds.top())
+                        .w(bounds.size.width)
+                        .h(bounds.size.height)
+                        .rounded_l(px((corner - left).max(0.0)))
+                        .rounded_r(px((corner - (f32::from(width) - right)).max(0.0)))
+                        .bg(rgb(color::MODE))
+                        .test_support(),
+                )
+            })
+            .children(items.into_iter().enumerate().map(|(i, item)| {
+                let on = i == chosen;
+                let on_change = on_change.clone();
+                let measure = {
+                    let measured = measured.clone();
+                    canvas(
+                        move |bounds, _, cx| {
+                            measured.update(cx, |measured, _| {
+                                if measured.items.len() != count {
+                                    measured.items = vec![Bounds::default(); count];
+                                }
+                                measured.items[i] = bounds;
+                            })
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                };
+                div()
+                    .id(("toggle", i))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_h(space(8.0))
+                    .min_w(space(8.0))
+                    .px(space(3.5))
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .when(i == 0, |this| this.rounded_l(inner))
+                    .when(i + 1 == count, |this| this.rounded_r(inner))
+                    // While the highlight slides, it is drawn beneath the items.
+                    .when(on && slide.is_none(), |this| this.bg(rgb(color::MODE)))
+                    // `hover:text-foreground`, which the chosen item has anyway.
+                    .text_color(rgb(if on || hovered == Some(i) {
+                        color::FOREGROUND
+                    } else {
+                        color::MUTED_FOREGROUND
+                    }))
+                    .on_hover({
+                        let measured = measured.clone();
+                        move |now, window, cx| {
+                            measured.update(cx, |measured, _| {
+                                if *now {
+                                    measured.hovered = Some(i);
+                                } else if measured.hovered == Some(i) {
+                                    measured.hovered = None;
+                                }
+                            });
+                            window.refresh();
+                        }
+                    })
+                    .child(measure)
+                    .when(!on && hovered == Some(i), |this| {
+                        this.child(div().id(("toggle-hovered", i)).absolute().size_0().test_support())
+                    })
+                    .child(
+                        label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(transparent_black())
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        label()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(on, |this| this.font_weight(FontWeight::SEMIBOLD))
+                            .child(item.label),
+                    )
+                    .on_click(move |_, window, cx| {
+                        if !on {
+                            on_change(item.value, window, cx);
+                        }
+                    })
+                    .test_support()
+            })),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{Context, TestAppContext};
+
+    use super::*;
+
+    struct Group {
+        value: bool,
+    }
+
+    impl Render for Group {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let items =
+                vec![Toggle { value: false, label: "A".into() }, Toggle { value: true, label: "B".into() }];
+            let group = cx.entity().downgrade();
+            let choose = move |value, _: &mut Window, cx: &mut App| {
+                let _ = group.update(cx, |group, cx| {
+                    group.value = value;
+                    cx.notify();
+                });
+            };
+            toggle_group("group", items, self.value, choose, window, cx).test_support()
+        }
+    }
+
+    /// Only the item under the pointer looks hovered, also after choosing items one after the other with the
+    /// pointer: the item that was chosen before keeps no hover from back then.
+    #[gpui_kit::test]
+    fn hover_follows_the_pointer_across_choices(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| Group { value: false });
+        let hovered = |cx: &mut TestAppContext, i: usize| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(("toggle-hovered", i)).is_some()
+            })
+            .unwrap()
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.within("group").hover(("toggle", 1usize), cx);
+        })
+        .unwrap();
+        assert!(hovered(cx, 1), "the item under the pointer");
+        cx.update_window(window.into(), |_, window, cx| window.within("group").click(("toggle", 1usize), cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(window.update(cx, |group, _, _| group.value).unwrap());
+        assert!(!hovered(cx, 1), "chosen: no hover look");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.within("group").hover(("toggle", 0usize), cx);
+            window.within("group").click(("toggle", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!window.update(cx, |group, _, _| group.value).unwrap());
+        assert!(!hovered(cx, 1), "the item chosen before is not under the pointer");
+        assert!(!hovered(cx, 0));
+    }
+
+    /// The highlight slides only after a change, from the old item towards the new one; not on the first frame.
+    #[gpui_kit::test]
+    fn the_highlight_slides_on_a_change(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| Group { value: false });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("toggle-indicator").is_none(), "no animation at first");
+        })
+        .unwrap();
+        window
+            .update(cx, |group, _, cx| {
+                group.value = true;
+                cx.notify();
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let indicator = window.find("toggle-indicator").bounds();
+            let first = window.within("group").find(("toggle", 0usize)).bounds();
+            let second = window.within("group").find(("toggle", 1usize)).bounds();
+            assert!(indicator.left() >= first.left() && indicator.left() < second.left(), "{indicator:?}");
+            assert_eq!(indicator.size.height, first.size.height);
+        })
+        .unwrap();
+        cx.executor().advance_clock(DURATION_200);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("toggle-indicator").is_none(), "the highlight is back on its item");
+        })
+        .unwrap();
+    }
+}

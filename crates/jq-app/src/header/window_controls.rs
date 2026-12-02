@@ -1,0 +1,82 @@
+//! The window's buttons in place of the system title bar (`WindowControls.svelte`): minimize, maximize/restore,
+//! close; grey dots that take their colour and glyph under the pointer (no tooltips, as in the web UI).
+
+use gpui_kit::TestSupportExt;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Div, ElementId, SharedString, Window, div, px, rgb};
+
+use crate::assets::Icon;
+use crate::theme::{color, radius, space};
+use crate::widgets::{button, icon};
+
+/// What a window button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowButton {
+    Minimize,
+    /// Maximize, or restore a maximized window.
+    Zoom,
+    Close,
+}
+
+impl WindowButton {
+    pub const ALL: [WindowButton; 3] = [WindowButton::Minimize, WindowButton::Zoom, WindowButton::Close];
+
+    /// Background under the pointer and glyph colour.
+    fn colors(self) -> (u32, u32) {
+        match self {
+            WindowButton::Minimize => (color::WIN_MIN, color::WIN_MIN_FG),
+            WindowButton::Zoom => (color::WIN_MAX, color::WIN_MAX_FG),
+            WindowButton::Close => (color::WIN_CLOSE, color::WIN_CLOSE_FG),
+        }
+    }
+
+    fn glyph(self, maximized: bool) -> Icon {
+        match self {
+            WindowButton::Minimize => Icon::Minus,
+            WindowButton::Zoom if maximized => Icon::ArrowsInSimple,
+            WindowButton::Zoom => Icon::ArrowsOutSimple,
+            WindowButton::Close => Icon::X,
+        }
+    }
+
+    /// Closing quits for now; asking first (unsaved changes, running cues: `CloseCheck`) is a later step.
+    fn run(self, window: &mut Window, cx: &mut App) {
+        match self {
+            WindowButton::Minimize => window.minimize_window(),
+            WindowButton::Zoom => window.zoom_window(),
+            WindowButton::Close => cx.quit(),
+        }
+    }
+}
+
+/// `ml-4 flex items-center gap-2`; each button `size-4 rounded-full bg-dim p-0`, `tabindex="-1"`, on hover its colour
+/// and its glyph (`size-2.5`, `opacity-0 group-hover:opacity-100` in `text-win-*-fg`). Each button keeps whether the
+/// pointer is over it: gpui-component's `Icon` takes its colour while laid out, before GPUI knows the hovered
+/// group, so the glyph is drawn only while hovered rather than faded in by a group hover.
+pub fn window_controls(maximized: bool, window: &mut Window, cx: &mut App) -> Div {
+    div().ml(space(4.0)).flex().items_center().gap(space(2.0)).children(WindowButton::ALL.map(|kind| {
+        let (hover, glyph_color) = kind.colors();
+        let id = SharedString::from(format!("window-{kind:?}"));
+        let hovered =
+            window.use_keyed_state(ElementId::Name(format!("{id}-hovered").into()), cx, |_, _| false);
+        let shown = *hovered.read(cx);
+        button(ElementId::Name(id), color::FG, Some(hover), cx)
+            .size(space(4.0))
+            .rounded(radius::FULL)
+            .bg(rgb(color::DIM))
+            .tab_stop(false)
+            .on_hover(move |now, window, cx| {
+                hovered.update(cx, |hovered, _| *hovered = *now);
+                window.refresh();
+            })
+            .on_click(move |_, window, cx| kind.run(window, cx))
+            .when(shown, |this| {
+                this.child(
+                    div()
+                        .id(("window-glyph", kind as usize))
+                        .child(icon(kind.glyph(maximized), px(10.0)).text_color(rgb(glyph_color)))
+                        .test_support(),
+                )
+            })
+    }))
+}

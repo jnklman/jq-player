@@ -17,12 +17,51 @@ struct ShowEvent {
 }
 
 /// `ShowView`.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct View {
     pub name: String,
     pub dirty: bool,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default)]
+    pub can_redo: bool,
     pub show: Show,
     pub settings: LocalSettings,
+    #[serde(default)]
+    pub audio: OutputInfo,
+    /// Why the device could not be opened (a `Detail`: a text or a typed error).
+    #[serde(default)]
+    pub audio_error: Option<serde_json::Value>,
+    /// Why the open device stopped playing (a `Detail`); cues run silently meanwhile.
+    #[serde(default)]
+    pub audio_lost: Option<serde_json::Value>,
+    #[serde(default)]
+    pub keep_alive: KeepAlive,
+}
+
+/// `OutputInfo`: the open audio device.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OutputInfo {
+    pub host: String,
+    /// Short name (`jq_audio::SILENT_DEVICE`, `DEFAULT_DEVICE` for the program's own).
+    pub device: String,
+    /// Full description for tooltips.
+    pub device_detail: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub sample_format: String,
+}
+
+/// `KeepAliveState`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", content = "error", rename_all = "snake_case")]
+pub enum KeepAlive {
+    #[default]
+    Off,
+    Active,
+    /// The inhibitor could not be set; the system's error text.
+    Failed(String),
 }
 
 /// A cue in the list, groups flattened.
@@ -112,6 +151,18 @@ pub struct RunState {
     pub active: Vec<Active>,
     pub fading: Vec<Fading>,
     pub playhead_armed: bool,
+    pub stopwatches: Vec<WatchState>,
+}
+
+/// A stopwatch in `RuntimeState.stopwatches`: whole seconds as shown.
+#[derive(Clone, Debug, Deserialize)]
+pub struct WatchState {
+    pub id: String,
+    /// Since the last reset, rounded down.
+    pub elapsed: f64,
+    /// A countdown's time left (rounded up, negative in overtime); `None` for one counting up.
+    pub remaining: Option<f64>,
+    pub running: bool,
 }
 
 impl RunState {

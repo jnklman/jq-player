@@ -5383,8 +5383,10 @@ name = "jq-app"
 version = "0.5.0"
 dependencies = [
  "async-channel",
+ "chrono",
  "dirs 6.0.0",
  "gpui-kit",
+ "jq-audio",
  "jq-backend",
  "jq-core",
  "jq-i18n",

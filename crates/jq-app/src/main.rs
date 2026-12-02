@@ -4,8 +4,11 @@
 //!
 //! Usage: `jq-app [show file]`.
 
+mod assets;
 mod bridge;
+mod errors;
 mod footer;
+mod format;
 mod header;
 mod i18n;
 mod layout;
@@ -20,8 +23,8 @@ use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div, px,
-    rgb, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
 use jq_core::Action;
@@ -91,7 +94,8 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tips = widgets::tip_layer(window, cx);
         div()
             .size_full()
             .flex()
@@ -105,6 +109,7 @@ impl Render for Root {
             .child(self.header.clone())
             .child(self.workspace.clone())
             .child(self.footer.clone())
+            .child(tips)
     }
 }
 
@@ -116,17 +121,22 @@ fn main() {
     {
         eprintln!("could not open the show: {e}");
     }
-    gpui_kit::application().run(move |cx: &mut App| {
+    gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         theme::load_fonts(cx);
+        theme::style_components(cx);
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // As the app's window (tauri.conf.json).
-            titlebar: Some(gpui_kit::TitlebarOptions {
+            // As the app's window (tauri.conf.json): no system title bar, the header is one.
+            titlebar: Some(TitlebarOptions {
                 title: Some("jQ Player".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: None,
             }),
+            window_decorations: Some(WindowDecorations::Client),
+            app_owns_titlebar_drag: true,
+            window_min_size: Some(size(px(900.0), px(600.0))),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, window, cx)))
