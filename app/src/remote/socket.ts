@@ -1,7 +1,7 @@
 // The remote page's way to the host: one WebSocket (`/ws`, the device's cookie goes along) carrying commands and
 // events like Tauri's IPC does in the app (see `lib/transport.ts`); the frames are described in
 // `app/src-tauri/src/remote/protocol.rs`. It reconnects on its own and counts the connection as lost when the host's
-// pings stop, so the page never shows a frozen state as if it were live.
+// frames (pings while nothing else comes) stop, so the page never shows a frozen state as if it were live.
 
 import type { KeyBinding } from '../lib/api';
 import type { Transport, UnlistenFn } from '../lib/transport';
@@ -17,7 +17,7 @@ export interface Identity {
 }
 
 export interface SocketStatus {
-  /** A connection is open and the host's pings come. */
+  /** A connection is open and the host's frames (or pings) come. */
   connected: boolean;
   /** Known to the host; null until the first hello. */
   role: Role | null;
@@ -47,8 +47,8 @@ type ServerFrame =
 
 /** Close code of a removed device (`CLOSE_REMOVED` in `server.rs`). */
 const CLOSE_REMOVED = 4001;
-/** Without a ping for this long the connection counts as lost (the host pings every second). */
-export const HEARTBEAT_TIMEOUT = 3000;
+/** Without a frame for this long the connection counts as lost (the host pings after 2 s without another one). */
+export const HEARTBEAT_TIMEOUT = 5000;
 const RETRY_FIRST = 500;
 const RETRY_MAX = 5000;
 
@@ -190,7 +190,7 @@ export class RemoteSocket implements Transport {
     }
   }
 
-  /** Counts the connection as lost once the pings stop. */
+  /** Counts the connection as lost once the frames (pings included) stop. */
   #watch() {
     clearInterval(this.#heartbeat);
     this.#heartbeat = setInterval(() => {

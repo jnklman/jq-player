@@ -33,8 +33,9 @@ use crate::error::{AppError, Error};
 const COOKIE: &str = "jq_remote";
 /// A year: the device stays known until the host removes it.
 const COOKIE_AGE: u64 = 365 * 24 * 60 * 60;
-/// The page counts the connection as lost when pings stop for 3 s.
-const PING_INTERVAL: Duration = Duration::from_secs(1);
+/// Sent after this long without any other frame (every frame tells the page
+/// the connection lives); the page counts it as lost after 5 s without one.
+const PING_INTERVAL: Duration = Duration::from_secs(2);
 /// A client that takes longer than this for one frame is cut off.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Close code telling the page it was removed (not to reconnect).
@@ -282,7 +283,8 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
     let mut feeds = shared.hub.subscribe();
     let mut previews = shared.previews.follow(&id);
     let (replies, mut replied) = mpsc::unbounded_channel::<String>();
-    let mut ping = tokio::time::interval(PING_INTERVAL);
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let hello = protocol::hello(&shared.instance, &id, &found.name, role, &options.borrow_and_update());
     if !send(&mut socket, hello).await {
@@ -326,10 +328,11 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
             Some(reply) = replied.recv() => Some(reply),
             _ = ping.tick() => Some(protocol::PING.to_owned()),
         };
-        if let Some(frame) = frame
-            && !send(&mut socket, frame).await
-        {
-            return;
+        if let Some(frame) = frame {
+            if !send(&mut socket, frame).await {
+                return;
+            }
+            ping.reset();
         }
     }
 }

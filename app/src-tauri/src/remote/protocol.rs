@@ -5,8 +5,8 @@
 //! once, `role {role}` when the host changes it, `options {keys, preview}`
 //! when the device's own keys or its right to preview change, `event {name,
 //! payload}` (`show`,
-//! `state`, `language_changed`), `reply {id, ok | err}` and `ping` every
-//! second. Client → server: `call {id, cmd, args}`. Which commands a client
+//! `state`, `language_changed`), `reply {id, ok | err}` and `ping` after
+//! two seconds without another frame. Client → server: `call {id, cmd, args}`. Which commands a client
 //! may call depends on its role and is checked here, not in the page.
 
 use jq_core::Action;
