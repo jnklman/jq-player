@@ -41,7 +41,9 @@ export function setView(view: LibrariesView) {
 
 /** The ids of the libraries offered when adding cues: readable, in use, enabled. */
 export function offeredIds(view: LibrariesView | null = libraries.view): string[] {
-  return (view?.libraries ?? []).filter((l) => l.id && l.active && l.enabled).map((l) => l.id!);
+  return (view?.libraries ?? [])
+    .filter((summary) => summary.id && summary.active && summary.enabled)
+    .map((summary) => summary.id!);
 }
 
 /** Loads the full libraries with these ids that are not loaded yet. */
@@ -58,32 +60,28 @@ export function localized(text: LocalizedText | undefined, lang: string = i18n.l
   return text[lang] ?? text.en ?? Object.values(text)[0] ?? '';
 }
 
-/** A parameter's default value. */
-export function paramDefault(param: LibraryParam): ParamValue {
-  return param.default;
-}
-
 /** The preset's parameters: `given` where set, defaults for the rest. */
 export function paramValues(preset: LibraryPreset, given: Record<string, ParamValue> = {}): Record<string, ParamValue> {
-  return Object.fromEntries(preset.params.map((p) => [p.id, given[p.id] ?? paramDefault(p)]));
+  return Object.fromEntries(preset.params.map((param) => [param.id, given[param.id] ?? param.default]));
 }
 
-/** `x` through a piecewise-linear map (as the backend's `map_value`). */
-export function mapValue(map: [number, number][] | undefined, x: number): number {
-  if (!map?.length) return x;
-  if (x <= map[0][0]) return map[0][1];
+/** `input` through a piecewise-linear map (as the backend's `map_value`). */
+export function mapValue(map: [number, number][] | undefined, input: number): number {
+  if (!map?.length) return input;
+  if (input <= map[0][0]) return map[0][1];
   const last = map[map.length - 1];
-  if (x >= last[0]) return last[1];
+  if (input >= last[0]) return last[1];
   for (let i = 1; i < map.length; i++) {
-    const [x0, y0] = map[i - 1];
-    const [x1, y1] = map[i];
-    if (x <= x1) return x1 === x0 ? y1 : y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    const [fromIn, fromOut] = map[i - 1];
+    const [toIn, toOut] = map[i];
+    if (input <= toIn)
+      return toIn === fromIn ? toOut : fromOut + ((toOut - fromOut) * (input - fromIn)) / (toIn - fromIn);
   }
   return last[1];
 }
 
-function numberText(n: number): string {
-  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(6)));
+function numberText(number: number): string {
+  return Number.isInteger(number) ? String(number) : String(Number(number.toFixed(6)));
 }
 
 /** A preset text with its placeholders filled in (as the backend fills titles); unknown ones stay as they are. */
@@ -98,11 +96,11 @@ export function fillText(
     (whole, name, offset, spec) => {
       if (whole === '{{') return '{';
       if (whole === '}}') return '}';
-      const param = preset.params.find((p) => p.id === name);
+      const param = preset.params.find((other) => other.id === name);
       const raw = values[name];
       if (!param || raw === undefined) return whole;
       if (spec === 'label') {
-        const choice = param.type === 'choice' ? param.values.find((c) => c.value === raw) : undefined;
+        const choice = param.type === 'choice' ? param.values.find((choice) => choice.value === raw) : undefined;
         return choice ? localized(choice.label, lang) : whole;
       }
       if (typeof raw === 'string') return raw;
@@ -110,8 +108,8 @@ export function fillText(
       const value = (spec === 'raw' ? raw : mapValue(map, raw)) + Number(offset ?? 0);
       if (spec && spec !== 'raw') {
         const width = Number(spec.slice(1));
-        const n = Math.round(value);
-        return (n < 0 ? '-' : '') + String(Math.abs(n)).padStart(width, '0');
+        const whole = Math.round(value);
+        return (whole < 0 ? '-' : '') + String(Math.abs(whole)).padStart(width, '0');
       }
       return numberText(value);
     },
@@ -140,7 +138,7 @@ export function paramProblem(param: LibraryParam, value: ParamValue | undefined)
       return null;
     }
     case 'choice':
-      return param.values.some((c) => c.value === value) ? null : 'choice';
+      return param.values.some((choice) => choice.value === value) ? null : 'choice';
   }
 }
 
@@ -148,7 +146,7 @@ export type ParamProblemKind = 'number' | 'range' | 'required' | 'too_long' | 'p
 
 /** Whether a preset can be inserted with its defaults (no text to fill in first). */
 export function insertableAsIs(preset: LibraryPreset): boolean {
-  return preset.params.every((p) => !paramProblem(p, paramDefault(p)));
+  return preset.params.every((param) => !paramProblem(param, param.default));
 }
 
 /** A preset of a loaded library, with the library. */
@@ -169,16 +167,16 @@ export function normalize(text: string): string {
  * current language and English. */
 function searchText(entry: PresetEntry, lang: string): string {
   const { library, preset } = entry;
-  const category = library.categories.find((c) => c.id === preset.category);
+  const category = library.categories.find((category) => category.id === preset.category);
   const parts: string[] = [];
-  for (const l of new Set([lang, 'en'])) {
+  for (const language of lang === 'en' ? ['en'] : [lang, 'en']) {
     parts.push(
-      presetTitle(preset, undefined, l),
-      localized(preset.title, l),
-      localized(preset.description, l),
-      ...(preset.keywords[l] ?? []),
-      localized(category?.name, l),
-      localized(library.name, l),
+      presetTitle(preset, undefined, language),
+      localized(preset.title, language),
+      localized(preset.description, language),
+      ...(preset.keywords[language] ?? []),
+      localized(category?.name, language),
+      localized(library.name, language),
     );
   }
   parts.push(preset.cue.type);
@@ -203,8 +201,8 @@ export function entriesOf(list: Library[]): PresetEntry[] {
 /** The entries for `keys` that are loaded, in the order of `keys`. */
 export function entriesFor(keys: PresetKey[], list: Library[]): PresetEntry[] {
   return keys.flatMap((key) => {
-    const library = list.find((l) => l.id === key.library);
-    const preset = library?.presets.find((p) => p.id === key.preset);
+    const library = list.find((other) => other.id === key.library);
+    const preset = library?.presets.find((other) => other.id === key.preset);
     return library && preset ? [{ library, preset }] : [];
   });
 }

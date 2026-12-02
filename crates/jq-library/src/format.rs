@@ -26,7 +26,7 @@ impl Text {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.values().all(|t| t.trim().is_empty())
+        self.0.values().all(|text| text.trim().is_empty())
     }
 
     /// The text in each of its languages.
@@ -64,18 +64,23 @@ pub struct Library {
 
 impl Library {
     pub fn preset(&self, id: &str) -> Option<&Preset> {
-        self.presets.iter().find(|p| p.id == id)
+        self.presets.iter().find(|preset| preset.id == id)
     }
 
     pub fn device(&self, id: &str) -> Option<&DeviceTemplate> {
-        self.devices.iter().find(|d| d.id == id)
+        self.devices.iter().find(|device| device.id == id)
     }
 
     /// The languages its texts come in (from the library's name and the
     /// presets' titles).
     pub fn languages(&self) -> Vec<String> {
-        let mut langs: Vec<String> =
-            self.name.0.keys().chain(self.presets.iter().flat_map(|p| p.title.0.keys())).cloned().collect();
+        let mut langs: Vec<String> = self
+            .name
+            .0
+            .keys()
+            .chain(self.presets.iter().flat_map(|preset| preset.title.0.keys()))
+            .cloned()
+            .collect();
         langs.sort();
         langs.dedup();
         langs
@@ -121,7 +126,7 @@ pub struct Preset {
 
 impl Preset {
     pub fn param(&self, id: &str) -> Option<&Param> {
-        self.params.iter().find(|p| p.id == id)
+        self.params.iter().find(|param| param.id == id)
     }
 }
 
@@ -198,25 +203,25 @@ pub struct Choice {
     pub label: Text,
 }
 
-/// `x` through the piecewise-linear `map` (points by ascending input),
-/// clamped to its ends; `x` itself without a map.
-pub fn map_value(map: &[[f64; 2]], x: f64) -> f64 {
+/// `input` through the piecewise-linear `map` (points by ascending input),
+/// clamped to its ends; `input` itself without a map.
+pub fn map_value(map: &[[f64; 2]], input: f64) -> f64 {
     let (Some(first), Some(last)) = (map.first(), map.last()) else {
-        return x;
+        return input;
     };
-    if x <= first[0] {
+    if input <= first[0] {
         return first[1];
     }
-    if x >= last[0] {
+    if input >= last[0] {
         return last[1];
     }
     for pair in map.windows(2) {
-        let ([x0, y0], [x1, y1]) = (pair[0], pair[1]);
-        if x <= x1 {
-            if x1 == x0 {
-                return y1;
+        let ([from_in, from_out], [to_in, to_out]) = (pair[0], pair[1]);
+        if input <= to_in {
+            if to_in == from_in {
+                return to_out;
             }
-            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+            return from_out + (to_out - from_out) * (input - from_in) / (to_in - from_in);
         }
     }
     last[1]

@@ -146,7 +146,8 @@ impl Libraries {
     /// Reads the bundled libraries and those installed in `dir`.
     pub fn load(dir: Option<PathBuf>, writer: Option<Writer>, app: Option<AppHandle>) -> Self {
         let libraries = Self { dir, store: RwLock::default(), writer, app };
-        let prefs = libraries.dir.as_ref().and_then(|d| read_prefs(&d.join(PREFS_FILE))).unwrap_or_default();
+        let prefs =
+            libraries.dir.as_ref().and_then(|dir| read_prefs(&dir.join(PREFS_FILE))).unwrap_or_default();
         libraries.rescan_with(prefs);
         libraries
     }
@@ -186,8 +187,8 @@ impl Libraries {
         {
             let mut files: Vec<PathBuf> = list
                 .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == jq_library::EXTENSION))
+                .map(|item| item.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == jq_library::EXTENSION))
                 .collect();
             files.sort();
             entries.extend(files.into_iter().map(|path| Entry {
@@ -211,7 +212,7 @@ impl Libraries {
     /// The library in use with this id, enabled or not.
     pub fn library(&self, id: Uuid) -> Option<Arc<Library>> {
         let store = self.read();
-        active(&store.entries, id).and_then(|e| e.library.clone().ok())
+        active(&store.entries, id).and_then(|entry| entry.library.clone().ok())
     }
 
     pub fn view(&self) -> LibrariesView {
@@ -220,8 +221,11 @@ impl Libraries {
             .entries
             .iter()
             .map(|entry| {
-                let file =
-                    entry.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let file = entry
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 match &entry.library {
                     Ok(lib) => LibrarySummary {
                         id: Some(lib.id),
@@ -236,7 +240,8 @@ impl Libraries {
                         presets: lib.presets.len(),
                         languages: lib.languages(),
                         enabled: !store.prefs.disabled.contains(&lib.id),
-                        active: active(&store.entries, lib.id).is_some_and(|a| std::ptr::eq(a, entry)),
+                        active: active(&store.entries, lib.id)
+                            .is_some_and(|winner| std::ptr::eq(winner, entry)),
                         own: entry.source == Source::Installed && store.prefs.own.contains(&lib.id),
                     },
                     Err(error) => LibrarySummary {
@@ -264,11 +269,11 @@ impl Libraries {
     /// Reads a library file and compares it with what is installed.
     pub fn inspect(&self, path: &Path) -> Result<Inspection, Error> {
         let library = read_file(path).map_err(|error| file_error(path, error))?;
-        let installed = self.library(library.id).map(|l| l.revision);
+        let installed = self.library(library.id).map(|lib| lib.revision);
         let comparison = match installed {
             None => Comparison::New,
-            Some(r) if library.revision > r => Comparison::Newer,
-            Some(r) if library.revision == r => Comparison::Same,
+            Some(revision) if library.revision > revision => Comparison::Newer,
+            Some(revision) if library.revision == revision => Comparison::Same,
             Some(_) => Comparison::Older,
         };
         Ok(Inspection { library, comparison, installed })
@@ -288,7 +293,7 @@ impl Libraries {
         for entry in self.read().entries.iter() {
             if entry.source == Source::Installed
                 && entry.path != target
-                && entry.library.as_ref().is_ok_and(|l| l.id == library.id)
+                && entry.library.as_ref().is_ok_and(|other| other.id == library.id)
             {
                 std::fs::remove_file(&entry.path).map_err(io)?;
             }
@@ -308,8 +313,10 @@ impl Libraries {
             .read()
             .entries
             .iter()
-            .filter(|e| e.source == Source::Installed && e.library.as_ref().is_ok_and(|l| l.id == id))
-            .map(|e| e.path.clone())
+            .filter(|entry| {
+                entry.source == Source::Installed && entry.library.as_ref().is_ok_and(|lib| lib.id == id)
+            })
+            .map(|entry| entry.path.clone())
             .collect();
         if files.is_empty() {
             return Err(if self.library(id).is_some() {
@@ -427,8 +434,10 @@ impl Libraries {
             .read()
             .entries
             .iter()
-            .find(|e| e.source == Source::Installed && e.path.file_name().is_some_and(|n| n == file))
-            .map(|e| e.path.clone())
+            .find(|entry| {
+                entry.source == Source::Installed && entry.path.file_name().is_some_and(|name| name == file)
+            })
+            .map(|entry| entry.path.clone())
             .ok_or(AppError::LibraryNotFound)?;
         std::fs::remove_file(&path)
             .map_err(|e| AppError::LibraryIo { path: path.display().to_string(), error: e.to_string() })?;
@@ -438,7 +447,7 @@ impl Libraries {
 
     pub fn set_enabled(&self, id: Uuid, enabled: bool) {
         self.change_prefs(|prefs| {
-            prefs.disabled.retain(|d| *d != id);
+            prefs.disabled.retain(|disabled| *disabled != id);
             if !enabled {
                 prefs.disabled.push(id);
             }
@@ -447,7 +456,7 @@ impl Libraries {
 
     pub fn set_favorite(&self, key: PresetKey, favorite: bool) {
         self.change_prefs(|prefs| {
-            prefs.favorites.retain(|k| *k != key);
+            prefs.favorites.retain(|favorite| *favorite != key);
             if favorite {
                 prefs.favorites.push(key);
             }
@@ -457,7 +466,7 @@ impl Libraries {
     /// Puts a preset first among the recently used.
     pub fn used(&self, key: PresetKey) {
         self.change_prefs(|prefs| {
-            prefs.recent.retain(|k| *k != key);
+            prefs.recent.retain(|recent| *recent != key);
             prefs.recent.insert(0, key);
             prefs.recent.truncate(RECENT_MAX);
         });
@@ -497,10 +506,9 @@ impl Libraries {
 /// Among the readable files with library `id`: the newest revision, the
 /// installed one of equal ones.
 fn active(entries: &[Entry], id: Uuid) -> Option<&Entry> {
-    entries
-        .iter()
-        .filter(|e| e.library.as_ref().is_ok_and(|l| l.id == id))
-        .max_by_key(|e| (e.library.as_ref().map_or(0, |l| l.revision), e.source == Source::Installed))
+    entries.iter().filter(|entry| entry.library.as_ref().is_ok_and(|lib| lib.id == id)).max_by_key(|entry| {
+        (entry.library.as_ref().map_or(0, |lib| lib.revision), entry.source == Source::Installed)
+    })
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>, LibraryError> {
@@ -562,7 +570,7 @@ pub fn libraries(libraries: State<'_, Shared>) -> LibrariesView {
 /// A library with all its texts (the UI picks the language).
 #[tauri::command]
 pub fn library(libraries: State<'_, Shared>, id: Uuid) -> Result<Library, Error> {
-    libraries.library(id).map(|l| (*l).clone()).ok_or_else(|| AppError::LibraryNotFound.into())
+    libraries.library(id).map(|lib| (*lib).clone()).ok_or_else(|| AppError::LibraryNotFound.into())
 }
 
 /// Several libraries at once, keyed by id; unknown ids are left out.
@@ -681,7 +689,9 @@ mod tests {
         let libraries = Libraries::bundled();
         let view = libraries.view();
         assert_eq!(view.libraries.len(), BUNDLED.len());
-        assert!(view.libraries.iter().all(|l| l.error.is_none() && l.active && l.enabled));
+        assert!(
+            view.libraries.iter().all(|summary| summary.error.is_none() && summary.active && summary.enabled)
+        );
     }
 
     #[test]
@@ -701,8 +711,11 @@ mod tests {
         libraries.install(&older).unwrap();
         assert_eq!(libraries.library(x32).unwrap().revision, 1);
         let view = libraries.view();
-        assert_eq!(view.libraries.iter().filter(|l| l.id == Some(x32)).count(), 2);
-        assert_eq!(view.libraries.iter().filter(|l| l.id == Some(x32) && l.active).count(), 1);
+        assert_eq!(view.libraries.iter().filter(|summary| summary.id == Some(x32)).count(), 2);
+        assert_eq!(
+            view.libraries.iter().filter(|summary| summary.id == Some(x32) && summary.active).count(),
+            1
+        );
         // Removing it leaves the bundled one.
         libraries.remove(x32).unwrap();
         assert_eq!(libraries.view().libraries.len(), BUNDLED.len());
@@ -715,7 +728,7 @@ mod tests {
         std::fs::write(dir.join("bad.jqlibrary"), b"{ nope").unwrap();
         let libraries = Libraries::load(Some(dir.clone()), None, None);
         let view = libraries.view();
-        let bad = view.libraries.iter().find(|l| l.file == "bad.jqlibrary").unwrap();
+        let bad = view.libraries.iter().find(|summary| summary.file == "bad.jqlibrary").unwrap();
         assert!(matches!(bad.error, Some(LibraryError::Invalid { .. })));
         assert!(matches!(
             libraries.inspect(&dir.join("bad.jqlibrary")),
@@ -782,9 +795,9 @@ mod tests {
     #[test]
     fn prefs_keep_recent_presets_first() {
         let libraries = Libraries::bundled();
-        let key = |p: &str| PresetKey { library: Uuid::nil(), preset: p.into() };
-        for p in ["a", "b", "a"] {
-            libraries.used(key(p));
+        let key = |preset: &str| PresetKey { library: Uuid::nil(), preset: preset.into() };
+        for preset in ["a", "b", "a"] {
+            libraries.used(key(preset));
         }
         assert_eq!(libraries.view().prefs.recent, vec![key("a"), key("b")]);
         libraries.set_favorite(key("b"), true);

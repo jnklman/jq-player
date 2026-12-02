@@ -99,9 +99,9 @@ describe('Inspector', () => {
       title: 'Ch 2: Mute',
       preset: { library: x32.id, preset: 'ch-mute', revision: 1, params: { ch: 2, state: 0 } },
     } as Cue;
-    const v = showView();
-    v.show.cues.push(fromPreset);
-    v.cue_info.x = info({
+    const shown = showView();
+    shown.show.cues.push(fromPreset);
+    shown.cue_info.x = info({
       preset: {
         status: 'linked',
         library: { en: 'Behringer X32 / Midas M32' },
@@ -110,7 +110,7 @@ describe('Inspector', () => {
         update: 2,
       },
     });
-    await loadShow(v, runtime());
+    await loadShow(shown, runtime());
     select('x');
     const { user } = await renderUi(Inspector);
     await settle(5);
@@ -138,11 +138,11 @@ describe('Inspector', () => {
   });
 
   it('says so when the library of a preset cue is not installed', async () => {
-    const v = showView();
-    v.show.cues.push({ ...osc, id: 'y', preset: { library: 'gone', preset: 'p', revision: 1 } } as Cue);
-    v.cue_info.y = info({ preset: { status: 'missing' } });
+    const shown = showView();
+    shown.show.cues.push({ ...osc, id: 'y', preset: { library: 'gone', preset: 'p', revision: 1 } } as Cue);
+    shown.cue_info.y = info({ preset: { status: 'missing' } });
     backend.on('library_presets', () => ({}));
-    await loadShow(v, runtime());
+    await loadShow(shown, runtime());
     select('y');
     await renderUi(Inspector);
     await settle(5);

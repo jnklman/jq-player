@@ -50,7 +50,7 @@
     loading = true;
     loadLibraries(wanted).finally(() => (loading = false));
   });
-  const list = $derived(ids.map((id) => libraries.loaded[id]).filter((l) => !!l));
+  const list = $derived(ids.map((id) => libraries.loaded[id]).filter((library) => !!library));
   const all = $derived(entriesOf(list));
   const prefs = $derived(libraries.view?.prefs ?? { recent: [], favorites: [], disabled: [] });
   const recent = $derived(entriesFor(prefs.recent, list));
@@ -96,7 +96,9 @@
     values = entry ? paramValues(entry.preset) : {};
   }
 
-  const problems = $derived(picked ? picked.preset.params.filter((p) => paramProblem(p, values[p.id])).length : 0);
+  const problems = $derived(
+    picked ? picked.preset.params.filter((param) => paramProblem(param, values[param.id])).length : 0,
+  );
   const locked = $derived(mode() === 'show');
   let inserting = $state(false);
 
@@ -145,17 +147,17 @@
 
   const icon = (entry: PresetEntry): Component => cueIcons[entry.preset.cue.type] ?? libraryIcon;
   const categoryName = (entry: PresetEntry) =>
-    localized(entry.library.categories.find((c) => c.id === entry.preset.category)?.name);
+    localized(entry.library.categories.find((category) => category.id === entry.preset.category)?.name);
   const device = $derived.by(() => {
     if (picked?.preset.cue.type !== 'osc') return null;
     const id = picked.preset.cue.device;
-    return picked.library.devices.find((d) => d.id === id) ?? null;
+    return picked.library.devices.find((template) => template.id === id) ?? null;
   });
   const deviceInShow = $derived(
     !!device &&
       !!picked &&
       (ui.view?.show.devices ?? []).some(
-        (d) => d.template?.library === picked!.library.id && d.template.device === device.id,
+        (shown) => shown.template?.library === picked!.library.id && shown.template.device === device.id,
       ),
   );
 </script>
@@ -217,7 +219,7 @@
                 { kind: 'library', id: library.id, category: category.id },
                 localized(category.name),
                 null,
-                library.presets.filter((p) => p.category === category.id).length,
+                library.presets.filter((preset) => preset.category === category.id).length,
                 true,
               )}
             {/each}

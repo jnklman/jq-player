@@ -122,7 +122,7 @@ describe('LibraryDialog', () => {
     setView({ ...librariesView(), prefs: { disabled: [x32.id], recent: [], favorites: [], own: [] } });
     setView({
       ...librariesView(),
-      libraries: librariesView().libraries.map((l) => ({ ...l, enabled: false })),
+      libraries: librariesView().libraries.map((summary) => ({ ...summary, enabled: false })),
     });
     const { dialog } = await openDialog();
     expect(within(dialog).getByText(/No cue library is switched on/)).toBeInTheDocument();

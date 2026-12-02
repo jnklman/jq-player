@@ -674,7 +674,7 @@ mod tests {
 
     #[test]
     fn library_arg_finds_the_library_file() {
-        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
         let cwd = Path::new("/home/op");
         assert_eq!(
             library_arg(args(&["Downloads/x32.jqlibrary"]), cwd),

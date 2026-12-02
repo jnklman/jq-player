@@ -159,22 +159,22 @@ pub fn validate(lib: &Library) -> Result<(), LibraryError> {
     if lib.name.is_empty() {
         return Err(LibraryError::NoName);
     }
-    unique(Part::Category, lib.categories.iter().map(|c| c.id.as_str()))?;
-    unique(Part::Device, lib.devices.iter().map(|d| d.id.as_str()))?;
-    unique(Part::Preset, lib.presets.iter().map(|p| p.id.as_str()))?;
+    unique(Part::Category, lib.categories.iter().map(|category| category.id.as_str()))?;
+    unique(Part::Device, lib.devices.iter().map(|device| device.id.as_str()))?;
+    unique(Part::Preset, lib.presets.iter().map(|preset| preset.id.as_str()))?;
     for preset in &lib.presets {
         if preset.title.is_empty() {
             return Err(LibraryError::NoTitle { preset: preset.id.clone() });
         }
         if let Some(category) = &preset.category
-            && !lib.categories.iter().any(|c| &c.id == category)
+            && !lib.categories.iter().any(|known| &known.id == category)
         {
             return Err(LibraryError::UnknownCategory {
                 preset: preset.id.clone(),
                 category: category.clone(),
             });
         }
-        unique(Part::Param, preset.params.iter().map(|p| p.id.as_str()))?;
+        unique(Part::Param, preset.params.iter().map(|param| param.id.as_str()))?;
         for param in &preset.params {
             check_param(param).map_err(|problem| LibraryError::Param {
                 preset: preset.id.clone(),
@@ -217,8 +217,8 @@ fn check_param(param: &Param) -> Result<(), ParamProblem> {
     let check_map = |map: &[[f64; 2]]| {
         let ok = map.is_empty()
             || (map.len() >= 2
-                && map.iter().flatten().all(|v| v.is_finite())
-                && map.windows(2).all(|w| w[0][0] < w[1][0]));
+                && map.iter().flatten().all(|value| value.is_finite())
+                && map.windows(2).all(|pair| pair[0][0] < pair[1][0]));
         if ok { Ok(()) } else { Err(ParamProblem::Map) }
     };
     match &param.kind {
@@ -230,15 +230,15 @@ fn check_param(param: &Param) -> Result<(), ParamProblem> {
         }
         ParamKind::Float { min, max, map, step, .. } => {
             if !(min.is_finite() && max.is_finite() && min <= max)
-                || step.is_some_and(|s| s.is_nan() || s <= 0.0)
+                || step.is_some_and(|step| step.is_nan() || step <= 0.0)
             {
                 return Err(ParamProblem::Range);
             }
             check_map(map)?;
         }
         ParamKind::Text { pattern, .. } => {
-            if let Some(p) = pattern {
-                full_match(p).ok_or(ParamProblem::Pattern)?;
+            if let Some(pattern) = pattern {
+                full_match(pattern).ok_or(ParamProblem::Pattern)?;
             }
         }
         ParamKind::Choice { values, .. } => {
@@ -265,18 +265,18 @@ fn full_match(pattern: &str) -> Option<Regex> {
 /// text pass (a default the operator has to fill in).
 fn check_value(kind: &ParamKind, value: &ParamValue, lenient: bool) -> Result<(), ParamProblem> {
     match (kind, value) {
-        (ParamKind::Int { min, max, .. }, ParamValue::Number(n)) => {
-            if n.fract() != 0.0 || *n < *min as f64 || *n > *max as f64 {
+        (ParamKind::Int { min, max, .. }, ParamValue::Number(number)) => {
+            if number.fract() != 0.0 || *number < *min as f64 || *number > *max as f64 {
                 return Err(ParamProblem::OutOfRange { min: *min as f64, max: *max as f64 });
             }
         }
-        (ParamKind::Float { min, max, .. }, ParamValue::Number(n)) => {
-            if !n.is_finite() || n < min || n > max {
+        (ParamKind::Float { min, max, .. }, ParamValue::Number(number)) => {
+            if !number.is_finite() || number < min || number > max {
                 return Err(ParamProblem::OutOfRange { min: *min, max: *max });
             }
         }
-        (ParamKind::Text { max_len, pattern, required, .. }, ParamValue::Text(t)) => {
-            if t.is_empty() {
+        (ParamKind::Text { max_len, pattern, required, .. }, ParamValue::Text(text)) => {
+            if text.is_empty() {
                 if *required && !lenient {
                     return Err(ParamProblem::Required);
                 }
@@ -285,18 +285,18 @@ fn check_value(kind: &ParamKind, value: &ParamValue, lenient: bool) -> Result<()
                 }
             }
             if let Some(max) = max_len
-                && t.chars().count() > *max
+                && text.chars().count() > *max
             {
                 return Err(ParamProblem::TooLong { max: *max });
             }
-            if let Some(p) = pattern
-                && !full_match(p).is_some_and(|re| re.is_match(t))
+            if let Some(pattern) = pattern
+                && !full_match(pattern).is_some_and(|regex| regex.is_match(text))
             {
                 return Err(ParamProblem::NoMatch);
             }
         }
-        (ParamKind::Choice { values, .. }, v) => {
-            if !values.iter().any(|c| &c.value == v) {
+        (ParamKind::Choice { values, .. }, value) => {
+            if !values.iter().any(|choice| &choice.value == value) {
                 return Err(ParamProblem::NotAChoice);
             }
         }
@@ -340,7 +340,9 @@ fn lenient(preset: &Preset, given: &BTreeMap<String, ParamValue>) -> BTreeMap<St
     preset
         .params
         .iter()
-        .map(|p| (p.id.clone(), given.get(&p.id).cloned().unwrap_or_else(|| p.kind.default_value())))
+        .map(|param| {
+            (param.id.clone(), given.get(&param.id).cloned().unwrap_or_else(|| param.kind.default_value()))
+        })
         .collect()
 }
 
@@ -351,13 +353,14 @@ fn values(preset: &Preset, params: &BTreeMap<String, ParamValue>, lang: &str) ->
         .filter_map(|param| {
             let raw = params.get(&param.id)?.clone();
             let mapped = match &raw {
-                ParamValue::Number(n) => ParamValue::Number(map_value(param.kind.map(), *n)),
+                ParamValue::Number(number) => ParamValue::Number(map_value(param.kind.map(), *number)),
                 text => text.clone(),
             };
             let label = match &param.kind {
-                ParamKind::Choice { values, .. } => {
-                    values.iter().find(|c| c.value == raw).map(|c| c.label.get(lang).to_string())
-                }
+                ParamKind::Choice { values, .. } => values
+                    .iter()
+                    .find(|choice| choice.value == raw)
+                    .map(|choice| choice.label.get(lang).to_string()),
                 _ => None,
             };
             Some((param.id.clone(), Filled { raw, mapped, label }))
@@ -444,17 +447,19 @@ fn check_cue(lib: &Library, cue: &Cue, own: &HashSet<CueId>) -> Result<(), CuePr
         return Err(CueProblem::OutsideTarget);
     }
     match &cue.kind {
-        CueKind::Sound(s) if !s.is_placeholder() => Err(CueProblem::Media),
+        CueKind::Sound(sound) if !sound.is_placeholder() => Err(CueProblem::Media),
         CueKind::Playlist(_) => Err(CueProblem::Media),
         CueKind::Stopwatch(_) => Err(CueProblem::Stopwatch),
-        CueKind::GoTo(g) if g.target.is_some_and(|t| !inside(&t)) => Err(CueProblem::OutsideTarget),
+        CueKind::GoTo(goto) if goto.target.is_some_and(|target| !inside(&target)) => {
+            Err(CueProblem::OutsideTarget)
+        }
         CueKind::Osc(osc) => match &osc.device {
             Some(device) if lib.device(device).is_none() => {
                 Err(CueProblem::UnknownDevice { device: device.clone() })
             }
             _ => Ok(()),
         },
-        CueKind::Group(g) => g.cues.iter().try_for_each(|c| check_cue(lib, c, own)),
+        CueKind::Group(group) => group.cues.iter().try_for_each(|inner| check_cue(lib, inner, own)),
         _ => Ok(()),
     }
 }
@@ -465,7 +470,7 @@ pub fn device_templates(cue: &Cue) -> Vec<String> {
     fn walk(cue: &Cue, found: &mut Vec<String>) {
         match &cue.kind {
             CueKind::Osc(osc) => found.extend(osc.device.clone()),
-            CueKind::Group(g) => g.cues.iter().for_each(|c| walk(c, found)),
+            CueKind::Group(group) => group.cues.iter().for_each(|inner| walk(inner, found)),
             _ => {}
         }
     }
@@ -483,7 +488,7 @@ pub fn map_devices(cue: &mut Cue, map: &impl Fn(&str) -> Option<String>) {
                 osc.device = map(device);
             }
         }
-        CueKind::Group(g) => g.cues.iter_mut().for_each(|c| map_devices(c, map)),
+        CueKind::Group(group) => group.cues.iter_mut().for_each(|inner| map_devices(inner, map)),
         _ => {}
     }
 }
@@ -527,8 +532,8 @@ pub fn titles(preset: &Preset, params: &BTreeMap<String, ParamValue>) -> Vec<Str
 /// The fields of `cue` that differ from `made` (the cue its preset makes
 /// now). The title counts as the preset's in any of its languages.
 pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
-    let (a, b) = (fields(cue), fields(made));
-    let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+    let (own, preset) = (fields(cue), fields(made));
+    let mut keys: Vec<&String> = own.keys().chain(preset.keys()).collect();
     keys.sort();
     keys.dedup();
     keys.into_iter()
@@ -536,7 +541,7 @@ pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
             if key.as_str() == "title" && titles.contains(&cue.title) {
                 return false;
             }
-            a.get(*key) != b.get(*key)
+            own.get(*key) != preset.get(*key)
         })
         .cloned()
         .collect()
@@ -554,20 +559,20 @@ pub fn apply(cue: &Cue, made: &Cue, only: Option<&[String]>) -> Result<Cue, Libr
         None => current
             .keys()
             .chain(new.keys())
-            .filter(|k| !INSTANCE_FIELDS.contains(&k.as_str()))
+            .filter(|key| !INSTANCE_FIELDS.contains(&key.as_str()))
             .cloned()
             .collect(),
-        Some(list) => list.iter().filter(|k| !INSTANCE_FIELDS.contains(&k.as_str())).cloned().collect(),
+        Some(list) => list.iter().filter(|key| !INSTANCE_FIELDS.contains(&key.as_str())).cloned().collect(),
     };
-    let kind_keys = |c: &Cue| -> Vec<String> {
-        match serde_json::to_value(&c.kind) {
-            Ok(Value::Object(m)) => m.keys().cloned().collect(),
+    let kind_keys = |of: &Cue| -> Vec<String> {
+        match serde_json::to_value(&of.kind) {
+            Ok(Value::Object(fields)) => fields.keys().cloned().collect(),
             _ => Vec::new(),
         }
     };
     let (old_kind, new_kind) = (kind_keys(cue), kind_keys(made));
     if current.get("type") != new.get("type")
-        && keys.iter().any(|k| old_kind.contains(k) || new_kind.contains(k))
+        && keys.iter().any(|key| old_kind.contains(key) || new_kind.contains(key))
     {
         keys.extend(old_kind.into_iter().chain(new_kind));
     }
@@ -580,7 +585,7 @@ pub fn apply(cue: &Cue, made: &Cue, only: Option<&[String]>) -> Result<Cue, Libr
         };
     }
     let mut out: Cue = serde_json::from_value(Value::Object(current)).map_err(|e| LibraryError::Cue {
-        preset: made.preset.as_ref().map(|p| p.preset.clone()).unwrap_or_default(),
+        preset: made.preset.as_ref().map(|reference| reference.preset.clone()).unwrap_or_default(),
         problem: CueProblem::Invalid { error: e.to_string() },
     })?;
     out.preset.clone_from(&made.preset);
@@ -599,8 +604,8 @@ pub fn param_fields(preset: &Preset) -> Vec<String> {
             }
         }
     }
-    if preset.title.variants().any(|t| template::names(t).is_ok_and(|n| !n.is_empty()))
-        && !found.iter().any(|k| k == "title")
+    if preset.title.variants().any(|title| template::names(title).is_ok_and(|names| !names.is_empty()))
+        && !found.iter().any(|key| key == "title")
     {
         found.push("title".into());
     }
