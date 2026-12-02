@@ -156,6 +156,7 @@ changed in the settings.
 | `crates/jq-midi` | MIDI in/out via midir. |
 | `crates/jq-i18n` | Backend texts (`t!`) and language setting. |
 | `crates/jq-backend` | The show thread, independent of the frontend: session (open show, devices, settings), request queue, background writes and jobs, cue libraries (bundled ones in `libraries`), web remote server (`src/remote`). A frontend receives its events through `EventSink`. |
+| `crates/jq-app` | Native frontend (GPUI) in the making, meant to replace `app/` once it does everything the web UI does; not shipped yet. Runs the show thread in its own process and draws the main view like the web UI. |
 | `app/` | Tauri 2 shell (`src-tauri`: commands, windows, updates) and Svelte 5 UI (`src`). The UI ↔ backend contract is [app/src/lib/api.ts](app/src/lib/api.ts). The web remote's page is in `src/remote`. |
 
 ## Building
@@ -163,10 +164,10 @@ changed in the settings.
 Prerequisites: Rust ([rustup](https://rustup.rs)) and Node.js. On Linux additionally:
 
 ```sh
-sudo apt install libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev clang cmake pkg-config
+sudo apt install libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev clang cmake pkg-config libxkbcommon-x11-dev
 ```
 
-plus the [WebKitGTK packages for Tauri](https://tauri.app/start/prerequisites/#linux). On Windows:
+plus the [WebKitGTK packages for Tauri](https://tauri.app/start/prerequisites/#linux). Rust 1.100 or later. On Windows:
 Rust with MSVC, LLVM and [CMake](https://cmake.org) on the `PATH` (it builds libopus); for ASIO
 also the [ASIO SDK](https://www.steinberg.net/asiosdk) in `CPAL_ASIO_DIR` and the feature `asio` (`npm run tauri build -- --features asio`).
 
@@ -175,6 +176,7 @@ cargo test                     # Rust tests
 cd app && npm install
 npm run app                    # development mode
 npm run tauri build            # installers (Windows: NSIS + MSI, Linux: deb + AppImage)
+cargo run --release -p jq-app -- <show file>   # the native frontend (not shipped yet)
 ```
 
 UI checks: `npm run lint`, `npm run format`, `npm run check`, `npm test`.

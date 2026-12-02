@@ -1,0 +1,177 @@
+//! The look of the web UI (`app/src/styles.css`, `@theme`): its palette, fonts and the Tailwind sizes the markup
+//! uses, so a region reads like its Svelte original (`bg-panel` → `.bg(rgb(color::PANEL))`, `text-sm` →
+//! `.text_size(text::SM)`, `rounded-xl` → `.rounded(radius::XL)`). The app is dark only.
+
+use std::borrow::Cow;
+
+use gpui_kit::{App, Hsla, Pixels, px, rgb};
+
+/// The palette, as `0xrrggbb` (`rgb(color::PANEL)`); with alpha through [`alpha`]. Names as in `styles.css`.
+/// Complete, whether a ported region uses a colour yet or not.
+#[allow(dead_code)]
+pub mod color {
+    pub const CANVAS: u32 = 0x0e1013;
+    pub const PANEL: u32 = 0x14171b;
+    pub const PANEL_2: u32 = 0x16191e;
+    pub const HOVER: u32 = 0x1d2128;
+    pub const SELECTED: u32 = 0x1d222a;
+    pub const MODE: u32 = 0x2a3442;
+
+    pub const LINE: u32 = 0x262a31;
+    pub const LINE_STRONG: u32 = 0x2f343c;
+    pub const ROW_LINE: u32 = 0x1f2329;
+
+    pub const FG: u32 = 0xe8eaed;
+    pub const FG_2: u32 = 0xc4cad2;
+    pub const DIM: u32 = 0x7d8590;
+
+    pub const GO: u32 = 0x3ecf8e;
+    pub const GO_FG: u32 = 0x06140c;
+    pub const GO_BG: u32 = 0x23724e;
+    pub const FADE: u32 = 0xf5a524;
+    pub const FADE_FG: u32 = 0x1a1205;
+    pub const FADE_BG: u32 = 0x875b14;
+    pub const FADE_LINE: u32 = 0x5a4317;
+    pub const FADE_SOFT: u32 = 0xffd58a;
+    pub const STOP: u32 = 0xc7484c;
+    pub const STOP_FG: u32 = 0x300608;
+    pub const STOP_BG: u32 = 0x662426;
+    pub const STOP_SOFT: u32 = 0xff8a8f;
+    pub const STOP_LINE: u32 = 0x5c2326;
+    pub const PAUSE: u32 = 0x5ec4d6;
+    pub const PAUSE_FG: u32 = 0x04181c;
+    pub const PAUSE_BG: u32 = 0x2a6874;
+    pub const PAUSE_LINE: u32 = 0x1f4a52;
+    pub const PAUSE_SOFT: u32 = 0xa6e6f0;
+    pub const VAMP: u32 = 0xa58bff;
+    pub const VAMP_SOFT: u32 = 0xd9ccff;
+    pub const PROGRESS: u32 = 0x4c9aff;
+
+    pub const ROW_NEXT: u32 = 0x1b2838;
+    pub const ROW_RUNNING: u32 = 0x161d1a;
+    pub const ROW_VAMP: u32 = 0x1a1726;
+    pub const ROW_PAUSED: u32 = 0x13202a;
+
+    /// Window buttons in the header (no system title bar).
+    pub const WIN_MIN: u32 = 0xfebc2e;
+    pub const WIN_MAX: u32 = 0x28c840;
+    pub const WIN_CLOSE: u32 = 0xff5f57;
+    /// Their glyphs: same hue, darkened to ≥ 6.4:1 contrast.
+    pub const WIN_MIN_FG: u32 = 0x4a2c00;
+    pub const WIN_MAX_FG: u32 = 0x002a06;
+    pub const WIN_CLOSE_FG: u32 = 0x2a0000;
+
+    // shadcn's names as `styles.css` maps them onto the palette.
+    pub const BACKGROUND: u32 = CANVAS;
+    pub const FOREGROUND: u32 = FG;
+    pub const CARD: u32 = PANEL;
+    pub const POPOVER: u32 = PANEL_2;
+    /// The blue for cue numbers, the playhead and focus.
+    pub const PRIMARY: u32 = 0x6cb6ff;
+    pub const PRIMARY_FOREGROUND: u32 = 0x06121f;
+    pub const SECONDARY: u32 = PANEL_2;
+    /// A hover surface, like `ACCENT`.
+    pub const MUTED: u32 = HOVER;
+    pub const MUTED_FOREGROUND: u32 = 0x9aa3ae;
+    pub const ACCENT: u32 = HOVER;
+    pub const DESTRUCTIVE: u32 = STOP_SOFT;
+    pub const BORDER: u32 = LINE;
+    pub const INPUT: u32 = LINE_STRONG;
+    pub const RING: u32 = PRIMARY;
+}
+
+#[allow(dead_code)]
+/// `color` at `opacity` (0–1), like Tailwind's `bg-primary/15` (`alpha(color::PRIMARY, 0.15)`).
+pub fn alpha(color: u32, opacity: f32) -> Hsla {
+    let mut color: Hsla = rgb(color).into();
+    color.a = opacity.clamp(0.0, 1.0);
+    color
+}
+
+/// `font-sans` and `font-mono`: bundled, so every machine draws them alike.
+#[allow(dead_code)]
+pub mod font {
+    pub const SANS: &str = "Inter";
+    pub const MONO: &str = "JetBrains Mono";
+}
+
+/// Tailwind's text sizes as the markup uses them, with their line heights (`text-sm` = 14 px on 20 px).
+#[allow(dead_code)]
+pub mod text {
+    use gpui_kit::{Pixels, px};
+
+    pub struct Size {
+        pub size: Pixels,
+        pub line: Pixels,
+    }
+
+    pub const XS: Size = Size { size: px(12.0), line: px(16.0) };
+    pub const SM: Size = Size { size: px(14.0), line: px(20.0) };
+    pub const BASE: Size = Size { size: px(16.0), line: px(24.0) };
+    pub const LG: Size = Size { size: px(18.0), line: px(28.0) };
+    pub const XL: Size = Size { size: px(20.0), line: px(28.0) };
+    pub const XL2: Size = Size { size: px(24.0), line: px(32.0) };
+
+    /// An arbitrary size (`text-[13px]`): Tailwind keeps the inherited line height, which is mostly `text-sm`'s.
+    pub const fn arbitrary(size: f32) -> Size {
+        Size { size: px(size), line: px(20.0) }
+    }
+}
+
+/// Tailwind v4's corner radii (`rounded-md` = 6 px).
+#[allow(dead_code)]
+pub mod radius {
+    use gpui_kit::{Pixels, px};
+
+    pub const XS: Pixels = px(2.0);
+    pub const SM: Pixels = px(4.0);
+    pub const MD: Pixels = px(6.0);
+    pub const LG: Pixels = px(8.0);
+    pub const XL: Pixels = px(12.0);
+    pub const XL2: Pixels = px(16.0);
+    pub const FULL: Pixels = px(9999.0);
+}
+
+/// Tailwind's spacing scale: `space(4)` = `p-4` = 16 px.
+pub fn space(steps: f32) -> Pixels {
+    px(4.0 * steps)
+}
+
+/// The font files: Inter (regular to extra bold, italics for notes) and JetBrains Mono; both under the SIL Open
+/// Font License (`fonts/*-OFL.txt`). Static weights, since GPUI shapes a variable font with its default advances.
+const FONTS: [&[u8]; 11] = [
+    include_bytes!("../fonts/Inter-Regular.ttf"),
+    include_bytes!("../fonts/Inter-Medium.ttf"),
+    include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../fonts/Inter-Bold.ttf"),
+    include_bytes!("../fonts/Inter-ExtraBold.ttf"),
+    include_bytes!("../fonts/Inter-Italic.ttf"),
+    include_bytes!("../fonts/Inter-BoldItalic.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-Medium.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-SemiBold.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-Bold.ttf"),
+];
+
+/// Makes the bundled fonts known to the text system; before the first window.
+pub fn load_fonts(cx: &mut App) {
+    let fonts = FONTS.iter().map(|&bytes| Cow::Borrowed(bytes)).collect();
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        eprintln!("could not load the bundled fonts: {e}");
+    }
+}
+
+/// Tailwind-like shorthands for what GPUI spells out.
+pub trait StyleExt: gpui_kit::Styled + Sized {
+    /// A text size with its line height (`text-sm`).
+    fn text(self, size: text::Size) -> Self {
+        self.text_size(size.size).line_height(size.line)
+    }
+
+    /// `font-mono`.
+    fn mono(self) -> Self {
+        self.font_family(font::MONO)
+    }
+}
+
+impl<E: gpui_kit::Styled> StyleExt for E {}

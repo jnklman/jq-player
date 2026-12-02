@@ -31,10 +31,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: System libraries (ALSA, JACK, PipeWire, WebKitGTK)
+      # libxkbcommon-x11-dev: the native frontend (crates/jq-app, GPUI).
+      - name: System libraries (ALSA, JACK, PipeWire, WebKitGTK, xkbcommon)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libxkbcommon-x11-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -58,6 +59,24 @@ jobs:
       - name: License files up to date
         run: npm run licenses -- --check
         working-directory: app
+
+  # The native frontend (crates/jq-app, not shipped yet) is built on Windows
+  # too, where nothing else compiles it: GPUI uses DirectX and DirectWrite there.
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p jq-app --all-targets -- -D warnings
+
+  passed:
+    needs: [tests, native-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
       # On a pull request the checkout is the merge with the base branch, so
       # this is the tree main gets when the pull request is merged as it is.
       - name: Tree hash

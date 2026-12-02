@@ -251,7 +251,11 @@ mod tests {
         }
         let en = catalog(Lang::En);
         let mut used = 0;
-        for file in files.iter().filter(|file| !file.ends_with("jq-i18n/src/lib.rs")) {
+        // The native UI's `t!` takes the web UI's keys; it checks them itself.
+        let own = |file: &&PathBuf| {
+            file.ends_with("jq-i18n/src/lib.rs") || file.components().any(|c| c.as_os_str() == "jq-app")
+        };
+        for file in files.iter().filter(|file| !own(file)) {
             let source = std::fs::read_to_string(file).unwrap();
             for (at, _) in source.match_indices("t!(\"") {
                 // Not the end of another macro's name (`format!("…`).

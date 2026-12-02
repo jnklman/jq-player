@@ -103,6 +103,20 @@
   serves it (`/media/<id>.wav`, ranges) while rendering. In a development
   build the server takes the page from the Vite dev server.
 
+- **Native frontend** (`crates/jq-app`, binary `jq-app`; GPUI through `gpui-kit`, which needs Rust 1.100): the
+  port of the web UI, region by region, to replace `app/` once it does everything; not shipped yet (no installer,
+  updater or licence list for it). It starts the show thread in its own process like the Tauri setup
+  (`bridge.rs`: an `EventSink` that keeps the newest `show`/`state` in a mailbox and wakes the UI, never waiting for
+  it) and must look, read and behave like the web UI. The web UI's rules map onto it: theme tokens of `styles.css`
+  are `theme::color` (plus `text`, `radius`, `space`, `font`; Inter and JetBrains Mono are bundled in `fonts/`,
+  OFL); texts are the web UI's own catalogs, read from `app/src/lib/i18n/{en,de}.ts` by `build.rs` (`t!` in
+  `src/i18n.rs`, never a hard-coded text; a key must exist in `en.ts`); the data it reads are mirrored from
+  `lib/api.ts` as `Deserialize` structs in `model.rs`, only what a region uses; panels are `panels::PanelId`, each
+  a view on `panels::frame::PanelFrame`, placed by the same stored layout (`layout.rs`); shared state is the
+  `store::Store` entity, which views observe; GO and other actions are fire-and-forget (`Store::act`). One module
+  per region, tests for its logic (GPUI's headless test platform checks structure, not text widths). The Svelte
+  UI stays as it is.
+
 ## Commands
 
 - `cargo test`, `cargo clippy --all-targets`, `cargo fmt`, `cargo coverage` (alias in `.cargo/config.toml`
@@ -116,8 +130,8 @@
   a show into the store, `renderUi` mounts a component inside the tooltip provider, `test/operate.ts` operates
   every control of a form once (`controls`, `operate`). Mark class strings outside
   `class=` with the `tw` tag from `app/src/lib/ui.ts`.
-- Linux needs `libasound2-dev` (cpal/midir: `jq-audio`, `jq-midi`, app) and the
-  WebKitGTK packages for Tauri; `jq-engine`, `jq-media`, `jq-show`, `jq-core` build without them but need
+- Linux needs `libasound2-dev` (cpal/midir: `jq-audio`, `jq-midi`, app), the
+  WebKitGTK packages for Tauri and `libxkbcommon-x11-dev` for `jq-app`; `jq-engine`, `jq-media`, `jq-show`, `jq-core` build without them but need
   clang and a C++ compiler (Signalsmith Stretch in `jq-stretch`, via bindgen) and CMake (libopus, built
   by `opusic-sys` for `jq-media`; on Windows as well, on the `PATH`, e.g. the one in the VS Build Tools).
 - On Linux the audio hosts PipeWire, JACK and PulseAudio are additionally built in; for that
