@@ -472,6 +472,21 @@ pub(crate) mod tests {
         render.read(0..render.len).unwrap()
     }
 
+    /// The device's report once it says the preview is done: the render
+    /// thread updates it just after the progress (a device hears of bytes
+    /// only once they can be read).
+    fn report_done(previews: &Previews, client: &str) -> Report {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let reports = previews.follow(client);
+        loop {
+            if let Some(report) = reports.borrow().clone().filter(|report| report.done) {
+                return report;
+            }
+            assert!(Instant::now() < deadline, "no report of the end in time");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_cue_is_rendered_as_a_wav_of_the_known_length() {
         let dir = std::env::temp_dir().join(format!("jq-render-{}", std::process::id()));
@@ -486,7 +501,7 @@ pub(crate) mod tests {
         assert_eq!(render.len, HEADER + (0.4 * RATE as f64) as usize * FRAME_BYTES);
         assert!((render.duration - 0.4).abs() < 1e-6);
         let wav = wait_done(&render);
-        let report = previews.follow("tablet").borrow().clone().unwrap();
+        let report = report_done(&previews, "tablet");
         assert_eq!(
             (report.id.as_str(), report.rendered, report.done),
             (render.id.as_str(), render.duration, true)
