@@ -23,11 +23,14 @@ in English and German.
   selected cue, jumps, level/pan/rate steps).
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
   back, forward and to just before the end.
-- **Stopwatches and countdowns** of the show in the header, controlled by click, cue or OSC.
+- **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
+  by click, cue or OSC.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash
-  recovery, single instance, `.jqshow` file association, optional update check.
+  recovery, single instance, `.jqshow` and `.jqlibrary` file associations.
+- **Updates** from the About dialog (installer, MSI, AppImage and deb; refused while the show mode
+  is locked or cues run). A **portable** Windows program file keeps its settings next to itself.
 
 ### Editing
 
@@ -35,14 +38,28 @@ in English and German.
   fitting numbers. Scene markers structure the list.
 - **Inspector** for one or several cues (common properties are edited together).
 - **Linked cues** share their settings (e.g. the same jingle in several places).
-- **Waveform** in the inspector and a large waveform editor: drag start, end, fades, vamps and
-  marks, audition on the preview output.
+- **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
+  fades, vamps and marks, trim to where the sound starts or ends, audition on the preview output.
+- Audio files dragged from the file manager onto the cue list become sound cues.
+
+### Cue libraries
+
+- **"From library…"** in every add menu inserts ready-made cues (search, recently used, favorites),
+  with parameters such as a channel or level filled in first. Bundled: **Behringer X32 / Midas M32**
+  (mutes, faders, sends, DCAs, mute groups, scenes, snippets over OSC) and **ChamSys MagicQ**
+  (playbacks, executes, black out over OSC; GO/STOP/RESUME over MSC).
+- An inserted cue holds all its data, so the show plays without the library. The inspector shows
+  what differs from the preset, resets it, changes the parameters and offers updates from a newer
+  revision. An OSC preset adds the network device it needs to the show.
+- **Own libraries:** "Save as preset…" on any cue, with parameters taken from its values (OSC
+  address parts and arguments, MIDI numbers, durations, levels); the settings create, edit, copy,
+  install (`.jqlibrary`, also by double-click) and export libraries.
 
 ### Cue types
 
 | Type | Function |
 |---|---|
-| **Sound** | One file: level, pan, range, fades with several curves, loop, vamps and marks, rate 50–150 % with preserved or following pitch, transposition. |
+| **Sound** | One file: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
 | **Group** | Nested cues, all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
@@ -58,13 +75,20 @@ in English and German.
 
 ### Audio
 
-- Linux: PipeWire, JACK, ALSA; Windows: WASAPI and optionally ASIO.
+- Linux: PipeWire, JACK, ALSA; Windows: WASAPI and optionally ASIO. Host, device, channel count
+  and buffer size can be changed from the header; on Windows "Default device" follows the system
+  default.
+- Files: WAV (also RF64/BW64 and Wave64 above 4 GB, and WAV holding MP3/MP2), AIFF, CAF, FLAC,
+  MP3, MP2, AAC/M4A, Ogg Vorbis, Opus (also 5.1), and the sound of MP4/MOV videos. Unsupported
+  formats are refused when added, naming the format.
 - **Named outputs** of the show, mapped to channel pairs per computer; a **preview output** on its
   own channels or device.
 - Normalisation to a target loudness (EBU R128, true peak) and per-show level limits; the files
   stay unchanged.
 - Long files are streamed and upcoming cues preloaded. If the device fails, cues keep running
   silently and the device is reopened.
+- "Keep device awake" plays an inaudible signal so speakers that switch off in silence don't cut
+  off the start of a cue.
 
 ### Shows and media
 
@@ -124,13 +148,14 @@ changed in the settings.
 |---|---|
 | `crates/jq-engine` | Real-time mixer of voices (no cue logic): ramps, loops/vamps, varispeed and pitch shift, lock-free control. Sample-accurately tested. |
 | `crates/jq-stretch` | Wrapper around Signalsmith Stretch (C++) for time stretch and pitch shift. |
-| `crates/jq-media` | Decoding (symphonia), resampling, streaming readers, waveform peaks. |
+| `crates/jq-media` | Decoding (symphonia, Opus via libopus), resampling, streaming readers, waveform peaks, loudness. |
 | `crates/jq-show` | Show model, show folders, media handling, editing with undo/redo. |
+| `crates/jq-library` | Cue libraries (`.jqlibrary`): format, presets with parameters, inserting, resetting and updating cues, authoring. |
 | `crates/jq-core` | Show controller (`Runner`) with all cue logic, preload cache, OSC, MIDI mappings, peak cache, file watching, machine settings. |
 | `crates/jq-audio` | Device output via cpal with device-loss recovery. |
 | `crates/jq-midi` | MIDI in/out via midir. |
 | `crates/jq-i18n` | Backend texts (`t!`) and language setting. |
-| `app/` | Tauri 2 backend (`src-tauri`) and Svelte 5 UI (`src`). The UI ↔ backend contract is [app/src/lib/api.ts](app/src/lib/api.ts). |
+| `app/` | Tauri 2 backend (`src-tauri`) and Svelte 5 UI (`src`). The UI ↔ backend contract is [app/src/lib/api.ts](app/src/lib/api.ts). The web remote is a server in `src-tauri/src/remote` and a second page in `src/remote`; the bundled cue libraries are in `src-tauri/libraries`. |
 
 ## Building
 
