@@ -125,6 +125,10 @@ export const ui = $state({
   libraryOpen: null as { index: number; group?: CueId } | null,
   /** A library file shown to be installed (opened from outside or picked in the settings). */
   libraryImport: null as string | null,
+  /** One of the operator's own libraries being edited (its id). */
+  libraryEditor: null as string | null,
+  /** The cue being saved as a library preset. */
+  savePreset: null as CueId | null,
   /** A show is being picked or loaded; opening another one waits. */
   openingShow: false,
   /** The first `getShow` has answered. Before, `view` is null also when a show

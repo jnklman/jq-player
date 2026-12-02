@@ -14,7 +14,9 @@
   import Workspace from './components/layout/Workspace.svelte';
   import LeaveDialog from './components/LeaveDialog.svelte';
   import LibraryDialog from './components/library/LibraryDialog.svelte';
+  import LibraryEditorDialog from './components/library/LibraryEditorDialog.svelte';
   import LibraryImportDialog from './components/library/LibraryImportDialog.svelte';
+  import SavePresetDialog from './components/library/SavePresetDialog.svelte';
   import Notices from './components/Notices.svelte';
   import OutputsDialog from './components/OutputsDialog.svelte';
   import QuestionDialog from './components/QuestionDialog.svelte';
@@ -85,6 +87,13 @@
     {/if}
     {#if ui.settingsOpen}
       <Settings onclose={() => (ui.settingsOpen = false)} />
+    {/if}
+    <!-- Opened from the settings and the cue menu, so after them. -->
+    {#if ui.savePreset}
+      <SavePresetDialog cueId={ui.savePreset} onclose={() => (ui.savePreset = null)} />
+    {/if}
+    {#if ui.libraryEditor}
+      <LibraryEditorDialog id={ui.libraryEditor} onclose={() => (ui.libraryEditor = null)} />
     {/if}
   {:else if ui.started}
     <Welcome />

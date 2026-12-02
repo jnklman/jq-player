@@ -83,6 +83,9 @@ describe('library texts', () => {
       { kind: 'cue', preset: 'p', problem: { kind: 'unknown_device', device: 'd' } },
       { kind: 'cue', preset: 'p', problem: { kind: 'media' } },
       { kind: 'preset_not_found', preset: 'p' },
+      { kind: 'no_name' },
+      { kind: 'no_title', preset: 'p' },
+      { kind: 'draft', problem: { kind: 'taken', pointer: '/x' } },
     ];
     for (const language of ['en', 'de']) {
       setLanguage({ setting: language, resolved: language });

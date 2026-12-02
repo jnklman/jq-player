@@ -4,12 +4,21 @@
   import { Button } from '$lib/components/ui/button';
   import { Label } from '$lib/components/ui/label';
   import { Switch } from '$lib/components/ui/switch';
+  import { Tooltip } from '$lib/components/ui/tooltip';
 
   import { api, type LibrariesView, type LibrarySummary } from '../../lib/api';
   import { errorText } from '../../lib/errors';
   import { t } from '../../lib/i18n/index.svelte';
-  import { libraries, localized, pickLibraryFile, setView } from '../../lib/library.svelte';
-  import { ask, attempt } from '../../lib/store.svelte';
+  import {
+    copyLibrary,
+    exportLibrary,
+    libraries,
+    localized,
+    newLibrary,
+    pickLibraryFile,
+    setView,
+  } from '../../lib/library.svelte';
+  import { ask, attempt, ui } from '../../lib/store.svelte';
   import { hint } from '../../lib/ui';
   import SettingGroup from './SettingGroup.svelte';
   import SettingRow from './SettingRow.svelte';
@@ -63,6 +72,8 @@
         {#snippet badge()}
           {#if library.source === 'bundled'}
             <Badge variant="outline" class="tracking-wide uppercase">{t('library_tab.bundled')}</Badge>
+          {:else if library.own}
+            <Badge variant="outline" class="tracking-wide uppercase">{t('library_tab.own')}</Badge>
           {/if}
         {/snippet}
         {#if library.error}
@@ -91,6 +102,22 @@
               {t('library_tab.offer')}
             </Label>
           {/if}
+          {#if library.id && library.active}
+            {#if library.own}
+              <Button size="sm" onclick={() => (ui.libraryEditor = library.id)}>{t('library_tab.edit')}</Button>
+            {:else}
+              <Tooltip tip={t('library_tab.copy_tip')}>
+                {#snippet child({ props })}
+                  <Button {...props} size="sm" variant="ghost" onclick={() => copyLibrary(library.id!, library.name)}>
+                    {t('library_tab.copy')}
+                  </Button>
+                {/snippet}
+              </Tooltip>
+            {/if}
+            <Button size="sm" variant="ghost" onclick={() => exportLibrary(library.id!, localized(library.name, 'en'))}>
+              {t('library_tab.export')}
+            </Button>
+          {/if}
           {#if library.source === 'installed'}
             <Button size="sm" variant="ghost" onclick={() => remove(library)}>{t('library_tab.remove')}</Button>
           {/if}
@@ -100,6 +127,10 @@
   </SettingGroup>
 
   <SettingGroup title={t('library_tab.add')}>
+    <SettingRow label={t('library_tab.new')} keywords={t('library_tab.new_keywords')}>
+      <div><Button size="sm" onclick={() => newLibrary()}>{t('library_tab.new_button')}</Button></div>
+      <span class={hint}>{t('library_tab.new_hint')}</span>
+    </SettingRow>
     <SettingRow label={t('library_tab.import')} keywords={t('library_tab.import_keywords')}>
       <div class="flex flex-wrap gap-2">
         <Button size="sm" onclick={pickLibraryFile}>{t('library_tab.import_button')}</Button>

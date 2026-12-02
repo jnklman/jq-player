@@ -5,6 +5,7 @@
 //! library again. [`jq_show::PresetRef`] only notes where it came from, so it
 //! can be reset to its preset or updated from a newer revision.
 
+mod authoring;
 mod format;
 pub mod template;
 
@@ -15,6 +16,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+pub use authoring::*;
 pub use format::*;
 use template::{Filled, TemplateError, Values};
 
@@ -64,6 +66,16 @@ pub enum LibraryError {
         problem: CueProblem,
     },
     PresetNotFound {
+        preset: String,
+    },
+    /// The library has no name in any language.
+    NoName,
+    /// Saving a cue as a preset: the draft does not fit the cue.
+    Draft {
+        problem: DraftProblem,
+    },
+    /// A preset has no title in any language.
+    NoTitle {
         preset: String,
     },
 }
@@ -144,10 +156,16 @@ pub fn parse(bytes: &[u8]) -> Result<Library, LibraryError> {
 /// Checks ids, parameters and that every preset makes a valid cue with its
 /// defaults and with each number parameter at its ends.
 pub fn validate(lib: &Library) -> Result<(), LibraryError> {
+    if lib.name.is_empty() {
+        return Err(LibraryError::NoName);
+    }
     unique(Part::Category, lib.categories.iter().map(|c| c.id.as_str()))?;
     unique(Part::Device, lib.devices.iter().map(|d| d.id.as_str()))?;
     unique(Part::Preset, lib.presets.iter().map(|p| p.id.as_str()))?;
     for preset in &lib.presets {
+        if preset.title.is_empty() {
+            return Err(LibraryError::NoTitle { preset: preset.id.clone() });
+        }
         if let Some(category) = &preset.category
             && !lib.categories.iter().any(|c| &c.id == category)
         {

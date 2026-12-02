@@ -62,6 +62,8 @@ function commandErrorText(e: CommandError): string {
       return libraryErrorText(e.error);
     case 'not_from_preset':
       return t('error.not_from_preset');
+    case 'library_not_own':
+      return t('error.library_not_own');
     case 'show_mode_locked':
       return t('error.show_mode_locked');
     case 'media_dir_busy_cue':
@@ -421,6 +423,12 @@ export function libraryErrorText(e: LibraryError): string {
       return cueProblemText(e.preset, e.problem);
     case 'preset_not_found':
       return t('error.preset_not_found');
+    case 'no_name':
+      return t('library_error.no_name');
+    case 'no_title':
+      return t('library_error.no_title', { preset: e.preset });
+    case 'draft':
+      return t('library_error.draft');
   }
 }
 

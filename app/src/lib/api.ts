@@ -981,6 +981,7 @@ export type CommandError =
   | { kind: 'library_built_in' }
   | { kind: 'preset'; error: LibraryError }
   | { kind: 'not_from_preset' }
+  | { kind: 'library_not_own' }
   // Editing and the show's folders
   | { kind: 'show_mode_locked' }
   | { kind: 'media_dir_busy_cue' }
@@ -1658,6 +1659,11 @@ export type EditOp =
   | { op: 'set_preset_params'; id: CueId; params: Record<string, ParamValue> }
   /** Forgets which preset the cues came from (they keep everything else). */
   | { op: 'detach_preset'; ids: CueId[] }
+  /** Saves cue `id` as a preset to the operator's own library `library` (`LibrarySummary.own`; others fail with
+   * `library_not_own`). The library file is written at once and stays when the edit is undone. With `link`, the cue
+   * is linked to the preset (its values are the preset's defaults) and the show's devices it sends to are marked as
+   * made from the library's device templates, one undo step. */
+  | { op: 'save_preset'; id: CueId; library: string; draft: PresetDraft; link?: boolean }
   | { op: 'undo' }
   | { op: 'redo' };
 
@@ -1739,7 +1745,45 @@ export type LibraryError =
   | { kind: 'param'; preset: string; param: string; problem: ParamProblem }
   | { kind: 'template'; preset: string; error: TemplateError }
   | { kind: 'cue'; preset: string; problem: PresetCueProblem }
-  | { kind: 'preset_not_found'; preset: string };
+  | { kind: 'preset_not_found'; preset: string }
+  /** The library has no name in any language. */
+  | { kind: 'no_name' }
+  /** A preset has no title in any language. */
+  | { kind: 'no_title'; preset: string }
+  /** Saving a cue as a preset: the draft does not fit the cue. */
+  | { kind: 'draft'; problem: DraftProblem };
+
+export type DraftProblem =
+  | { kind: 'no_value'; pointer: string }
+  | { kind: 'no_segment'; pointer: string; segment: number }
+  | { kind: 'taken'; pointer: string }
+  | { kind: 'no_preset'; preset: string };
+
+/** What the operator chose when saving a cue as a preset (`save_preset`). */
+export interface PresetDraft {
+  /** The preset of the library this one replaces (its revision goes up); absent: a new preset. */
+  replace?: string | null;
+  /** An existing category of the library. */
+  category?: string | null;
+  /** A category to add for it (instead of `category`); its id comes from the English (else first) name. */
+  new_category?: LocalizedText | null;
+  /** May use the parameters' placeholders (`{id}`); the cue's own title is not kept. */
+  title: LocalizedText;
+  description?: LocalizedText;
+  keywords?: Record<string, string[]>;
+  params?: ParamDraft[];
+}
+
+/** A parameter, and the values of the cue it stands for (none: used in the title only). Its default should be the
+ * cue's value, so a linked cue matches its preset. */
+export type ParamDraft = LibraryParam & { targets: ParamTarget[] };
+
+/** A value of the cue by its JSON pointer into the cue as the show has it (`/messages/0/args/1/int`); with `segment`,
+ * that part of a slash-separated text (an OSC address `/ch/05/mix/on` has the parts 1–4; "05" keeps two digits). */
+export interface ParamTarget {
+  pointer: string;
+  segment?: number | null;
+}
 
 export type ParamProblem =
   | { kind: 'range' }
@@ -1808,6 +1852,14 @@ export interface LibrarySummary {
   enabled: boolean;
   /** The one in use among files with the same id (newest revision; the installed one of equal ones). */
   active: boolean;
+  /** One of the operator's own libraries (made on this machine): it can be edited (`saveLibrary`, `save_preset`). */
+  own: boolean;
+}
+
+/** A library (or preset) just made, and the libraries as they are now. */
+export interface LibraryMade {
+  id: string;
+  view: LibrariesView;
 }
 
 export interface LibrariesView {
@@ -1818,6 +1870,8 @@ export interface LibrariesView {
     /** Most recent first, at most 20. */
     recent: PresetKey[];
     favorites: PresetKey[];
+    /** The operator's own libraries. */
+    own: string[];
   };
   /** Folder of installed libraries; null without a config folder. */
   folder: string | null;
@@ -2032,6 +2086,19 @@ export const api = {
     invoke<LibrariesView>('set_preset_favorite', { library, preset, favorite }),
   /** Opens the libraries folder in the system file manager (created if missing). */
   openLibraryFolder: () => invoke<void>('open_library_folder'),
+  /** A new, empty library of the operator's own (`name` needs a text in some language). */
+  createLibrary: (name: LocalizedText, author: string) => invoke<LibraryMade>('create_library', { name, author }),
+  /** A copy of any library as one of the operator's own, to change (a new id: cues made from the original stay
+   * linked to the original). */
+  duplicateLibrary: (id: string, name: LocalizedText) => invoke<LibraryMade>('duplicate_library', { id, name }),
+  /**
+   * Stores an edited library of the operator's own (as `library` gave it, changed). The revisions of what changed go
+   * up: each changed preset's (cues made from it then offer an update) and the library's. Checked first (`preset`
+   * error with what is wrong).
+   */
+  saveLibrary: (library: Library) => invoke<LibrariesView>('save_library', { library }),
+  /** Writes a library (any, bundled too) to `path` for others to install; ".jqlibrary" is added if missing. */
+  exportLibrary: (id: string, path: string) => invoke<void>('export_library', { id, path }),
 };
 
 export const events = {

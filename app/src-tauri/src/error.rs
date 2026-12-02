@@ -73,6 +73,8 @@ pub enum AppError {
     },
     /// The cue was not made from a preset.
     NotFromPreset,
+    /// Only the operator's own libraries can be changed (others: a copy).
+    LibraryNotOwn,
 
     // Editing and the show's folders
     ShowModeLocked,
