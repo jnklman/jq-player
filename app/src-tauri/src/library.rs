@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use jq_library::{Library, LibraryError};
+use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
+use jq_show::{Cue, NetDevice};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
@@ -50,6 +51,8 @@ pub struct Prefs {
     /// Most recent first.
     pub recent: Vec<PresetKey>,
     pub favorites: Vec<PresetKey>,
+    /// The operator's own libraries, made on this machine: they can be edited.
+    pub own: Vec<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -88,6 +91,15 @@ pub struct LibrarySummary {
     /// The one in use among files with the same id (the newest revision,
     /// the installed one of equal ones).
     pub active: bool,
+    /// One of the operator's own libraries (see [`Prefs::own`]).
+    pub own: bool,
+}
+
+/// A library or preset just made, and the libraries as they are now.
+#[derive(Clone, Debug, Serialize)]
+pub struct Made {
+    pub id: String,
+    pub view: LibrariesView,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -225,6 +237,7 @@ impl Libraries {
                         languages: lib.languages(),
                         enabled: !store.prefs.disabled.contains(&lib.id),
                         active: active(&store.entries, lib.id).is_some_and(|a| std::ptr::eq(a, entry)),
+                        own: entry.source == Source::Installed && store.prefs.own.contains(&lib.id),
                     },
                     Err(error) => LibrarySummary {
                         id: None,
@@ -240,6 +253,7 @@ impl Libraries {
                         languages: Vec::new(),
                         enabled: false,
                         active: false,
+                        own: false,
                     },
                 }
             })
@@ -311,7 +325,99 @@ impl Libraries {
                 error: e.to_string(),
             })?;
         }
+        self.write().prefs.own.retain(|own| *own != id);
+        self.save_prefs();
         self.rescan();
+        Ok(())
+    }
+
+    /// A new, empty library of the operator's own; returns its id.
+    pub fn create(&self, name: Text, author: String) -> Result<Uuid, Error> {
+        let library = jq_library::new_library(name, author);
+        jq_library::validate(&library).map_err(|error| AppError::Preset { error })?;
+        self.write_own(&library)?;
+        Ok(library.id)
+    }
+
+    /// A copy of library `id` as one of the operator's own, to change.
+    pub fn duplicate(&self, id: Uuid, name: Text) -> Result<Uuid, Error> {
+        let library = self.library(id).ok_or(AppError::LibraryNotFound)?;
+        let copy = jq_library::copy_library(&library, name);
+        jq_library::validate(&copy).map_err(|error| AppError::Preset { error })?;
+        self.write_own(&copy)?;
+        Ok(copy.id)
+    }
+
+    /// Stores an edited library of the operator's own; the revisions of what
+    /// changed go up (see [`jq_library::raise_revisions`]).
+    pub fn save(&self, mut library: Library) -> Result<(), Error> {
+        let old = self.own(library.id)?;
+        library.format = jq_library::FORMAT.into();
+        library.version = jq_library::VERSION;
+        jq_library::raise_revisions(&old, &mut library);
+        jq_library::validate(&library).map_err(|error| AppError::Preset { error })?;
+        self.write_own(&library)
+    }
+
+    /// Adds `cue` (or replaces a preset with it) to the operator's library
+    /// `id` as the preset `draft` describes.
+    pub fn save_preset(
+        &self,
+        id: Uuid,
+        cue: &Cue,
+        devices: &[NetDevice],
+        draft: PresetDraft,
+    ) -> Result<SavedPreset, Error> {
+        let mut library = (*self.own(id)?).clone();
+        let saved =
+            jq_library::add_preset_from_cue(&mut library, cue, devices, draft, jq_i18n::language().code())
+                .map_err(|error| AppError::Preset { error })?;
+        self.write_own(&library)?;
+        Ok(saved)
+    }
+
+    /// Writes library `id` (any, bundled too) to `path`, for others to install.
+    pub fn export(&self, id: Uuid, path: &Path) -> Result<(), Error> {
+        let library = self.library(id).ok_or(AppError::LibraryNotFound)?;
+        let mut path = path.to_path_buf();
+        if path.extension().is_none_or(|ext| ext != jq_library::EXTENSION) {
+            path.as_mut_os_string().push(format!(".{}", jq_library::EXTENSION));
+        }
+        jq_show::write_atomic(&path, &library_json(&library)).map_err(|e| {
+            AppError::LibraryIo { path: path.display().to_string(), error: e.to_string() }.into()
+        })
+    }
+
+    /// The operator's own library `id`.
+    fn own(&self, id: Uuid) -> Result<Arc<Library>, Error> {
+        let library = self.library(id).ok_or(AppError::LibraryNotFound)?;
+        if !self
+            .view()
+            .libraries
+            .iter()
+            .any(|summary| summary.id == Some(id) && summary.active && summary.own)
+        {
+            return Err(AppError::LibraryNotOwn.into());
+        }
+        Ok(library)
+    }
+
+    /// Writes one of the operator's own libraries into the folder as
+    /// `<id>.jqlibrary` and reads the folder again.
+    fn write_own(&self, library: &Library) -> Result<(), Error> {
+        let dir = self.dir.as_ref().ok_or(AppError::NoLibraryFolder)?;
+        let io =
+            |e: std::io::Error| AppError::LibraryIo { path: dir.display().to_string(), error: e.to_string() };
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let target = dir.join(format!("{}.{}", library.id, jq_library::EXTENSION));
+        jq_show::write_atomic(&target, &library_json(library)).map_err(io)?;
+        let mut prefs = self.read().prefs.clone();
+        if !prefs.own.contains(&library.id) {
+            prefs.own.push(library.id);
+        }
+        self.rescan_with(prefs);
+        self.save_prefs();
+        self.changed();
         Ok(())
     }
 
@@ -409,6 +515,35 @@ fn read_file(path: &Path) -> Result<Library, LibraryError> {
     jq_library::parse(&read_bytes(path)?)
 }
 
+/// A library as its file has it: fields left empty are left out (the UI
+/// gets every field).
+fn library_json(library: &Library) -> Vec<u8> {
+    fn tidy(map: &mut serde_json::Map<String, serde_json::Value>, keys: &[&str]) {
+        let empty = |value: &serde_json::Value| match value {
+            serde_json::Value::Null => true,
+            serde_json::Value::String(text) => text.is_empty(),
+            serde_json::Value::Array(items) => items.is_empty(),
+            serde_json::Value::Object(fields) => fields.is_empty(),
+            _ => false,
+        };
+        map.retain(|key, value| !(keys.contains(&key.as_str()) && empty(value)));
+    }
+    let mut value = serde_json::to_value(library).expect("library serializes");
+    if let serde_json::Value::Object(map) = &mut value {
+        tidy(map, &["description", "author", "homepage", "min_app", "devices", "categories"]);
+        if let Some(serde_json::Value::Array(presets)) = map.get_mut("presets") {
+            for preset in presets {
+                if let serde_json::Value::Object(fields) = preset {
+                    tidy(fields, &["category", "description", "keywords", "params"]);
+                }
+            }
+        }
+    }
+    let mut json = serde_json::to_vec_pretty(&value).expect("library serializes");
+    json.push(b'\n');
+    json
+}
+
 fn read_prefs(path: &Path) -> Option<Prefs> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
@@ -483,6 +618,31 @@ pub fn set_preset_favorite(
 ) -> LibrariesView {
     libraries.set_favorite(PresetKey { library, preset }, favorite);
     libraries.view()
+}
+
+#[tauri::command]
+pub fn create_library(libraries: State<'_, Shared>, name: Text, author: String) -> Result<Made, Error> {
+    let id = libraries.create(name, author)?;
+    Ok(Made { id: id.to_string(), view: libraries.view() })
+}
+
+#[tauri::command]
+pub fn duplicate_library(libraries: State<'_, Shared>, id: Uuid, name: Text) -> Result<Made, Error> {
+    let id = libraries.duplicate(id, name)?;
+    Ok(Made { id: id.to_string(), view: libraries.view() })
+}
+
+#[tauri::command]
+pub fn save_library(libraries: State<'_, Shared>, library: Library) -> Result<LibrariesView, Error> {
+    libraries.save(library).map(|()| libraries.view())
+}
+
+#[tauri::command]
+pub async fn export_library(libraries: State<'_, Shared>, id: Uuid, path: PathBuf) -> Result<(), Error> {
+    let libraries = libraries.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || libraries.export(id, &path))
+        .await
+        .map_err(|e| Error::from(e.to_string()))?
 }
 
 #[tauri::command]
@@ -563,6 +723,60 @@ mod tests {
         ));
         libraries.remove_file("bad.jqlibrary").unwrap();
         assert_eq!(libraries.view().libraries.len(), BUNDLED.len());
+    }
+
+    #[test]
+    fn own_libraries_are_made_edited_and_exported() {
+        let dir = tempdir("own");
+        let libraries = Libraries::load(Some(dir.clone()), None, None);
+        let name = |text: &str| Text(BTreeMap::from([("en".to_string(), text.to_string())]));
+        let id = libraries.create(name("Mine"), "Op".into()).unwrap();
+        let summary =
+            |id| libraries.view().libraries.into_iter().find(|summary| summary.id == Some(id)).unwrap();
+        assert!(summary(id).own);
+        // Saving a cue as a preset, then editing its title: its revision goes up.
+        let cue = Cue::new(jq_show::CueKind::Wait(jq_show::WaitCue { duration: 2.0 }));
+        let draft = PresetDraft {
+            replace: None,
+            category: None,
+            new_category: None,
+            title: name("Pause"),
+            description: Text::default(),
+            keywords: BTreeMap::new(),
+            params: Vec::new(),
+        };
+        let saved = libraries.save_preset(id, &cue, &[], draft).unwrap();
+        let mut edited = (*libraries.library(id).unwrap()).clone();
+        edited.presets[0].title = name("Short pause");
+        libraries.save(edited).unwrap();
+        let stored = libraries.library(id).unwrap();
+        assert_eq!((stored.revision, stored.preset(&saved.preset).unwrap().revision), (3, 2));
+        // Read back from the folder, as on the next start.
+        let again = Libraries::load(Some(dir.clone()), None, None);
+        assert_eq!(*again.library(id).unwrap(), *stored);
+        // Others' libraries are copied to be changed, never changed in place.
+        let x32 = libraries
+            .view()
+            .libraries
+            .iter()
+            .find(|summary| summary.source == Source::Bundled)
+            .unwrap()
+            .id
+            .unwrap();
+        assert!(matches!(
+            libraries.save((*libraries.library(x32).unwrap()).clone()),
+            Err(Error::App(AppError::LibraryNotOwn))
+        ));
+        let copy = libraries.duplicate(x32, name("My X32")).unwrap();
+        assert!(summary(copy).own && copy != x32);
+        // Exported as a file that installs elsewhere.
+        let export = dir.join("export/mine");
+        std::fs::create_dir_all(export.parent().unwrap()).unwrap();
+        libraries.export(id, &export).unwrap();
+        let file = export.with_extension("jqlibrary");
+        assert_eq!(libraries.inspect(&file).unwrap().comparison, Comparison::Same);
+        libraries.remove(id).unwrap();
+        assert!(!libraries.view().prefs.own.contains(&id));
     }
 
     #[test]

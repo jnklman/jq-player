@@ -29,6 +29,7 @@ const errors: Data<CommandError> = {
   library_built_in: {},
   preset: { error: { kind: 'param', preset: 'p', param: 'ch', problem: { kind: 'out_of_range', min: 1, max: 32 } } },
   not_from_preset: {},
+  library_not_own: {},
   show_mode_locked: {},
   media_dir_busy_cue: {},
   media_dir_busy_files: {},

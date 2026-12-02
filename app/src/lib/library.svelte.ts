@@ -14,8 +14,8 @@ import {
   type ParamValue,
   type PresetKey,
 } from './api';
-import { i18n, t } from './i18n/index.svelte';
-import { ui } from './store.svelte';
+import { i18n, t, translate } from './i18n/index.svelte';
+import { attempt, ui } from './store.svelte';
 
 export const libraries = $state({
   view: null as LibrariesView | null,
@@ -218,4 +218,93 @@ export async function pickLibraryFile(): Promise<void> {
     filters: [{ name: t('library.file_type'), extensions: [LIBRARY_EXTENSION] }],
   });
   if (typeof path === 'string') ui.libraryImport = path;
+}
+
+/** Languages offered for the texts of a library (any can be written in, the app shows English and German). */
+export const OFFERED_LANGUAGES = [
+  'en',
+  'de',
+  'fr',
+  'es',
+  'it',
+  'nl',
+  'pl',
+  'cs',
+  'da',
+  'sv',
+  'nb',
+  'fi',
+  'pt',
+  'ja',
+  'zh',
+];
+
+/** A language by its own name in the language in use ("Deutsch" for "de" in a German UI: "Deutsch"). */
+export function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames([i18n.locale], { type: 'language' }).of(code) ?? code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
+}
+
+/** A file name for a library: its name in letters, digits and "-". */
+export function libraryFileName(name: string): string {
+  const base = name
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return `${base || 'library'}.${LIBRARY_EXTENSION}`;
+}
+
+/** Picks where to export library `id` (named `name`) and writes it there; true when written. */
+export async function exportLibrary(id: string, name: string): Promise<boolean> {
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const path = await save({
+    defaultPath: libraryFileName(name),
+    filters: [{ name: t('library.file_type'), extensions: [LIBRARY_EXTENSION] }],
+  });
+  if (!path) return false;
+  return (await attempt(api.exportLibrary(id, path))) !== undefined;
+}
+
+/** The operator's own libraries (they can be edited and presets saved to them), in use. */
+export function ownLibraries(view: LibrariesView | null = libraries.view) {
+  return (view?.libraries ?? []).filter((summary) => summary.own && summary.active && summary.id);
+}
+
+/** The languages a library's texts are in. */
+export function libraryLanguages(library: Library): string[] {
+  const texts = [
+    library.name,
+    library.description,
+    ...library.categories.map((category) => category.name),
+    ...library.presets.flatMap((preset) => [preset.title, preset.description]),
+  ];
+  const codes = texts.flatMap((text) => Object.keys(text ?? {}));
+  return codes.filter((code, index) => codes.indexOf(code) === index);
+}
+
+/** Makes a new library of the operator's own named "My presets" and opens it to edit; its id, or undefined. */
+export async function newLibrary(open = true): Promise<string | undefined> {
+  const made = await attempt(api.createLibrary({ [i18n.locale]: t('library.my_presets') }, ''));
+  if (!made) return undefined;
+  setView(made.view);
+  if (open) ui.libraryEditor = made.id;
+  return made.id;
+}
+
+/** Copies library `id` as one of the operator's own and opens the copy to edit. */
+export async function copyLibrary(id: string, name: LocalizedText): Promise<void> {
+  const copied = Object.fromEntries(Object.entries(name).map(([lang, text]) => [lang, translateCopy(text, lang)]));
+  const made = await attempt(api.duplicateLibrary(id, copied));
+  if (!made) return;
+  setView(made.view);
+  ui.libraryEditor = made.id;
+}
+
+function translateCopy(name: string, lang: string): string {
+  return lang === 'de' || lang === 'en' ? translate(lang, 'library.copy_name', { name }) : `${name} (2)`;
 }

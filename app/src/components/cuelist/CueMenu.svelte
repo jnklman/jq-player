@@ -3,6 +3,7 @@
 
   import ArrowLineDown from '~icons/ph/arrow-line-down-bold';
   import ArrowLineUp from '~icons/ph/arrow-line-up-bold';
+  import Books from '~icons/ph/books-bold';
   import Checks from '~icons/ph/checks-bold';
   import Clipboard from '~icons/ph/clipboard-bold';
   import Copy from '~icons/ph/copy-bold';
@@ -39,6 +40,7 @@
     placeBeforeSelection,
     renumber,
     replaceSoundFile,
+    savePresetFrom,
     selectEveryCue,
     toggleGroup,
     unlinkCues,
@@ -47,6 +49,7 @@
   import { canLink, cueLabel, isPlaceholder } from '../../lib/cue';
   import { addIcons } from '../../lib/cueIcons';
   import { t } from '../../lib/i18n/index.svelte';
+  import { canSaveAsPreset } from '../../lib/presetDraft';
   import { allCues, cueById, cues, selection, ui } from '../../lib/store.svelte';
 
   // Content of the cue list's context menu (edit mode): the actions of its
@@ -172,6 +175,10 @@
       </ContextMenu.Item>
     </ContextMenu.SubContent>
   </ContextMenu.Sub>
+
+  <ContextMenu.Item disabled={!canSaveAsPreset(single)} onSelect={() => single && savePresetFrom(single.id)}>
+    <Books class="text-muted-foreground" />{t('cuemenu.save_preset')}
+  </ContextMenu.Item>
 
   <ContextMenu.Separator />
   <ContextMenu.Item disabled={!cues().length} onSelect={selectEveryCue}>

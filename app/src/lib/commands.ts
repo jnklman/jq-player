@@ -353,6 +353,11 @@ export function setPresetParams(id: CueId, params: Record<string, ParamValue>) {
   return edit({ op: 'set_preset_params', id, params });
 }
 
+/** Opens the dialog to save cue `id` as a preset of one of the operator's own libraries. */
+export function savePresetFrom(id: CueId) {
+  if (ui.view) ui.savePreset = id;
+}
+
 /** Forgets which preset the cues came from. */
 export function detachPreset(ids: CueId[]) {
   return edit({ op: 'detach_preset', ids });

@@ -28,6 +28,14 @@ different in the app, not how the code changed). The Release workflow turns
 - Libraries made by others (`.jqlibrary` files) open with a double-click: jQ Player shows what the
   library holds and installs it. The new "Cue libraries" settings list the installed libraries, switch
   them on and off, remove them and install more from a file.
+- Your own cue libraries: right-click a cue › "Save as preset…" saves it to a library of your own (one is
+  made the first time), with a title, description and search words in any languages and a category. Values
+  of the cue (parts of an OSC address, OSC arguments, MIDI numbers, durations, levels) can become
+  parameters that are filled in when the preset is inserted. The cue stays linked to its new preset; a
+  preset can be replaced by saving another cue over it.
+- The "Cue libraries" settings make new libraries, edit your own (name, author, categories, network
+  devices, the order, texts and parameter ranges of the presets) and copy any other library to edit it.
+  Cues made from a changed preset offer the update. "Export…" saves a library as a .jqlibrary file to share.
 
 ## 0.4.0 – 2026-11-23
 

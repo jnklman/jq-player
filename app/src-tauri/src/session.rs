@@ -139,6 +139,17 @@ pub enum EditOp {
     DetachPreset {
         ids: Vec<CueId>,
     },
+    /// Saves cue `id` as a preset to the operator's own library `library`
+    /// (written at once, not undone). With `link`, the cue is linked to the
+    /// new preset and the show's devices it sends to are marked as made from
+    /// the library's device templates, so cues from the preset reuse them.
+    SavePreset {
+        id: CueId,
+        library: uuid::Uuid,
+        draft: jq_library::PresetDraft,
+        #[serde(default)]
+        link: bool,
+    },
     AddOsc {
         index: Option<usize>,
 
@@ -2147,6 +2158,37 @@ impl Session {
                 notices.extend(
                     added.into_iter().map(|d| Notice::LibraryDeviceAdded { name: d.name, port: d.port }),
                 );
+            }
+            EditOp::SavePreset { id, library, draft, link } => {
+                let show = self.editor.show();
+                let cue = show.cue(id).ok_or(ShowError::CueNotFound)?.clone();
+                let saved = self.libraries.save_preset(library, &cue, &show.devices, draft)?;
+                if link {
+                    let lib = self.libraries.library(library).ok_or(AppError::LibraryNotFound)?;
+                    let preset = lib.preset(&saved.preset).ok_or(AppError::PresetNotFound)?;
+                    // The preset's defaults are the cue's values.
+                    let params = jq_library::resolve_params(preset, &BTreeMap::new())
+                        .map_err(|error| AppError::Preset { error })?;
+                    let reference = PresetRef {
+                        library,
+                        preset: saved.preset.clone(),
+                        revision: preset.revision,
+                        params,
+                    };
+                    self.editor.change(move |show| {
+                        if let Some(cue) = show.cue_mut(id) {
+                            cue.preset = Some(reference);
+                        }
+                        for device in &mut show.devices {
+                            if device.template.is_none()
+                                && let Some(template) = saved.devices.get(&device.id)
+                            {
+                                device.template =
+                                    Some(DeviceTemplateRef { library, device: template.clone() });
+                            }
+                        }
+                    });
+                }
             }
             EditOp::DetachPreset { ids } => {
                 if ids.iter().any(|id| self.editor.show().cue(*id).is_none()) {
@@ -4883,5 +4925,74 @@ mod tests {
             Err(Error::App(AppError::LibraryNotFound))
         ));
         assert_eq!(elsewhere.editor.show().cue(id).unwrap().preset, made.cues[0].preset);
+    }
+
+    #[test]
+    fn a_cue_saved_as_a_preset_links_to_it_and_its_cues_reuse_the_device() {
+        let dir = tempdir("preset-save");
+        let libraries_dir = dir.join("libraries");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session_with(&dir, &writer, Libraries::load(Some(libraries_dir), None, None));
+        edit(
+            &mut session,
+            EditOp::SetDevices {
+                devices: vec![NetDevice {
+                    id: "lx".into(),
+                    name: "Desk".into(),
+                    host: "10.0.0.9".into(),
+                    port: 9000,
+                    template: None,
+                }],
+            },
+        )
+        .unwrap();
+        edit(&mut session, EditOp::AddOsc { index: None, group: None }).unwrap();
+        let id = session.editor.show().cues[0].id;
+        let library = session
+            .libraries
+            .create(jq_library::Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new())
+            .unwrap();
+        let draft: jq_library::PresetDraft = serde_json::from_value(serde_json::json!({
+            "title": { "en": "Go {pb}" },
+            "params": [{
+                "id": "pb", "label": { "en": "Playback" }, "type": "int", "min": 1, "max": 10, "default": 1,
+                "targets": [{ "pointer": "/messages/0/address", "segment": 2 }]
+            }]
+        }))
+        .unwrap();
+        // The default cue sends "/pb/1/go".
+        edit(&mut session, EditOp::SavePreset { id, library, draft, link: true }).unwrap();
+        let cue = session.editor.show().cue(id).unwrap();
+        let reference = cue.preset.clone().unwrap();
+        assert_eq!(
+            (reference.preset.as_str(), reference.params["pb"].clone()),
+            ("go-pb", ParamValue::Number(1.0))
+        );
+        assert_eq!(
+            session.editor.show().devices[0].template,
+            Some(DeviceTemplateRef { library, device: "desk".into() })
+        );
+        // A cue from the new preset goes to the same device, adding none.
+        let mut notices = Vec::new();
+        let op = EditOp::AddPreset {
+            library,
+            preset: "go-pb".into(),
+            params: BTreeMap::from([("pb".to_string(), ParamValue::Number(4.0))]),
+            index: None,
+            group: None,
+        };
+        session.edit(op, &mut notices).unwrap();
+        assert!(notices.is_empty());
+        let added = session.editor.show().cues.last().unwrap().id;
+        assert_eq!(osc_of(&session, added).device.as_deref(), Some("lx"));
+        assert_eq!(osc_of(&session, added).messages[0].address, "/pb/4/go");
+        assert_eq!(session.editor.show().devices.len(), 1);
+        // Bundled libraries are not changed in place.
+        let x32: uuid::Uuid = X32.parse().unwrap();
+        let draft = serde_json::from_value(serde_json::json!({ "title": { "en": "X" } })).unwrap();
+        assert!(matches!(
+            edit(&mut session, EditOp::SavePreset { id, library: x32, draft, link: false }),
+            Err(Error::App(AppError::LibraryNotOwn))
+        ));
     }
 }

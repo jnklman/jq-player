@@ -31,9 +31,10 @@ const librariesView = (extra: Partial<LibrariesView['prefs']> = {}): LibrariesVi
       languages: ['de', 'en'],
       enabled: true,
       active: true,
+      own: false,
     },
   ],
-  prefs: { disabled: [], recent: [], favorites: [], ...extra },
+  prefs: { disabled: [], recent: [], favorites: [], own: [], ...extra },
   folder: '/config/libraries',
 });
 
@@ -118,7 +119,7 @@ describe('LibraryDialog', () => {
   });
 
   it('says so when no library is switched on', async () => {
-    setView({ ...librariesView(), prefs: { disabled: [x32.id], recent: [], favorites: [] } });
+    setView({ ...librariesView(), prefs: { disabled: [x32.id], recent: [], favorites: [], own: [] } });
     setView({
       ...librariesView(),
       libraries: librariesView().libraries.map((l) => ({ ...l, enabled: false })),
