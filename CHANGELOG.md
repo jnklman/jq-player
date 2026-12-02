@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.5.0 – 2026-12-02
+
 ### Added
 
 - Web remote (Settings › Web remote): tablets, phones and other computers on the show network open the
