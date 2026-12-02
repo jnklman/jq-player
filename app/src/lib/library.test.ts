@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import x32Text from '../../src-tauri/libraries/x32.jqlibrary?raw';
+import x32Text from '../../../crates/jq-backend/libraries/x32.jqlibrary?raw';
 import type { Library, LibraryError } from './api';
 import { errorText } from './errors';
 import { setLanguage } from './i18n/index.svelte';

@@ -19,7 +19,7 @@
   character itself in `.txt`).
   What the backend tells the operator is typed (a kind with data) and worded by the UI, never by `t!`: notices
   (`jq_core::Notice` → `app/src/lib/notices.ts`, which also gives the key by which a newer notice replaces a shown
-  one), command errors (`app/src-tauri/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError` and
+  one), command errors (`crates/jq-backend/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError` and
   `jq_core::keys::KeyError` → `lib/errors.ts`; text from below as `AppError::Other`) and a cue's problems and timing
   issues in `CueInfo` (→ `lib/problems.ts`). The layers below (audio, engine, media, MIDI, OSC, playback, paths) report
   a `jq_i18n::Detail` (`detail!("kind", name = value)`, or `Detail::text` for a system's error text), worded in
@@ -29,6 +29,9 @@
   English is the fallback. The setting `LocalSettings.language` (`auto`/`en`/`de`) lives in the config file, not
   in localStorage. New language: add a catalog on each side, extend `Lang`/`LANGUAGES`. Code, comments and documentation
   are in English (German texts live only in the catalogs and the installer).
+- The show thread and what it owns (session, request queue, libraries, web remote) are `crates/jq-backend`, which knows
+  no frontend: it sends through `backend::EventSink` (the app's `WindowSink` emits Tauri events) and gets the shared
+  parts as `backend::Services`. `app/src-tauri` keeps the Tauri commands, windows, paths and updates.
 - Division of labour: core/backend/engine (Rust) is mostly Claude's, the UI (`app/src`)
   mostly the user's. The contract is `app/src/lib/api.ts`; every change to commands,
   events or serde types must be reflected there.
@@ -83,7 +86,7 @@
   portable .exe (feature `portable`: config, cache and webview data in `jQ Player Data` next to the exe,
   see `app/src-tauri/src/paths.rs`; `install_update` refuses).
 
-- **Web remote** (`app/src-tauri/src/remote/`, `app/src/remote/`): a server on a thread and tokio runtime of its
+- **Web remote** (`crates/jq-backend/src/remote/`, its Tauri commands in `app/src-tauri/src/remote.rs`; `app/src/remote/`): a server on a thread and tokio runtime of its
   own (`server.rs`, axum) serves `remote.html` (a second Vite entry) and a WebSocket. The show thread feeds it only
   through `hub.rs` (`watch` channels: latest frame wins, nothing serialized without a client) and never waits for it;
   calls go into the same request queue as Tauri's commands (`channel.rs`, `Backend`); a reply's `err` and a

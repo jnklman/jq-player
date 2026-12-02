@@ -1,0 +1,39 @@
+[package]
+name = "jq-backend"
+description = "jQ Player's show thread, session and web remote, independent of the frontend"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# raw_value: the show view is serialized once and sent as it is (`backend::publish`).
+serde_json = { version = "1", features = ["raw_value"] }
+jq-audio = { path = "../jq-audio" }
+jq-core = { path = "../jq-core" }
+jq-engine = { path = "../jq-engine" }
+jq-i18n = { path = "../jq-i18n" }
+jq-library = { path = "../jq-library" }
+jq-media = { path = "../jq-media" }
+jq-midi = { path = "../jq-midi" }
+jq-show = { path = "../jq-show" }
+# Remote control (src/remote): web page and WebSocket for other devices, on a
+# thread and runtime of their own.
+axum = { version = "0.8", default-features = false, features = ["ws", "tokio", "http1", "json"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+getrandom = "0.3"
+sha2 = "0.11"
+# The addresses the remote page is reached at, and a QR code of each.
+if-addrs = "0.15"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# A preview's WAV, sent while it is rendered.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+
+[dev-dependencies]
+# A WebSocket client for the remote server's tests.
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
+tokio = { version = "1", features = ["io-util"] }

@@ -37,14 +37,15 @@ impl Backend {
         rx.recv_timeout(timeout).map_err(|_| Error::from(AppError::NoReply))?
     }
 
-    /// Sends a request and waits for its reply off Tauri's async runtime.
+    /// Sends a request and waits for its reply off the async runtime's own
+    /// threads; call it inside a tokio runtime (Tauri's commands run in one).
     pub async fn ask<T: Send + 'static>(
         &self,
         make: impl FnOnce(backend::Reply<T>) -> Request,
     ) -> Result<T, Error> {
         let (tx, rx) = mpsc::channel();
         self.send(make(tx))?;
-        tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(REPLY_TIMEOUT))
+        tokio::task::spawn_blocking(move || rx.recv_timeout(REPLY_TIMEOUT))
             .await
             .map_err(|e| Error::from(e.to_string()))?
             .map_err(|_| Error::from(AppError::NoReply))?

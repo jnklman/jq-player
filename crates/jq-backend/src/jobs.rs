@@ -32,6 +32,8 @@ pub struct Prober {
 }
 
 impl Prober {
+    // Starts a thread, so no `Default`.
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         let (requests, jobs) = mpsc::channel::<(String, PathBuf, u32)>();
         let (done, results) = mpsc::channel();
@@ -97,6 +99,8 @@ pub struct Copier {
 }
 
 impl Copier {
+    // Starts a thread, so no `Default`.
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         let (jobs, queue) = mpsc::channel::<(PathBuf, PathBuf, Arc<AtomicU64>)>();
         let (done, results) = mpsc::channel();

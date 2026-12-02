@@ -21,11 +21,11 @@
 //             windows don't listen to them.
 // - Transport: `lib/transport.ts`. On the remote page (`src/remote`) the same commands and events go over a
 //             WebSocket; the server lets only `get_show`, `get_language`, `action`, `stopwatch`, `set_own_keys` and
-//             `local_preview` through, by the device's role (`app/src-tauri/src/remote/protocol.rs`), and sends `show`, `state` and
+//             `local_preview` through, by the device's role (`crates/jq-backend/src/remote/protocol.rs`), and sends `show`, `state` and
 //             `language_changed`.
 //
 // Types mirror the Rust serde types in crates/jq-show/src/model.rs,
-// crates/jq-core/src/runner.rs and app/src-tauri/src/session.rs.
+// crates/jq-core/src/runner.rs and crates/jq-backend/src/session.rs.
 
 import { invoke, listen, type UnlistenFn } from './transport';
 

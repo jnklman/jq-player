@@ -8,7 +8,7 @@ import { chordOf, isPanicKey, keyCapture, sameChord } from '../lib/keys.svelte';
 import { canControl, escapeCloses, globalKeys, ui } from '../lib/store.svelte';
 
 /** The bound actions the remote page carries out; each is sent as it is (mirrors `REMOTE_ACTIONS` in
- * `app/src-tauri/src/remote/protocol.rs`, which refuses own keys for others). */
+ * `crates/jq-backend/src/remote/protocol.rs`, which refuses own keys for others). */
 export const REMOTE_ACTIONS = [
   'go',
   'stop_all',

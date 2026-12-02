@@ -3,7 +3,7 @@
 import { screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
-import x32Text from '../../../src-tauri/libraries/x32.jqlibrary?raw';
+import x32Text from '../../../../crates/jq-backend/libraries/x32.jqlibrary?raw';
 import type { EditOp, LibrariesView, Library } from '../../lib/api';
 import { libraries, setView } from '../../lib/library.svelte';
 import { backend } from '../../test/backend';

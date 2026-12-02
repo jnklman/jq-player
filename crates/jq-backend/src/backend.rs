@@ -1,9 +1,9 @@
 //! Show thread: owns the session, takes requests from the UI and pushes
-//! state to it. The UI never holds show state of its own; if the WebView
-//! hangs, playback and fades go on.
+//! state to it through an [`EventSink`]. The UI never holds show state of its
+//! own; if it hangs, playback and fades go on.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -13,11 +13,11 @@ use jq_core::{Action, LocalSettings, Notice, PeakCache, SelectionMode, Startup, 
 use jq_show::{Cue, CueId, LevelLimits, ShowFile, StopwatchAction};
 use serde::Serialize;
 use serde_json::value::RawValue;
-use tauri::{AppHandle, Emitter, Manager};
 
 use crate::channel::Backend;
 use crate::error::{AppError, Error};
-use crate::language;
+use crate::language::{self, LanguageInfo};
+use crate::library;
 use crate::remote::{Hub, Remote};
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView};
 use crate::writer::{Key, Writer};
@@ -52,7 +52,44 @@ const MAX_BATCH: usize = 256;
 /// tick would otherwise send hundreds a second.
 const INTERNAL_ERROR_INTERVAL: Duration = Duration::from_secs(5);
 /// Machine settings, in the app's config folder.
-const SETTINGS_FILE: &str = "settings.json";
+pub const SETTINGS_FILE: &str = "settings.json";
+
+/// What the show thread tells the frontend. Called on the show thread: an
+/// implementation hands the event on and must never block. The web remote is
+/// fed apart from it (`Services::hub`).
+pub trait EventSink: Send + 'static {
+    /// The show view with its revision ([`EVENT_SHOW`]), serialized once.
+    fn show(&self, event: &RawValue);
+    /// The runtime state ([`EVENT_STATE`]): playhead, running cues, imports.
+    fn state(&self, state: &serde_json::Value);
+    /// A notice for the main window ([`EVENT_NOTICE`]).
+    fn notice(&self, notice: &Notice);
+    /// The language changed ([`language::EVENT_LANGUAGE_CHANGED`]).
+    fn language(&self, info: &LanguageInfo);
+}
+
+/// What the show thread shares with the rest of the program; made before it
+/// starts.
+pub struct Services {
+    /// The machine's settings file ([`settings_file`]).
+    pub settings_file: PathBuf,
+    pub peaks: Arc<PeakCache>,
+    pub writer: Writer,
+    pub libraries: library::Shared,
+    /// The web remote's feeds.
+    pub hub: Hub,
+}
+
+/// The machine's settings file in the app's config folder (`.` without one).
+pub fn settings_file(config_dir: Option<&Path>) -> PathBuf {
+    config_dir.unwrap_or(Path::new(".")).join(SETTINGS_FILE)
+}
+
+/// The show thread's way out: the frontend and the shared services.
+struct Out<S> {
+    sink: S,
+    services: Services,
+}
 
 pub type Reply<T = serde_json::Value> = Sender<Result<T, Error>>;
 
@@ -149,7 +186,8 @@ struct StateEvent<'a> {
 /// `remote`: makes the remote server's controller, given the way into this
 /// thread's queue.
 pub fn spawn(
-    app: AppHandle,
+    sink: impl EventSink,
+    services: Services,
     writes: Receiver<Notice>,
     remote: impl FnOnce(Backend) -> Remote + Send + 'static,
 ) -> Sender<Request> {
@@ -159,14 +197,14 @@ pub fn spawn(
         .name("jq-show".into())
         .spawn(move || {
             let remote = remote(Backend::new(midi_tx.clone()));
-            run(app, rx, midi_tx, writes, remote)
+            run(Out { sink, services }, rx, midi_tx, writes, remote)
         })
         .expect("spawn show thread");
     tx
 }
 
-fn run(
-    app: AppHandle,
+fn run<S: EventSink>(
+    out: Out<S>,
     rx: Receiver<Request>,
     midi_tx: Sender<Request>,
     writes: Receiver<Notice>,
@@ -176,10 +214,10 @@ fn run(
     // Runs without a show too (pages stay connected while another opens),
     // as the machine's settings say until a show brings its own.
     let mut startup_notices = Vec::new();
-    let general = LocalSettings::load_general(&settings_path(&app)).unwrap_or_default();
+    let general = LocalSettings::load_general(&out.services.settings_file).unwrap_or_default();
     remote.apply(&general.remote, &mut startup_notices);
-    for n in startup_notices {
-        let _ = app.emit_to(crate::panel_windows::MAIN, EVENT_NOTICE, n.sent());
+    for n in &startup_notices {
+        out.sink.notice(n);
     }
     let mut last_state = Instant::now();
     // The state last sent; an unchanged one (a quiet show) is not sent
@@ -216,7 +254,7 @@ fn run(
         let mut failed = false;
         for r in requests {
             let handled =
-                catch_unwind(AssertUnwindSafe(|| handle(&app, &mut session, r, &midi_tx, &mut notices)));
+                catch_unwind(AssertUnwindSafe(|| handle(&out, &mut session, r, &midi_tx, &mut notices)));
             failed |= handled.is_err();
         }
         if let Some(s) = session.as_ref() {
@@ -242,13 +280,13 @@ fn run(
                     last_state = now;
                     let state = state_event(s, now);
                     if state != sent_state {
-                        emit_state(&app, &state);
+                        emit_state(&out, &state);
                         sent_state = state;
                     }
                 }
             }
             if view_changed {
-                let _ = publish(&app, &session);
+                let _ = publish(&out, &session);
             }
         }));
         failed |= ticked.is_err();
@@ -256,8 +294,8 @@ fn run(
         if failed && internal_errors.due(Instant::now()) {
             notices.push(Notice::InternalError);
         }
-        for n in notices {
-            let _ = app.emit_to(crate::panel_windows::MAIN, EVENT_NOTICE, n.sent());
+        for n in &notices {
+            out.sink.notice(n);
         }
     }
 }
@@ -283,8 +321,8 @@ impl Every {
     }
 }
 
-fn handle(
-    app: &AppHandle,
+fn handle<S: EventSink>(
+    out: &Out<S>,
     session: &mut Option<Session>,
     request: Request,
     midi_tx: &Sender<Request>,
@@ -295,19 +333,19 @@ fn handle(
         Request::Open(path, reply) => {
             // A show opens ready to run; a new one ready to fill.
             let result = ShowFile::load(&path).map_err(Error::from).map(|file| {
-                replace(app, session, file, true, midi_tx, notices);
+                replace(out, session, file, true, midi_tx, notices);
             });
-            let _ = reply.send(result.and_then(|()| publish(app, session)));
+            let _ = reply.send(result.and_then(|()| publish(out, session)));
         }
         Request::New { dir, name, create_folder, reply } => {
             let result = ShowFile::create(&dir, &name, create_folder).map_err(Error::from).map(|file| {
-                replace(app, session, file, false, midi_tx, notices);
+                replace(out, session, file, false, midi_tx, notices);
             });
-            let _ = reply.send(result.and_then(|()| publish(app, session)));
+            let _ = reply.send(result.and_then(|()| publish(out, session)));
         }
         Request::Save(reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.save().and_then(|()| publish(app, session)),
+                Some(s) => s.save().and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -315,7 +353,7 @@ fn handle(
         Request::View(reply) => {
             // The UI asks on start (also after a reload), the state comes with it.
             if let Some(s) = session {
-                emit_state(app, &state_event(s, Instant::now()));
+                emit_state(out, &state_event(s, Instant::now()));
             }
             // Numbered like the last `show` event: a window takes whichever of the two is newer.
             let event = ShowEvent { revision: revision(), view: session.as_ref().map(|s| s.view()) };
@@ -333,7 +371,7 @@ fn handle(
         }
         Request::Edit(op, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.edit(*op, notices).and_then(|()| publish(app, session)),
+                Some(s) => s.edit(*op, notices).and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -350,7 +388,7 @@ fn handle(
         }
         Request::SetKeepAwake(enabled, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.set_keep_awake(enabled, notices).and_then(|()| publish(app, session)),
+                Some(s) => s.set_keep_awake(enabled, notices).and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -359,7 +397,7 @@ fn handle(
             if let Some(s) = session.as_mut()
                 && s.handle_midi(&message, notices)
             {
-                let _ = publish(app, session);
+                let _ = publish(out, session);
             }
         }
         Request::Osc(packet) => {
@@ -369,14 +407,14 @@ fn handle(
         }
         Request::MidiLearn(action, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.midi_learn(action).and_then(|()| publish(app, session)),
+                Some(s) => s.midi_learn(action).and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
         }
         Request::Recover(apply, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.recover(apply, notices).and_then(|()| publish(app, session)),
+                Some(s) => s.recover(apply, notices).and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -389,8 +427,8 @@ fn handle(
             let _ = reply.send(result);
         }
         Request::StartupSurvived => {
-            let path = settings_path(app);
-            app.state::<Writer>().submit(Some(Key::new(path.clone(), "startup")), move || {
+            let path = out.services.settings_file.clone();
+            out.services.writer.submit(Some(Key::new(path.clone(), "startup")), move || {
                 Startup::set_pending(&path, false)
                     .map_err(|e| Notice::SettingsNotSaved { error: e.to_string().into() })
             });
@@ -398,7 +436,7 @@ fn handle(
         Request::Rename(name, reply) => {
             let result = match session.as_mut() {
                 Some(s) => {
-                    s.rename(&name).map(|()| s.remember_path(notices)).and_then(|()| publish(app, session))
+                    s.rename(&name).map(|()| s.remember_path(notices)).and_then(|()| publish(out, session))
                 }
                 None => no_show(),
             };
@@ -422,7 +460,7 @@ fn handle(
                 Some(s) => s
                     .save_as(path, media_root, copied.as_deref())
                     .map(|()| s.remember_path(notices))
-                    .and_then(|()| publish(app, session)),
+                    .and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             if result.is_ok() {
@@ -432,7 +470,7 @@ fn handle(
         }
         Request::SetShowMode(enabled, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.set_show_mode(enabled, notices).and_then(|()| publish(app, session)),
+                Some(s) => s.set_show_mode(enabled, notices).and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -455,13 +493,13 @@ fn handle(
                 Some(s) => s.set_settings(*settings, notices),
                 None => no_show().map(|_| ()),
             }
-            .and_then(|()| publish(app, session));
+            .and_then(|()| publish(out, session));
             if result.is_err() {
                 // Not applied: the old language stays.
                 language::apply(&before.setting);
             } else if changed {
-                app.state::<Hub>().language(&after);
-                let _ = app.emit(language::EVENT_LANGUAGE_CHANGED, after);
+                out.services.hub.language(&after);
+                out.sink.language(&after);
             }
             let _ = reply.send(result);
         }
@@ -469,7 +507,7 @@ fn handle(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.set_audio_dir(dir, notices);
-                    publish(app, session)
+                    publish(out, session)
                 }
                 None => no_show(),
             };
@@ -477,7 +515,7 @@ fn handle(
         }
         Request::SetMediaDir(dir, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.set_media_dir(dir).and_then(|()| publish(app, session)),
+                Some(s) => s.set_media_dir(dir).and_then(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -486,7 +524,7 @@ fn handle(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.set_layout(layout, notices);
-                    publish(app, session)
+                    publish(out, session)
                 }
                 None => no_show(),
             };
@@ -505,7 +543,7 @@ fn handle(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.set_selection_mode(mode, notices);
-                    publish(app, session)
+                    publish(out, session)
                 }
                 None => no_show(),
             };
@@ -515,7 +553,7 @@ fn handle(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.rescan_media();
-                    publish(app, session)
+                    publish(out, session)
                 }
                 None => no_show(),
             };
@@ -531,8 +569,8 @@ fn handle(
 
 /// Opens `file` in place of the current show. The UI asked before, so the
 /// old show's unsaved changes (and its autosave) are given up.
-fn replace(
-    app: &AppHandle,
+fn replace<S: EventSink>(
+    out: &Out<S>,
     session: &mut Option<Session>,
     file: ShowFile,
     show_mode: bool,
@@ -544,27 +582,19 @@ fn replace(
     {
         notices.push(Notice::AutosaveNotDeleted { error: e.to_string().into() });
     }
-    let peaks = app.state::<Arc<PeakCache>>().inner().clone();
-    let writer = app.state::<Writer>().inner().clone();
-    let libraries = app.state::<crate::library::Shared>().inner().clone();
+    let services = &out.services;
     let mut opened = Session::open(
         file,
         show_mode,
-        settings_path(app),
-        peaks,
-        writer,
+        services.settings_file.clone(),
+        services.peaks.clone(),
+        services.writer.clone(),
         midi_tx.clone(),
-        libraries,
+        services.libraries.clone(),
         notices,
     );
     opened.remember_path(notices);
     *session = Some(opened);
-}
-
-/// The machine's settings file in the app's config folder (`paths`).
-pub fn settings_path(app: &AppHandle) -> PathBuf {
-    let dir = crate::paths::config_dir(app).unwrap_or_else(|| PathBuf::from("."));
-    dir.join(SETTINGS_FILE)
 }
 
 /// Sends the runtime state (playhead, running cues) as event.
@@ -604,23 +634,23 @@ fn show_event(revision: u64, view: impl Serialize) -> Result<Box<RawValue>, Erro
 /// point the new view at a cue it no longer has until the next tick (GO
 /// flashes disabled), while the new playhead is almost always in the old
 /// view too.
-fn publish(app: &AppHandle, session: &Option<Session>) -> Result<serde_json::Value, Error> {
+fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> Result<serde_json::Value, Error> {
     if let Some(s) = session {
-        emit_state(app, &state_event(s, Instant::now()));
+        emit_state(out, &state_event(s, Instant::now()));
     }
     let next = revision() + 1;
     let view: Option<ShowView> = session.as_ref().map(|s| s.view());
     let event = show_event(next, view)?;
     REVISION.store(next, Ordering::Relaxed);
-    let _ = app.emit(EVENT_SHOW, &*event);
-    app.state::<Hub>().show(&event);
+    out.sink.show(&event);
+    out.services.hub.show(&event);
     Ok(next.into())
 }
 
 /// The runtime state to every window and to the remote clients.
-fn emit_state(app: &AppHandle, state: &serde_json::Value) {
-    let _ = app.emit(EVENT_STATE, state);
-    app.state::<Hub>().state(state);
+fn emit_state<S: EventSink>(out: &Out<S>, state: &serde_json::Value) {
+    out.sink.state(state);
+    out.services.hub.state(state);
 }
 
 #[cfg(test)]

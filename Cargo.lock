@@ -2647,6 +2647,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "jq-backend"
+version = "0.5.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "getrandom 0.3.4",
+ "if-addrs",
+ "jq-audio",
+ "jq-core",
+ "jq-engine",
+ "jq-i18n",
+ "jq-library",
+ "jq-media",
+ "jq-midi",
+ "jq-show",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-tungstenite",
+ "uuid",
+]
+
+[[package]]
 name = "jq-core"
 version = "0.5.0"
 dependencies = [
@@ -2718,32 +2743,24 @@ dependencies = [
 name = "jq-player"
 version = "0.5.0"
 dependencies = [
- "axum",
- "futures-util",
- "getrandom 0.3.4",
  "gtk",
- "if-addrs",
  "jq-audio",
+ "jq-backend",
  "jq-core",
- "jq-engine",
  "jq-i18n",
  "jq-library",
  "jq-media",
  "jq-midi",
  "jq-show",
- "qrcode",
  "rfd",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
- "tokio",
- "tokio-tungstenite",
  "uuid",
  "windows-sys 0.61.2",
 ]

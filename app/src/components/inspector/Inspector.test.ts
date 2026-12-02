@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
-import x32Text from '../../../src-tauri/libraries/x32.jqlibrary?raw';
+import x32Text from '../../../../crates/jq-backend/libraries/x32.jqlibrary?raw';
 import type { Cue, EditOp } from '../../lib/api';
 import { inspectorView } from '../../lib/inspector.svelte';
 import { libraries } from '../../lib/library.svelte';

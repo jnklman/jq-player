@@ -2975,7 +2975,7 @@ fn media_in<'a>(shows: impl Iterator<Item = &'a Show>, clipboard: &[Cue]) -> Vec
 /// becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`), so
 /// paths stored in the show (a media folder or file outside it) stay
 /// readable and usable; std adds the prefix itself where a path needs it.
-pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
     let real = path.canonicalize()?;
     if cfg!(windows)
         && let Some(plain) = real.to_str().and_then(without_verbatim)

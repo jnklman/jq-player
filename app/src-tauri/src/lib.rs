@@ -1,11 +1,7 @@
 //! Tauri shell of jQ Player. The commands only forward to the show thread
 //! (`backend`); see `app/src/lib/api.ts` for their TypeScript signatures.
 
-mod backend;
-mod channel;
 mod close;
-mod error;
-mod jobs;
 mod key_labels;
 mod language;
 mod library;
@@ -14,9 +10,11 @@ mod panel_windows;
 pub mod paths;
 mod remote;
 mod save_as;
-mod session;
 mod updates;
-mod writer;
+
+// The show thread and what it owns live in `jq-backend`; imported here so the
+// modules above reach them as `crate::backend` and so on.
+use jq_backend::{backend, channel, error, session, writer};
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -543,6 +541,32 @@ fn window_alert(window: tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
+/// The machine's settings file in the app's config folder.
+fn settings_path(app: &AppHandle) -> PathBuf {
+    backend::settings_file(paths::config_dir(app).as_deref())
+}
+
+/// The show thread's events, to the app's windows.
+struct WindowSink(AppHandle);
+
+impl backend::EventSink for WindowSink {
+    fn show(&self, event: &serde_json::value::RawValue) {
+        let _ = self.0.emit(backend::EVENT_SHOW, event);
+    }
+
+    fn state(&self, state: &serde_json::Value) {
+        let _ = self.0.emit(backend::EVENT_STATE, state);
+    }
+
+    fn notice(&self, notice: &jq_core::Notice) {
+        let _ = self.0.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice.sent());
+    }
+
+    fn language(&self, info: &language::LanguageInfo) {
+        let _ = self.0.emit(language::EVENT_LANGUAGE_CHANGED, info);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -576,9 +600,9 @@ pub fn run() {
             });
             let cleaning = peaks.clone();
             std::thread::Builder::new().name("jq-peaks-clean".into()).spawn(move || cleaning.clean_up())?;
-            app.manage(peaks);
+            app.manage(peaks.clone());
             // Before the show thread, whose messages are in this language.
-            let settings_file = backend::settings_path(app.handle());
+            let settings_file = settings_path(app.handle());
             language::apply(
                 &jq_core::LocalSettings::load_general(&settings_file).unwrap_or_default().language,
             );
@@ -589,18 +613,33 @@ pub fn run() {
             let (writer, writes) = writer::Writer::spawn();
             app.manage(writer.clone());
             // Before the show thread, whose sessions insert cues from them.
-            app.manage::<library::Shared>(Arc::new(library::Libraries::load(
+            let changed: library::OnChange = {
+                let app = app.handle().clone();
+                Box::new(move |view| {
+                    let _ = app.emit(library::EVENT_LIBRARIES, view);
+                })
+            };
+            let libraries: library::Shared = Arc::new(library::Libraries::load(
                 paths::library_dir(app.handle()),
                 Some(writer.clone()),
-                Some(app.handle().clone()),
-            )));
-            let tx = backend::spawn(app.handle().clone(), writes, remote_setup(app.handle(), &writer));
+                Some(changed),
+            ));
+            app.manage(libraries.clone());
+            let remote = remote_setup(app.handle(), &writer);
+            let services = backend::Services {
+                settings_file: settings_file.clone(),
+                peaks,
+                writer: writer.clone(),
+                libraries,
+                hub: app.state::<remote::Hub>().inner().clone(),
+            };
+            let tx = backend::spawn(WindowSink(app.handle().clone()), services, writes, remote);
             // A show path on the command line (e.g. a show file opened in the file
             // manager) is opened right away: no show is open yet to ask about.
             let cwd = std::env::current_dir().unwrap_or_default();
             let cli = show_arg(std::env::args().skip(1), &cwd);
             app.manage(StartupLibrary(Mutex::new(library_arg(std::env::args().skip(1), &cwd))));
-            let settings = backend::settings_path(app.handle());
+            let settings = settings_file;
             // Through the writer, like every other write of the settings file, so
             // they cannot interleave. Read before anything is queued.
             let set_pending = |pending: bool| {

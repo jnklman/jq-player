@@ -155,7 +155,8 @@ changed in the settings.
 | `crates/jq-audio` | Device output via cpal with device-loss recovery. |
 | `crates/jq-midi` | MIDI in/out via midir. |
 | `crates/jq-i18n` | Backend texts (`t!`) and language setting. |
-| `app/` | Tauri 2 backend (`src-tauri`) and Svelte 5 UI (`src`). The UI ↔ backend contract is [app/src/lib/api.ts](app/src/lib/api.ts). The web remote is a server in `src-tauri/src/remote` and a second page in `src/remote`; the bundled cue libraries are in `src-tauri/libraries`. |
+| `crates/jq-backend` | The show thread, independent of the frontend: session (open show, devices, settings), request queue, background writes and jobs, cue libraries (bundled ones in `libraries`), web remote server (`src/remote`). A frontend receives its events through `EventSink`. |
+| `app/` | Tauri 2 shell (`src-tauri`: commands, windows, updates) and Svelte 5 UI (`src`). The UI ↔ backend contract is [app/src/lib/api.ts](app/src/lib/api.ts). The web remote's page is in `src/remote`. |
 
 ## Building
 

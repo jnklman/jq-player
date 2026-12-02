@@ -1,6 +1,6 @@
 // The remote page's way to the host: one WebSocket (`/ws`, the device's cookie goes along) carrying commands and
 // events like Tauri's IPC does in the app (see `lib/transport.ts`); the frames are described in
-// `app/src-tauri/src/remote/protocol.rs`. It reconnects on its own and counts the connection as lost when the host's
+// `crates/jq-backend/src/remote/protocol.rs`. It reconnects on its own and counts the connection as lost when the host's
 // frames (pings while nothing else comes) stop, so the page never shows a frozen state as if it were live.
 
 import type { KeyBinding } from '../lib/api';
