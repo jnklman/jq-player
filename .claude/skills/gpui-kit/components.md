@@ -1,0 +1,69 @@
+# Components and primitives (gpui-kit 0.12.0)
+
+Paths: `gpui_kit::component::<module>::<Type>` (styled) and `gpui_kit::base::<Type>` (unstyled). Builder method lists
+are the public ones in the 0.12.0 source; grep the file before relying on a signature.
+
+## Styled components that map onto the web UI's shadcn ones
+
+| shadcn (web) | gpui-component | Notes for matching the web look |
+| --- | --- | --- |
+| `button` | `button::Button` (`button/button.rs`) | `.custom(ButtonCustomVariant::new(cx).color(bg).foreground(fg).hover(bg).active(bg).hover_foreground(fg).shadow(false))`; also `.ghost()`, `.outline()`, `.primary()`, `.danger()` (these read the `button_*` theme tokens, which `theme.rs` does not map yet). Geometry: `.h_auto().p_0()` then your own size; `.rounded(px)`; `.label()`, `.icon()`, `.children()`. Has `.accessibility_label()`, `.tooltip()` (gpui-component's look), `.tab_stop()`, `.track_focus()`, `.toggled()`, `.loading()`, `.disabled()` (trait `Disableable`). An enabled Button `prevent_default`s every mouse down (it never takes focus on click) and refines the caller's style over its hover/active/selected/disabled states. Pressed (`active`) foreground falls back to `foreground`: there is no `active_foreground`. Lays out `label`/children in a centred row with its own gap (`gap_2`): give it one child for exact spacing. |
+| `toggle` / `toggle-group` | `button::Toggle`, `button::ToggleGroup` (`.single()`, `.segmented()`, `.outline()`) | No sliding indicator; hover fills the item; in `single()` a click on the checked item clears it. jq-app uses its own `widgets::toggle_group` (see Known gaps). |
+| `switch` | `switch::Switch` (`.checked()`, `.on_click`, `.label()`, `.label_side()`, `.color()`, `.accessibility_label()`) | Thumb has one colour, moves on a spring (`motion_tokens().spring_move`), track colour switches instantly. For shadcn's look use `base::Switch` + own visuals. |
+| `kbd` | `kbd::Kbd` (`Kbd::label(text)`, `Kbd::new(keystroke)`, `.outline()`, `.appearance(bool)`, `Kbd::binding_for_action[_in]`, `Kbd::format`) | Styled like the web's `kbd.svelte` via refinements (see `widgets/tooltip.rs`). |
+| `tooltip` | `tooltip::Tooltip` (content view; `.action()`, `.key_binding()`) | The *managed* attach API (`ManagedTooltipExt::managed_tooltip*`) is `pub(crate)`; outside the crate only components' own `.tooltip()` and GPUI's `.tooltip()` exist. jq-app: `widgets::tooltip` (`TipExt::with_tip`). |
+| icons (`~icons/ph/*`) | `Icon` / `IconNamed` (`icon.rs`) | `Icon::new(impl IconNamed).size(px)`; colour = inherited text colour unless `.text_color()`. jq-app's Phosphor set: `assets::Icon` + `widgets::icon`. |
+| `dropdown-menu` / `context-menu` | `menu::{PopupMenu, DropdownMenu (trait), ContextMenuExt}` | Items: `.item()`, `.menu(label, action)`, `.menu_with_check`, `.separator()`, `.submenu()`; shortcuts shown from the keymap (needs Actions + KeyBindings). Bindings: escape/up/down/enter in context `PopupMenu`. |
+| `popover` | `popover::Popover` (`.trigger()`, `.content()`, `.anchor()`, `.open()`, `.on_open_change()`, `.overlay_closable()`) | Base `Popover` binds `space`/`enter` (Confirm) on its trigger context: a focused trigger eats Space (GO!). |
+| `dialog` / `alert-dialog` | `dialog::Dialog`, `AlertDialog`; open with `window.open_dialog(cx, |dialog, window, cx| ...)` (`WindowExt`) | Rendered in Root's overlay layer, **outside** the app view's dispatch path. OK/Cancel texts come from gpui-component's locale (no German!): always pass `.ok_text()`/`.cancel_text()` from our catalogs. |
+| `select` | `select::{Select, SelectState}` | Entity state; `.placeholder()`, `.title_prefix()`; built-in placeholder/empty texts are English only. |
+| `input` / `textarea` | `input::{Input, InputState}` | `InputState` is an Entity created in the owner (`cx.new(|cx| InputState::new(window, cx))`); subscribe to `InputEvent`. Key context `Input`. |
+| `slider` | `slider::Slider` | role/value/Increment/Decrement built in. |
+| `progress` | `progress::Progress` (`.value()`, `.color()`, `.loading()`, `.accessibility_label()`) | Track = fill colour at 20 %, eases to new values; the web's bar follows the playhead: jq-app's `widgets::progress`. |
+| `scroll-area` | `scroll::Scrollable`, `ScrollableElement::overflow_y_scrollbar()` | Pairs a visible scrollbar with a scroll owner. |
+| `tabs` | `tab::{TabBar, Tab}` | Tab index is its id. |
+| toast (`sonner`) | `notification::Notification`, `window.push_notification(...)` | Root layer. |
+| `checkbox`, `radio-group`, `label` | `checkbox::Checkbox`, `radio::{Radio, RadioGroup}`, `label::Label` | `Label` is an AccessKit node (plain `.child("text")` is not). |
+| title bar | `TitleBar` (`title_bar.rs`) | Fixed 34 px, gradient background, its own caption buttons: not usable for the header; copy its drag logic instead (`patterns.md` → Title bar). |
+
+Others available (not used yet): Accordion, Collapsible, Calendar/DatePicker/TimeField, Combobox, Command palette,
+DataTable/Table, Tree, List, VirtualList, Resizable, Sheet, Sidebar, StatusBar, Toolbar, Tag, Badge, Spinner,
+Skeleton, ColorPicker, NumberInput, Editor, Dock. Catalogue: https://gpui-kit.com/component.
+
+## Unstyled primitives (gpui-base) worth reaching for
+
+| Primitive | Gives you | Leaves to you |
+| --- | --- | --- |
+| `base::Switch` (+ `SwitchTrack`, `SwitchThumb`, `.styles(|s| s.checked(..).disabled(..))`) | `Role::Switch`, `aria_toggled`, keyed focus handle (Tab stop), click + Enter/Space, `.on_change(|next, event, window, cx|)`, `.accessibility_label()`, test `checked()` | every visual: children are yours, so a whole labelled pill can be the switch |
+| `base::Toggle` (`.pressed()`, `.on_change()`, `.styles()`), `base::ToggleGroup` (`Role::Toolbar`, `.axis()`) | button role + pressed state, focus, activation | look, sliding indicator, exclusivity (controlled by you) |
+| `base::Button` | role, focus, activation, disabled gating (`gpui_kit::base::Button`) | all styling |
+| `base::Tooltip::new(id)` | a `Role::Tooltip` node to put tooltip content in | everything else |
+| `base::TooltipOverlay` + `TooltipRequest` + `TooltipDefaults` (500 ms delay, 300 ms grace) | per-window tooltip lifecycle, placement, `render_with` custom transition | its grace period *keeps* a tooltip 300 ms after leave and slides between triggers (bits-ui closes at once and fades): see Known gaps |
+| `base::Positioner` / `Placement` / `TooltipPositioner` | side placement, flip, clamp to window | content |
+| `base::Popover`, `base::Select`, `base::Tabs`, `base::Slider`, `base::Dialog`, `base::Sheet`, `base::Toast` | behaviour + semantics | visuals |
+| `base::{v_virtual_list, VirtualListScrollHandle}` | virtualised list with per-item sizes | sizes up front; for equal rows GPUI's `uniform_list` is fine |
+| Motion: `transition`, `transition_with_status`, `TransitionState`, `spring`/`Spring`, `Presence`, `Keyframes`, `Sequence`, `Easing` | keyed, retargetable values, reduced-motion handling | applying the value to a style |
+| `base::Root` | window root: overlay layers, Tab/Shift-Tab, focus traps, text selection | (created by `gpui_kit::open_window`) |
+
+## Theme tokens (`component::Theme`, `theme.colors: ThemeColor`)
+
+`theme.rs` maps: background, foreground, popover(+_foreground), primary(+_foreground), secondary(+_foreground,
+_hover), muted(+_foreground), accent(+_foreground), danger, border, input, ring, progress_bar, success, warning,
+switch, window_border; `window_radius = 10px`. Not mapped yet (still gpui-component's dark defaults), map when a
+region uses a component that reads them: `primary_hover/_active`, all `button_*`, `danger_*`, `selection`, `caret`,
+`list*`, `table*`, `tab*`, `scrollbar*`, `overlay`, `title_bar*`, `slider_*`, `switch_thumb`, `link*`, `sidebar*`.
+Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, `font_size` (16 px; also the rem size),
+`mono_font_size` (13), `radius`, `radius_lg`, `shadow`, `focus_ring`, `scrollbar_mode`, `motion` (`MotionTokens`).
+
+## Known gaps found in this project (0.12.0)
+
+- Managed tooltips are `pub(crate)` → `widgets::tooltip` (bits-ui timing: 500 ms delay, 300 ms skip-delay, fade in with
+  8 px slide only after a delayed open, fade out where it was). The Base `TooltipOverlay` cannot express "close now
+  but skip the delay for 300 ms" nor a fade-out beside the next tooltip.
+- `ToggleGroup` (styled): no sliding highlight, hover fills, re-click unchecks → `widgets::toggle_group`.
+- `Switch` (styled): single-colour thumb, spring, instant track colour → `widgets::switch`.
+- `Progress`: 20 % track, eased fill → `widgets::progress`.
+- `TitleBar`: fixed geometry/look and own caption buttons → header draws its own (`header/window_controls.rs`).
+- `Button` pressed state resets the foreground → `icon_button` drives the icon colour by a group hover.
+- gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it): pass texts explicitly
+  (`ok_text`, `placeholder`, ...) from `t!`.

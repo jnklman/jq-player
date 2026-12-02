@@ -1,0 +1,76 @@
+# Pitfalls (met in jq-app or verified in the 0.12.0 sources)
+
+## Elements and styling
+
+- **Hover needs identity and a style.** GPUI updates an element's hover state only while it has an `.id()` and a
+  `.hover(..)` style or hover listener. An element that drops its hover style (e.g. the chosen toggle) keeps a stale
+  hover. Either always register the hover style (gpui-component's Button does) or keep the hovered item in state via
+  `.on_hover` (as `widgets::toggle_group` does).
+- **Group hover and text colour.** `group_hover` on a child works for paint-time styles; a gpui-component `Icon` takes
+  its colour while laid out, so a colour that must follow a group hover goes on a wrapper with its own `.id()`
+  (`icon_button`), or the glyph is drawn only while a keyed hover state says so (`window_controls`).
+- **`Button` and the pressed foreground.** `ButtonCustomVariant` has `hover_foreground` but no active foreground:
+  while pressed the text falls back to `foreground`.
+- **Button lays out a row with a gap** (`gap_2`, `items_center`, `line_height(1.25)`); give it one child for exact
+  web spacing, and `.h_auto().p_0()` before your own geometry.
+- **Clipping is rectangular.** `overflow_hidden` clips to the box, not its rounded corners: children touching a rounded
+  edge round themselves (toggle group highlight).
+- **Font weights.** Register static weight files (`Inter-SemiBold.ttf`, ...): GPUI shapes a variable font with its
+  default advances. Hinted TrueType renders some sizes a pixel taller than the browser: bundle unhinted fonts.
+- **Text size vs line height.** `text_size` doesn't set a line height; Tailwind's `text-sm` is 14/20 px →
+  `StyleExt::text(text::SM)`. Arbitrary sizes (`text-[13px]`) keep the inherited line height.
+- **rem.** GPUI's `p_4()`, `text_sm()`, `rounded_md()` etc. are rem-based and the component Root sets the rem from
+  `theme.font_size`: changing `font_size` rescales every component. jq-app uses px via `space()`, so keep 16 px.
+- **Overlays don't inherit your root's styles.** Root's dialog/sheet/notification layers are siblings of the app view;
+  they take font and colours from the theme (`theme.font_family`, `foreground`), not from the main view's div.
+
+## Macros and imports
+
+- **GPUI derives name `gpui::...`** (`#[derive(IntoElement)]`, `Action`, `Render`...). gpui-kit renames the crate;
+  `use gpui_kit::*` brings a hidden `gpui` alias, but named imports don't. Fix once per crate:
+  `extern crate gpui_kit as gpui;` at the crate root (the alias gpui-kit's own `lib.rs` recommends). For actions use
+  `gpui_kit::actions!` (gpui-kit's own macro).
+- `use gpui_kit::*` in a test module also imports GPUI's `test` macro and shadows `#[test]`: import types explicitly.
+- `TestSupportExt` (`.test_support()`) is available without `test-support` and is a no-op there; with it, call it
+  before `.track_focus(..)`, else `focused()` panics with "binding missed".
+
+## Keys and focus
+
+- **Bindings beat listeners.** A matching key binding consumes the key before any `on_key_down`/`capture_key_down`
+  runs (e.g. `Popover`'s trigger binds `space`; `PopupMenu`/`List`/`Dialog` bind `escape`, arrows, `enter`).
+- **Enter/Space click a focused element** on key-up (GPUI `div.rs`): a Tab-focused button would also fire while GO
+  is handled in bubble phase. Handle GO in capture and `window.prevent_default()`.
+- **Hidden focused element = dead shortcuts.** When the focused element stops rendering, keys dispatch from the root
+  node only; register `cx.on_focus_lost` on the main view and refocus.
+- **Raw `on_key_down` gets repeats** (`e.is_held`): GO only once per press. Interceptors (`cx.intercept_keystrokes`)
+  don't know `is_held`.
+- `KeyBinding::new` panics on an unparsable key string or context; `KeyBinding::load` is the fallible one.
+- `focus_handle.dispatch_action` runs immediately: don't call it from a `cx.listener` of the entity that handles it
+  (double borrow panic); use a plain closure or `window.dispatch_action` (deferred).
+
+## Windows and platforms
+
+- **`start_window_move` does nothing on Windows**; mark the draggable area `.window_control_area(WindowControlArea::Drag)`
+  (and caption buttons `Min`/`Max`/`Close`) like gpui-component's `TitleBar`.
+- On macOS a title-bar double click should call `window.titlebar_double_click()` (honours the system setting).
+- The test platform's `start_window_move` is `unimplemented!()`: don't trigger a window move in tests.
+
+## Tests
+
+- **No text widths** in the default test platform: text has no width, so layouts can't be checked for text-driven
+  sizes; check structure and fixed geometry.
+- `WindowHandle::update` borrows the root view: use `cx.update_window(handle.into(), ..)` to render frames.
+- Query after `window.render_frame(cx)`; re-query after every interaction (snapshots are immutable).
+- GPUI `with_animation` runs on wall-clock time: `advance_clock` doesn't finish it. Base motion (`transition`) and
+  executor timers do follow the test clock.
+- `cx.run_until_parked()` outside `update_window` to let deferred work and spawned tasks run.
+- `std::sync::mpsc` replies from the backend: tests hold the receiver; a request whose reply sender is dropped
+  resolves to `None`/`Err` without waiting.
+
+## Lifetimes
+
+- Dropping a `Task` cancels it; `cx.spawn(..);` as a bare statement cancels immediately. Store or `.detach()`.
+- Dropping a `Subscription` unsubscribes. Keep them in a field; `.detach()` only when the subscriber outlives nothing.
+- Never keep `&mut Window`/`&mut App`/`&mut Context`; keep `Entity`, `WeakEntity`, `FocusHandle`, window handles.
+- `window.request_animation_frame()` must be called while a view renders (it captures the current view).
+- Changing a locale or other global read in `render` needs `cx.refresh_windows()` (and a notify for cached views).

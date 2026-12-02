@@ -1,0 +1,62 @@
+---
+name: gpui-kit
+description: How to work with GPUI through gpui-kit 0.12.0 (gpui-pre 0.3.15, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - porting a region of the Svelte UI, building a widget, theming, keys/focus, animation, accessibility or UI tests.
+---
+
+# gpui-kit in jq-app
+
+`crates/jq-app` is the native port of the Svelte/shadcn UI (`app/src`). It must look and behave like the web UI;
+read `CLAUDE.md` ("Native frontend") first. Everything here was checked against the 0.12.0 sources in
+`~/.cargo/registry/src/*/{gpui-kit-0.12.0,gpui-component-0.12.0,gpui-base-0.12.0,gpui-pre-0.3.15}`; the website
+(https://gpui-kit.com/docs, `/component`, `/base`; all of it as one file: https://gpui-kit.com/llms-full.txt) documents
+0.12.0 too. When in doubt, grep the sources: they are the ground truth, the docs are sometimes ahead or vaguer.
+
+## The layers
+
+| Path | Crate | What it is |
+| --- | --- | --- |
+| `gpui_kit::*` | gpui-pre 0.3.15 (Zed's GPUI, unmodified snapshot) | runtime, entities, elements, layout, text, windows |
+| `gpui_kit::base` | gpui-base | **unstyled** behaviour: Switch, Toggle, ToggleGroup, Tooltip(Overlay), Positioner, Popover, Select, Tabs, Slider, VirtualList, Motion (`transition`, `spring`, `Presence`), `Root`, `TestSupportExt` |
+| `gpui_kit::component` | gpui-component | **styled** shadcn-like components (Button, Kbd, Icon, Input, Select, PopupMenu, Dialog, Notification, Theme, ...) built on base |
+| `gpui_kit::assets` | gpui-kit-assets | gpui-component's icon bundle |
+| `gpui_kit::test` | (test-support) | `TestWindowExt` (`find`, `within`, `click`, `hover`, `press`, `input`), `TestEventExt`, `TestQueryExt` |
+
+## Choosing a building block (in this order)
+
+1. **A gpui-component component**, styled to the shadcn original via its builder (`ButtonCustomVariant`, style
+   refinements; `Button` refines the caller's style over every state). Our palette is mapped onto `Theme` in
+   `theme.rs`; map further tokens there when a component reads them (see `components.md`).
+2. **A gpui-base primitive** when the styled component's *look or motion* can't be reached: it brings role, focus,
+   Tab stop, Enter/Space activation, disabled handling and AccessKit state, and leaves every visual to you
+   (e.g. `base::Switch` + your own track/thumb with `transition`; `base::ToggleGroup` + `base::Toggle`).
+3. **A hand-built element** only when neither reaches the web UI's behaviour. Say why in its doc comment, and give it
+   what the primitive would have: `.id()`, `.role()`, `.aria_label()`/state, a focus handle (`tab_stop(true)`),
+   keyboard activation. Shared widgets go to `src/widgets/`.
+
+Known gaps and our replacements are listed in `components.md` ("Known gaps").
+
+## Must-knows (details in the other files)
+
+- Setup: `gpui_kit::init(cx)` once, then fonts/theme, then `gpui_kit::open_window` (wraps the view in
+  `gpui_kit::base::Root`; never build another Root). `patterns.md` → App setup.
+- Theme: `Theme::change(ThemeMode::Dark, None, cx)` **then** a separate `Theme::update(cx, |t| ...)`. Set
+  `font_family`/`mono_font_family` there too (overlays rendered by Root don't inherit our root div's font). Keep
+  `font_size` at 16 px: Root sets the window's rem size from it, and Tailwind's rem is 16 px.
+- Keys: binding match runs **before** any key listener; key listeners run capture (root → focused) then bubble; a
+  focused element with `on_click` turns Enter/Space key-up into a click unless the key-down was `prevent_default`ed.
+  GO must never depend on what has focus: `patterns.md` → Keys.
+- Hover: GPUI tracks hover only for elements with an `.id()` **and** a hover style/listener; `pitfalls.md`.
+- `#[derive(IntoElement)]` and other GPUI derives emit `gpui::...` paths: add `extern crate gpui_kit as gpui;` at the
+  crate root (gpui-kit's documented alias) instead of hand-writing the impl.
+- Tests: `#[gpui_kit::test]`, `cx.update_window(handle.into(), |_, window, cx| { window.render_frame(cx); ... })`,
+  `.test_support()` on custom divs **before** `.track_focus`. The test platform has no real text widths.
+- Accessibility: icon-only buttons need `.accessibility_label(...)`; a tooltip is not a name. Bare `.child("text")` is
+  not in the AccessKit tree (`Label` is).
+
+## Files
+
+- `components.md`: catalogue of the components/primitives worth knowing, how they map to shadcn, theme tokens, known
+  gaps found in this project.
+- `patterns.md`: app setup, theming, state/entities, keys/actions/focus, animation, tooltips, title bar, tests, assets,
+  performance; snippets verified against 0.12.0.
+- `pitfalls.md`: GPUI gotchas met in this project.
