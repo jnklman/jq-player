@@ -185,15 +185,18 @@ pub struct State {
     pub stopwatches: Vec<StopwatchState>,
 }
 
+/// In whole seconds, as shown: the state only changes (and goes out to the
+/// windows and remote clients) once a second while a stopwatch runs.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StopwatchState {
     pub id: String,
-    /// Seconds it has run since it was last reset.
-    pub elapsed: f64,
-    /// A countdown's time left, seconds: its start time minus `elapsed`;
+    /// Whole seconds it has run since it was last reset (rounded down).
+    pub elapsed: i64,
+    /// A countdown's time left in whole seconds, rounded up (0 for the
+    /// second it runs out): its start time minus the time it has run;
     /// negative once it ran out (overtime). `None` for a stopwatch that
     /// counts up.
-    pub remaining: Option<f64>,
+    pub remaining: Option<i64>,
     pub running: bool,
 }
 
@@ -1719,8 +1722,9 @@ impl Runner {
                     let elapsed = watch.elapsed(now).as_secs_f64();
                     StopwatchState {
                         id: w.id.clone(),
-                        elapsed,
-                        remaining: w.countdown.map(|from| from - elapsed),
+                        elapsed: elapsed.floor() as i64,
+                        // The tolerance keeps a countdown that just started at its start time.
+                        remaining: w.countdown.map(|from| (from - elapsed - 1e-6).ceil() as i64),
                         running: watch.since.is_some(),
                     }
                 })

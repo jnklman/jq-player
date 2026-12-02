@@ -4354,8 +4354,7 @@ mod tests {
         old.carry_over(&mut new);
         let later = start + Duration::from_secs(90);
         let w = &new.state(later).stopwatches[0];
-        assert!(w.running && (w.elapsed - 90.0).abs() < 1e-6, "{:?}", (w.running, w.elapsed));
-        assert_eq!(w.remaining.map(f64::round), Some(510.0));
+        assert_eq!((w.running, w.elapsed, w.remaining), (true, 90, Some(510)));
     }
 
     #[test]

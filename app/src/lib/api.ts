@@ -1445,8 +1445,9 @@ export interface RuntimeState {
   imports: { file: string; progress: number }[];
   /** A search for missing files (`relink`) is under way; its repairs arrive as a new `show`. */
   searching: boolean;
-  /** The show's stopwatches in its order; `elapsed` in seconds since the last reset, `remaining` a countdown's time
-   * left (`countdown − elapsed`, negative in overtime; null for one counting up). */
+  /** The show's stopwatches in its order, in whole seconds as shown (so the state changes only once a second while
+   * one runs): `elapsed` since the last reset (rounded down), `remaining` a countdown's time left (rounded up, 0 for
+   * the second it runs out, negative in overtime; null for one counting up). */
   stopwatches: { id: string; elapsed: number; remaining: number | null; running: boolean }[];
 }
 
