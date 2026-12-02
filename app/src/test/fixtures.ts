@@ -32,6 +32,7 @@ const base = (id: CueId) => ({
   second_trigger: { action: 'ignore' as const },
   release_trigger: false,
   others: null,
+  preset: null,
 });
 
 export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
@@ -45,6 +46,7 @@ export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
     start: 0,
     end: null,
     loop: 0,
+    loop_delay: 0,
     vamps: [],
     marks: [],
     fade_in: 0,
@@ -183,6 +185,7 @@ export function info(extra: Partial<CueInfo> = {}): CueInfo {
     target_missing: false,
     repeat_blocked: false,
     hotkey_shared: [],
+    preset: null,
     ...extra,
   };
 }
@@ -310,6 +313,7 @@ export function active(
     item: null,
     has_next: false,
     pass: null,
+    loop_gap: null,
     paused: false,
     loading: false,
     ...extra,

@@ -9,6 +9,7 @@ import { isPlaceholder, loopLabel, passLabel } from './cue';
 import { fmtDb, fmtRunning, fmtSecs, fmtTime, nearEnd } from './format';
 import { t } from './i18n/index.svelte';
 import { midiSummary } from './midi';
+import { problemText, timingText } from './problems';
 import { speedSummary } from './speed';
 import { activeFor, allCues, cues, fadingFor, gapFor, importFor, isRunning, previousOf, ui } from './store.svelte';
 
@@ -27,6 +28,8 @@ export interface CueStatus {
   /** The progress bar shows copying, not playback. */
   copying?: boolean;
   paused?: boolean;
+  /** The progress bar shows the silence between two loop passes, not the position. */
+  silent?: boolean;
 }
 
 /**
@@ -46,16 +49,19 @@ function runningStatus(cue: Cue): CueStatus | undefined {
       text: `${elapsed} / −${remaining}`,
       info: active.paused
         ? t('status.paused')
-        : active.loading
-          ? t('status.loading')
-          : active.item
-            ? `${active.item.index + 1}/${active.item.count}`
-            : active.pass
-              ? passLabel(active.pass)
-              : active.looping
-                ? loopLabel(cue)
-                : undefined,
-      progress: active.progress,
+        : active.loop_gap
+          ? t('status.loop_gap', { time: fmtSecs(active.loop_gap.remaining) })
+          : active.loading
+            ? t('status.loading')
+            : active.item
+              ? `${active.item.index + 1}/${active.item.count}`
+              : active.pass
+                ? passLabel(active.pass)
+                : active.looping
+                  ? loopLabel(cue)
+                  : undefined,
+      progress: active.loop_gap?.progress ?? active.progress,
+      silent: !!active.loop_gap,
       vamp: active.looping,
       warn: nearEnd(active.remaining, ui.view?.settings.end_warning ?? 10),
       paused: active.paused,
@@ -160,11 +166,11 @@ export function cueWarnings(cue: Cue): string[] {
   const info = ui.view?.cue_info[cue.id];
   const limits = ui.view?.show.level_limits;
   if (!info || !limits) return [];
-  const warnings = (info.timing ?? []).map((warning) => warning.message);
+  const warnings = (info.timing ?? []).map(timingText);
   if (info.missing) {
     warnings.unshift(cue.type === 'group' ? t('status.warn.group_file_missing') : t('status.file_missing'));
   }
-  warnings.push(...(info.problems ?? []));
+  warnings.push(...(info.problems ?? []).map(problemText));
   if (info.case_mismatch) warnings.push(t('inspector.notice.case_mismatch', { name: info.case_mismatch }));
   if (info.level_silenced) warnings.push(t('status.warn.level_silenced', { level: fmtDb(limits.min_db) }));
   if (info.level_capped) {

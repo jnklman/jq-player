@@ -141,9 +141,9 @@
                 aria-label={t('remote.views')}
               >
                 {#each tabs as item (item.id)}
-                  <ToggleGroup.Item value={item.id} class="min-w-0 flex-1 truncate px-1 text-xs"
-                    >{t(item.key)}</ToggleGroup.Item
-                  >
+                  <ToggleGroup.Item value={item.id} class="min-w-0 flex-1 truncate px-1 text-xs">
+                    {t(item.key)}
+                  </ToggleGroup.Item>
                 {/each}
               </ToggleGroup.Root>
               <div class="min-h-0 flex-1">

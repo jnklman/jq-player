@@ -106,6 +106,9 @@ interface CueBase {
    * id, number, title, script_ref, notes, color, hotkey, midi_trigger, advance, passes, second_trigger,
    * release_trigger and others identical (pre_wait included). Absent = not linked. Only changed by link_cues/unlink_cues, duplicate and paste. */
   link?: string;
+  /** The library preset the cue was made from (shared by linked cues). Only a note of its origin: the cue holds all
+   * its data and works the same without the library; `CueInfo.preset` compares it with the preset installed. */
+  preset: PresetRef | null;
 }
 
 /** ignore: swallowed silently; pause: pause/resume in turn; fade_out: own fade-out time (FADE ALL time if 0);
@@ -158,6 +161,10 @@ export interface SoundFields extends SpeedFields {
   end: number | null;
   /** Ignored while the cue has vamps. */
   loop: LoopMode;
+  /** Seconds (file time, like start and end) between two passes of the loop: silence after each pass; negative: the
+   * next pass starts that long before the current one ends and both play over each other (by at most half the
+   * range, else a timing warning). Counted in `CueInfo.duration` and the remaining time. */
+  loop_delay: number;
   /** Regions (seconds in the file) repeated until a loop exit cue releases them, in order. */
   vamps: Vamp[];
   /** Seconds in the file where a loop exit "next_mark" may leave a vamp; targets of position cues. */
@@ -419,8 +426,12 @@ export interface GroupFields {
 export interface NetDevice {
   id: string;
   name: string;
+  /** Empty for a device a library preset added: the operator sets it (until then its cues fail with
+   * `runner_osc_no_address`). `set_devices` refuses an empty host. */
   host: string;
   port: number;
+  /** The library device template it was made from; cues from that library's presets go to it. Keep it when editing. */
+  template: DeviceTemplateRef | null;
 }
 
 /** Leaves the loop or vamp of running targets (each one releases the next vamp); none running = no-op. */
@@ -542,7 +553,7 @@ export interface Output {
 
 export interface OutputInfo {
   host: string;
-  /** Short device name. */
+  /** Short device name (see `SILENT_DEVICE`). */
   device: string;
   /** Full description (manufacturer, type, connection) for tooltips. */
   device_detail: string;
@@ -732,8 +743,8 @@ export interface RemoteAddress {
 export interface RemoteStatus {
   /** Port it listens on, on every network interface; null = off. */
   listening: number | null;
-  /** Why it does not listen although it should (port taken, stopped by an error). */
-  error: string | null;
+  /** Why it does not listen although it should (port taken, stopped by an error); worded by `noticeText`. */
+  error: RemoteNotice | null;
   /** Let-in devices first, then requests, each in the order they came. */
   clients: RemoteClient[];
 }
@@ -862,14 +873,27 @@ export interface MidiBinding {
 /** What the next MIDI control is learned for: a global action or a cue's `midi_trigger` (an undoable edit). */
 export type LearnTarget = { kind: 'action'; action: ControlAction } | { kind: 'cue'; cue: CueId };
 
+export interface DefaultConfig {
+  sample_rate: number;
+  channels: number;
+  sample_format: string;
+}
+
+/**
+ * A device name (and description) the program gives itself: the silent output that stands in when no device opens,
+ * and PipeWire's default output. `deviceName`/`deviceDetail` (lib/format.ts) word them; any other is the system's.
+ */
+export const SILENT_DEVICE = '@silent';
+export const DEFAULT_DEVICE = '@default';
+
 export interface DeviceInfo {
   id: string;
-  /** Short name for lists. */
+  /** Short name for lists (see `SILENT_DEVICE`). */
   name: string;
   /** Full description (manufacturer, type, connection). */
   description: string;
-  /** e.g. "48000 Hz, 2 Kanäle, F32"; null if it cannot be opened. */
-  default_config: string | null;
+  /** Null if it cannot be opened. */
+  default_config: DefaultConfig | null;
   /** Most channels the device takes; null if it cannot tell. */
   max_channels: number | null;
   /** Smallest and largest callback buffer in frames; null if the host does not tell. */
@@ -906,14 +930,14 @@ export interface CueInfo {
   /** The volume is below `level_limits.min_db` without being set to silence (−120), so the cue is silent; e.g. after
    * editing the show file by hand. */
   level_silenced: boolean;
-  /** Further problems as messages: values only a hand-edited show file has (negative times, pan out of range, unknown
-   * output), a hotkey or MIDI trigger that never fires (inside a group, fixed key, bound globally) or a release that
-   * does nothing, a file that is there but no audio, a start cue's `from` past a target's end
-   * or before its start (or on a target that is no sound cue), control-cue targets that act on nothing (none chosen,
-   * deleted, no previous entry, unknown output, "all"/output on a start cue, a deleted or unset stopwatch) and start
-   * cues starting themselves without a pre-wait, and position jumps a target cannot make (past its end, a mark it
-   * lacks, anything but a relative jump on a playlist). */
-  problems: string[];
+  /** Further problems (worded by `lib/problems.ts`): values only a hand-edited show file has (negative times, pan out
+   * of range, unknown output), a hotkey or MIDI trigger that never fires (inside a group, fixed key, bound globally) or
+   * a release that does nothing, a file that is there but no audio, a start cue's `from` past a target's end or before
+   * its start (or on a target that is no sound cue), control-cue targets that act on nothing (none chosen, deleted, no
+   * previous entry, unknown output, "all"/output on a start cue, a deleted or unset stopwatch) and start cues starting
+   * themselves without a pre-wait, and position jumps a target cannot make (past its end, a mark it lacks, anything
+   * but a relative jump on a playlist). */
+  problems: Problem[];
   /** Per file (a playlist's in order); null until measured. */
   loudness: (FileLoudness | null)[];
   /** Some file's loudness is still being measured in the background (waits while cues play). */
@@ -929,6 +953,8 @@ export interface CueInfo {
   repeat_blocked: boolean;
   /** Other top-level cues with the same hotkey (a hint: a press starts them all). */
   hotkey_shared: CueId[];
+  /** For a cue made from a library preset (`preset` set): how it compares with the preset installed now. */
+  preset: PresetState | null;
 }
 
 export interface FileLoudness {
@@ -952,9 +978,293 @@ export type TimingIssue =
   | { kind: 'mark_outside'; index: number }
   | { kind: 'mark_duplicate'; index: number }
   | { kind: 'fade_in_too_long' }
-  | { kind: 'end_fade_too_long' };
+  | { kind: 'end_fade_too_long' }
+  | { kind: 'loop_overlap_cut' };
 
-export type TimingWarning = TimingIssue & { message: string };
+/** `index`/`other` count from 0. */
+export type TimingWarning = TimingIssue;
+
+/** A time field a hand-edited show file can hold a negative value in. */
+export type TimeField =
+  | 'pre_wait'
+  | 'follow_time'
+  | 'start'
+  | 'fade_in'
+  | 'fade_out'
+  | 'gap'
+  | 'duration'
+  | 'fade_duration'
+  | 'start_from'
+  | 'crossfade'
+  | 'wait';
+
+/** A value only a hand-edited show file holds; `item`: of a playlist item's overrides (from 1). */
+export type ValueIssue =
+  | { kind: 'negative'; field: TimeField; item: number | null }
+  | { kind: 'pan_range'; item: number | null }
+  | { kind: 'rate_range'; item: number | null; min: number; max: number }
+  | { kind: 'transpose_range'; item: number | null; max: number }
+  | { kind: 'output_unknown'; output: string }
+  | { kind: 'next_item_only_playlist' };
+
+/** `time`, `end`, `start` in seconds; `index` of a mark from 1, `item` of a playlist from 1. */
+export type CueProblem =
+  | { kind: 'start_from_sound_only'; cue: CueName }
+  | { kind: 'start_from_after_end'; time: number; cue: CueName; end: number }
+  | { kind: 'start_from_before_start'; time: number; cue: CueName; start: number }
+  | { kind: 'no_stopwatch' }
+  | { kind: 'stopwatch_deleted' }
+  | { kind: 'target_deleted' }
+  | { kind: 'targets_deleted'; gone: number; total: number }
+  | { kind: 'no_previous' }
+  | { kind: 'start_needs_chosen' }
+  | { kind: 'output_missing'; output: string }
+  | { kind: 'starts_itself' }
+  | { kind: 'position_playlist'; cue: CueName }
+  | { kind: 'position_after_end'; time: number; cue: CueName; end: number }
+  | { kind: 'position_before_start'; time: number; cue: CueName; start: number }
+  | { kind: 'no_marks'; cue: CueName }
+  | { kind: 'mark_missing'; index: number; cue: CueName; count: number }
+  | { kind: 'hotkey_no_key' }
+  | { kind: 'hotkey_outside_main'; key: Chord }
+  | { kind: 'hotkey_reserved'; key: Chord }
+  | { kind: 'hotkey_taken_globally'; key: Chord; action: ControlAction }
+  | { kind: 'midi_outside_main' }
+  | { kind: 'midi_taken_globally'; action: ControlAction }
+  | { kind: 'release_ignored' }
+  | { kind: 'file_unreadable'; item: number | null; reason: Detail };
+
+export type Problem = ValueIssue | CueProblem;
+
+/** A setting a number is checked for. */
+export type CheckedSetting =
+  'fade_all' | 'end_warning' | 'panic_fade' | 'go_lockout' | 'volume_step' | 'pan_step' | 'rate_step';
+
+/**
+ * Why a command failed (a command's rejection; `lib/errors.ts` words it), or a `Detail` of one. `error` fields that are
+ * `string` hold a system's text.
+ */
+export type CommandError =
+  // The app and its show thread
+  | { kind: 'no_show' }
+  | { kind: 'no_reply' }
+  | { kind: 'backend_locked' }
+  | { kind: 'thread_ended' }
+  | { kind: 'writer_panicked' }
+  | { kind: 'peak_cache_not_cleared'; error: string }
+  | { kind: 'media_dir_not_found'; path: string }
+  | { kind: 'file_manager_failed'; error: string }
+  // Cue libraries
+  | { kind: 'library_file'; path: string; error: LibraryError }
+  | { kind: 'library_io'; path: string; error: string }
+  | { kind: 'no_library_folder' }
+  | { kind: 'library_not_found' }
+  | { kind: 'preset_not_found' }
+  | { kind: 'library_built_in' }
+  | { kind: 'preset'; error: LibraryError }
+  | { kind: 'not_from_preset' }
+  | { kind: 'library_not_own' }
+  // Editing and the show's folders
+  | { kind: 'show_mode_locked' }
+  | { kind: 'media_dir_busy_cue' }
+  | { kind: 'media_dir_busy_files' }
+  | { kind: 'decide_recovery' }
+  | { kind: 'media_dir_unreachable'; error: string }
+  | { kind: 'not_a_folder'; path: string }
+  | { kind: 'show_dir_unreachable'; error: string }
+  | { kind: 'media_dir_not_storable'; path: string }
+  | { kind: 'media_dir_has_show' }
+  | { kind: 'name_empty' }
+  | { kind: 'save_as_busy_cue' }
+  | { kind: 'save_as_busy_files' }
+  | { kind: 'save_as_changed' }
+  | { kind: 'media_not_copied'; error: Detail }
+  | { kind: 'convert_control_only' }
+  | { kind: 'countdown_range'; name: string }
+  | { kind: 'stopwatch_id'; id: string }
+  | { kind: 'stopwatch_name' }
+  | { kind: 'device_id'; id: string }
+  | { kind: 'device_address'; name: string }
+  | { kind: 'playlist_not_found' }
+  | { kind: 'item_not_found' }
+  | { kind: 'sound_not_found' }
+  | { kind: 'file_unused' }
+  | { kind: 'loudness_range'; min: number; max: number }
+  | { kind: 'search_running' }
+  | { kind: 'invalid_file_name' }
+  | { kind: 'no_group_in_group' }
+  | { kind: 'group_not_found' }
+  | { kind: 'output_id'; id: string }
+  | { kind: 'output_name' }
+  | { kind: 'main_output' }
+  | { kind: 'output_in_use'; output: string; cue: CueName }
+  | { kind: 'level_limits'; min: number; max: number }
+  | { kind: 'level_gap' }
+  | { kind: 'next_item_playlist_only' }
+  | { kind: 'scene_main_only' }
+  | { kind: 'goto_top_level' }
+  | { kind: 'others_fade'; max: number }
+  | { kind: 'others_duck' }
+  | { kind: 'hotkey_main_only' }
+  | { kind: 'hotkey_fixed'; key: Chord }
+  | { kind: 'hotkey_global'; key: Chord; action: ControlAction }
+  | { kind: 'midi_main_only' }
+  | { kind: 'midi_global'; action: ControlAction }
+  | { kind: 'no_midi_input' }
+  | { kind: 'keyboard_only'; action: ControlAction }
+  // Settings
+  | { kind: 'setting_negative'; setting: CheckedSetting }
+  | { kind: 'setting_positive'; setting: CheckedSetting }
+  | { kind: 'jump_times' }
+  | { kind: 'keep_alive_level'; min: number; max: number }
+  | { kind: 'msc_device' }
+  | { kind: 'buffer_size'; min: number; max: number }
+  | { kind: 'osc_port' }
+  | { kind: 'remote_port' }
+  | { kind: 'channels_from_one' }
+  | { kind: 'min_channels' }
+  | { kind: 'settings_show_mode_locked' }
+  | { kind: 'audio_device_busy' }
+  | { kind: 'device_too_few_channels'; name: string; max: number; channels: number }
+  /** An output (`null`: the preview) on channels the device `name` lacks: it is set to (`set`) or has `limit`. */
+  | {
+      kind: 'pair_missing';
+      output: string | null;
+      first: number;
+      second: number;
+      name: string;
+      limit: number;
+      set: boolean;
+    }
+  // Web remote
+  /** The device's role does not allow the call, or no device may make it. */
+  | { kind: 'remote_not_allowed' }
+  | { kind: 'remote_bad_call'; error: string }
+  | { kind: 'remote_crashed' }
+  | { kind: 'remote_too_many_requests' }
+  | { kind: 'remote_name_missing' }
+  | { kind: 'remote_bad_role' }
+  | { kind: 'remote_unknown_client' }
+  /** Previews only while no cue runs (`RemoteSettings.preview_idle_only`). */
+  | { kind: 'remote_preview_busy' }
+  | { kind: 'remote_preview_slow' }
+  /** A device's own keys are only for the actions of the whole show. */
+  | { kind: 'remote_key_action'; action: ControlAction }
+  | { kind: 'preview_not_sound' }
+  | { kind: 'preview_placeholder' }
+  // Updates
+  | { kind: 'update_check_failed'; error: string }
+  | { kind: 'update_install_failed'; error: string }
+  | { kind: 'update_busy' }
+  | { kind: 'update_locked' }
+  | { kind: 'update_installing' }
+  | { kind: 'update_unsaved' }
+  | { kind: 'update_none_pending' }
+  | { kind: 'update_writes_pending' }
+  | { kind: 'update_portable' }
+  | { kind: 'update_rpm' }
+  | { kind: 'update_not_bundled' }
+  // Show edits and show files
+  | { kind: 'cue_not_found' }
+  | { kind: 'link_needs_two' }
+  | { kind: 'link_not_groups' }
+  | { kind: 'link_same_type' }
+  | { kind: 'nothing_selected' }
+  | { kind: 'group_main_only' }
+  | { kind: 'group_not_scenes' }
+  | { kind: 'group_not_nested' }
+  | { kind: 'file_io'; path: string; error: string }
+  | { kind: 'file_invalid'; path: string; error: string }
+  | { kind: 'file_wrong_format'; path: string; found: string }
+  | { kind: 'file_too_new'; path: string; found: number; current: number }
+  | { kind: 'invalid_name'; name: string }
+  | { kind: 'exists'; path: string }
+  // Key bindings
+  | { kind: 'key_missing'; action: ControlAction }
+  | { kind: 'key_fixed'; key: Chord }
+  | { kind: 'key_taken'; key: Chord; action: ControlAction }
+  | { kind: 'too_many_keys'; action: ControlAction; max: number }
+  | LayerMessage;
+
+/** What the backend's layers (audio, engine, media files, MIDI, OSC, playback) say, worded by `lib/errors.ts`. */
+export type LayerMessage =
+  // Audio devices
+  | { kind: 'audio_host_unavailable'; name: string; available: string }
+  | { kind: 'audio_no_default_device' }
+  | { kind: 'audio_device_not_found'; name: string }
+  | { kind: 'audio_unsupported_format'; format: string }
+  | { kind: 'audio_cpal'; error: string }
+  | { kind: 'audio_stopped' }
+  | { kind: 'audio_channels' }
+  | { kind: 'audio_xruns'; count: number }
+  | { kind: 'audio_device_gone' }
+  | { kind: 'audio_stream_invalidated' }
+  | { kind: 'audio_host_lost' }
+  | { kind: 'audio_default_changed' }
+  | { kind: 'audio_no_data' }
+  | { kind: 'audio_lost_recovering'; reason: Detail }
+  | { kind: 'audio_lost_last_attempt'; reason: Detail; error: Detail }
+  // Audio engine
+  | { kind: 'engine_queue_full' }
+  | { kind: 'engine_sample_rate_mismatch'; buffer: number; engine: number }
+  | {
+      kind: 'engine_invalid_region';
+      problem: 'start_after_end' | 'loop_backwards' | 'loop_past_end' | 'loops_unordered' | 'marks_unsorted';
+    }
+  | { kind: 'engine_output_channel'; first: number; second: number; channels: number }
+  // Media files
+  | { kind: 'media_file'; path: string; reason: Detail }
+  | { kind: 'media_no_audio_track' }
+  | { kind: 'media_unsupported_codec'; codec: string }
+  | { kind: 'media_midi' }
+  | { kind: 'media_resample_failed'; message: string }
+  | { kind: 'media_cancelled' }
+  | { kind: 'media_read_error'; error: string }
+  | { kind: 'media_unsupported' }
+  | { kind: 'media_corrupt' }
+  | { kind: 'media_seek_failed' }
+  | { kind: 'media_too_large' }
+  | { kind: 'media_decode_error' }
+  | { kind: 'copy_no_file_name' }
+  | { kind: 'copy_cancelled' }
+  | { kind: 'outside_media' }
+  // MIDI
+  | { kind: 'midi_unavailable'; error: string }
+  | { kind: 'midi_no_input'; name: string }
+  | { kind: 'midi_input_error'; name: string; error: string }
+  | { kind: 'midi_no_output'; name: string }
+  | { kind: 'midi_output_error'; name: string; error: string }
+  | { kind: 'midi_msc_no_cue'; number: string }
+  | {
+      kind: 'midi_out_of_range';
+      what: 'program' | 'controller' | 'value' | 'note' | 'velocity' | 'msc_device';
+      value: number;
+    }
+  | { kind: 'midi_bad_channel'; channel: number }
+  | { kind: 'midi_msc_cue_digits'; text: string }
+  // OSC
+  | { kind: 'osc_sender_stopped'; target: string }
+  | { kind: 'osc_address_not_found'; target: string }
+  | { kind: 'osc_address_slash'; address: string }
+  | { kind: 'osc_encode_failed'; error: string }
+  // Playback
+  | { kind: 'runner_still_copying' }
+  | { kind: 'runner_file_not_loadable'; error: Detail }
+  | { kind: 'runner_no_osc_device' }
+  | { kind: 'runner_osc_device_missing'; device: string }
+  /** The device (by name) has no address yet (added by a library preset). */
+  | { kind: 'runner_osc_no_address'; device: string }
+  | { kind: 'runner_osc_unavailable' }
+  | { kind: 'runner_no_midi_output' }
+  // Windows and the keyboard
+  | { kind: 'panels_locked' }
+  | { kind: 'panels_not_opened'; panels: string[] }
+  | { kind: 'keylabels_no_display' }
+  | { kind: 'keylabels_no_layout' }
+  | { kind: 'keylabels_unavailable' };
+
+/** What the UI words (`errorText`): a message of a kind, or a system's text shown as it is. */
+export type Detail = string | CommandError;
 
 /**
  * Number of a show view, counted up by the backend for every view it sends (from 1, across shows, until the program
@@ -984,12 +1294,12 @@ export interface ShowView {
   audio: OutputInfo;
   /** Frames per callback as the device runs it (latency = frames / sample_rate); null before the first. */
   audio_frames: number | null;
-  audio_error: string | null;
+  audio_error: Detail | null;
   /**
    * Why the open device stopped playing (unplugged, driver reset, …). Cues
    * run silently meanwhile; the device is opened again as soon as it can be.
    */
-  audio_lost: string | null;
+  audio_lost: Detail | null;
   keep_alive: KeepAliveState;
   settings: LocalSettings;
   /** Sound, playlist and group cues have an entry, others only with `target_missing` or `repeat_blocked`. */
@@ -1003,24 +1313,24 @@ export interface ShowView {
   osc: {
     /** UDP port incoming OSC is received on. */
     listening: number | null;
-    error: string | null;
+    error: Detail | null;
   };
   preview: {
     /** Name of the separate preview device, if open. */
     device: string | null;
-    error: string | null;
+    error: Detail | null;
     /** Like `audio_lost`, for the preview device. */
-    lost: string | null;
+    lost: Detail | null;
   };
   midi: {
     /** Name of the open input port. */
     port: string | null;
-    error: string | null;
+    error: Detail | null;
     /** Waiting for a control to learn for this. */
     learning: LearnTarget | null;
     /** Name of the open output port (MIDI cues). */
     out: string | null;
-    out_error: string | null;
+    out_error: Detail | null;
   };
   /** Keys the app keeps for itself (Ctrl+S/N/O/Z/Y/C/X/V/A by the letter on the key, Esc for panic, arrows, Home,
    * End, Delete, Tab, Enter); they cannot be bound. */
@@ -1050,6 +1360,9 @@ export interface ActiveState {
   /** Pass (from 1) through the loop or vamp playback is in; `count` null = until devamped or stopped; `vamp`: its
    * number (from 1), null for a loop over the whole range. Null between vamps and without loops. */
   pass: PassState | null;
+  /** In the silence between two passes of a loop with a delay (`loop_delay` > 0): `progress` stands at 1 then, and
+   * `pass` is still the pass before. Null otherwise. */
+  loop_gap: LoopGapState | null;
   /** Held by a pause; elapsed and remaining stand still. */
   paused: boolean;
   /** Waits (at most 2 s) for its streamed file's start to be read, instead of playing silence; elapsed stays 0. */
@@ -1062,6 +1375,13 @@ export interface ItemState {
   index: number;
   file: number;
   count: number;
+}
+
+export interface LoopGapState {
+  /** Seconds until the next pass starts. */
+  remaining: number;
+  /** How much of the silence is over, 0…1. */
+  progress: number;
 }
 
 export interface PassState {
@@ -1154,7 +1474,103 @@ export interface CloseCheck {
   imports: number;
 }
 
-export type Notice = { level: 'warning' | 'error'; message: string };
+/** How a notice names a cue (`lib/notices.ts` builds the label). */
+export type CueName = { number: string; title: string };
+export type DeviceRole = 'main' | 'preview';
+
+/**
+ * The `notice` event: a kind with its data; `lib/notices.ts` words it and decides which notices replace each other.
+ * `error` and `reason` are texts from the backend (device, file and network errors), or a `CommandError`. Warnings fade out,
+ * errors stay until dismissed.
+ */
+export type Notice = { level: 'warning' | 'error' } & NoticeKind;
+
+export type NoticeKind =
+  // Runner
+  | { kind: 'already_fading'; cue: CueName }
+  /** `ms` of silence in `file` (a file name): the disk was too slow. */
+  | { kind: 'underrun'; file: string; ms: number }
+  | { kind: 'too_many_stretchers'; cue: CueName }
+  | { kind: 'too_many_voices' }
+  | { kind: 'already_running'; cue: CueName }
+  | { kind: 'placeholder'; cue: CueName }
+  | { kind: 'no_stopwatch_chosen'; cue: CueName }
+  | { kind: 'stopwatch_missing'; cue: CueName }
+  /** A cue (or a playlist `item`, from 1) could not do what it should. */
+  | { kind: 'cue_failed'; cue: CueName; item: number | null; error: Detail }
+  | { kind: 'no_target'; cue: CueName }
+  | { kind: 'target_in_group'; cue: CueName; target: CueName }
+  | { kind: 'target_missing'; cue: CueName }
+  | { kind: 'goto_loop'; cue: CueName }
+  | { kind: 'start_loop'; cue: CueName }
+  | { kind: 'not_preloaded'; cue: CueName }
+  | { kind: 'fading_no_effect'; cue: CueName; ignores: 'fade_to_level' | 'reset' }
+  | { kind: 'mark_missing'; cue: CueName }
+  | { kind: 'preview_placeholder' }
+  | { kind: 'no_preview_output' }
+  | { kind: 'preview_not_loadable'; error: Detail }
+  | { kind: 'preview_failed'; error: Detail }
+  | { kind: 'engine_failed'; error: Detail }
+  | { kind: 'watcher_unavailable'; error: Detail }
+  // Devices and connections
+  | { kind: 'audio_unavailable'; error: Detail }
+  | { kind: 'preview_unavailable'; error: Detail }
+  /** An error of the running stream. */
+  | { kind: 'stream_error'; device: DeviceRole; error: Detail }
+  | { kind: 'device_lost'; device: DeviceRole; name: string; reason: Detail }
+  | { kind: 'device_back'; device: DeviceRole; name: string }
+  /** Now on another device (the system default changed). */
+  | { kind: 'device_switched'; device: DeviceRole; name: string }
+  /** An output (`null`: the preview) is routed to channels the device lacks. */
+  | { kind: 'output_channels'; output: string | null; first: number; second: number; channels: number }
+  | { kind: 'keep_awake_failed'; error: Detail }
+  | { kind: 'osc_listen_failed'; port: number; error: Detail }
+  | { kind: 'osc_send_unavailable'; error: Detail }
+  | { kind: 'midi_in_failed'; error: Detail }
+  | { kind: 'midi_out_failed'; error: Detail }
+  | { kind: 'msc_failed'; error: Detail }
+  | { kind: 'learn_failed'; error: Detail }
+  // Show and media files
+  | { kind: 'writes_pending' }
+  | { kind: 'settings_ignored'; error: Detail }
+  | { kind: 'link_synced'; cue: CueName }
+  /** A preset's cue needed a network device the show lacked; it was added without an address (set it). */
+  | { kind: 'library_device_added'; name: string; port: number }
+  | { kind: 'autosave_unreadable'; error: Detail }
+  | { kind: 'autosave_not_deleted'; error: Detail }
+  | { kind: 'file_missing'; file: string }
+  | { kind: 'case_mismatch'; file: string; actual: string }
+  | { kind: 'changed_while_playing'; cue: CueName }
+  | { kind: 'file_now_missing'; file: string }
+  | { kind: 'file_back'; file: string }
+  | { kind: 'file_changed'; file: string }
+  /** A position that does not fit the file (of a playlist `item`, from 1). */
+  | { kind: 'timing'; cue: CueName; item: number | null; issue: TimingIssue }
+  | { kind: 'lock_failed'; count: number; file: string; error: Detail }
+  | { kind: 'not_copied'; file: string; error: Detail }
+  | { kind: 'search_aborted' }
+  | { kind: 'import_failed'; error: Detail }
+  | { kind: 'relinked_some'; relinked: number; missing: number }
+  | { kind: 'normalize_waiting'; count: number }
+  | { kind: 'outside_show_folder'; path: string }
+  | { kind: 'name_taken'; name: string; stored: string }
+  | { kind: 'save_as_missing'; count: number; file: string }
+  | { kind: 'save_as_outside'; count: number; file: string }
+  | { kind: 'startup_open_failed'; path: string; error: Detail }
+  | { kind: 'settings_not_saved'; error: Detail }
+  | { kind: 'autosave_failed'; error: Detail }
+  | { kind: 'writer_panicked' }
+  | { kind: 'internal_error' }
+  | RemoteNotice
+  | { kind: 'remote_clients_not_saved'; error: Detail }
+  /** A device asks to be let in. */
+  | { kind: 'remote_join_request'; name: string };
+
+/** Why the web remote does not listen although it should (also `RemoteStatus.error`). */
+export type RemoteNotice =
+  | { kind: 'remote_stopped'; error: Detail }
+  /** It could not start on `port` (e.g. taken by another program). */
+  | { kind: 'remote_listen_failed'; port: number; error: Detail };
 
 export type Action =
   | { action: 'go' }
@@ -1230,7 +1646,7 @@ export interface UnusedFile {
 export interface CleanedMedia {
   deleted: number;
   /** Files that could not be deleted, each as "path: reason". */
-  failed: string[];
+  failed: Detail[];
 }
 
 /** Files of a pick that need a question before they are added. */
@@ -1334,8 +1750,249 @@ export type EditOp =
   /** Dissolves the groups among `ids`: their cues take each group's place and play as before as far as possible
    * (advance, pre-wait, hotkey; control and go-to cues aiming at the group aim at its cues). */
   | { op: 'ungroup'; ids: CueId[] }
+  /** A cue made from a library preset with `params` (missing ones at their defaults; checked, `preset` error). OSC
+   * cues go to the show's device made from the library's device template; one is added in the same step (empty host,
+   * notice `library_device_added`) if the show has none. Notes the preset as recently used. */
+  | {
+      op: 'add_preset';
+      library: string;
+      preset: string;
+      params?: Record<string, ParamValue>;
+      index: number | null;
+      group?: CueId;
+    }
+  /** Takes the listed fields (`PresetState.modified` names; null = all) of cues made from presets from their preset
+   * as installed now, which also brings them to its revision (an update). Number, hotkey, MIDI trigger and link stay. */
+  | { op: 'reset_to_preset'; ids: CueId[]; fields?: string[] | null }
+  /** Fills a preset cue in again with other parameters: the fields that use them follow, the others stay. */
+  | { op: 'set_preset_params'; id: CueId; params: Record<string, ParamValue> }
+  /** Forgets which preset the cues came from (they keep everything else). */
+  | { op: 'detach_preset'; ids: CueId[] }
+  /** Saves cue `id` as a preset to the operator's own library `library` (`LibrarySummary.own`; others fail with
+   * `library_not_own`). The library file is written at once and stays when the edit is undone. With `link`, the cue
+   * is linked to the preset (its values are the preset's defaults) and the show's devices it sends to are marked as
+   * made from the library's device templates, one undo step. */
+  | { op: 'save_preset'; id: CueId; library: string; draft: PresetDraft; link?: boolean }
   | { op: 'undo' }
   | { op: 'redo' };
+
+// --- Cue libraries (`.jqlibrary`)
+
+export const LIBRARY_EXTENSION = 'jqlibrary';
+
+/** A text by language code ("en", "de"); pick one with `localized` (`lib/library.ts`). */
+export type LocalizedText = Record<string, string>;
+
+/** A preset parameter's value: numbers for int/float (and numeric choices), text for text (and text choices). */
+export type ParamValue = number | string;
+
+export interface PresetRef {
+  library: string;
+  preset: string;
+  /** The preset's revision the cue was made from or last updated to. */
+  revision: number;
+  /** Absent when the preset has none. */
+  params?: Record<string, ParamValue>;
+}
+
+export interface DeviceTemplateRef {
+  library: string;
+  device: string;
+}
+
+export interface Library {
+  format: 'jqlibrary';
+  version: number;
+  id: string;
+  revision: number;
+  name: LocalizedText;
+  description: LocalizedText;
+  author: string;
+  homepage: string;
+  min_app: string;
+  devices: { id: string; name: LocalizedText; port: number }[];
+  categories: { id: string; name: LocalizedText }[];
+  presets: LibraryPreset[];
+}
+
+export interface LibraryPreset {
+  id: string;
+  revision: number;
+  category: string | null;
+  /** May hold placeholders such as `{ch}`; `presetTitle` fills them in. */
+  title: LocalizedText;
+  description: LocalizedText;
+  keywords: Record<string, string[]>;
+  params: LibraryParam[];
+  /** The cue as in a show file, with placeholders; its `type` tells the kind. */
+  cue: { type: Cue['type'] } & Record<string, unknown>;
+}
+
+export type LibraryParam = { id: string; label: LocalizedText } & (
+  | { type: 'int'; min: number; max: number; default: number; unit?: string; map?: [number, number][] }
+  | {
+      type: 'float';
+      min: number;
+      max: number;
+      default: number;
+      step?: number;
+      unit?: string;
+      map?: [number, number][];
+    }
+  | { type: 'text'; default: string; max_len?: number; pattern?: string; required: boolean }
+  | { type: 'choice'; values: { value: ParamValue; label: LocalizedText }[]; default: ParamValue }
+);
+
+/** What is wrong with a library file or a preset's parameters; worded by `lib/errors.ts`. */
+export type LibraryError =
+  | { kind: 'too_large'; max: number }
+  | { kind: 'invalid'; error: string }
+  | { kind: 'wrong_format'; found: string }
+  | { kind: 'too_new'; found: number; current: number }
+  | { kind: 'duplicate'; part: 'preset' | 'param' | 'category' | 'device'; id: string }
+  | { kind: 'unknown_category'; preset: string; category: string }
+  | { kind: 'param'; preset: string; param: string; problem: ParamProblem }
+  | { kind: 'template'; preset: string; error: TemplateError }
+  | { kind: 'cue'; preset: string; problem: PresetCueProblem }
+  | { kind: 'preset_not_found'; preset: string }
+  /** The library has no name in any language. */
+  | { kind: 'no_name' }
+  /** A preset has no title in any language. */
+  | { kind: 'no_title'; preset: string }
+  /** Saving a cue as a preset: the draft does not fit the cue. */
+  | { kind: 'draft'; problem: DraftProblem };
+
+export type DraftProblem =
+  | { kind: 'no_value'; pointer: string }
+  | { kind: 'no_segment'; pointer: string; segment: number }
+  | { kind: 'taken'; pointer: string }
+  | { kind: 'no_preset'; preset: string };
+
+/** What the operator chose when saving a cue as a preset (`save_preset`). */
+export interface PresetDraft {
+  /** The preset of the library this one replaces (its revision goes up); absent: a new preset. */
+  replace?: string | null;
+  /** An existing category of the library. */
+  category?: string | null;
+  /** A category to add for it (instead of `category`); its id comes from the English (else first) name. */
+  new_category?: LocalizedText | null;
+  /** May use the parameters' placeholders (`{id}`); the cue's own title is not kept. */
+  title: LocalizedText;
+  description?: LocalizedText;
+  keywords?: Record<string, string[]>;
+  params?: ParamDraft[];
+}
+
+/** A parameter, and the values of the cue it stands for (none: used in the title only). Its default should be the
+ * cue's value, so a linked cue matches its preset. */
+export type ParamDraft = LibraryParam & { targets: ParamTarget[] };
+
+/** A value of the cue by its JSON pointer into the cue as the show has it (`/messages/0/args/1/int`); with `segment`,
+ * that part of a slash-separated text (an OSC address `/ch/05/mix/on` has the parts 1–4; "05" keeps two digits). */
+export interface ParamTarget {
+  pointer: string;
+  segment?: number | null;
+}
+
+export type ParamProblem =
+  | { kind: 'range' }
+  | { kind: 'map' }
+  | { kind: 'pattern' }
+  | { kind: 'choices' }
+  | { kind: 'wrong_type' }
+  | { kind: 'out_of_range'; min: number; max: number }
+  | { kind: 'required' }
+  | { kind: 'too_long'; max: number }
+  | { kind: 'no_match' }
+  | { kind: 'not_a_choice' };
+
+export type TemplateError =
+  | { kind: 'syntax'; text: string }
+  | { kind: 'unknown_param'; param: string }
+  | { kind: 'no_label'; param: string }
+  | { kind: 'not_a_number'; param: string };
+
+export type PresetCueProblem =
+  | { kind: 'invalid'; error: string }
+  | { kind: 'media' }
+  | { kind: 'stopwatch' }
+  | { kind: 'trigger' }
+  | { kind: 'outside_target' }
+  | { kind: 'unknown_device'; device: string };
+
+/** A cue made from a preset compared with the preset installed now. Only for reset and update: the cue plays the same
+ * either way. */
+export type PresetState =
+  /** The library or the preset is not installed on this machine. */
+  | { status: 'missing' }
+  /** The preset does not take the cue's parameters any more. */
+  | { status: 'broken'; library: LocalizedText; title: LocalizedText; error: LibraryError }
+  | {
+      status: 'linked';
+      library: LocalizedText;
+      /** The preset's title with the cue's parameters, by language. */
+      title: LocalizedText;
+      /** Fields (keys of the cue, its type's fields included) that differ from what the preset makes now. */
+      modified: string[];
+      /** The installed preset's revision when it is newer than the cue's: `reset_to_preset` updates. */
+      update: number | null;
+    };
+
+export interface PresetKey {
+  library: string;
+  preset: string;
+}
+
+export interface LibrarySummary {
+  /** null for a file that cannot be read (`error`). */
+  id: string | null;
+  /** Bundled ones come with the program: they can be disabled, not removed. */
+  source: 'bundled' | 'installed';
+  file: string;
+  error: LibraryError | null;
+  name: LocalizedText;
+  description: LocalizedText;
+  author: string;
+  homepage: string;
+  revision: number;
+  presets: number;
+  languages: string[];
+  /** Offered when adding cues. */
+  enabled: boolean;
+  /** The one in use among files with the same id (newest revision; the installed one of equal ones). */
+  active: boolean;
+  /** One of the operator's own libraries (made on this machine): it can be edited (`saveLibrary`, `save_preset`). */
+  own: boolean;
+}
+
+/** A library (or preset) just made, and the libraries as they are now. */
+export interface LibraryMade {
+  id: string;
+  view: LibrariesView;
+}
+
+export interface LibrariesView {
+  libraries: LibrarySummary[];
+  prefs: {
+    /** Libraries not offered when adding cues (cues from them still reset and update). */
+    disabled: string[];
+    /** Most recent first, at most 20. */
+    recent: PresetKey[];
+    favorites: PresetKey[];
+    /** The operator's own libraries. */
+    own: string[];
+  };
+  /** Folder of installed libraries; null without a config folder. */
+  folder: string | null;
+}
+
+/** A library file looked at before installing it. */
+export interface LibraryInspection {
+  library: Library;
+  /** Compared with the one in use with the same id. */
+  comparison: 'new' | 'newer' | 'same' | 'older';
+  installed: number | null;
+}
 
 export const SHOW_EXTENSION = 'jqshow';
 
@@ -1536,6 +2193,42 @@ export const api = {
   localPreview: (cue: CueId) => invoke<LocalPreview>('local_preview', { cue }),
   /** Output devices of `host` (default: system host); may take a moment. */
   audioDevices: (host?: string) => invoke<AudioDevices>('audio_devices', { host: host ?? null }),
+  // Cue libraries; they work without a show. Changes also come to every window as `libraries`.
+  /** A library file the program was started with (double-click); only the first call gets it. */
+  startupLibrary: () => invoke<string | null>('startup_library'),
+  libraries: () => invoke<LibrariesView>('libraries'),
+  /** The library in use with this id, enabled or not, with all its texts. */
+  library: (id: string) => invoke<Library>('library', { id }),
+  /** Several libraries by id (unknown ones left out). */
+  libraryPresets: (ids: string[]) => invoke<Record<string, Library>>('library_presets', { ids }),
+  /** Reads a library file (checked) and compares it with what is installed; installs nothing. */
+  inspectLibrary: (path: string) => invoke<LibraryInspection>('inspect_library', { path }),
+  /** Copies a library file into the libraries folder (replacing an installed one with the same id) and enables it. */
+  installLibrary: (path: string) => invoke<LibrariesView>('install_library', { path }),
+  /** Removes the installed files of a library; refused for a bundled one (`library_built_in`). */
+  removeLibrary: (id: string) => invoke<LibrariesView>('remove_library', { id }),
+  /** Removes an installed file that cannot be read (`LibrarySummary.file`). */
+  removeLibraryFile: (file: string) => invoke<LibrariesView>('remove_library_file', { file }),
+  /** Reads the libraries folder again (files copied in by hand). */
+  rescanLibraries: () => invoke<LibrariesView>('rescan_libraries'),
+  setLibraryEnabled: (id: string, enabled: boolean) => invoke<LibrariesView>('set_library_enabled', { id, enabled }),
+  setPresetFavorite: (library: string, preset: string, favorite: boolean) =>
+    invoke<LibrariesView>('set_preset_favorite', { library, preset, favorite }),
+  /** Opens the libraries folder in the system file manager (created if missing). */
+  openLibraryFolder: () => invoke<void>('open_library_folder'),
+  /** A new, empty library of the operator's own (`name` needs a text in some language). */
+  createLibrary: (name: LocalizedText, author: string) => invoke<LibraryMade>('create_library', { name, author }),
+  /** A copy of any library as one of the operator's own, to change (a new id: cues made from the original stay
+   * linked to the original). */
+  duplicateLibrary: (id: string, name: LocalizedText) => invoke<LibraryMade>('duplicate_library', { id, name }),
+  /**
+   * Stores an edited library of the operator's own (as `library` gave it, changed). The revisions of what changed go
+   * up: each changed preset's (cues made from it then offer an update) and the library's. Checked first (`preset`
+   * error with what is wrong).
+   */
+  saveLibrary: (library: Library) => invoke<LibrariesView>('save_library', { library }),
+  /** Writes a library (any, bundled too) to `path` for others to install; ".jqlibrary" is added if missing. */
+  exportLibrary: (id: string, path: string) => invoke<void>('export_library', { id, path }),
 };
 
 export const events = {
@@ -1555,6 +2248,12 @@ export const events = {
   /** Download progress of `installUpdate`; `total` is null if the server does not tell the size. */
   onUpdateProgress: (handler: (progress: UpdateProgress) => void): Promise<UnlistenFn> =>
     listen<UpdateProgress>('update_progress', handler),
+  /** The cue libraries or their preferences changed (install, remove, favorites, recently used); to every window. */
+  onLibraries: (handler: (view: LibrariesView) => void): Promise<UnlistenFn> =>
+    listen<LibrariesView>('libraries', handler),
+  /** A library file was opened from outside (double-click while running): show it and offer to install it. */
+  onLibraryRequested: (handler: (path: string) => void): Promise<UnlistenFn> =>
+    listen<string>('library_requested', handler),
   /** Open it like `openShow`, asking first; the backend opens nothing itself. */
   onOpenRequested: (handler: (path: string) => void): Promise<UnlistenFn> => listen<string>('open_requested', handler),
   /** A panel window was moved or resized; may come many times a second while dragging. */

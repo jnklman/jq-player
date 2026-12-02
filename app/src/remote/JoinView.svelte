@@ -28,9 +28,10 @@
     autocomplete="off"
     placeholder={t('remote.name_placeholder')}
   />
-  {#if remote.error}<p class="text-[13px] text-stop-soft" role="alert">{remote.error}</p>{/if}
+  {#if remote.error}<p class="text-[13px] text-stop-soft" role="alert">{remote.error()}</p>{/if}
   {#if remote.unreachable}<p class="text-[13px] text-stop-soft" role="alert">{t('remote.unreachable')}</p>{/if}
-  <Button type="submit" variant="default" size="lg" disabled={!name.trim() || remote.joining}>{t('remote.join')}</Button
-  >
+  <Button type="submit" variant="default" size="lg" disabled={!name.trim() || remote.joining}>
+    {t('remote.join')}
+  </Button>
   <p class="text-xs text-muted-foreground">{t('remote.insecure_hint')}</p>
 </form>

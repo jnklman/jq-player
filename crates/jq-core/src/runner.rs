@@ -10,7 +10,7 @@ use jq_engine::{
     AudioBuffer, Controller, Curve, END_BLEND, Event, Held, LoopExit, LoopPass, LoopRegion, PARAM_SMOOTHING,
     Shape, VoiceId, VoiceParams, db_to_gain, gain_to_db,
 };
-use jq_i18n::t;
+use jq_i18n::{Detail, detail};
 use jq_show::{
     AdvanceAt, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode, LoopLevel, LoopMode,
     OthersAction, OthersScope, PanCurve, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB,
@@ -20,6 +20,7 @@ use serde::Serialize;
 
 use crate::loader::{BufferCache, MediaLoader};
 use crate::midi::{self, MidiSink};
+use crate::notice::{CueName, FadingIgnores, Notice};
 use crate::order::{Order, step_file};
 use crate::osc::{self, OscOut};
 use crate::settings::LocalSettings;
@@ -156,14 +157,6 @@ pub enum Control {
         watch: String,
         action: StopwatchAction,
     },
-}
-
-/// Something the operator should see.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "level", content = "message", rename_all = "snake_case")]
-pub enum Notice {
-    Warning(String),
-    Error(String),
 }
 
 /// Snapshot for the UI, sent about 30 times per second.
@@ -311,6 +304,8 @@ pub struct ActiveState {
     pub has_next: bool,
     /// Pass through the loop or vamp playback is in.
     pub pass: Option<PassState>,
+    /// In the silence between two passes of a loop with a delay.
+    pub loop_gap: Option<LoopGapState>,
     pub paused: bool,
     /// Waits for its file's start to be read; plays once it is (at most
     /// [`START_WAIT`] later).
@@ -325,6 +320,15 @@ pub struct PassState {
     pub count: Option<u32>,
     /// The vamp (from 1) for a cue with vamps; `None` for its loop.
     pub vamp: Option<usize>,
+}
+
+/// The silence after a pass of a loop, before the next pass.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct LoopGapState {
+    /// Seconds (real time, at the rate of now) until the next pass starts.
+    pub remaining: f64,
+    /// How much of the silence is over, 0…1.
+    pub progress: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -402,6 +406,8 @@ struct Active {
     looping: bool,
     /// The loop played through and the pass, as the engine last reported.
     pass: Option<LoopPass>,
+    /// In the silence after a pass: file frames until the next one.
+    gap: Option<usize>,
     /// The loops are the cue's vamps (else one loop over the range).
     vamps: bool,
     /// Cue to fire when this one ends by itself.
@@ -1014,7 +1020,7 @@ impl Runner {
                     && !ended
                     && let Some(cue) = self.show.cue(id)
                 {
-                    self.notices.push(Notice::Warning(t!("runner.already_fading", cue = label(cue))));
+                    self.notices.push(Notice::AlreadyFading { cue: CueName::of(cue) });
                 }
                 for (v, d) in voices {
                     let c = self.decibel(Shape::SlowTop);
@@ -1287,7 +1293,7 @@ impl Runner {
         for (path, frames) in underruns {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let ms = frames * 1000 / self.engine.config().sample_rate.max(1) as u64;
-            self.notices.push(Notice::Warning(t!("runner.underrun", name = name, ms = ms)));
+            self.notices.push(Notice::Underrun { file: name, ms });
         }
         let events: Vec<Event> = self.engine.poll_events().collect();
         for event in events {
@@ -1307,9 +1313,10 @@ impl Runner {
                     }
                     self.preview_event(&Event::Started(v), now);
                 }
-                Event::Position { id, frame, gain, looping, pass, pan, rate, pitch } => {
+                Event::Position { id, frame, gain, looping, pass, gap, pan, rate, pitch } => {
                     if let Some(a) = self.active.iter_mut().find(|a| a.voice == id) {
-                        (a.frame, a.gain, a.looping, a.pass, a.pan_now) = (frame, gain, looping, pass, pan);
+                        (a.frame, a.gain, a.looping, a.pass, a.gap, a.pan_now) =
+                            (frame, gain, looping, pass, gap, pan);
                         (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(now));
                     }
                     self.preview_event(&event, now);
@@ -1318,8 +1325,7 @@ impl Runner {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))
                     {
-                        self.notices
-                            .push(Notice::Warning(t!("runner.too_many_stretchers", cue = label(cue))));
+                        self.notices.push(Notice::TooManyStretchers { cue: CueName::of(cue) });
                     }
                 }
                 Event::Finished { id, .. } => {
@@ -1335,7 +1341,7 @@ impl Runner {
                 }
                 Event::Rejected { id, .. } => {
                     self.preview_event(&event, now);
-                    self.notices.push(Notice::Error(t!("runner.too_many_voices")));
+                    self.notices.push(Notice::TooManyVoices);
                     // Like a broken cue, a rejected one must not break the chain.
                     if let Some(i) = self.active.iter().position(|a| a.voice == id) {
                         let a = self.active.remove(i);
@@ -1484,6 +1490,10 @@ impl Runner {
         let speed = (a.rate_now as f64).max(0.01);
         let range_frames = a.end_frame.saturating_sub(a.start_frame).max(1);
         let range = range_frames as f64 / rate / speed;
+        // A pass and the delay before the next one (the loop over the range).
+        let shift = a.loops.first().map_or(0, |l| l.shift(self.engine.frames(LOOP_CROSSFADE)));
+        let period_frames = (range_frames as i64 + shift).max(1) as usize;
+        let period = period_frames as f64 / rate / speed;
         let remaining = if a.devamped < a.open_loops {
             None
         } else if a.open_loops > 0 {
@@ -1493,7 +1503,7 @@ impl Runner {
             // The rate changed on the way, or a counted loop was left early
             // (its passes no longer follow from the clock): from the
             // position, the passes still to come, at the rate of now.
-            let left = a.end_frame.saturating_sub(a.frame) + a.passes_left() as usize * range_frames;
+            let left = a.end_frame.saturating_sub(a.frame) + a.passes_left() as usize * period_frames;
             let since = match (a.paused_at, a.frame_at) {
                 (None, Some(at)) => now.saturating_duration_since(at).as_secs_f64(),
                 _ => 0.0,
@@ -1501,7 +1511,7 @@ impl Runner {
             Some(left as f64 / rate / speed - since)
         } else {
             match a.loop_mode {
-                LoopMode::Times(n) => Some(range * n.max(1) as f64 - self.elapsed(a, now)),
+                LoopMode::Times(n) => Some(range + period * (n.max(1) - 1) as f64 - self.elapsed(a, now)),
                 _ => Some(range - self.elapsed(a, now)),
             }
         };
@@ -1605,6 +1615,21 @@ impl Runner {
                                 region.repeats.map(|r| r.saturating_add(1))
                             },
                             vamp: a.vamps.then_some(p.index + 1),
+                        })
+                    }),
+                    loop_gap: a.gap.zip(a.pass).and_then(|(left, p)| {
+                        let total = a.loops.get(p.index)?.gap().max(1);
+                        // Real time since the report, so it counts down smoothly.
+                        let since = match (a.paused_at, a.frame_at) {
+                            (None, Some(at)) => now.saturating_duration_since(at).as_secs_f64(),
+                            _ => 0.0,
+                        };
+                        let speed = (a.rate_now as f64).max(0.01);
+                        let remaining = (left as f64 / rate / speed - since).max(0.0);
+                        let done = total as f64 - remaining * rate * speed;
+                        Some(LoopGapState {
+                            remaining,
+                            progress: (done / total as f64).clamp(0.0, 1.0) as f32,
                         })
                     }),
                     paused: a.paused_at.is_some(),
@@ -1781,7 +1806,7 @@ impl Runner {
                 self.second_trigger(id, now, go);
                 return;
             }
-            self.notices.push(Notice::Warning(t!("runner.already_running", cue = label(cue))));
+            self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             // Like a broken cue, a blocked one must not break the chain; at
             // later points the running instance carries it on.
             if let Some((next, AdvanceAt::Start)) = self.advance_of(cue) {
@@ -1891,24 +1916,30 @@ impl Runner {
                 }
             }
             CueKind::Sound(s) if s.is_placeholder() => {
-                self.notices.push(Notice::Warning(t!("runner.placeholder", cue = label(&cue))));
+                self.notices.push(Notice::Placeholder { cue: CueName::of(&cue) });
                 // Like a broken cue: the chain goes on.
                 ended = true;
             }
             CueKind::Sound(s) => {
                 let lead = near_end.map(|(_, lead)| lead);
-                match self.start_sound(id, s, &label(&cue), None, SpeedSet::default(), go, lead, from, None) {
+                match self.start_sound(
+                    id,
+                    s,
+                    &CueName::of(&cue),
+                    None,
+                    SpeedSet::default(),
+                    go,
+                    lead,
+                    from,
+                    None,
+                ) {
                     Ok(()) => {
                         if let Some(a) = self.active.last_mut() {
                             (a.follow, a.near_end) = (end_next, near_end);
                         }
                     }
                     Err(e) => {
-                        self.notices.push(Notice::Error(t!(
-                            "runner.cue_problem",
-                            cue = label(&cue),
-                            problem = e
-                        )));
+                        self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
                         // A broken cue must not break the chain.
                         ended = true;
                     }
@@ -1965,11 +1996,9 @@ impl Runner {
             }
             CueKind::Stopwatch(w) => {
                 match &w.watch {
-                    None => self
-                        .notices
-                        .push(Notice::Warning(t!("runner.no_stopwatch_chosen", cue = label(&cue)))),
+                    None => self.notices.push(Notice::NoStopwatchChosen { cue: CueName::of(&cue) }),
                     Some(watch) if !self.show.stopwatches.iter().any(|s| &s.id == watch) => {
-                        self.notices.push(Notice::Error(t!("runner.stopwatch_missing", cue = label(&cue))));
+                        self.notices.push(Notice::StopwatchMissing { cue: CueName::of(&cue) });
                     }
                     Some(watch) => self.stopwatch(&watch.clone(), w.action, now),
                 }
@@ -2001,21 +2030,13 @@ impl Runner {
             }
             CueKind::Osc(o) => {
                 if let Err(e) = self.send_osc(o) {
-                    self.notices.push(Notice::Error(t!(
-                        "runner.cue_problem",
-                        cue = label(&cue),
-                        problem = e
-                    )));
+                    self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
                 }
                 ended = true;
             }
             CueKind::Midi(m) => {
                 if let Err(e) = self.send_midi(m) {
-                    self.notices.push(Notice::Error(t!(
-                        "runner.cue_problem",
-                        cue = label(&cue),
-                        problem = e
-                    )));
+                    self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
                 }
                 ended = true;
             }
@@ -2113,16 +2134,15 @@ impl Runner {
     /// chain that led here).
     fn go_to(&mut self, cue: &Cue, g: &GoToCue, now: Instant, go: u64, direct: bool) {
         let Some(target) = g.target else {
-            self.notices.push(Notice::Warning(t!("runner.no_target", cue = label(cue))));
+            self.notices.push(Notice::NoTarget { cue: CueName::of(cue) });
             return;
         };
         let Some(index) = self.show.index_of(target) else {
             // Only top-level cues can be jumped to; a cue inside a group is not.
-            let why = match self.show.cue(target) {
-                Some(inner) => t!("runner.target_in_group", target = label(inner)),
-                None => t!("runner.target_missing"),
-            };
-            self.notices.push(Notice::Error(t!("runner.cue_problem", cue = label(cue), problem = why)));
+            self.notices.push(match self.show.cue(target) {
+                Some(inner) => Notice::TargetInGroup { cue: CueName::of(cue), target: CueName::of(inner) },
+                None => Notice::TargetMissing { cue: CueName::of(cue) },
+            });
             return;
         };
         if !g.start {
@@ -2130,7 +2150,7 @@ impl Runner {
             return;
         }
         if self.goto_depth >= GOTO_DEPTH {
-            self.notices.push(Notice::Error(t!("runner.goto_loop", cue = label(cue))));
+            self.notices.push(Notice::GotoLoop { cue: CueName::of(cue) });
             return;
         }
         self.goto_depth += 1;
@@ -2230,24 +2250,24 @@ impl Runner {
         &mut self,
         id: CueId,
         s: &SoundCue,
-        name: &str,
+        name: &CueName,
         volume: Option<f64>,
         speed_set: SpeedSet,
         go: u64,
         near_end: Option<f64>,
         from: Option<f64>,
         paused: Option<Instant>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Detail> {
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
         if self.importing.contains(&path) {
-            return Err(t!("runner.still_copying"));
+            return Err(detail!("runner_still_copying"));
         }
         let (buffer, loaded_now) =
-            self.cache.get_now(&path).map_err(|e| t!("runner.file_not_loadable", error = e))?;
+            self.cache.get_now(&path).map_err(|e| detail!("runner_file_not_loadable", error = e))?;
         // Cues started directly (hotkey, OSC) cannot all be armed, so for
         // them this is only reported along with disk underruns.
         if loaded_now && (!self.is_direct_go(go) || self.settings.underrun_warning) {
-            self.notices.push(Notice::Warning(t!("runner.not_preloaded", cue = name)));
+            self.notices.push(Notice::NotPreloaded { cue: name.clone() });
         }
 
         let rate = self.engine.config().sample_rate as f64;
@@ -2285,7 +2305,7 @@ impl Runner {
         p.paused = paused.is_some();
         let loading = !ready_at(&p.buffer, play_from);
 
-        let voice = self.engine.play(p).map_err(|e| e.to_string())?;
+        let voice = self.engine.play(p).map_err(|e| e.detail())?;
         // The next item of a ducked playlist starts ducked.
         let duck = self.duck_gain(id);
         if duck < 1.0 {
@@ -2312,6 +2332,7 @@ impl Runner {
             // report it once playback reaches them.
             looping: s.vamps.is_empty() && s.loop_mode.repeats() != Some(0),
             pass: None,
+            gap: None,
             vamps: !s.vamps.is_empty(),
             follow: None,
             near_end: None,
@@ -2494,8 +2515,17 @@ impl Runner {
                 _ => None,
             };
             let lead = near_end.map(|(_, lead)| lead);
-            match self.start_sound(id, &item, &label(&cue), carry.level, carry.speed, go, lead, None, paused)
-            {
+            match self.start_sound(
+                id,
+                &item,
+                &CueName::of(&cue),
+                carry.level,
+                carry.speed,
+                go,
+                lead,
+                None,
+                paused,
+            ) {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
                         (a.item, a.continues) = (Some(Item { step, file, count }), !last);
@@ -2509,12 +2539,11 @@ impl Runner {
                     self.arm();
                     return true;
                 }
-                Err(e) => self.notices.push(Notice::Error(t!(
-                    "runner.item_error",
-                    cue = label(&cue),
-                    item = file + 1,
-                    error = e
-                ))),
+                Err(e) => self.notices.push(Notice::CueFailed {
+                    cue: CueName::of(&cue),
+                    item: Some(file + 1),
+                    error: e,
+                }),
             }
         }
         false
@@ -2618,7 +2647,7 @@ impl Runner {
             if !self.is_running_tree(target) {
                 // A start cue starting itself (or one that starts it) would never end.
                 if self.goto_depth >= GOTO_DEPTH {
-                    self.notices.push(Notice::Error(t!("runner.start_loop", cue = label(cue))));
+                    self.notices.push(Notice::StartLoop { cue: CueName::of(cue) });
                     return;
                 }
                 self.goto_depth += 1;
@@ -2630,7 +2659,7 @@ impl Runner {
             if self.is_paused(&ids) && !self.is_playing(Some(&ids)) {
                 self.set_paused(Some(&ids), false, now);
             } else if let Some(cue) = self.show.cue(target) {
-                self.notices.push(Notice::Warning(t!("runner.already_running", cue = label(cue))));
+                self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             }
         }
     }
@@ -2672,7 +2701,7 @@ impl Runner {
         let mut longest = Duration::ZERO;
         let stop = f.action == VolumeAction::FadeStop;
         if !stop {
-            self.warn_stopping(hit, &t!("runner.what.fade_to_level"));
+            self.warn_stopping(hit, FadingIgnores::FadeToLevel);
         }
         let show = &self.show;
         let targets: Vec<(VoiceId, f64, f64, f64, f64, bool)> = self
@@ -2735,10 +2764,10 @@ impl Runner {
         (longest, voices.into_iter().map(|v| (v, Held::Gain)).collect())
     }
 
-    /// Warns about chosen targets fading out to a stop, which `what` leaves
+    /// Warns about chosen targets fading out to a stop, which the action leaves
     /// alone (it would undo the stop); like starting a running cue. Targets
     /// "all" and an output take such cues in by nature and stay quiet.
-    fn warn_stopping(&mut self, hit: &Hit, what: &str) {
+    fn warn_stopping(&mut self, hit: &Hit, ignores: FadingIgnores) {
         let Hit::Cues { ids, .. } = hit else { return };
         let mut fading: Vec<CueId> = Vec::new();
         for a in self.active.iter().filter(|a| (a.stopping || a.excluded) && ids.contains(&a.cue)) {
@@ -2748,8 +2777,7 @@ impl Runner {
         }
         for id in fading {
             if let Some(cue) = self.show.cue(id) {
-                let message = t!("runner.fading_no_effect", cue = label(cue), what = what);
-                self.notices.push(Notice::Warning(message));
+                self.notices.push(Notice::FadingNoEffect { cue: CueName::of(cue), ignores });
             }
         }
     }
@@ -2836,7 +2864,7 @@ impl Runner {
     /// over `d`; cues fading out to a stop are left alone. Returns the
     /// voices it moves.
     fn apply_reset(&mut self, hit: &Hit, d: Duration) -> Vec<(VoiceId, Held)> {
-        self.warn_stopping(hit, &t!("runner.what.reset"));
+        self.warn_stopping(hit, FadingIgnores::Reset);
         let show = &self.show;
         /// Where a voice goes back to: gain, pan, and rate and pitch if a
         /// rate cue moved them.
@@ -2894,7 +2922,7 @@ impl Runner {
         }
         for cue in missing {
             if let Some(c) = self.show.cue(cue) {
-                self.notices.push(Notice::Warning(t!("runner.mark_missing", cue = label(c))));
+                self.notices.push(Notice::MarkMissing { cue: CueName::of(c) });
             }
         }
         self.seek_voices(&seeks, now, crossfade);
@@ -2946,11 +2974,18 @@ impl Runner {
     }
 
     /// Sends all messages of an OSC cue; stops at the first failure.
-    fn send_osc(&self, cue: &jq_show::OscCue) -> Result<(), String> {
-        let device = cue.device.as_deref().ok_or_else(|| t!("runner.no_osc_device"))?;
+    fn send_osc(&self, cue: &jq_show::OscCue) -> Result<(), Detail> {
+        let device = cue.device.as_deref().ok_or_else(|| detail!("runner_no_osc_device"))?;
+        if !self.settings.osc_hosts.contains_key(device)
+            && let Some(unset) =
+                self.show.devices.iter().find(|known| known.id == device && known.host.trim().is_empty())
+        {
+            // Added by a library preset; the operator has yet to set it.
+            return Err(detail!("runner_osc_no_address", device = unset.name));
+        }
         let target = osc::device_target(&self.show, &self.settings, device)
-            .ok_or_else(|| t!("runner.osc_device_missing", device = device))?;
-        let out = self.osc_out.as_ref().ok_or_else(|| t!("runner.osc_unavailable"))?;
+            .ok_or_else(|| detail!("runner_osc_device_missing", device = device))?;
+        let out = self.osc_out.as_ref().ok_or_else(|| detail!("runner_osc_unavailable"))?;
         for message in &cue.messages {
             out.send(&target, &osc::encode(message)?)?;
         }
@@ -2958,8 +2993,8 @@ impl Runner {
     }
 
     /// Sends all messages of a MIDI cue; stops at the first failure.
-    fn send_midi(&mut self, cue: &jq_show::MidiCue) -> Result<(), String> {
-        let out = self.midi_out.as_mut().ok_or_else(|| t!("runner.no_midi_output"))?;
+    fn send_midi(&mut self, cue: &jq_show::MidiCue) -> Result<(), Detail> {
+        let out = self.midi_out.as_mut().ok_or_else(|| detail!("runner_no_midi_output"))?;
         for message in &cue.messages {
             out.send(&midi::encode(message)?)?;
         }
@@ -2982,7 +3017,7 @@ impl Runner {
             let crossfade = self.engine.frames(JUMP_CROSSFADE);
             let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
             if let Err(e) = engine.seek(voice, frame, crossfade) {
-                self.notices.push(Notice::Error(t!("runner.preview_error", error = e)));
+                self.notices.push(Notice::PreviewFailed { error: e.detail() });
             }
             return;
         }
@@ -2992,12 +3027,12 @@ impl Runner {
 
     /// How sound cue `id` is heard in a preview (see [`PreviewSound`]);
     /// an error for another kind of cue or a placeholder.
-    pub fn preview_sound(&self, id: CueId) -> Result<PreviewSound, String> {
+    pub fn preview_sound(&self, id: CueId) -> Result<PreviewSound, NoPreview> {
         let Some(CueKind::Sound(s)) = self.show.cue(id).map(|c| &c.kind) else {
-            return Err(t!("runner.preview_not_sound"));
+            return Err(NoPreview::NotSound);
         };
         if s.is_placeholder() {
-            return Err(t!("runner.preview_placeholder"));
+            return Err(NoPreview::Placeholder);
         }
         let (rate, pitch) = s.speed.factors();
         Ok(PreviewSound {
@@ -3017,11 +3052,11 @@ impl Runner {
     fn start_preview(&mut self, id: CueId, from: Option<usize>, until: Option<usize>) {
         let Some(CueKind::Sound(s)) = self.show.cue(id).map(|c| &c.kind) else { return };
         if s.is_placeholder() {
-            self.notices.push(Notice::Warning(t!("runner.preview_placeholder")));
+            self.notices.push(Notice::PreviewPlaceholder);
             return;
         }
         if !self.settings.preview_enabled() {
-            self.notices.push(Notice::Warning(t!("runner.no_preview_output")));
+            self.notices.push(Notice::NoPreviewOutput);
             return;
         }
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
@@ -3045,7 +3080,7 @@ impl Runner {
     fn start_preview_when_loaded(&mut self) {
         let Some(p) = self.preview.as_ref().filter(|p| p.voice.is_none()) else { return };
         if let Some(e) = self.cache.error(&p.path) {
-            self.notices.push(Notice::Error(t!("runner.preview_not_loadable", error = e)));
+            self.notices.push(Notice::PreviewNotLoadable { error: e.clone() });
             self.preview = None;
             return;
         }
@@ -3076,7 +3111,7 @@ impl Runner {
                 }
             }
             Err(e) => {
-                self.notices.push(Notice::Error(t!("runner.preview_error", error = e)));
+                self.notices.push(Notice::PreviewFailed { error: e.detail() });
                 self.preview = None;
             }
         }
@@ -3099,7 +3134,7 @@ impl Runner {
         let Some(voice) = self.preview.take().and_then(|p| p.voice) else { return };
         let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
         if let Err(e) = engine.stop(voice) {
-            self.notices.push(Notice::Error(t!("runner.preview_error", error = e)));
+            self.notices.push(Notice::PreviewFailed { error: e.detail() });
         }
     }
 
@@ -3322,13 +3357,21 @@ impl Runner {
 
     fn send(&mut self, f: impl FnOnce(&mut Controller) -> Result<(), jq_engine::EngineError>) {
         if let Err(e) = f(&mut self.engine) {
-            self.notices.push(Notice::Error(t!("runner.engine_error", error = e)));
+            self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
     }
 }
 
-/// Like [`AudioBuffer::is_ready_at`], but a frame past the end (nothing to
-/// play) counts as ready too.
+/// Why a cue cannot be previewed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoPreview {
+    /// Only sound cues can.
+    NotSound,
+    /// A sound cue without a file.
+    Placeholder,
+}
+
 /// How a sound cue is heard in a preview: as in the show (its part of the
 /// file, level with normalization and the show's limits, balance, speed and
 /// pitch), without fades, ducking, loops or the effect of other cues. The
@@ -3369,6 +3412,8 @@ impl PreviewSound {
     }
 }
 
+/// Like [`AudioBuffer::is_ready_at`], but a frame past the end (nothing to
+/// play) counts as ready too.
 fn ready_at(buffer: &AudioBuffer, frame: usize) -> bool {
     frame >= buffer.frames() || buffer.is_ready_at(frame)
 }
@@ -3403,18 +3448,23 @@ fn position_target(show: &Show, a: &Active, to: PositionTo, rate: f64) -> Option
 }
 
 /// The cue's vamps in frames (sorted, inside start–end, overlaps dropped),
-/// or else its loop over the whole range.
+/// or else its loop over the whole range, with its delay between passes.
 fn loop_regions(s: &SoundCue, start: usize, end: usize, frames: impl Fn(f64) -> usize) -> Vec<LoopRegion> {
     if s.vamps.is_empty() {
+        let delay = match s.loop_delay {
+            d if d < 0.0 => -(frames(-d) as i64),
+            d if d > 0.0 => frames(d) as i64,
+            _ => 0,
+        };
         return match s.loop_mode.repeats() {
             Some(0) => vec![],
-            repeats => vec![LoopRegion { start, end, repeats }],
+            repeats => vec![LoopRegion { start, end, repeats, delay }],
         };
     }
     let mut vamps: Vec<LoopRegion> = s
         .vamps
         .iter()
-        .map(|v| LoopRegion { start: frames(v.start), end: frames(v.end).min(end), repeats: None })
+        .map(|v| LoopRegion { start: frames(v.start), end: frames(v.end).min(end), repeats: None, delay: 0 })
         // A vamp that ends before the start position is never reached.
         .filter(|l| l.start < l.end && l.end > start)
         .collect();
@@ -3527,14 +3577,6 @@ fn cancel_follow(a: &mut Active) -> VoiceId {
     a.on_exit.clear();
     a.continues = false;
     a.voice
-}
-
-fn label(cue: &Cue) -> String {
-    match (cue.number.is_empty(), cue.title.is_empty()) {
-        (false, false) => t!("cue.label_both", number = cue.number, title = cue.title),
-        (false, true) => cue.number.clone(),
-        _ => t!("cue.label_title", title = cue.title),
-    }
 }
 
 /// Seconds from the show or settings as a duration; negative and NaN are 0.

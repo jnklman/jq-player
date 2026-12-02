@@ -2,6 +2,7 @@
   import type { Component } from 'svelte';
 
   import ArrowsSplit from '~icons/ph/arrows-split';
+  import Books from '~icons/ph/books';
   import Broadcast from '~icons/ph/broadcast';
   import CursorClick from '~icons/ph/cursor-click';
   import DeviceTablet from '~icons/ph/device-tablet';
@@ -40,6 +41,7 @@
     midi: PianoKeys,
     osc: Broadcast,
     remote: DeviceTablet,
+    library: Books,
     ui: CursorClick,
     media: Waveform,
   };

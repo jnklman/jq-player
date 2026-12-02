@@ -186,7 +186,7 @@ async fn a_device_is_let_in_to_watch_then_to_operate_then_removed() {
         (&"hello".into(), &"pending".into(), &"instance".into(), &id.clone().into())
     );
     let reply = call(&mut socket, 1, "get_show", serde_json::json!({})).await;
-    assert!(reply["err"].is_string(), "a request sees nothing");
+    assert_eq!(reply["err"]["kind"], "remote_not_allowed", "a request sees nothing");
 
     f.registry.set_role(&id, Role::View).unwrap();
     assert_eq!(next(&mut socket).await, serde_json::json!({ "type": "role", "role": "view" }));
@@ -197,7 +197,7 @@ async fn a_device_is_let_in_to_watch_then_to_operate_then_removed() {
     assert_eq!((&event["name"], &event["payload"]["playhead"]), (&"state".into(), &serde_json::Value::Null));
     let go = serde_json::json!({ "action": { "action": "go" } });
     let reply = call(&mut socket, 3, "action", go.clone()).await;
-    assert!(reply["err"].is_string(), "watching only");
+    assert_eq!(reply["err"]["kind"], "remote_not_allowed", "watching only");
 
     f.registry.set_role(&id, Role::Control).unwrap();
     assert_eq!(next(&mut socket).await["role"], "control");
@@ -206,7 +206,7 @@ async fn a_device_is_let_in_to_watch_then_to_operate_then_removed() {
     assert!(matches!(f.actions.recv_timeout(Duration::from_secs(5)), Ok(Action::Go)));
     assert!(f.actions.try_recv().is_err(), "the refused GO never reached the show thread");
     let edit = call(&mut socket, 5, "edit", serde_json::json!({ "op": { "op": "undo" } })).await;
-    assert!(edit["err"].is_string(), "never editing");
+    assert_eq!(edit["err"]["kind"], "remote_not_allowed", "never editing");
     let f1 = serde_json::json!({ "keys": [{ "chord": { "code": "F1" }, "action": "go" }] });
     let reply = call(&mut socket, 6, "set_own_keys", f1).await;
     assert_eq!(reply["ok"], serde_json::Value::Null);
@@ -236,7 +236,7 @@ async fn a_device_previews_a_cue_only_if_the_host_lets_it() {
     assert_eq!(next(&mut socket).await["preview"], false);
     let cue = serde_json::json!({ "cue": "00000000-0000-0000-0000-000000000000" });
     let reply = call(&mut socket, 1, "local_preview", cue.clone()).await;
-    assert!(reply["err"].is_string(), "not without the host's leave");
+    assert_eq!(reply["err"]["kind"], "remote_not_allowed", "not without the host's leave");
 
     f.registry.set_preview(&id, true).unwrap();
     let options = next(&mut socket).await;

@@ -31,6 +31,8 @@ use jq_engine::{AudioBuffer, END_BLEND, EngineConfig, Event};
 use serde::Serialize;
 use tokio::sync::watch;
 
+use crate::error::{AppError, Error};
+
 /// Sample rate of the WAV.
 pub const RATE: u32 = 48_000;
 /// Longest preview, seconds of output; a longer cue is cut there.
@@ -265,8 +267,8 @@ impl Previews {
     /// `client`, replacing the device's last preview; `paced` (cues run): at
     /// most [`PACE`] times real time. Reads the disk: call it off the async
     /// runtime.
-    pub fn start(&self, client: &str, sound: PreviewSound, paced: bool) -> Result<Arc<Render>, String> {
-        let buffer = Arc::new(jq_media::load(&sound.path, RATE).map_err(|e| e.to_string())?);
+    pub fn start(&self, client: &str, sound: PreviewSound, paced: bool) -> Result<Arc<Render>, Error> {
+        let buffer = Arc::new(jq_media::load(&sound.path, RATE).map_err(|e| e.detail())?);
         let part = part(&sound, buffer.frames());
         let reports = self.reports_of(client);
         let render =
@@ -283,7 +285,7 @@ impl Previews {
         let job = Job { render: render.clone(), sound, buffer, part, paced };
         if self.jobs.get_or_init(spawn_worker).send(job).is_err() {
             render.cancel();
-            return Err(jq_i18n::t!("remote.crashed"));
+            return Err(AppError::RemoteCrashed.into());
         }
         Ok(render)
     }
@@ -348,7 +350,7 @@ fn output_frames(part: &Range<usize>, rate: f32) -> usize {
     (part.len() as f64 / rate.max(0.01) as f64).ceil() as usize
 }
 
-fn render(job: &Job) -> Result<(), String> {
+fn render(job: &Job) -> Result<(), Error> {
     let (render, buffer, part) = (&job.render, &job.buffer, &job.part);
     let frames = (render.len - HEADER) / FRAME_BYTES;
     let config = EngineConfig {
@@ -362,7 +364,7 @@ fn render(job: &Job) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", render.path.display());
     let mut file = std::fs::OpenOptions::new().append(true).open(&render.path).map_err(failed)?;
     let params = job.sound.voice(buffer.clone(), part.start, part.end, 0, controller.frames(END_BLEND));
-    controller.play(params).map_err(|e| e.to_string())?;
+    controller.play(params).map_err(|e| e.detail())?;
     let rate = job.sound.rate.max(0.01) as f64;
     let (began, mut done, mut finished) = (Instant::now(), 0, false);
     let mut block = vec![0f32; BLOCK * 2];
@@ -402,11 +404,11 @@ fn render(job: &Job) -> Result<(), String> {
 }
 
 /// Waits until frame `at` of a streamed buffer is loaded.
-fn wait_loaded(render: &Render, buffer: &AudioBuffer, at: usize) -> Result<(), String> {
+fn wait_loaded(render: &Render, buffer: &AudioBuffer, at: usize) -> Result<(), Error> {
     let deadline = Instant::now() + LOAD_WAIT;
     while at < buffer.frames() && !buffer.is_ready_at(at) {
         if render.cancelled() || Instant::now() > deadline {
-            return Err(jq_i18n::t!("remote.preview_slow"));
+            return Err(AppError::RemotePreviewSlow.into());
         }
         std::thread::sleep(Duration::from_millis(5));
     }

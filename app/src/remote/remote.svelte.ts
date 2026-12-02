@@ -3,6 +3,7 @@
 // know whether their buttons operate the show (`canControl`).
 
 import { events, type PreviewProgress } from '../lib/api';
+import { errorText } from '../lib/errors';
 import { t } from '../lib/i18n/index.svelte';
 import { init, initLanguage, reloadShow, resetRevisions, ui } from '../lib/store.svelte';
 import { useTransport } from '../lib/transport';
@@ -22,8 +23,8 @@ export const remote = $state({
   name: '',
   /** The host could not be reached at all (starting or asking to join). */
   unreachable: false,
-  /** Why the last join request failed, or that the host removed the device. */
-  error: null as string | null,
+  /** Why the last join request failed, or that the host removed the device (a getter, so it follows the language). */
+  error: null as (() => string) | null,
   joining: false,
   /** How far the device's last preview is rendered (it may be done before its player shows). */
   progress: null as PreviewProgress | null,
@@ -110,7 +111,15 @@ export async function join(name: string) {
       body: JSON.stringify({ name }),
     });
     if (!response.ok) {
-      remote.error = (await response.text()) || response.statusText;
+      // A refused request says why as a `CommandError`; anything else has its status.
+      const body = await response.text();
+      let reason: unknown = body || response.statusText;
+      try {
+        reason = JSON.parse(body);
+      } catch {
+        // Not JSON: shown as it is.
+      }
+      remote.error = () => errorText(reason);
       return;
     }
     remote.unreachable = false;
@@ -128,7 +137,7 @@ function statusChanged(status: SocketStatus) {
     socket?.stop();
     ui.remote = null;
     remote.phase = 'join';
-    remote.error = t('remote.removed');
+    remote.error = () => t('remote.removed');
     return;
   }
   const was = ui.remote;

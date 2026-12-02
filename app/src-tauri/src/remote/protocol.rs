@@ -15,6 +15,7 @@ use jq_show::{CueId, StopwatchAction};
 use serde::{Deserialize, Serialize};
 
 use super::clients::DeviceOptions;
+use crate::error::{AppError, Error};
 
 /// What a device may do. Ordered: each role may do what the one before may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -69,11 +70,11 @@ pub const REMOTE_ACTIONS: [ControlAction; 9] = [
 
 /// Refuses keys for other actions than [`REMOTE_ACTIONS`], and what the
 /// host's own keys may not be either (fixed keys, a key used twice …).
-pub fn check_remote_keys(keys: &[KeyBinding]) -> Result<(), String> {
+pub fn check_remote_keys(keys: &[KeyBinding]) -> Result<(), Error> {
     if let Some(other) = keys.iter().find(|b| !REMOTE_ACTIONS.contains(&b.action)) {
-        return Err(jq_i18n::t!("remote.key_action", action = other.action.name()));
+        return Err(AppError::RemoteKeyAction { action: other.action }.into());
     }
-    check_keys(keys)
+    Ok(check_keys(keys)?)
 }
 
 #[derive(Deserialize)]
@@ -107,12 +108,12 @@ pub fn required_role(cmd: &str) -> Option<Role> {
 }
 
 /// Decodes the call `cmd` with `args` if `role` may make it.
-pub fn decode(role: Role, cmd: &str, args: serde_json::Value) -> Result<Call, String> {
+pub fn decode(role: Role, cmd: &str, args: serde_json::Value) -> Result<Call, Error> {
     let allowed = required_role(cmd).is_some_and(|needed| role >= needed);
     if !allowed {
-        return Err(jq_i18n::t!("remote.not_allowed"));
+        return Err(AppError::RemoteNotAllowed.into());
     }
-    let bad = |e: serde_json::Error| jq_i18n::t!("remote.bad_call", error = e);
+    let bad = |e: serde_json::Error| Error::from(AppError::RemoteBadCall { error: e.to_string() });
     Ok(match cmd {
         "get_show" => Call::GetShow,
         "get_language" => Call::GetLanguage,
@@ -120,7 +121,7 @@ pub fn decode(role: Role, cmd: &str, args: serde_json::Value) -> Result<Call, St
             let ActionArgs { action } = serde_json::from_value(args).map_err(bad)?;
             // The preview output is the host's headphones, not the show.
             if matches!(action, Action::Preview(_) | Action::StopPreview) {
-                return Err(jq_i18n::t!("remote.not_allowed"));
+                return Err(AppError::RemoteNotAllowed.into());
             }
             Call::Action(action)
         }
@@ -139,7 +140,7 @@ pub fn decode(role: Role, cmd: &str, args: serde_json::Value) -> Result<Call, St
             let CueArgs { cue } = serde_json::from_value(args).map_err(bad)?;
             Call::LocalPreview(cue)
         }
-        _ => return Err(jq_i18n::t!("remote.not_allowed")),
+        _ => return Err(AppError::RemoteNotAllowed.into()),
     })
 }
 
@@ -167,7 +168,7 @@ pub fn event(name: &str, payload: &str) -> String {
     format!(r#"{{"type":"event","name":{},"payload":{payload}}}"#, serde_json::Value::from(name))
 }
 
-pub fn reply(id: u64, result: Result<serde_json::Value, String>) -> String {
+pub fn reply(id: u64, result: Result<serde_json::Value, Error>) -> String {
     match result {
         Ok(value) => serde_json::json!({ "type": "reply", "id": id, "ok": value }),
         Err(error) => serde_json::json!({ "type": "reply", "id": id, "err": error }),

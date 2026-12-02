@@ -27,6 +27,7 @@ use super::protocol::{self, Call, ClientMessage, Role};
 use super::render::{Previews, Progress};
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
+use crate::error::{AppError, Error};
 
 /// Name of the cookie holding a device's token.
 const COOKIE: &str = "jq_remote";
@@ -86,11 +87,12 @@ impl Server {
     pub fn start(
         port: u16,
         shared: Arc<Shared>,
-        failed: impl FnOnce(String) + Send + 'static,
-    ) -> Result<Self, String> {
-        let listener = std::net::TcpListener::bind(("0.0.0.0", port)).map_err(|e| e.to_string())?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        failed: impl FnOnce(Error) + Send + 'static,
+    ) -> Result<Self, Error> {
+        let system = |e: std::io::Error| Error::from(e.to_string());
+        let listener = std::net::TcpListener::bind(("0.0.0.0", port)).map_err(system)?;
+        listener.set_nonblocking(true).map_err(system)?;
+        let port = listener.local_addr().map_err(system)?.port();
         let (stop, stopped) = oneshot::channel();
         let (finished, done) = std_mpsc::channel();
         std::thread::Builder::new()
@@ -99,12 +101,12 @@ impl Server {
                 let run = catch_unwind(AssertUnwindSafe(|| serve(listener, shared, stopped)));
                 match run {
                     Ok(Ok(())) => {}
-                    Ok(Err(e)) => failed(e),
-                    Err(_) => failed(jq_i18n::t!("remote.crashed")),
+                    Ok(Err(e)) => failed(e.into()),
+                    Err(_) => failed(AppError::RemoteCrashed.into()),
                 }
                 let _ = finished.send(());
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(system)?;
         Ok(Self { port, stop: Some(stop), done })
     }
 
@@ -247,7 +249,7 @@ async fn join(
             }
             response
         }
-        Err(e) => (StatusCode::TOO_MANY_REQUESTS, e).into_response(),
+        Err(e) => (StatusCode::TOO_MANY_REQUESTS, axum::Json(e)).into_response(),
     }
 }
 
@@ -373,14 +375,16 @@ fn call(
 ) -> Option<String> {
     let ClientMessage::Call { id, cmd, args } = match serde_json::from_str(text) {
         Ok(message) => message,
-        Err(e) => return Some(protocol::reply(0, Err(jq_i18n::t!("remote.bad_call", error = e)))),
+        Err(e) => {
+            return Some(protocol::reply(0, Err(AppError::RemoteBadCall { error: e.to_string() }.into())));
+        }
     };
     let call = match protocol::decode(role, &cmd, args) {
         Ok(call) => call,
         Err(e) => return Some(protocol::reply(id, Err(e))),
     };
     let done =
-        |result: Result<(), String>| Some(protocol::reply(id, result.map(|()| serde_json::Value::Null)));
+        |result: Result<(), Error>| Some(protocol::reply(id, result.map(|()| serde_json::Value::Null)));
     match call {
         // Fire-and-forget, as from the app's own buttons.
         Call::Action(action) => done(shared.backend.send(Request::Action(action))),
@@ -390,7 +394,7 @@ fn call(
         Call::GetLanguage => Some(protocol::reply(id, Ok((shared.language)()))),
         Call::LocalPreview(cue) => {
             if !shared.registry.may_preview(client) {
-                return Some(protocol::reply(id, Err(jq_i18n::t!("remote.not_allowed"))));
+                return Some(protocol::reply(id, Err(AppError::RemoteNotAllowed.into())));
             }
             let (shared, client, replies) = (shared.clone(), client.to_owned(), replies.clone());
             // The show thread says how the cue sounds; the file is opened here, off the show thread.

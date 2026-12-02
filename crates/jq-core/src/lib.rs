@@ -5,6 +5,7 @@ pub mod keys;
 mod loader;
 mod media_lock;
 pub mod midi;
+mod notice;
 mod order;
 pub mod osc;
 pub mod peaks;
@@ -15,10 +16,11 @@ mod watch;
 pub use keepalive::{KeepAlive, KeepAliveState};
 pub use loader::{BufferCache, FileLoader, MediaLoader};
 pub use media_lock::MediaLock;
+pub use notice::{CueName, DeviceRole, FadingIgnores, Level, Notice, SentNotice};
 pub use peaks::{PeakCache, Prewarmer};
 pub use runner::{
-    Action, ActiveState, Control, FollowState, Notice, PassState, PreviewSound, RepeatState, Runner, State,
-    StopwatchState, WaitingState,
+    Action, ActiveState, Control, FollowState, LoopGapState, NoPreview, PassState, PreviewSound, RepeatState,
+    Runner, State, StopwatchState, WaitingState,
 };
 pub use settings::{
     DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, RemoteSettings,

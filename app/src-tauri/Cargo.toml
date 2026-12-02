@@ -28,6 +28,7 @@ jq-audio = { path = "../../crates/jq-audio" }
 jq-core = { path = "../../crates/jq-core" }
 jq-engine = { path = "../../crates/jq-engine" }
 jq-i18n = { path = "../../crates/jq-i18n" }
+jq-library = { path = "../../crates/jq-library" }
 jq-media = { path = "../../crates/jq-media" }
 jq-midi = { path = "../../crates/jq-midi" }
 jq-show = { path = "../../crates/jq-show" }
@@ -36,12 +37,13 @@ jq-show = { path = "../../crates/jq-show" }
 axum = { version = "0.8", default-features = false, features = ["ws", "tokio", "http1", "json"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
 getrandom = "0.3"
-sha2 = "0.10"
+sha2 = "0.11"
 # The addresses the remote page is reached at, and a QR code of each.
 if-addrs = "0.15"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # A preview's WAV, sent while it is rendered (already in the tree via axum).
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 [dev-dependencies]
 # A WebSocket client for the remote server's tests.
@@ -58,10 +60,10 @@ portable = []
 
 [target.'cfg(windows)'.dependencies]
 # Message box before Tauri starts (already in the tree via tauri-plugin-dialog).
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.18", default-features = false }
 # Window border colour (already in the tree via Tauri).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Key labels of the current layout (already in the tree via Tauri).
-gtk = "0.18"
+gtk = "0.19"

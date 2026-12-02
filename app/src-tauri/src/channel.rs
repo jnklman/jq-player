@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use crate::backend::{self, Request};
+use crate::error::{AppError, Error};
 
 /// Requests that take longer than this are reported as failed.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -20,8 +21,8 @@ impl Backend {
     }
 
     /// Queues a request without waiting (GO is fire-and-forget).
-    pub fn send(&self, request: Request) -> Result<(), String> {
-        self.0.send(request).map_err(|_| jq_i18n::t!("app.thread_ended"))
+    pub fn send(&self, request: Request) -> Result<(), Error> {
+        self.0.send(request).map_err(|_| Error::from(AppError::ThreadEnded))
     }
 
     /// Sends a request and blocks until its reply, at most `timeout`; never
@@ -30,22 +31,22 @@ impl Backend {
         &self,
         make: impl FnOnce(backend::Reply<T>) -> Request,
         timeout: Duration,
-    ) -> Result<T, String> {
+    ) -> Result<T, Error> {
         let (tx, rx) = mpsc::channel();
         self.send(make(tx))?;
-        rx.recv_timeout(timeout).map_err(|_| jq_i18n::t!("app.no_reply"))?
+        rx.recv_timeout(timeout).map_err(|_| Error::from(AppError::NoReply))?
     }
 
     /// Sends a request and waits for its reply off Tauri's async runtime.
     pub async fn ask<T: Send + 'static>(
         &self,
         make: impl FnOnce(backend::Reply<T>) -> Request,
-    ) -> Result<T, String> {
+    ) -> Result<T, Error> {
         let (tx, rx) = mpsc::channel();
         self.send(make(tx))?;
         tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(REPLY_TIMEOUT))
             .await
-            .map_err(|e| e.to_string())?
-            .map_err(|_| jq_i18n::t!("app.no_reply"))?
+            .map_err(|e| Error::from(e.to_string()))?
+            .map_err(|_| Error::from(AppError::NoReply))?
     }
 }

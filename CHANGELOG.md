@@ -23,8 +23,72 @@ different in the app, not how the code changed). The Release workflow turns
   operating by accident and takes the global keys of a connected keyboard, or keys of its own set
   on the device (kept on the jQ Player computer, which can reset them). Devices the jQ Player
   computer allows to can preview a sound cue on themselves, sounding as the preview there (by
-  default only while no cue runs). Off by default; the address is shown with a QR code. The connection is not encrypted: use it only on a trusted network. The
-  settings say what to do when the firewall blocks it.
+  default only while no cue runs). Off by default; the address is shown with a QR code. The
+  connection is not encrypted: use it only on a trusted network. The settings say what to do when
+  the firewall blocks it.
+- Cue libraries: "From library…" in every add menu opens ready-made cues to pick from, with a search,
+  recently used presets and favorites. Parameters (such as the channel or the level) are filled in
+  before inserting. Two libraries come with jQ Player: Behringer X32 / Midas M32 (mutes, faders,
+  sends, DCAs, mute groups, scenes and snippets over OSC) and ChamSys MagicQ (playbacks, executes and
+  black out over OSC, GO/STOP/RESUME over MIDI Show Control).
+- A cue inserted from a library keeps everything in the show, so the show plays the same on a computer
+  without that library. The inspector shows which fields differ from the preset, resets them one by one
+  or all at once, changes the parameters and offers an update when a newer revision of the library is
+  installed.
+- An OSC cue from a library adds the network device it needs to the show (without an address, which
+  you then set) or uses the one added before.
+- Libraries made by others (`.jqlibrary` files) open with a double-click: jQ Player shows what the
+  library holds and installs it. The new "Cue libraries" settings list the installed libraries, switch
+  them on and off, remove them and install more from a file.
+- Your own cue libraries: right-click a cue › "Save as preset…" saves it to a library of your own (one is
+  made the first time), with a title, description and search words in any languages and a category. Values
+  of the cue (parts of an OSC address, OSC arguments, MIDI numbers, durations, levels) can become
+  parameters that are filled in when the preset is inserted. The cue stays linked to its new preset; a
+  preset can be replaced by saving another cue over it.
+- The "Cue libraries" settings make new libraries, edit your own (name, author, categories, network
+  devices, the order, texts and parameter ranges of the presets) and copy any other library to edit it.
+  Cues made from a changed preset offer the update. "Export…" saves a library as a .jqlibrary file to share.
+
+### Fixed
+
+- The German installer showed an English message when it was not allowed to close a running jQ Player.
+
+## 0.4.0 – 2026-11-23
+
+### Added
+
+- Sound cues that loop have a delay between passes: a pause of silence after each pass, or, negative,
+  the next pass starts that much earlier and plays over the end of the one before (by at most half
+  the range). The cue's duration and remaining time include it. During the pause, the running
+  cue shows it ("Pause before pass 3" with the time left) and its bar fills with the pause instead of
+  standing at the end.
+
+### Changed
+
+- Pressing Enter in a field now also leaves it, so the keys work for the cue list again right away.
+- The "Go to" field no longer shows its tooltip when focused with its shortcut, only when there is no
+  cue with the number entered.
+- A warning or error that is already shown is no longer stacked again: the new one takes its place
+  (and a warning starts its time again). A newer message about the same device or file replaces the
+  older one, e.g. "reconnected" replaces "interrupted". This also goes for an action that is refused
+  again and again. Messages already shown switch with the language.
+
+### Fixed
+
+- Switching to an audio device with fewer channels (e.g. from a 32-channel ASIO interface to a
+  stereo device) is no longer refused: outputs and a preview on channels the device lacks stay
+  silent, with a warning, and the rest keeps playing. A channel count set for the previous device
+  is reset to the default.
+- After a host change in the header's audio menu was refused, the menu showed the old host with the
+  new host's devices, so the device appeared as "not found".
+- Clicking a notification, or closing it, while a dialog or the audio menu is open no longer closes
+  the dialog or asks to discard its changes.
+
+## 0.3.1 – 2026-11-20
+
+### Fixed
+
+- The cue list no longer shows the not-allowed cursor outside edit mode, e.g. over its scrollbar.
 
 ## 0.3.0 – 2026-11-17
 

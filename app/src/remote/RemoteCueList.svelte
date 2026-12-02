@@ -148,8 +148,10 @@
                 'min-w-0 truncate font-mono',
                 status.bad && 'text-stop-soft',
                 status.warn && 'font-semibold text-fade',
-              ]}>{status.text}</span
+              ]}
             >
+              {status.text}
+            </span>
             {#if status.info}<span class="shrink-0 font-semibold text-primary">{status.info}</span>{/if}
             <span class="grow"></span>
             {#if arrow}<span class="shrink-0 text-[11px] text-muted-foreground">↓ {arrow}</span>{/if}
@@ -163,9 +165,9 @@
             </span>
           {/if}
           {#if cue.notes}
-            <span class="mt-0.5 block truncate pl-6 text-xs text-muted-foreground"
-              >{plainText(cue.notes.split('\n')[0])}</span
-            >
+            <span class="mt-0.5 block truncate pl-6 text-xs text-muted-foreground">
+              {plainText(cue.notes.split('\n')[0])}
+            </span>
           {/if}
         </button>
       {/if}

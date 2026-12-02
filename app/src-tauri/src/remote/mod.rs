@@ -16,6 +16,8 @@ pub mod server;
 use std::sync::Arc;
 
 use jq_core::{Notice, RemoteSettings};
+
+use crate::error::Error;
 use tauri::State;
 
 pub use clients::{Registry, RemoteStatus};
@@ -69,10 +71,10 @@ impl Remote {
         }
         let failed = {
             let (registry, notify) = (registry.clone(), self.notify.clone());
-            move |error: String| {
-                let e = jq_i18n::t!("remote.stopped", error = error);
-                registry.set_server(None, Some(e.clone()));
-                notify(Notice::Error(e));
+            move |error: Error| {
+                let notice = Notice::RemoteStopped { error: error.detail() };
+                registry.set_server(None, Some(notice.clone()));
+                notify(notice);
             }
         };
         match Server::start(settings.port, self.shared.clone(), failed) {
@@ -82,9 +84,9 @@ impl Remote {
             }
             // A port taken by another program: the show goes on without.
             Err(e) => {
-                let e = jq_i18n::t!("remote.listen_failed", port = settings.port, error = e);
-                notices.push(Notice::Warning(e.clone()));
-                registry.set_server(None, Some(e));
+                let notice = Notice::RemoteListenFailed { port: settings.port, error: e.detail() };
+                notices.push(notice.clone());
+                registry.set_server(None, Some(notice));
             }
         }
     }
@@ -99,7 +101,7 @@ pub fn get_remote(registry: State<'_, Registry>) -> RemoteStatus {
 /// Lets a device in as `role` ("view" or "control"), or changes its role.
 /// Allowed in show mode too: it is part of operating, not of editing.
 #[tauri::command]
-pub fn set_remote_client(registry: State<'_, Registry>, id: String, role: Role) -> Result<(), String> {
+pub fn set_remote_client(registry: State<'_, Registry>, id: String, role: Role) -> Result<(), Error> {
     registry.set_role(&id, role)
 }
 
@@ -109,20 +111,20 @@ pub fn set_remote_keys(
     registry: State<'_, Registry>,
     id: String,
     keys: Option<Vec<jq_core::keys::KeyBinding>>,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     registry.set_keys(&id, keys)
 }
 
 /// Lets a device preview cues on itself, or no longer (who may, can also
 /// keep the sound of the show's files).
 #[tauri::command]
-pub fn set_remote_preview(registry: State<'_, Registry>, id: String, allowed: bool) -> Result<(), String> {
+pub fn set_remote_preview(registry: State<'_, Registry>, id: String, allowed: bool) -> Result<(), Error> {
     registry.set_preview(&id, allowed)
 }
 
 /// Removes a device, or turns its request down.
 #[tauri::command]
-pub fn remove_remote_client(registry: State<'_, Registry>, id: String) -> Result<(), String> {
+pub fn remove_remote_client(registry: State<'_, Registry>, id: String) -> Result<(), Error> {
     registry.remove(&id)
 }
 
@@ -141,12 +143,14 @@ pub struct RemoteAddress {
 /// The addresses of this machine's network interfaces (IPv4, up, not
 /// loopback) at the port the server listens on; none while it is off.
 #[tauri::command]
-pub async fn remote_info(registry: State<'_, Registry>) -> Result<Vec<RemoteAddress>, String> {
+pub async fn remote_info(registry: State<'_, Registry>) -> Result<Vec<RemoteAddress>, Error> {
     let Some(port) = registry.status().listening else { return Ok(Vec::new()) };
-    tauri::async_runtime::spawn_blocking(move || addresses(port)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || addresses(port))
+        .await
+        .map_err(|e| Error::from(e.to_string()))?
 }
 
-fn addresses(port: u16) -> Result<Vec<RemoteAddress>, String> {
+fn addresses(port: u16) -> Result<Vec<RemoteAddress>, Error> {
     let interfaces = if_addrs::get_if_addrs().map_err(|e| e.to_string())?;
     let mut found: Vec<RemoteAddress> = interfaces
         .into_iter()

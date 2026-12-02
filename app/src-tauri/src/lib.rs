@@ -4,9 +4,11 @@
 mod backend;
 mod channel;
 mod close;
+mod error;
 mod jobs;
 mod key_labels;
 mod language;
+mod library;
 mod media;
 mod panel_windows;
 pub mod paths;
@@ -31,6 +33,8 @@ use session::EditOp;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_window_state::StateFlags;
 
+use crate::error::{AppError, Error};
+
 /// Window state kept between runs. Decorations and visibility come from
 /// the config.
 const WINDOW_STATE: StateFlags =
@@ -39,6 +43,10 @@ const WINDOW_STATE: StateFlags =
 /// A show file opened from outside while the program runs (file manager,
 /// second start); the UI asks first, like for `open_show`.
 const EVENT_OPEN_REQUESTED: &str = "open_requested";
+
+/// A cue library file opened from outside (file manager, second start); the
+/// UI shows what it holds and offers to install it.
+const EVENT_LIBRARY_REQUESTED: &str = "library_requested";
 
 /// A show opened at startup that runs this long did not crash the app.
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
@@ -51,8 +59,11 @@ const EXIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 /// The last show, if the start screen is to offer opening it.
 struct StartupOffer(Mutex<Option<PathBuf>>);
 
+/// A library file given on the command line, until the UI asks for it.
+struct StartupLibrary(Mutex<Option<PathBuf>>);
+
 #[tauri::command]
-async fn open_show(backend: State<'_, Backend>, path: PathBuf) -> Result<serde_json::Value, String> {
+async fn open_show(backend: State<'_, Backend>, path: PathBuf) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::Open(path, r)).await
 }
 
@@ -62,15 +73,20 @@ async fn open_show(backend: State<'_, Backend>, path: PathBuf) -> Result<serde_j
 fn startup_open_failed(
     app: &AppHandle,
     path: PathBuf,
-    opened: mpsc::Receiver<Result<serde_json::Value, String>>,
+    opened: mpsc::Receiver<Result<serde_json::Value, Error>>,
 ) {
     let Ok(Err(e)) = opened.recv() else { return };
-    let notice =
-        jq_core::Notice::Error(jq_i18n::t!("app.startup_open_failed", path = path.display(), error = e));
+    let notice = jq_core::Notice::StartupOpenFailed { path: path.display().to_string(), error: e.detail() };
     if let Ok(mut offer) = app.state::<StartupOffer>().0.lock() {
         offer.get_or_insert(path);
     }
-    let _ = app.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice);
+    let _ = app.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice.sent());
+}
+
+/// A library file the program was started with; only the first call gets it.
+#[tauri::command]
+fn startup_library(offer: State<'_, StartupLibrary>) -> Option<PathBuf> {
+    offer.0.lock().ok()?.take()
 }
 
 /// The last show the start screen offers to open; only the first call gets
@@ -86,52 +102,52 @@ async fn new_show(
     dir: PathBuf,
     name: String,
     create_folder: bool,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|reply| Request::New { dir, name, create_folder, reply }).await
 }
 
 #[tauri::command]
-async fn save_show(backend: State<'_, Backend>) -> Result<serde_json::Value, String> {
+async fn save_show(backend: State<'_, Backend>) -> Result<serde_json::Value, Error> {
     backend.ask(Request::Save).await
 }
 
 #[tauri::command]
-async fn get_show(backend: State<'_, Backend>) -> Result<serde_json::Value, String> {
+async fn get_show(backend: State<'_, Backend>) -> Result<serde_json::Value, Error> {
     backend.ask(Request::View).await
 }
 
 /// Fire-and-forget, so GO never waits for a reply.
 #[tauri::command]
-fn action(backend: State<'_, Backend>, action: Action) -> Result<(), String> {
+fn action(backend: State<'_, Backend>, action: Action) -> Result<(), Error> {
     backend.send(Request::Action(action))
 }
 
 /// Fire-and-forget like `action`: the stopwatch buttons in the header.
 #[tauri::command]
-fn stopwatch(backend: State<'_, Backend>, id: String, action: StopwatchAction) -> Result<(), String> {
+fn stopwatch(backend: State<'_, Backend>, id: String, action: StopwatchAction) -> Result<(), Error> {
     backend.send(Request::Stopwatch(id, action))
 }
 
 #[tauri::command]
-async fn edit(backend: State<'_, Backend>, op: EditOp) -> Result<serde_json::Value, String> {
+async fn edit(backend: State<'_, Backend>, op: EditOp) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::Edit(Box::new(op), r)).await
 }
 
 /// Fire-and-forget like `action`: sent for every step of a slider.
 #[tauri::command]
-fn live_cue(backend: State<'_, Backend>, cue: Cue) -> Result<(), String> {
+fn live_cue(backend: State<'_, Backend>, cue: Cue) -> Result<(), Error> {
     backend.send(Request::LiveCue(Box::new(cue)))
 }
 
 /// Fire-and-forget like `action`: plays a sound cue's file on the preview
 /// output from `at` seconds to `until` or its end (waveform editor).
 #[tauri::command]
-fn preview_at(backend: State<'_, Backend>, cue: CueId, at: f64, until: Option<f64>) -> Result<(), String> {
+fn preview_at(backend: State<'_, Backend>, cue: CueId, at: f64, until: Option<f64>) -> Result<(), Error> {
     backend.send(Request::PreviewAt(cue, at, until))
 }
 
 #[tauri::command]
-async fn set_keep_awake(backend: State<'_, Backend>, enabled: bool) -> Result<serde_json::Value, String> {
+async fn set_keep_awake(backend: State<'_, Backend>, enabled: bool) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetKeepAwake(enabled, r)).await
 }
 
@@ -139,22 +155,23 @@ async fn set_keep_awake(backend: State<'_, Backend>, enabled: bool) -> Result<se
 async fn midi_learn(
     backend: State<'_, Backend>,
     target: Option<session::LearnTarget>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::MidiLearn(target, r)).await
 }
 
 /// Labels of the character keys on the current keyboard layout, by
 /// `KeyboardEvent.code`.
 #[tauri::command]
-async fn key_labels(app: AppHandle) -> Result<std::collections::HashMap<String, String>, String> {
+async fn key_labels(app: AppHandle) -> Result<std::collections::HashMap<String, String>, Error> {
     let (tx, rx) = mpsc::channel();
     app.run_on_main_thread(move || {
         let _ = tx.send(key_labels::labels());
     })
-    .map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
+    .map_err(|e| Error::from(e.to_string()))?;
+    let labels = tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Error::from(e.to_string()))?;
+    Ok(labels?)
 }
 
 #[derive(Serialize)]
@@ -165,12 +182,12 @@ struct MidiPorts {
 
 /// Names of the MIDI input and output ports.
 #[tauri::command]
-async fn midi_ports() -> Result<MidiPorts, String> {
+async fn midi_ports() -> Result<MidiPorts, Error> {
     tauri::async_runtime::spawn_blocking(|| {
         Ok(MidiPorts { inputs: jq_midi::input_ports()?, outputs: jq_midi::output_ports()? })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Error::from(e.to_string()))?
 }
 
 /// Peaks of a media file for drawing its waveform, from the peak cache or
@@ -181,15 +198,15 @@ async fn waveform(
     media_dir: PathBuf,
     file: String,
     buckets: usize,
-) -> Result<jq_media::Waveform, String> {
+) -> Result<jq_media::Waveform, Error> {
     let peaks = peaks.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = jq_show::paths::resolve(&media_dir, &file);
         // Enough for the waveform editor zoomed in on a long file.
-        peaks.waveform(&path, buckets.clamp(1, 200_000)).map_err(|e| e.to_string())
+        peaks.waveform(&path, buckets.clamp(1, 200_000)).map_err(|e| Error::from(e.detail()))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Error::from(e.to_string()))?
 }
 
 /// Detail of `from`–`to` seconds of a media file for a zoomed-in waveform.
@@ -201,14 +218,14 @@ async fn waveform_range(
     from: f64,
     to: f64,
     buckets: usize,
-) -> Result<jq_media::Waveform, String> {
+) -> Result<jq_media::Waveform, Error> {
     let peaks = peaks.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = jq_show::paths::resolve(&media_dir, &file);
-        peaks.waveform_range(&path, from, to, buckets.clamp(1, 20_000)).map_err(|e| e.to_string())
+        peaks.waveform_range(&path, from, to, buckets.clamp(1, 20_000)).map_err(|e| Error::from(e.detail()))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Error::from(e.to_string()))?
 }
 
 /// Where a media file is audible, for trimming silence off a cue; `None` if
@@ -218,58 +235,58 @@ async fn audible_range(
     peaks: State<'_, Arc<PeakCache>>,
     media_dir: PathBuf,
     file: String,
-) -> Result<Option<jq_media::peaks::Audible>, String> {
+) -> Result<Option<jq_media::peaks::Audible>, Error> {
     let peaks = peaks.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let path = jq_show::paths::resolve(&media_dir, &file);
-        Ok(peaks.peaks(&path, &|| true).map_err(|e| e.to_string())?.audible())
+        Ok(peaks.peaks(&path, &|| true).map_err(|e| Error::from(e.detail()))?.audible())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Error::from(e.to_string()))?
 }
 
 /// Bytes the peak cache takes on disk.
 #[tauri::command]
-async fn peak_cache_size(peaks: State<'_, Arc<PeakCache>>) -> Result<u64, String> {
+async fn peak_cache_size(peaks: State<'_, Arc<PeakCache>>) -> Result<u64, Error> {
     let peaks = peaks.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || peaks.size()).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || peaks.size()).await.map_err(|e| Error::from(e.to_string()))
 }
 
 /// Deletes the stored peaks; waveforms are decoded again when next shown.
 /// Returns what is left (peaks being built meanwhile are stored).
 #[tauri::command]
-async fn clear_peak_cache(peaks: State<'_, Arc<PeakCache>>) -> Result<u64, String> {
+async fn clear_peak_cache(peaks: State<'_, Arc<PeakCache>>) -> Result<u64, Error> {
     let peaks = peaks.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        peaks.clear().map_err(|e| jq_i18n::t!("app.peak_cache_not_cleared", error = e))?;
+        peaks.clear().map_err(|e| Error::from(AppError::PeakCacheNotCleared { error: e.to_string() }))?;
         Ok(peaks.size())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Error::from(e.to_string()))?
 }
 
 /// Which picked files lie outside the media folder and whose names are
 /// taken there, so the UI can ask before adding them. Compares file
 /// contents, so it runs in the background, never on the show thread.
 #[tauri::command]
-async fn check_import(media_dir: PathBuf, paths: Vec<PathBuf>) -> Result<session::ImportCheck, String> {
+async fn check_import(media_dir: PathBuf, paths: Vec<PathBuf>) -> Result<session::ImportCheck, Error> {
     tauri::async_runtime::spawn_blocking(move || session::check_import(&media_dir, &paths))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Error::from(e.to_string()))?
 }
 
 #[tauri::command]
-async fn recover_autosave(backend: State<'_, Backend>, apply: bool) -> Result<serde_json::Value, String> {
+async fn recover_autosave(backend: State<'_, Backend>, apply: bool) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::Recover(apply, r)).await
 }
 
 #[tauri::command]
-async fn rename_show(backend: State<'_, Backend>, name: String) -> Result<serde_json::Value, String> {
+async fn rename_show(backend: State<'_, Backend>, name: String) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::Rename(name, r)).await
 }
 
 #[tauri::command]
-async fn set_show_mode(backend: State<'_, Backend>, enabled: bool) -> Result<serde_json::Value, String> {
+async fn set_show_mode(backend: State<'_, Backend>, enabled: bool) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetShowMode(enabled, r)).await
 }
 
@@ -277,7 +294,7 @@ async fn set_show_mode(backend: State<'_, Backend>, enabled: bool) -> Result<ser
 async fn set_settings(
     backend: State<'_, Backend>,
     settings: LocalSettings,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetSettings(Box::new(settings), r)).await
 }
 
@@ -286,13 +303,13 @@ async fn set_settings(
 async fn set_audio_dir(
     backend: State<'_, Backend>,
     dir: Option<PathBuf>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetAudioDir(dir, r)).await
 }
 
 /// Changes the show's media folder.
 #[tauri::command]
-async fn set_media_dir(backend: State<'_, Backend>, dir: PathBuf) -> Result<serde_json::Value, String> {
+async fn set_media_dir(backend: State<'_, Backend>, dir: PathBuf) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetMediaDir(dir, r)).await
 }
 
@@ -302,7 +319,7 @@ async fn set_media_dir(backend: State<'_, Backend>, dir: PathBuf) -> Result<serd
 async fn check_level_limits(
     backend: State<'_, Backend>,
     limits: jq_show::LevelLimits,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::CheckLevelLimits(limits, r)).await
 }
 
@@ -311,14 +328,14 @@ async fn check_level_limits(
 async fn set_selection_mode(
     backend: State<'_, Backend>,
     mode: SelectionMode,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetSelectionMode(mode, r)).await
 }
 
 /// Looks at the show's media files again, for changes the file watcher
 /// missed (e.g. on a network share).
 #[tauri::command]
-async fn rescan_media(backend: State<'_, Backend>) -> Result<serde_json::Value, String> {
+async fn rescan_media(backend: State<'_, Backend>) -> Result<serde_json::Value, Error> {
     backend.ask(Request::RescanMedia).await
 }
 
@@ -327,7 +344,7 @@ async fn rescan_media(backend: State<'_, Backend>) -> Result<serde_json::Value, 
 async fn set_layout(
     backend: State<'_, Backend>,
     layout: Option<serde_json::Value>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::SetLayout(layout, r)).await
 }
 
@@ -341,14 +358,14 @@ struct AudioDevices {
 
 /// Probing devices can take a while, so it runs off the show thread.
 #[tauri::command]
-async fn audio_devices(host: Option<String>) -> Result<AudioDevices, String> {
+async fn audio_devices(host: Option<String>) -> Result<AudioDevices, Error> {
     tauri::async_runtime::spawn_blocking(move || {
-        let devices = jq_audio::list_devices(host.as_deref()).map_err(|e| e.to_string())?;
+        let devices = jq_audio::list_devices(host.as_deref()).map_err(|e| Error::from(e.detail()))?;
         let host = host.unwrap_or_else(jq_audio::default_host_name);
         Ok(AudioDevices { hosts: jq_audio::host_names(), host, devices })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Error::from(e.to_string()))?
 }
 
 /// Hub and device registry of the remote control (as Tauri state), and the
@@ -369,19 +386,19 @@ fn remote_setup(app: &AppHandle, writer: &writer::Writer) -> impl FnOnce(Backend
             let path = file.clone();
             writer.submit(Some(writer::Key::new(path.clone(), "remote")), move || {
                 remote::clients::save(&path, &clients)
-                    .map_err(|e| jq_i18n::t!("remote.clients_not_saved", error = e))
+                    .map_err(|e| jq_core::Notice::RemoteClientsNotSaved { error: e.into() })
             });
         }
     };
     let notify: remote::Notify = {
         let app = app.clone();
         Arc::new(move |notice| {
-            let _ = app.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice);
+            let _ = app.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice.sent());
         })
     };
     let joined = {
         let notify = notify.clone();
-        move |name: &str| notify(jq_core::Notice::Warning(jq_i18n::t!("remote.join_request", name = name)))
+        move |name: &str| notify(jq_core::Notice::RemoteJoinRequest { name: name.to_owned() })
     };
     let stored =
         remote::clients::load(&paths::config_dir(app).unwrap_or_default().join(remote::CLIENTS_FILE));
@@ -445,9 +462,18 @@ fn dev_asset(path: &str) -> Option<remote::server::Asset> {
 /// The show file among command-line arguments (without the program name),
 /// resolved against the folder the program was started in.
 fn show_arg(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<PathBuf> {
+    arg_with(args, cwd, jq_show::SHOW_FILE_EXTENSION)
+}
+
+/// The same for a cue library file.
+fn library_arg(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<PathBuf> {
+    arg_with(args, cwd, jq_library::EXTENSION)
+}
+
+fn arg_with(args: impl IntoIterator<Item = String>, cwd: &Path, extension: &str) -> Option<PathBuf> {
     args.into_iter()
         .map(PathBuf::from)
-        .find(|path| path.extension().is_some_and(|ext| ext == jq_show::SHOW_FILE_EXTENSION))
+        .find(|path| path.extension().is_some_and(|ext| ext == extension))
         .map(|path| cwd.join(path))
 }
 
@@ -467,6 +493,9 @@ fn window_state() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// the audio and MIDI devices), so this one comes to the front and opens
 /// the show file passed along, if any.
 fn second_instance(app: &AppHandle, args: Vec<String>, cwd: String) {
+    if let Some(path) = library_arg(args.iter().skip(1).cloned(), Path::new(&cwd)) {
+        let _ = app.emit_to(panel_windows::MAIN, EVENT_LIBRARY_REQUESTED, path);
+    }
     if let Some(window) = app.get_webview_window(panel_windows::MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -559,11 +588,18 @@ pub fn run() {
             // Before the show thread, which queues its settings and autosave writes there.
             let (writer, writes) = writer::Writer::spawn();
             app.manage(writer.clone());
+            // Before the show thread, whose sessions insert cues from them.
+            app.manage::<library::Shared>(Arc::new(library::Libraries::load(
+                paths::library_dir(app.handle()),
+                Some(writer.clone()),
+                Some(app.handle().clone()),
+            )));
             let tx = backend::spawn(app.handle().clone(), writes, remote_setup(app.handle(), &writer));
             // A show path on the command line (e.g. a show file opened in the file
             // manager) is opened right away: no show is open yet to ask about.
             let cwd = std::env::current_dir().unwrap_or_default();
             let cli = show_arg(std::env::args().skip(1), &cwd);
+            app.manage(StartupLibrary(Mutex::new(library_arg(std::env::args().skip(1), &cwd))));
             let settings = backend::settings_path(app.handle());
             // Through the writer, like every other write of the settings file, so
             // they cannot interleave. Read before anything is queued.
@@ -614,6 +650,22 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_show,
             startup_show,
+            startup_library,
+            library::libraries,
+            library::library,
+            library::library_presets,
+            library::inspect_library,
+            library::install_library,
+            library::remove_library,
+            library::remove_library_file,
+            library::rescan_libraries,
+            library::set_library_enabled,
+            library::set_preset_favorite,
+            library::open_library_folder,
+            library::create_library,
+            library::duplicate_library,
+            library::save_library,
+            library::export_library,
             new_show,
             save_show,
             get_show,
@@ -694,5 +746,17 @@ mod tests {
         assert_eq!(show_arg(args(&["/shows/a.jqshow"]), cwd), Some(PathBuf::from("/shows/a.jqshow")));
         assert_eq!(show_arg(args(&["notes.txt", "show.jq", "fakejqshow"]), cwd), None);
         assert_eq!(show_arg(args(&[]), cwd), None);
+    }
+
+    #[test]
+    fn library_arg_finds_the_library_file() {
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let cwd = Path::new("/home/op");
+        assert_eq!(
+            library_arg(args(&["Downloads/x32.jqlibrary"]), cwd),
+            Some(cwd.join("Downloads/x32.jqlibrary"))
+        );
+        assert_eq!(library_arg(args(&["/shows/a.jqshow"]), cwd), None);
+        assert_eq!(show_arg(args(&["/l/x32.jqlibrary"]), cwd), None);
     }
 }

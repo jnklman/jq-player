@@ -6,6 +6,8 @@
 
   import { api, type LocalSettings } from '../lib/api';
   import { AudioSetup } from '../lib/audioSetup.svelte';
+  import { errorText } from '../lib/errors';
+  import { deviceDetail } from '../lib/format';
   import { t } from '../lib/i18n/index.svelte';
   import { liveNumber } from '../lib/input';
   import { positiveOrNull } from '../lib/settings';
@@ -45,6 +47,8 @@
     applying = false;
     // What the backend runs now, also after a refusal (e.g. while cues run); a copy, the view is the store's.
     draft = structuredClone((applied ?? ui.view!).settings);
+    // A refused host change goes back to the old host: list its devices again.
+    setup.follow();
   }
 
   function openSettings() {
@@ -63,9 +67,9 @@
 <div class="flex flex-col gap-1">
   <span class="font-medium">{t('header.audio_title')}</span>
   {#if view.audio_error}
-    <span class="text-xs text-stop-soft">{t('header.audio_unavailable', { error: view.audio_error })}</span>
+    <span class="text-xs text-stop-soft">{t('header.audio_unavailable', { error: errorText(view.audio_error) })}</span>
   {:else}
-    <span class="text-xs wrap-break-word text-fg-2">{view.audio.device_detail}</span>
+    <span class="text-xs wrap-break-word text-fg-2">{deviceDetail(view.audio.device_detail)}</span>
     <span class="{hint} tabular-nums">
       {view.audio.host} · {view.audio.sample_rate} Hz · {t('header.channels', { count: view.audio.channels })}
       {#if view.audio_frames !== null}· {t('device.frames', {
@@ -74,9 +78,9 @@
         })}{/if}
     </span>
     {#if view.audio_lost}
-      <span class="text-xs whitespace-pre-line text-stop-soft"
-        >{t('header.audio_lost', { reason: view.audio_lost })}</span
-      >
+      <span class="text-xs whitespace-pre-line text-stop-soft">
+        {t('header.audio_lost', { reason: errorText(view.audio_lost) })}
+      </span>
     {/if}
   {/if}
 </div>
@@ -103,11 +107,11 @@
         class="min-w-0 grow"
         aria-label={t('midi_fields.device')}
         value={draft.device ?? ''}
-        tip={setup.selectedDevice?.description}
+        tip={setup.selectedDevice && deviceDetail(setup.selectedDevice.description)}
         disabled={fieldsLocked || setup.loading}
         options={setup.deviceOptions}
         onchange={(device) => {
-          draft.device = device || null;
+          setup.setDevice(device);
           void apply();
         }}
       />

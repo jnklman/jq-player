@@ -1,6 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use jq_i18n::t;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -494,28 +493,6 @@ impl Chord {
     pub fn same(&self, other: &Chord) -> bool {
         (&self.code, self.ctrl, self.shift, self.alt) == (&other.code, other.ctrl, other.shift, other.alt)
     }
-
-    /// How it is shown in messages, e.g. "Strg+Umschalt+F5".
-    pub fn text(&self) -> String {
-        let mut text = String::new();
-        let modifiers =
-            [(self.ctrl, t!("key.ctrl")), (self.alt, t!("key.alt")), (self.shift, t!("key.shift"))];
-        for (on, name) in modifiers {
-            if on {
-                text.push_str(&name);
-                text.push('+');
-            }
-        }
-        let code = self.code.as_str();
-        let key = match code {
-            "Space" => t!("key.space"),
-            "Escape" => "Esc".to_string(),
-            _ if !self.label.trim().is_empty() => self.label.to_uppercase(),
-            _ => code.strip_prefix("Key").or(code.strip_prefix("Digit")).unwrap_or(code).to_string(),
-        };
-        text.push_str(&key);
-        text
-    }
 }
 
 impl PartialEq for Chord {
@@ -579,8 +556,36 @@ pub struct Cue {
     /// Cues with the same link share everything [`Cue::copy_shared`] copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<LinkId>,
+    /// The library preset the cue was made from. Only a note of its origin:
+    /// the cue holds all of its data, and nothing that plays, checks or
+    /// edits the show reads a library.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub preset: Option<PresetRef>,
     #[serde(flatten)]
     pub kind: CueKind,
+}
+
+/// The preset of a cue library a cue was made from, with the parameters it
+/// was filled in with; lets the cue be reset to the preset or updated from a
+/// newer revision of it while the library is installed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PresetRef {
+    /// The library's id.
+    pub library: Uuid,
+    /// The preset's id within the library.
+    pub preset: String,
+    /// The preset's revision the cue was made from or last updated to.
+    pub revision: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,
+}
+
+/// A preset parameter's value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ParamValue {
+    Number(f64),
+    Text(String),
 }
 
 impl Cue {
@@ -689,15 +694,17 @@ impl Cue {
             release_trigger: _,
             others: _,
             link: _,
+            preset,
             kind,
         } = from;
         self.pre_wait = *pre_wait;
+        self.preset.clone_from(preset);
         self.kind.clone_from(kind);
     }
 
     /// True if `other` has the same shared part.
     pub fn shares_with(&self, other: &Cue) -> bool {
-        self.pre_wait == other.pre_wait && self.kind == other.kind
+        self.pre_wait == other.pre_wait && self.preset == other.preset && self.kind == other.kind
     }
 
     pub fn new(kind: CueKind) -> Self {
@@ -717,6 +724,7 @@ impl Cue {
             release_trigger: false,
             others: None,
             link: None,
+            preset: None,
             kind,
         }
     }
@@ -1102,6 +1110,11 @@ pub struct SoundCue {
     /// Repeats of the start–end range; ignored while the cue has vamps.
     #[serde(default, rename = "loop", skip_serializing_if = "omit_in_file")]
     pub loop_mode: LoopMode,
+    /// Seconds (file time) between two passes of the loop: silence after
+    /// each pass, or, negative, the next pass starts this long before the
+    /// current one ends and both overlap (by at most half the range).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub loop_delay: f64,
     /// Regions repeated until a devamp cue releases them, in file order.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub vamps: Vec<Vamp>,
@@ -1136,6 +1149,12 @@ impl SoundCue {
         self.file.is_empty()
     }
 
+    /// Seconds (file time) each jump back of the loop over a range of
+    /// `range` seconds adds: the delay, an overlap of at most half the range.
+    pub fn pass_delay(&self, range: f64) -> f64 {
+        if self.loop_delay.is_finite() { self.loop_delay.max(-range / 2.0) } else { 0.0 }
+    }
+
     pub fn new(file: impl Into<String>) -> Self {
         Self {
             file: file.into(),
@@ -1146,6 +1165,7 @@ impl SoundCue {
             start: 0.0,
             end: None,
             loop_mode: LoopMode::Off,
+            loop_delay: 0.0,
             vamps: Vec::new(),
             marks: Vec::new(),
             fade_in: 0.0,
@@ -1490,6 +1510,17 @@ pub struct NetDevice {
     /// IP address (or host name; resolving it may take a moment).
     pub host: String,
     pub port: u16,
+    /// The library device template this device was made from; cues from
+    /// that library's presets go to it.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub template: Option<DeviceTemplateRef>,
+}
+
+/// A device template of a cue library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceTemplateRef {
+    pub library: Uuid,
+    pub device: String,
 }
 
 /// Sends OSC messages over UDP to one device.
@@ -2251,16 +2282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_names_its_key_and_modifiers() {
-        assert_eq!(Chord::new("KeyF", "f").ctrl().shift().text(), "Ctrl+Shift+F");
-        let mut alt = Chord::new("Digit1", "");
-        alt.alt = true;
-        assert_eq!(alt.text(), "Alt+1", "the code without its prefix when no label was recorded");
-        assert_eq!(Chord::new("F5", " ").text(), "F5", "a blank label counts as none");
-        assert_eq!(Chord::new("Space", " ").text(), "Space");
-        assert_eq!(Chord::new("Escape", "Escape").text(), "Esc");
-        assert_eq!(Chord::new("KeyY", "z").ctrl().text(), "Ctrl+Z", "the recorded layout's letter");
-
+    fn a_chord_is_the_same_key_whatever_its_label() {
         assert!(
             Chord::new("KeyY", "z").same(&Chord::new("KeyY", "y")),
             "the label does not make another key"

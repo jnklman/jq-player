@@ -29,6 +29,12 @@ describe('a running cue', () => {
     expect(at({ item: { index: 1, file: 0, count: 3 } }).info).toBe('2/3');
     expect(at({ pass: { pass: 2, count: 4, vamp: null } }).info).toBe('Loop 2/4');
     expect(at({ looping: true })).toMatchObject({ info: 'Loop', vamp: true });
+    // Between two loop passes the bar shows the silence.
+    expect(at({ progress: 1, loop_gap: { remaining: 1.25, progress: 0.4 } })).toMatchObject({
+      info: 'Pause 1.3 s',
+      progress: 0.4,
+      silent: true,
+    });
   });
 
   it('shows fades, playlist gaps and pre-waits', () => {
@@ -119,7 +125,7 @@ describe('a resting cue', () => {
     const osc = (device: string | null) =>
       ({ ...wait('o'), type: 'osc', device, messages: [{ address: '/go', args: [] }] }) as unknown as Cue;
     showing([], {}, {});
-    ui.view!.show.devices = [{ id: 'd', name: 'Desk', host: 'x', port: 1 }];
+    ui.view!.show.devices = [{ id: 'd', name: 'Desk', host: 'x', port: 1, template: null }];
     expect(cueStatus(midi([]))).toEqual({ text: '0 messages', bad: true });
     expect(cueStatus(midi([{ kind: 'program_change', channel: 0, program: 3 }])).text).toBe('PC 3 · Channel 1');
     expect(cueStatus(midi([{}, {}])).text).toBe('2 messages');
@@ -156,8 +162,8 @@ describe('cueWarnings', () => {
     showing([s, g, p], {
       s: {
         missing: true,
-        timing: [{ kind: 'end_past_file', message: 'End past file' }],
-        problems: ['Unknown output'],
+        timing: [{ kind: 'end_past_file' }],
+        problems: [{ kind: 'output_unknown', output: 'gone' }],
         case_mismatch: 'S.WAV',
         level_silenced: true,
         level_capped: true,
@@ -167,8 +173,8 @@ describe('cueWarnings', () => {
     });
     expect(cueWarnings(s)).toEqual([
       'File missing',
-      'End past file',
-      'Unknown output',
+      'End is behind the end of the file',
+      'Output “gone” does not exist in the show – plays on channels 1/2',
       expect.stringContaining('S.WAV'),
       "Level below the show's minimum (−60.0 dB): the cue is silent",
       "Level above the show's maximum: plays at +6.0 dB",

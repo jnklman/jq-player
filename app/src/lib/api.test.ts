@@ -63,6 +63,26 @@ describe('commands', () => {
       [() => api.setOwnKeys(null), 'set_own_keys', { keys: null }],
       [() => api.setRemotePreview('c1', true), 'set_remote_preview', { id: 'c1', allowed: true }],
       [() => api.localPreview('a'), 'local_preview', { cue: 'a' }],
+      [() => api.startupLibrary(), 'startup_library', {}],
+      [() => api.libraries(), 'libraries', {}],
+      [() => api.library('l'), 'library', { id: 'l' }],
+      [() => api.libraryPresets(['l']), 'library_presets', { ids: ['l'] }],
+      [() => api.inspectLibrary('/x.jqlibrary'), 'inspect_library', { path: '/x.jqlibrary' }],
+      [() => api.installLibrary('/x.jqlibrary'), 'install_library', { path: '/x.jqlibrary' }],
+      [() => api.removeLibrary('l'), 'remove_library', { id: 'l' }],
+      [() => api.removeLibraryFile('x.jqlibrary'), 'remove_library_file', { file: 'x.jqlibrary' }],
+      [() => api.rescanLibraries(), 'rescan_libraries', {}],
+      [() => api.setLibraryEnabled('l', false), 'set_library_enabled', { id: 'l', enabled: false }],
+      [
+        () => api.setPresetFavorite('l', 'p', true),
+        'set_preset_favorite',
+        { library: 'l', preset: 'p', favorite: true },
+      ],
+      [() => api.openLibraryFolder(), 'open_library_folder', {}],
+      [() => api.createLibrary({ en: 'Mine' }, 'Op'), 'create_library', { name: { en: 'Mine' }, author: 'Op' }],
+      [() => api.duplicateLibrary('l', { en: 'Copy' }), 'duplicate_library', { id: 'l', name: { en: 'Copy' } }],
+      [() => api.saveLibrary({ id: 'l' } as never), 'save_library', { library: { id: 'l' } }],
+      [() => api.exportLibrary('l', '/x.jqlibrary'), 'export_library', { id: 'l', path: '/x.jqlibrary' }],
     ];
     for (const [call, cmd, args] of calls) {
       backend.calls = [];

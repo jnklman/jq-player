@@ -8,6 +8,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { liveNumber } from '../../lib/input';
   import { ACTION_NAMES, keyText } from '../../lib/keys.svelte';
+  import { noticeText } from '../../lib/notices';
   import { remoteRoleOptions } from '../../lib/options';
   import { positiveOrNull } from '../../lib/settings';
   import { attempt, ui } from '../../lib/store.svelte';
@@ -59,7 +60,11 @@
         {t('remote_tab.enable')}
       </Label>
       <span class="{hint} {status?.error ? 'text-stop-soft' : listening ? 'text-go' : ''}">
-        {status?.error ?? (listening ? t('remote_tab.listening', { port: listening }) : t('remote_tab.not_listening'))}
+        {status?.error
+          ? noticeText({ level: 'error', ...status.error })
+          : listening
+            ? t('remote_tab.listening', { port: listening })
+            : t('remote_tab.not_listening')}
       </span>
     </SettingRow>
     <SettingRow label={t('midi_tab.port')} keywords={t('remote_tab.port_keywords')}>
@@ -115,15 +120,15 @@
       {#each requests as client (client.id)}
         <SettingRow label={client.name} keywords={t('remote_tab.device_keywords')}>
           <div class="flex flex-wrap items-center gap-2">
-            <Button size="sm" onclick={() => attempt(api.setRemoteClient(client.id, 'view'))}
-              >{t('remote_tab.let_view')}</Button
-            >
-            <Button size="sm" onclick={() => attempt(api.setRemoteClient(client.id, 'control'))}
-              >{t('remote_tab.let_control')}</Button
-            >
-            <Button size="sm" variant="destructive" onclick={() => attempt(api.removeRemoteClient(client.id))}
-              >{t('remote_tab.decline')}</Button
-            >
+            <Button size="sm" onclick={() => attempt(api.setRemoteClient(client.id, 'view'))}>
+              {t('remote_tab.let_view')}
+            </Button>
+            <Button size="sm" onclick={() => attempt(api.setRemoteClient(client.id, 'control'))}>
+              {t('remote_tab.let_control')}
+            </Button>
+            <Button size="sm" variant="destructive" onclick={() => attempt(api.removeRemoteClient(client.id))}>
+              {t('remote_tab.decline')}
+            </Button>
           </div>
           <span class={hint}>
             {client.address ?? ''}{#if client.known_name}
@@ -158,12 +163,14 @@
             <Button
               size="sm"
               aria-label={t('remote_tab.host_keys_of', { name: client.name })}
-              onclick={() => attempt(api.setRemoteKeys(client.id, null))}>{t('remote_tab.host_keys')}</Button
+              onclick={() => attempt(api.setRemoteKeys(client.id, null))}
             >
+              {t('remote_tab.host_keys')}
+            </Button>
           {/if}
-          <Button size="sm" variant="destructive" onclick={() => attempt(api.removeRemoteClient(client.id))}
-            >{t('remote_tab.remove')}</Button
-          >
+          <Button size="sm" variant="destructive" onclick={() => attempt(api.removeRemoteClient(client.id))}>
+            {t('remote_tab.remove')}
+          </Button>
         </div>
         <span class={[hint, client.connected && 'text-go']}>{seen(client)}</span>
         {#if client.keys}<span class={hint}>{ownKeys(client.keys)}</span>{/if}

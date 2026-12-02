@@ -6,7 +6,8 @@ import { t } from './i18n/index.svelte';
 import { ACTION_NAMES, isFixed, keyText, sameChord } from './keys.svelte';
 
 /** The tabs of the settings dialog. */
-export type SettingsTab = 'device' | 'routing' | 'show' | 'keys' | 'midi' | 'osc' | 'remote' | 'ui' | 'media';
+export type SettingsTab =
+  'device' | 'routing' | 'show' | 'keys' | 'midi' | 'osc' | 'remote' | 'library' | 'ui' | 'media';
 
 /** The tabs in the order of the dialog, grouped under a heading each. */
 export const SETTINGS_GROUPS: { title: string; tabs: { id: SettingsTab; title: string }[] }[] = [
@@ -71,6 +72,12 @@ export const SETTINGS_GROUPS: { title: string; tabs: { id: SettingsTab; title: s
           return t('settings.tab.remote');
         },
       },
+      {
+        id: 'library',
+        get title() {
+          return t('settings.tab.library');
+        },
+      },
     ],
   },
   {
@@ -109,6 +116,8 @@ const TAB_FIELDS: Record<SettingsTab, (keyof LocalSettings)[]> = {
   midi: ['midi_port', 'msc_device', 'midi_out'],
   osc: ['osc_listen', 'osc_hosts'],
   remote: ['remote'],
+  // Applies at once, apart from the draft.
+  library: [],
   ui: ['language', 'open_last', 'wheel', 'escape', 'focus_warning', 'check_updates'],
   media: ['media_watch'],
 };

@@ -3,6 +3,7 @@
 
   import ArrowLineDown from '~icons/ph/arrow-line-down-bold';
   import ArrowLineUp from '~icons/ph/arrow-line-up-bold';
+  import Books from '~icons/ph/books-bold';
   import Checks from '~icons/ph/checks-bold';
   import Clipboard from '~icons/ph/clipboard-bold';
   import Copy from '~icons/ph/copy-bold';
@@ -39,6 +40,7 @@
     placeBeforeSelection,
     renumber,
     replaceSoundFile,
+    savePresetFrom,
     selectEveryCue,
     toggleGroup,
     unlinkCues,
@@ -47,6 +49,7 @@
   import { canLink, cueLabel, isPlaceholder } from '../../lib/cue';
   import { addIcons } from '../../lib/cueIcons';
   import { t } from '../../lib/i18n/index.svelte';
+  import { canSaveAsPreset } from '../../lib/presetDraft';
   import { allCues, cueById, cues, selection, ui } from '../../lib/store.svelte';
 
   // Content of the cue list's context menu (edit mode): the actions of its
@@ -116,19 +119,19 @@
 
   <ContextMenu.Separator />
   <ContextMenu.Item disabled={selected.length === 0} onSelect={() => copyCues()}>
-    <Copy class="text-muted-foreground" />{t('cuemenu.copy')}<ContextMenu.Shortcut
-      >{t('key.ctrl')} + C</ContextMenu.Shortcut
-    >
+    <Copy class="text-muted-foreground" />{t('cuemenu.copy')}<ContextMenu.Shortcut>
+      {t('key.ctrl')} + C
+    </ContextMenu.Shortcut>
   </ContextMenu.Item>
   <ContextMenu.Item disabled={selected.length === 0} onSelect={() => cutCues()}>
-    <Scissors class="text-muted-foreground" />{t('cuemenu.cut')}<ContextMenu.Shortcut
-      >{t('key.ctrl')} + X</ContextMenu.Shortcut
-    >
+    <Scissors class="text-muted-foreground" />{t('cuemenu.cut')}<ContextMenu.Shortcut>
+      {t('key.ctrl')} + X
+    </ContextMenu.Shortcut>
   </ContextMenu.Item>
   <ContextMenu.Item disabled={!view.can_paste} onSelect={() => pasteCues()}>
-    <Clipboard class="text-muted-foreground" />{t('cuemenu.paste')}<ContextMenu.Shortcut
-      >{t('key.ctrl')} + V</ContextMenu.Shortcut
-    >
+    <Clipboard class="text-muted-foreground" />{t('cuemenu.paste')}<ContextMenu.Shortcut>
+      {t('key.ctrl')} + V
+    </ContextMenu.Shortcut>
   </ContextMenu.Item>
   <ContextMenu.Item inset disabled={!view.can_paste || selected.length === 0} onSelect={() => pasteOverCues()}>
     {t('cuemenu.paste_replace')}
@@ -173,11 +176,15 @@
     </ContextMenu.SubContent>
   </ContextMenu.Sub>
 
+  <ContextMenu.Item disabled={!canSaveAsPreset(single)} onSelect={() => single && savePresetFrom(single.id)}>
+    <Books class="text-muted-foreground" />{t('cuemenu.save_preset')}
+  </ContextMenu.Item>
+
   <ContextMenu.Separator />
   <ContextMenu.Item disabled={!cues().length} onSelect={selectEveryCue}>
-    <Checks class="text-muted-foreground" />{t('cuemenu.select_all')}<ContextMenu.Shortcut
-      >{t('key.ctrl')} + A</ContextMenu.Shortcut
-    >
+    <Checks class="text-muted-foreground" />{t('cuemenu.select_all')}<ContextMenu.Shortcut>
+      {t('key.ctrl')} + A
+    </ContextMenu.Shortcut>
   </ContextMenu.Item>
   <ContextMenu.Item disabled={!cues().length} onSelect={renumber}>
     <ListNumbers class="text-muted-foreground" />{t('cuemenu.renumber')}

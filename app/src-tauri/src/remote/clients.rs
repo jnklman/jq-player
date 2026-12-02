@@ -10,12 +10,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use jq_core::Notice;
 use jq_core::keys::KeyBinding;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 use super::protocol::{Role, check_remote_keys};
+use crate::error::{AppError, Error};
 
 /// At most this many join requests in [`JOIN_WINDOW`], and this many waiting
 /// for an answer: a stray script on the network must not flood the host.
@@ -87,7 +89,7 @@ pub struct RemoteStatus {
     /// Port the server listens on; `None` = off.
     pub listening: Option<u16>,
     /// Why it is not listening although it should.
-    pub error: Option<String>,
+    pub error: Option<Notice>,
     /// Let-in devices first, then requests, each in the order they came.
     pub clients: Vec<ClientInfo>,
 }
@@ -134,7 +136,7 @@ struct Inner {
     entries: Vec<Entry>,
     joins: VecDeque<Instant>,
     listening: Option<u16>,
-    error: Option<String>,
+    error: Option<Notice>,
 }
 
 type Changed = Box<dyn Fn(&RemoteStatus) + Send + Sync>;
@@ -207,7 +209,7 @@ impl Registry {
     }
 
     /// Whether the server listens, and why not.
-    pub fn set_server(&self, listening: Option<u16>, error: Option<String>) {
+    pub fn set_server(&self, listening: Option<u16>, error: Option<Notice>) {
         self.update(false, |inner| {
             inner.listening = listening;
             inner.error = error;
@@ -216,7 +218,7 @@ impl Registry {
 
     /// A device asks to join as `name`: a new request with a new token, or
     /// an error if there were too many lately.
-    pub fn join(&self, name: &str, address: Option<String>) -> Result<(String, Lookup), String> {
+    pub fn join(&self, name: &str, address: Option<String>) -> Result<(String, Lookup), Error> {
         let name = clean_name(name)?;
         let now = Instant::now();
         let result = self.update(false, |inner| {
@@ -225,7 +227,7 @@ impl Registry {
             }
             let pending = inner.entries.iter().filter(|e| e.pending).count();
             if inner.joins.len() >= MAX_JOINS || pending >= MAX_PENDING {
-                return Err(jq_i18n::t!("remote.too_many_requests"));
+                return Err(AppError::RemoteTooManyRequests.into());
             }
             inner.joins.push_back(now);
             let token = random_hex(32);
@@ -269,16 +271,13 @@ impl Registry {
     }
 
     /// Lets device `id` in as `role` (a request), or changes its role.
-    pub fn set_role(&self, id: &str, role: Role) -> Result<(), String> {
+    pub fn set_role(&self, id: &str, role: Role) -> Result<(), Error> {
         if role == Role::Pending {
-            return Err(jq_i18n::t!("remote.bad_role"));
+            return Err(AppError::RemoteBadRole.into());
         }
         self.update(true, |inner| {
-            let entry = inner
-                .entries
-                .iter_mut()
-                .find(|e| e.stored.id == id)
-                .ok_or_else(|| jq_i18n::t!("remote.unknown_client"))?;
+            let entry =
+                inner.entries.iter_mut().find(|e| e.stored.id == id).ok_or(AppError::RemoteUnknownClient)?;
             entry.stored.role = role;
             entry.pending = false;
             entry.role.send_replace(Some(role));
@@ -288,7 +287,7 @@ impl Registry {
 
     /// Gives device `id` keys of its own, or (`None`) the host's again. Only
     /// a let-in device: a request has no say yet.
-    pub fn set_keys(&self, id: &str, keys: Option<Vec<KeyBinding>>) -> Result<(), String> {
+    pub fn set_keys(&self, id: &str, keys: Option<Vec<KeyBinding>>) -> Result<(), Error> {
         if let Some(keys) = &keys {
             check_remote_keys(keys)?;
         }
@@ -296,7 +295,7 @@ impl Registry {
     }
 
     /// Lets device `id` preview cues, or no longer.
-    pub fn set_preview(&self, id: &str, allowed: bool) -> Result<(), String> {
+    pub fn set_preview(&self, id: &str, allowed: bool) -> Result<(), Error> {
         self.change_let_in(id, |stored| stored.preview = allowed)
     }
 
@@ -307,13 +306,13 @@ impl Registry {
 
     /// Changes a let-in device (a request has no say yet), keeps it and
     /// tells its pages.
-    fn change_let_in(&self, id: &str, change: impl FnOnce(&mut StoredClient)) -> Result<(), String> {
+    fn change_let_in(&self, id: &str, change: impl FnOnce(&mut StoredClient)) -> Result<(), Error> {
         self.update(true, |inner| {
             let entry = inner
                 .entries
                 .iter_mut()
                 .find(|e| e.stored.id == id && !e.pending)
-                .ok_or_else(|| jq_i18n::t!("remote.unknown_client"))?;
+                .ok_or(AppError::RemoteUnknownClient)?;
             change(&mut entry.stored);
             let now = entry.stored.options();
             entry.options.send_if_modified(|options| {
@@ -327,9 +326,9 @@ impl Registry {
 
     /// Removes device `id` (or turns down its request); its connections are
     /// closed and its token is worth nothing from now on.
-    pub fn remove(&self, id: &str) -> Result<(), String> {
+    pub fn remove(&self, id: &str) -> Result<(), Error> {
         let pending = self.lock().entries.iter().find(|e| e.stored.id == id).map(|e| e.pending);
-        let Some(pending) = pending else { return Err(jq_i18n::t!("remote.unknown_client")) };
+        let Some(pending) = pending else { return Err(AppError::RemoteUnknownClient.into()) };
         self.update(!pending, |inner| {
             if let Some(at) = inner.entries.iter().position(|e| e.stored.id == id) {
                 inner.entries.remove(at).role.send_replace(None);
@@ -386,10 +385,10 @@ fn stored(inner: &Inner) -> Vec<StoredClient> {
     inner.entries.iter().filter(|e| !e.pending).map(|e| e.stored.clone()).collect()
 }
 
-fn clean_name(name: &str) -> Result<String, String> {
+fn clean_name(name: &str) -> Result<String, Error> {
     let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
     if name.is_empty() {
-        return Err(jq_i18n::t!("remote.name_missing"));
+        return Err(AppError::RemoteNameMissing.into());
     }
     Ok(name)
 }

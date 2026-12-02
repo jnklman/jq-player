@@ -180,7 +180,7 @@
       />
     </div>
   </div>
-  <Button variant="ghost" size="icon-sm" class="shrink-0" aria-label={t('remote.listen_close')} onclick={onclose}
-    ><XMark /></Button
-  >
+  <Button variant="ghost" size="icon-sm" class="shrink-0" aria-label={t('remote.listen_close')} onclick={onclose}>
+    <XMark />
+  </Button>
 </div>

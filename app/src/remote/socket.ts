@@ -42,7 +42,7 @@ type ServerFrame =
   | { type: 'role'; role: Role }
   | { type: 'options'; keys: KeyBinding[] | null; preview: boolean }
   | { type: 'event'; name: string; payload: unknown }
-  | { type: 'reply'; id: number; ok?: unknown; err?: string }
+  | { type: 'reply'; id: number; ok?: unknown; err?: unknown }
   | { type: 'ping' };
 
 /** Close code of a removed device (`CLOSE_REMOVED` in `server.rs`). */

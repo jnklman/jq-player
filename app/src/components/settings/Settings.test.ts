@@ -55,7 +55,7 @@ function showView(extra: Parameters<typeof view>[1] = {}) {
       ...extra.settings,
     },
     show: {
-      devices: [{ id: 'd', name: 'Desk', host: '10.0.0.2', port: 53000 }],
+      devices: [{ id: 'd', name: 'Desk', host: '10.0.0.2', port: 53000, template: null }],
       ...extra.show,
     },
   });
@@ -252,10 +252,13 @@ describe('Media and MIDI tabs', () => {
   });
 
   it('marks the web remote tab when its server could not start', async () => {
-    ui.remoteStatus = { listening: null, error: 'Port 8642 taken', clients: [] };
+    const error = { kind: 'remote_listen_failed', port: 8642, error: 'Address in use' } as const;
+    ui.remoteStatus = { listening: null, error, clients: [] };
     const { dialog, user } = await open();
     await openTab(user, dialog, 'remote');
-    expect(within(dialog).getAllByText('Port 8642 taken').length).toBeGreaterThan(0);
+    expect(
+      within(dialog).getAllByText('The web remote on port 8642 is not possible: Address in use').length,
+    ).toBeGreaterThan(0);
   });
 
   it('shows why MIDI ports failed, and leads to the shortcuts', async () => {

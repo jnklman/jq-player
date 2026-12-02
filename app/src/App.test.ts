@@ -254,12 +254,12 @@ describe('questions', () => {
   it('shows notices until they are dismissed', async () => {
     await loadShow(showView());
     const { user } = await renderUi(App);
-    await backend.emit('notice', { level: 'error', message: 'Device lost' });
-    await backend.emit('notice', { level: 'warning', message: 'Slow disk' });
+    await backend.emit('notice', { level: 'error', kind: 'audio_unavailable', error: 'Device lost' });
+    await backend.emit('notice', { level: 'warning', kind: 'underrun', file: 'rain.wav', ms: 20 });
     const [first] = screen.getAllByRole('button', { name: 'Dismiss message' });
     await user.click(first);
-    expect(screen.queryByText('Device lost')).toBeNull();
-    expect(screen.getByText('Slow disk')).toBeInTheDocument();
+    expect(screen.queryByText('Audio output not available: Device lost')).toBeNull();
+    expect(screen.getByText(/^rain\.wav: 20 ms of silence/)).toBeInTheDocument();
   });
 });
 
@@ -301,7 +301,7 @@ describe('dialogs', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Apply' }));
     await settle();
     expect(lastEdit('set_devices')!.devices).toEqual([
-      { id: expect.any(String), name: 'Lighting desk', host: '192.168.1.20', port: 53000 },
+      { id: expect.any(String), name: 'Lighting desk', host: '192.168.1.20', port: 53000, template: null },
     ]);
   });
 

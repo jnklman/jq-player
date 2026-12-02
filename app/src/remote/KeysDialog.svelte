@@ -59,9 +59,9 @@
   <Dialog.Content class="max-w-xl">
     <Dialog.Header>
       <Dialog.Title>{t('remote.keys_title')}</Dialog.Title>
-      <Dialog.Close class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} aria-label={t('common.close')}
-        ><XMark /></Dialog.Close
-      >
+      <Dialog.Close class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} aria-label={t('common.close')}>
+        <XMark />
+      </Dialog.Close>
     </Dialog.Header>
     <div class="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3">
       <Label class={check}>

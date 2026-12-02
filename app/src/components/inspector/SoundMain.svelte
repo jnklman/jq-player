@@ -11,7 +11,8 @@
   import { fmtTime } from '../../lib/format';
   import { t } from '../../lib/i18n/index.svelte';
   import { roundMs } from '../../lib/input';
-  import { loopOptions } from '../../lib/options';
+  import { loopKind, loopOptions } from '../../lib/options';
+  import { timingText } from '../../lib/problems';
   import { nextMarkAt, nextVamp } from '../../lib/soundTimes';
   import { importFor, ui } from '../../lib/store.svelte';
   import { hint } from '../../lib/ui';
@@ -22,6 +23,7 @@
   import FieldGroup from './FieldGroup.svelte';
   import FieldRow from './FieldRow.svelte';
   import CountRow from './fields/CountRow.svelte';
+  import NumberRow from './fields/NumberRow.svelte';
 
   // The first tab of sound cues: file and waveform, range and fades, loop, vamps and marks. With several
   // sound cues only what they all can share (range, fades, loop).
@@ -31,6 +33,7 @@
   const start = $derived(edit.value<number>('start'));
   const end = $derived(edit.value<number | null>('end'));
   const vamps = $derived(edit.cues.some((other) => other.type === 'sound' && other.vamps.length > 0));
+  const looping = $derived(!vamps && edit.cues.some((other) => loopKind(other) !== 'off'));
   // Previewing never touches the show, so it works in show mode too.
   const preview = $derived(cue && ui.runtime?.preview?.cue === cue.id ? ui.runtime.preview : null);
 
@@ -82,8 +85,9 @@
           </span>
         {/if}
         {#if info?.case_mismatch}
-          <span class="text-xs text-stop-soft">{t('inspector.notice.case_mismatch', { name: info.case_mismatch })}</span
-          >
+          <span class="text-xs text-stop-soft">
+            {t('inspector.notice.case_mismatch', { name: info.case_mismatch })}
+          </span>
         {/if}
         {#if !info?.missing && !info?.importing}
           <Waveform
@@ -124,8 +128,8 @@
         onchange={(value) => edit.set({ end: value })}
       />
     </span>
-    {#each info?.timing ?? [] as warning (warning.message)}
-      <span class="text-xs text-stop-soft">{warning.message}</span>
+    {#each (info?.timing ?? []).map(timingText) as warning (warning)}
+      <span class="text-xs text-stop-soft">{warning}</span>
     {/each}
   </FieldRow>
   <FadeRows {edit} />
@@ -143,6 +147,11 @@
   >
     {#if vamps && cue}<span class={hint}>{t('sound_main.vamps_no_loop')}</span>{/if}
   </CountRow>
+  {#if looping}
+    <NumberRow {edit} key="loop_delay" label={t('sound_main.loop_delay')} unit="s" step={0.1}>
+      <span class={hint}>{t('sound_main.loop_delay_hint')}</span>
+    </NumberRow>
+  {/if}
   {#if cue}
     <FieldRow label={t('sound_main.vamps')}>
       {#each cue.vamps as vamp, i (i)}
@@ -170,16 +179,20 @@
             size="icon-sm"
             class="shrink-0 text-base"
             aria-label={t('sound_main.vamp_remove', { number: i + 1 })}
-            onclick={() => edit.set({ vamps: cue.vamps.filter((_, index) => index !== i) })}><XMark /></Button
+            onclick={() => edit.set({ vamps: cue.vamps.filter((_, index) => index !== i) })}
           >
+            <XMark />
+          </Button>
         </div>
       {/each}
       <Button
         size="sm"
         class="self-start"
         disabled={!newVamp}
-        onclick={() => newVamp && edit.set({ vamps: [...cue.vamps, newVamp] })}>{t('sound_main.add_vamp')}</Button
+        onclick={() => newVamp && edit.set({ vamps: [...cue.vamps, newVamp] })}
       >
+        {t('sound_main.add_vamp')}
+      </Button>
       <span class={hint}>{t('sound_main.vamp_hint')}</span>
     </FieldRow>
     <FieldRow label={t('sound_main.marks')}>

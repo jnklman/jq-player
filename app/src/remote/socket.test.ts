@@ -76,10 +76,10 @@ describe('RemoteSocket', () => {
       { type: 'call', id: 1, cmd: 'get_show', args: {} },
       { type: 'call', id: 2, cmd: 'action', args: { action: { action: 'go' } } },
     ]);
-    MockSocket.last.frame({ type: 'reply', id: 2, err: 'Not allowed' });
+    MockSocket.last.frame({ type: 'reply', id: 2, err: { kind: 'remote_not_allowed' } });
     MockSocket.last.frame({ type: 'reply', id: 1, ok: { revision: 3, view: null } });
     await expect(shown).resolves.toEqual({ revision: 3, view: null });
-    await expect(refused).rejects.toBe('Not allowed');
+    await expect(refused).rejects.toEqual({ kind: 'remote_not_allowed' });
 
     const states: unknown[] = [];
     const unlisten = await socket.listen('state', (payload) => states.push(payload));
