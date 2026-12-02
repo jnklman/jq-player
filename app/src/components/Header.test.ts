@@ -180,7 +180,7 @@ describe('Header', () => {
     for (const name of ['Host', 'Device', 'Buffer size', 'Channels'])
       expect(within(menu).getByLabelText(name)).toBeDisabled();
     await user.click(within(menu).getByRole('button', { name: 'All audio settings …' }));
-    expect(ui.settingsOpen).toBe(true);
+    expect(ui.settingsOpen).toBe('device');
   });
 
   it('opens a failed device again from the audio menu', async () => {
@@ -194,12 +194,36 @@ describe('Header', () => {
     expect(backend.invoked('set_settings')).toHaveLength(1);
   });
 
+  it('opens the web remote settings from its devices in the header', async () => {
+    await loadShow(showView());
+    ui.remoteStatus = {
+      listening: 8642,
+      error: null,
+      clients: [
+        {
+          id: 'c',
+          name: 'Tablet',
+          role: 'pending',
+          connected: 1,
+          address: null,
+          last_seen: null,
+          known_name: false,
+          keys: null,
+          preview: false,
+        },
+      ],
+    };
+    const { user } = await renderUi(Header);
+    await user.click(screen.getByRole('button', { name: 'Devices of the web remote' }));
+    expect(ui.settingsOpen).toBe('remote');
+  });
+
   it('opens the device settings from the audio menu', async () => {
     await loadShow(showView());
     const { user } = await renderUi(Header);
     await user.click(screen.getByRole('button', { name: 'Audio device: Speakers' }));
     await user.click(within(await popover()).getByRole('button', { name: 'All audio settings …' }));
-    expect(ui.settingsOpen).toBe(true);
+    expect(ui.settingsOpen).toBe('device');
   });
 
   it('has no mode switch while show mode is locked', async () => {

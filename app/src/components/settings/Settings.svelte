@@ -40,6 +40,8 @@
 
   const view = new SettingsView();
   provideSettingsView(view);
+  // Opened for a tab (e.g. the web remote's from the header).
+  if (typeof ui.settingsOpen === 'string') view.tab = ui.settingsOpen;
   let search = $state<HTMLInputElement | null>(null);
   let scroller = $state<HTMLElement | null>(null);
 

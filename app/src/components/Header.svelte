@@ -178,7 +178,7 @@
             ]}
             aria-label={t('header.remote_label')}
             data-tauri-drag-region="false"
-            onclick={() => (ui.settingsOpen = true)}
+            onclick={() => (ui.settingsOpen = 'remote')}
           >
             <DeviceTablet class="size-4" />
             {remoteConnected}{#if remoteWaiting}<span>+{remoteWaiting}</span>{/if}

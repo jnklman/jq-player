@@ -11,6 +11,7 @@ import { untrack } from 'svelte';
 
 import { api, type CueId, events } from './api';
 import type { LayoutState, PanelId, Placement } from './layout.svelte';
+import type { SettingsTab } from './settings';
 import { createShow, openShow, saveShowAs } from './shows';
 import { revealCue, ui } from './store.svelte';
 
@@ -122,6 +123,8 @@ export function serveDialogs(): Promise<UnlistenFn> {
       else void saveShowAs();
     } else if (payload.dialog === 'groupOpen' || payload.dialog === 'waveformOpen') {
       if (typeof payload.value === 'string') ui[payload.dialog] = payload.value;
+    } else if (payload.dialog === 'settingsOpen') {
+      ui.settingsOpen = payload.value as true | SettingsTab;
     } else {
       ui[payload.dialog] = true;
     }

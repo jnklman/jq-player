@@ -30,6 +30,7 @@ import { errorText, isCommandError } from './errors';
 import { setLanguage, t } from './i18n/index.svelte';
 import { noticeKey, noticeText } from './notices';
 import { Revisions } from './revision';
+import type { SettingsTab } from './settings';
 
 export type Mode = 'edit' | 'show';
 
@@ -126,7 +127,8 @@ export const ui = $state({
   marked: [] as CueId[],
   /** Moving end of a Shift range, which runs from `selected` to here; set with `extendSelection`. */
   rangeEnd: null as CueId | null,
-  settingsOpen: false,
+  /** The settings dialog is open; with a tab, it opens on that one (else on the first). */
+  settingsOpen: false as boolean | SettingsTab,
   aboutOpen: false,
   devicesOpen: false,
   outputsOpen: false,
