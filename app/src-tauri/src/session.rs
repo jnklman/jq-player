@@ -2090,16 +2090,14 @@ impl Session {
             }
             EditOp::AddPreset { library, preset, params, index, group } => {
                 let lib = self.libraries.library(library).ok_or(AppError::LibraryNotFound)?;
-                let p = lib.preset(&preset).ok_or(AppError::PresetNotFound)?;
+                let found = lib.preset(&preset).ok_or(AppError::PresetNotFound)?;
                 let lang = jq_i18n::language().code();
-                let mut cue = jq_library::instantiate(&lib, p, &params, lang)
+                let mut cue = jq_library::instantiate(&lib, found, &params, lang)
                     .map_err(|error| AppError::Preset { error })?;
                 let added = preset_devices(self.editor.show(), &lib, &mut cue, true);
                 let to_add = added.clone();
-                self.place_with(group, index, vec![cue], move |s| s.devices.extend(to_add))?;
-                notices.extend(
-                    added.into_iter().map(|d| Notice::LibraryDeviceAdded { name: d.name, port: d.port }),
-                );
+                self.place_with(group, index, vec![cue], move |show| show.devices.extend(to_add))?;
+                notices.extend(devices_added(added));
                 self.libraries.used(PresetKey { library, preset });
             }
             EditOp::ResetToPreset { ids, fields } => {
@@ -2119,45 +2117,33 @@ impl Session {
                     cues.push(reset);
                 }
                 let added = devices.clone();
-                self.editor.change(move |s| {
-                    s.devices.extend(devices);
+                self.editor.change(move |show| {
+                    show.devices.extend(devices);
                     for cue in cues {
-                        if let Some(c) = s.cue_mut(cue.id) {
-                            let link = c.link;
-                            *c = cue;
-                            c.link = link;
-                        }
+                        replace_keeping_link(show, cue);
                     }
                 });
-                notices.extend(
-                    added.into_iter().map(|d| Notice::LibraryDeviceAdded { name: d.name, port: d.port }),
-                );
+                notices.extend(devices_added(added));
             }
             EditOp::SetPresetParams { id, params } => {
                 let show = self.editor.show();
                 let cue = show.cue(id).ok_or(ShowError::CueNotFound)?;
                 let reference = cue.preset.as_ref().ok_or(AppError::NotFromPreset)?;
                 let lib = self.libraries.library(reference.library).ok_or(AppError::LibraryNotFound)?;
-                let p = lib.preset(&reference.preset).ok_or(AppError::PresetNotFound)?;
+                let found = lib.preset(&reference.preset).ok_or(AppError::PresetNotFound)?;
                 let (made, added) = self.made_from(show, reference, Some(&params), true)?;
-                let mut changed = jq_library::apply(cue, &made, Some(&jq_library::param_fields(p)))
+                let mut changed = jq_library::apply(cue, &made, Some(&jq_library::param_fields(found)))
                     .map_err(|error| AppError::Preset { error })?;
                 // Only the parameters changed: an update still waits for the operator.
-                if let Some(r) = changed.preset.as_mut() {
-                    r.revision = reference.revision;
+                if let Some(kept) = changed.preset.as_mut() {
+                    kept.revision = reference.revision;
                 }
                 let to_add = added.clone();
-                self.editor.change(move |s| {
-                    s.devices.extend(to_add);
-                    if let Some(c) = s.cue_mut(id) {
-                        let link = c.link;
-                        *c = changed;
-                        c.link = link;
-                    }
+                self.editor.change(move |show| {
+                    show.devices.extend(to_add);
+                    replace_keeping_link(show, changed);
                 });
-                notices.extend(
-                    added.into_iter().map(|d| Notice::LibraryDeviceAdded { name: d.name, port: d.port }),
-                );
+                notices.extend(devices_added(added));
             }
             EditOp::SavePreset { id, library, draft, link } => {
                 let show = self.editor.show();
@@ -2194,10 +2180,10 @@ impl Session {
                 if ids.iter().any(|id| self.editor.show().cue(*id).is_none()) {
                     return Err(ShowError::CueNotFound.into());
                 }
-                self.editor.change(|s| {
+                self.editor.change(|show| {
                     for id in &ids {
-                        if let Some(c) = s.cue_mut(*id) {
-                            c.preset = None;
+                        if let Some(cue) = show.cue_mut(*id) {
+                            cue.preset = None;
                         }
                     }
                 });
@@ -3483,9 +3469,6 @@ fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue) -> Vec<Cue
     problems
 }
 
-/// A go-to cue's target was deleted or is no longer at the top level, a
-/// control cue has no target left (or a stopwatch cue's stopwatch is gone),
-/// or a loop exit cue waits for the exit of a cue no longer in its target.
 /// Points the OSC cues in `cue` (made from a preset of `lib`, their devices
 /// still the library's template ids) at the show's devices made from those
 /// templates. With `add`, a device is made for each template the show has
@@ -3495,20 +3478,20 @@ fn preset_devices(show: &Show, lib: &jq_library::Library, cue: &mut Cue, add: bo
     let mut map = HashMap::new();
     for template in jq_library::device_templates(cue) {
         let reference = DeviceTemplateRef { library: lib.id, device: template.clone() };
-        let existing = show.devices.iter().find(|d| d.template.as_ref() == Some(&reference));
+        let existing = show.devices.iter().find(|device| device.template.as_ref() == Some(&reference));
         let id = match (existing, lib.device(&template)) {
-            (Some(d), _) => Some(d.id.clone()),
-            (None, Some(t)) if add => {
-                let taken = |id: &str| show.devices.iter().chain(&added).any(|d| d.id == id);
+            (Some(device), _) => Some(device.id.clone()),
+            (None, Some(made_from)) if add => {
+                let taken = |id: &str| show.devices.iter().chain(&added).any(|device| device.id == id);
                 let id = (1..)
-                    .map(|n| if n == 1 { template.clone() } else { format!("{template}-{n}") })
+                    .map(|number| if number == 1 { template.clone() } else { format!("{template}-{number}") })
                     .find(|id| !taken(id))
                     .expect("a free id");
                 added.push(NetDevice {
                     id: id.clone(),
-                    name: t.name.get(jq_i18n::language().code()).to_string(),
+                    name: made_from.name.get(jq_i18n::language().code()).to_string(),
                     host: String::new(),
-                    port: t.port,
+                    port: made_from.port,
                     template: Some(reference),
                 });
                 Some(id)
@@ -3517,10 +3500,27 @@ fn preset_devices(show: &Show, lib: &jq_library::Library, cue: &mut Cue, add: bo
         };
         map.insert(template, id);
     }
-    jq_library::map_devices(cue, &|t| map.get(t).cloned().flatten());
+    jq_library::map_devices(cue, &|template| map.get(template).cloned().flatten());
     added
 }
 
+/// The notices for devices a preset's cues added to the show.
+fn devices_added(added: Vec<NetDevice>) -> impl Iterator<Item = Notice> {
+    added.into_iter().map(|device| Notice::LibraryDeviceAdded { name: device.name, port: device.port })
+}
+
+/// Puts `cue` in the place of the cue with its id, keeping that one's link.
+fn replace_keeping_link(show: &mut Show, cue: Cue) {
+    if let Some(old) = show.cue_mut(cue.id) {
+        let link = old.link;
+        *old = cue;
+        old.link = link;
+    }
+}
+
+/// A go-to cue's target was deleted or is no longer at the top level, a
+/// control cue has no target left (or a stopwatch cue's stopwatch is gone),
+/// or a loop exit cue waits for the exit of a cue no longer in its target.
 fn target_missing(show: &Show, cue: &Cue) -> bool {
     if let Some(Targets::Cues(ids)) = cue.kind.targets()
         && (ids.is_empty() || ids.iter().any(|id| show.cue(*id).is_none()))
@@ -4793,7 +4793,8 @@ mod tests {
         params: &[(&str, f64)],
         notices: &mut Vec<Notice>,
     ) -> CueId {
-        let params = params.iter().map(|(k, v)| (k.to_string(), ParamValue::Number(*v))).collect();
+        let params =
+            params.iter().map(|(key, value)| (key.to_string(), ParamValue::Number(*value))).collect();
         let op = EditOp::AddPreset {
             library: X32.parse().unwrap(),
             preset: preset.into(),
@@ -4822,23 +4823,23 @@ mod tests {
         let (writer, _) = Writer::spawn();
         let mut session = open_session(&dir, &writer);
         let mut notices = Vec::new();
-        let a = add_preset(&mut session, "ch-mute", &[("ch", 5.0)], &mut notices);
-        let cue = session.editor.show().cue(a).unwrap();
+        let mute = add_preset(&mut session, "ch-mute", &[("ch", 5.0)], &mut notices);
+        let cue = session.editor.show().cue(mute).unwrap();
         assert_eq!((cue.number.as_str(), cue.title.as_str()), ("1", "Ch 5: Mute"));
-        assert_eq!(osc_of(&session, a).messages[0].address, "/ch/05/mix/on");
+        assert_eq!(osc_of(&session, mute).messages[0].address, "/ch/05/mix/on");
         let devices = &session.editor.show().devices;
         assert_eq!(devices.len(), 1);
         assert_eq!((devices[0].id.as_str(), devices[0].host.as_str(), devices[0].port), ("x32", "", 10023));
-        assert_eq!(osc_of(&session, a).device.as_deref(), Some("x32"));
+        assert_eq!(osc_of(&session, mute).device.as_deref(), Some("x32"));
         assert!(matches!(&notices[..], [Notice::LibraryDeviceAdded { port: 10023, .. }]));
         // The next one goes to the same device.
         notices.clear();
-        let b = add_preset(&mut session, "scene", &[("scene", 3.0)], &mut notices);
-        assert_eq!(osc_of(&session, b).device.as_deref(), Some("x32"));
+        let scene = add_preset(&mut session, "scene", &[("scene", 3.0)], &mut notices);
+        assert_eq!(osc_of(&session, scene).device.as_deref(), Some("x32"));
         assert_eq!(session.editor.show().devices.len(), 1);
         assert!(notices.is_empty());
         assert!(
-            matches!(preset_state(&session, b), PresetState::Linked { ref modified, update: None, .. } if modified.is_empty())
+            matches!(preset_state(&session, scene), PresetState::Linked { ref modified, update: None, .. } if modified.is_empty())
         );
         // Undo takes the cue and the device it brought.
         edit(&mut session, EditOp::Undo).unwrap();

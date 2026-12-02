@@ -25,7 +25,7 @@
     void loadLibraries([reference.library]).catch(() => {});
   });
   const preset = $derived<LibraryPreset | undefined>(
-    libraries.loaded[reference.library]?.presets.find((p) => p.id === reference.preset),
+    libraries.loaded[reference.library]?.presets.find((other) => other.id === reference.preset),
   );
 
   // The form's values: the cue's, again whenever the cue or the preset changes.
@@ -35,7 +35,7 @@
   const paramsChanged = $derived(
     JSON.stringify(values) !== JSON.stringify(preset ? paramValues(preset, reference.params ?? {}) : {}),
   );
-  const paramsValid = $derived(!!preset && preset.params.every((p) => !paramProblem(p, values[p.id])));
+  const paramsValid = $derived(!!preset && preset.params.every((param) => !paramProblem(param, values[param.id])));
 
   const Icon = libraryIcon;
   const title = $derived(status && status.status !== 'missing' ? localized(status.title) : '');

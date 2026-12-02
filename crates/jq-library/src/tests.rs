@@ -41,7 +41,7 @@ fn parse_json(value: serde_json::Value) -> Result<Library, LibraryError> {
 }
 
 fn params(list: &[(&str, ParamValue)]) -> BTreeMap<String, ParamValue> {
-    list.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    list.iter().map(|(key, value)| (key.to_string(), value.clone())).collect()
 }
 
 #[test]
@@ -109,9 +109,9 @@ fn checks_texts_and_choices() {
         "cue": { "type": "osc", "messages": [{ "address": "/{name}/{mode}" }] }
     });
     let lib = parse_json(library(json!([preset]))).unwrap();
-    let p = lib.preset("p").unwrap();
-    let make = |list: &[(&str, ParamValue)]| instantiate(&lib, p, &params(list), "en");
-    let problem = |r: Result<Cue, LibraryError>| match r {
+    let preset = lib.preset("p").unwrap();
+    let make = |list: &[(&str, ParamValue)]| instantiate(&lib, preset, &params(list), "en");
+    let problem = |result: Result<Cue, LibraryError>| match result {
         Err(LibraryError::Param { problem, .. }) => problem,
         other => panic!("{other:?}"),
     };
@@ -146,24 +146,30 @@ fn refuses_broken_libraries() {
         parse_json(library(json!([mute_preset(), mute_preset()]))),
         Err(LibraryError::Duplicate { part: Part::Preset, .. })
     ));
-    let mut p = mute_preset();
-    p["category"] = json!("nope");
-    assert!(matches!(with(p), Err(LibraryError::UnknownCategory { .. })));
-    let mut p = mute_preset();
-    p["params"][0]["default"] = json!(40);
-    assert!(matches!(with(p), Err(LibraryError::Param { problem: ParamProblem::OutOfRange { .. }, .. })));
-    let mut p = mute_preset();
-    p["params"][1]["map"] = json!([[0, 0], [0, 1]]);
-    assert!(matches!(with(p), Err(LibraryError::Param { problem: ParamProblem::Map, .. })));
-    let mut p = mute_preset();
-    p["cue"]["device"] = json!("other");
-    assert!(matches!(with(p), Err(LibraryError::Cue { problem: CueProblem::UnknownDevice { .. }, .. })));
-    let mut p = mute_preset();
-    p["cue"]["messages"][0]["address"] = json!("/ch/{chan}");
-    assert!(matches!(with(p), Err(LibraryError::Template { error: TemplateError::UnknownParam { .. }, .. })));
-    let mut p = mute_preset();
-    p["title"]["de"] = json!("{ch:label}");
-    assert!(matches!(with(p), Err(LibraryError::Template { error: TemplateError::NoLabel { .. }, .. })));
+    let mut preset = mute_preset();
+    preset["category"] = json!("nope");
+    assert!(matches!(with(preset), Err(LibraryError::UnknownCategory { .. })));
+    let mut preset = mute_preset();
+    preset["params"][0]["default"] = json!(40);
+    assert!(matches!(
+        with(preset),
+        Err(LibraryError::Param { problem: ParamProblem::OutOfRange { .. }, .. })
+    ));
+    let mut preset = mute_preset();
+    preset["params"][1]["map"] = json!([[0, 0], [0, 1]]);
+    assert!(matches!(with(preset), Err(LibraryError::Param { problem: ParamProblem::Map, .. })));
+    let mut preset = mute_preset();
+    preset["cue"]["device"] = json!("other");
+    assert!(matches!(with(preset), Err(LibraryError::Cue { problem: CueProblem::UnknownDevice { .. }, .. })));
+    let mut preset = mute_preset();
+    preset["cue"]["messages"][0]["address"] = json!("/ch/{chan}");
+    assert!(matches!(
+        with(preset),
+        Err(LibraryError::Template { error: TemplateError::UnknownParam { .. }, .. })
+    ));
+    let mut preset = mute_preset();
+    preset["title"]["de"] = json!("{ch:label}");
+    assert!(matches!(with(preset), Err(LibraryError::Template { error: TemplateError::NoLabel { .. }, .. })));
     // A value only out of range at a parameter's end: MIDI channels are u8.
     let midi = json!({ "id": "m", "revision": 1, "title": { "en": "M" },
         "params": [{ "id": "ch", "label": { "en": "Ch" }, "type": "int", "min": 0, "max": 300, "default": 0 }],
@@ -186,10 +192,10 @@ fn groups_get_ids_and_keep_their_inner_references() {
         ] } });
     let lib = parse_json(library(json!([preset]))).unwrap();
     let cue = instantiate(&lib, lib.preset("g").unwrap(), &BTreeMap::new(), "en").unwrap();
-    let CueKind::Group(g) = &cue.kind else { panic!() };
-    assert_ne!(g.cues[0].id.0.to_string(), inner, "ids are renewed");
-    let CueKind::GoTo(goto) = &g.cues[1].kind else { panic!() };
-    assert_eq!(goto.target, Some(g.cues[0].id));
+    let CueKind::Group(group) = &cue.kind else { panic!() };
+    assert_ne!(group.cues[0].id.0.to_string(), inner, "ids are renewed");
+    let CueKind::GoTo(goto) = &group.cues[1].kind else { panic!() };
+    assert_eq!(goto.target, Some(group.cues[0].id));
     // A reference outside the preset is refused.
     let outside = json!({ "id": "o", "revision": 1, "title": { "en": "O" }, "cue": { "type": "goto", "target": inner } });
     assert!(matches!(
@@ -240,20 +246,20 @@ fn bundled_x32_library_makes_its_cues() {
         assert_eq!(osc.device.as_deref(), Some("x32"));
         (cue.title, osc.messages[0].address.clone(), osc.messages[0].args.clone())
     };
-    let n = ParamValue::Number;
+    let number = ParamValue::Number;
     assert_eq!(
-        make("ch-mute", &[("ch", n(5.0))]),
+        make("ch-mute", &[("ch", number(5.0))]),
         ("Ch 5: Mute".into(), "/ch/05/mix/on".into(), vec![OscArg::Int(0)])
     );
-    assert_eq!(make("dca-mute", &[("n", n(3.0)), ("state", n(1.0))]).1, "/dca/3/on");
+    assert_eq!(make("dca-mute", &[("n", number(3.0)), ("state", number(1.0))]).1, "/dca/3/on");
     assert_eq!(
-        make("bus-fader", &[("n", n(12.0)), ("level", n(-10.0))]),
+        make("bus-fader", &[("n", number(12.0)), ("level", number(-10.0))]),
         ("Bus 12 fader to -10 dB".into(), "/bus/12/mix/fader".into(), vec![OscArg::Float(0.5)])
     );
     assert_eq!(make("main-fader", &[]).2, vec![OscArg::Float(0.75)]);
-    assert_eq!(make("ch-send-level", &[("ch", n(2.0)), ("bus", n(16.0))]).1, "/ch/02/mix/16/level");
+    assert_eq!(make("ch-send-level", &[("ch", number(2.0)), ("bus", number(16.0))]).1, "/ch/02/mix/16/level");
     assert_eq!(
-        make("scene", &[("scene", n(7.0))]),
+        make("scene", &[("scene", number(7.0))]),
         ("Recall scene 07".into(), "/-action/goscene".into(), vec![OscArg::Int(7)])
     );
     assert_eq!(make("talkback", &[("talk", ParamValue::Text("B".into()))]).1, "/-stat/talk/B");
@@ -267,14 +273,14 @@ fn bundled_x32_library_makes_its_cues() {
 fn bundled_magicq_library_makes_its_cues() {
     let lib = bundled("magicq.jqlibrary");
     assert_eq!(lib.presets.len(), 14);
-    let n = ParamValue::Number;
+    let number = ParamValue::Number;
     let osc = |id: &str, list: &[(&str, ParamValue)]| {
         let cue = instantiate(&lib, lib.preset(id).unwrap(), &params(list), "de").unwrap();
         let CueKind::Osc(osc) = cue.kind else { panic!() };
         (cue.title, osc.messages[0].address.clone(), osc.messages[0].args.clone())
     };
-    assert_eq!(osc("pb-go", &[("pb", n(4.0))]), ("PB 4 GO".into(), "/pb/4/go".into(), vec![]));
-    assert_eq!(osc("pb-level", &[("pct", n(50.0))]).2, vec![OscArg::Int(50)]);
+    assert_eq!(osc("pb-go", &[("pb", number(4.0))]), ("PB 4 GO".into(), "/pb/4/go".into(), vec![]));
+    assert_eq!(osc("pb-level", &[("pct", number(50.0))]).2, vec![OscArg::Int(50)]);
     assert_eq!(osc("pb-jump", &[("cue", ParamValue::Text("5.5".into()))]).1, "/pb/1/5.5");
     assert!(
         instantiate(
@@ -286,7 +292,7 @@ fn bundled_magicq_library_makes_its_cues() {
         .is_err()
     );
     assert_eq!(
-        osc("exec", &[("page", n(2.0)), ("item", n(15.0)), ("pct", n(40.0))]),
+        osc("exec", &[("page", number(2.0)), ("item", number(15.0)), ("pct", number(40.0))]),
         ("Execute 2/15 auf 40 %".into(), "/exec/2/15".into(), vec![OscArg::Float(0.4)])
     );
     let cue = instantiate(

@@ -17,7 +17,7 @@ import {
 } from './library.svelte';
 
 const x32 = JSON.parse(x32Text) as Library;
-const preset = (id: string) => x32.presets.find((p) => p.id === id)!;
+const preset = (id: string) => x32.presets.find((other) => other.id === id)!;
 
 afterEach(() => setLanguage({ setting: 'en', resolved: 'en' }));
 

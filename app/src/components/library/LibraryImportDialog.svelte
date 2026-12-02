@@ -32,9 +32,11 @@
     const named = library.categories.map((category) => ({
       id: category.id,
       name: localized(category.name),
-      presets: library.presets.filter((p) => p.category === category.id),
+      presets: library.presets.filter((preset) => preset.category === category.id),
     }));
-    const other = library.presets.filter((p) => !library.categories.some((c) => c.id === p.category));
+    const other = library.presets.filter(
+      (preset) => !library.categories.some((category) => category.id === preset.category),
+    );
     if (other.length) named.push({ id: '', name: t('library.uncategorized'), presets: other });
     return named.filter((group) => group.presets.length);
   });
@@ -96,7 +98,7 @@
                   t('library.revision', { revision: library.revision }),
                   t('library.preset_count', { count: library.presets.length }),
                   library.devices.length
-                    ? library.devices.map((d) => `${localized(d.name)} :${d.port}`).join(', ')
+                    ? library.devices.map((device) => `${localized(device.name)} :${device.port}`).join(', ')
                     : '',
                 ]
                   .filter(Boolean)

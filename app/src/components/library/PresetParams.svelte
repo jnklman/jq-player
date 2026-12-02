@@ -64,7 +64,7 @@
             integer={param.type === 'int'}
             step={param.type === 'float' ? (param.step ?? 0.1) : 1}
             unit={param.unit}
-            onchange={(v) => set(param.id, v)}
+            onchange={(value) => set(param.id, value)}
           />
         {:else if param.type === 'text'}
           <Label class={field}>
