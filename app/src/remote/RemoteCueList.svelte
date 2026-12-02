@@ -79,8 +79,16 @@
     const status = cueStatus(cue, isRunning(cue));
     return [
       'w-full border-b border-line px-3 py-2 text-left',
-      cue.id === playhead && 'outline-2 -outline-offset-2 outline-primary',
-      status.vamp ? 'bg-row-vamp' : rowRunning(cue) ? 'bg-row-running' : cue.id === picked ? 'bg-selected' : '',
+      // Tinted like the app's list (whose tint also wins over the others), with a stronger outline for a glance.
+      cue.id === playhead
+        ? 'bg-row-next outline-2 -outline-offset-2 outline-primary'
+        : status.vamp
+          ? 'bg-row-vamp'
+          : rowRunning(cue)
+            ? 'bg-row-running'
+            : cue.id === picked
+              ? 'bg-selected'
+              : '',
       headIndex >= 0 && index < headIndex && 'text-muted-foreground',
     ];
   }
