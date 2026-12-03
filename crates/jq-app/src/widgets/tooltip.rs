@@ -312,6 +312,14 @@ impl Render for TipLayer {
     }
 }
 
+/// A tooltip that stays open next to `bounds` while it is drawn (bits-ui's `keepOpen`: the "Go to" field's
+/// message about a missing cue), without the pointer or the delay; the caller measures the trigger.
+pub fn pinned(bounds: Bounds<Pixels>, tip: &Tip) -> impl IntoElement {
+    let trigger = Trigger { bounds, ..Trigger::default() };
+    deferred(positioned(&trigger, tip.side, popup(tip, "tip-pinned").into_any_element()))
+        .with_priority(PRIORITY)
+}
+
 fn fade() -> Animation {
     Animation::new(FADE).with_easing(|delta| Easing::Ease.sample(delta))
 }

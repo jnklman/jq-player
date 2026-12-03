@@ -26,7 +26,7 @@ impl Render for ActiveCues {
         let store = self.store.read(cx);
         let show = store.show.as_ref();
         PanelFrame::new(PanelId::Active.title()).children(store.state.active.iter().map(|active| {
-            let row = show.and_then(|show| show.row(active.cue));
+            let row = show.and_then(|show| show.cue(active.cue));
             let (number, title) =
                 row.map_or((String::new(), String::new()), |row| (row.number.clone(), row.title.clone()));
             div()

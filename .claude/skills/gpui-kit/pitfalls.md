@@ -27,6 +27,14 @@
 - **Overlays don't inherit your root's styles.** Root's dialog/sheet/notification layers are siblings of the app view;
   they take font and colours from the theme (`theme.font_family`, `foreground`), not from the main view's div.
 
+- **`v_virtual_list` items get the list's width as available space, not as their width**: an item without `w_full()`
+  shrinks to its content (its first frame also measures at min-content). Give each row `.w_full()`.
+- A row can't draw into the row below it (the next one paints over it); draw a connector from the lower row upwards
+  (the cue list's chain arrows). The list clips to its bounds (`with_content_mask`).
+- `ScrollWheelEvent` is deprecated in gpui-pre 0.3.15: `ScrollEvent`. To take the wheel before a scrolling child,
+  register `window.on_mouse_event(|e: &ScrollEvent, phase, ..| ..)` from an absolute `canvas`'s paint, act on
+  `DispatchPhase::Capture` within its bounds and `cx.stop_propagation()`.
+
 ## Macros and imports
 
 - **GPUI derives name `gpui::...`** (`#[derive(IntoElement)]`, `Action`, `Render`...). gpui-kit renames the crate;
@@ -35,7 +43,12 @@
   `gpui_kit::actions!` (gpui-kit's own macro).
 - `use gpui_kit::*` in a test module also imports GPUI's `test` macro and shadows `#[test]`: import types explicitly.
 - `TestSupportExt` (`.test_support()`) is available without `test-support` and is a no-op there; with it, call it
-  before `.track_focus(..)`, else `focused()` panics with "binding missed".
+  before `.track_focus(..)`, else `focused()` panics with "binding missed". In test builds it wraps the element
+  (`Observed<Stateful<Div>>`): a function returning `Stateful<Div>` can't call it; call it last and return
+  `impl IntoElement`, or give a builder that callers style further (a grid cell) an absolute `size_full` child with
+  the id to find it by (`panels/cues/grid.rs`).
+- A function returning `impl Fn(..)` (a click handler) that takes a reference captures that lifetime under edition
+  2024: write `-> impl Fn(&ClickEvent, &mut Window, &mut App) + use<>` once it clones what it needs.
 
 ## Keys and focus
 
@@ -47,6 +60,14 @@
   node only; register `cx.on_focus_lost` on the main view and refocus.
 - **Raw `on_key_down` gets repeats** (`e.is_held`): GO only once per press. Interceptors (`cx.intercept_keystrokes`)
   don't know `is_held`.
+- **gpui-component's overlays bind Space and Esc**: `Popover` (context "Popover") binds `space`/`escape`,
+  "PopoverContent" and `PopupMenu` bind `escape`, so with a dropdown menu open (or its trigger focused) GO and panic
+  never reach the root's capture listener. `keys::bind_overlay_keys` adds `NoAction` bindings for them in those
+  contexts after `gpui_kit::init` (they outrank the components'); the window then closes a menu on Esc itself where
+  the settings say so (`window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx)`).
+- `InputState`'s `Escape` action propagates; Enter is `InputEvent::PressEnter`, focus changes `Focus`/`Blur`
+  (subscribe with `cx.subscribe_in(&state, window, ..)`). `window.blur(cx)` leaves a field; the root's
+  `on_focus_lost` takes the focus back.
 - `KeyBinding::new` panics on an unparsable key string or context; `KeyBinding::load` is the fallible one.
 - `focus_handle.dispatch_action` runs immediately: don't call it from a `cx.listener` of the entity that handles it
   (double borrow panic); use a plain closure or `window.dispatch_action` (deferred).
@@ -76,6 +97,14 @@
   resolves to `None`/`Err` without waiting. Take the requests out of the receiver (dropping their reply senders)
   **before** `cx.run_until_parked()`: the test executor runs `Store::request`'s waiting task on its own thread, and a
   reply sender still in the channel blocks it, and the test, forever.
+- `line_clamp(n)` alone cuts the last line without an ellipsis (it only wraps and clips): add `.text_ellipsis()` for
+  Tailwind's `line-clamp-n` (the text element then truncates the n-th line with "…" given a definite width).
+- `Input` paints its background before the caller's style: `.bg(..)`, `.px(..)` on the `Input` override it (its default
+  fill is the theme's `input` at 30 %, not the web UI's `bg-background`).
+- A `ScrollDelta::Lines` notch is multiplied by the line height of the scrolling element; to control the step (or
+  animate it) take `ScrollEvent` in capture phase from a canvas and `stop_propagation`. Smooth scrolling = a position
+  eased over time and applied to the scroll handle each frame (`window.request_animation_frame()` while it runs); see
+  `panels/cues/glide.rs`. Detect the user moving the list meanwhile by comparing with what was last applied.
 
 ## Lifetimes
 

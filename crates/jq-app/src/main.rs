@@ -9,7 +9,9 @@ extern crate gpui_kit as gpui;
 
 mod assets;
 mod bridge;
+mod commands;
 mod control;
+mod cue;
 mod errors;
 mod footer;
 mod format;
@@ -19,6 +21,8 @@ mod keys;
 mod layout;
 mod model;
 mod panels;
+mod problems;
+mod selection;
 mod store;
 mod theme;
 mod widgets;
@@ -32,12 +36,13 @@ use gpui_kit::{
     WindowBounds, WindowDecorations, WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
+use jq_core::EscapeMode;
 
 use footer::Footer;
 use header::Header;
-use keys::{Focused, global_action};
+use keys::{Focused, Key, Situation, global_key};
 use model::ShowModel;
-use store::Store;
+use store::{Store, StoreEvent};
 use theme::{StyleExt, color, font, text};
 use workspace::Workspace;
 
@@ -83,7 +88,7 @@ impl Root {
         let _focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
-            workspace: cx.new(|cx| Workspace::new(store.clone(), cx)),
+            workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
             store,
             focus,
@@ -94,19 +99,52 @@ impl Root {
     /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
     /// turn its release into a click, and kept from everything below.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
         // Without a show no key acts (`onKeydown`).
-        let Some(show) = self.store.read(cx).show.as_ref() else {
+        let Some(show) = store.show.as_ref() else {
             return;
         };
-        let keys = &show.view.settings.keys;
-        let Some(action) = global_action(&e.keystroke, show.mode(), Focused::of(window), keys) else {
+        let settings = &show.view.settings;
+        let in_menu = window.context_stack().iter().any(|context| context.contains("PopupMenu"));
+        // Esc closes an open menu instead of panicking if the settings say so (`escapeCloses`).
+        if e.keystroke.key == "escape" && in_menu && settings.escape == EscapeMode::CloseFirst {
+            window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        let focused = Focused::of(window);
+        let now = Situation {
+            mode: show.mode(),
+            focused,
+            keys: &settings.keys,
+            selected: store.selection.selected,
+            has_selection: !store.selected().is_empty(),
+        };
+        let Some(key) = global_key(&e.keystroke, &now) else {
             return;
         };
         window.prevent_default();
         cx.stop_propagation();
         // A held key repeats: GO only once per press.
-        if !e.is_held {
-            self.store.read(cx).act(action);
+        if e.is_held && !key.repeats() {
+            return;
+        }
+        self.store.update(cx, |store, cx| match key {
+            Key::Act(action) | Key::Step(action) => store.act(action),
+            Key::Move(to, extend) => store.move_selection(to, extend, cx),
+            Key::Delete => commands::remove(store, false, cx),
+            Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
+            Key::Copy => commands::copy(store, cx),
+            Key::Cut => commands::remove(store, true, cx),
+            Key::Paste(linked) => commands::paste(store, linked, cx),
+            Key::SelectAll => commands::select_every_cue(store, cx),
+            Key::Undo => commands::undo(store, false, cx),
+            Key::Redo => commands::undo(store, true, cx),
+        });
+        // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
+        if key == Key::Act(jq_core::Action::Panic) && focused == Focused::TextField {
+            window.focus(&self.focus, cx);
         }
     }
 }
@@ -141,6 +179,7 @@ fn main() {
     }
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        keys::bind_overlay_keys(cx);
         theme::load_fonts(cx);
         theme::style_components(cx);
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);

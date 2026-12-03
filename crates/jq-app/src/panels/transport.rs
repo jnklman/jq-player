@@ -657,8 +657,14 @@ mod tests {
         assert!(name(cx).starts_with(&t!("action.pause_all")));
         store.update(cx, |store, cx| {
             store.state.any_paused = true;
-            store.state.active =
-                vec![Active { cue: running, elapsed: 1.0, remaining: None, progress: 0.1, paused: true }];
+            store.state.active = vec![Active {
+                cue: running,
+                elapsed: 1.0,
+                remaining: None,
+                progress: 0.1,
+                paused: true,
+                ..Active::default()
+            }];
             cx.notify();
         });
         assert!(name(cx).starts_with(&t!("action.resume_all")));

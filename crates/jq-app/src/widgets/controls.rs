@@ -102,6 +102,49 @@ pub fn pill_button(id: impl Into<ElementId>, glyph: Icon, cx: &App) -> Button {
     pill(id, color::FG, cx).size(space(7.0)).child(icon(glyph, px(16.0)))
 }
 
+/// The web UI's plain grey button (`buttonVariants()`, outline): `min-h-8 rounded-lg border border-input
+/// bg-secondary text-[13px] gap-1.5 hover:bg-accent`; `px-3` with text, `size-8 text-base` with only an icon
+/// ([`outline_icon`]). Disabled at 45 % (`disabled:opacity-45`), without hover. Its icons are 1.2 em.
+pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(rgb(color::INPUT).into())
+                .foreground(rgb(color::FOREGROUND).into())
+                .hover(rgb(color::ACCENT).into())
+                .active(rgb(color::ACCENT).into()),
+        )
+        .h_auto()
+        .min_h(space(8.0))
+        .px(space(3.0))
+        .py_0()
+        .gap(space(1.5))
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(rgb(color::INPUT))
+        .bg(rgb(color::SECONDARY))
+        .text_size(px(13.0))
+        .line_height(px(13.0 * 1.5))
+        .font_weight(FontWeight::NORMAL)
+        .disabled(!enabled)
+        .when(enabled, |this| this.cursor_pointer())
+        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+}
+
+/// [`outline`] with only an icon (`size="icon"`): 32 px square, the icon 1.2 em of `text-base`.
+pub fn outline_icon(id: impl Into<ElementId>, glyph: Icon, enabled: bool, cx: &App) -> Button {
+    outline(id, enabled, cx).size(space(8.0)).p_0().child(icon(glyph, px(19.2)))
+}
+
+/// A button of a `ButtonGroup` (`button-group.svelte`): the buttons share their borders, only the group's outer
+/// corners are rounded. `at` of `count`.
+pub fn grouped(button: Button, at: usize, count: usize) -> Button {
+    let square = px(0.0);
+    button
+        .when(at > 0, |this| this.rounded_l(square).border_l(square))
+        .when(at + 1 < count, |this| this.rounded_r(square))
+}
+
 /// A colour that transitions in sRGB, as CSS mixes them.
 #[derive(Clone, PartialEq)]
 struct Paint(Rgba);

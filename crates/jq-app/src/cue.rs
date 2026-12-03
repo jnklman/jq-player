@@ -1,0 +1,250 @@
+//! Derived facts of a cue that several regions show, as `app/src/lib/cue.ts`, `advance.ts` (the chain arrows'
+//! labels) and `speed.ts` (rate and transposition) word them.
+
+use jq_show::{AdvanceAt, Cue, CueKind, LoopMode, SecondTrigger, Speed};
+
+use crate::format::number;
+use crate::i18n::t;
+use crate::model::{CueInfo, Pass};
+
+/// A sound cue without a file yet (`isPlaceholder`).
+pub fn is_placeholder(cue: &Cue) -> bool {
+    matches!(&cue.kind, CueKind::Sound(sound) if sound.file.is_empty())
+}
+
+/// How a cue is named in texts (`cueLabel`): its number, else its title in quotes.
+pub fn cue_label(cue: &Cue) -> String {
+    if !cue.number.is_empty() {
+        return cue.number.clone();
+    }
+    let title = if cue.title.is_empty() { t!("cue.untitled") } else { cue.title.clone() };
+    t!("cue.quoted", title = title)
+}
+
+/// The other cues linked with `cue`, in list order (`linkedCues`; `all` with groups' cues).
+pub fn linked_cues<'a>(cue: &Cue, all: &[&'a Cue]) -> Vec<&'a Cue> {
+    let Some(link) = cue.link else {
+        return Vec::new();
+    };
+    all.iter().copied().filter(|other| other.link == Some(link) && other.id != cue.id).collect()
+}
+
+/// The second trigger's mode as the inspector names it (`secondTriggerLabels`).
+pub fn second_trigger_label(trigger: &SecondTrigger) -> String {
+    match trigger {
+        SecondTrigger::Ignore => t!("second_trigger.ignore"),
+        SecondTrigger::Pause => t!("second_trigger.pause"),
+        SecondTrigger::Stop => t!("second_trigger.stop"),
+        SecondTrigger::FadeOut => t!("second_trigger.fade_out"),
+        SecondTrigger::Restart => t!("second_trigger.restart"),
+        SecondTrigger::ExitLoop { .. } => t!("second_trigger.exit_loop"),
+        SecondTrigger::NextItem => t!("second_trigger.next_item"),
+    }
+}
+
+/// A vamp region as a fraction of the played range: `(left, width)`.
+pub type Span = (f32, f32);
+
+/// The vamp regions of a sound cue as fractions of its played range, for marking progress bars (`vampSpans`).
+pub fn vamp_spans(cue: &Cue, info: Option<&CueInfo>) -> Vec<Span> {
+    let CueKind::Sound(sound) = &cue.kind else {
+        return Vec::new();
+    };
+    if sound.vamps.is_empty() {
+        return Vec::new();
+    }
+    let Some(end) = sound.end.or_else(|| info.and_then(|info| info.file_duration)) else {
+        return Vec::new();
+    };
+    if end <= sound.start {
+        return Vec::new();
+    }
+    let range = end - sound.start;
+    sound
+        .vamps
+        .iter()
+        .map(|vamp| {
+            let left = ((vamp.start - sound.start) / range).max(0.0);
+            let right = ((vamp.end - sound.start) / range).min(1.0);
+            (left as f32, (right - left).max(0.0) as f32)
+        })
+        .collect()
+}
+
+/// "Loop 2/3", "Loop 4/∞", "Vamp 1 · 3/∞" (`passLabel`).
+pub fn pass_label(pass: &Pass) -> String {
+    let count = pass.count.map_or_else(|| "∞".to_owned(), |count| count.to_string());
+    let of = format!("{}/{count}", pass.pass);
+    match pass.vamp {
+        Some(vamp) => t!("status.vamp_pass", vamp = vamp, pass = of),
+        None => t!("status.loop_pass", pass = of),
+    }
+}
+
+/// "Vamp" for a sound cue with vamps, "Loop" for a loop over the whole range (`loopLabel`).
+pub fn loop_label(cue: &Cue) -> String {
+    match &cue.kind {
+        CueKind::Sound(sound) if !sound.vamps.is_empty() => t!("status.vamp"),
+        _ => t!("status.loop"),
+    }
+}
+
+/// Whether a sound cue loops (vamps or a loop forever).
+pub fn loops(cue: &Cue) -> bool {
+    matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == LoopMode::Forever)
+}
+
+/// Cue types that are over as soon as they fire (`INSTANT`).
+fn instant(kind: &CueKind) -> bool {
+    matches!(
+        kind,
+        CueKind::Osc(_)
+            | CueKind::Midi(_)
+            | CueKind::ExitLoop(_)
+            | CueKind::GoTo(_)
+            | CueKind::StartStop(_)
+            | CueKind::Pause(_)
+            | CueKind::Position(_)
+            | CueKind::Stopwatch(_)
+    )
+}
+
+/// The advance point as the backend reads it for the cue's type (`effectiveAt`, the runner's `effective_at`).
+pub fn effective_at(cue: &Cue) -> AdvanceAt {
+    let at = cue.advance.at;
+    let kind = &cue.kind;
+    match at {
+        AdvanceAt::Start | AdvanceAt::After { .. } => at,
+        AdvanceAt::AfterFadeIn => {
+            let fades = match kind {
+                CueKind::Sound(sound) => sound.fade_in > 0.0,
+                CueKind::Playlist(playlist) => playlist.fade_in > 0.0,
+                _ => false,
+            };
+            if fades { at } else { AdvanceAt::Start }
+        }
+        AdvanceAt::LoopExit { .. } => match kind {
+            CueKind::ExitLoop(_) => at,
+            _ if instant(kind) => AdvanceAt::Start,
+            _ => AdvanceAt::End,
+        },
+        _ if instant(kind) => AdvanceAt::Start,
+        AdvanceAt::BeforeFadeOut => match kind {
+            CueKind::Sound(sound) if sound.end_fade && sound.fade_out > 0.0 => at,
+            _ => AdvanceAt::End,
+        },
+        AdvanceAt::BeforeEnd { .. } => match kind {
+            CueKind::Sound(_)
+            | CueKind::Playlist(_)
+            | CueKind::Wait(_)
+            | CueKind::Volume(_)
+            | CueKind::Pan(_)
+            | CueKind::Reset(_) => at,
+            _ => AdvanceAt::End,
+        },
+        AdvanceAt::End => at,
+    }
+}
+
+/// Seconds rounded to tenths, as many decimals as needed: "5 s", "2,5 s".
+fn short_secs(value: f64) -> String {
+    format!("{} s", number((value * 10.0).round() / 10.0, None))
+}
+
+/// The short label on a chain arrow (`advanceBadge`): "Start", "+5 s", "Fade-in", "End", "−2 s", "Fade-out", "Vamp".
+pub fn advance_badge(at: AdvanceAt) -> String {
+    match at {
+        AdvanceAt::Start => t!("advance.badge_start"),
+        AdvanceAt::After { secs } => format!("+{}", short_secs(secs)),
+        AdvanceAt::AfterFadeIn => t!("advance.badge_fade_in"),
+        AdvanceAt::End => t!("advance.badge_end"),
+        AdvanceAt::BeforeFadeOut => t!("advance.badge_fade_out"),
+        AdvanceAt::BeforeEnd { secs } => format!("\u{2212}{}", short_secs(secs)),
+        AdvanceAt::LoopExit { .. } => t!("advance.badge_vamp"),
+    }
+}
+
+/// "80 %", "102,5 %" (`rateLabel`).
+pub fn rate_label(rate: f64) -> String {
+    format!("{} %", number((rate * 10.0).round() / 10.0, None))
+}
+
+/// "+3 st", "−1,5 st", "±0 st" (`transposeLabel`).
+pub fn transpose_label(semitones: f64) -> String {
+    let rounded = (semitones * 100.0).round() / 100.0;
+    let unit = t!("speed.semitones");
+    if rounded == 0.0 {
+        return format!("±0 {unit}");
+    }
+    let sign = if rounded > 0.0 { "+" } else { "\u{2212}" };
+    format!("{sign}{} {unit}", number(rounded.abs(), None))
+}
+
+/// "80 %", "+3 st", "80 % · +3 st"; empty at the original speed and pitch (`speedSummary`).
+pub fn speed_summary(speed: &Speed) -> String {
+    let mut parts = Vec::new();
+    if speed.rate != 100.0 {
+        parts.push(rate_label(speed.rate));
+    }
+    if speed.transpose != 0.0 {
+        parts.push(transpose_label(speed.transpose));
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_show::{Advance, SoundCue, Vamp, WaitCue};
+
+    use super::*;
+
+    fn sound() -> Cue {
+        Cue::new(CueKind::Sound(SoundCue::new("a.wav")))
+    }
+
+    #[test]
+    fn chain_labels_follow_the_type() {
+        let mut wait = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
+        wait.advance = Advance::new(AdvanceAt::After { secs: 2.54 });
+        assert_eq!(advance_badge(effective_at(&wait)).replace(',', "."), "+2.5 s");
+        wait.advance = Advance::new(AdvanceAt::AfterFadeIn);
+        assert_eq!(effective_at(&wait), AdvanceAt::Start, "no fade-in");
+        wait.advance = Advance::new(AdvanceAt::BeforeFadeOut);
+        assert_eq!(effective_at(&wait), AdvanceAt::End);
+        let mut music = sound();
+        music.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
+        assert_eq!(advance_badge(effective_at(&music)), "\u{2212}2 s");
+    }
+
+    #[test]
+    fn vamps_and_loops() {
+        let mut music = sound();
+        assert!(!loops(&music));
+        if let CueKind::Sound(sound) = &mut music.kind {
+            sound.start = 10.0;
+            sound.end = Some(20.0);
+            sound.vamps = vec![Vamp { start: 12.0, end: 15.0 }];
+        }
+        assert!(loops(&music));
+        assert_eq!(loop_label(&music), t!("status.vamp"));
+        assert_eq!(vamp_spans(&music, None), vec![(0.2, 0.3)]);
+        let pass = Pass { pass: 2, count: None, vamp: None };
+        assert!(pass_label(&pass).contains("2/∞"));
+    }
+
+    #[test]
+    fn speed_and_labels() {
+        assert_eq!(speed_summary(&Speed::default()), "");
+        let speed = Speed { rate: 80.0, transpose: -1.5, ..Speed::default() };
+        assert_eq!(
+            speed_summary(&speed).replace(',', "."),
+            format!("80 % · \u{2212}1.5 {}", t!("speed.semitones"))
+        );
+        let mut untitled = sound();
+        assert!(cue_label(&untitled).contains(&t!("cue.untitled")));
+        untitled.number = "7".into();
+        assert_eq!(cue_label(&untitled), "7");
+        assert!(!is_placeholder(&untitled));
+        assert!(is_placeholder(&Cue::new(CueKind::Sound(SoundCue::placeholder()))));
+    }
+}

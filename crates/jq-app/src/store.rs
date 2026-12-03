@@ -1,17 +1,23 @@
 //! The UI's copy of what the backend last sent, shared by all views: the open show and the runtime state, replaced
 //! by every event (the UI holds no show state of its own), and the layout of the current mode, read from the
-//! settings. Views observe it; requests go to the show thread through [`Store::act`].
+//! settings. Besides, the window's own view state that several regions share: the cue list's selection. Views
+//! observe it; requests go to the show thread through [`Store::act`], edits through [`Store::edit`].
 
 use gpui_kit::{App, Context, EventEmitter, Task};
 use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
 use jq_backend::error::Error;
-use jq_core::Action;
+use jq_backend::session::EditOp;
+use jq_core::{Action, SelectionMode};
 use jq_show::CueId;
 
 use crate::bridge::Inbox;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{RunState, ShowModel};
+use crate::selection::{Move, Selection, selection_follows};
+
+/// What runs once the view showing an edit has arrived: given the store with that view.
+type AfterEdit = Box<dyn FnOnce(&mut Store, &mut Context<Store>)>;
 
 pub struct Store {
     backend: Backend,
@@ -20,12 +26,29 @@ pub struct Store {
     pub layout: Layout,
     /// The newest notice, as JSON, until notices are worded and shown.
     pub notice: Option<serde_json::Value>,
+    /// The cue list's selection (view state of this window).
+    pub selection: Selection,
+    /// Waiting for the view of the revision a command answered with.
+    after_edit: Vec<(u64, AfterEdit)>,
+}
+
+/// How the cue list scrolls to a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll {
+    Instant,
+    Smooth,
 }
 
 /// What views react to beyond a redraw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoreEvent {
     /// The playhead moved to this cue (the cue list scrolls to it).
     PlayheadMoved(CueId),
+    /// Show this cue's row (the selection moved there, it was added or pasted), `Smooth` where the web UI scrolls
+    /// to it smoothly (`revealCue(id, 'smooth')`: after pasting, duplicating, grouping and adding).
+    Reveal(CueId, Scroll),
+    /// The "Go to" key: the cue list's field takes the focus.
+    FocusGoto,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -33,7 +56,150 @@ impl EventEmitter<StoreEvent> for Store {}
 impl Store {
     pub fn new(backend: Backend, show: Option<ShowModel>) -> Self {
         let layout = Self::layout_of(show.as_ref());
-        Self { backend, show, state: RunState::default(), layout, notice: None }
+        Self {
+            backend,
+            show,
+            state: RunState::default(),
+            layout,
+            notice: None,
+            selection: Selection::default(),
+            after_edit: Vec::new(),
+        }
+    }
+
+    /// The machine's selection mode.
+    pub fn selection_mode(&self) -> SelectionMode {
+        self.show.as_ref().map_or_else(SelectionMode::default, |show| show.view.settings.selection_mode)
+    }
+
+    /// The selected cues of the main list, in list order (`selection()`).
+    pub fn selected(&self) -> Vec<CueId> {
+        self.show.as_ref().map_or_else(Vec::new, |show| self.selection.ids(show.cues()))
+    }
+
+    fn send_action(&self, action: Option<Action>) {
+        if let Some(action) = action {
+            self.act(action);
+        }
+    }
+
+    /// Selects one cue or none (`select`).
+    pub fn select(&mut self, id: Option<CueId>, cx: &mut Context<Self>) {
+        let action = self.selection.select(id, self.selection_mode(), self.state.playhead);
+        self.send_action(action);
+        cx.notify();
+    }
+
+    /// Selects these cues, the first the selected one (`selectAll`).
+    pub fn select_all(&mut self, ids: &[CueId], cx: &mut Context<Self>) {
+        self.selection.select_all(ids);
+        cx.notify();
+    }
+
+    /// Ctrl-click (`toggleSelected`).
+    pub fn toggle_selected(&mut self, id: CueId, cx: &mut Context<Self>) {
+        self.selection.toggle(id);
+        cx.notify();
+    }
+
+    /// Shift-click (`extendSelection`).
+    pub fn extend_selection(&mut self, to: CueId, cx: &mut Context<Self>) {
+        let mode = self.selection_mode();
+        let Some(show) = self.show.as_ref() else {
+            return;
+        };
+        let action = self.selection.extend(to, show.cues(), mode, self.state.playhead);
+        self.send_action(action);
+        cx.notify();
+    }
+
+    /// Selects a scene marker with its cues (`selectScene`).
+    pub fn select_scene(&mut self, id: CueId, cx: &mut Context<Self>) {
+        if let Some(show) = self.show.as_ref() {
+            self.selection.select_scene(id, show.cues());
+            cx.notify();
+        }
+    }
+
+    /// The selection keys (`moveSelection`); the row the selection reaches scrolls into view.
+    pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
+        let mode = self.selection_mode();
+        let Some(show) = self.show.as_ref() else {
+            return;
+        };
+        let (action, reveal) = self.selection.move_by(to, extend, show.cues(), mode, self.state.playhead);
+        self.send_action(action);
+        if let Some(id) = reveal {
+            cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
+        }
+        cx.notify();
+    }
+
+    /// The "Go to" field (`gotoCue`): whether there is a cue with the number.
+    pub fn goto_cue(&mut self, number: &str, cx: &mut Context<Self>) -> bool {
+        let mode = self.selection_mode();
+        let Some(show) = self.show.as_ref() else {
+            return false;
+        };
+        let Some((action, id)) = self.selection.goto(number, show.cues(), mode, self.state.playhead) else {
+            return false;
+        };
+        self.send_action(action);
+        cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
+        cx.notify();
+        true
+    }
+
+    /// Sends an edit (`edit` of `lib/commands.ts`); once the view showing it has arrived, `then` runs with it (not
+    /// at all if the edit was refused, which is logged until errors are worded and shown).
+    pub fn edit(
+        &self,
+        op: EditOp,
+        then: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = self.request(|reply| Request::Edit(Box::new(op), reply), cx);
+        cx.spawn(async move |this, cx| {
+            let revision = match answer.await {
+                Some(Ok(revision)) => revision.as_u64().unwrap_or_default(),
+                Some(Err(e)) => {
+                    eprintln!("refused: {e:?}");
+                    return;
+                }
+                None => return,
+            };
+            let _ = this.update(cx, |store, cx| {
+                if store.show.as_ref().is_some_and(|show| show.revision >= revision) {
+                    then(store, cx);
+                } else {
+                    store.after_edit.push((revision, Box::new(then)));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes a new view: forgets selected cues that are gone and runs what waited for it.
+    pub fn set_show(&mut self, model: Option<ShowModel>, cx: &mut Context<Self>) {
+        let following = selection_follows(self.selection_mode());
+        self.layout = Self::layout_of(model.as_ref());
+        self.show = model;
+        let Some(show) = self.show.as_ref() else {
+            self.selection = Selection::default();
+            self.after_edit.clear();
+            return;
+        };
+        self.selection.prune(show.cues());
+        if selection_follows(self.selection_mode()) && !following {
+            self.selection.select(self.state.playhead, SelectionMode::Separate, None);
+        }
+        let revision = show.revision;
+        let (due, waiting): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.after_edit).into_iter().partition(|(wanted, _)| *wanted <= revision);
+        self.after_edit = waiting;
+        for (_, then) in due {
+            then(self, cx);
+        }
     }
 
     fn layout_of(show: Option<&ShowModel>) -> Layout {
@@ -77,12 +243,10 @@ impl Store {
     }
 
     pub fn receive(&mut self, inbox: Inbox, cx: &mut Context<Self>) {
+        let following = selection_follows(self.selection_mode());
         if let Some(show) = inbox.show {
             match ShowModel::parse(show.get()) {
-                Ok(model) => {
-                    self.layout = Self::layout_of(model.as_ref());
-                    self.show = model;
-                }
+                Ok(model) => self.set_show(model, cx),
                 Err(e) => eprintln!("show event: {e}"),
             }
         }
@@ -92,10 +256,17 @@ impl Store {
                 Ok(state) => self.state = state,
                 Err(e) => eprintln!("state event: {e}"),
             }
-            if let Some(playhead) = self.state.playhead
+            let playhead = self.state.playhead;
+            if let Some(playhead) = playhead
                 && Some(playhead) != before
             {
                 cx.emit(StoreEvent::PlayheadMoved(playhead));
+            }
+            // The selection follows the playhead: whenever it moves (or the mode is chosen), its cue is selected;
+            // past the end, none is (`App.svelte`).
+            let now_following = selection_follows(self.selection_mode());
+            if now_following && (playhead != before || !following) {
+                self.selection.select(playhead, SelectionMode::Separate, None);
             }
         }
         if let Some(last) = inbox.notices.into_iter().last() {

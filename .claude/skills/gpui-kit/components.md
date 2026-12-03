@@ -86,4 +86,18 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   moves the baseline; the font's own metrics (`baseline_offset`) miss that.
 - No container queries → measure the panel with an absolute `canvas` in prepaint, keep the width in the view and
   `cx.notify()` when it changed (layout follows one frame later); see `panels/transport.rs`.
+- Sticky rows: no `position: sticky` → the cue list draws the stuck scene marker as a copy over the list, placed from
+  the scroll offset each render (`panels/cues/mod.rs`, `Places::stuck`); the header sits outside the scroller.
+- `Tooltip` has no `keepOpen` → `widgets::pinned(bounds, &tip)` draws one at measured bounds while the caller wants
+  (the "Go to" field's error).
+- `ButtonGroup`: none → `widgets::grouped(button, at, count)` squares the inner corners and drops the inner left
+  borders; plain buttons are `widgets::outline`/`outline_icon` (`buttonVariants()`).
+- Dropdown menus: `widgets::Menu` (`widgets/menu.rs`), not gpui-component's `PopupMenu`: that one fixes the item
+  height (1.625 rem, an element item keeps it as a minimum), the 2 px gap between items, a 2 px thick separator and
+  14 px text, none of which a style reaches, so shadcn's metrics (`py-1.5` items, `my-1 h-px` separators,
+  `px-1.5 py-1` headings, `shadow-2xl`) cannot be had with it. Use `button.menu(Anchor::TopRight, |menu, window, cx|
+  menu.heading(..).item(MenuItem::new(..).icon(..).keys("Strg + V").checked(..).disabled(..).on_click(|window, cx|
+  ..)).separator())` (trait `MenuExt`); the builder runs on each open, so read the store inside it. It keeps the
+  `PopupMenu` key context (Esc is bound there and closed by the window), Up/Down/Enter via the base actions, hover
+  highlight, roles/labels, and gpui-component's `Popover` for anchoring and focus restore.
 - Outline badge (`badge.svelte`): `widgets::badge` (gpui-component's `Tag`/`Badge` don't take `border-current`).

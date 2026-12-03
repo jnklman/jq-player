@@ -25,14 +25,14 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let panels = PanelId::ALL
             .into_iter()
             .map(|id| {
                 let view: AnyView = match id {
                     PanelId::Transport => cx.new(|cx| Transport::new(store.clone(), cx)).into(),
-                    PanelId::Cues => cx.new(|cx| CueList::new(store.clone(), cx)).into(),
+                    PanelId::Cues => cx.new(|cx| CueList::new(store.clone(), window, cx)).into(),
                     PanelId::Active => cx.new(|cx| ActiveCues::new(store.clone(), cx)).into(),
                     PanelId::Inspector | PanelId::Playhead | PanelId::Stopwatches => {
                         cx.new(|_| NotYet::new(id)).into()

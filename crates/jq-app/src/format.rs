@@ -4,6 +4,7 @@
 use chrono::Timelike;
 use jq_audio::{DEFAULT_DEVICE, SILENT_DEVICE};
 use jq_i18n::Lang;
+use jq_show::{MidiMessage, MidiTrigger, MscCommand};
 
 use crate::i18n::t;
 
@@ -26,6 +27,108 @@ fn number_in(lang: Lang, value: f64, digits: Option<usize>) -> String {
 /// `fmtSecs`: seconds with one decimal, "5,0 s".
 pub fn secs(value: f64) -> String {
     format!("{} s", number(value, Some(1)))
+}
+
+/// `fmtTime`: "12,5 s" under a minute, "1:05" from there; "∞" for an unknown or endless time.
+pub fn time(secs: Option<f64>) -> String {
+    let Some(secs) = secs.filter(|secs| secs.is_finite()) else {
+        return "∞".to_owned();
+    };
+    let total = secs.max(0.0);
+    // Rounded to the shown precision first, so 59.96 s turns over to "1:00" instead of printing "60.0 s".
+    let tenths = (total * 10.0).round() / 10.0;
+    if tenths < 60.0 {
+        return format!("{} s", number(tenths, Some(1)));
+    }
+    let whole = total.round() as u64;
+    format!("{}:{:02}", whole / 60, whole % 60)
+}
+
+/// `fmtRunning`: elapsed and remaining time of a running cue as [`time`] writes them, turning over together (the
+/// remaining time rounded up, the elapsed time on a grid shifted by the fraction of a step in the cue's length).
+pub fn running(elapsed: f64, remaining: Option<f64>) -> (String, String) {
+    const EPS: f64 = 1e-6;
+    let per_sec = |secs: f64| if secs < 60.0 { 10.0 } else { 1.0 };
+    let steps = per_sec(elapsed);
+    let remaining = remaining.filter(|remaining| remaining.is_finite());
+    let shift = remaining.map_or(0.0, |remaining| {
+        let total = (elapsed + remaining) * steps;
+        (total - EPS).ceil() - total
+    });
+    let shown = (elapsed * steps + shift + EPS).floor() / steps;
+    let Some(remaining) = remaining else {
+        return (time(Some(shown)), time(None));
+    };
+    let down = per_sec(remaining);
+    (time(Some(shown)), time(Some((remaining * down - EPS).ceil() / down)))
+}
+
+/// `nearEnd`: a running cue shows the warning colour from `warning` seconds before its end (0: never).
+pub fn near_end(remaining: Option<f64>, warning: f64) -> bool {
+    remaining.is_some_and(|remaining| warning > 0.0 && remaining <= warning)
+}
+
+/// `fmtDb`: "−3,0 dB", "+1,5 dB", "0,0 dB"; "−∞ dB" for silence.
+pub fn db(db: Option<f64>) -> String {
+    let Some(db) = db.filter(|db| db.is_finite() && *db > -120.0) else {
+        return "\u{2212}∞ dB".to_owned();
+    };
+    let tenths = (db * 10.0).round() / 10.0;
+    let sign = if tenths < 0.0 {
+        "\u{2212}"
+    } else if tenths > 0.0 {
+        "+"
+    } else {
+        ""
+    };
+    format!("{sign}{} dB", number(tenths.abs(), Some(1)))
+}
+
+/// A note's name with its octave, "C4" (German calls the B natural "H").
+fn note_name(note: u8) -> String {
+    let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#"];
+    let name = names.get(usize::from(note % 12)).map_or_else(|| t!("midi.note_b"), |name| (*name).to_owned());
+    format!("{name}{}", i32::from(note / 12) - 1)
+}
+
+/// `fmtMidi`: "Note C4 · Channel 1", "CC 64 · Channel 10", "Program 5 · Channel 2".
+pub fn midi_trigger(trigger: &MidiTrigger) -> String {
+    let channel = |channel: &u8| t!("midi.channel", channel = u32::from(*channel) + 1);
+    match trigger {
+        MidiTrigger::Cc { channel: at, controller } => format!("CC {controller} · {}", channel(at)),
+        MidiTrigger::Program { channel: at, program } => {
+            format!("{} {program} · {}", t!("midi.program"), channel(at))
+        }
+        MidiTrigger::Note { channel: at, note } => {
+            format!("{} {} · {}", t!("midi.note"), note_name(*note), channel(at))
+        }
+    }
+}
+
+/// `midiSummary`: "PC 5 · Channel 1", "MSC GO 12.5".
+pub fn midi_message(message: &MidiMessage) -> String {
+    let channel = |channel: &u8| t!("midi.channel", channel = u32::from(*channel) + 1);
+    match message {
+        MidiMessage::ProgramChange { channel: at, program } => format!("PC {program} · {}", channel(at)),
+        MidiMessage::ControlChange { channel: at, controller, value } => {
+            format!("CC {controller}={value} · {}", channel(at))
+        }
+        MidiMessage::NoteOn { channel: at, note, .. } => {
+            format!("{} · {}", t!("midi.note_on", note = note), channel(at))
+        }
+        MidiMessage::NoteOff { channel: at, note } => {
+            format!("{} · {}", t!("midi.note_off", note = note), channel(at))
+        }
+        MidiMessage::Msc { command, cue, .. } => {
+            let command = match command {
+                MscCommand::Go => "GO",
+                MscCommand::Stop => "STOP",
+                MscCommand::Resume => "RESUME",
+            };
+            let cue = if cue.is_empty() { t!("midi.msc_next") } else { cue.clone() };
+            format!("MSC {command} {cue}").trim().to_owned()
+        }
+    }
 }
 
 /// `clock`: the time of day as `toLocaleTimeString(…, { hour12: false })` writes it in both languages, "20:02:42".
@@ -90,6 +193,34 @@ mod tests {
         assert_eq!(number_in(Lang::De, 48.0, None), "48");
         assert_eq!(number_in(Lang::De, 2.5, Some(2)), "2,50");
         assert_eq!(secs(5.0).replace(',', "."), "5.0 s");
+    }
+
+    #[test]
+    fn cue_times() {
+        let dot = |text: String| text.replace(',', ".");
+        assert_eq!(dot(time(Some(12.46))), "12.5 s");
+        assert_eq!(time(Some(59.96)), "1:00");
+        assert_eq!(time(Some(83.4)), "1:23");
+        assert_eq!(time(None), "∞");
+        assert_eq!(time(Some(f64::INFINITY)), "∞");
+        let (elapsed, remaining) = running(1.0, Some(2.05));
+        assert_eq!((dot(elapsed), dot(remaining)), ("1.0 s".to_owned(), "2.1 s".to_owned()));
+        assert_eq!(running(3.0, None).1, "∞");
+        assert!(near_end(Some(4.0), 10.0) && !near_end(Some(4.0), 0.0) && !near_end(None, 10.0));
+    }
+
+    #[test]
+    fn levels_and_midi() {
+        assert_eq!(db(Some(-3.04)).replace(',', "."), "\u{2212}3.0 dB");
+        assert_eq!(db(Some(1.5)).replace(',', "."), "+1.5 dB");
+        assert_eq!(db(Some(-0.01)).replace(',', "."), "0.0 dB");
+        assert_eq!(db(None), "\u{2212}∞ dB");
+        assert!(midi_trigger(&MidiTrigger::Note { channel: 0, note: 60 }).contains("C4"));
+        assert!(midi_trigger(&MidiTrigger::Note { channel: 0, note: 71 }).contains(&t!("midi.note_b")));
+        assert!(
+            midi_message(&MidiMessage::ControlChange { channel: 9, controller: 64, value: 127 })
+                .starts_with("CC 64=127")
+        );
     }
 
     #[test]

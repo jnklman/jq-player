@@ -1,8 +1,14 @@
 //! Control cues and cue types as `app/src/lib/control.ts` names them: the short type name and its colour (the cue
-//! list's type column, the transport's next cue) and what a control cue acts on ("→ 3 Musik"). Only what a ported
-//! region shows; the cue list adds the rest (`controlStatus`'s `info`) when it is ported.
+//! list's type column, the transport's next cue) and what a control cue acts on and does (`controlStatus`: "→ 3
+//! Musik", "to −10,0 dB in 3,0 s").
 
-use jq_show::{Cue, CueKind, Show, StartStopAction, Targets};
+use jq_show::{
+    Cue, CueKind, DevampMode, LoopLevel, PauseAction, PositionTo, Show, StartStopAction, StopwatchAction,
+    Targets, VolumeAction,
+};
+
+use crate::cue::{rate_label, transpose_label};
+use crate::format::{db, secs, time};
 
 use crate::i18n::t;
 use crate::model::ShowModel;
@@ -85,54 +91,155 @@ pub fn previous_of<'a>(show: &'a ShowModel, cue: &Cue) -> Option<&'a Cue> {
 /// What a control cue acts on (`controlStatus(…).text`): "→ 3 Musik", "→ 3, 5", "→ all", "→ Main", the stopwatch's
 /// name; "no target" and the like when it has none. `None` for a cue that is no control cue.
 pub fn control_target(show: &ShowModel, cue: &Cue) -> Option<String> {
-    let targets = match &cue.kind {
-        CueKind::Stopwatch(stopwatch) => {
-            let Some(watch) = &stopwatch.watch else {
-                return Some(t!("status.no_stopwatch"));
-            };
-            let found = show.view.show.stopwatches.iter().find(|other| &other.id == watch);
-            return Some(found.map_or_else(|| t!("status.stopwatch_missing"), |found| found.name.clone()));
-        }
-        CueKind::StartStop(control) => &control.targets,
-        CueKind::Pause(control) => &control.targets,
-        CueKind::Volume(control) => &control.targets,
-        CueKind::Pan(control) => &control.targets,
-        CueKind::Rate(control) => &control.targets,
-        CueKind::Position(control) => &control.targets,
-        CueKind::ExitLoop(control) => &control.targets,
-        CueKind::Reset(control) => &control.targets,
-        _ => return None,
-    };
-    Some(targets_text(targets, previous_of(show, cue), show, &show.view.show))
+    control_status(show, cue, false).map(|status| status.text)
 }
 
-/// `targetsText`.
-fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, show: &Show) -> String {
+/// What the cue list shows of a control cue that is not running (`controlStatus`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ControlStatus {
+    /// What it acts on.
+    pub text: String,
+    /// What it does: "to −10,0 dB in 3,0 s", "Pause", …
+    pub info: Option<String>,
+    /// It acts on nothing.
+    pub bad: bool,
+}
+
+/// [`ControlStatus`] of a control cue, `None` for another cue; `target_missing` from its `CueInfo`.
+pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Option<ControlStatus> {
+    let (targets, info) = match &cue.kind {
+        CueKind::Stopwatch(stopwatch) => {
+            let action = match stopwatch.action {
+                StopwatchAction::Start => t!("stopwatch_action.start"),
+                StopwatchAction::Stop => t!("stopwatch_action.stop"),
+                StopwatchAction::Reset => t!("stopwatch_action.reset"),
+                StopwatchAction::Restart => t!("stopwatch_action.restart"),
+            };
+            let Some(watch) = &stopwatch.watch else {
+                return Some(ControlStatus { text: t!("status.no_stopwatch"), info: None, bad: true });
+            };
+            let found = show.view.show.stopwatches.iter().find(|other| &other.id == watch);
+            return Some(match found {
+                Some(found) => ControlStatus { text: found.name.clone(), info: Some(action), bad: false },
+                None => ControlStatus { text: t!("status.stopwatch_missing"), info: None, bad: true },
+            });
+        }
+        CueKind::StartStop(control) => {
+            let from = match (control.action, control.from) {
+                (StartStopAction::Start, Some(from)) => Some(t!("control.from", time = time(Some(from)))),
+                _ => None,
+            };
+            (&control.targets, from)
+        }
+        CueKind::Pause(control) => {
+            let action = match control.action {
+                PauseAction::Pause => t!("pause_action.pause"),
+                PauseAction::Resume => t!("pause_action.resume"),
+                PauseAction::Toggle => t!("pause_action.toggle"),
+            };
+            (&control.targets, Some(action))
+        }
+        CueKind::Volume(control) => {
+            let info = match (control.action, control.duration) {
+                (VolumeAction::FadeStop, Some(duration)) => t!("control.fade_out_in", time = secs(duration)),
+                (VolumeAction::FadeStop, None) => t!("control.target_fade"),
+                (VolumeAction::FadeTo, Some(duration)) => {
+                    t!("control.to_level_in", level = db(control.volume_db), time = secs(duration))
+                }
+                (VolumeAction::FadeTo, None) => t!("control.to_level", level = db(control.volume_db)),
+            };
+            (&control.targets, Some(info))
+        }
+        CueKind::Pan(control) => {
+            (&control.targets, Some(format!("{}{}", pan_label(control.pan), within(control.duration))))
+        }
+        CueKind::Rate(control) => {
+            let parts: Vec<String> = [control.rate.map(rate_label), control.transpose.map(transpose_label)]
+                .into_iter()
+                .flatten()
+                .collect();
+            let what = if parts.is_empty() { t!("control.no_change") } else { parts.join(", ") };
+            (&control.targets, Some(format!("{what}{}", within(control.duration))))
+        }
+        CueKind::Position(control) => (&control.targets, Some(position_info(control.to))),
+        CueKind::ExitLoop(control) => {
+            let mode = match control.exit.mode {
+                DevampMode::LoopEnd => t!("exit.loop_end"),
+                DevampMode::NextMark => t!("exit.next_mark"),
+                DevampMode::Immediate => t!("exit.immediate"),
+            };
+            let all =
+                if control.exit.level == LoopLevel::All { t!("control.exit_all") } else { String::new() };
+            (&control.targets, Some(format!("{mode}{all}")))
+        }
+        CueKind::Reset(control) => {
+            let info = if control.duration > 0.0 {
+                t!("control.in", time = secs(control.duration))
+            } else {
+                t!("control.at_once")
+            };
+            (&control.targets, Some(info))
+        }
+        _ => return None,
+    };
+    let (text, bad) = targets_text(targets, previous_of(show, cue), show, &show.view.show);
+    Some(ControlStatus { text, info, bad: bad || target_missing })
+}
+
+/// " in 2,0 s" after a pan or rate change that takes time.
+fn within(duration: f64) -> String {
+    if duration > 0.0 { format!(" {}", t!("control.in", time = secs(duration))) } else { String::new() }
+}
+
+/// "L 50 %", "Center", "R 100 %" (`panLabel`).
+pub fn pan_label(pan: f64) -> String {
+    if pan.abs() < 0.005 {
+        return t!("pan.center");
+    }
+    format!("{} {} %", if pan < 0.0 { "L" } else { "R" }, (pan.abs() * 100.0).round())
+}
+
+/// `positionInfo`.
+fn position_info(to: PositionTo) -> String {
+    match to {
+        PositionTo::Absolute { secs: at } => t!("position.info_absolute", time = time(Some(at))),
+        PositionTo::Relative { secs: by } => {
+            format!("{}{}", if by < 0.0 { "\u{2212}" } else { "+" }, secs(by.abs()))
+        }
+        PositionTo::Mark { index } => t!("position.info_mark", index = index),
+        PositionTo::NextMark => t!("position.info_next_mark"),
+        PositionTo::PreviousMark => t!("position.info_previous_mark"),
+    }
+}
+
+/// `targetsText`: the text and whether it has no target.
+fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, show: &Show) -> (String, bool) {
+    let none = || (t!("status.no_target"), true);
     match targets {
-        Targets::All(_) => t!("target.all"),
+        Targets::All(_) => (t!("target.all"), false),
         Targets::Previous(_) => match previous {
             Some(previous) => {
                 let name = if previous.number.is_empty() { &previous.title } else { &previous.number };
-                format!("→ {name}")
+                (format!("→ {name}"), false)
             }
-            None => t!("status.no_target"),
+            None => none(),
         },
         Targets::Output { output } => {
             let name =
                 show.outputs.iter().find(|other| &other.id == output).map_or(output, |found| &found.name);
-            format!("→ {name}")
+            (format!("→ {name}"), false)
         }
         Targets::Cues(ids) => {
             let named: Vec<&Cue> = ids.iter().filter_map(|&id| model.cue(id)).collect();
             match named.as_slice() {
-                [] => t!("status.no_target"),
-                [one] => format!("→ {} {}", one.number, one.title).trim_end().to_owned(),
+                [] => none(),
+                [one] => (format!("→ {} {}", one.number, one.title).trim_end().to_owned(), false),
                 many => {
                     let numbers: Vec<&str> = many
                         .iter()
                         .map(|cue| if cue.number.is_empty() { "?" } else { cue.number.as_str() })
                         .collect();
-                    format!("→ {}", numbers.join(", "))
+                    (format!("→ {}", numbers.join(", ")), false)
                 }
             }
         }
@@ -196,11 +303,14 @@ mod tests {
         assert_eq!(control_target(&show, &cues[0]), None);
         assert_eq!(
             targets_text(&Targets::All(AllKeyword::All), None, &show, &show.view.show),
-            t!("target.all")
+            (t!("target.all"), false)
         );
         assert_eq!(
             targets_text(&Targets::Previous(PreviousKeyword::Previous), None, &show, &show.view.show),
-            t!("status.no_target")
+            (t!("status.no_target"), true)
         );
+        let status = control_status(&show, &cues[2], false).unwrap();
+        assert!(status.info.unwrap().contains("dB") && !status.bad);
+        assert!(control_status(&show, &cues[2], true).unwrap().bad, "its target is gone");
     }
 }

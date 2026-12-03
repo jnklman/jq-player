@@ -199,6 +199,14 @@ fn sends_undo(cx: &mut TestAppContext) {
   a stable, sized panel (a cached view must be notified by everything it reads).
 - Long lists: `uniform_list(id, count, cx.processor(|this, range, window, cx| ...)).track_scroll(&handle)` for equal
   rows; `gpui_kit::list(ListState::new(count, ListAlignment::Top, overdraw), render)` (measures each drawn item) or
-  `base::v_virtual_list` (sizes up front) for unequal heights.
+  `base::v_virtual_list` (sizes up front) for unequal heights: `v_virtual_list(cx.entity(), id, Rc<Vec<Size>>,
+  |this, range, window, cx| ..).track_scroll(&VirtualListScrollHandle)`; its handle derefs to `ScrollHandle`
+  (`offset`/`set_offset`/`bounds`), so scrolling a row into view by its own rule is offset arithmetic from the row
+  tops (`panels/cues/mod.rs`). The scrollbar: `widgets::HoverBar` (the web UI's bits-ui
+  `ScrollArea`: shown while the pointer is over the area, 100 ms hold, 200 ms fade, nothing on programmatic
+  scrolls). gpui-base's own `ScrollbarMode::Hover` reacts to its thin track only and lingers 2 s; feed `HoverBar`
+  the area's `on_hover` and capture-phase presses and add `bar.scrollbar(&handle, now)` as a child of the area's
+  relative container (`panels/cues/mod.rs`). `theme::style_components` sets every scrollbar's timing to the web
+  UI's (`style_scrollbars`, after gpui-component's theme, which projects its own).
 - No unconditional `cx.notify()` / `window.refresh()` / `request_animation_frame()` in `render`.
 - Blocking waits (`std::sync::mpsc::Receiver::recv`) only on the background executor, never in a foreground task.

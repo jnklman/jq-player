@@ -1,11 +1,17 @@
 //! Small pieces several regions draw, modelled on the web UI's shadcn components (`app/src/lib/components/ui`).
 
 mod controls;
+mod menu;
+mod scroll;
 mod tooltip;
 mod transport;
 
-pub use controls::{Toggle, button, icon_button, pill, pill_button, switch, toggle_group};
-pub use tooltip::{Side, Tip, TipExt, layer as tip_layer};
+pub use controls::{
+    Toggle, button, grouped, icon_button, outline, outline_icon, pill, pill_button, switch, toggle_group,
+};
+pub use menu::{Menu, MenuExt, MenuItem};
+pub use scroll::{HoverBar, style_scrollbars};
+pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
 pub use transport::{Look, transport_button, transport_hint};
 
 use gpui_kit::component::Icon as IconElement;

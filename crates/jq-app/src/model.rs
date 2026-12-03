@@ -9,10 +9,14 @@ use jq_show::{Cue, CueId, CueKind, Show};
 use serde::Deserialize;
 
 use crate::layout::Mode;
+use crate::problems::{Problem, Timing};
 
-/// The `show` event; `view` is `None` while no show is open.
+/// The `show` event; `view` is `None` while no show is open. `revision` numbers the views (a command's reply names
+/// the one that shows its change).
 #[derive(Deserialize)]
 struct ShowEvent {
+    #[serde(default)]
+    revision: u64,
     view: Option<View>,
 }
 
@@ -25,7 +29,14 @@ pub struct View {
     pub can_undo: bool,
     #[serde(default)]
     pub can_redo: bool,
+    /// The clipboard holds cues.
+    #[serde(default)]
+    pub can_paste: bool,
     pub show: Show,
+    /// What the backend found out about cues (sound, playlist and group cues have an entry, others only with a
+    /// problem).
+    #[serde(default)]
+    pub cue_info: HashMap<CueId, CueInfo>,
     pub settings: LocalSettings,
     #[serde(default)]
     pub audio: OutputInfo,
@@ -64,23 +75,36 @@ pub enum KeepAlive {
     Failed(String),
 }
 
-/// A cue in the list, groups flattened.
-pub struct Row {
-    pub id: CueId,
-    pub depth: usize,
-    pub number: String,
-    pub title: String,
-    pub script_ref: String,
-    pub kind: &'static str,
-    /// `0xrrggbb` of the cue's colour.
-    pub color: Option<u32>,
+/// `CueInfo`: what the backend found out about a cue (its file, its problems). Only what the cue list reads.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CueInfo {
+    pub file_duration: Option<f64>,
+    /// Including loops, real time at the cue's rate; `None` if unknown or endless.
+    pub duration: Option<f64>,
+    pub missing: bool,
+    /// The actual spelling if the file only matches ignoring case.
+    pub case_mismatch: Option<String>,
+    /// Positions and fade times that do not fit the file.
+    pub timing: Vec<Timing>,
+    /// The file's length is still being read.
+    pub probing: bool,
+    /// The file is still being copied into the media folder.
+    pub importing: bool,
+    pub level_capped: bool,
+    pub level_silenced: bool,
+    /// Further problems, worded by [`crate::problems`].
+    pub problems: Vec<Problem>,
+    /// A go-to's, control cue's or stopwatch cue's target is gone.
+    pub target_missing: bool,
 }
 
 /// The open show.
 pub struct ShowModel {
     pub view: View,
-    pub rows: Vec<Row>,
-    /// Row of each cue.
+    /// The number of the view (`ShowEvent.revision`).
+    pub revision: u64,
+    /// Place of each cue of the main list in it.
     pub index: HashMap<CueId, usize>,
 }
 
@@ -88,27 +112,54 @@ impl ShowModel {
     /// The show of a `show` event; `None`: no show is open.
     pub fn parse(json: &str) -> Result<Option<Self>, serde_json::Error> {
         let event: ShowEvent = serde_json::from_str(json)?;
-        Ok(event.view.map(Self::new))
+        let revision = event.revision;
+        Ok(event.view.map(|view| Self { revision, ..Self::new(view) }))
     }
 
     pub fn new(view: View) -> Self {
-        let mut rows = Vec::new();
-        flatten(&view.show.cues, 0, &mut rows);
-        let index = rows.iter().enumerate().map(|(i, row)| (row.id, i)).collect();
-        Self { view, rows, index }
+        let index = view.show.cues.iter().enumerate().map(|(i, cue)| (cue.id, i)).collect();
+        Self { view, revision: 0, index }
     }
 
     pub fn mode(&self) -> Mode {
         if self.view.settings.show_mode { Mode::Show } else { Mode::Edit }
     }
 
-    pub fn row(&self, cue: CueId) -> Option<&Row> {
-        self.index.get(&cue).and_then(|&i| self.rows.get(i))
+    /// The main list (`cues()`): groups' cues are inside their group.
+    pub fn cues(&self) -> &[Cue] {
+        &self.view.show.cues
+    }
+
+    /// Place of the cue in the main list.
+    pub fn position(&self, id: CueId) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
+
+    /// Every cue, groups' cues after their group (`allCues`).
+    pub fn all_cues(&self) -> Vec<&Cue> {
+        fn walk<'a>(list: &'a [Cue], all: &mut Vec<&'a Cue>) {
+            for cue in list {
+                all.push(cue);
+                if let CueKind::Group(group) = &cue.kind {
+                    walk(&group.cues, all);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        walk(self.cues(), &mut all);
+        all
     }
 
     /// The cue `id`, also inside groups (`cueById`).
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
+        if let Some(i) = self.position(id) {
+            return self.cues().get(i);
+        }
         self.siblings_of(id).iter().find(|cue| cue.id == id)
+    }
+
+    pub fn info(&self, id: CueId) -> Option<&CueInfo> {
+        self.view.cue_info.get(&id)
     }
 
     /// The list holding the cue `id`: the main list or a group's; empty if there is no such cue (`siblingsOf`).
@@ -126,50 +177,100 @@ impl ShowModel {
     }
 }
 
-fn flatten(cues: &[Cue], depth: usize, rows: &mut Vec<Row>) {
-    for cue in cues {
-        rows.push(Row {
-            id: cue.id,
-            depth,
-            number: cue.number.clone(),
-            title: cue.title.clone(),
-            script_ref: cue.script_ref.clone(),
-            kind: cue.kind.type_name(),
-            color: cue
-                .color
-                .as_deref()
-                .and_then(|text| u32::from_str_radix(text.trim_start_matches('#'), 16).ok()),
-        });
-        if let CueKind::Group(group) = &cue.kind {
-            flatten(&group.cues, depth + 1, rows);
-        }
-    }
-}
-
 /// `ActiveState`: a running sound, playlist or group cue.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Active {
     pub cue: CueId,
     pub elapsed: f64,
     pub remaining: Option<f64>,
     pub progress: f64,
     pub paused: bool,
+    pub looping: bool,
+    /// The item of a playlist cue.
+    pub item: Option<Item>,
+    /// The pass through a loop or vamp.
+    pub pass: Option<Pass>,
+    /// In the silence between two passes of a loop.
+    pub loop_gap: Option<LoopGap>,
+    /// Waits for its streamed file's start.
+    pub loading: bool,
+}
+
+/// `ItemState`: a playlist item, `index` in the playing order (from 0) of `count`.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct Item {
+    pub index: usize,
+    pub count: usize,
+}
+
+/// `PassState`: pass (from 1) of `count` (`None`: until devamped), of vamp `vamp` (from 1; `None`: the loop).
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct Pass {
+    pub pass: u32,
+    pub count: Option<u32>,
+    pub vamp: Option<u32>,
+}
+
+/// `LoopGapState`.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct LoopGap {
+    pub remaining: f64,
+    pub progress: f64,
 }
 
 /// `FadingState`: a volume, pan, reset or wait cue in progress.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Fading {
     pub cue: CueId,
-    #[serde(default)]
+    pub elapsed: f64,
+    pub remaining: f64,
+    pub progress: f64,
     pub paused: bool,
 }
 
-/// What the transport reads of a cue in its pre-wait (`RuntimeState.waiting`) or of a playlist between two items
-/// (`GapState`): whether it is paused.
-#[derive(Clone, Debug, Deserialize)]
-pub struct Pausable {
-    #[serde(default)]
+/// A cue in its pre-wait (`RuntimeState.waiting`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Waiting {
+    pub cue: CueId,
+    pub remaining: f64,
     pub paused: bool,
+}
+
+/// `GapState`: a playlist between two items.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Gap {
+    pub cue: CueId,
+    pub remaining: f64,
+    /// The item that starts then.
+    pub next: Item,
+    pub paused: bool,
+}
+
+/// `FollowState`: `cue` waits to be started by the chain from `after`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Follow {
+    pub cue: CueId,
+    pub after: CueId,
+}
+
+/// `RuntimeState.repeat`: GOs taken on the playhead cue if it has Repeat.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RepeatState {
+    pub done: u32,
+}
+
+/// A file being copied into the media folder (`RuntimeState.imports`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Import {
+    pub file: String,
+    pub progress: f64,
 }
 
 /// `RuntimeState`.
@@ -181,14 +282,18 @@ pub struct RunState {
     pub fading: Vec<Fading>,
     pub playhead_armed: bool,
     /// Cues in their pre-wait.
-    pub waiting: Vec<Pausable>,
+    pub waiting: Vec<Waiting>,
     /// Playlists between two items.
-    pub gaps: Vec<Pausable>,
+    pub gaps: Vec<Gap>,
     /// GOs dropped by the GO lockout so far; GO flashes when it grows.
     pub go_rejected: u64,
     /// Something is paused: PAUSE ALL then resumes.
     pub any_paused: bool,
     pub stopwatches: Vec<WatchState>,
+    /// Cues waiting to be started by a chain.
+    pub following: Vec<Follow>,
+    pub repeat: Option<RepeatState>,
+    pub imports: Vec<Import>,
 }
 
 /// A stopwatch in `RuntimeState.stopwatches`: whole seconds as shown.
@@ -207,8 +312,21 @@ impl RunState {
         self.active.iter().find(|active| active.cue == cue)
     }
 
-    pub fn fading(&self, cue: CueId) -> bool {
-        self.fading.iter().any(|fading| fading.cue == cue)
+    pub fn fading(&self, cue: CueId) -> Option<&Fading> {
+        self.fading.iter().find(|fading| fading.cue == cue)
+    }
+
+    pub fn gap(&self, cue: CueId) -> Option<&Gap> {
+        self.gaps.iter().find(|gap| gap.cue == cue)
+    }
+
+    pub fn waiting(&self, cue: CueId) -> Option<&Waiting> {
+        self.waiting.iter().find(|waiting| waiting.cue == cue)
+    }
+
+    /// Copy progress (0…1) of a file being copied in, by stored path (`importFor`).
+    pub fn import(&self, file: &str) -> Option<f64> {
+        self.imports.iter().find(|copy| copy.file == file).map(|copy| copy.progress)
     }
 
     /// Anything still plays: running, waiting, fading or between items, and not paused. Like the backend's toggle,
@@ -216,7 +334,8 @@ impl RunState {
     pub fn playing(&self) -> bool {
         self.active.iter().any(|active| !active.paused)
             || self.fading.iter().any(|fading| !fading.paused)
-            || self.waiting.iter().chain(&self.gaps).any(|other| !other.paused)
+            || self.waiting.iter().any(|waiting| !waiting.paused)
+            || self.gaps.iter().any(|gap| !gap.paused)
     }
 
     /// PAUSE ALL resumes: nothing plays and something is paused.

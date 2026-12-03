@@ -20,7 +20,7 @@ impl Footer {
 
 impl Render for Footer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cues = self.store.read(cx).show.as_ref().map_or(0, |show| show.rows.len());
+        let cues = self.store.read(cx).show.as_ref().map_or(0, |show| show.cues().len());
         div()
             .flex()
             .flex_none()

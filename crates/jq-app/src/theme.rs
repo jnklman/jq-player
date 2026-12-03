@@ -204,6 +204,8 @@ pub fn style_components(cx: &mut App) {
         theme.font_family = font::SANS.into();
         theme.mono_font_family = font::MONO.into();
     });
+    // After gpui-component's theme, which projects its own scrollbar timing onto gpui-base.
+    crate::widgets::style_scrollbars(cx);
 }
 
 /// gpui-component and the app's theme in a test's app, as `main` sets them up.
@@ -211,6 +213,7 @@ pub fn style_components(cx: &mut App) {
 pub fn init_test(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        crate::keys::bind_overlay_keys(cx);
         style_components(cx);
     });
 }
