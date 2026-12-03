@@ -13,6 +13,7 @@ mod bridge;
 mod commands;
 mod control;
 mod cue;
+mod dialogs;
 mod errors;
 mod footer;
 mod format;
@@ -30,17 +31,20 @@ mod rich_text;
 mod running;
 mod selection;
 mod shows;
+mod stopwatches;
 mod store;
 mod theme;
 mod widgets;
 mod workspace;
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowOptions, div, px, rgb, size,
+    App, Bounds, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
 use jq_core::EscapeMode;
@@ -52,6 +56,7 @@ use model::ShowModel;
 use notices::Notices;
 use store::{Store, StoreEvent};
 use theme::{StyleExt, color, font, text};
+use widgets::DialogHost;
 use workspace::Workspace;
 
 /// The main window: header, the panels, footer.
@@ -64,7 +69,11 @@ struct Root {
     workspace: Entity<Workspace>,
     footer: Entity<Footer>,
     notices: Entity<Notices>,
-    _focus_lost: Subscription,
+    /// The open dialogs, inside this view so the global keys see every key while one is open.
+    dialogs: Entity<DialogHost>,
+    /// The last focus was placed by the pointer, not by Tab (`pointerFocus` of `shortcuts.ts`).
+    pointer: Rc<Cell<bool>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Root {
@@ -104,15 +113,37 @@ impl Root {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Store::watch_failures(&store, cx);
-        let _focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
+        let dialogs = cx.new(|_| DialogHost::default());
+        let pointer = Rc::new(Cell::new(false));
+        let tabbing = pointer.clone();
+        let subscriptions = vec![
+            // Back to the window (or to the open dialog, so Tab stays in it) when what had the focus is gone.
+            cx.on_focus_lost(window, |this, window, cx| {
+                let focus = this.dialogs.read(cx).fallback_focus().unwrap_or_else(|| this.focus.clone());
+                window.focus(&focus, cx);
+            }),
+            cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| {
+                if let StoreEvent::OpenDialog(kind) = *event {
+                    dialogs::open(kind, store, &this.dialogs, window, cx);
+                }
+            }),
+            // Tab is bound (gpui-base's Root moves the focus), so no key listener sees it.
+            cx.intercept_keystrokes(move |e, _, _| {
+                if e.keystroke.key == "tab" {
+                    tabbing.set(false);
+                }
+            }),
+        ];
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
             notices: cx.new(|cx| Notices::new(store.clone(), cx)),
+            dialogs,
+            pointer,
             store,
             focus,
-            _focus_lost,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -129,20 +160,37 @@ impl Root {
             .context_stack()
             .iter()
             .any(|context| context.contains("PopupMenu") || context.contains("PopoverContent"));
+        let modifiers = &e.keystroke.modifiers;
+        let escape =
+            e.keystroke.key == "escape" && !(modifiers.control || modifiers.platform || modifiers.alt);
+        let closes = escape && settings.escape == EscapeMode::CloseFirst;
         // Esc closes an open menu or popover instead of panicking if the settings say so (`escapeCloses`).
-        if e.keystroke.key == "escape" && in_menu && settings.escape == EscapeMode::CloseFirst {
+        if closes && in_menu {
             window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
             window.prevent_default();
             cx.stop_propagation();
             return;
         }
-        let focused = Focused::of(window);
+        let dialogs = self.dialogs.read(cx);
+        // So does the topmost dialog (`dialogEscape`), if Esc closes it (a question only with an answer for Esc).
+        if closes && let Some(close) = dialogs.escape(cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            if !e.is_held {
+                close(window, cx);
+            }
+            return;
+        }
+        let in_dialog = dialogs.is_open();
+        let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
+        let focused = Focused::of(window, tabbed);
         let now = Situation {
             mode: show.mode(),
             focused,
             keys: &settings.keys,
             selected: store.selection.selected,
             has_selection: !store.selected().is_empty(),
+            in_dialog,
         };
         let Some(key) = global_key(&e.keystroke, &now) else {
             return;
@@ -175,6 +223,20 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tips = widgets::tip_layer(window, cx);
+        // Every press, wherever it lands (also on a dialog's overlay, which hides this view from the pointer).
+        let pointer = self.pointer.clone();
+        let presses = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+                    if phase == DispatchPhase::Capture {
+                        pointer.set(true);
+                    }
+                })
+            },
+        )
+        .absolute()
+        .size_0();
         div()
             .size_full()
             .flex()
@@ -189,7 +251,9 @@ impl Render for Root {
             .child(self.workspace.clone())
             .child(self.footer.clone())
             .child(self.notices.clone())
+            .child(self.dialogs.clone())
             .child(tips)
+            .child(presses)
     }
 }
 
@@ -231,6 +295,9 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, ElementId, TestAppContext};
+    use jq_core::EscapeMode;
+
+    use crate::i18n::t;
     use jq_backend::channel::Backend;
     use jq_core::Action;
 
@@ -359,6 +426,158 @@ mod tests {
         })
         .unwrap();
         assert_eq!(requests(&rx), [format!("{:?}", Action::Go), "SetShowMode".to_owned()]);
+        cx.run_until_parked();
+    }
+
+    /// Opens the stopwatches dialog as the show menu does and draws it.
+    fn open_dialog(cx: &mut TestAppContext, window: AnyWindowHandle, store: &Entity<Store>) {
+        store.update(cx, |store, cx| store.open_dialog(dialogs::DialogKind::Stopwatches, cx));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("stopwatches-dialog").is_some(), "the dialog is open");
+            window.render_frame(cx);
+        })
+        .unwrap();
+    }
+
+    fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("stopwatches-dialog").is_some()
+        })
+        .unwrap()
+    }
+
+    fn set_escape(cx: &mut TestAppContext, store: &Entity<Store>, escape: EscapeMode) {
+        store.update(cx, |store, cx| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.settings.escape = escape;
+            }
+            cx.notify();
+        });
+    }
+
+    /// GO, the transport keys and panic reach the show while a dialog is open (`KeyboardScope`); the focus starts on
+    /// its × and Esc (panic by default) leaves it open.
+    #[gpui_kit::test]
+    fn go_and_panic_work_with_a_dialog_open(cx: &mut TestAppContext) {
+        let (window, store, rx) = open(cx);
+        open_dialog(cx, window, &store);
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(window.find("dialog-close").focused(), Some(true), "the focus moved in");
+            let host = window.find("dialog-0");
+            assert_eq!(host.role(), Some(gpui_kit::Role::Dialog));
+            assert_eq!(host.label(), Some(t!("stopwatches.title").as_str()));
+            // A press on the dialog: the focus there counts as placed by the pointer, Space is GO.
+            window.click("stopwatches-dialog", cx);
+            window.press("space", cx);
+            window.press("f", cx);
+            window.press("escape", cx);
+            // The cue list behind it keeps still.
+            window.press("down", cx);
+        })
+        .unwrap();
+        let (go, fade, panic) =
+            (format!("{:?}", Action::Go), format!("{:?}", Action::FadeAll), format!("{:?}", Action::Panic));
+        assert_eq!(requests(&rx), [go, fade, panic]);
+        assert!(dialog_open(cx, window), "Esc panics, the dialog stays");
+        cx.run_until_parked();
+    }
+
+    /// In show mode Space is GO even on a dialog's button reached with Tab; Tab stays inside the dialog.
+    #[gpui_kit::test]
+    fn tab_stays_in_the_dialog_and_show_mode_keeps_go(cx: &mut TestAppContext) {
+        let (window, store, rx) = open(cx);
+        store.update(cx, |store, cx| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.settings.show_mode = true;
+            }
+            cx.notify();
+        });
+        open_dialog(cx, window, &store);
+        cx.update_window(window, |_, window, cx| {
+            let mut reached = Vec::new();
+            for _ in 0..12 {
+                window.press("tab", cx);
+                window.render_frame(cx);
+                for id in ["dialog-close", "dialog-cancel", "keep-awake-switch"] {
+                    if window.try_find(id).and_then(|found| found.focused()) == Some(true) {
+                        reached.push(id);
+                    }
+                }
+            }
+            assert!(reached.contains(&"dialog-cancel"), "{reached:?}");
+            assert!(!reached.contains(&"keep-awake-switch"), "Tab left the dialog: {reached:?}");
+            window.press("space", cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
+        assert!(dialog_open(cx, window));
+        cx.run_until_parked();
+    }
+
+    /// In edit mode a dialog's button reached with Tab keeps Space (it clicks: × closes the unchanged dialog).
+    #[gpui_kit::test]
+    fn a_tabbed_button_keeps_space_in_edit_mode(cx: &mut TestAppContext) {
+        let (window, store, rx) = open(cx);
+        open_dialog(cx, window, &store);
+        cx.update_window(window, |_, window, cx| {
+            window.press("tab", cx);
+            window.press("shift-tab", cx);
+            assert_eq!(window.find("dialog-close").focused(), Some(true));
+            window.press("space", cx);
+        })
+        .unwrap();
+        assert!(requests(&rx).is_empty(), "no GO");
+        cx.run_until_parked();
+        assert!(!dialog_open(cx, window));
+    }
+
+    /// With "close first" Esc closes the dialog instead of panicking; with changes it asks first, and Esc keeps
+    /// editing; "Discard" closes it.
+    #[gpui_kit::test]
+    fn esc_closes_with_close_first_and_asks_about_changes(cx: &mut TestAppContext) {
+        let (window, store, rx) = open(cx);
+        set_escape(cx, &store, EscapeMode::CloseFirst);
+        open_dialog(cx, window, &store);
+        cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+        cx.run_until_parked();
+        assert!(!dialog_open(cx, window));
+        open_dialog(cx, window, &store);
+        cx.update_window(window, |_, window, cx| {
+            window.click("watch-add", cx);
+            window.render_frame(cx);
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("question").is_some(), "asks about the changes");
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("question").is_none());
+            assert!(window.try_find(("watch-row", 0usize)).is_some(), "the draft is kept");
+            window.click("dialog-close", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("answer", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!dialog_open(cx, window));
+        assert!(requests(&rx).is_empty(), "nothing panicked or applied");
+        // The keys are the window's again.
+        cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
         cx.run_until_parked();
     }
 }

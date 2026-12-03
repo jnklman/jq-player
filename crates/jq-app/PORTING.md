@@ -30,7 +30,8 @@ Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon bu
 buttons, switch, toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`),
 baseline, letter-spaced text, transport buttons, dropdown menu in shadcn metrics with labels, submenus and radio or
 checkbox items (`menu.rs`), popover (`popover.rs`), form fields: checkbox, select, text input, number field
-(`fields.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
+(`fields.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), modal dialogs (`dialog.rs`: the window's
+`DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
 
@@ -64,8 +65,8 @@ and primary buttons.
 
 Open:
 - Entries that need a dialog not ported yet do nothing: New show and Save as (`QuestionDialog`), About, the show
-  menu's setup rows (`OutputsDialog`, `DevicesDialog`, `StopwatchesDialog`) and "clean up media folder"
-  (`QuestionDialog`), the audio menu's "More settings" and the settings button (settings dialog), "edit layout"
+  menu's setup rows for outputs and devices (`OutputsDialog`, `DevicesDialog`; the stopwatches row opens its
+  dialog) and "clean up media folder" (`QuestionDialog`), the audio menu's "More settings" and the settings button (settings dialog), "edit layout"
   (moving panels).
 - Open and Quit are disabled while the web UI would ask first (`LeaveDialog`: unsaved changes, show mode, running
   cues, files being copied); the close button still quits without asking (`CloseCheck`).
@@ -159,9 +160,25 @@ folder is opened with `open_with_system` (the platform's opener) where the web U
 Notices at start-up are seen by the native frontend (it listens from the start), the web UI's window sometimes
 misses those sent before its listener is up.
 
-### Stopwatches panel (`StopwatchesPanel.svelte`) — open
+### Stopwatches panel and dialog (`StopwatchesPanel.svelte`, `StopwatchesDialog.svelte`) — partial
 
-Stand-in panel only. Also open: `StopwatchesDialog`.
+`panels/stopwatches.rs`, `dialogs/stopwatches.rs`, `stopwatches.rs` (`lib/stopwatches.ts`, shared with the header's
+pills; the dialog's naming and countdown limits), `input.rs` (`parseClock`). Done: per watch its name (dimmed when
+stopped, " · overtime" in red), the time large (`text-4xl` mono, red in overtime, dimmed when stopped), Start/Stop,
+Restart, Reset (fire and forget), the buttons wrapping under the time where both don't fit, the hover scrollbar;
+without watches "The show has no stopwatches." with the link that opens the dialog. The dialog: hint, a row per
+watch (name, kind select, countdown start typed as minutes, `m:ss` or `h:mm:ss`, put back when unreadable, 0 or over
+100 h; remove), "+ Stopwatch" with the next free name, applied as one `set_stopwatches`; Apply disabled without a
+name (with the tooltip), while sending and in show mode, where everything is disabled; closing with changes asks
+(`askUnsaved`: keep editing / discard / apply). Opened from the panel's link and the show menu's row.
+
+Open: the inspector's link to the dialog (`ControlMain`, "Stopwatches …") comes with the inspector.
+
+Known differences: the name and " · overtime" are two texts in a row: a long name is cut before the overtime note,
+which always shows (the web UI cuts the whole line); the panel's link sits a space after the text in a wrapping
+row. The dialog's grid is a row of fixed widths (`1fr 8rem 6rem auto` as flex). The panel matches the web UI on screen
+within 2–3 px (rows a little lower); the dialog was seen only in the native app (opening it in the web UI needs a
+click), checked against the shadcn classes. The × shows gpui-component's focus ring when the dialog opens.
 
 ## Editing
 
@@ -179,12 +196,24 @@ Stand-in panel only. Everything open: `Inspector`, `InspectorTabs`, `CueHeader`,
 `Waveform`, `WaveformTimeline`, `WaveformTimes`, `WaveformDialog`, peak tiles (`lib/peakTiles.svelte.ts`,
 `lib/waveformCanvas.ts`).
 
-## Dialogs and other screens — open
+## Dialogs and other screens — partial
 
-`Welcome` (no show open), `settings/` (all tabs: device, routing, media, MIDI, OSC, remote, library, shortcuts,
+The dialog widget (`widgets/dialog.rs`) and the shared parts of edit dialogs (`dialogs/edit.rs`: `EditDialog`'s
+footer and `leave`) and questions (`dialogs/question.rs`: `QuestionDialog`, `ask`, `askUnsaved`) are done; a region
+asks for a dialog with `Store::open_dialog` (`dialogs::DialogKind`), the main view opens it on its `DialogHost`.
+Done: overlay (`bg-black/55`, closes on a click unless a question), the box in the window's middle with shadcn's
+classes, fade in (100 ms), focus moves in (the ×; a question's default answer) and back on close, Tab and Shift-Tab
+stay inside (gpui-base's focus trap), role dialog/alert dialog with the title as name, modal; Esc as
+`dialogEscape()` (closes with "close first", a question only with an Esc answer; otherwise panic); GO, panic and the
+transport keys work while one is open (the host is inside the main view); behind a dialog the cue list's keys,
+clipboard, undo/redo and "Go to" do nothing (`inDialog`); a dialog's control reached with Tab keeps Space in edit
+mode (`isTabbedControl`). Known differences: no zoom (95 %) in the fade in and no fade out; GPUI's `opacity` fades
+the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`) comes with the first dialog that claims it.
+
+Open: `Welcome` (no show open), `settings/` (all tabs: device, routing, media, MIDI, OSC, remote, library, shortcuts,
 show, UI), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
 `AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `ClashDialog`, `GroupDialog`, `LeaveDialog`,
-`QuestionDialog`, file pickers. Dialogs must keep GO and panic reachable (as `KeyboardScope` does).
+the remaining uses of `QuestionDialog`, file pickers.
 
 ## Layout and windows — partial
 
@@ -195,8 +224,8 @@ Note: the panel frame paints its corners in the main window's background; a pane
 ## Keyboard
 
 Done: GO, FADE/PAUSE/STOP ALL, panic, playhead and stop-preview keys from the settings, the selection and
-selected-cue actions, edit shortcuts, Esc closing a menu first when the settings say so, GO/panic reachable while a
-menu is open. Open: cue hotkeys, keys inside dialogs and fields of later regions.
+selected-cue actions, edit shortcuts, Esc closing a menu or dialog first when the settings say so, GO/panic reachable
+while a menu or dialog is open, the keys a dialog keeps (above). Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
 ## Outside the UI — open
 
@@ -208,6 +237,7 @@ menu is open. Open: cue hotkeys, keys inside dialogs and fields of later regions
 
 ## Suggested order
 
-Running cues and playhead cue → footer and notices → header menus and stopwatch popover (done) → inspector (largest; split
+Running cues and playhead cue → footer and notices → header menus and stopwatch popover → stopwatches panel and
+dialog (done) → inspector (largest; split
 by tab) → waveform → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
 file drop → Welcome, close check, Windows.

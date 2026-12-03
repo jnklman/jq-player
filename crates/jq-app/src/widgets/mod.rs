@@ -2,6 +2,7 @@
 
 mod bar;
 mod controls;
+mod dialog;
 mod fields;
 mod menu;
 mod popover;
@@ -13,6 +14,10 @@ pub use bar::{Part, fill_bar};
 pub use controls::{
     Toggle, button, clear_outline, clear_outline_content, ghost, grouped, icon_button, outline,
     outline_content, outline_icon, pill, pill_button, primary, switch, toggle_group,
+};
+pub use dialog::{
+    DialogHost, DialogView, WIDTH as DIALOG_WIDTH, close_button, dialog_body, dialog_box, dialog_description,
+    dialog_footer, dialog_header,
 };
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, text_input, with_missing,

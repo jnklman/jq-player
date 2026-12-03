@@ -31,6 +31,7 @@ use crate::assets::Icon;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::{KeepAlive, RunState, View};
+use crate::stopwatches::watches;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
@@ -41,7 +42,7 @@ use audio::{AudioStatus, audio_status};
 use audio_menu::AudioMenu;
 use layout_menu::layout_menu;
 use show_menu::ShowMenu;
-use stopwatches::{watch_button, watches};
+use stopwatches::watch_button;
 use window_controls::window_controls;
 
 /// How long "Saved" stays after saving.

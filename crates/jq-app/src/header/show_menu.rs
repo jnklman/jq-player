@@ -4,11 +4,12 @@
 //! limits; normalization; tidying the media folder. Every change is an edit of the show, sent at once; show mode
 //! locks all but the lock.
 //!
-//! Not ported yet: the setup rows open their dialogs (`OutputsDialog`, `DevicesDialog`, `StopwatchesDialog`) and
-//! "clean up media folder" asks (`QuestionDialog`): they do nothing. New level limits that would change cues ask
+//! The stopwatches row opens the stopwatches dialog. Not ported yet: the other setup rows open their dialogs
+//! (`OutputsDialog`, `DevicesDialog`) and "clean up media folder" asks (`QuestionDialog`): they do nothing. New level limits that would change cues ask
 //! first in the web UI: that question is not ported, so such limits are not applied and the field shows the old
 //! value again.
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -20,6 +21,7 @@ use jq_backend::session::EditOp;
 use jq_show::{LevelLimits, OthersAction, OthersEffect, OthersScope};
 
 use crate::assets::Icon;
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::model::LevelChanges;
 use crate::store::Store;
@@ -218,7 +220,7 @@ impl ShowMenu {
     }
 
     /// A row that opens a dialog (`row` snippet: a ghost button `justify-start px-2 text-fg` with its icon, a count
-    /// and a caret, or the lock where show mode keeps it shut). The dialogs are not ported: it does nothing.
+    /// and a caret, or the lock where show mode keeps it shut). The caller makes a click open it ([`Self::open`]).
     fn row(
         id: &'static str,
         glyph: Icon,
@@ -227,32 +229,35 @@ impl ShowMenu {
         disabled: bool,
         locked: bool,
         cx: &App,
-    ) -> AnyElement {
+    ) -> Button {
         let muted = rgb(color::MUTED_FOREGROUND);
         let end = if disabled && locked { Icon::LockSimple } else { Icon::CaretRight };
-        ghost(id, !disabled, cx)
-            .accessibility_label(label.clone())
-            .min_h(space(8.0))
-            .w_full()
-            .child(
-                outline_content()
-                    .w_full()
-                    .px(space(2.0))
-                    .text_color(rgb(color::FG))
-                    .child(div().flex().text_color(muted).child(icon(glyph, px(16.0))))
-                    .child(label)
-                    .children(count.map(|count| {
+        ghost(id, !disabled, cx).accessibility_label(label.clone()).min_h(space(8.0)).w_full().child(
+            outline_content()
+                .w_full()
+                .px(space(2.0))
+                .text_color(rgb(color::FG))
+                .child(div().flex().text_color(muted).child(icon(glyph, px(16.0))))
+                .child(label)
+                .children(
+                    count.map(|count| {
                         div().ml_auto().text(text::XS).text_color(muted).child(count.to_string())
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .when(count.is_none(), |this| this.ml_auto())
-                            .text_color(muted)
-                            .child(icon(end, px(12.0))),
-                    ),
-            )
-            .into_any_element()
+                    }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .when(count.is_none(), |this| this.ml_auto())
+                        .text_color(muted)
+                        .child(icon(end, px(12.0))),
+                ),
+        )
+    }
+
+    /// `openDialog`: the menu closes, the dialog opens.
+    fn open(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
+        self.store.update(cx, |store, cx| store.open_dialog(kind, cx));
     }
 }
 
@@ -364,15 +369,18 @@ impl Render for ShowMenu {
                         locked,
                         cx,
                     ))
-                    .child(Self::row(
-                        "stopwatches",
-                        Icon::Timer,
-                        t!("stopwatches.title"),
-                        Some(show.stopwatches.len()),
-                        false,
-                        locked,
-                        cx,
-                    )),
+                    .child(
+                        Self::row(
+                            "stopwatches",
+                            Icon::Timer,
+                            t!("stopwatches.title"),
+                            Some(show.stopwatches.len()),
+                            false,
+                            locked,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Stopwatches, cx))),
+                    ),
             );
 
         let effects = vec![

@@ -12,6 +12,7 @@ use jq_core::{Action, SelectionMode};
 use jq_show::CueId;
 
 use crate::bridge::Inbox;
+use crate::dialogs::DialogKind;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{RunState, ShowModel};
 use crate::notices::{Shelf, WARNING_TIME};
@@ -52,6 +53,8 @@ pub enum StoreEvent {
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
+    /// Open this dialog (the main view does, on the window's dialog host).
+    OpenDialog(DialogKind),
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -275,6 +278,11 @@ impl Store {
             Some(show) => layout::restore(show.view.settings.layout.as_ref(), show.mode()),
             None => layout::default_layout(Mode::Show),
         }
+    }
+
+    /// Opens a dialog (`ui.*Open = true`).
+    pub fn open_dialog(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::OpenDialog(kind));
     }
 
     /// Fire and forget, like GO from the web UI: the show thread never answers an action.

@@ -15,7 +15,7 @@ are the public ones in the 0.12.0 source; grep the file before relying on a sign
 | icons (`~icons/ph/*`) | `Icon` / `IconNamed` (`icon.rs`) | `Icon::new(impl IconNamed).size(px)`; colour = inherited text colour unless `.text_color()`. jq-app's Phosphor set: `assets::Icon` + `widgets::icon`. |
 | `dropdown-menu` / `context-menu` | `menu::{PopupMenu, DropdownMenu (trait), ContextMenuExt}` | Items: `.item()`, `.menu(label, action)`, `.menu_with_check`, `.separator()`, `.submenu()`; shortcuts shown from the keymap (needs Actions + KeyBindings). Bindings: escape/up/down/enter in context `PopupMenu`. |
 | `popover` | `popover::Popover` (`.trigger()`, `.content()`, `.anchor()`, `.open()`, `.on_open_change()`, `.overlay_closable()`) | Base `Popover` binds `space`/`enter` (Confirm) on its trigger context: a focused trigger eats Space (GO!). |
-| `dialog` / `alert-dialog` | `dialog::Dialog`, `AlertDialog`; open with `window.open_dialog(cx, |dialog, window, cx| ...)` (`WindowExt`) | Rendered in Root's overlay layer, **outside** the app view's dispatch path. OK/Cancel texts come from gpui-component's locale (no German!): always pass `.ok_text()`/`.cancel_text()` from our catalogs. |
+| `dialog` / `alert-dialog` | `dialog::Dialog`, `AlertDialog`; open with `window.open_dialog(cx, |dialog, window, cx| ...)` (`WindowExt`) | Rendered in Root's overlay layer, **outside** the app view's dispatch path (the main view's capture listener never sees GO while it has the focus); fixed paddings/gaps, a tenth from the top, an English "Close". jq-app: `widgets::DialogHost` on gpui-base's `Dialog`/`AlertDialog` (see Known gaps). |
 | `select` | `select::{Select, SelectState}` | Entity state; `.placeholder()`, `.title_prefix()`; built-in placeholder/empty texts are English only. |
 | `input` / `textarea` | `input::{Input, InputState}` | `InputState` is an Entity created in the owner (`cx.new(|cx| InputState::new(window, cx))`); subscribe to `InputEvent`. Key context `Input`. |
 | `slider` | `slider::Slider` | role/value/Increment/Decrement built in. |
@@ -101,3 +101,15 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   `PopupMenu` key context (Esc is bound there and closed by the window), Up/Down/Enter via the base actions, hover
   highlight, roles/labels, and gpui-component's `Popover` for anchoring and focus restore.
 - Outline badge (`badge.svelte`): `widgets::badge` (gpui-component's `Tag`/`Badge` don't take `border-current`).
+- Dialogs: `widgets::DialogHost` (`widgets/dialog.rs`), a child view of the main view, renders gpui-base's unstyled
+  `Dialog`/`AlertDialog` (role, modal, name, focus trap via `layer(i, topmost)` and `focus_handle(..)`, both
+  `#[doc(hidden)]` but public; pass a stable `focus_handle`, `Dialog::new` makes a new one each render) with our own
+  overlay and box. Being inside the main view, the window's capture key listener keeps GO and panic. Details found:
+  `close_on_escape(false)` also drops the `Dialog` key context (no Enter→Confirm binding), so the window decides Esc;
+  the base backdrop's own press handler sits under an `occlude()`d child (hit testing stops at the topmost occluding
+  hitbox), so the overlay child handles its press itself and the box `occlude()`s too; the findable id of the host is
+  its focus trap's, `"dialog-{layer}"`. Deferred paint is sorted by priority across nesting: dialogs are 10 + layer,
+  gpui-base popups (our menus, popovers, selects) `POPUP_PRIORITY` 100, so they draw above a dialog; a deferred child
+  with a lower priority would draw under it (the menu's submenus take `POPUP_PRIORITY + 1`). A dialog's view is told apart by
+  `AnyView::entity_type()` (`DialogHost::shows::<V>()`). Tab is bound in base Root's context, so no key listener sees
+  it: watch it with `cx.intercept_keystrokes`.

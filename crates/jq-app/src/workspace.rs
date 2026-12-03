@@ -13,6 +13,7 @@ use crate::panels::active::ActiveCues;
 use crate::panels::cues::CueList;
 use crate::panels::empty::NotYet;
 use crate::panels::playhead::PlayheadCue;
+use crate::panels::stopwatches::StopwatchesPanel;
 use crate::panels::transport::Transport;
 use crate::store::Store;
 use crate::theme::space;
@@ -36,7 +37,8 @@ impl Workspace {
                     PanelId::Cues => cx.new(|cx| CueList::new(store.clone(), window, cx)).into(),
                     PanelId::Active => cx.new(|cx| ActiveCues::new(store.clone(), cx)).into(),
                     PanelId::Playhead => cx.new(|cx| PlayheadCue::new(store.clone(), cx)).into(),
-                    PanelId::Inspector | PanelId::Stopwatches => cx.new(|_| NotYet::new(id)).into(),
+                    PanelId::Stopwatches => cx.new(|cx| StopwatchesPanel::new(store.clone(), cx)).into(),
+                    PanelId::Inspector => cx.new(|_| NotYet::new(id)).into(),
                 };
                 (id, view)
             })

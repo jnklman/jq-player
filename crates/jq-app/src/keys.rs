@@ -8,8 +8,10 @@
 //! has the focus. Cue hotkeys are not taken yet.
 //!
 //! Who keeps a key (`isTyping`): a text field in edit mode keeps everything but Esc; in show mode GO and panic win
-//! even over a text field, which keeps its other keys. Buttons, switches and toggles keep nothing (in the web UI only
-//! tabs and the controls of a dialog reached with Tab do, neither of which the native frontend has yet).
+//! even over a text field, which keeps its other keys. Buttons, switches and toggles keep nothing, except a control
+//! of a dialog reached with Tab (`isTabbedControl`): in edit mode it keeps its keys (Space clicks it), but not Esc.
+//! Behind an open dialog the cue list keeps still (`inDialog`): its keys (arrows, Home, End, Delete), the clipboard,
+//! undo and redo and "Go to" are left alone; GO, panic and the other transport keys still act.
 //!
 //! A binding names the physical key (`KeyboardEvent.code`) as the web UI records it; GPUI tells the key by name and,
 //! for character keys, by the character of the current layout. Named keys are matched by name; a character key by
@@ -32,13 +34,18 @@ pub enum Focused {
     Control,
     /// A text field (gpui-component's `Input`, key context `Input`).
     TextField,
+    /// A control of a dialog reached with Tab (not with the pointer).
+    Tabbed,
 }
 
 impl Focused {
-    /// From the key contexts on the focused element's path.
-    pub fn of(window: &Window) -> Self {
+    /// From the key contexts on the focused element's path; `tabbed`: the focus is on a control of a dialog and was
+    /// not placed by the pointer.
+    pub fn of(window: &Window, tabbed: bool) -> Self {
         if window.context_stack().iter().any(|context| context.contains("Input")) {
             Focused::TextField
+        } else if tabbed {
+            Focused::Tabbed
         } else {
             Focused::Control
         }
@@ -83,6 +90,8 @@ pub struct Situation<'a> {
     pub selected: Option<CueId>,
     /// Some cue is selected (also only a marked one).
     pub has_selection: bool,
+    /// A dialog is open.
+    pub in_dialog: bool,
 }
 
 /// The step actions, which repeat while their key is held (`REPEATING`).
@@ -121,8 +130,12 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     if editing && typing {
         return None;
     }
-    // The fixed Ctrl shortcuts of edit mode, by the letter typed.
+    // The fixed Ctrl shortcuts of edit mode, by the letter typed; behind a dialog they act on nothing (no dialog
+    // has claimed undo yet, `claimUndo`).
     if editing && ctrl && !modifiers.alt {
+        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v") {
+            return None;
+        }
         let shift = modifiers.shift;
         let key = match keystroke.key.as_str() {
             "z" => Some(if shift { Key::Redo } else { Key::Undo }),
@@ -143,6 +156,9 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     if typing && !wins {
         return None;
     }
+    if now.focused == Focused::Tabbed && !wins && bound != Some(ControlAction::Panic) {
+        return None;
+    }
     let plain = !ctrl && !modifiers.alt;
     let extend = modifiers.shift && editing;
     let list_move = match keystroke.key.as_str() {
@@ -152,6 +168,10 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
         "end" => Some(Move::End),
         _ => None,
     };
+    let ctrl_move = ctrl && !modifiers.alt && matches!(keystroke.key.as_str(), "up" | "down");
+    if now.in_dialog && ((plain && list_move.is_some()) || ctrl_move || keystroke.key == "delete") {
+        return None;
+    }
     if plain && let Some(to) = list_move {
         return Some(Key::Move(to, extend));
     }
@@ -171,7 +191,7 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     }
     let bound = bound?;
     if bound == ControlAction::FocusGoto {
-        return Some(Key::FocusGoto);
+        return (!now.in_dialog).then_some(Key::FocusGoto);
     }
     if let Some(action) = bound.action(None) {
         return Some(Key::Act(action));
@@ -331,7 +351,7 @@ mod tests {
     use super::*;
 
     fn situation<'a>(mode: Mode, focused: Focused, keys: &'a [KeyBinding]) -> Situation<'a> {
-        Situation { mode, focused, keys, selected: None, has_selection: false }
+        Situation { mode, focused, keys, selected: None, has_selection: false, in_dialog: false }
     }
 
     fn key(key: &'static str, mode: Mode, focused: Focused) -> Option<Key> {
@@ -433,6 +453,27 @@ mod tests {
         assert_eq!(action("space", Mode::Show, Focused::TextField), Some(Action::Go));
         assert_eq!(key("f", Mode::Show, Focused::TextField), None);
         assert_eq!(key("down", Mode::Show, Focused::TextField), None);
+    }
+
+    /// Behind a dialog the list's keys, the clipboard and "Go to" do nothing; GO, panic and the transport keys still
+    /// act. A dialog's control reached with Tab keeps Space in edit mode, not in show mode, and never Esc.
+    #[test]
+    fn keys_behind_a_dialog() {
+        let mut keys = default_keys();
+        keys.push(bind(Chord::new("KeyG", "g").ctrl(), ControlAction::FocusGoto));
+        let take = |name, mode, focused| {
+            let now = Situation { in_dialog: true, has_selection: true, ..situation(mode, focused, &keys) };
+            global_key(&Keystroke::parse(name).unwrap(), &now)
+        };
+        for name in ["down", "home", "ctrl-up", "delete", "ctrl-c", "ctrl-v", "ctrl-z", "ctrl-g"] {
+            assert_eq!(take(name, Mode::Edit, Focused::Control), None, "{name}");
+        }
+        assert_eq!(take("space", Mode::Edit, Focused::Control), Some(Key::Act(Action::Go)));
+        assert_eq!(take("f", Mode::Edit, Focused::Control), Some(Key::Act(Action::FadeAll)));
+        assert_eq!(take("space", Mode::Edit, Focused::Tabbed), None, "the button clicks");
+        assert_eq!(take("f", Mode::Show, Focused::Tabbed), None);
+        assert_eq!(take("space", Mode::Show, Focused::Tabbed), Some(Key::Act(Action::Go)));
+        assert_eq!(take("escape", Mode::Edit, Focused::Tabbed), Some(Key::Act(Action::Panic)));
     }
 
     #[test]

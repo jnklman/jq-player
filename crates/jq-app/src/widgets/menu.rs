@@ -534,7 +534,7 @@ impl Menu {
                             .test_support(),
                     ),
                 )
-                .with_priority(1),
+                .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
             )
         });
         div()
