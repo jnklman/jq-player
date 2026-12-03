@@ -86,7 +86,7 @@ pub fn choose_folder(store: &Entity<Store>, cx: &mut App) {
             }
         }
         Ok(Ok(None)) | Err(_) => {}
-        Ok(Err(e)) => eprintln!("folder picker: {e}"),
+        Ok(Err(e)) => store.update(cx, |store, cx| store.fail_text(e.to_string(), cx)),
     })
     .detach();
 }

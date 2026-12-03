@@ -1,0 +1,291 @@
+//! The device part of the audio settings (`app/src/lib/audioSetup.svelte.ts`), as far as the audio menu uses it: the
+//! devices of the chosen host and the choices for host, device and buffer, read from a draft of the settings (which
+//! host and device changes write) and the open device from the view. The routing is not part of the menu, so the
+//! channels only have to fit the device.
+
+use jq_audio::DeviceInfo;
+use jq_core::LocalSettings;
+
+use crate::format::{device_name, number};
+use crate::i18n::t;
+use crate::model::View;
+use crate::widgets::{Choice, with_missing};
+
+/// Buffer sizes the backend takes (powers of two).
+const BUFFER_SIZES: [u32; 8] = [32, 64, 128, 256, 512, 1024, 2048, 4096];
+
+/// `AudioDevices`: the hosts, the listed one (the system default if none was asked for) and its devices.
+#[derive(Clone, Debug, Default)]
+pub struct AudioDevices {
+    pub hosts: Vec<String>,
+    pub host: String,
+    pub devices: Vec<DeviceInfo>,
+}
+
+/// Lists the devices of `host` (`audio_devices`, the Tauri command); slow, so off the UI thread.
+pub fn list_devices(host: Option<String>) -> Result<AudioDevices, jq_backend::error::Error> {
+    let devices =
+        jq_audio::list_devices(host.as_deref()).map_err(|e| jq_backend::error::Error::from(e.detail()))?;
+    let host = host.unwrap_or_else(jq_audio::default_host_name);
+    Ok(AudioDevices { hosts: jq_audio::host_names(), host, devices })
+}
+
+/// A device id from the audio host (`wasapi:{0.0.0.00000000}.{…}`), not a name typed into the settings file.
+fn is_host_id(device: &str) -> bool {
+    device.split_once(':').is_some_and(|(prefix, _)| {
+        !prefix.is_empty() && prefix.chars().all(|character| character.is_ascii_lowercase())
+    })
+}
+
+/// The devices listed for the draft's host (`AudioSetup` without its loading, which the menu does).
+#[derive(Clone, Debug, Default)]
+pub struct AudioSetup {
+    pub devices: Option<AudioDevices>,
+    pub loading: bool,
+}
+
+impl AudioSetup {
+    pub fn selected_device(&self, draft: &LocalSettings) -> Option<&DeviceInfo> {
+        let device = draft.device.as_deref()?;
+        self.devices.as_ref()?.devices.iter().find(|info| info.id == device)
+    }
+
+    /// A stored device the list lacks (unplugged), by the name it had when last open (`missingLabel`).
+    fn missing_label(view: &View, device: &str) -> String {
+        let name = match view.settings.device_names.get(device) {
+            Some(known) => device_name(known),
+            None if is_host_id(device) => t!("device.unknown"),
+            None => device.to_owned(),
+        };
+        t!("device.not_found", name = name)
+    }
+
+    /// The device will be opened again on applying the draft.
+    pub fn audio_changed(draft: &LocalSettings, view: &View) -> bool {
+        let current = &view.settings;
+        draft.host != current.host
+            || draft.device != current.device
+            || draft.channels != current.channels
+            || draft.buffer_frames != current.buffer_frames
+    }
+
+    /// The host sets the buffer size itself (JACK: the server); the setting is ignored.
+    pub fn host_sets_buffer(&self, draft: &LocalSettings) -> bool {
+        draft.host.as_deref().or(self.devices.as_ref().map(|devices| devices.host.as_str())) == Some("JACK")
+    }
+
+    fn buffer_sizes(&self, draft: &LocalSettings) -> Vec<u32> {
+        let (min, max) =
+            self.selected_device(draft).and_then(|device| device.buffer_range).unwrap_or((32, 4096));
+        BUFFER_SIZES.into_iter().filter(|frames| (min..=max).contains(frames)).collect()
+    }
+
+    /// The size the device runs at with "Default", while the draft keeps the open device and it runs its own
+    /// default; `None` while unknown.
+    fn default_frames(&self, draft: &LocalSettings, view: &View) -> Option<u32> {
+        let current = &view.settings;
+        let same = draft.host == current.host
+            && draft.device == current.device
+            && (current.buffer_frames.is_none() || self.host_sets_buffer(draft))
+            && view.audio_error.is_none();
+        if same { view.audio_frames } else { None }
+    }
+
+    /// Milliseconds `frames` last at the open device's rate, e.g. "5,3 ms".
+    pub fn latency(frames: u32, view: &View) -> String {
+        let rate = f64::from(view.audio.sample_rate.max(1));
+        format!("{} ms", number(f64::from(frames) / rate * 1000.0, Some(1)))
+    }
+
+    /// The hosts to choose from ("" is the system's default); one stored but no longer offered stays.
+    pub fn host_choices(&self, draft: &LocalSettings) -> Vec<Choice<String>> {
+        let mut choices = vec![Choice::new(String::new(), t!("device.system_default"))];
+        if let Some(devices) = &self.devices {
+            choices.extend(devices.hosts.iter().map(|host| Choice::new(host.clone(), host.clone())));
+        }
+        let host = draft.host.clone().filter(|_| self.devices.is_some());
+        let label = t!("device.not_available", name = draft.host.clone().unwrap_or_default());
+        with_missing(choices, host.as_ref(), label)
+    }
+
+    /// The devices of the chosen host ("" is the default device); a stored one the list lacks stays.
+    pub fn device_choices(&self, draft: &LocalSettings, view: &View) -> Vec<Choice<String>> {
+        let default = if self.loading { t!("device.searching") } else { t!("audio.default_device") };
+        let mut choices = vec![Choice::new(String::new(), default)];
+        if let Some(devices) = &self.devices {
+            choices.extend(
+                devices.devices.iter().map(|info| Choice::new(info.id.clone(), device_name(&info.name))),
+            );
+        }
+        if let Some(device) = draft.device.as_deref()
+            && self.devices.is_some()
+            && self.selected_device(draft).is_none()
+        {
+            choices.push(Choice::new(device.to_owned(), Self::missing_label(view, device)));
+        }
+        choices
+    }
+
+    /// The buffer sizes the device takes, with their latency ("" is the default); an unsupported stored one stays.
+    pub fn buffer_choices(&self, draft: &LocalSettings, view: &View) -> Vec<Choice<String>> {
+        let default = match self.default_frames(draft, view) {
+            Some(frames) => {
+                t!("device.default_frames", frames = frames, latency = Self::latency(frames, view))
+            }
+            None => t!("device.default"),
+        };
+        let mut choices = vec![Choice::new(String::new(), default)];
+        choices.extend(
+            self.buffer_sizes(draft)
+                .into_iter()
+                .map(|size| Choice::new(size.to_string(), format!("{size} ({})", Self::latency(size, view)))),
+        );
+        let frames = draft.buffer_frames.map(|frames| frames.to_string());
+        let label = t!("device.unsupported", frames = draft.buffer_frames.unwrap_or(0));
+        with_missing(choices, frames.as_ref(), label)
+    }
+
+    /// The buffer select's value: none while the host sets the size.
+    pub fn buffer_value(&self, draft: &LocalSettings) -> String {
+        match draft.buffer_frames {
+            Some(frames) if !self.host_sets_buffer(draft) => frames.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// Another host: its default device, and no set channel count (it was meant for the device before).
+    pub fn set_host(draft: &mut LocalSettings, host: &str) {
+        draft.host = Some(host.to_owned()).filter(|host| !host.is_empty());
+        draft.device = None;
+        draft.channels = None;
+    }
+
+    /// Another device ("" = the default); a set channel count stays only if the device is known to have it.
+    pub fn set_device(&self, draft: &mut LocalSettings, device: &str) {
+        draft.device = Some(device.to_owned()).filter(|device| !device.is_empty());
+        let max = self.selected_device(draft).and_then(|info| info.max_channels);
+        if draft.channels.is_some_and(|channels| max.is_none_or(|max| channels > max)) {
+            draft.channels = None;
+        }
+    }
+
+    pub fn set_buffer(draft: &mut LocalSettings, frames: &str) {
+        draft.buffer_frames = frames.parse().ok();
+    }
+
+    /// Most channels the chosen device takes; `None` while unknown. The open device knows it for the default device
+    /// too, the list only for named ones.
+    pub fn main_max(&self, draft: &LocalSettings, view: &View) -> Option<u16> {
+        if draft.device.is_some() {
+            return self.selected_device(draft).and_then(|device| device.max_channels);
+        }
+        let current = &view.settings;
+        if draft.host == current.host && current.device.is_none() { view.audio.max_channels } else { None }
+    }
+
+    pub fn too_many_channels(&self, draft: &LocalSettings, view: &View) -> bool {
+        draft.channels.zip(self.main_max(draft, view)).is_some_and(|(channels, max)| channels > max)
+    }
+}
+
+/// `positiveOrNull`: a whole number above 0 typed into a field; anything else is none.
+pub fn positive_or_none(text: &str) -> Option<u16> {
+    let text = text.trim();
+    if text.is_empty() || !text.chars().all(|character| character.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|number| *number > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, max_channels: Option<u16>, buffer_range: Option<(u32, u32)>) -> DeviceInfo {
+        DeviceInfo {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            default_config: None,
+            max_channels,
+            buffer_range,
+        }
+    }
+
+    fn setup() -> AudioSetup {
+        AudioSetup {
+            devices: Some(AudioDevices {
+                hosts: vec!["ALSA".into(), "JACK".into()],
+                host: "ALSA".into(),
+                devices: vec![device("alsa:usb", Some(8), Some((64, 1024)))],
+            }),
+            loading: false,
+        }
+    }
+
+    fn view() -> View {
+        let mut view = View::default();
+        view.audio.sample_rate = 48000;
+        view.audio.max_channels = Some(2);
+        view.audio_frames = Some(256);
+        view
+    }
+
+    #[test]
+    fn a_stored_host_or_device_that_is_gone_stays_a_choice() {
+        let setup = setup();
+        let view = view();
+        let mut draft = LocalSettings { host: Some("ASIO".into()), ..LocalSettings::default() };
+        let hosts = setup.host_choices(&draft);
+        assert_eq!(hosts.len(), 4);
+        assert_eq!(hosts[3].value, "ASIO");
+        draft.device = Some("wasapi:{gone}".into());
+        let devices = setup.device_choices(&draft, &view);
+        assert_eq!(devices.last().map(|choice| choice.value.as_str()), Some("wasapi:{gone}"));
+        assert!(devices.last().unwrap().label.contains(&t!("device.unknown")));
+    }
+
+    #[test]
+    fn buffers_fit_the_device_and_the_default_says_what_runs() {
+        let setup = setup();
+        let view = view();
+        let mut draft = LocalSettings::default();
+        let buffers = setup.buffer_choices(&draft, &view);
+        // The open device runs its default: its size is known.
+        assert!(buffers[0].label.contains("256"), "{}", buffers[0].label);
+        assert_eq!(buffers.len(), 1 + BUFFER_SIZES.len());
+        draft.device = Some("alsa:usb".into());
+        let values: Vec<_> =
+            setup.buffer_choices(&draft, &view).into_iter().map(|choice| choice.value).collect();
+        assert_eq!(values, ["", "64", "128", "256", "512", "1024"]);
+        draft.host = Some("JACK".into());
+        draft.buffer_frames = Some(128);
+        assert!(setup.host_sets_buffer(&draft));
+        assert_eq!(setup.buffer_value(&draft), "");
+    }
+
+    #[test]
+    fn channels_must_fit_the_device() {
+        let setup = setup();
+        let view = view();
+        let mut draft = LocalSettings { channels: Some(4), ..LocalSettings::default() };
+        // The open default device has 2.
+        assert!(setup.too_many_channels(&draft, &view));
+        setup.set_device(&mut draft, "alsa:usb");
+        assert_eq!(draft.channels, Some(4), "the USB device has 8");
+        assert!(!setup.too_many_channels(&draft, &view));
+        draft.channels = Some(10);
+        setup.set_device(&mut draft, "alsa:usb");
+        assert_eq!(draft.channels, None);
+        draft.channels = Some(2);
+        AudioSetup::set_host(&mut draft, "JACK");
+        assert_eq!(
+            (draft.host.as_deref(), draft.device.as_deref(), draft.channels),
+            (Some("JACK"), None, None)
+        );
+        assert_eq!(positive_or_none(" 6 "), Some(6));
+        assert_eq!(positive_or_none("0"), None);
+        assert_eq!(positive_or_none("-2"), None);
+        assert_eq!(positive_or_none(""), None);
+    }
+}

@@ -3,9 +3,10 @@
 //! }`) in the same form, so both frontends read each other's. Each panel is in exactly one place: the tree,
 //! `hidden` or `windows`. Which panels exist is [`PanelId`].
 //!
-//! For now the layout is only read; moving, resizing and panel windows come later.
+//! Panels can be switched off and on again ([`Layout::place`], the layout menu) and the layout reset; the result is
+//! stored with [`stored_with`]. Moving, resizing and panel windows come later.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::panels::PanelId;
 
@@ -36,7 +37,29 @@ pub struct Detached {
     /// An overlay window: see-through by `opacity` (0.05–1) until the mouse is over it.
     pub overlay: bool,
     pub opacity: f64,
+    /// Where the window was (`x`, `y`, `width`, `height`), kept as stored.
+    pub rect: [Option<f64>; 4],
 }
+
+/// Where a panel is (`Placement`): in the main window, in a window of its own (of a kind), or switched off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Main,
+    Window,
+    Overlay,
+    Hidden,
+}
+
+impl Placement {
+    pub const ALL: [Placement; 4] =
+        [Placement::Main, Placement::Window, Placement::Overlay, Placement::Hidden];
+
+    fn in_window(self) -> bool {
+        matches!(self, Placement::Window | Placement::Overlay)
+    }
+}
+
+const RECT: [&str; 4] = ["x", "y", "width", "height"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
@@ -54,7 +77,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Mode::Edit => "edit",
             Mode::Show => "show",
@@ -196,6 +219,8 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
             panel: id,
             overlay: entry.get("kind").and_then(Value::as_str) == Some("overlay"),
             opacity: if opacity.is_finite() { opacity.clamp(MIN_OPACITY, 1.0) } else { 1.0 },
+            rect: RECT
+                .map(|field| entry.get(field).and_then(Value::as_f64).filter(|value| value.is_finite())),
         });
     }
     let mut root = root;
@@ -205,6 +230,121 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
         }
     }
     Layout { root, hidden, windows }
+}
+
+/// The tree without `id`; `None` if nothing is left (`without`).
+pub fn without(node: &Node, id: PanelId) -> Option<Node> {
+    fn drop(node: &Node, id: PanelId) -> Option<Node> {
+        match node {
+            Node::Panel(panel) => (*panel != id).then(|| node.clone()),
+            Node::Split { direction, children, sizes } => {
+                let (children, sizes) = children
+                    .iter()
+                    .zip(sizes)
+                    .filter_map(|(child, size)| Some((drop(child, id)?, *size)))
+                    .unzip();
+                Some(Node::Split { direction: *direction, children, sizes })
+            }
+        }
+    }
+    drop(node, id).and_then(tidy)
+}
+
+impl Layout {
+    /// Where the panel is (`placement`).
+    pub fn placement(&self, id: PanelId) -> Placement {
+        if self.hidden.contains(&id) {
+            return Placement::Hidden;
+        }
+        match self.windows.iter().find(|window| window.panel == id) {
+            Some(window) if window.overlay => Placement::Overlay,
+            Some(_) => Placement::Window,
+            None => Placement::Main,
+        }
+    }
+
+    /// Whether the panel can leave the main window: the main window keeps at least one (`canLeave`).
+    pub fn can_leave(&self, id: PanelId) -> bool {
+        self.placement(id) != Placement::Main || without(&self.root, id).is_some()
+    }
+
+    /// Moves a panel to the main window (at the right edge), into a window of its own or switches it off
+    /// (`place`); whether anything changed.
+    pub fn place(&mut self, id: PanelId, placement: Placement) -> bool {
+        let from = self.placement(id);
+        if from == placement || !self.can_leave(id) {
+            return false;
+        }
+        if from.in_window() && placement.in_window() {
+            // From one kind of window to the other: the window keeps its place.
+            for window in self.windows.iter_mut().filter(|window| window.panel == id) {
+                window.overlay = placement == Placement::Overlay;
+            }
+            return true;
+        }
+        let window = self.windows.iter().find(|window| window.panel == id).cloned();
+        if from == Placement::Main
+            && let Some(rest) = without(&self.root, id)
+        {
+            self.root = rest;
+        }
+        self.hidden.retain(|other| *other != id);
+        self.windows.retain(|window| window.panel != id);
+        match placement {
+            Placement::Main => self.root = added(self.root.clone(), id),
+            Placement::Hidden => self.hidden.push(id),
+            Placement::Window | Placement::Overlay => self.windows.push(Detached {
+                overlay: placement == Placement::Overlay,
+                ..window.unwrap_or(Detached { panel: id, overlay: false, opacity: 1.0, rect: [None; 4] })
+            }),
+        }
+        true
+    }
+
+    /// As stored (`Layout` of `lib/layout.svelte.ts`).
+    pub fn to_json(&self) -> Value {
+        fn tree(node: &Node) -> Value {
+            match node {
+                Node::Panel(id) => json!({ "type": "panel", "panel": id.key() }),
+                Node::Split { direction, children, sizes } => json!({
+                    "type": "split",
+                    "direction": match direction {
+                        Direction::Horizontal => "horizontal",
+                        Direction::Vertical => "vertical",
+                    },
+                    "children": children.iter().map(tree).collect::<Vec<_>>(),
+                    "sizes": sizes,
+                }),
+            }
+        }
+        let windows: Vec<Value> = self
+            .windows
+            .iter()
+            .map(|window| {
+                let mut entry = json!({
+                    "panel": window.panel.key(),
+                    "kind": if window.overlay { "overlay" } else { "window" },
+                    "opacity": window.opacity,
+                });
+                for (field, value) in RECT.iter().zip(window.rect) {
+                    entry[*field] = json!(value);
+                }
+                entry
+            })
+            .collect();
+        json!({
+            "root": tree(&self.root),
+            "hidden": self.hidden.iter().map(|id| id.key()).collect::<Vec<_>>(),
+            "windows": windows,
+        })
+    }
+}
+
+/// The stored layouts (`LocalSettings.layout`) with `layout` as the one of `mode`; the other mode's stays as it is.
+pub fn stored_with(stored: Option<&Value>, mode: Mode, layout: &Layout) -> Value {
+    let mut layouts = stored.filter(|stored| stored.is_object()).cloned().unwrap_or_else(|| json!({}));
+    layouts[mode.key()] = layout.to_json();
+    layouts
 }
 
 fn check(raw: &Value, seen: &mut Vec<PanelId>) -> Option<Node> {
@@ -281,7 +421,12 @@ mod tests {
         assert_eq!(layout.hidden, [PanelId::Inspector, PanelId::Stopwatches]);
         assert_eq!(
             layout.windows,
-            [Detached { panel: PanelId::Playhead, overlay: true, opacity: MIN_OPACITY }]
+            [Detached {
+                panel: PanelId::Playhead,
+                overlay: true,
+                opacity: MIN_OPACITY,
+                rect: [Some(10.0), None, None, None]
+            }]
         );
     }
 
@@ -324,5 +469,43 @@ mod tests {
         assert_eq!(children.len(), 3);
         assert_eq!(sizes, [50.0, 12.5, 37.5]);
         assert_eq!(scaled(&[f64::NAN, 1.0]), [50.0, 50.0]);
+    }
+
+    #[test]
+    fn panels_are_switched_off_and_on_and_the_last_one_stays() {
+        let mut layout = default_layout(Mode::Show);
+        assert_eq!(layout.placement(PanelId::Inspector), Placement::Hidden);
+        assert!(layout.place(PanelId::Active, Placement::Hidden));
+        assert_eq!(layout.placement(PanelId::Active), Placement::Hidden);
+        assert!(!format!("{:?}", layout.root).contains("Active"));
+        assert!(layout.place(PanelId::Active, Placement::Main));
+        // Back at the right edge of the top split.
+        let Node::Split { direction: Direction::Horizontal, children, .. } = &layout.root else {
+            panic!("a horizontal split at the top: {:?}", layout.root)
+        };
+        assert_eq!(children.last(), Some(&panel(PanelId::Active)));
+        assert!(!layout.place(PanelId::Active, Placement::Main), "already there");
+
+        let mut lone = Layout { root: panel(PanelId::Cues), hidden: Vec::new(), windows: Vec::new() };
+        assert!(!lone.can_leave(PanelId::Cues));
+        assert!(!lone.place(PanelId::Cues, Placement::Hidden));
+    }
+
+    #[test]
+    fn a_window_keeps_its_place_and_the_other_mode_is_left_alone() {
+        let stored = json!({
+            "edit": "kept as it is",
+            "show": { "root": { "type": "panel", "panel": "cues" },
+                "windows": [{ "panel": "playhead", "kind": "window", "x": 10, "y": 20, "width": 300, "height": 200 }] },
+        });
+        let mut layout = restore(Some(&stored), Mode::Show);
+        assert_eq!(layout.placement(PanelId::Playhead), Placement::Window);
+        assert!(layout.place(PanelId::Playhead, Placement::Overlay));
+        let saved = stored_with(Some(&stored), Mode::Show, &layout);
+        assert_eq!(saved["edit"], "kept as it is");
+        assert_eq!(saved["show"]["windows"][0]["kind"], "overlay");
+        assert_eq!(saved["show"]["windows"][0]["x"], 10.0);
+        // Read back, the same layout.
+        assert_eq!(restore(Some(&saved), Mode::Show), layout);
     }
 }

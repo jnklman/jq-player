@@ -22,30 +22,63 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 | Theme (`styles.css`, `lib/ui.ts`) | `theme.rs` | All colour tokens, text sizes, radii, spacing; palette mapped onto gpui-component's theme; scrollbar timing. |
 | Fonts | `fonts/`, `fonts/build.py` | jQ Sans (Inter 4.1 with symbols baked in) and JetBrains Mono, unhinted, OFL, built from pinned releases. |
 | Texts (`lib/i18n`) | `build.rs`, `i18n.rs` | The web UI's own catalogs, read at build time; `t!`. |
-| Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Moving/resizing panels, hiding them and panel windows are open (see "Layout and windows"). |
+| Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Hiding panels and resetting from the layout menu; moving/resizing panels and panel windows are open (see "Layout and windows"). |
 | Keyboard (`lib/shortcuts.ts`, `lib/keys.svelte.ts`) | `keys.rs` | Global keys in the capture phase, bound from the settings; see "Keyboard" for what is left. |
 | Commands (`lib/commands.ts`), selection, cue helpers (`lib/cue.ts`, `lib/control.ts`, `lib/problems.ts`, `lib/format.ts`, `lib/errors.ts`) | `commands.rs`, `selection.rs`, `cue.rs`, `control.rs`, `problems.rs`, `format.rs`, `errors.rs` | Only what the ported regions use; `errors.rs` is the whole of `errors.ts` (every kind, library errors, cue/key/action names, nested details). |
 
-Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, clear outline button, switch,
-toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`), baseline, letter-spaced text, transport buttons, dropdown menu in
-shadcn metrics (`menu.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
+Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, clear outline, ghost and primary
+buttons, switch, toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`),
+baseline, letter-spaced text, transport buttons, dropdown menu in shadcn metrics with labels, submenus and radio or
+checkbox items (`menu.rs`), popover (`popover.rs`), form fields: checkbox, select, text input, number field
+(`fields.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
 
-### Header (`Header.svelte`, `WindowControls`, `Stopwatches`) — partial
+### Header (`Header.svelte`, `WindowControls`, `Stopwatches`, the header menus) — partial
 
 Done: app name and logo, show name, undo/redo, save with the unsaved mark, clock, window buttons (drag, double click,
 Windows caption areas), Edit/Show toggle and the show-mode lock, stopwatch pills with their times, audio status,
-keep awake, layout and settings buttons, tooltips, keyboard reachability, accessible names.
+keep awake, layout and settings buttons, tooltips, keyboard reachability, accessible names. The menus:
+
+- App menu (`header/app_menu.rs`, `AppMenu.svelte`): every entry with its icon and shortcut text; Open (system file
+  picker, `Open`; "Opening …" meanwhile), Save, Quit. `shows.rs` (`lib/shows.ts`): whether replacing or closing the
+  show would ask first.
+- Show menu (`header/show_menu.rs`, `ShowMenu.svelte`, a popover): name with rename (Enter or the check button),
+  the show's path, show-mode lock, the setup rows with their counts, the effect on other cues (select, fade, ducking,
+  scope), level limits, loudness target, "normalize new cues", "normalize all", the locks and tooltips of show mode.
+- Audio menu (`header/audio_menu.rs`, `AudioMenu.svelte`, a popover; `audio_setup.rs` = `lib/audioSetup.svelte.ts`
+  without the routing): the open device or its error, host, device (listed off the UI thread, "list again"),
+  channels, buffer with latencies, each change applied at once (one at a time, never while cues run, locked by a
+  locked show mode), retry after a failure, the busy/too-many-channels/hint line.
+- Layout menu (`header/layout_menu.rs`, `layout/LayoutMenu.svelte`): per panel a submenu main/window/overlay/hidden
+  with the short note, the panel dimmed when hidden; switching panels off and on, the last one stays; "reset"; stored
+  with `SetLayout` for the current mode (`layout.rs`: `place`, `can_leave`, `without`, `to_json`, `stored_with`, panel
+  windows' rects kept). The menu stays open on a choice and follows the change.
+- Stopwatch popover (`header/stopwatches.rs`): Start/Stop, Restart, Reset; stays open and follows the watch.
+
+Shared widgets added: `widgets/popover.rs` (shadcn popover content, `PopoverExt::popover` on a button, the view made
+per opening, Esc/click outside close it), `widgets/fields.rs` (field and hint, checkbox, select over the shared menu,
+text input box, `NumberField` with step arrows; `input.rs` = `lib/input.ts`), `menu.rs` now has labels, submenus,
+hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimum width; `controls.rs` has the ghost
+and primary buttons.
 
 Open:
-- The menus behind the app name (`AppMenu`), the show name (`ShowMenu`), the audio status (`AudioMenu`), layout
-  (`layout/LayoutMenu`) and settings: the buttons are there, nothing opens.
-- The stopwatch popover (start/stop, reset).
-- Closing asks nothing yet (unsaved changes, running cues: `LeaveDialog`, `CloseCheck`): the window just quits.
+- Entries that need a dialog not ported yet do nothing: New show and Save as (`QuestionDialog`), About, the show
+  menu's setup rows (`OutputsDialog`, `DevicesDialog`, `StopwatchesDialog`) and "clean up media folder"
+  (`QuestionDialog`), the audio menu's "More settings" and the settings button (settings dialog), "edit layout"
+  (moving panels).
+- Open and Quit are disabled while the web UI would ask first (`LeaveDialog`: unsaved changes, show mode, running
+  cues, files being copied); the close button still quits without asking (`CloseCheck`).
+- Level limits that would change cues are not applied (the web UI asks first); the fields show the old limits again.
+- Panel windows: their two choices in the layout menu are disabled.
+- Keyboard shortcuts Ctrl+N/O/Shift+S (shown in the app menu, not taken).
 
 Known differences: the focus ring is gpui-component's; the mode toggle's items are announced as toggle buttons, not
-radio items; Windows (drag, caption buttons) is untested.
+radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
+as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
+where the minimum is 0 and have no unit; the system's file picker cannot filter `.jqshow` files or start in the
+shows' folder; with a popover or menu open, a click on another trigger first only closes it. The menus and popovers
+could not be seen on screen (no scripted clicks): they follow the shadcn classes and are checked headlessly.
 
 ### Transport (`Transport.svelte`) — done
 
@@ -153,10 +186,10 @@ show, UI), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (librar
 `AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `ClashDialog`, `GroupDialog`, `LeaveDialog`,
 `QuestionDialog`, file pickers. Dialogs must keep GO and panic reachable (as `KeyboardScope` does).
 
-## Layout and windows — open
+## Layout and windows — partial
 
-Moving and resizing panels, showing/hiding them (`LayoutMenu`), saving the layout (`setLayout`), panel windows and
-overlay windows (`layout/PanelWindow`, `PanelWindowMenu`, `lib/windows.svelte.ts`), the main window's size and place.
+Done: showing/hiding panels and resetting the layout from the layout menu, saved with `setLayout`. Open: moving and
+resizing panels, panel windows and overlay windows (`layout/PanelWindow`, `PanelWindowMenu`, `lib/windows.svelte.ts`), the main window's size and place.
 Note: the panel frame paints its corners in the main window's background; a panel window needs its own.
 
 ## Keyboard
@@ -175,6 +208,6 @@ menu is open. Open: cue hotkeys, keys inside dialogs and fields of later regions
 
 ## Suggested order
 
-Running cues and playhead cue → footer and notices (done) → header menus and stopwatch popover → inspector (largest; split
+Running cues and playhead cue → footer and notices → header menus and stopwatch popover (done) → inspector (largest; split
 by tab) → waveform → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
 file drop → Welcome, close check, Windows.

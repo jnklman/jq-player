@@ -8,6 +8,7 @@
 extern crate gpui_kit as gpui;
 
 mod assets;
+mod audio_setup;
 mod bridge;
 mod commands;
 mod control;
@@ -17,6 +18,7 @@ mod footer;
 mod format;
 mod header;
 mod i18n;
+mod input;
 mod keys;
 mod layout;
 mod media;
@@ -27,6 +29,7 @@ mod problems;
 mod rich_text;
 mod running;
 mod selection;
+mod shows;
 mod store;
 mod theme;
 mod widgets;
@@ -65,7 +68,13 @@ struct Root {
 }
 
 impl Root {
-    fn new(started: bridge::Started, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `failed`: why the show given on the command line could not be opened.
+    fn new(
+        started: bridge::Started,
+        failed: Option<serde_json::Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let bridge::Started { backend, mailbox, wake } = started;
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -75,6 +84,9 @@ impl Root {
             _ => None,
         };
         let store = cx.new(|_| Store::new(backend, show));
+        if let Some(error) = failed {
+            store.update(cx, |store, cx| store.show_failure(error, cx));
+        }
         let receiver = store.downgrade();
         cx.spawn(async move |_, cx| {
             while wake.recv().await.is_ok() {
@@ -113,8 +125,11 @@ impl Root {
             return;
         };
         let settings = &show.view.settings;
-        let in_menu = window.context_stack().iter().any(|context| context.contains("PopupMenu"));
-        // Esc closes an open menu instead of panicking if the settings say so (`escapeCloses`).
+        let in_menu = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("PopupMenu") || context.contains("PopoverContent"));
+        // Esc closes an open menu or popover instead of panicking if the settings say so (`escapeCloses`).
         if e.keystroke.key == "escape" && in_menu && settings.escape == EscapeMode::CloseFirst {
             window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
             window.prevent_default();
@@ -181,11 +196,8 @@ impl Render for Root {
 fn main() {
     let show = std::env::args_os().nth(1).map(PathBuf::from);
     let started = bridge::start();
-    if let Some(path) = show
-        && let Err(e) = bridge::open(&started.backend, path)
-    {
-        eprintln!("could not open the show: {e}");
-    }
+    // Shown as an error notice once the window is there.
+    let failed = show.and_then(|path| bridge::open(&started.backend, path).err());
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         keys::bind_overlay_keys(cx);
@@ -205,7 +217,7 @@ fn main() {
             window_min_size: Some(size(px(900.0), px(600.0))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, window, cx)))
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, failed, window, cx)))
             .expect("open the window");
         // The window closes itself on Windows (its close button is the system's caption button): then the app ends.
         cx.on_window_closed(|cx, _| cx.quit()).detach();

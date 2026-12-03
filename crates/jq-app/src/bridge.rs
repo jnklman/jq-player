@@ -132,12 +132,13 @@ pub fn start() -> Started {
 }
 
 /// Opens `path` and waits for it (as the app does with a show on the command line).
-pub fn open(backend: &Backend, path: PathBuf) -> Result<(), String> {
+pub fn open(backend: &Backend, path: PathBuf) -> Result<(), serde_json::Value> {
     let (reply, opened) = mpsc::channel();
-    backend.send(Request::Open(path, reply)).map_err(|e| format!("{e:?}"))?;
+    let gone = || serde_json::json!({ "kind": "thread_ended" });
+    backend.send(Request::Open(path, reply)).map_err(|_| gone())?;
     match opened.recv() {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(format!("{e:?}")),
-        Err(_) => Err("the show thread ended".to_owned()),
+        Ok(Err(e)) => Err(serde_json::to_value(&e).unwrap_or_default()),
+        Err(_) => Err(gone()),
     }
 }

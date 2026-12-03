@@ -166,7 +166,13 @@ impl Store {
         self.show_failure(serde_json::to_value(error).unwrap_or_default(), cx);
     }
 
-    fn show_failure(&mut self, error: serde_json::Value, cx: &mut Context<Self>) {
+    /// Shows a system's error text (a file picker's, say) as an error notice.
+    pub fn fail_text(&mut self, text: String, cx: &mut Context<Self>) {
+        self.show_failure(serde_json::Value::String(text), cx);
+    }
+
+    /// Shows a refusal as sent (a typed error as JSON, or a system's text) as an error notice.
+    pub fn show_failure(&mut self, error: serde_json::Value, cx: &mut Context<Self>) {
         let id = self.notices.fail(error);
         self.expire(id, cx);
         cx.notify();
@@ -222,15 +228,23 @@ impl Store {
                 }
                 None => return,
             };
-            let _ = this.update(cx, |store, cx| {
-                if store.show.as_ref().is_some_and(|show| show.revision >= revision) {
-                    then(store, cx);
-                } else {
-                    store.after_edit.push((revision, Box::new(then)));
-                }
-            });
+            let _ = this.update(cx, |store, cx| store.when_shown(revision, then, cx));
         })
         .detach();
+    }
+
+    /// Runs `then` once the view of `revision` (a command's answer) has arrived, at once if it has.
+    pub fn when_shown(
+        &mut self,
+        revision: u64,
+        then: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.show.as_ref().is_some_and(|show| show.revision >= revision) {
+            then(self, cx);
+        } else {
+            self.after_edit.push((revision, Box::new(then)));
+        }
     }
 
     /// Takes a new view: forgets selected cues that are gone and runs what waited for it.
@@ -266,6 +280,11 @@ impl Store {
     /// Fire and forget, like GO from the web UI: the show thread never answers an action.
     pub fn act(&self, action: Action) {
         let _ = self.backend.send(Request::Action(action));
+    }
+
+    /// A request that has no answer (a stopwatch's action), fire and forget.
+    pub fn post(&self, request: Request) {
+        let _ = self.backend.send(request);
     }
 
     /// Sends a request that answers (`make` puts the reply channel in); the answer is awaited off the UI thread, so

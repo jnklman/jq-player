@@ -1,50 +1,66 @@
 //! Dropdown menus as the web UI draws them (`app/src/lib/components/ui/dropdown-menu`): `min-w-40 rounded-lg border
 //! border-input bg-popover p-1 shadow-2xl`, items `gap-2 rounded-md px-3 py-1.5 text-[13px]` with a `size-4` icon and
-//! a `text-xs tracking-widest` shortcut, group headings `px-1.5 py-1 text-xs font-medium`, separators `-mx-1 my-1 h-px`.
+//! a `text-xs tracking-widest` shortcut, group headings `px-1.5 py-1 text-xs font-medium`, labels `px-3 py-1 text-xs
+//! font-medium`, separators `-mx-1 my-1 h-px`, radio and checkbox items with a check at the right (`pr-8`),
+//! submenus (`SubTrigger` `gap-1.5 rounded-md px-1.5 py-1 text-sm` with a caret, `SubContent` `min-w-24 rounded-lg
+//! p-1 shadow-lg ring-1 ring-foreground/10` at its right).
 //!
 //! Not gpui-component's `PopupMenu`: it fixes an item's height (1.625 rem), the gap between items (2 px), the
 //! separator (2 px thick) and its text size, and an element item keeps at least that height, so no style
 //! reaches the web UI's metrics. This menu draws every row itself and keeps what the `PopupMenu` brings: the
-//! `PopupMenu` key context (Esc, which the window closes it with, is bound there), Up/Down/Enter, hover
-//! highlight, disabled items, roles and labels for accessibility, dismissal by a click outside, and the popover
-//! of gpui-component around it (anchoring, focus capture and restoration).
+//! `PopupMenu` key context (Esc, which the window closes it with, is bound there), Up/Down/Enter and Left/Right for
+//! submenus, hover highlight, disabled items, roles and labels for accessibility, dismissal by a click outside, and
+//! the popover of gpui-component around it (anchoring, focus capture and restoration).
 
 use std::rc::Rc;
 
 use gpui_kit::base::A11yDisabledExt;
-use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
+use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, MouseButton, Render, Role, SharedString, TestSupportExt, Window, div, font, point,
-    px, rgb,
+    Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render, Role, SharedString, StyleRefinement,
+    Subscription, TestSupportExt, Window, anchored, deferred, div, font, point, px, relative, rgb,
 };
 
 use super::{icon, tracked};
 use crate::assets::Icon;
 use crate::theme::{StyleExt, alpha, color, font as fonts, radius, space, text};
 
-/// Fills a menu each time it opens.
+/// Fills a menu each time it opens (and again for a menu that follows an entity).
 type Builder = Rc<dyn Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu>;
 
 /// What a click on an item does, with the window and the app.
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// An entry a menu can act on (`DropdownMenu.Item`, or a `RadioItem` when it has a checked state).
+/// An entry a menu can act on (`DropdownMenu.Item`, or a `RadioItem`/`CheckboxItem` when it has a checked state).
 pub struct MenuItem {
     label: SharedString,
     icon: Option<Icon>,
     keys: Option<SharedString>,
+    hint: Option<SharedString>,
+    dimmed: bool,
     disabled: bool,
     checked: Option<bool>,
+    keep_open: bool,
     on_click: Option<Handler>,
 }
 
 impl MenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), icon: None, keys: None, disabled: false, checked: None, on_click: None }
+        Self {
+            label: label.into(),
+            icon: None,
+            keys: None,
+            hint: None,
+            dimmed: false,
+            disabled: false,
+            checked: None,
+            keep_open: false,
+            on_click: None,
+        }
     }
 
     /// A `size-4` icon in `text-muted-foreground`, before the label.
@@ -59,15 +75,35 @@ impl MenuItem {
         self
     }
 
+    /// A short note at the right of a submenu's trigger (`ml-auto text-xs text-muted-foreground`).
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into()).filter(|hint| !hint.is_empty());
+        self
+    }
+
+    /// The label in `text-muted-foreground` (a switched-off panel).
+    pub fn dimmed(mut self, dimmed: bool) -> Self {
+        self.dimmed = dimmed;
+        self
+    }
+
     /// `data-disabled:opacity-45`: not highlighted, not activated.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
-    /// A radio item (`DropdownMenu.RadioItem`): `pr-8`, with a check at the right when `checked`.
+    /// A radio or checkbox item (`DropdownMenu.RadioItem`, `CheckboxItem`): `pr-8`, with a check at the right when
+    /// `checked`.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// The menu stays open after a click (bits-ui's `closeOnSelect={false}`); a menu that [`Menu::follow`]s the
+    /// changed state shows it.
+    pub fn keep_open(mut self) -> Self {
+        self.keep_open = true;
         self
     }
 
@@ -78,17 +114,44 @@ impl MenuItem {
 }
 
 enum Entry {
+    /// `DropdownMenu.GroupHeading`.
     Heading(SharedString),
+    /// `DropdownMenu.Label`.
+    Label(SharedString),
     Separator,
     Item(MenuItem),
+    /// A submenu: its trigger and its items.
+    Sub(MenuItem, Vec<MenuItem>),
+}
+
+/// The open submenu: the entry of its trigger, its highlighted item, and whether the keys move in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OpenSub {
+    entry: usize,
+    selected: Option<usize>,
+    focused: bool,
+}
+
+/// Which item a pointer or key acts on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Main(usize),
+    Sub(usize, usize),
 }
 
 /// An open menu: its entries, the highlighted one and the focus it takes while open.
 pub struct Menu {
     entries: Vec<Entry>,
     selected: Option<usize>,
+    sub: Option<OpenSub>,
     focus_handle: FocusHandle,
     label: Option<SharedString>,
+    min_width: Pixels,
+    /// Fills it again when something it [`Menu::follow`]s changes.
+    builder: Option<Builder>,
+    /// Being filled again: `follow` subscribes only the first time.
+    refilling: bool,
+    follows: Vec<Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -100,19 +163,57 @@ impl Focusable for Menu {
 }
 
 impl Menu {
+    fn empty(focus_handle: FocusHandle) -> Self {
+        Self {
+            entries: Vec::new(),
+            selected: None,
+            sub: None,
+            focus_handle,
+            label: None,
+            min_width: space(40.0),
+            builder: None,
+            refilling: false,
+            follows: Vec::new(),
+        }
+    }
+
     /// A menu as `build` fills it, to put in a window by hand (tests); a dropdown builds its own.
+    #[cfg(test)]
     pub fn build(
         window: &mut Window,
         cx: &mut App,
-        build: impl FnOnce(Menu, &mut Window, &mut Context<Menu>) -> Menu,
+        build: impl Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu + 'static,
     ) -> Entity<Menu> {
+        Self::with_builder(Rc::new(build), window, cx)
+    }
+
+    fn with_builder(builder: Builder, window: &mut Window, cx: &mut App) -> Entity<Menu> {
         cx.new(|cx| {
-            build(
-                Menu { entries: Vec::new(), selected: None, focus_handle: cx.focus_handle(), label: None },
-                window,
-                cx,
-            )
+            let menu = Menu { builder: Some(builder.clone()), ..Menu::empty(cx.focus_handle()) };
+            builder(menu, window, cx)
         })
+    }
+
+    /// Fills the menu again whenever `entity` changes (the checks of radio items that keep the menu open).
+    pub fn follow<T: 'static>(
+        mut self,
+        entity: &Entity<T>,
+        window: &mut Window,
+        cx: &mut Context<Menu>,
+    ) -> Self {
+        if !self.refilling {
+            self.follows.push(cx.observe_in(entity, window, |menu, _, window, cx| menu.refill(window, cx)));
+        }
+        self
+    }
+
+    fn refill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(builder) = self.builder.clone() else {
+            return;
+        };
+        let fresh = builder(Menu { refilling: true, ..Menu::empty(self.focus_handle.clone()) }, window, cx);
+        self.entries = fresh.entries;
+        cx.notify();
     }
 
     /// The menu's accessible name.
@@ -121,9 +222,21 @@ impl Menu {
         self
     }
 
+    /// The least width, `min-w-40` unless given (the app menu's `min-w-56`).
+    pub fn min_width(mut self, width: Pixels) -> Self {
+        self.min_width = width;
+        self
+    }
+
     /// A group's heading (`DropdownMenu.GroupHeading`).
     pub fn heading(mut self, label: impl Into<SharedString>) -> Self {
         self.entries.push(Entry::Heading(label.into()));
+        self
+    }
+
+    /// A label (`DropdownMenu.Label`: `px-3`, where a group heading has `px-1.5`).
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Label(label.into()));
         self
     }
 
@@ -137,61 +250,193 @@ impl Menu {
         self
     }
 
+    /// A submenu (`DropdownMenu.Sub`): `trigger` (its label, hint and dimming) opens `items` at its right.
+    pub fn submenu(mut self, trigger: MenuItem, items: Vec<MenuItem>) -> Self {
+        self.entries.push(Entry::Sub(trigger, items));
+        self
+    }
+
     fn selectable(&self, ix: usize) -> bool {
-        matches!(self.entries.get(ix), Some(Entry::Item(item)) if !item.disabled)
+        match self.entries.get(ix) {
+            Some(Entry::Item(item)) => !item.disabled,
+            Some(Entry::Sub(trigger, _)) => !trigger.disabled,
+            _ => false,
+        }
     }
 
     fn selectable_rows(&self) -> Vec<bool> {
         (0..self.entries.len()).map(|ix| self.selectable(ix)).collect()
     }
 
+    fn sub_items(&self, entry: usize) -> &[MenuItem] {
+        match self.entries.get(entry) {
+            Some(Entry::Sub(_, items)) => items,
+            _ => &[],
+        }
+    }
+
+    fn sub_rows(&self, entry: usize) -> Vec<bool> {
+        self.sub_items(entry).iter().map(|item| !item.disabled).collect()
+    }
+
+    fn item_at(&self, target: Target) -> Option<&MenuItem> {
+        match target {
+            Target::Main(ix) => match self.entries.get(ix) {
+                Some(Entry::Item(item)) => Some(item),
+                _ => None,
+            },
+            Target::Sub(ix, j) => self.sub_items(ix).get(j),
+        }
+    }
+
+    /// Opens the submenu of entry `ix` (if it is one), its first item highlighted when the keys go into it.
+    fn open_sub(&mut self, ix: usize, focused: bool) {
+        if !matches!(self.entries.get(ix), Some(Entry::Sub(..))) {
+            return;
+        }
+        let selected = if focused { step(&self.sub_rows(ix), None, true) } else { None };
+        self.selected = Some(ix);
+        self.sub = Some(OpenSub { entry: ix, selected, focused });
+    }
+
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.selected = step(&self.selectable_rows(), self.selected, true);
+        self.step_selection(true);
         cx.notify();
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.selected = step(&self.selectable_rows(), self.selected, false);
+        self.step_selection(false);
         cx.notify();
     }
 
+    fn step_selection(&mut self, forward: bool) {
+        match self.sub {
+            Some(OpenSub { entry, selected, focused: true }) => {
+                let selected = step(&self.sub_rows(entry), selected, forward);
+                self.sub = Some(OpenSub { entry, selected, focused: true });
+            }
+            _ => {
+                self.sub = None;
+                self.selected = step(&self.selectable_rows(), self.selected, forward);
+            }
+        }
+    }
+
+    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if let Some(ix) = self.selected
+            && self.sub.is_none_or(|sub| !sub.focused)
+        {
+            self.open_sub(ix, true);
+            cx.notify();
+        }
+    }
+
+    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if let Some(sub) = self.sub.take() {
+            self.selected = Some(sub.entry);
+            cx.notify();
+        }
+    }
+
     fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.selected {
-            self.activate(ix, window, cx);
+        match (self.sub, self.selected) {
+            (Some(OpenSub { entry, selected: Some(j), focused: true }), _) => {
+                self.activate(Target::Sub(entry, j), window, cx)
+            }
+            (Some(OpenSub { focused: true, .. }), _) => {}
+            (_, Some(ix)) => self.activate(Target::Main(ix), window, cx),
+            _ => {}
         }
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         self.selected = None;
+        self.sub = None;
         cx.emit(DismissEvent);
     }
 
-    /// Runs the item's action, then closes the menu.
-    fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Entry::Item(item)) = self.entries.get(ix).filter(|_| self.selectable(ix)) else {
+    /// Runs the item's action, then closes the menu unless the item keeps it open; a submenu's trigger opens it.
+    fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        if let Target::Main(ix) = target
+            && matches!(self.entries.get(ix), Some(Entry::Sub(..)))
+        {
+            self.open_sub(ix, true);
+            cx.notify();
+            return;
+        }
+        let Some(item) = self.item_at(target).filter(|item| !item.disabled) else {
             return;
         };
-        if let Some(handler) = item.on_click.clone() {
+        let (handler, keep_open) = (item.on_click.clone(), item.keep_open);
+        if let Some(handler) = handler {
             handler(window, cx);
         }
+        if keep_open {
+            cx.notify();
+            return;
+        }
         self.selected = None;
+        self.sub = None;
         cx.emit(DismissEvent);
     }
 
-    fn row(&self, ix: usize, item: &MenuItem, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.selected == Some(ix) && !item.disabled;
+    fn on_row_hover(&mut self, target: Target, hovered: bool, window: &Window) {
+        let keyboard = window.last_input_was_keyboard();
+        match target {
+            Target::Main(ix) if hovered => {
+                if matches!(self.entries.get(ix), Some(Entry::Sub(..))) {
+                    if self.sub.is_none_or(|sub| sub.entry != ix) {
+                        self.open_sub(ix, false);
+                    }
+                } else {
+                    self.sub = None;
+                }
+                self.selected = Some(ix);
+            }
+            Target::Main(ix) => {
+                if self.selected == Some(ix) && !keyboard {
+                    self.selected = None;
+                }
+            }
+            Target::Sub(entry, j) => {
+                if let Some(sub) = self.sub.as_mut().filter(|sub| sub.entry == entry) {
+                    if hovered {
+                        sub.selected = Some(j);
+                    } else if sub.selected == Some(j) && !keyboard {
+                        sub.selected = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn row(
+        &self,
+        target: Target,
+        item: &MenuItem,
+        selected: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected = selected && !item.disabled;
         let muted = rgb(color::MUTED_FOREGROUND);
-        let radio = item.checked.is_some();
+        let check = item.checked.is_some();
         let keys = item.keys.clone().map(|keys| {
             let font = font(fonts::SANS);
             // `tracking-widest`: 0.1 em.
             let line = tracked(&keys, font, text::XS.size, text::XS.line, text::XS.size * 0.1, window);
             div().ml_auto().text_color(if selected { rgb(color::FOREGROUND) } else { muted }).child(line)
         });
+        let id: ElementId = match target {
+            Target::Main(ix) => ("menu-item", ix).into(),
+            Target::Sub(_, j) => ("menu-sub-item", j).into(),
+        };
         let row = div()
-            .id(("menu-item", ix))
+            .id(id)
             .role(Role::MenuItem)
             .aria_label(item.label.clone())
             .aria_selected(selected)
@@ -201,7 +446,7 @@ impl Menu {
             .gap(space(2.0))
             .rounded(radius::MD)
             .pl(space(3.0))
-            .pr(space(if radio { 8.0 } else { 3.0 }))
+            .pr(space(if check { 8.0 } else { 3.0 }))
             .py(space(1.5))
             .text_size(px(13.0))
             // `text-[13px]` inherits the body's `text-sm` line height factor (20/14 = 18.57 px), which the browser
@@ -211,28 +456,24 @@ impl Menu {
             .when(selected, |this| this.bg(rgb(color::ACCENT)).text_color(rgb(color::FOREGROUND)))
             .when(item.disabled, |this| this.opacity(0.45).cursor_not_allowed())
             .when(!item.disabled, |this| {
-                this.when(radio, |this| this.cursor_default())
-                    .when(!radio, |this| this.cursor_pointer())
+                this.when(check, |this| this.cursor_default())
+                    .when(!check, |this| this.cursor_pointer())
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                        if *hovered {
-                            this.selected = Some(ix);
-                        } else if this.selected == Some(ix) && !window.last_input_was_keyboard() {
-                            this.selected = None;
-                        }
+                        this.on_row_hover(target, *hovered, window);
                         cx.notify();
                     }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         window.prevent_default();
-                        this.activate(ix, window, cx);
+                        this.activate(target, window, cx);
                     }))
             })
             .children(
                 item.icon
                     .map(|glyph| div().flex().flex_none().text_color(muted).child(icon(glyph, px(16.0)))),
             )
-            .child(div().min_w_0().child(item.label.clone()))
+            .child(div().min_w_0().when(item.dimmed, |this| this.text_color(muted)).child(item.label.clone()))
             .children(keys)
             .when(item.checked == Some(true), |this| {
                 this.child(
@@ -249,8 +490,95 @@ impl Menu {
             });
         row.a11y_disabled(item.disabled).test_support()
     }
-}
 
+    /// A submenu's trigger and, while open, its items at its right (`SubTrigger` in the layout menu's
+    /// `justify-between gap-6`: label, hint and caret).
+    fn sub_row(
+        &self,
+        ix: usize,
+        trigger: &MenuItem,
+        items: &[MenuItem],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.sub.filter(|sub| sub.entry == ix);
+        let highlighted = (self.selected == Some(ix) || open.is_some()) && !trigger.disabled;
+        let muted = rgb(color::MUTED_FOREGROUND);
+        let content = open.map(|sub| {
+            let rows: Vec<_> = items
+                .iter()
+                .enumerate()
+                .map(|(j, item)| {
+                    self.row(Target::Sub(ix, j), item, sub.selected == Some(j), window, cx).into_any_element()
+                })
+                .collect();
+            // Painted over everything and out of the menu's clip, beside the trigger.
+            div().absolute().top_0().left(relative(1.0)).child(
+                deferred(
+                    anchored().snap_to_window_with_margin(px(8.0)).child(
+                        div()
+                            .id(("menu-sub", ix))
+                            .role(Role::Menu)
+                            .aria_label(trigger.label.clone())
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .flex()
+                            .flex_col()
+                            .min_w(space(24.0))
+                            .p(space(1.0))
+                            .rounded(radius::LG)
+                            .bg(rgb(color::POPOVER))
+                            .text_color(rgb(color::FOREGROUND))
+                            .shadow(ring_and_shadow_lg())
+                            .children(rows)
+                            .test_support(),
+                    ),
+                )
+                .with_priority(1),
+            )
+        });
+        div()
+            .id(("menu-sub-trigger", ix))
+            .role(Role::MenuItem)
+            .aria_label(trigger.label.clone())
+            .aria_expanded(open.is_some())
+            .aria_selected(highlighted)
+            .relative()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(space(6.0))
+            .rounded(radius::MD)
+            .px(space(1.5))
+            .py(space(1.0))
+            .text(text::SM)
+            .cursor_default()
+            .when(highlighted, |this| this.bg(rgb(color::ACCENT)))
+            .when(trigger.disabled, |this| this.opacity(0.45))
+            .when(!trigger.disabled, |this| {
+                this.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                    this.on_row_hover(Target::Main(ix), *hovered, window);
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    this.open_sub(ix, false);
+                    cx.notify();
+                }))
+            })
+            .child(div().when(trigger.dimmed, |this| this.text_color(muted)).child(trigger.label.clone()))
+            .children(
+                trigger.hint.clone().map(|hint| div().ml_auto().text(text::XS).text_color(muted).child(hint)),
+            )
+            .child(div().ml_auto().flex().child(icon(Icon::CaretRight, px(16.0))))
+            .children(content)
+            .a11y_disabled(trigger.disabled)
+            .test_support()
+            .into_any_element()
+    }
+}
 /// The selectable row after `from` (the first one from `None`), wrapping round; `forward` false goes up.
 fn step(selectable: &[bool], from: Option<usize>, forward: bool) -> Option<usize> {
     let count = selectable.len();
@@ -265,7 +593,7 @@ fn step(selectable: &[bool], from: Option<usize>, forward: bool) -> Option<usize
 }
 
 /// `shadow-2xl`: `0 25px 50px -12px rgb(0 0 0 / 25%)`.
-fn shadow_2xl() -> Vec<BoxShadow> {
+pub(super) fn shadow_2xl() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: alpha(0x000000, 0.25),
         offset: point(px(0.0), px(25.0)),
@@ -273,6 +601,23 @@ fn shadow_2xl() -> Vec<BoxShadow> {
         spread_radius: px(-12.0),
         inset: false,
     }]
+}
+
+/// `shadow-lg ring-1 ring-foreground/10`: the ring a 1 px spread, then `0 10px 15px -3px` and `0 4px 6px -4px` in
+/// black at 10 %.
+fn ring_and_shadow_lg() -> Vec<BoxShadow> {
+    let shadow = |y: f32, blur: f32, spread: f32, color| BoxShadow {
+        color,
+        offset: point(px(0.0), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset: false,
+    };
+    vec![
+        shadow(0.0, 0.0, 1.0, alpha(color::FOREGROUND, 0.1)),
+        shadow(10.0, 15.0, -3.0, alpha(0x000000, 0.1)),
+        shadow(4.0, 6.0, -4.0, alpha(0x000000, 0.1)),
+    ]
 }
 
 impl Render for Menu {
@@ -294,6 +639,19 @@ impl Render for Menu {
                     .child(label.clone())
                     .test_support()
                     .into_any_element(),
+                Entry::Label(label) => div()
+                    .id(("menu-label", ix))
+                    .role(Role::Label)
+                    .aria_value(label.clone())
+                    .px(space(3.0))
+                    .py(space(1.0))
+                    .text(text::XS)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .child(label.clone())
+                    .test_support()
+                    .into_any_element(),
+                Entry::Sub(trigger, items) => self.sub_row(ix, trigger, items, window, cx),
                 Entry::Separator => div()
                     .id(("menu-separator", ix))
                     .mx(space(-1.0))
@@ -301,7 +659,9 @@ impl Render for Menu {
                     .h(px(1.0))
                     .bg(rgb(color::BORDER))
                     .into_any_element(),
-                Entry::Item(item) => self.row(ix, item, window, cx).into_any_element(),
+                Entry::Item(item) => {
+                    self.row(Target::Main(ix), item, self.selected == Some(ix), window, cx).into_any_element()
+                }
             })
             .collect();
         div()
@@ -312,13 +672,17 @@ impl Render for Menu {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.cancel(&Cancel, window, cx)))
+            // Kept from a popover the menu opened in (a select in a form), which would close on it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .occlude()
             .flex()
             .flex_col()
-            .min_w(space(40.0))
+            .min_w(self.min_width)
             .max_h(window.viewport_size().height - px(16.0))
             .overflow_y_scroll()
             .p(space(1.0))
@@ -355,6 +719,7 @@ impl MenuExt for Button {
             anchor,
             trigger: self,
             build: Rc::new(build),
+            stretch: false,
         }
     }
 }
@@ -370,6 +735,15 @@ pub struct MenuTrigger {
     anchor: Anchor,
     trigger: Button,
     build: Builder,
+    stretch: bool,
+}
+
+impl MenuTrigger {
+    /// The trigger fills its place (`w-full`, a select in a form).
+    pub fn stretch(mut self) -> Self {
+        self.stretch = true;
+        self
+    }
 }
 
 impl RenderOnce for MenuTrigger {
@@ -380,14 +754,16 @@ impl RenderOnce for MenuTrigger {
             .appearance(false)
             .overlay_closable(false)
             .anchor(self.anchor)
+            .when(self.stretch, |this| {
+                this.trigger_style(StyleRefinement::default().w_full().min_w_0().flex_1())
+            })
             .trigger(self.trigger)
             .content(move |_, window, cx| {
                 // The content closure runs on every frame, the menu is made once per opening.
                 if let Some(menu) = state.read(cx).menu.clone() {
                     return menu;
                 }
-                let build = build.clone();
-                let menu = Menu::build(window, cx, move |menu, window, cx| build(menu, window, cx));
+                let menu = Menu::with_builder(build.clone(), window, cx);
                 state.update(cx, |state, _| state.menu = Some(menu.clone()));
                 menu.focus_handle(cx).focus(window, cx);
                 // Held weakly: the subscription lives as long as the menu, which the state owns.
@@ -425,5 +801,82 @@ mod tests {
         assert_eq!(step(&rows, Some(1), false), Some(4));
         assert_eq!(step(&[NOT, NOT], None, true), None);
         assert_eq!(step(&[], None, true), None);
+    }
+
+    struct Host {
+        menu: Entity<Menu>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.menu.clone())
+        }
+    }
+
+    /// A label, a submenu of two radio items that keep the menu open, a separator and an item.
+    fn host(
+        cx: &mut gpui_kit::TestAppContext,
+        picked: Rc<std::cell::Cell<usize>>,
+    ) -> gpui_kit::WindowHandle<Host> {
+        crate::theme::init_test(cx);
+        cx.add_window(move |window, cx| {
+            let menu = Menu::build(window, cx, move |menu, _, _| {
+                let radio = |i: usize| {
+                    let picked = picked.clone();
+                    MenuItem::new(format!("choice {i}"))
+                        .checked(i == 0)
+                        .keep_open()
+                        .on_click(move |_, _| picked.set(i))
+                };
+                menu.label("Panels")
+                    .submenu(MenuItem::new("Cue list").hint("hidden").dimmed(true), vec![radio(0), radio(1)])
+                    .separator()
+                    .item(MenuItem::new("Reset"))
+            });
+            Host { menu }
+        })
+    }
+
+    /// Right opens the submenu with its first item, Down moves in it, Enter picks and keeps it open, Left closes it.
+    #[gpui_kit::test]
+    fn submenus_follow_the_keys(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let picked = Rc::new(std::cell::Cell::new(usize::MAX));
+        let window = host(cx, picked.clone());
+        let menu = window.update(cx, |host, _, _| host.menu.clone()).unwrap();
+        let frame = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                (
+                    window.try_find(("menu-sub", 1usize)).is_some(),
+                    window.try_find(("menu-sub-item", 1usize)).is_some(),
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(frame(cx), (false, false));
+        cx.update_window(window.into(), |_, window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.select_down(&SelectDown, window, cx);
+                assert_eq!(menu.selected, Some(1), "the label is skipped");
+                menu.select_right(&SelectRight, window, cx);
+                assert_eq!(menu.sub, Some(OpenSub { entry: 1, selected: Some(0), focused: true }));
+                menu.select_down(&SelectDown, window, cx);
+                menu.confirm(&Confirm { secondary: false }, window, cx);
+            });
+        })
+        .unwrap();
+        assert_eq!(picked.get(), 1);
+        assert_eq!(frame(cx), (true, true), "still open after a choice");
+        cx.update_window(window.into(), |_, window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.select_left(&SelectLeft, window, cx);
+                assert_eq!((menu.sub, menu.selected), (None, Some(1)));
+                menu.select_down(&SelectDown, window, cx);
+                assert_eq!(menu.selected, Some(3), "the separator is skipped");
+            });
+        })
+        .unwrap();
+        assert_eq!(frame(cx), (false, false));
     }
 }

@@ -2,17 +2,23 @@
 
 mod bar;
 mod controls;
+mod fields;
 mod menu;
+mod popover;
 mod scroll;
 mod tooltip;
 mod transport;
 
 pub use bar::{Part, fill_bar};
 pub use controls::{
-    Toggle, button, clear_outline, clear_outline_content, grouped, icon_button, outline, outline_content,
-    outline_icon, pill, pill_button, switch, toggle_group,
+    Toggle, button, clear_outline, clear_outline_content, ghost, grouped, icon_button, outline,
+    outline_content, outline_icon, pill, pill_button, primary, switch, toggle_group,
 };
-pub use menu::{Menu, MenuExt, MenuItem};
+pub use fields::{
+    Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, text_input, with_missing,
+};
+pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
+pub use popover::{PopoverExt, panel as popover_panel};
 pub use scroll::{HoverBar, stick_to_bottom, style_scrollbars};
 pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
 pub use transport::{Look, transport_button, transport_hint};

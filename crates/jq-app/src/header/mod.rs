@@ -5,34 +5,42 @@
 //! its controls block the pointer from it (`occlude`), the window buttons being the caption's buttons; elsewhere a
 //! press and a move start the window's move, and on Linux a right click opens the window menu.
 //! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
-//! The menus behind the app name, the show name, the audio status, layout and settings open in a later step.
+//! The app menu, the show menu (a popover), the audio menu (a popover), the layout menu and the stopwatches' popovers
+//! are modules of their own; the settings button waits for the settings dialog.
 
+mod app_menu;
 mod audio;
+mod audio_menu;
+mod layout_menu;
+mod show_menu;
 mod stopwatches;
 mod window_controls;
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful,
-    Task, Window, WindowControlArea, div, img, px, rgb,
+    Anchor, AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Stateful, Task, Window, WindowControlArea, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 
-use crate::assets::{APP_ICON, Icon};
+use crate::assets::Icon;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::{KeepAlive, RunState, View};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Side, Tip, TipExt, Toggle, button, icon, icon_button, pill_button, switch, toggle_group,
+    PopoverExt, Side, Tip, TipExt, Toggle, button, icon, icon_button, pill_button, switch, toggle_group,
 };
+use app_menu::app_menu;
 use audio::{AudioStatus, audio_status};
+use audio_menu::AudioMenu;
+use layout_menu::layout_menu;
+use show_menu::ShowMenu;
 use stopwatches::{watch_button, watches};
 use window_controls::window_controls;
 
@@ -45,6 +53,8 @@ pub struct Header {
     should_move: bool,
     /// The last save that worked, for "Saved".
     saved: Option<Instant>,
+    /// A show is being picked or opened (`ui.openingShow`).
+    opening: bool,
     /// Redraws the clock every second.
     _ticker: Task<()>,
 }
@@ -96,20 +106,39 @@ impl Header {
                 }
             }
         });
-        Self { store, should_move: false, saved: None, _ticker: ticker }
+        Self { store, should_move: false, saved: None, opening: false, _ticker: ticker }
     }
 
     fn just_saved(&self) -> bool {
         self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
     }
 
+    /// Picks a show and opens it (the app menu's "Open"), one at a time.
+    fn open_show(&mut self, cx: &mut Context<Self>) {
+        if self.opening {
+            return;
+        }
+        self.opening = true;
+        cx.notify();
+        let opened = crate::shows::open_show(&self.store, cx);
+        cx.spawn(async move |this, cx| {
+            opened.await;
+            let _ = this.update(cx, |this, cx| {
+                this.opening = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let answer = self.store.read(cx).request(Request::Save, cx);
+        let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             match answer.await {
                 Some(Ok(_)) => {}
                 Some(Err(e)) => {
-                    eprintln!("save refused: {e:?}");
+                    store.update(cx, |store, cx| store.fail(&e, cx));
                     return;
                 }
                 None => return,
@@ -166,11 +195,18 @@ impl Header {
     fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
         let controls = view.map(|view| Controls::of(view, self.just_saved()));
         let ctrl = t!("key.ctrl");
-        let mut left = div().flex().flex_1().min_w_0().items_center().gap(space(2.5)).child(app_menu(cx));
+        // A menu's trigger occludes the drag area through a wrapper: occluding the button itself would also hide it
+        // from the popover around it, which opens on a press of its own.
+        let menu = div().flex().flex_none().occlude().child(app_menu(
+            cx.entity().downgrade(),
+            self.store.clone(),
+            cx,
+        ));
+        let mut left = div().flex().flex_1().min_w_0().items_center().gap(space(2.5)).child(menu);
         if let Some(view) = view {
-            left = left
-                .child(div().text_color(rgb(color::MUTED_FOREGROUND)).child("·"))
-                .child(show_menu(view.name.clone(), cx));
+            left = left.child(div().text_color(rgb(color::MUTED_FOREGROUND)).child("·")).child(
+                div().flex().min_w_0().occlude().child(show_menu(view.name.clone(), self.store.clone(), cx)),
+            );
         }
         if let Some(controls) = controls {
             left = left
@@ -288,7 +324,10 @@ impl Header {
             row.children(parts.mode)
         };
         let row = row.children(
-            watches(view, state).into_iter().enumerate().map(|(i, watch)| watch_button(i, watch, cx)),
+            watches(view, state)
+                .into_iter()
+                .enumerate()
+                .map(|(i, watch)| watch_button(i, watch, &self.store, cx)),
         );
         let keep_alive = &view.keep_alive;
         let (keep_label, keep_tip) = match keep_alive {
@@ -306,7 +345,13 @@ impl Header {
                 .gap(space(3.5))
                 .text(text::XS)
                 .text_color(rgb(color::MUTED_FOREGROUND))
-                .child(audio_status(AudioStatus::of(view), cx))
+                .child({
+                    let store = self.store.clone();
+                    audio_status(AudioStatus::of(view), cx).popover(Anchor::TopRight, move |window, cx| {
+                        let store = store.clone();
+                        cx.new(|cx| AudioMenu::new(store, window, cx))
+                    })
+                })
                 .child(
                     // `flex min-h-7 items-center gap-2 rounded-full border border-input bg-secondary pr-2.5 pl-1.5`
                     div()
@@ -332,11 +377,7 @@ impl Header {
                         .child(keep_label)
                         .test_support(),
                 )
-                .child(
-                    pill_button("layout", Icon::Layout, cx)
-                        .accessibility_label(t!("layout.view"))
-                        .with_tip(Tip::new(t!("layout.view")).side(Side::Bottom)),
-                )
+                .child(layout_menu(self.store.clone(), cx))
                 .child(
                     pill_button("settings", Icon::GearSix, cx)
                         .accessibility_label(t!("header.settings"))
@@ -346,45 +387,14 @@ impl Header {
     }
 }
 
-/// The app menu's trigger: icon and "jQ Player" (`AppMenu.svelte`: `-ml-1.5 flex shrink-0 items-center gap-2.5
-/// rounded-md px-1.5 py-0.5 hover:bg-hover`).
-fn app_menu(cx: &App) -> Button {
-    button("app-menu", color::FG, Some(color::HOVER), cx)
-        .occlude()
-        .accessibility_label(t!("appmenu.label"))
-        .flex_none()
-        .ml(space(-1.5))
-        .rounded(radius::MD)
-        .with_tip(Tip::new(t!("appmenu.tip")).side(Side::Bottom))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(space(2.5))
-                .px(space(1.5))
-                .py(space(0.5))
-                .child(img(APP_ICON).size(space(6.0)).flex_none())
-                .child(
-                    // The product name, not a text of the catalogs.
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(space(1.0))
-                        .text_size(px(15.0))
-                        .line_height(px(15.0))
-                        .child(div().font_weight(FontWeight::EXTRA_BOLD).child("jQ"))
-                        .child(div().text_color(rgb(color::FG_2)).child("Player")),
-                ),
-        )
-}
-
-/// The show menu's trigger: the show's name and a caret (`Header.svelte`: `flex max-w-full items-center gap-1
-/// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`).
-fn show_menu(name: String, cx: &App) -> Button {
+/// The show menu's trigger, the show's name and a caret (`Header.svelte`: `flex max-w-full items-center gap-1
+/// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`), and its popover (`align="start"`).
+fn show_menu(name: String, store: Entity<Store>, cx: &App) -> impl IntoElement {
     button("show-menu", color::FG, Some(color::HOVER), cx)
-        .occlude()
         .min_w_0()
         .rounded(radius::MD)
+        // Named by its text in the web UI: the show's name.
+        .accessibility_label(name.clone())
         .with_tip(Tip::new(t!("header.show_settings")).side(Side::Bottom))
         .child(
             div()
@@ -398,6 +408,10 @@ fn show_menu(name: String, cx: &App) -> Button {
                 .child(div().min_w_0().truncate().child(name))
                 .child(icon(Icon::CaretDown, px(16.0)).text_color(rgb(color::MUTED_FOREGROUND))),
         )
+        .popover(Anchor::TopLeft, move |window, cx| {
+            let store = store.clone();
+            cx.new(|cx| ShowMenu::new(store, window, cx))
+        })
 }
 
 /// The parts of row 2 that keep state between frames (their transitions), built before the store is read.
@@ -596,6 +610,55 @@ mod render_tests {
         })
         .unwrap();
         assert!(matches!(requests.try_recv(), Ok(Request::SetKeepAwake(true, _))));
+        cx.run_until_parked();
+    }
+
+    /// The stopwatch's popover opens on its pill and starts it; the show and audio menus open their popovers, the
+    /// app and layout menus their menus.
+    #[gpui_kit::test]
+    fn menus_and_popovers_open(cx: &mut TestAppContext) {
+        let mut view = View { name: "Show".into(), ..View::default() };
+        view.show.stopwatches =
+            vec![jq_show::Stopwatch { id: "w".into(), name: "Pause".into(), countdown: None }];
+        let (window, requests) = header(cx, view);
+        for (trigger, opened) in
+            [("app-menu", "menu"), ("show-menu", "show-panel"), ("audio", "audio-panel"), ("layout", "menu")]
+        {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click(trigger, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find(opened).is_some(), "{trigger} opens {opened}");
+                // Closed again, as Esc does.
+                window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("watch", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("watch-popover").is_some(), "the popover is open");
+            window.click("watch-start", cx);
+            window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Stopwatch(id, jq_show::StopwatchAction::Start)) if id == "w"
+        ));
+        // Taken out before parking: the audio menu's listing and the menus send nothing that waits.
+        while requests.try_recv().is_ok() {}
         cx.run_until_parked();
     }
 }

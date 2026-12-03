@@ -1,6 +1,6 @@
 //! The audio device's status in the header (the trigger of `AudioMenu.svelte`): a dot (green, red when the device
-//! failed or was lost), the device's short name, its rate and channels; details in the tooltip. Opening the audio
-//! menu is a later step.
+//! failed or was lost), the device's short name, its rate and channels; details in the tooltip. A click opens the
+//! audio menu (`audio_menu.rs`).
 
 use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
@@ -91,6 +91,7 @@ mod tests {
                 device_detail: "USB Audio CODEC".into(),
                 sample_rate: 44100,
                 channels: 2,
+                max_channels: Some(2),
                 sample_format: "F32".into(),
             },
             ..View::default()

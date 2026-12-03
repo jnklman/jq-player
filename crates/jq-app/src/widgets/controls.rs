@@ -130,7 +130,48 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
         .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
 }
 
-/// What an [`outline`] button shows: `text-[13px] gap-1.5` in a row. gpui-component's `Button` lays out its
+/// The ghost button (`variant="ghost"`): no fill or edge, `text-muted-foreground`, on hover `bg-accent
+/// text-foreground`; disabled at 45 %. The caller gives the size (`min-h-8 px-3`, `sm`: `min-h-7 rounded-md px-2.5`,
+/// `icon-sm`: `size-7 rounded-md`) and one child (see [`outline_content`]).
+pub fn ghost(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(transparent_black())
+                .foreground(rgb(color::MUTED_FOREGROUND).into())
+                .hover(rgb(color::ACCENT).into())
+                .active(rgb(color::ACCENT).into())
+                .hover_foreground(rgb(color::FOREGROUND).into()),
+        )
+        .h_auto()
+        .p_0()
+        .rounded(radius::LG)
+        .font_weight(FontWeight::NORMAL)
+        .disabled(!enabled)
+        .when(enabled, |this| this.cursor_pointer())
+        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+}
+
+/// The primary button (`variant="default"`): `bg-primary font-semibold text-primary-foreground
+/// hover:bg-primary/85`, `rounded-lg`; the caller gives the size and one child.
+pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
+    let hover = crate::theme::alpha(color::PRIMARY, 0.85);
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(rgb(color::PRIMARY).into())
+                .foreground(rgb(color::PRIMARY_FOREGROUND).into())
+                .hover(hover)
+                .active(hover),
+        )
+        .h_auto()
+        .p_0()
+        .rounded(radius::LG)
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+}
+
+/// What an [`outline`] button shows:`text-[13px] gap-1.5` in a row. gpui-component's `Button` lays out its
 /// children in a row of its own with `text-sm` and `gap-2`, which the button's style does not reach, so the content
 /// brings its size and gap along: give the button this one child.
 pub fn outline_content() -> Div {

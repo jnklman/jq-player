@@ -24,6 +24,9 @@ struct ShowEvent {
 #[derive(Default, Deserialize)]
 pub struct View {
     pub name: String,
+    /// The show file.
+    #[serde(default)]
+    pub path: String,
     /// The media folder, resolved.
     #[serde(default)]
     pub media_dir: String,
@@ -48,6 +51,9 @@ pub struct View {
     pub settings: LocalSettings,
     #[serde(default)]
     pub audio: OutputInfo,
+    /// Frames per callback as the device runs it; `None` before the first.
+    #[serde(default)]
+    pub audio_frames: Option<u32>,
     /// Why the device could not be opened (a `Detail`: a text or a typed error).
     #[serde(default)]
     pub audio_error: Option<serde_json::Value>,
@@ -69,7 +75,17 @@ pub struct OutputInfo {
     pub device_detail: String,
     pub sample_rate: u32,
     pub channels: u16,
+    /// Most channels the device takes; `None` if it cannot tell.
+    pub max_channels: Option<u16>,
     pub sample_format: String,
+}
+
+/// `LevelChanges`: the cues new level limits would change.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LevelChanges {
+    pub capped: Vec<CueId>,
+    pub silenced: Vec<CueId>,
 }
 
 /// `KeepAliveState`.
