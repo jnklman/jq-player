@@ -3,8 +3,8 @@
 
 pub mod active;
 pub mod cues;
-pub mod empty;
 pub mod frame;
+pub mod inspector;
 pub mod playhead;
 pub mod stopwatches;
 pub mod transport;

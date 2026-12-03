@@ -17,7 +17,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, App, Context, Div, ElementId, Entity, EventEmitter, Focusable, IntoElement, MouseButton,
-    SharedString, Subscription, Window, div, px, rgb,
+    SharedString, Subscription, TextAlign, Window, div, px, rgb,
 };
 
 use super::controls::clickable;
@@ -129,13 +129,32 @@ pub fn select<T: Clone + PartialEq + 'static>(
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> MenuTrigger {
+    select_or(id, choices, Some(value), SharedString::default(), disabled, name, on_change, cx)
+}
+
+/// A [`select`] whose value may be none of the choices (`value=""`): the trigger shows `placeholder` then, in
+/// `text-muted-foreground` (several cues that differ: "mixed").
+#[allow(clippy::too_many_arguments)]
+pub fn select_or<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    choices: Vec<Choice<T>>,
+    value: Option<&T>,
+    placeholder: SharedString,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> MenuTrigger {
     let name: SharedString = name.into();
-    let chosen = choices.iter().find(|choice| choice.value == *value).map(|choice| choice.label.clone());
+    let chosen =
+        choices.iter().find(|choice| Some(&choice.value) == value).map(|choice| choice.label.clone());
+    let placeholder = chosen.is_none().then_some(placeholder);
     let trigger = Button::new(id)
         .focus_ring(super::controls::keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
-                .color(rgb(color::BACKGROUND).into())
+                // Also the border, which the hover keeps.
+                .color(rgb(color::INPUT).into())
                 .foreground(rgb(if disabled { color::FG_2 } else { color::FOREGROUND }).into())
                 .hover(rgb(color::BACKGROUND).into())
                 .active(rgb(color::BACKGROUND).into()),
@@ -150,6 +169,9 @@ pub fn select<T: Clone + PartialEq + 'static>(
         .rounded(radius::LG)
         .border_1()
         .border_color(rgb(color::INPUT))
+        // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
+        // is set here, so the trigger looks the same hovered or not (no `hover:` in `SimpleSelect`).
+        .bg(rgb(color::BACKGROUND))
         .font_weight(gpui_kit::FontWeight::NORMAL)
         .when(!disabled, |this| this.cursor_pointer())
         .child(
@@ -163,7 +185,13 @@ pub fn select<T: Clone + PartialEq + 'static>(
                 .pl(space(2.5))
                 .pr(space(2.0))
                 .text(text::SM)
-                .child(div().min_w_0().truncate().child(chosen.unwrap_or_default()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(placeholder.is_some(), |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+                        .child(chosen.or(placeholder).unwrap_or_default()),
+                )
                 .child(
                     div()
                         .flex()
@@ -172,7 +200,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
                         .child(icon(Icon::CaretDown, px(14.0))),
                 ),
         );
-    let value = value.clone();
+    let value = value.cloned();
     let on_change = Rc::new(on_change);
     trigger
         .menu(Anchor::TopLeft, move |menu, _, _| {
@@ -181,7 +209,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
                 let picked = choice.value.clone();
                 menu.item(
                     MenuItem::new(choice.label.clone())
-                        .checked(choice.value == value)
+                        .checked(Some(&choice.value) == value.as_ref())
                         .disabled(choice.disabled)
                         .on_click(move |window, cx| on_change(picked.clone(), window, cx)),
                 )
@@ -248,8 +276,18 @@ pub struct NumberField {
     value: Option<f64>,
     disabled: bool,
     hovered: bool,
+    /// After the number, where the arrows are while the field is not focused (`unit`).
+    unit: Option<SharedString>,
+    placeholder: SharedString,
+    /// The text last put into the input (a different one was typed and not yet committed).
+    synced: String,
+    /// Called with every change besides the event (set by [`NumberField::on_change`]).
+    on_change: Option<Rc<NumberHandler>>,
     _subscription: Subscription,
 }
+
+/// What a [`NumberField`] calls with a change.
+type NumberHandler = dyn Fn(Option<f64>, &mut Window, &mut App);
 
 impl EventEmitter<NumberEvent> for NumberField {}
 
@@ -277,7 +315,47 @@ impl NumberField {
             value: None,
             disabled: false,
             hovered: false,
+            unit: None,
+            placeholder: SharedString::default(),
+            synced: String::new(),
+            on_change: None,
             _subscription: subscription,
+        }
+    }
+
+    /// Calls `handler` with each change (for a field kept in a keyed state, which has no subscriber); replaces the
+    /// handler set before. It runs inside this field's update.
+    pub fn on_change(&mut self, handler: impl Fn(Option<f64>, &mut Window, &mut App) + 'static) {
+        self.on_change = Some(Rc::new(handler));
+    }
+
+    /// Bounds, unit and placeholder as of now (they may follow the edited cues: a mixed value is optional).
+    pub fn configure(
+        &mut self,
+        spec: NumberSpec,
+        unit: Option<SharedString>,
+        placeholder: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.spec = spec;
+        if unit != self.unit {
+            self.unit = unit;
+            let align = if self.unit.is_some() { TextAlign::Right } else { TextAlign::Left };
+            self.input.update(cx, |input, cx| input.set_text_align(align, cx));
+            cx.notify();
+        }
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        }
+    }
+
+    fn changed(&mut self, next: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
+        self.value = next;
+        cx.emit(NumberEvent::Changed(next));
+        if let Some(handler) = self.on_change.clone() {
+            handler(next, window, cx);
         }
     }
 
@@ -288,11 +366,15 @@ impl NumberField {
             self.disabled = disabled;
             cx.notify();
         }
-        if self.input.focus_handle(cx).is_focused(window) {
+        // Not while typed in, nor while what was typed waits for the field's blur, which comes after the frame that
+        // drew the field without the focus.
+        let current = self.input.read(cx).value();
+        if self.input.focus_handle(cx).is_focused(window) || current.as_ref() != self.synced {
             return;
         }
         let text_ = value.map(plain_number).unwrap_or_default();
-        if self.input.read(cx).value().as_ref() != text_ {
+        if current.as_ref() != text_ {
+            self.synced = text_.clone();
             self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
         }
     }
@@ -302,15 +384,18 @@ impl NumberField {
         match commit(&typed, self.value, &self.spec) {
             Ok(next) => {
                 let text_ = next.map(plain_number).unwrap_or_default();
+                self.synced = text_.clone();
                 if text_ != typed {
                     self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
                 }
                 if next != self.value {
-                    self.value = next;
-                    cx.emit(NumberEvent::Changed(next));
+                    self.changed(next, window, cx);
                 }
             }
-            Err(text_) => self.input.update(cx, |input, cx| input.set_value(text_, window, cx)),
+            Err(text_) => {
+                self.synced = text_.clone();
+                self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
+            }
         }
     }
 
@@ -320,10 +405,10 @@ impl NumberField {
         let from = parse_number(&typed).or(self.value).unwrap_or(0.0);
         let next = clamp(from + direction * self.spec.step, self.spec.min, self.spec.max);
         let next = parse_number(&plain_number(next)).unwrap_or(next);
+        self.synced = plain_number(next);
         self.input.update(cx, |input, cx| input.set_value(plain_number(next), window, cx));
         if Some(next) != self.value {
-            self.value = Some(next);
-            cx.emit(NumberEvent::Changed(Some(next)));
+            self.changed(Some(next), window, cx);
         }
     }
 
@@ -358,8 +443,14 @@ impl NumberField {
 impl Render for NumberField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).is_focused(window);
-        let arrows = (!self.disabled && (focused || self.hovered))
+        // With a unit the arrows take its place while the field has the focus; without, they show on hover too.
+        let shows_arrows = !self.disabled && (focused || (self.hovered && self.unit.is_none()));
+        let arrows = shows_arrows
             .then(|| div().flex().flex_col().child(self.arrow(1.0, cx)).child(self.arrow(-1.0, cx)));
+        let unit = self.unit.clone().filter(|_| !shows_arrows).map(|unit| {
+            div().pr(space(0.5)).text(text::XS).text_color(rgb(color::DIM)).whitespace_nowrap().child(unit)
+        });
+        let suffix = div().flex().flex_none().items_center().justify_center().min_w(space(4.0));
         div()
             .id("number-field")
             .w_full()
@@ -371,7 +462,8 @@ impl Render for NumberField {
                 text_input(&self.input, self.disabled)
                     .aria_label(self.name.clone())
                     .pr(space(1.0))
-                    .suffix(div().flex().w(space(4.0)).children(arrows)),
+                    .when(self.unit.is_some(), |this| this.mono().text_size(px(13.0)))
+                    .suffix(suffix.children(arrows).children(unit)),
             )
     }
 }

@@ -1,6 +1,7 @@
 //! Small pieces several regions draw, modelled on the web UI's shadcn components (`app/src/lib/components/ui`).
 
 mod bar;
+mod color_field;
 mod controls;
 mod dialog;
 mod fields;
@@ -12,16 +13,19 @@ mod tooltip;
 mod transport;
 
 pub use bar::{Part, fill_bar};
+pub use color_field::{ColorField, parse_hex};
 pub use controls::{
-    Toggle, button, clear_outline, clear_outline_content, ghost, grouped, icon_button, outline,
-    outline_content, outline_icon, pill, pill_button, primary, switch, toggle_group, track_input,
+    Toggle, ToggleLook, button, clear_outline, clear_outline_content, ghost, grouped, icon_button, outline,
+    outline_content, outline_icon, pill, pill_button, primary, switch, toggle_group, toggle_group_with,
+    track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, close_button, dialog_body, dialog_box, dialog_description,
     dialog_footer, dialog_header,
 };
 pub use fields::{
-    Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, text_input, with_missing,
+    Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, select_or, text_input,
+    with_missing,
 };
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};

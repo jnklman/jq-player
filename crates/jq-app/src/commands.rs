@@ -159,12 +159,27 @@ pub fn link(store: &mut Store, cx: &mut Context<Store>) {
     store.edit(EditOp::LinkCues { source, ids }, |_, _| {}, cx);
 }
 
-/// `unlinkCues`.
+/// `unlinkCues()`: the selected cues.
 pub fn unlink(store: &mut Store, cx: &mut Context<Store>) {
     let ids = store.selected();
+    unlink_cues(store, ids, cx);
+}
+
+/// `unlinkCues(ids)`.
+pub fn unlink_cues(store: &mut Store, ids: Vec<CueId>, cx: &mut Context<Store>) {
     if !ids.is_empty() {
         store.edit(EditOp::UnlinkCues { ids }, |_, _| {}, cx);
     }
+}
+
+/// Writes changed cues as one undo step (`edit({ op: 'update_cues' })`); `refused` runs if the backend refuses.
+pub fn update_cues(
+    store: &mut Store,
+    cues: Vec<Cue>,
+    refused: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
+    cx: &mut Context<Store>,
+) {
+    store.edit_or(EditOp::UpdateCues { cues }, |_, _| {}, refused, cx);
 }
 
 /// `renumber`.

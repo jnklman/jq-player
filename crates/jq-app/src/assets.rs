@@ -43,6 +43,7 @@ pub enum Icon {
     Info,
     Layout,
     LinkSimple,
+    LinkSimpleBreak,
     ListNumbers,
     Lock,
     LockSimple,
@@ -64,6 +65,7 @@ pub enum Icon {
     SignOut,
     SkipForward,
     SpeakerHigh,
+    SpeakerHighFill,
     Stack,
     StopFill,
     Timer,
@@ -74,7 +76,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 61] = [
+    const ALL: [Icon; 63] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowElbowDownRight,
@@ -108,6 +110,7 @@ impl Icon {
         Icon::Info,
         Icon::Layout,
         Icon::LinkSimple,
+        Icon::LinkSimpleBreak,
         Icon::ListNumbers,
         Icon::Lock,
         Icon::LockSimple,
@@ -129,6 +132,7 @@ impl Icon {
         Icon::SignOut,
         Icon::SkipForward,
         Icon::SpeakerHigh,
+        Icon::SpeakerHighFill,
         Icon::Stack,
         Icon::StopFill,
         Icon::Timer,
@@ -178,6 +182,7 @@ impl Icon {
             Icon::Info => ph!("info-bold"),
             Icon::Layout => ph!("layout-bold"),
             Icon::LinkSimple => ph!("link-simple-bold"),
+            Icon::LinkSimpleBreak => ph!("link-simple-break-bold"),
             Icon::ListNumbers => ph!("list-numbers-bold"),
             Icon::Lock => ph!("lock-bold"),
             Icon::LockSimple => ph!("lock-simple-bold"),
@@ -199,6 +204,7 @@ impl Icon {
             Icon::SignOut => ph!("sign-out-bold"),
             Icon::SkipForward => ph!("skip-forward-bold"),
             Icon::SpeakerHigh => ph!("speaker-high-bold"),
+            Icon::SpeakerHighFill => ph!("speaker-high-fill"),
             Icon::Stack => ph!("stack-bold"),
             Icon::StopFill => ph!("stop-fill"),
             Icon::Timer => ph!("timer-bold"),

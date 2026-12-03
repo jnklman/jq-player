@@ -221,12 +221,27 @@ impl Store {
         then: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.edit_or(op, then, |_, _| {}, cx);
+    }
+
+    /// [`Store::edit`] that also says when the edit was refused (`attempt`'s `false`): `refused` runs after the
+    /// refusal is shown, never at once (always from a task, outside any update but the store's).
+    pub fn edit_or(
+        &self,
+        op: EditOp,
+        then: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
+        refused: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let answer = self.request(|reply| Request::Edit(Box::new(op), reply), cx);
         cx.spawn(async move |this, cx| {
             let revision = match answer.await {
                 Some(Ok(revision)) => revision.as_u64().unwrap_or_default(),
                 Some(Err(e)) => {
-                    let _ = this.update(cx, |store, cx| store.fail(&e, cx));
+                    let _ = this.update(cx, |store, cx| {
+                        store.fail(&e, cx);
+                        refused(store, cx);
+                    });
                     return;
                 }
                 None => return,

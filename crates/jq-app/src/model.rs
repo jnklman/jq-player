@@ -99,7 +99,8 @@ pub enum KeepAlive {
     Failed(String),
 }
 
-/// `CueInfo`: what the backend found out about a cue (its file, its problems). Only what the cue list reads.
+/// `CueInfo`: what the backend found out about a cue (its file, its problems). Only what the cue list and the
+/// inspector read.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct CueInfo {
@@ -123,6 +124,10 @@ pub struct CueInfo {
     pub problems: Vec<Problem>,
     /// A go-to's, control cue's or stopwatch cue's target is gone.
     pub target_missing: bool,
+    /// The normalization no longer matches the file or the show's loudness target.
+    pub normalize_stale: bool,
+    /// Repeat never takes effect: the cue does not end by itself and ignores GO.
+    pub repeat_blocked: bool,
 }
 
 /// The open show.
@@ -363,6 +368,17 @@ pub struct RunState {
     pub imports: Vec<Import>,
     /// A search for missing files is under way.
     pub searching: bool,
+    /// The cue on the preview output.
+    pub preview: Option<Preview>,
+}
+
+/// `RuntimeState.preview`: the cue on the preview output; `playing` is false while its file loads.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Preview {
+    pub cue: CueId,
+    pub playing: bool,
+    pub progress: f64,
 }
 
 /// A stopwatch in `RuntimeState.stopwatches`: whole seconds as shown.

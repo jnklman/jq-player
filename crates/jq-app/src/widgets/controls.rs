@@ -173,6 +173,8 @@ pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
         .h_auto()
         .p_0()
         .rounded(radius::LG)
+        // A custom variant rests at 20 % of its colour: the fill at rest is set here.
+        .bg(rgb(color::PRIMARY))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
 }
@@ -354,9 +356,10 @@ pub fn switch(
         .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0)))
 }
 
-/// A toggle's label: `text-[13px]` on the inherited `text-sm` line height (1.43, Tailwind's ratio for 14/20 px).
-fn label() -> Div {
-    div().text_size(px(13.0)).line_height(px(13.0 * 20.0 / 14.0))
+/// A toggle's label: `text-[13px]` on the inherited `text-sm` line height (1.43, Tailwind's ratio for 14/20 px);
+/// `small`: `text-xs`.
+fn label(small: bool) -> Div {
+    if small { div().text(text::XS) } else { div().text_size(px(13.0)).line_height(px(13.0 * 20.0 / 14.0)) }
 }
 
 /// An item of a [`toggle_group`].
@@ -397,10 +400,33 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    toggle_group_with(id, items, Some(value), ToggleLook::default(), on_change, window, cx)
+}
+
+/// How a [`toggle_group_with`] looks: `size="sm"` (`min-h-7 min-w-7 px-2.5 text-xs`), disabled (at 45 %, nothing
+/// chosen by a click).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ToggleLook {
+    pub small: bool,
+    pub disabled: bool,
+}
+
+/// A [`toggle_group`] in `look`, where `value` may be none of the items (several cues of differing kinds: none is
+/// chosen, the first item is the Tab stop).
+pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
+    id: impl Into<SharedString>,
+    items: Vec<Toggle<T>>,
+    value: Option<T>,
+    look: ToggleLook,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let id = id.into();
     let on_change = Rc::new(on_change);
     let count = items.len();
-    let chosen = items.iter().position(|item| item.value == value).unwrap_or(0);
+    let picked = items.iter().position(|item| Some(item.value) == value);
+    let chosen = picked.unwrap_or(0);
     let state = window
         .use_keyed_state(ElementId::Name(format!("{id}-state").into()), cx, |_, _| GroupState::default());
     let focus = state.update(cx, |state, cx| {
@@ -415,7 +441,7 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
         let target = state
             .items
             .get(chosen)
-            .filter(|_| state.items.len() == count)
+            .filter(|_| state.items.len() == count && picked.is_some())
             .map(|bounds| Bounds { origin: bounds.origin - state.frame.origin, size: bounds.size });
         (target, state.frame.size.width, state.hovered)
     };
@@ -467,7 +493,9 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
         }
     };
     let toggles = items.into_iter().enumerate().map(|(i, item)| {
-        let on = i == chosen;
+        let on = Some(i) == picked;
+        let stop = i == chosen;
+        let disabled = look.disabled;
         let on_change = on_change.clone();
         let measure = {
             let state = state.clone();
@@ -505,26 +533,26 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
             .pressed(on)
             .accessibility_label(item.label.clone())
             .track_focus(&focus[i])
-            .tab_stop(on)
+            .tab_stop(stop && !disabled)
             .on_change(move |_, _, window, cx| {
-                if !on {
+                if !on && !disabled {
                     on_change(item.value, window, cx);
                 }
             })
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_hover(track_hover)
             .relative()
-            .min_h(space(8.0))
-            .min_w(space(8.0))
-            .px(space(3.5))
+            .when(!look.small, |this| this.min_h(space(8.0)).min_w(space(8.0)).px(space(3.5)))
+            .when(look.small, |this| this.min_h(space(7.0)).min_w(space(7.0)).px(space(2.5)))
             .whitespace_nowrap()
-            .cursor_pointer()
+            .when(!disabled, |this| this.cursor_pointer())
+            .when(disabled, |this| this.cursor_not_allowed())
             .when(i == 0, |this| this.rounded_l(inner))
             .when(i + 1 == count, |this| this.rounded_r(inner))
             // While the highlight slides, it is drawn beneath the items.
             .when(on && slide.is_none(), |this| this.bg(rgb(color::MODE)))
             // `hover:text-foreground`, which the chosen item has anyway.
-            .text_color(rgb(if on || hovered == Some(i) {
+            .text_color(rgb(if on || (hovered == Some(i) && !disabled) {
                 color::FOREGROUND
             } else {
                 color::MUTED_FOREGROUND
@@ -534,13 +562,13 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
                 this.child(div().id(("toggle-hovered", i)).absolute().size_0().test_support())
             })
             .child(
-                label()
+                label(look.small)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(transparent_black())
                     .child(item.label.clone()),
             )
             .child(
-                label()
+                label(look.small)
                     .absolute()
                     .top_0()
                     .left_0()
@@ -567,6 +595,7 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
             .flex()
             .flex_none()
             .items_center()
+            .when(look.disabled, |this| this.opacity(0.45))
             .overflow_hidden()
             .rounded(radius::LG)
             .border_1()

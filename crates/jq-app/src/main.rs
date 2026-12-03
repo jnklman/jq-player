@@ -25,6 +25,7 @@ mod layout;
 mod media;
 mod model;
 mod notices;
+mod options;
 mod panels;
 mod problems;
 mod rich_text;

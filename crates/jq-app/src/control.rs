@@ -3,8 +3,8 @@
 //! Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
-    Cue, CueKind, DevampMode, LoopLevel, PauseAction, PositionTo, Show, StartStopAction, StopwatchAction,
-    Targets, VolumeAction,
+    ControlKind, Cue, CueKind, DevampMode, LoopLevel, PauseAction, PositionTo, Show, StartStopAction,
+    StopwatchAction, Targets, VolumeAction,
 };
 
 use crate::cue::{rate_label, transpose_label};
@@ -53,6 +53,57 @@ pub fn type_label(cue: &Cue) -> String {
         CueKind::Pan(_) => t!("type.pan"),
         CueKind::Rate(_) => t!("type.rate"),
         CueKind::Position(_) => t!("type.position"),
+    }
+}
+
+/// The control types in the web UI's order (`controlLabels`), for the inspector's type select.
+pub const CONTROL_KINDS: [ControlKind; 9] = [
+    ControlKind::StartStop,
+    ControlKind::Pause,
+    ControlKind::Volume,
+    ControlKind::Pan,
+    ControlKind::Rate,
+    ControlKind::Position,
+    ControlKind::ExitLoop,
+    ControlKind::Reset,
+    ControlKind::Stopwatch,
+];
+
+/// A control type's name (`controlLabels`).
+pub fn control_label(kind: ControlKind) -> String {
+    match kind {
+        ControlKind::StartStop => t!("control.start_stop"),
+        ControlKind::Pause => t!("control.pause"),
+        ControlKind::Volume => t!("control.volume"),
+        ControlKind::Pan => t!("control.pan"),
+        ControlKind::Rate => t!("control.rate"),
+        ControlKind::Position => t!("control.position"),
+        ControlKind::ExitLoop => t!("control.exit_loop"),
+        ControlKind::Reset => t!("control.reset"),
+        ControlKind::Stopwatch => t!("control.stopwatch"),
+    }
+}
+
+/// A cue type's full name, the inspector's type badge (`typeTitles`).
+pub fn type_title(kind: &CueKind) -> String {
+    match kind {
+        CueKind::Sound(_) => t!("type_title.sound"),
+        CueKind::Playlist(_) => t!("type_title.playlist"),
+        CueKind::Group(_) => t!("type_title.group"),
+        CueKind::Wait(_) => t!("type_title.wait"),
+        CueKind::Osc(_) => t!("type_title.osc"),
+        CueKind::Midi(_) => t!("type_title.midi"),
+        CueKind::GoTo(_) => t!("type_title.goto"),
+        CueKind::Scene(_) => t!("type_title.scene"),
+        CueKind::StartStop(_) => t!("type_title.start_stop"),
+        CueKind::Pause(_) => t!("type_title.pause"),
+        CueKind::Volume(_) => t!("type_title.volume"),
+        CueKind::Pan(_) => t!("type_title.pan"),
+        CueKind::Rate(_) => t!("type_title.rate"),
+        CueKind::Position(_) => t!("type_title.position"),
+        CueKind::ExitLoop(_) => t!("type_title.exit_loop"),
+        CueKind::Reset(_) => t!("type_title.reset"),
+        CueKind::Stopwatch(_) => t!("type_title.stopwatch"),
     }
 }
 

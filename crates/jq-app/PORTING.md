@@ -33,7 +33,7 @@ checkbox items (`menu.rs`; a menu opens above its trigger where it has no room b
 neither side; submenus open beside the menu, at its left where the window has no room on the right),
 popover (`popover.rs`; never taller than the room below its trigger, a long one scrolls with the browser's always-shown
 scrollbar), form fields: checkbox, select, text input, number field
-(`fields.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
+(`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
 wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through), focus rings on
 buttons only after keyboard input (`:focus-visible`, `track_input`), modal dialogs (`dialog.rs`: the window's
 `DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
@@ -187,14 +187,46 @@ click), checked against the shadcn classes.
 
 ## Editing
 
-### Inspector (`inspector/`) — open
+### Inspector (`inspector/`) — partial
 
-Stand-in panel only. Everything open: `Inspector`, `InspectorTabs`, `CueHeader`, the tabs (`MainTab`, `SoundTab`,
-`FlowTab`, `TriggerTab`, `NotesTab`), the field rows and kinds (`SoundMain`, `PlaylistMain`, `ControlMain`,
-`FadeRows`, `EffectRows`, `GroupFields`, `GoToFields`, `ExitLoopFields`, `MidiFields`, `MidiMessageFields`,
-`OscFields`, `ItemOverrides`, `Normalization`, `PresetBox`, `OwnMark`, `Notices`), the fields (`fields/`:
-`NumberField`, `SliderField`, `ColorField`, `RichTextField`; `RichText`, `MarkList`, `MidiLabel`, `KeyCapture`),
-`EditDialog` drafts (`lib/draftHistory.ts`, `lib/cueEdit.ts`).
+`panels/inspector/`: `mod.rs` (`Inspector.svelte`), `body.rs` (`InspectorBody`, `context.ts`), `edit.rs`
+(`lib/cueEdit.ts`), `header.rs` (`CueHeader`), `notices.rs` (`Notices`), `tabs.rs` (`InspectorTabs`, `inspectorTabs`,
+`shownTab`, `noticesOf`), `rows.rs` (`FieldGroup`, `FieldRow`, `OwnMark`, `SelectRow`, `SwitchRow`, `NumberRow`,
+`CountRow`), `main_tab.rs` (`MainTab`); `options.rs` (`lib/options.ts`: outputs, loop/repeat counts).
+
+Step 1, the shell, is done: the panel title; "locked" with its tooltip in show mode; Preview/Stop for one sound cue
+with a file (pressed while previewed, tooltip with the bound keys, fire and forget); "Click a cue …" without one;
+following the selection (several cues of the main list, else the selected cue) with a new body per set of cues,
+the old one kept a frame so a field being typed in commits to its own cue. The edit model: a draft for one cue,
+shared values or "mixed" for several; one cue → `update_cue` (a refusal puts the draft back), several →
+`update_cues` (a refusal resets), a drag → `live_cue` and kept across show events. The preview progress bar with its
+tooltip. The header: colour swatch (stripes for none/mixed) opening the colour field, number (not for scenes),
+title, the control type select (`set_cue_type`) or the type badge, script reference, the scene hint; for several
+cues the count, "n × Type" badges and the script reference; the linked box with Unlink or the hint for several cues.
+Notices (open at first, caret, a notice with a place opens its tab, scrolls its field into view and flashes it
+1400 ms ease-out from the stop colour, no flash with reduced motion). The tabs: which exist, the remembered tab, the
+problem dots (with their accessible name), arrows move and open, the chosen tab scrolled into view, focus ring; the
+tab panel scrolls with the hover scrollbar and is disabled in show mode. The row pieces (7rem label, indented sub
+rows, the label on top where the panel is 22rem or narrower, measured). Main tab: a group's fields (start mode
+rows excepted) and the Output select.
+
+Open: the rest of every tab (`SoundMain`, `PlaylistMain`, `ControlMain` with the stopwatch link, `FadeRows`,
+`EffectRows`, `GoToFields`, `ExitLoopFields`, `MidiFields`, `MidiMessageFields`, `OscFields`, `ItemOverrides`,
+`Normalization`, "other cues on start"; `SoundTab`, `FlowTab`, `TriggerTab`, `NotesTab`), `PresetBox`, the fields
+`SliderField`, `RichTextField`, `RichText`, `MarkList`, `MidiLabel`, `KeyCapture`, the `cueId` prop (an inspector fixed
+to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
+(`lib/draftHistory.ts`).
+
+Known differences: no error boundary (a panic in GPUI ends the process; the native code must not panic instead);
+the colour field is a palette and a hex field in the popover where the web UI opens the system's colour dialog
+(`<input type="color">`); in the linked box the "unlink" glyph sits after the text block, not inline at the end of
+its last line; the notices' caret swaps up/down instead of rotating; a number field with a unit shows its arrows only
+while focused.
+
+New shared pieces: `widgets/color_field.rs` (`ColorField`, `parse_hex`), `select_or` (a select with a placeholder
+for no or mixed value), `toggle_group_with` (`ToggleLook`: small, disabled, no item picked), `NumberField` unit,
+placeholder and `on_change`, `Store::edit_or` (a callback on refusal), `commands::unlink_cues`/`update_cues`.
+The stand-in `panels/empty.rs` is gone.
 
 ### Waveform (`waveform/`) — open
 
