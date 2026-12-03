@@ -19,9 +19,9 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, Context, DismissEvent, Div, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful, StyleRefinement,
-    Window, canvas, div, px, rgb,
+    Anchor, AnyElement, App, Bounds, Context, Decorations, DismissEvent, Div, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Window, canvas, div, px, rgb,
 };
 
 use super::menu::shadow_2xl;
@@ -140,17 +140,32 @@ struct Open<V> {
 
 /// The gap between trigger and content: the popover's offset and the content's own `top-1`.
 const GAP: Pixels = px(8.0);
-/// How far the content keeps from the window's edge (gpui-base's positioner margin).
-const EDGE: Pixels = px(4.0);
+/// How far the content keeps from the window's edge (gpui-base's popup margin, `WINDOW_MARGIN`).
+const EDGE: Pixels = px(8.0);
 
-/// The height the content has on its side of `trigger` in a window `height` tall: below it for the anchors on top
-/// (the content hangs from the trigger), above it for the others.
-fn room(anchor: Anchor, trigger: Bounds<Pixels>, height: Pixels) -> Pixels {
+/// The height the content has on its side of `trigger` in a window `height` tall whose own frame (the shadow a
+/// window with client-side decorations draws around itself) takes `frame` at the top and the bottom: below the
+/// trigger for the anchors on top (the content hangs from it), above it for the others. gpui-base's positioner keeps
+/// popups out of that frame and [`EDGE`] more.
+fn room(anchor: Anchor, trigger: Bounds<Pixels>, height: Pixels, frame: (Pixels, Pixels)) -> Pixels {
+    let (top, bottom) = frame;
     let room = match anchor {
-        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => height - trigger.bottom(),
-        _ => trigger.top(),
+        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => height - bottom - trigger.bottom(),
+        _ => trigger.top() - top,
     };
     (room - GAP - EDGE).max(px(0.0))
+}
+
+/// The window frame's height at the top and the bottom, as gpui-base's positioner reckons it (`frame_insets`): the
+/// client inset on the edges a window drawing its own decorations is not tiled at.
+fn window_frame(window: &Window) -> (Pixels, Pixels) {
+    let inset = window.client_inset().unwrap_or(px(0.0));
+    match window.window_decorations() {
+        Decorations::Server => (px(0.0), px(0.0)),
+        Decorations::Client { tiling } => {
+            (if tiling.top { px(0.0) } else { inset }, if tiling.bottom { px(0.0) } else { inset })
+        }
+    }
 }
 
 #[derive(IntoElement)]
@@ -183,7 +198,9 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
             .content(move |_, window, cx| {
                 // The content closure runs on every frame, the view is made once per opening.
                 let height = window.viewport_size().height;
-                let room = trigger.get().map_or(height - px(64.0), |trigger| room(anchor, trigger, height));
+                let frame = window_frame(window);
+                let room =
+                    trigger.get().map_or(height - px(64.0), |trigger| room(anchor, trigger, height, frame));
                 let fitted = |view: Entity<V>| div().flex().flex_col().max_h(room).child(view);
                 if let Some(view) = state.read(cx).view.clone() {
                     return fitted(view);
@@ -219,10 +236,13 @@ mod tests {
     #[test]
     fn the_content_has_the_room_on_its_side_of_the_trigger() {
         let trigger = Bounds::new(point(px(100.0), px(30.0)), size(px(80.0), px(20.0)));
-        // Below: 400 − 50 − 8 − 4.
-        assert_eq!(room(Anchor::TopLeft, trigger, px(400.0)), px(338.0));
-        // Above: 30 − 8 − 4.
-        assert_eq!(room(Anchor::BottomRight, trigger, px(400.0)), px(18.0));
-        assert_eq!(room(Anchor::TopLeft, trigger, px(40.0)), px(0.0));
+        let none = (px(0.0), px(0.0));
+        // Below: 400 − 50 − 8 − 8.
+        assert_eq!(room(Anchor::TopLeft, trigger, px(400.0), none), px(334.0));
+        // Above: 30 − 8 − 8.
+        assert_eq!(room(Anchor::BottomRight, trigger, px(400.0), none), px(14.0));
+        assert_eq!(room(Anchor::TopLeft, trigger, px(40.0), none), px(0.0));
+        // A window's own frame of 20 px takes its part as well.
+        assert_eq!(room(Anchor::TopLeft, trigger, px(400.0), (px(20.0), px(20.0))), px(314.0));
     }
 }
