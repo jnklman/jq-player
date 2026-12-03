@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(chain_arrow(&next, Some(&music)), None);
         let mut state = RunState::default();
         assert!(!chain_waiting(&state, Some(music.id), Some(next.id)));
-        state.following.push(Follow { cue: next.id, after: music.id });
+        state.following.push(Follow { cue: next.id, after: music.id, ..Follow::default() });
         assert!(chain_waiting(&state, Some(music.id), Some(next.id)));
         assert_eq!(repeat_badge(&music, &state), Some("×3".to_owned()));
         state.playhead = Some(music.id);

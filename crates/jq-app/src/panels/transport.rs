@@ -18,7 +18,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, Pixels, Role, SharedString, Stateful, Task, TestSupportExt,
-    TextRun, Window, canvas, div, font, px, rgb, transparent_black,
+    Window, canvas, div, font, px, rgb, transparent_black,
 };
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
@@ -32,7 +32,7 @@ use crate::keys::bound_keys;
 use crate::model::ShowModel;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, radius, space, text};
-use crate::widgets::{Look, Tip, TipExt, badge, tracked, transport_button, transport_hint};
+use crate::widgets::{Look, Tip, TipExt, badge, baseline, tracked, transport_button, transport_hint};
 
 /// "loading" shows only once arming takes this long, so stepping through cues doesn't flash it.
 const LOADING_DELAY: Duration = Duration::from_millis(400);
@@ -348,22 +348,6 @@ fn label(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
 /// `family` in `weight`.
 fn weighted(family: &'static str, weight: FontWeight) -> gpui_kit::Font {
     gpui_kit::Font { weight, ..font(family) }
-}
-
-/// Where the baseline of `text` in semibold `family` at `size` lies in a line of `line`, as GPUI draws it: the
-/// font's height centred in the line (as CSS does), the font being the tallest of those the text is shaped with (a
-/// character the font lacks, such as "─", comes from a fallback font that may be taller).
-fn baseline(window: &Window, text: &str, family: &'static str, size: Pixels, line: Pixels) -> Pixels {
-    let run = TextRun {
-        len: text.len(),
-        font: weighted(family, FontWeight::SEMIBOLD),
-        color: rgb(color::FG).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let shaped = window.text_system().shape_line(text.to_owned().into(), size, &[run], None);
-    (line - shaped.ascent - shaped.descent) / 2.0 + shaped.ascent
 }
 
 impl Render for Transport {

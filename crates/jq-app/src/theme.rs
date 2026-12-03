@@ -113,6 +113,7 @@ pub mod font {
 pub mod text {
     use gpui_kit::{Pixels, px};
 
+    #[derive(Clone, Copy)]
     pub struct Size {
         pub size: Pixels,
         pub line: Pixels,
@@ -128,6 +129,12 @@ pub mod text {
     /// An arbitrary size (`text-[13px]`): Tailwind keeps the inherited line height, which is mostly `text-sm`'s.
     pub const fn arbitrary(size: f32) -> Size {
         Size { size: px(size), line: px(20.0) }
+    }
+
+    /// An arbitrary size inside `text-sm` where the line height matters: Tailwind's is a ratio (`20 / 14`), so the
+    /// line scales with the size (11 px on 15.7 px).
+    pub const fn scaled(size: f32) -> Size {
+        Size { size: px(size), line: px(size * 20.0 / 14.0) }
     }
 }
 

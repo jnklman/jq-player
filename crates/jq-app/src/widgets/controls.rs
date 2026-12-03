@@ -131,6 +131,41 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
         .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
 }
 
+/// [`outline`] on no fill of its own (`bg-transparent text-xs hover:bg-hover`, the running cues' buttons): text and
+/// icons in `foreground`, the edge in `border`; the caller gives the padding (`px-2`, `px-3`) and weight.
+pub fn clear_outline(
+    id: impl Into<ElementId>,
+    foreground: u32,
+    border: u32,
+    enabled: bool,
+    cx: &App,
+) -> Button {
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                // Also the border, which the hover keeps.
+                .color(rgb(border).into())
+                .foreground(rgb(foreground).into())
+                .hover(rgb(color::HOVER).into())
+                .active(rgb(color::HOVER).into()),
+        )
+        .h_auto()
+        .min_h(space(8.0))
+        .py_0()
+        .gap(space(1.5))
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(rgb(border))
+        .bg(transparent_black())
+        .text_color(rgb(foreground))
+        .text_size(text::XS.size)
+        .line_height(text::XS.line)
+        .font_weight(FontWeight::NORMAL)
+        .disabled(!enabled)
+        .when(enabled, |this| this.cursor_pointer())
+        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+}
+
 /// [`outline`] with only an icon (`size="icon"`): 32 px square, the icon 1.2 em of `text-base`.
 pub fn outline_icon(id: impl Into<ElementId>, glyph: Icon, enabled: bool, cx: &App) -> Button {
     outline(id, enabled, cx).size(space(8.0)).p_0().child(icon(glyph, px(19.2)))

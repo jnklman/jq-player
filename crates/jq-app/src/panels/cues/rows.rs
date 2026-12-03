@@ -28,7 +28,7 @@ use crate::model::{RunState, ShowModel};
 use crate::selection::Selection;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
-use crate::widgets::{Tip, TipExt, icon, tracked};
+use crate::widgets::{Part, Tip, TipExt, fill_bar, icon, tracked};
 
 /// The rows' relations, from the list alone (not the runtime state), so they are not searched again per row.
 pub struct Relations {
@@ -161,63 +161,9 @@ pub fn parse_color(text: Option<&str>) -> Option<u32> {
     u32::from_str_radix(text?.trim_start_matches('#'), 16).ok()
 }
 
-/// The text without its formatting markers (`plainText` of `lib/richText.ts`): `**bold**`, `__underlined__`,
-/// `~~struck~~` and `*italic*` pairs within the line lose their markers, unpaired ones stay.
-pub fn plain_text(line: &str) -> String {
-    const MARKERS: [&str; 4] = ["**", "__", "~~", "*"];
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = String::new();
-    plain_into(&chars, &MARKERS, &mut out);
-    return out;
-
-    fn run(chars: &[char], at: usize, mark: char) -> usize {
-        chars[at..].iter().take_while(|&&c| c == mark).count()
-    }
-
-    /// Where `marker` opened before `from` closes (`closing`): runs of its character count as a whole.
-    fn closing(chars: &[char], from: usize, marker: &str) -> Option<usize> {
-        let mark = marker.chars().next()?;
-        let len = marker.chars().count();
-        let mut at = from + 1;
-        while at < chars.len() {
-            if chars[at] != mark || chars[at - 1] == mark {
-                at += 1;
-                continue;
-            }
-            let count = run(chars, at, mark);
-            if count == len || (mark == '*' && count == 3) {
-                return Some(at + count - len);
-            }
-            at += count;
-        }
-        None
-    }
-
-    fn plain_into(chars: &[char], open: &[&str], out: &mut String) {
-        let mut at = 0;
-        while at < chars.len() {
-            let found = open.iter().find(|marker| {
-                let marker: Vec<char> = marker.chars().collect();
-                chars[at..].starts_with(&marker)
-            });
-            if let Some(marker) = found {
-                let len = marker.chars().count();
-                if let Some(close) = closing(chars, at + len, marker).filter(|&close| close > 0) {
-                    let rest: Vec<&str> = open.iter().copied().filter(|other| other != marker).collect();
-                    plain_into(&chars[at + len..close], &rest, out);
-                    at = close + len;
-                    continue;
-                }
-            }
-            out.push(chars[at]);
-            at += 1;
-        }
-    }
-}
-
 /// The first line of a cue's notes as the list shows it.
 fn notes_line(notes: &str) -> Option<String> {
-    (!notes.is_empty()).then(|| plain_text(notes.split('\n').next().unwrap_or_default()))
+    (!notes.is_empty()).then(|| crate::rich_text::plain_text(notes.split('\n').next().unwrap_or_default()))
 }
 
 impl CueLook {
@@ -583,23 +529,12 @@ fn handle(editing: bool) -> Stateful<Div> {
 
 /// The progress bar (`bar`): the fill and the vamp regions over it.
 fn bar(fraction: f64, fill: Hsla, spans: &[(f32, f32)]) -> Div {
-    div()
-        .relative()
-        .h(px(6.0))
-        .w_full()
-        .overflow_hidden()
-        .rounded(radius::FULL)
-        .bg(rgb(color::LINE))
-        .child(div().h_full().bg(fill).w(gpui_kit::relative(fraction.clamp(0.0, 1.0) as f32)))
-        .children(spans.iter().map(|&(left, width)| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(gpui_kit::relative(left))
-                .w(gpui_kit::relative(width))
-                .bg(alpha(color::VAMP_SOFT, 0.35))
-        }))
+    fill_bar(
+        px(6.0),
+        radius::FULL,
+        std::iter::once(Part::fill(fraction, fill)).chain(spans.iter().copied().map(Part::vamp)),
+    )
+    .w_full()
 }
 
 fn status_cell(look: &CueLook) -> Stateful<Div> {
@@ -903,9 +838,7 @@ mod tests {
 
     #[test]
     fn notes_lose_their_markers() {
-        assert_eq!(plain_text("**Bold** and *italic*, __under__ ~~gone~~"), "Bold and italic, under gone");
-        assert_eq!(plain_text("2 * 3 = 6"), "2 * 3 = 6");
-        assert_eq!(plain_text("***both***"), "both");
+        assert_eq!(notes_line("**First** line\nsecond"), Some("First line".to_owned()));
         assert_eq!(notes_line("First\nsecond"), Some("First".to_owned()));
         assert_eq!(notes_line(""), None);
     }

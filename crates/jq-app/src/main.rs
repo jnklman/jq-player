@@ -22,6 +22,8 @@ mod layout;
 mod model;
 mod panels;
 mod problems;
+mod rich_text;
+mod running;
 mod selection;
 mod store;
 mod theme;

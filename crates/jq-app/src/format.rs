@@ -4,7 +4,7 @@
 use chrono::Timelike;
 use jq_audio::{DEFAULT_DEVICE, SILENT_DEVICE};
 use jq_i18n::Lang;
-use jq_show::{MidiMessage, MidiTrigger, MscCommand};
+use jq_show::{LevelLimits, MidiMessage, MidiTrigger, MscCommand};
 
 use crate::i18n::t;
 
@@ -82,6 +82,14 @@ pub fn db(db: Option<f64>) -> String {
         ""
     };
     format!("{sign}{} dB", number(tenths.abs(), Some(1)))
+}
+
+/// `meterPercent`: a level's share of a meter from the show's floor to its ceiling, 0…1 (the web UI's percent / 100).
+pub fn meter(db: Option<f64>, limits: LevelLimits) -> f64 {
+    let Some(db) = db.filter(|db| db.is_finite() && *db > limits.min_db) else {
+        return 0.0;
+    };
+    ((db - limits.min_db) / (limits.max_db - limits.min_db)).clamp(0.0, 1.0)
 }
 
 /// A note's name with its octave, "C4" (German calls the B natural "H").
@@ -215,6 +223,11 @@ mod tests {
         assert_eq!(db(Some(1.5)).replace(',', "."), "+1.5 dB");
         assert_eq!(db(Some(-0.01)).replace(',', "."), "0.0 dB");
         assert_eq!(db(None), "\u{2212}∞ dB");
+        let limits = LevelLimits { max_db: 0.0, min_db: -60.0 };
+        assert_eq!(meter(Some(-30.0), limits), 0.5);
+        assert_eq!(meter(Some(-70.0), limits), 0.0);
+        assert_eq!(meter(Some(6.0), limits), 1.0);
+        assert_eq!(meter(None, limits), 0.0);
         assert!(midi_trigger(&MidiTrigger::Note { channel: 0, note: 60 }).contains("C4"));
         assert!(midi_trigger(&MidiTrigger::Note { channel: 0, note: 71 }).contains(&t!("midi.note_b")));
         assert!(

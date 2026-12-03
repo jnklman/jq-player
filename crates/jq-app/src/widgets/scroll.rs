@@ -11,7 +11,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarMotion};
-use gpui_kit::{App, Context, Task, px};
+use gpui_kit::{App, Context, Pixels, ScrollHandle, Task, px};
 
 use crate::theme::{alpha, color};
 
@@ -26,6 +26,24 @@ pub fn style_scrollbars(cx: &mut App) {
     let base = gpui_kit::base::Theme::global_mut(cx);
     let motion = ScrollbarMotion::default().with_idle(HIDE_DELAY).with_exit(FADE);
     base.scrollbar = base.scrollbar.clone().with_motion(motion);
+}
+
+/// Distance from the bottom that still counts as "at the bottom" (`SLACK` of `lib/stick.ts`).
+const SLACK: Pixels = px(8.0);
+
+/// Keeps a scroll area at its bottom while content is added, like a terminal (`stickToBottom`, `lib/stick.ts`):
+/// scrolling up releases it, scrolling back down to the bottom engages it again. Call on every render of the view
+/// that draws the area with `handle`: whether it was at the bottom is read from where the last frame left it (a
+/// scroll by the user draws the view again), and while it was, it stays there after this frame's layout too.
+pub fn stick_to_bottom(handle: &ScrollHandle) {
+    if at_bottom(-handle.offset().y, handle.max_offset().y) {
+        handle.scroll_to_bottom();
+    }
+}
+
+/// Whether an area scrolled down by `scrolled` of `max` is at its bottom.
+fn at_bottom(scrolled: Pixels, max: Pixels) -> bool {
+    max - scrolled <= SLACK
 }
 
 /// A scroll area's pointer state, for [`HoverBar::scrollbar`].
@@ -116,6 +134,13 @@ mod tests {
     fn mode(cx: &mut TestAppContext, area: &gpui_kit::Entity<Area>) -> Option<ScrollbarMode> {
         let now = cx.executor().now();
         area.read_with(cx, |area, _| area.0.mode(now))
+    }
+
+    #[test]
+    fn the_bottom_has_some_slack() {
+        assert!(at_bottom(px(0.0), px(0.0)));
+        assert!(at_bottom(px(95.0), px(100.0)));
+        assert!(!at_bottom(px(50.0), px(100.0)));
     }
 
     #[gpui_kit::test]

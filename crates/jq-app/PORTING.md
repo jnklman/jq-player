@@ -26,9 +26,9 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 | Keyboard (`lib/shortcuts.ts`, `lib/keys.svelte.ts`) | `keys.rs` | Global keys in the capture phase, bound from the settings; see "Keyboard" for what is left. |
 | Commands (`lib/commands.ts`), selection, cue helpers (`lib/cue.ts`, `lib/control.ts`, `lib/problems.ts`, `lib/format.ts`, `lib/errors.ts`) | `commands.rs`, `selection.rs`, `cue.rs`, `control.rs`, `problems.rs`, `format.rs`, `errors.rs` | Only what the ported regions use. |
 
-Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, switch, toggle group, badge,
-progress, letter-spaced text, transport buttons, dropdown menu in shadcn metrics (`menu.rs`), hover scrollbar
-(`scroll.rs`). Icons: Phosphor SVGs in `icons/` (only those used so far).
+Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, clear outline button, switch,
+toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`), baseline, letter-spaced text, transport buttons, dropdown menu in
+shadcn metrics (`menu.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
 
@@ -75,15 +75,30 @@ Open:
 Known differences: the last visible row can be partly cut off at the bottom; no sideways scrolling below ~700 px
 (the layout never makes the panel that narrow); the header row sits outside the scroller.
 
-### Running cues (`active/`) — stand-in
+### Running cues (`active/`) — partial
 
-`panels/active.rs` lists running cues with number, title, time and progress. Open: the real panel (`ActiveCues`,
-`RunningRow`, `PreWaitRow`, `GapRow`, `FollowRow`, `CueButtons`, `NextItemButton`, `PanMeter`), "Nichts aktiv."
-and the count in the title row.
+`panels/active/` (`ActiveCues`, rows in `rows.rs`), `running.rs` (`lib/running.ts`), `widgets::stick_to_bottom`
+(`lib/stick.ts`). Done: the count in the title row ("x aktiv · y in der Lücke · …"), "Nichts aktiv.", playing rows
+(number, title, badges for item, loop/vamp pass, the pause before the next pass with its time, speed, loading, paused;
+times with the end warning, progress bar coloured paused/gap/looping/warning/normal with vamp regions; level meter,
+pan meter and pan label; jump group −back/+forward/End with the settings' seconds; next-item button; fade,
+pause/resume and stop), playlist gap rows, pre-wait rows (nested under their chain or on their own), follow rows
+(dimmed, time until start, halt), row backgrounds (paused, vamp), tooltips and accessible names, sticking to the
+bottom while rows are added, hover scrollbar. Every button is fire-and-forget through the store.
 
-### Playhead cue (`PlayheadCue.svelte`) — open
+Known differences: the follow row's 70 % opacity fades each layer on its own; the pan meter is announced as a meter but its value text is not checked with a screen
+reader. Open: disabled buttons for remote roles (`canControl`) belong to the web remote, not ported.
 
-Stand-in panel only (`panels/empty.rs`).
+### Playhead cue (`PlayheadCue.svelte`) — partial
+
+`panels/playhead.rs`, `rich_text.rs` (`lib/richText.ts`, also `plain_text` for the cue list). Done: number and title
+on one baseline (title or "(unbenannt)" dimmed), script reference and detail text with their letter-spaced captions,
+the detail text's formatting (bold, italic, underline, strike-through, nested), nothing cut off (texts wrap, the panel
+scrolls with the hover scrollbar), "Ende der Cueliste." / "Keine Cues.", selecting and copying the texts
+(gpui-base's `SelectableText`; Ctrl+C copies the selection before the cue list's copy, as in the web UI).
+
+Known differences: each text is selected on its own (a drag does not run from the title into the notes); the
+selection colour is gpui-base's default; a word longer than the line breaks where GPUI breaks it.
 
 ### Footer and notices (`Footer.svelte`, `Notices.svelte`) — stand-in
 

@@ -5,6 +5,7 @@ pub mod active;
 pub mod cues;
 pub mod empty;
 pub mod frame;
+pub mod playhead;
 pub mod transport;
 
 use crate::i18n::t;

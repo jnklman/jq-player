@@ -178,23 +178,56 @@ impl ShowModel {
 }
 
 /// `ActiveState`: a running sound, playlist or group cue.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct Active {
     pub cue: CueId,
     pub elapsed: f64,
     pub remaining: Option<f64>,
     pub progress: f64,
+    /// Level as it plays now, dB; `None` for silence.
+    pub level_db: Option<f64>,
+    /// Balance as it plays now (−1 … +1).
+    pub pan: f64,
+    /// Rate as it plays now, percent (100 = original).
+    pub rate: f64,
+    /// Transposition as it plays now, semitones.
+    pub transpose: f64,
     pub paused: bool,
     pub looping: bool,
     /// The item of a playlist cue.
     pub item: Option<Item>,
+    /// A playlist item another one follows: `next_item` goes on.
+    pub has_next: bool,
     /// The pass through a loop or vamp.
     pub pass: Option<Pass>,
     /// In the silence between two passes of a loop.
     pub loop_gap: Option<LoopGap>,
     /// Waits for its streamed file's start.
     pub loading: bool,
+}
+
+impl Default for Active {
+    /// At the original rate.
+    fn default() -> Self {
+        Self {
+            cue: CueId::default(),
+            elapsed: 0.0,
+            remaining: None,
+            progress: 0.0,
+            level_db: None,
+            pan: 0.0,
+            rate: 100.0,
+            transpose: 0.0,
+            paused: false,
+            looping: false,
+            item: None,
+            has_next: false,
+            pass: None,
+            loop_gap: None,
+            loading: false,
+        }
+    }
 }
 
 /// `ItemState`: a playlist item, `index` in the playing order (from 0) of `count`.
@@ -237,6 +270,8 @@ pub struct Waiting {
     pub cue: CueId,
     pub remaining: f64,
     pub paused: bool,
+    /// The first cue of its chain (the cue itself when its own GO started it).
+    pub root: CueId,
 }
 
 /// `GapState`: a playlist between two items.
@@ -256,6 +291,12 @@ pub struct Gap {
 pub struct Follow {
     pub cue: CueId,
     pub after: CueId,
+    /// The first cue of the chain (the one its GO started).
+    pub root: CueId,
+    /// `after` is paused; `remaining` stands.
+    pub paused: bool,
+    /// Seconds until it starts; `None` while unknown (open vamp, loop exit).
+    pub remaining: Option<f64>,
 }
 
 /// `RuntimeState.repeat`: GOs taken on the playhead cue if it has Repeat.
