@@ -12,7 +12,7 @@
 //! submenus, hover highlight, disabled items, roles and labels for accessibility, dismissal by a click outside, and
 //! the popover of gpui-component around it (anchoring, focus capture and restoration).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -548,7 +548,7 @@ impl Menu {
                                 .test_support(),
                         ),
                 )
-                .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
+                .with_priority(gpui_kit::base::POPUP_PRIORITY + 2),
             )
         });
         let record = self.sub_triggers.clone();
@@ -752,6 +752,8 @@ impl MenuExt for Button {
 #[derive(Default)]
 struct MenuState {
     menu: Option<Entity<Menu>>,
+    /// The trigger's bounds in the last frame.
+    trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 #[derive(IntoElement)]
@@ -775,7 +777,10 @@ impl RenderOnce for MenuTrigger {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| MenuState::default());
         let build = self.build;
-        Popover::new(SharedString::from(format!("popover:{}", self.id)))
+        let (placement, align) = side_of(self.anchor);
+        let trigger = state.read(cx).trigger.clone();
+        let measured = trigger.clone();
+        let popover = Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .appearance(false)
             .overlay_closable(false)
             .anchor(self.anchor)
@@ -785,25 +790,70 @@ impl RenderOnce for MenuTrigger {
             .trigger(self.trigger)
             .content(move |_, window, cx| {
                 // The content closure runs on every frame, the menu is made once per opening.
-                if let Some(menu) = state.read(cx).menu.clone() {
-                    return menu;
-                }
-                let menu = Menu::with_builder(build.clone(), window, cx);
-                state.update(cx, |state, _| state.menu = Some(menu.clone()));
-                menu.focus_handle(cx).focus(window, cx);
-                // Held weakly: the subscription lives as long as the menu, which the state owns.
-                let popover = cx.entity().downgrade();
-                let state = state.downgrade();
-                window
-                    .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
-                        if let Some(popover) = popover.upgrade() {
-                            popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                        }
-                        let _ = state.update(cx, |state, _| state.menu = None);
-                    })
-                    .detach();
-                menu
-            })
+                let menu = match state.read(cx).menu.clone() {
+                    Some(menu) => menu,
+                    None => {
+                        let menu = Menu::with_builder(build.clone(), window, cx);
+                        state.update(cx, |state, _| state.menu = Some(menu.clone()));
+                        menu.focus_handle(cx).focus(window, cx);
+                        // Held weakly: the subscription lives as long as the menu, which the state owns.
+                        let popover = cx.entity().downgrade();
+                        let state = state.downgrade();
+                        window
+                            .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                                if let Some(popover) = popover.upgrade() {
+                                    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                                }
+                                let _ = state.update(cx, |state, _| state.menu = None);
+                            })
+                            .detach();
+                        menu
+                    }
+                };
+                // The popover only clamps its content into the window, over the trigger where there is no room on
+                // its side; like bits-ui (`avoidCollisions`), the menu opens on the other side of the trigger
+                // instead where it fits there, and covers the trigger only where it fits on neither.
+                let Some(bounds) = trigger.get() else {
+                    return div();
+                };
+                div().child(
+                    deferred(
+                        Positioner::side(bounds)
+                            .placement(placement)
+                            .align(align)
+                            // `sideOffset={4}`.
+                            .offset(px(4.0))
+                            .margin(px(8.0))
+                            .child(menu),
+                    )
+                    .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
+                )
+            });
+        // The content is drawn deferred, so this wrapper has the trigger's bounds.
+        div()
+            .relative()
+            .flex()
+            .min_w_0()
+            .when(self.stretch, |this| this.w_full().flex_1())
+            .child(popover)
+            .child(
+                canvas(move |bounds, _, _| measured.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0(),
+            )
+    }
+}
+
+/// The side of the trigger a menu opens on and how it lines up with it, from the popover's `anchor` (the menu's own
+/// corner: `TopLeft` opens below, left-aligned).
+fn side_of(anchor: Anchor) -> (Placement, Align) {
+    match anchor {
+        Anchor::TopLeft => (Placement::Bottom, Align::Start),
+        Anchor::TopCenter => (Placement::Bottom, Align::Center),
+        Anchor::TopRight => (Placement::Bottom, Align::End),
+        Anchor::BottomLeft => (Placement::Top, Align::Start),
+        Anchor::BottomCenter => (Placement::Top, Align::Center),
+        Anchor::BottomRight => (Placement::Top, Align::End),
+        Anchor::LeftCenter => (Placement::Right, Align::Center),
+        Anchor::RightCenter => (Placement::Left, Align::Center),
     }
 }
 
@@ -934,5 +984,68 @@ mod tests {
         })
         .unwrap();
         assert_eq!(frame(cx), (false, false));
+    }
+
+    struct TriggerHost {
+        at_bottom: bool,
+        items: usize,
+    }
+
+    impl Render for TriggerHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let items = self.items;
+            let trigger = Button::new("trigger").label("Open").menu(Anchor::TopLeft, move |menu, _, _| {
+                (0..items).fold(menu, |menu, i| menu.item(MenuItem::new(format!("entry {i}"))))
+            });
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .p(px(20.0))
+                .when(self.at_bottom, |this| this.justify_end())
+                .child(trigger)
+        }
+    }
+
+    /// Opens the menu of a trigger at the window's top or bottom and gives the bounds of the trigger, the menu and the
+    /// window.
+    fn open_menu(
+        cx: &mut gpui_kit::TestAppContext,
+        at_bottom: bool,
+        items: usize,
+    ) -> (gpui_kit::Bounds<Pixels>, gpui_kit::Bounds<Pixels>, Pixels) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(move |_, _| TriggerHost { at_bottom, items });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("trigger", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            // The trigger is measured in one frame, the menu placed by it in the next.
+            window.render_frame(cx);
+            window.render_frame(cx);
+            (window.find("trigger").bounds(), window.find("menu").bounds(), window.viewport_size().height)
+        })
+        .unwrap()
+    }
+
+    /// Like bits-ui's: below the trigger, above it where there is no room below, over it only where neither side has
+    /// room, and always inside the window.
+    #[gpui_kit::test]
+    fn a_menu_opens_where_it_has_room(cx: &mut gpui_kit::TestAppContext) {
+        let (trigger, menu, _) = open_menu(cx, false, 3);
+        assert_eq!(menu.top(), trigger.bottom() + px(4.0), "below: {menu:?} under {trigger:?}");
+        assert_eq!(menu.left(), trigger.left());
+        let (trigger, menu, _) = open_menu(cx, true, 3);
+        assert_eq!(menu.bottom(), trigger.top() - px(4.0), "above: {menu:?} over {trigger:?}");
+        let (trigger, menu, height) = open_menu(cx, true, 200);
+        assert!(
+            menu.top() < trigger.top() && menu.bottom() > trigger.top(),
+            "over it: {menu:?}, {trigger:?}"
+        );
+        assert!(menu.top() >= px(8.0) && menu.bottom() <= height - px(8.0), "inside the window: {menu:?}");
     }
 }

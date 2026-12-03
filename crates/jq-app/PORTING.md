@@ -29,7 +29,8 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, clear outline, ghost and primary
 buttons, switch, toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`),
 baseline, letter-spaced text, transport buttons, dropdown menu in shadcn metrics with labels, submenus and radio or
-checkbox items (`menu.rs`; submenus open beside the menu, at its left where the window has no room on the right),
+checkbox items (`menu.rs`; a menu opens above its trigger where it has no room below, over it only where it fits on
+neither side; submenus open beside the menu, at its left where the window has no room on the right),
 popover (`popover.rs`; never taller than the room below its trigger, a long one scrolls with the browser's always-shown
 scrollbar), form fields: checkbox, select, text input, number field
 (`fields.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
