@@ -88,10 +88,11 @@ pub fn alpha(color: u32, opacity: f32) -> Hsla {
     color
 }
 
-/// `font-sans` and `font-mono`: bundled, so every machine draws them alike.
+/// `font-sans` and `font-mono`: bundled, so every machine draws them alike. `font-sans` is Inter as jQ Sans, with the
+/// symbols it lacks that titles use ("──", shapes, arrows, …) baked in (`fonts/build.py`), so no system font fills in.
 #[allow(dead_code)]
 pub mod font {
-    pub const SANS: &str = "Inter";
+    pub const SANS: &str = "jQ Sans";
     pub const MONO: &str = "JetBrains Mono";
 }
 
@@ -137,18 +138,18 @@ pub fn space(steps: f32) -> Pixels {
     px(4.0 * steps)
 }
 
-/// The font files: Inter (regular to extra bold, italics for notes) and JetBrains Mono; both under the SIL Open
-/// Font License (`fonts/*-OFL.txt`). Static weights, since GPUI shapes a variable font with its default advances;
-/// their TrueType hinting removed (fontTools), since GPUI runs it and grid-fits sizes such as 13 px a pixel taller
-/// than the browser draws them (unhinted, like the web UI's fontsource files).
+/// The font files, built by `fonts/build.py` from the upstream releases: jQ Sans (regular to extra bold, italics for
+/// notes) and JetBrains Mono, all under the SIL Open Font License (`fonts/*-OFL.txt`). Static weights, since GPUI
+/// shapes a variable font with its default advances; without TrueType hinting, since GPUI runs it and grid-fits
+/// sizes such as 13 px a pixel taller than the browser draws them (unhinted, like the web UI's fontsource files).
 const FONTS: [&[u8]; 11] = [
-    include_bytes!("../fonts/Inter-Regular.ttf"),
-    include_bytes!("../fonts/Inter-Medium.ttf"),
-    include_bytes!("../fonts/Inter-SemiBold.ttf"),
-    include_bytes!("../fonts/Inter-Bold.ttf"),
-    include_bytes!("../fonts/Inter-ExtraBold.ttf"),
-    include_bytes!("../fonts/Inter-Italic.ttf"),
-    include_bytes!("../fonts/Inter-BoldItalic.ttf"),
+    include_bytes!("../fonts/jQSans-Regular.ttf"),
+    include_bytes!("../fonts/jQSans-Medium.ttf"),
+    include_bytes!("../fonts/jQSans-SemiBold.ttf"),
+    include_bytes!("../fonts/jQSans-Bold.ttf"),
+    include_bytes!("../fonts/jQSans-ExtraBold.ttf"),
+    include_bytes!("../fonts/jQSans-Italic.ttf"),
+    include_bytes!("../fonts/jQSans-BoldItalic.ttf"),
     include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../fonts/JetBrainsMono-Medium.ttf"),
     include_bytes!("../fonts/JetBrainsMono-SemiBold.ttf"),

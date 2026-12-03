@@ -15,8 +15,11 @@
   web spacing, and `.h_auto().p_0()` before your own geometry.
 - **Clipping is rectangular.** `overflow_hidden` clips to the box, not its rounded corners: children touching a rounded
   edge round themselves (toggle group highlight).
-- **Font weights.** Register static weight files (`Inter-SemiBold.ttf`, ...): GPUI shapes a variable font with its
+- **Font weights.** Register static weight files (`jQSans-SemiBold.ttf`, ...): GPUI shapes a variable font with its
   default advances. Hinted TrueType renders some sizes a pixel taller than the browser: bundle unhinted fonts.
+- **Font fallback.** A character the font lacks comes from the system's fonts (cosmic-text's list on Linux, DirectWrite's
+  on Windows), so it looks different per machine; GPUI's `font_fallbacks` don't reach bundled fonts on Windows. Hence
+  jQ Sans has the symbols baked in: a missing one goes into `RANGES` in `fonts/build.py`, not into a fallback list.
 - **Text size vs line height.** `text_size` doesn't set a line height; Tailwind's `text-sm` is 14/20 px →
   `StyleExt::text(text::SM)`. Arbitrary sizes (`text-[13px]`) keep the inherited line height.
 - **rem.** GPUI's `p_4()`, `text_sm()`, `rounded_md()` etc. are rem-based and the component Root sets the rem from
