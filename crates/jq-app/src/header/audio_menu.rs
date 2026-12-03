@@ -186,22 +186,22 @@ impl AudioMenu {
         let answer = store.request(|reply| Request::SetSettings(Box::new(settings), reply), cx);
         self.applying = true;
         cx.notify();
+        let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                let menu = cx.entity().downgrade();
-                let settle = move |store: &mut Store, cx: &mut Context<Store>| {
-                    let settings = store.show.as_ref().map(|show| show.view.settings.clone());
-                    let _ = menu.update(cx, |menu, cx| menu.settle(settings, cx));
-                };
-                this.store.update(cx, |store, cx| match answer {
-                    Some(Ok(revision)) => store.when_shown(revision.as_u64().unwrap_or_default(), settle, cx),
-                    Some(Err(e)) => {
-                        store.fail(&e, cx);
-                        settle(store, cx);
-                    }
-                    None => settle(store, cx),
-                });
+            // Not inside an update of the menu: `settle` updates it, at once where the view is there already.
+            let menu = this.clone();
+            let settle = move |store: &mut Store, cx: &mut Context<Store>| {
+                let settings = store.show.as_ref().map(|show| show.view.settings.clone());
+                let _ = menu.update(cx, |menu, cx| menu.settle(settings, cx));
+            };
+            store.update(cx, |store, cx| match answer {
+                Some(Ok(revision)) => store.when_shown(revision.as_u64().unwrap_or_default(), settle, cx),
+                Some(Err(e)) => {
+                    store.fail(&e, cx);
+                    settle(store, cx);
+                }
+                None => settle(store, cx),
             });
         })
         .detach();
@@ -389,6 +389,8 @@ impl Render for AudioMenu {
                 .px(space(2.5))
                 .rounded(radius::MD)
                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
+                // At the right, also on a line of its own.
+                .ml_auto()
                 .child(outline_content().text(text::XS).child(t!("header.audio_retry")))
         });
         // Opens the settings dialog's device tab: not ported.
@@ -402,8 +404,10 @@ impl Render for AudioMenu {
         let content = lock_note.into_iter().map(IntoElement::into_any_element).chain([
             device.into_any_element(),
             fields.into_any_element(),
+            // Wraps where both buttons don't fit (German), instead of running out of the panel as the web UI's row does.
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(space(2.0))
@@ -433,5 +437,48 @@ mod tests {
         view.show.show_mode_locked = true;
         let locks = Locks::of(&view, false, false);
         assert!(!locks.locked && locks.fields_locked, "retry still works");
+    }
+
+    /// A refused device change settles the menu from the store's answer without updating the menu inside its own
+    /// update (choosing a host crashed the app that way).
+    #[gpui_kit::test]
+    fn a_refused_host_change_settles_the_menu(cx: &mut gpui_kit::TestAppContext) {
+        use std::time::Duration;
+
+        use jq_backend::backend::Request;
+        use jq_backend::channel::Backend;
+        use jq_backend::error::{AppError, Error};
+
+        use crate::model::ShowModel;
+
+        crate::theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let window = cx.add_window(|window, cx| AudioMenu::new(store.clone(), window, cx));
+        window
+            .update(cx, |menu, _, cx| {
+                menu.draft.host = Some("Elsewhere".into());
+                menu.apply(cx);
+                assert!(menu.applying);
+            })
+            .unwrap();
+        let reply = rx.try_iter().find_map(|request| match request {
+            Request::SetSettings(_, reply) => Some(reply),
+            _ => None,
+        });
+        reply.expect("the change is sent").send(Err(Error::from(AppError::NoShow))).unwrap();
+        cx.executor().allow_parking();
+        for _ in 0..50 {
+            cx.run_until_parked();
+            if !window.update(cx, |menu, _, _| menu.applying).unwrap() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (applying, host) =
+            window.update(cx, |menu, _, _| (menu.applying, menu.draft.host.clone())).unwrap();
+        assert!(!applying, "settled");
+        assert_eq!(host, None, "the draft is what runs again");
+        assert!(!store.read_with(cx, |store, _| store.notices.shown().is_empty()), "the refusal is shown");
     }
 }
