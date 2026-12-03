@@ -125,7 +125,8 @@
   (`gpui_kit::base`: role, focus, keyboard) and draw it ourselves. Build one from scratch only where neither works,
   and say why in its doc comment. Shared widgets live in `src/widgets/`, so later regions reuse them. Every
   control has an accessible name (`accessibility_label`; a tooltip is not one). The skill `.claude/skills/gpui-kit`
-  has the details.
+  has the details. What is ported, what differs and what is left: `crates/jq-app/PORTING.md`, updated in the commit
+  that ports or changes a region.
 
 ## Commands
 
