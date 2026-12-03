@@ -45,6 +45,8 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
 - Keys: binding match runs **before** any key listener; key listeners run capture (root → focused) then bubble; a
   focused element with `on_click` turns Enter/Space key-up into a click unless the key-down was `prevent_default`ed.
   GO must never depend on what has focus: `patterns.md` → Keys.
+- Never update an entity from inside its own update (a callback that runs at once and reaches back): it panics
+  and takes the whole app down, sound included; `pitfalls.md` → Entities.
 - Hover: GPUI tracks hover only for elements with an `.id()` **and** a hover style/listener; `pitfalls.md`.
 - `#[derive(IntoElement)]` and other GPUI derives emit `gpui::...` paths: add `extern crate gpui_kit as gpui;` at the
   crate root (gpui-kit's documented alias) instead of hand-writing the impl.

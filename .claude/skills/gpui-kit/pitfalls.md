@@ -50,6 +50,38 @@
 - A function returning `impl Fn(..)` (a click handler) that takes a reference captures that lifetime under edition
   2024: write `-> impl Fn(&ClickEvent, &mut Window, &mut App) + use<>` once it clones what it needs.
 
+## Entities
+
+- **No entity may be updated while it is already being updated.** `entity.update(..)` on an entity whose update is
+  still on the stack panics ("cannot update … while it is already being updated"). It happens on the UI thread inside
+  the platform's event loop, so the panic can't unwind and the whole app dies (a segfault on Linux), sound included.
+  The usual way in is a callback that runs *at once* inside another update and reaches back:
+  ```rust
+  // WRONG: `when_shown` runs `settle` at once when the view is there already (and `store.fail` + `settle` on a
+  // refusal), i.e. inside the outer update of `menu`, and `settle` updates `menu` again.
+  cx.spawn(async move |this, cx| {
+      let answer = answer.await;
+      this.update(cx, |menu, cx| menu.store.update(cx, |store, cx| store.when_shown(rev, settle_menu, cx)))
+  });
+  // RIGHT: clone the store before the spawn and update it outside any update of the view; the callback then
+  // updates the view through its weak handle while only the store is being updated.
+  let store = self.store.clone();
+  cx.spawn(async move |this, cx| {
+      let answer = answer.await;
+      store.update(cx, |store, cx| store.when_shown(rev, move |_, cx| { let _ = this.update(cx, settle); }, cx));
+  });
+  ```
+  What runs at once and what is deferred:
+  - At once: closures you call yourself, `Store::when_shown` (when the revision has arrived), `Store::set_show`'s
+    waiting callbacks, menu item handlers (inside the `Menu` entity's update: a handler must not update that menu),
+    `focus_handle.dispatch_action` (below).
+  - Deferred, so safe to reach back from: `cx.notify()` → observers, `cx.emit` → subscribers, `window.defer`,
+    `window.dispatch_action`, `cx.spawn`.
+  - A listener made with `cx.listener` runs inside its view's update: from there, call the view's methods directly,
+    never `this_handle.update(..)`. A plain closure (`move |_, window, cx|`) is outside every update.
+  When in doubt, don't nest: finish one update, then start the next. Test the refusal path too (a refused request settles at once):
+  `header/audio_menu.rs` `a_refused_host_change_settles_the_menu` is the template.
+
 ## Keys and focus
 
 - **Bindings beat listeners.** A matching key binding consumes the key before any `on_key_down`/`capture_key_down`
