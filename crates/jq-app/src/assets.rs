@@ -10,8 +10,10 @@ use gpui_kit::{AssetSource, Result, SharedString};
 /// A Phosphor icon, named as in the web UI's imports (`~icons/ph/floppy-disk-bold` → `FloppyDisk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    ArrowClockwise,
     ArrowCounterClockwise,
     ArrowElbowDownRight,
+    ArrowSquareOut,
     ArrowUUpLeft,
     ArrowUUpRight,
     ArrowsInSimple,
@@ -29,6 +31,7 @@ pub enum Icon {
     FileDashed,
     FilmSlate,
     FloppyDisk,
+    FolderOpen,
     Gauge,
     GearSix,
     Hourglass,
@@ -62,9 +65,11 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 49] = [
+    const ALL: [Icon; 52] = [
+        Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowElbowDownRight,
+        Icon::ArrowSquareOut,
         Icon::ArrowUUpLeft,
         Icon::ArrowUUpRight,
         Icon::ArrowsInSimple,
@@ -82,6 +87,7 @@ impl Icon {
         Icon::FileDashed,
         Icon::FilmSlate,
         Icon::FloppyDisk,
+        Icon::FolderOpen,
         Icon::Gauge,
         Icon::GearSix,
         Icon::Hourglass,
@@ -121,8 +127,10 @@ impl Icon {
             };
         }
         match self {
+            Icon::ArrowClockwise => ph!("arrow-clockwise-bold"),
             Icon::ArrowCounterClockwise => ph!("arrow-counter-clockwise-bold"),
             Icon::ArrowElbowDownRight => ph!("arrow-elbow-down-right-bold"),
+            Icon::ArrowSquareOut => ph!("arrow-square-out-bold"),
             Icon::ArrowUUpLeft => ph!("arrow-u-up-left-bold"),
             Icon::ArrowUUpRight => ph!("arrow-u-up-right-bold"),
             Icon::ArrowsInSimple => ph!("arrows-in-simple-bold"),
@@ -140,6 +148,7 @@ impl Icon {
             Icon::FileDashed => ph!("file-dashed-bold"),
             Icon::FilmSlate => ph!("film-slate-bold"),
             Icon::FloppyDisk => ph!("floppy-disk-bold"),
+            Icon::FolderOpen => ph!("folder-open-bold"),
             Icon::Gauge => ph!("gauge-bold"),
             Icon::GearSix => ph!("gear-six-bold"),
             Icon::Hourglass => ph!("hourglass-bold"),

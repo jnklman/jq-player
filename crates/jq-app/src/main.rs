@@ -19,7 +19,9 @@ mod header;
 mod i18n;
 mod keys;
 mod layout;
+mod media;
 mod model;
+mod notices;
 mod panels;
 mod problems;
 mod rich_text;
@@ -44,6 +46,7 @@ use footer::Footer;
 use header::Header;
 use keys::{Focused, Key, Situation, global_key};
 use model::ShowModel;
+use notices::Notices;
 use store::{Store, StoreEvent};
 use theme::{StyleExt, color, font, text};
 use workspace::Workspace;
@@ -57,6 +60,7 @@ struct Root {
     header: Entity<Header>,
     workspace: Entity<Workspace>,
     footer: Entity<Footer>,
+    notices: Entity<Notices>,
     _focus_lost: Subscription,
 }
 
@@ -87,11 +91,13 @@ impl Root {
     fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        Store::watch_failures(&store, cx);
         let _focus_lost = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
+            notices: cx.new(|cx| Notices::new(store.clone(), cx)),
             store,
             focus,
             _focus_lost,
@@ -167,6 +173,7 @@ impl Render for Root {
             .child(self.header.clone())
             .child(self.workspace.clone())
             .child(self.footer.clone())
+            .child(self.notices.clone())
             .child(tips)
     }
 }

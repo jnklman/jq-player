@@ -3,7 +3,7 @@
 //! settings. Besides, the window's own view state that several regions share: the cue list's selection. Views
 //! observe it; requests go to the show thread through [`Store::act`], edits through [`Store::edit`].
 
-use gpui_kit::{App, Context, EventEmitter, Task};
+use gpui_kit::{App, Context, Entity, EventEmitter, Task};
 use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
 use jq_backend::error::Error;
@@ -14,6 +14,7 @@ use jq_show::CueId;
 use crate::bridge::Inbox;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{RunState, ShowModel};
+use crate::notices::{Shelf, WARNING_TIME};
 use crate::selection::{Move, Selection, selection_follows};
 
 /// What runs once the view showing an edit has arrived: given the store with that view.
@@ -24,8 +25,10 @@ pub struct Store {
     pub show: Option<ShowModel>,
     pub state: RunState,
     pub layout: Layout,
-    /// The newest notice, as JSON, until notices are worded and shown.
-    pub notice: Option<serde_json::Value>,
+    /// The notices on screen.
+    pub notices: Shelf,
+    /// Rejections of commands answered off the UI thread, until [`Store::watch_failures`] shows them.
+    failures: (async_channel::Sender<serde_json::Value>, async_channel::Receiver<serde_json::Value>),
     /// The cue list's selection (view state of this window).
     pub selection: Selection,
     /// Waiting for the view of the revision a command answered with.
@@ -61,7 +64,8 @@ impl Store {
             show,
             state: RunState::default(),
             layout,
-            notice: None,
+            notices: Shelf::default(),
+            failures: async_channel::unbounded(),
             selection: Selection::default(),
             after_edit: Vec::new(),
         }
@@ -150,8 +154,58 @@ impl Store {
         true
     }
 
+    /// Shows a notice from the backend, as sent (`notify`); a warning goes away by itself.
+    pub fn notify(&mut self, notice: serde_json::Value, cx: &mut Context<Self>) {
+        let id = self.notices.notify(notice);
+        self.expire(id, cx);
+        cx.notify();
+    }
+
+    /// Shows the rejection of a command as an error notice (`attempt`).
+    pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
+        self.show_failure(serde_json::to_value(error).unwrap_or_default(), cx);
+    }
+
+    fn show_failure(&mut self, error: serde_json::Value, cx: &mut Context<Self>) {
+        let id = self.notices.fail(error);
+        self.expire(id, cx);
+        cx.notify();
+    }
+
+    /// Takes a warning away after [`WARNING_TIME`]; errors stay until dismissed.
+    fn expire(&self, id: u64, cx: &mut Context<Self>) {
+        use crate::notices::Level;
+        if !self.notices.shown().iter().any(|notice| notice.id == id && notice.level == Level::Warning) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WARNING_TIME).await;
+            let _ = this.update(cx, |store, cx| store.dismiss(id, cx));
+        })
+        .detach();
+    }
+
+    pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.notices.dismiss(id);
+        cx.notify();
+    }
+
+    /// Shows what [`Store::send`] finds refused, from the UI thread (call once, with the window's store).
+    pub fn watch_failures(store: &Entity<Store>, cx: &mut App) {
+        let failures = store.read(cx).failures.1.clone();
+        let store = store.downgrade();
+        cx.spawn(async move |cx| {
+            while let Ok(error) = failures.recv().await {
+                if store.update(cx, |store, cx| store.show_failure(error, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Sends an edit (`edit` of `lib/commands.ts`); once the view showing it has arrived, `then` runs with it (not
-    /// at all if the edit was refused, which is logged until errors are worded and shown).
+    /// at all if the edit was refused, which is shown as an error notice).
     pub fn edit(
         &self,
         op: EditOp,
@@ -163,7 +217,7 @@ impl Store {
             let revision = match answer.await {
                 Some(Ok(revision)) => revision.as_u64().unwrap_or_default(),
                 Some(Err(e)) => {
-                    eprintln!("refused: {e:?}");
+                    let _ = this.update(cx, |store, cx| store.fail(&e, cx));
                     return;
                 }
                 None => return,
@@ -229,14 +283,14 @@ impl Store {
         cx.background_executor().spawn(async move { answer.recv().ok() })
     }
 
-    /// [`Store::request`] whose answer only matters when it is a refusal, which is logged until errors are
-    /// worded and shown (`lib/errors.ts`).
+    /// [`Store::request`] whose answer only matters when it is a refusal, which is shown as an error notice.
     pub fn send<T: Send + 'static>(&self, make: impl FnOnce(Reply<T>) -> Request, cx: &App) {
         let answer = self.request(make, cx);
+        let failures = self.failures.0.clone();
         cx.background_executor()
             .spawn(async move {
                 if let Some(Err(e)) = answer.await {
-                    eprintln!("refused: {e:?}");
+                    let _ = failures.try_send(serde_json::to_value(&e).unwrap_or_default());
                 }
             })
             .detach();
@@ -269,8 +323,8 @@ impl Store {
                 self.selection.select(playhead, SelectionMode::Separate, None);
             }
         }
-        if let Some(last) = inbox.notices.into_iter().last() {
-            self.notice = Some(last);
+        for notice in inbox.notices {
+            self.notify(notice, cx);
         }
         if inbox.language {
             // Every text is read again.

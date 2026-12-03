@@ -11,6 +11,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::A11yDisabledExt;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
@@ -246,7 +247,7 @@ impl Menu {
                         .child(icon(Icon::Check, px(14.0))),
                 )
             });
-        row.test_support()
+        row.a11y_disabled(item.disabled).test_support()
     }
 }
 

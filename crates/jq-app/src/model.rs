@@ -24,6 +24,14 @@ struct ShowEvent {
 #[derive(Default, Deserialize)]
 pub struct View {
     pub name: String,
+    /// The media folder, resolved.
+    #[serde(default)]
+    pub media_dir: String,
+    #[serde(default)]
+    pub media_dir_exists: bool,
+    /// Time of an autosave with changes lost in a crash, not yet decided on.
+    #[serde(default)]
+    pub recovery: Option<u64>,
     pub dirty: bool,
     #[serde(default)]
     pub can_undo: bool,
@@ -83,6 +91,8 @@ pub struct CueInfo {
     /// Including loops, real time at the cue's rate; `None` if unknown or endless.
     pub duration: Option<f64>,
     pub missing: bool,
+    /// Per playlist item: its file is missing.
+    pub missing_items: Vec<bool>,
     /// The actual spelling if the file only matches ignoring case.
     pub case_mismatch: Option<String>,
     /// Positions and fade times that do not fit the file.
@@ -335,6 +345,8 @@ pub struct RunState {
     pub following: Vec<Follow>,
     pub repeat: Option<RepeatState>,
     pub imports: Vec<Import>,
+    /// A search for missing files is under way.
+    pub searching: bool,
 }
 
 /// A stopwatch in `RuntimeState.stopwatches`: whole seconds as shown.

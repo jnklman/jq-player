@@ -24,11 +24,11 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 | Texts (`lib/i18n`) | `build.rs`, `i18n.rs` | The web UI's own catalogs, read at build time; `t!`. |
 | Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Moving/resizing panels, hiding them and panel windows are open (see "Layout and windows"). |
 | Keyboard (`lib/shortcuts.ts`, `lib/keys.svelte.ts`) | `keys.rs` | Global keys in the capture phase, bound from the settings; see "Keyboard" for what is left. |
-| Commands (`lib/commands.ts`), selection, cue helpers (`lib/cue.ts`, `lib/control.ts`, `lib/problems.ts`, `lib/format.ts`, `lib/errors.ts`) | `commands.rs`, `selection.rs`, `cue.rs`, `control.rs`, `problems.rs`, `format.rs`, `errors.rs` | Only what the ported regions use. |
+| Commands (`lib/commands.ts`), selection, cue helpers (`lib/cue.ts`, `lib/control.ts`, `lib/problems.ts`, `lib/format.ts`, `lib/errors.ts`) | `commands.rs`, `selection.rs`, `cue.rs`, `control.rs`, `problems.rs`, `format.rs`, `errors.rs` | Only what the ported regions use; `errors.rs` is the whole of `errors.ts` (every kind, library errors, cue/key/action names, nested details). |
 
 Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, clear outline button, switch,
 toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`), baseline, letter-spaced text, transport buttons, dropdown menu in
-shadcn metrics (`menu.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`). Icons: Phosphor SVGs in `icons/` (only those used so far).
+shadcn metrics (`menu.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
 
@@ -100,10 +100,31 @@ scrolls with the hover scrollbar), "Ende der Cueliste." / "Keine Cues.", selecti
 Known differences: each text is selected on its own (a drag does not run from the title into the notes); the
 selection colour is gpui-base's default; a word longer than the line breaks where GPUI breaks it.
 
-### Footer and notices (`Footer.svelte`, `Notices.svelte`) — stand-in
+### Footer and notices (`Footer.svelte`, `Notices.svelte`) — partial
 
-`footer.rs` shows the cue count (the web footer shows the media folder status there). Open: the real footer and the
-notices (`lib/notices.ts`).
+`footer.rs`, `media.rs` (`lib/media.ts`: missing files, copy progress, the folder actions), `notices/` (`mod.rs`: the
+shown notices and their replacement by key, 5 at most, warnings gone after 8 s; `text.rs`: `lib/notices.ts`, the
+wording of every kind and `noticeKey`; `layer.rs`: the column at the bottom right, a deferred layer above tooltips).
+
+Done: the footer's copy progress, search message, media folder name with its menu (choose another folder with the
+system's folder picker and `SetMediaDir`, open in the file manager, rescan; the entries enabled as the web UI does),
+the status (folder not found / n files missing / all found, red when something is wrong), the Relink link's
+visibility. Notices from the backend (`EventSink::notice`, also the remote's) and the rejection of every command
+sent through `Store::send`/`Store::edit` are shown as notices (warning/error colours, dismiss button, replaced by
+key), worded when drawn so they follow the language. The shared menu now marks disabled items disabled for
+accessibility clients.
+
+Open:
+- "Relink …" needs the relink dialog (`RelinkDialog`): the link is there and does nothing.
+- The update notice (`update.available_notice`) comes with the About dialog's update check.
+- Requests sent with `Store::request` directly (not `send`/`edit`) show their refusal themselves.
+
+Known differences: a notice's text cannot be selected (GPUI text has no selection; the selectable `TextView` reads
+markdown); the folder name is underlined solid, not dotted; the menu is the shared dropdown menu (content-wide, 30 px
+items) where the web UI has a `w-56` popover of buttons; the folder picker cannot be told where to start; the
+folder is opened with `open_with_system` (the platform's opener) where the web UI runs `xdg-open`/`explorer`.
+Notices at start-up are seen by the native frontend (it listens from the start), the web UI's window sometimes
+misses those sent before its listener is up.
 
 ### Stopwatches panel (`StopwatchesPanel.svelte`) — open
 
@@ -154,6 +175,6 @@ menu is open. Open: cue hotkeys, keys inside dialogs and fields of later regions
 
 ## Suggested order
 
-Running cues and playhead cue → footer and notices → header menus and stopwatch popover → inspector (largest; split
+Running cues and playhead cue → footer and notices (done) → header menus and stopwatch popover → inspector (largest; split
 by tab) → waveform → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
 file drop → Welcome, close check, Windows.
