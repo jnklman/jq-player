@@ -9,8 +9,8 @@ mod transport;
 
 pub use bar::{Part, fill_bar};
 pub use controls::{
-    Toggle, button, clear_outline, grouped, icon_button, outline, outline_icon, pill, pill_button, switch,
-    toggle_group,
+    Toggle, button, clear_outline, clear_outline_content, grouped, icon_button, outline, outline_content,
+    outline_icon, pill, pill_button, switch, toggle_group,
 };
 pub use menu::{Menu, MenuExt, MenuItem};
 pub use scroll::{HoverBar, stick_to_bottom, style_scrollbars};

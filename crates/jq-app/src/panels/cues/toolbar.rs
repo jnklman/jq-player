@@ -26,7 +26,9 @@ use crate::keys::bound_keys;
 use crate::layout::Mode;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{Menu, MenuExt, MenuItem, Tip, TipExt, grouped, icon, outline, outline_icon, pinned};
+use crate::widgets::{
+    Menu, MenuExt, MenuItem, Tip, TipExt, grouped, icon, outline, outline_content, outline_icon, pinned,
+};
 
 /// The selection modes in the picker's order, with their names.
 const MODES: [(SelectionMode, &str); 4] = [
@@ -257,7 +259,7 @@ impl Toolbar {
         let muted =
             |glyph: Icon| div().flex().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(glyph, px(15.6)));
         let labelled = |id: &'static str, glyph: Icon, label: String, enabled: bool| {
-            outline(id, enabled, cx).child(muted(glyph)).child(label)
+            outline(id, enabled, cx).child(outline_content().child(muted(glyph)).child(label))
         };
         let square = |id: &'static str, glyph: Icon, label: String, keys: Option<String>, enabled: bool| {
             let mut tip = Tip::new(label.clone());

@@ -25,7 +25,7 @@ use gpui_kit::{
 
 use super::icon;
 use crate::assets::Icon;
-use crate::theme::{color, radius, space, text};
+use crate::theme::{StyleExt, color, radius, space, text};
 
 /// `duration-200` (switch, the mode toggle's indicator).
 const DURATION_200: Duration = Duration::from_millis(200);
@@ -103,8 +103,9 @@ pub fn pill_button(id: impl Into<ElementId>, glyph: Icon, cx: &App) -> Button {
 }
 
 /// The web UI's plain grey button (`buttonVariants()`, outline): `min-h-8 rounded-lg border border-input
-/// bg-secondary text-[13px] gap-1.5 hover:bg-accent`; `px-3` with text, `size-8 text-base` with only an icon
-/// ([`outline_icon`]). Disabled at 45 % (`disabled:opacity-45`), without hover. Its icons are 1.2 em.
+/// bg-secondary hover:bg-accent`; `px-3` with text, `size-8 text-base` with only an icon ([`outline_icon`]).
+/// Disabled at 45 % (`disabled:opacity-45`), without hover. Its icons are 1.2 em. Text and icons go into one
+/// [`outline_content`].
 pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
     Button::new(id)
         .custom(
@@ -123,16 +124,27 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
         .border_1()
         .border_color(rgb(color::INPUT))
         .bg(rgb(color::SECONDARY))
-        .text_size(px(13.0))
-        .line_height(px(13.0 * 1.5))
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
         .when(enabled, |this| this.cursor_pointer())
         .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
 }
 
+/// What an [`outline`] button shows: `text-[13px] gap-1.5` in a row. gpui-component's `Button` lays out its
+/// children in a row of its own with `text-sm` and `gap-2`, which the button's style does not reach, so the content
+/// brings its size and gap along: give the button this one child.
+pub fn outline_content() -> Div {
+    div().flex().items_center().gap(space(1.5)).text_size(px(13.0)).line_height(px(13.0 * 1.5))
+}
+
+/// What a [`clear_outline`] button shows: `text-xs gap-1` in a row (see [`outline_content`]).
+pub fn clear_outline_content() -> Div {
+    div().flex().items_center().gap(space(1.0)).text(text::XS)
+}
+
 /// [`outline`] on no fill of its own (`bg-transparent text-xs hover:bg-hover`, the running cues' buttons): text and
-/// icons in `foreground`, the edge in `border`; the caller gives the padding (`px-2`, `px-3`) and weight.
+/// icons in `foreground`, the edge in `border`; the caller gives the padding (`px-2`, `px-3`) and weight, and the
+/// content in one [`clear_outline_content`].
 pub fn clear_outline(
     id: impl Into<ElementId>,
     foreground: u32,
@@ -158,8 +170,6 @@ pub fn clear_outline(
         .border_color(rgb(border))
         .bg(transparent_black())
         .text_color(rgb(foreground))
-        .text_size(text::XS.size)
-        .line_height(text::XS.line)
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
         .when(enabled, |this| this.cursor_pointer())

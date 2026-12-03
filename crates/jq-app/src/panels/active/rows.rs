@@ -21,7 +21,9 @@ use crate::i18n::t;
 use crate::model::{Active, Follow, Gap, ShowModel, Waiting};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
-use crate::widgets::{Part, Tip, TipExt, badge, clear_outline, fill_bar, grouped, icon, timed_badge};
+use crate::widgets::{
+    Part, Tip, TipExt, badge, clear_outline, clear_outline_content, fill_bar, grouped, icon, timed_badge,
+};
 
 /// What the rows read: the show (cues, settings) and the store to send actions to.
 pub struct Rows<'a> {
@@ -137,11 +139,6 @@ fn send(
     move |_, _, cx| store.read(cx).act(action)
 }
 
-/// A button's text in `text-xs`: gpui-component's `Button` gives its content `text-sm` of its own.
-fn label(text: String) -> Div {
-    div().text(text::XS).child(text)
-}
-
 /// A row's frame: `flex items-center gap-2.5 border-b border-line`, keyed by its cue.
 fn row(kind: &'static str, cue: CueId) -> Stateful<Div> {
     div()
@@ -184,7 +181,7 @@ impl Rows<'_> {
             buttons.push(
                 small("fade", color::FADE, color::FADE_LINE)
                     .accessibility_label(t!("active.fade_cue", number = number))
-                    .child(label(t!("type.fade")))
+                    .child(clear_outline_content().child(t!("type.fade")))
                     .on_click(send(self.store, Action::FadeCue(cue)))
                     .into_any_element(),
             );
@@ -198,14 +195,14 @@ impl Rows<'_> {
             small("pause", color::PAUSE_SOFT, color::PAUSE_LINE)
                 .min_w(space(17.0))
                 .accessibility_label(pause_name)
-                .child(label(pause_label))
+                .child(clear_outline_content().child(pause_label))
                 .on_click(send(self.store, Action::TogglePauseCue(cue)))
                 .into_any_element(),
         );
         buttons.push(
             small("stop", color::STOP_SOFT, color::STOP_LINE)
                 .accessibility_label(t!("active.stop_cue", number = number))
-                .child(label(t!("type.stop")))
+                .child(clear_outline_content().child(t!("type.stop")))
                 .on_click(send(self.store, Action::StopCue(cue)))
                 .into_any_element(),
         );
@@ -217,15 +214,7 @@ impl Rows<'_> {
         clear_outline("next-item", color::FG_2, color::INPUT, enabled, cx)
             .px(space(2.0))
             .accessibility_label(t!("active.next_item_label", number = number))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(1.0))
-                    .text(text::XS)
-                    .child(icon(Icon::SkipForward, px(14.0)))
-                    .child(t!("active.next")),
-            )
+            .child(clear_outline_content().child(icon(Icon::SkipForward, px(14.0))).child(t!("active.next")))
             .with_tip(Tip::new(t!("action.next_item")))
             .on_click(send(self.store, Action::NextItem(cue)))
     }
@@ -326,7 +315,7 @@ impl Rows<'_> {
         let jump = |id: &'static str, at: usize, text: String, name: String, tip: String, action: Action| {
             grouped(clear_outline(id, color::FG_2, color::INPUT, true, cx).px(space(2.0)), at, 3)
                 .accessibility_label(name)
-                .child(self::label(text))
+                .child(clear_outline_content().child(text))
                 .with_tip(Tip::new(tip))
                 .on_click(send(self.store, action))
         };
@@ -437,7 +426,7 @@ impl Rows<'_> {
         let halt = clear_outline("halt", color::FG_2, color::INPUT, true, cx)
             .px(space(2.0))
             .accessibility_label(t!("active.halt_label", number = number.as_str()))
-            .child(label(t!("active.halt")))
+            .child(clear_outline_content().child(t!("active.halt")))
             .with_tip(Tip::new(t!(
                 "active.halt_tip",
                 number = number.as_str(),
