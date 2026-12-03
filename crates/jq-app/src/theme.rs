@@ -88,6 +88,18 @@ pub fn alpha(color: u32, opacity: f32) -> Hsla {
     color
 }
 
+/// `color` at `opacity` (0–1) over the opaque `under`, as one solid colour (`0xrrggbb`): what the browser shows where
+/// CSS `opacity` fades an element as a whole. GPUI's `opacity` fades each layer of an element on its own, so layers
+/// under the top one (a shadow) show through it; drawing the faded colours instead avoids that.
+pub fn over(color: u32, opacity: f32, under: u32) -> u32 {
+    let opacity = opacity.clamp(0.0, 1.0);
+    let channel = |shift: u32| {
+        let (top, bottom) = (((color >> shift) & 0xff) as f32, ((under >> shift) & 0xff) as f32);
+        ((bottom + (top - bottom) * opacity).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
 /// `font-sans` and `font-mono`: bundled, so every machine draws them alike. `font-sans` is Inter as jQ Sans, with the
 /// symbols it lacks that titles use ("──", shapes, arrows, …) baked in (`fonts/build.py`), so no system font fills in.
 #[allow(dead_code)]
@@ -241,6 +253,13 @@ mod tests {
     use super::*;
 
     /// gpui-component draws in the app's fonts, on a 16 px rem (Tailwind's).
+    #[test]
+    fn faded_colours_mix_with_what_is_under_them() {
+        assert_eq!(over(0xffffff, 0.45, 0x000000), 0x737373);
+        assert_eq!(over(0x3fd18f, 1.0, 0x16181d), 0x3fd18f);
+        assert_eq!(over(0x3fd18f, 0.0, 0x16181d), 0x16181d);
+    }
+
     #[gpui_kit::test]
     fn components_use_the_bundled_fonts_on_tailwinds_rem(cx: &mut TestAppContext) {
         init_test(cx);

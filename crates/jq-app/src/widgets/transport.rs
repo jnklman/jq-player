@@ -1,7 +1,8 @@
 //! The big transport buttons (GO, FADE ALL, PAUSE ALL, STOP ALL): `button.svelte`'s `go`/`fade`/`pause`/`stop`
 //! variants in `size="transport"`. Coloured, on a solid ledge in a darker shade 4 px below (`shadow-[0_4px_0_…]`)
 //! that the button sinks onto while pressed (`active:translate-y-1 active:shadow-none`, `transition duration-100`);
-//! `min-h-24 flex-col gap-0.5 rounded-xl font-bold`, disabled at 45 %.
+//! `min-h-24 flex-col gap-0.5 rounded-xl font-bold`, disabled at 45 % (`disabled:opacity-45`, which fades the button
+//! with its ledge as one: drawn in the faded colours over the panel, see [`over`]).
 //!
 //! gpui-base's `Button` gives it its role, name, focus and keyboard (Enter; Space is GO, see `keys`); the look is
 //! drawn here. Not gpui-component's `Button`: its pressed look is a colour only and replaces any pressed style of the
@@ -18,12 +19,14 @@ use gpui_kit::{
 };
 
 use super::controls::{EASE_IN_OUT, focus_handle, focus_outline, focus_visible};
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{StyleExt, color, over, radius, space, text};
 
 /// `duration-100`.
 const PRESS: Duration = Duration::from_millis(100);
 /// How far the button sinks, the height of its ledge (`translate-y-1`, `0_4px_0`).
 const LEDGE: f32 = 4.0;
+/// `disabled:opacity-45`.
+const DISABLED: f32 = 0.45;
 
 /// A transport button's colours: face, text and ledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +37,12 @@ pub struct Look {
 }
 
 impl Look {
+    /// The colours of the disabled button over the panel it sits on.
+    fn disabled(self) -> Look {
+        let fade = |value: u32| over(value, DISABLED, color::PANEL);
+        Look { fill: fade(self.fill), foreground: fade(self.foreground), ledge: fade(self.ledge) }
+    }
+
     pub const GO: Look = Look { fill: color::GO, foreground: color::GO_FG, ledge: color::GO_BG };
     pub const FADE: Look = Look { fill: color::FADE, foreground: color::FADE_FG, ledge: color::FADE_BG };
     pub const PAUSE: Look = Look { fill: color::PAUSE, foreground: color::PAUSE_FG, ledge: color::PAUSE_BG };
@@ -53,6 +62,7 @@ pub fn transport_button(
     cx: &mut App,
 ) -> BaseButton {
     let id: SharedString = id.into();
+    let look = if enabled { look } else { look.disabled() };
     let pressed = window.use_keyed_state(ElementId::Name(format!("{id}-pressed").into()), cx, |_, _| false);
     let down = enabled && *pressed.read(cx);
     let policy = Transition::new(PRESS).easing(EASE_IN_OUT);
@@ -115,7 +125,7 @@ pub fn transport_button(
         .text_color(rgb(look.foreground))
         .font_weight(FontWeight::BOLD)
         .shadow(shadows)
-        .map(|this| if enabled { this.cursor_pointer() } else { this.opacity(0.45).cursor_not_allowed() })
+        .map(|this| if enabled { this.cursor_pointer() } else { this.cursor_not_allowed() })
         .when(ring, |this| this.child(focus_outline(radius::XL, 1.0)))
 }
 
