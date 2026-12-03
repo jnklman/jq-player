@@ -1,8 +1,9 @@
-//! The popover on the audio status (`Header.svelte`'s `Popover.Content` `w-80`, filled by `AudioMenu.svelte`): the
+//! The popover on the audio status (`Header.svelte`'s `Popover.Content`, filled by `AudioMenu.svelte`): the
 //! open device (its description, host, rate, channels and buffer, or why it failed or was lost) and the device
 //! settings of the settings dialog's device tab: host, device (with "list again"), channels and buffer. Each change
 //! is applied at once (the device is opened again), one at a time, never while cues run; a locked show mode keeps
 //! the device as it is here. The settings work on a draft of the machine settings, taken when the popover opens.
+//! `w-96` where the web UI's is `w-80`: "All audio settings …" and "Try again" fit in one row in German too.
 //!
 //! Not ported yet: "More settings" opens the settings dialog: it does nothing. The device select has no tooltip
 //! with the device's description.
@@ -227,7 +228,7 @@ impl AudioMenu {
 
 impl Render for AudioMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = popover_panel("audio-panel", t!("header.audio_title"), &self.focus, cx).w(space(80.0));
+        let panel = popover_panel("audio-panel", t!("header.audio_title"), &self.focus, cx).w(space(96.0));
         let Some(locks) = self.locks(cx) else {
             return panel.test_support();
         };
@@ -389,8 +390,6 @@ impl Render for AudioMenu {
                 .px(space(2.5))
                 .rounded(radius::MD)
                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
-                // At the right, also on a line of its own.
-                .ml_auto()
                 .child(outline_content().text(text::XS).child(t!("header.audio_retry")))
         });
         // Opens the settings dialog's device tab: not ported.
@@ -404,10 +403,8 @@ impl Render for AudioMenu {
         let content = lock_note.into_iter().map(IntoElement::into_any_element).chain([
             device.into_any_element(),
             fields.into_any_element(),
-            // Wraps where both buttons don't fit (German), instead of running out of the panel as the web UI's row does.
             div()
                 .flex()
-                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(space(2.0))
@@ -416,7 +413,7 @@ impl Render for AudioMenu {
                 .into_any_element(),
         ]);
         scrolling_panel("audio-panel", t!("header.audio_title"), &self.focus, &self.scroll, content, cx)
-            .w(space(80.0))
+            .w(space(96.0))
             .test_support()
     }
 }
