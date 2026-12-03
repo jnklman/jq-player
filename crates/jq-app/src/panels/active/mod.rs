@@ -16,7 +16,7 @@ use crate::i18n::t;
 use crate::running::{count_line, running_list};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{HoverBar, smooth_wheel, stick_to_bottom};
+use crate::widgets::{HoverBar, StickToBottom, smooth_wheel};
 use rows::Rows;
 
 pub struct ActiveCues {
@@ -24,18 +24,19 @@ pub struct ActiveCues {
     scroll: ScrollHandle,
     /// When the scrollbar shows.
     bar: HoverBar,
+    stick: StickToBottom,
 }
 
 impl ActiveCues {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        Self { store, scroll: ScrollHandle::new(), bar: HoverBar::default() }
+        Self { store, scroll: ScrollHandle::new(), bar: HoverBar::default(), stick: StickToBottom::default() }
     }
 }
 
 impl Render for ActiveCues {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        stick_to_bottom(&self.scroll);
+        self.stick.render(&self.scroll);
         let store = self.store.read(cx);
         let state = &store.state;
         let list = running_list(state);
@@ -89,6 +90,7 @@ impl Render for ActiveCues {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .child(self.stick.input(&self.scroll))
             .child(smooth_wheel("active-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))

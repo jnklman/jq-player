@@ -8,10 +8,16 @@
 //! ([`HoverBar::scrollbar`]): shown at once while wanted, fading in the theme's exit time ([`style_scrollbars`]),
 //! not drawn at all afterwards.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarMotion};
-use gpui_kit::{App, Context, Pixels, ScrollHandle, Task, px};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Context, DispatchPhase, HitboxBehavior, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, Task,
+    canvas, px,
+};
 
 use crate::theme::{alpha, color};
 
@@ -32,12 +38,84 @@ pub fn style_scrollbars(cx: &mut App) {
 const SLACK: Pixels = px(8.0);
 
 /// Keeps a scroll area at its bottom while content is added, like a terminal (`stickToBottom`, `lib/stick.ts`):
-/// scrolling up releases it, scrolling back down to the bottom engages it again. Call on every render of the view
-/// that draws the area with `handle`: whether it was at the bottom is read from where the last frame left it (a
-/// scroll by the user draws the view again), and while it was, it stays there after this frame's layout too.
-pub fn stick_to_bottom(handle: &ScrollHandle) {
-    if at_bottom(-handle.offset().y, handle.max_offset().y) {
-        handle.scroll_to_bottom();
+/// scrolling up releases it, scrolling back down to the bottom engages it again.
+///
+/// Whether it sticks is state, not read from the position on each frame: a wheel notch glides up in small steps
+/// (`smooth.rs`) and a touchpad sends a few pixels at a time, both still within [`SLACK`] of the bottom at first, and
+/// pinning them back on every render (the running cues render with every state frame) would let nobody scroll away.
+/// So an upward scroll releases it at once ([`StickToBottom::input`], ahead of the area's own wheel handling), and it
+/// engages again only once the position, after having left the bottom, is back there (or moving down).
+#[derive(Clone)]
+pub struct StickToBottom(Rc<Cell<Stick>>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stick {
+    stuck: bool,
+    /// Released by an upward scroll that has not yet left the bottom's slack: being there does not engage it.
+    held: bool,
+}
+
+impl Default for StickToBottom {
+    fn default() -> Self {
+        Self(Rc::new(Cell::new(Stick { stuck: true, held: false })))
+    }
+}
+
+impl StickToBottom {
+    /// Call on every render of the view that draws the area with `handle`, before its layout: where the last frame
+    /// left the area decides whether it sticks, and while it does, it stays at the bottom after this frame's layout.
+    pub fn render(&self, handle: &ScrollHandle) {
+        let stick = self.next(at_bottom(-handle.offset().y, handle.max_offset().y));
+        if stick.stuck {
+            handle.scroll_to_bottom();
+        }
+    }
+
+    fn next(&self, bottom: bool) -> Stick {
+        let mut stick = self.0.get();
+        if !bottom {
+            stick.held = false;
+        }
+        if !stick.held {
+            stick.stuck = bottom;
+        }
+        self.0.set(stick);
+        stick
+    }
+
+    /// A wheel or touchpad scroll over the area (`up`: towards the top), when it has anything to scroll.
+    fn scrolled(&self, up: bool) {
+        self.0.set(if up {
+            Stick { stuck: false, held: true }
+        } else {
+            Stick { held: false, ..self.0.get() }
+        });
+    }
+
+    /// Watches the wheel over the area of `handle`. Put it into the area's wrapper before [`super::smooth_wheel`]
+    /// (which takes the notches it glides), covering the wrapper (`absolute inset_0`; draws nothing, takes no clicks).
+    pub fn input(&self, handle: &ScrollHandle) -> impl IntoElement {
+        let stick = self.clone();
+        let handle = handle.clone();
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, _| {
+                    if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    let delta = match e.delta {
+                        ScrollDelta::Lines(lines) => lines.y,
+                        ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
+                    };
+                    if delta != 0.0 && handle.max_offset().y > px(0.0) {
+                        stick.scrolled(delta > 0.0);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 }
 
@@ -128,7 +206,6 @@ fn thumb(scrollbar: Scrollbar) -> Scrollbar {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::prelude::*;
     use gpui_kit::{TestAppContext, Window, div};
 
     use super::*;
@@ -151,6 +228,27 @@ mod tests {
         assert!(at_bottom(px(0.0), px(0.0)));
         assert!(at_bottom(px(95.0), px(100.0)));
         assert!(!at_bottom(px(50.0), px(100.0)));
+    }
+
+    #[test]
+    fn scrolling_up_releases_it_until_it_is_back_at_the_bottom() {
+        let stick = StickToBottom::default();
+        assert!(stick.next(true).stuck, "sticks from the start");
+        // A notch up: still within the slack while it glides, but released.
+        stick.scrolled(true);
+        assert!(!stick.next(true).stuck);
+        assert!(!stick.next(false).stuck, "left the bottom");
+        assert!(stick.next(true).stuck, "back at the bottom");
+        // A touchpad nudging up a few pixels stays released, also while rows are added.
+        stick.scrolled(true);
+        assert!(!stick.next(true).stuck);
+        assert!(!stick.next(true).stuck);
+        // Scrolling down from there engages it again.
+        stick.scrolled(false);
+        assert!(stick.next(true).stuck);
+        // The scrollbar dragged up and back down (no wheel).
+        assert!(!stick.next(false).stuck);
+        assert!(stick.next(true).stuck);
     }
 
     #[gpui_kit::test]

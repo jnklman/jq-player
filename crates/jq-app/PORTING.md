@@ -115,7 +115,7 @@ Known differences: the last visible row can be partly cut off at the bottom; no 
 
 ### Running cues (`active/`) — partial
 
-`panels/active/` (`ActiveCues`, rows in `rows.rs`), `running.rs` (`lib/running.ts`), `widgets::stick_to_bottom`
+`panels/active/` (`ActiveCues`, rows in `rows.rs`), `running.rs` (`lib/running.ts`), `widgets::StickToBottom`
 (`lib/stick.ts`). Done: the count in the title row ("x aktiv · y in der Lücke · …"), "Nichts aktiv.", playing rows
 (number, title, badges for item, loop/vamp pass, the pause before the next pass with its time, speed, loading, paused;
 times with the end warning, progress bar coloured paused/gap/looping/warning/normal with vamp regions; level meter,

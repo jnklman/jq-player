@@ -25,7 +25,7 @@ pub use fields::{
 };
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
-pub use scroll::{HoverBar, native_scrollbar, stick_to_bottom, style_scrollbars};
+pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
 pub use transport::{Look, transport_button, transport_hint};
