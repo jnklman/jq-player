@@ -21,7 +21,7 @@ use crate::i18n::t;
 use crate::stopwatches::{Watch, act, watches};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{HoverBar, button, ghost, icon, outline, outline_content};
+use crate::widgets::{HoverBar, button, ghost, icon, outline, outline_content, smooth_wheel};
 
 /// `text-4xl leading-tight`: 36 px on 45 px.
 const TIME: text::Size = text::Size { size: px(36.0), line: px(45.0) };
@@ -191,6 +191,7 @@ impl Render for StopwatchesPanel {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .child(smooth_wheel("watches-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))

@@ -16,7 +16,7 @@ use crate::i18n::t;
 use crate::running::{count_line, running_list};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{HoverBar, stick_to_bottom};
+use crate::widgets::{HoverBar, smooth_wheel, stick_to_bottom};
 use rows::Rows;
 
 pub struct ActiveCues {
@@ -89,6 +89,7 @@ impl Render for ActiveCues {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .child(smooth_wheel("active-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))

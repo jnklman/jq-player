@@ -6,7 +6,12 @@
 //! Built like [`super::MenuExt`]: gpui-component's `Popover` without its look anchors the content and gives the focus
 //! back when it closes; the panel ([`panel`]) takes the focus, closes on Esc (the window decides, see `main.rs`), on
 //! a click outside and when the view emits `DismissEvent`.
+//!
+//! Like bits-ui's (`max-h-(--bits-popover-content-available-height)`), the content is never taller than the room on
+//! its side of the trigger, so it stays anchored there instead of being pushed over the trigger; a long one scrolls
+//! ([`scrolling_panel`]).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::actions::Cancel;
@@ -14,16 +19,60 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, Context, DismissEvent, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Render,
-    Role, SharedString, Stateful, StyleRefinement, Window, div, px, rgb,
+    Anchor, AnyElement, App, Bounds, Context, DismissEvent, Div, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful, StyleRefinement,
+    Window, canvas, div, px, rgb,
 };
 
 use super::menu::shadow_2xl;
+use super::{native_scrollbar, smooth_wheel};
 use crate::theme::{StyleExt, color, radius, space, text};
 
 /// The panel of a popover's view: `track_focus`, the key context Esc closes it in, a click outside closing it, and
 /// the look; `w-72` unless the caller sets another width.
 pub fn panel<V: EventEmitter<DismissEvent>>(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    focus: &FocusHandle,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    frame(id, label, focus, cx).gap(space(3.0)).p(space(4.0))
+}
+
+/// A [`panel`] whose content scrolls where it is taller than the room it has (`overflow-y-auto`), with the browser's
+/// scrollbar ([`native_scrollbar`]) and gliding wheel notches; `content` goes into the panel's padded column.
+pub fn scrolling_panel<V: EventEmitter<DismissEvent>>(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+    content: impl IntoIterator<Item = AnyElement>,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    frame(id, label, focus, cx)
+        .relative()
+        .min_h_0()
+        .flex_shrink(1.0)
+        .overflow_hidden()
+        .child(smooth_wheel("popover-wheel", scroll))
+        .child(
+            div()
+                .id("popover-scroll")
+                .flex()
+                .flex_col()
+                .gap(space(3.0))
+                .p(space(4.0))
+                .min_h_0()
+                .flex_shrink(1.0)
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .children(content),
+        )
+        .child(native_scrollbar(scroll))
+}
+
+/// What both panels share: focus, keys, closing and the box (`rounded-xl border bg-card shadow-2xl`).
+fn frame<V: EventEmitter<DismissEvent>>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     focus: &FocusHandle,
@@ -40,9 +89,7 @@ pub fn panel<V: EventEmitter<DismissEvent>>(
         .occlude()
         .flex()
         .flex_col()
-        .gap(space(3.0))
         .w(space(72.0))
-        .p(space(4.0))
         .rounded(radius::XL)
         .border_1()
         .border_color(rgb(color::BORDER))
@@ -87,6 +134,23 @@ impl PopoverExt for Button {
 
 struct Open<V> {
     view: Option<Entity<V>>,
+    /// Where the trigger was last drawn, for the room the content has.
+    trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// The gap between trigger and content: the popover's offset and the content's own `top-1`.
+const GAP: Pixels = px(8.0);
+/// How far the content keeps from the window's edge (gpui-base's positioner margin).
+const EDGE: Pixels = px(4.0);
+
+/// The height the content has on its side of `trigger` in a window `height` tall: below it for the anchors on top
+/// (the content hangs from the trigger), above it for the others.
+fn room(anchor: Anchor, trigger: Bounds<Pixels>, height: Pixels) -> Pixels {
+    let room = match anchor {
+        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => height - trigger.bottom(),
+        _ => trigger.top(),
+    };
+    (room - GAP - EDGE).max(px(0.0))
 }
 
 #[derive(IntoElement)]
@@ -99,9 +163,15 @@ pub struct PopoverTrigger<V: PopoverView> {
 
 impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::<V> { view: None });
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::<V> {
+            view: None,
+            trigger: Rc::new(Cell::new(None)),
+        });
         let build = self.build;
-        Popover::new(SharedString::from(format!("popover:{}", self.id)))
+        let anchor = self.anchor;
+        let trigger = state.read(cx).trigger.clone();
+        let measured = trigger.clone();
+        let popover = Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .appearance(false)
             .overlay_closable(false)
             .anchor(self.anchor)
@@ -112,8 +182,11 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
             .trigger(self.trigger)
             .content(move |_, window, cx| {
                 // The content closure runs on every frame, the view is made once per opening.
+                let height = window.viewport_size().height;
+                let room = trigger.get().map_or(height - px(64.0), |trigger| room(anchor, trigger, height));
+                let fitted = |view: Entity<V>| div().flex().flex_col().max_h(room).child(view);
                 if let Some(view) = state.read(cx).view.clone() {
-                    return view;
+                    return fitted(view);
                 }
                 let view = build(window, cx);
                 state.update(cx, |state, _| state.view = Some(view.clone()));
@@ -128,7 +201,28 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                         let _ = state.update(cx, |state, _| state.view = None);
                     })
                     .detach();
-                view
-            })
+                fitted(view)
+            });
+        // The content is drawn deferred, so this wrapper has the trigger's bounds.
+        div().relative().flex().min_w_0().child(popover).child(
+            canvas(move |bounds, _, _| measured.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{point, size};
+
+    use super::*;
+
+    #[test]
+    fn the_content_has_the_room_on_its_side_of_the_trigger() {
+        let trigger = Bounds::new(point(px(100.0), px(30.0)), size(px(80.0), px(20.0)));
+        // Below: 400 − 50 − 8 − 4.
+        assert_eq!(room(Anchor::TopLeft, trigger, px(400.0)), px(338.0));
+        // Above: 30 − 8 − 4.
+        assert_eq!(room(Anchor::BottomRight, trigger, px(400.0)), px(18.0));
+        assert_eq!(room(Anchor::TopLeft, trigger, px(40.0)), px(0.0));
     }
 }

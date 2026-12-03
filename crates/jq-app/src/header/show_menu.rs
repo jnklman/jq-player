@@ -14,7 +14,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render,
-    SharedString, Subscription, TestSupportExt, Window, div, font, px, rgb,
+    ScrollHandle, SharedString, Subscription, TestSupportExt, Window, div, font, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
@@ -28,7 +28,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, space, text};
 use crate::widgets::{
     Choice, NumberEvent, NumberField, NumberSpec, Tip, TipExt, checkbox, field, ghost, hint, icon, outline,
-    outline_content, popover_panel, primary, select, text_input, tracked,
+    outline_content, popover_panel, primary, scrolling_panel, select, text_input, tracked,
 };
 
 /// Which number field of the menu.
@@ -46,6 +46,7 @@ pub struct ShowMenu {
     focus: FocusHandle,
     name: Entity<InputState>,
     fields: Vec<(Number, Entity<NumberField>)>,
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -105,7 +106,14 @@ impl ShowMenu {
             }));
             fields.push((which, field));
         }
-        Self { store, focus: cx.focus_handle(), name, fields, _subscriptions: subscriptions }
+        Self {
+            store,
+            focus: cx.focus_handle(),
+            name,
+            fields,
+            scroll: ScrollHandle::new(),
+            _subscriptions: subscriptions,
+        }
     }
 
     fn field(&self, which: Number) -> Entity<NumberField> {
@@ -492,16 +500,16 @@ impl Render for ShowMenu {
             )),
         );
 
-        popover_panel("show-panel", t!("header.show"), &self.focus, cx)
+        let content = [
+            identity.into_any_element(),
+            setup.into_any_element(),
+            cue_start.into_any_element(),
+            level_limits.into_any_element(),
+            normalization.into_any_element(),
+            clean.into_any_element(),
+        ];
+        scrolling_panel("show-panel", t!("header.show"), &self.focus, &self.scroll, content, cx)
             .w(space(80.0))
-            .max_h(window.viewport_size().height - px(64.0))
-            .overflow_y_scroll()
-            .child(identity)
-            .child(setup)
-            .child(cue_start)
-            .child(level_limits)
-            .child(normalization)
-            .child(clean)
             .test_support()
     }
 }

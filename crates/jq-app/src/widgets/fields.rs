@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::Checkbox as BaseCheckbox;
 use gpui_kit::component::Disableable;
+use gpui_kit::component::FocusableExt as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -131,6 +132,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
     let name: SharedString = name.into();
     let chosen = choices.iter().find(|choice| choice.value == *value).map(|choice| choice.label.clone());
     let trigger = Button::new(id)
+        .focus_ring(super::controls::keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(rgb(color::BACKGROUND).into())

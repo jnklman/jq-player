@@ -16,6 +16,7 @@ use gpui_kit::base::{
     Transition, transition, transition_with_status,
 };
 use gpui_kit::component::Disableable;
+use gpui_kit::component::FocusableExt as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -45,6 +46,7 @@ pub(super) fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
 pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>, cx: &App) -> Button {
     let hover = hover.map_or(transparent_black(), |hover| rgb(hover).into());
     Button::new(id)
+        .focus_ring(keyboard_input(cx))
         .custom(ButtonCustomVariant::new(cx).foreground(rgb(foreground).into()).hover(hover).active(hover))
         .h_auto()
         .p_0()
@@ -79,6 +81,7 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enable
 /// hover:bg-accent`. [`pill_button`] is the one with only an icon.
 pub fn pill(id: impl Into<ElementId>, foreground: u32, cx: &App) -> Button {
     Button::new(id)
+        .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 // Also the border, which the hover keeps.
@@ -108,6 +111,7 @@ pub fn pill_button(id: impl Into<ElementId>, glyph: Icon, cx: &App) -> Button {
 /// [`outline_content`].
 pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
     Button::new(id)
+        .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(rgb(color::INPUT).into())
@@ -135,6 +139,7 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
 /// `icon-sm`: `size-7 rounded-md`) and one child (see [`outline_content`]).
 pub fn ghost(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
     Button::new(id)
+        .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(transparent_black())
@@ -157,6 +162,7 @@ pub fn ghost(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
 pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
     let hover = crate::theme::alpha(color::PRIMARY, 0.85);
     Button::new(id)
+        .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(rgb(color::PRIMARY).into())
@@ -194,6 +200,7 @@ pub fn clear_outline(
     cx: &App,
 ) -> Button {
     Button::new(id)
+        .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 // Also the border, which the hover keeps.
@@ -261,6 +268,27 @@ pub(super) fn focus_outline(radius: Pixels, offset: f32) -> Div {
         .rounded(radius + reach)
         .border_2()
         .border_color(rgb(color::RING))
+}
+
+/// Whether the last input came from the keyboard, as of this frame: the main view records it ([`track_input`]) for
+/// the buttons, which are built without the window.
+#[derive(Clone, Copy, Default)]
+struct KeyboardInput(bool);
+
+impl gpui_kit::Global for KeyboardInput {}
+
+/// Records how the last input came, for [`keyboard_input`]; the main view calls it first thing each frame.
+pub fn track_input(window: &Window, cx: &mut App) {
+    let keyboard = window.last_input_was_keyboard();
+    if cx.try_global::<KeyboardInput>().map(|input| input.0) != Some(keyboard) {
+        cx.set_global(KeyboardInput(keyboard));
+    }
+}
+
+/// Whether a focused button shows its ring (`:focus-visible`): gpui-component's draws it whenever the button has the
+/// focus, the web UI only after keyboard input (a click, or a dialog taking the focus on a click, shows none).
+pub(super) fn keyboard_input(cx: &App) -> bool {
+    cx.try_global::<KeyboardInput>().is_some_and(|input| input.0)
 }
 
 /// Whether `focus` shows the focus ring: focused, and the last input came from the keyboard (`:focus-visible`).

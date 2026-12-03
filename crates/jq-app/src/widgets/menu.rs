@@ -12,17 +12,19 @@
 //! submenus, hover highlight, disabled items, roles and labels for accessibility, dismissal by a click outside, and
 //! the popover of gpui-component around it (anchoring, focus capture and restoration).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::base::A11yDisabledExt;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
+use gpui_kit::base::{A11yDisabledExt, Align, Placement, Positioner};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render, Role, SharedString, StyleRefinement,
-    Subscription, TestSupportExt, Window, anchored, deferred, div, font, point, px, relative, rgb,
+    Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render, Role, SharedString,
+    StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div, font, point, px, rgb,
 };
 
 use super::{icon, tracked};
@@ -152,6 +154,8 @@ pub struct Menu {
     /// Being filled again: `follow` subscribes only the first time.
     refilling: bool,
     follows: Vec<Subscription>,
+    /// Where each submenu's trigger was last drawn (by entry), to open its items beside it.
+    sub_triggers: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -174,6 +178,7 @@ impl Menu {
             builder: None,
             refilling: false,
             follows: Vec::new(),
+            sub_triggers: Rc::default(),
         }
     }
 
@@ -491,8 +496,10 @@ impl Menu {
         row.a11y_disabled(item.disabled).test_support()
     }
 
-    /// A submenu's trigger and, while open, its items at its right (`SubTrigger` in the layout menu's
-    /// `justify-between gap-6`: label, hint and caret).
+    /// A submenu's trigger and, while open, its items beside it (`SubTrigger` in the layout menu's
+    /// `justify-between gap-6`: label, hint and caret). Like bits-ui's `SubContent` (`alignOffset={-3}`), the items
+    /// open at the trigger's right, 3 px up, and at its left where the window has no room on the right (the layout
+    /// menu at the window's right edge): beside the menu, never over it.
     fn sub_row(
         &self,
         ix: usize,
@@ -504,7 +511,8 @@ impl Menu {
         let open = self.sub.filter(|sub| sub.entry == ix);
         let highlighted = (self.selected == Some(ix) || open.is_some()) && !trigger.disabled;
         let muted = rgb(color::MUTED_FOREGROUND);
-        let content = open.map(|sub| {
+        let placed = self.sub_triggers.borrow().get(&ix).copied();
+        let content = open.zip(placed).map(|(sub, trigger_bounds)| {
             let rows: Vec<_> = items
                 .iter()
                 .enumerate()
@@ -513,30 +521,37 @@ impl Menu {
                 })
                 .collect();
             // Painted over everything and out of the menu's clip, beside the trigger.
-            div().absolute().top_0().left(relative(1.0)).child(
+            let beside = Bounds { origin: trigger_bounds.origin - point(px(0.0), px(3.0)), ..trigger_bounds };
+            // Out of the row's flow, which would otherwise make room for it.
+            div().absolute().child(
                 deferred(
-                    anchored().snap_to_window_with_margin(px(8.0)).child(
-                        div()
-                            .id(("menu-sub", ix))
-                            .role(Role::Menu)
-                            .aria_label(trigger.label.clone())
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .flex()
-                            .flex_col()
-                            .min_w(space(24.0))
-                            .p(space(1.0))
-                            .rounded(radius::LG)
-                            .bg(rgb(color::POPOVER))
-                            .text_color(rgb(color::FOREGROUND))
-                            .shadow(ring_and_shadow_lg())
-                            .children(rows)
-                            .test_support(),
-                    ),
+                    Positioner::side(beside)
+                        .placement(Placement::Right)
+                        .align(Align::Start)
+                        .margin(px(8.0))
+                        .child(
+                            div()
+                                .id(("menu-sub", ix))
+                                .role(Role::Menu)
+                                .aria_label(trigger.label.clone())
+                                .occlude()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .flex()
+                                .flex_col()
+                                .min_w(space(24.0))
+                                .p(space(1.0))
+                                .rounded(radius::LG)
+                                .bg(rgb(color::POPOVER))
+                                .text_color(rgb(color::FOREGROUND))
+                                .shadow(ring_and_shadow_lg())
+                                .children(rows)
+                                .test_support(),
+                        ),
                 )
                 .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
             )
         });
+        let record = self.sub_triggers.clone();
         div()
             .id(("menu-sub-trigger", ix))
             .role(Role::MenuItem)
@@ -573,6 +588,16 @@ impl Menu {
                 trigger.hint.clone().map(|hint| div().ml_auto().text(text::XS).text_color(muted).child(hint)),
             )
             .child(div().ml_auto().flex().child(icon(Icon::CaretRight, px(16.0))))
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        record.borrow_mut().insert(ix, bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .children(content)
             .a11y_disabled(trigger.disabled)
             .test_support()
@@ -805,11 +830,13 @@ mod tests {
 
     struct Host {
         menu: Entity<Menu>,
+        /// The menu at the window's right edge, as the layout menu is.
+        at_right: bool,
     }
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.menu.clone())
+            div().size_full().flex().when(self.at_right, |this| this.justify_end()).child(self.menu.clone())
         }
     }
 
@@ -833,8 +860,37 @@ mod tests {
                     .separator()
                     .item(MenuItem::new("Reset"))
             });
-            Host { menu }
+            Host { menu, at_right: false }
         })
+    }
+
+    /// Opens the submenu and gives the bounds of its trigger and its items.
+    fn open_submenu(
+        cx: &mut gpui_kit::TestAppContext,
+        at_right: bool,
+    ) -> (gpui_kit::Bounds<Pixels>, gpui_kit::Bounds<Pixels>) {
+        use gpui_kit::test::TestWindowExt;
+        let window = host(cx, Rc::default());
+        window.update(cx, |host, _, _| host.at_right = at_right).unwrap();
+        let menu = window.update(cx, |host, _, _| host.menu.clone()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            menu.update(cx, |menu, _| menu.open_sub(1, false));
+            window.render_frame(cx);
+            (window.find(("menu-sub-trigger", 1usize)).bounds(), window.find(("menu-sub", 1usize)).bounds())
+        })
+        .unwrap()
+    }
+
+    /// The items open beside their trigger: at its right, or at its left where the window has no room on the right;
+    /// never over the menu.
+    #[gpui_kit::test]
+    fn submenus_open_beside_the_menu(cx: &mut gpui_kit::TestAppContext) {
+        let (trigger, items) = open_submenu(cx, false);
+        assert!(items.left() >= trigger.right(), "at the right: {items:?} beside {trigger:?}");
+        assert_eq!(items.top(), trigger.top() - px(3.0), "3 px up (alignOffset)");
+        let (trigger, items) = open_submenu(cx, true);
+        assert!(items.right() <= trigger.left(), "at the left: {items:?} beside {trigger:?}");
     }
 
     /// Right opens the submenu with its first item, Down moves in it, Enter picks and keeps it open, Left closes it.

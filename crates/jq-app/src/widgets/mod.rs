@@ -7,13 +7,14 @@ mod fields;
 mod menu;
 mod popover;
 mod scroll;
+mod smooth;
 mod tooltip;
 mod transport;
 
 pub use bar::{Part, fill_bar};
 pub use controls::{
     Toggle, button, clear_outline, clear_outline_content, ghost, grouped, icon_button, outline,
-    outline_content, outline_icon, pill, pill_button, primary, switch, toggle_group,
+    outline_content, outline_icon, pill, pill_button, primary, switch, toggle_group, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, close_button, dialog_body, dialog_box, dialog_description,
@@ -23,8 +24,9 @@ pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, text_input, with_missing,
 };
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
-pub use popover::{PopoverExt, panel as popover_panel};
-pub use scroll::{HoverBar, stick_to_bottom, style_scrollbars};
+pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
+pub use scroll::{HoverBar, native_scrollbar, stick_to_bottom, style_scrollbars};
+pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
 pub use transport::{Look, transport_button, transport_hint};
 

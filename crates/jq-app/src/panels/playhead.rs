@@ -22,7 +22,7 @@ use crate::model::ShowModel;
 use crate::rich_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, space, text};
-use crate::widgets::{HoverBar, baseline, tracked};
+use crate::widgets::{HoverBar, baseline, smooth_wheel, tracked};
 
 /// What the panel shows.
 #[derive(Debug, PartialEq)]
@@ -191,6 +191,7 @@ impl Render for PlayheadCue {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .child(smooth_wheel("playhead-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))

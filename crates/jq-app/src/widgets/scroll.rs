@@ -104,16 +104,26 @@ impl HoverBar {
         cx.notify();
     }
 
-    /// The vertical scrollbar of `handle` as it shows at `now` (the web UI's thumb: `bg-dim/40`, `hover:bg-dim/70`).
+    /// The vertical scrollbar of `handle` as it shows at `now`.
     pub fn scrollbar<H: ScrollbarHandle + Clone>(&self, handle: &H, now: Instant) -> Option<Scrollbar> {
-        let mode = self.mode(now)?;
-        Some(Scrollbar::vertical(handle).mode(mode).styles(|styles| {
-            styles
-                .thumb(|thumb| thumb.bg(alpha(color::DIM, 0.4)).width(px(6.0)).radius(px(3.0)))
-                .thumb_hover(|thumb| thumb.bg(alpha(color::DIM, 0.7)).width(px(6.0)).radius(px(3.0)))
-                .thumb_active(|thumb| thumb.bg(alpha(color::DIM, 0.7)).width(px(6.0)).radius(px(3.0)))
-        }))
+        Some(thumb(Scrollbar::vertical(handle).mode(self.mode(now)?)))
     }
+}
+
+/// The browser's own scrollbar of an `overflow-y-auto` box (a long popover), as `styles.css` styles it
+/// (`::-webkit-scrollbar`): shown whenever the content does not fit, the same thumb as a scroll area's.
+pub fn native_scrollbar<H: ScrollbarHandle + Clone>(handle: &H) -> Scrollbar {
+    thumb(Scrollbar::vertical(handle).mode(ScrollbarMode::Always))
+}
+
+/// The web UI's thumb: 6 px, `bg-dim/40`, `hover:bg-dim/70`.
+fn thumb(scrollbar: Scrollbar) -> Scrollbar {
+    scrollbar.styles(|styles| {
+        styles
+            .thumb(|thumb| thumb.bg(alpha(color::DIM, 0.4)).width(px(6.0)).radius(px(3.0)))
+            .thumb_hover(|thumb| thumb.bg(alpha(color::DIM, 0.7)).width(px(6.0)).radius(px(3.0)))
+            .thumb_active(|thumb| thumb.bg(alpha(color::DIM, 0.7)).width(px(6.0)).radius(px(3.0)))
+    })
 }
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ use gpui_kit::{
 };
 
 use super::menu::shadow_2xl;
-use super::{HoverBar, ghost, icon};
+use super::{HoverBar, ghost, icon, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
@@ -342,6 +342,7 @@ pub fn dialog_body<V: 'static>(
         .min_h_0()
         .flex_shrink(1.0)
         .overflow_hidden()
+        .child(smooth_wheel("dialog-wheel", scroll))
         .child(
             div()
                 .id("dialog-scroll")

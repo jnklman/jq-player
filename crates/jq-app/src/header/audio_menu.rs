@@ -11,7 +11,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render,
-    Subscription, TestSupportExt, Window, div, px, rgb,
+    ScrollHandle, Subscription, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_core::LocalSettings;
@@ -25,7 +25,8 @@ use crate::model::View;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Tip, TipExt, field, ghost, hint, icon, outline, outline_content, popover_panel, select, text_input,
+    Tip, TipExt, field, ghost, hint, icon, outline, outline_content, popover_panel, scrolling_panel, select,
+    text_input,
 };
 
 pub struct AudioMenu {
@@ -40,6 +41,7 @@ pub struct AudioMenu {
     /// One reopen at a time: the controls wait meanwhile.
     applying: bool,
     channels: Entity<InputState>,
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -100,6 +102,7 @@ impl AudioMenu {
         let mut menu = Self {
             store,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             draft,
             setup: AudioSetup::default(),
             loads: 0,
@@ -224,10 +227,7 @@ impl AudioMenu {
 
 impl Render for AudioMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = popover_panel("audio-panel", t!("header.audio_title"), &self.focus, cx)
-            .w(space(80.0))
-            .max_h(window.viewport_size().height - px(64.0))
-            .overflow_y_scroll();
+        let panel = popover_panel("audio-panel", t!("header.audio_title"), &self.focus, cx).w(space(80.0));
         let Some(locks) = self.locks(cx) else {
             return panel.test_support();
         };
@@ -399,11 +399,20 @@ impl Render for AudioMenu {
             .rounded(radius::MD)
             .child(outline_content().text(text::XS).child(t!("header.audio_more")));
 
-        panel
-            .children(lock_note)
-            .child(device)
-            .child(fields)
-            .child(div().flex().items_center().justify_between().gap(space(2.0)).child(more).children(retry))
+        let content = lock_note.into_iter().map(IntoElement::into_any_element).chain([
+            device.into_any_element(),
+            fields.into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(space(2.0))
+                .child(more)
+                .children(retry)
+                .into_any_element(),
+        ]);
+        scrolling_panel("audio-panel", t!("header.audio_title"), &self.focus, &self.scroll, content, cx)
+            .w(space(80.0))
             .test_support()
     }
 }

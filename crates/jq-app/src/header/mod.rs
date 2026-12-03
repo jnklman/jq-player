@@ -614,6 +614,31 @@ mod render_tests {
         cx.run_until_parked();
     }
 
+    /// In a short window the show menu stays below its trigger and scrolls, as bits-ui fits it to the room there.
+    #[gpui_kit::test]
+    fn the_show_menu_stays_below_its_trigger_in_a_short_window(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View { name: "Show".into(), ..View::default() });
+        let height = px(300.0);
+        gpui_kit::VisualTestContext::from_window(window.into(), cx)
+            .simulate_resize(gpui_kit::size(px(1200.0), height));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("show-menu", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let trigger = window.find("show-menu").bounds();
+            let panel = window.find("show-panel").bounds();
+            assert!(panel.top() >= trigger.bottom(), "below the trigger: {panel:?} under {trigger:?}");
+            assert!(panel.bottom() <= height, "inside the window (the content scrolls): {panel:?}");
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
     /// The stopwatch's popover opens on its pill and starts it; the show and audio menus open their popovers, the
     /// app and layout menus their menus.
     #[gpui_kit::test]

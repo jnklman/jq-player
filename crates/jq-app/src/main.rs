@@ -222,6 +222,8 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Before anything inside is built: the buttons' focus rings follow it.
+        widgets::track_input(window, cx);
         let tips = widgets::tip_layer(window, cx);
         // Every press, wherever it lands (also on a dialog's overlay, which hides this view from the pointer).
         let pointer = self.pointer.clone();

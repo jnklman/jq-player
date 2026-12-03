@@ -16,7 +16,6 @@
 //! (the layout gives the panel the rows' least width). Context menu and drag and drop are later steps: the rows'
 //! handles are there, the list builds nothing that stands in their way.
 
-pub mod glide;
 pub mod grid;
 pub mod rows;
 pub mod status;
@@ -29,13 +28,12 @@ use std::time::Instant;
 use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, DispatchPhase, ElementId, Entity, MouseButton, Pixels, ScrollDelta, ScrollEvent,
-    Size, Subscription, TestSupportExt, Window, canvas, div, point, px, size,
+    AnyElement, Context, DispatchPhase, ElementId, Entity, HitboxBehavior, MouseButton, Pixels, ScrollDelta,
+    ScrollEvent, Size, Subscription, TestSupportExt, Window, canvas, div, point, px, size,
 };
 use jq_core::{Action, SelectionMode, WheelMode};
 use jq_show::CueId;
 
-use self::glide::{Glider, NOTCH, WHEEL_GLIDE, duration_for};
 use self::grid::{BOTTOM, CUE_ROW, SCENE_ROW};
 use self::rows::{CueLook, Relations, SceneLook, is_scene};
 use self::toolbar::Toolbar;
@@ -44,7 +42,7 @@ use super::frame::PanelFrame;
 use crate::layout::Mode;
 use crate::selection::Move;
 use crate::store::{Scroll, Store, StoreEvent};
-use crate::widgets::HoverBar;
+use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, duration_for};
 
 /// How many rows after the playhead's the list keeps in view (`ROW_OFFSET`).
 const FOLLOW_ROWS: usize = 3;
@@ -315,7 +313,7 @@ impl CueList {
         Some(div().absolute().left_0().right_0().top(px(at)).child(row).into_any_element())
     }
 
-    /// The mouse wheel, taken before the list scrolls (capture phase) where the pointer is over the list: in the
+    /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the
     /// selection and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px, as the browser's smooth
     /// scrolling does), a touchpad's pixels go straight through and end a glide.
     fn wheel_modes(&self) -> impl IntoElement {
@@ -325,16 +323,17 @@ impl CueList {
         let most = self.most.clone();
         let list = self.list.clone();
         canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
+            // Its own hitbox, so the wheel is left alone where a dialog or popover covers the list.
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
                 let store = store.clone();
                 let pending = pending.clone();
                 let glider = glider.clone();
                 let most = most.clone();
                 let list = list.clone();
                 let view = window.current_view();
-                window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture || !bounds.contains(&e.position) {
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                         return;
                     }
                     let wheel = store
