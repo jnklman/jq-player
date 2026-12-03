@@ -32,7 +32,8 @@ baseline, letter-spaced text, transport buttons, dropdown menu in shadcn metrics
 checkbox items (`menu.rs`; a menu opens above its trigger where it has no room below, over it only where it fits on
 neither side; submenus open beside the menu, at its left where the window has no room on the right),
 popover (`popover.rs`; never taller than the room below its trigger, a long one scrolls with the browser's always-shown
-scrollbar), form fields: checkbox, select, text input, number field
+scrollbar), the opening of menus, submenus and popovers (`reveal.rs`: fading in and sliding 8 px out of the
+trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, select, text input, number field
 (`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
 wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through), focus rings on
 buttons only after keyboard input (`:focus-visible`, `track_input`), modal dialogs (`dialog.rs`: the window's
@@ -83,8 +84,9 @@ Known differences: the focus ring's look is gpui-component's; the mode toggle's 
 radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
 as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
 where the minimum is 0 and have no unit; the system's file picker cannot filter `.jqshow` files or start in the
-shows' folder; with a popover or menu open, a click on another trigger first only closes it. The menus and popovers
-could not be seen on screen (no scripted clicks): they follow the shadcn classes and are checked headlessly.
+shows' folder; with a popover or menu open, a click on another trigger first only closes it. Menus and popovers open
+without shadcn's `zoom-in-95` (GPUI cannot scale an element) and close without a motion. The menus and popovers are
+checked headlessly against the shadcn classes; on screen only the show menu was seen (opened with a scripted click).
 
 ### Transport (`Transport.svelte`) — done
 

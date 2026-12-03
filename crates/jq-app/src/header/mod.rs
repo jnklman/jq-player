@@ -618,6 +618,8 @@ mod render_tests {
     #[gpui_kit::test]
     fn the_show_menu_stays_below_its_trigger_in_a_short_window(cx: &mut TestAppContext) {
         let (window, _requests) = header(cx, View { name: "Show".into(), ..View::default() });
+        // Where it rests, not where its opening slides it from.
+        cx.update(|cx| cx.set_reduce_motion(true));
         let height = px(300.0);
         gpui_kit::VisualTestContext::from_window(window.into(), cx)
             .simulate_resize(gpui_kit::size(px(1200.0), height));

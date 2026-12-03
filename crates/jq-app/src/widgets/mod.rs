@@ -7,6 +7,7 @@ mod dialog;
 mod fields;
 mod menu;
 mod popover;
+mod reveal;
 mod scroll;
 mod smooth;
 mod tooltip;

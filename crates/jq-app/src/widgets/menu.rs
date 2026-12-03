@@ -15,6 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::{A11yDisabledExt, Align, Placement, Positioner};
@@ -27,6 +28,7 @@ use gpui_kit::{
     StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div, font, point, px, rgb,
 };
 
+use super::reveal::{progress, reveal};
 use super::{icon, tracked};
 use crate::assets::Icon;
 use crate::theme::{StyleExt, alpha, color, font as fonts, radius, space, text};
@@ -156,6 +158,13 @@ pub struct Menu {
     follows: Vec<Subscription>,
     /// Where each submenu's trigger was last drawn (by entry), to open its items beside it.
     sub_triggers: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    /// The side of its trigger the menu was placed on, and an open submenu beside its trigger: where they slide in
+    /// from ([`reveal`]).
+    side: Rc<Cell<Placement>>,
+    sub_side: Rc<Cell<Placement>>,
+    /// When the menu opened, and which submenu was opened when, for their [`reveal`].
+    opened: Instant,
+    revealed_sub: Option<(usize, Instant)>,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -179,6 +188,10 @@ impl Menu {
             refilling: false,
             follows: Vec::new(),
             sub_triggers: Rc::default(),
+            side: Rc::new(Cell::new(Placement::Bottom)),
+            sub_side: Rc::new(Cell::new(Placement::Right)),
+            opened: Instant::now(),
+            revealed_sub: None,
         }
     }
 
@@ -523,12 +536,18 @@ impl Menu {
             // Painted over everything and out of the menu's clip, beside the trigger.
             let beside = Bounds { origin: trigger_bounds.origin - point(px(0.0), px(3.0)), ..trigger_bounds };
             // Out of the row's flow, which would otherwise make room for it.
+            let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, Instant::now(), cx));
+            let side = self.sub_side.clone();
+            let placed = side.clone();
             div().absolute().child(
                 deferred(
                     Positioner::side(beside)
                         .placement(Placement::Right)
                         .align(Align::Start)
                         .margin(px(8.0))
+                        .on_position(move |position| {
+                            placed.set(position.placement.unwrap_or(Placement::Right))
+                        })
                         .child(
                             div()
                                 .id(("menu-sub", ix))
@@ -543,8 +562,8 @@ impl Menu {
                                 .rounded(radius::LG)
                                 .bg(rgb(color::POPOVER))
                                 .text_color(rgb(color::FOREGROUND))
-                                .shadow(ring_and_shadow_lg())
                                 .children(rows)
+                                .map(|this| reveal(this, side.get(), &ring_and_shadow_lg(), sub_delta))
                                 .test_support(),
                         ),
                 )
@@ -647,6 +666,17 @@ fn ring_and_shadow_lg() -> Vec<BoxShadow> {
 
 impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // How far the menu and an open submenu are into their opening (`reveal`), from when each was opened.
+        let now = Instant::now();
+        let open_sub = self.sub.map(|sub| sub.entry);
+        if open_sub != self.revealed_sub.map(|(entry, _)| entry) {
+            self.revealed_sub = open_sub.map(|entry| (entry, now));
+        }
+        let delta = progress(self.opened, now, cx);
+        let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, now, cx));
+        if delta < 1.0 || sub_delta < 1.0 {
+            window.request_animation_frame();
+        }
         let rows: Vec<_> = self
             .entries
             .iter()
@@ -716,8 +746,8 @@ impl Render for Menu {
             .border_color(rgb(color::INPUT))
             .bg(rgb(color::POPOVER))
             .text_color(rgb(color::FOREGROUND))
-            .shadow(shadow_2xl())
             .children(rows)
+            .map(|this| reveal(this, self.side.get(), &shadow_2xl(), delta))
             .test_support()
     }
 }
@@ -794,6 +824,7 @@ impl RenderOnce for MenuTrigger {
                     Some(menu) => menu,
                     None => {
                         let menu = Menu::with_builder(build.clone(), window, cx);
+                        menu.read(cx).side.set(placement);
                         state.update(cx, |state, _| state.menu = Some(menu.clone()));
                         menu.focus_handle(cx).focus(window, cx);
                         // Held weakly: the subscription lives as long as the menu, which the state owns.
@@ -816,6 +847,7 @@ impl RenderOnce for MenuTrigger {
                 let Some(bounds) = trigger.get() else {
                     return div();
                 };
+                let side = menu.read(cx).side.clone();
                 div().child(
                     deferred(
                         Positioner::side(bounds)
@@ -824,6 +856,7 @@ impl RenderOnce for MenuTrigger {
                             // `sideOffset={4}`.
                             .offset(px(4.0))
                             .margin(px(8.0))
+                            .on_position(move |position| side.set(position.placement.unwrap_or(placement)))
                             .child(menu),
                     )
                     .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
@@ -921,6 +954,8 @@ mod tests {
     ) -> (gpui_kit::Bounds<Pixels>, gpui_kit::Bounds<Pixels>) {
         use gpui_kit::test::TestWindowExt;
         let window = host(cx, Rc::default());
+        // Where it rests, not where its opening slides it from.
+        cx.update(|cx| cx.set_reduce_motion(true));
         window.update(cx, |host, _, _| host.at_right = at_right).unwrap();
         let menu = window.update(cx, |host, _, _| host.menu.clone()).unwrap();
         cx.update_window(window.into(), |_, window, cx| {
@@ -1016,6 +1051,8 @@ mod tests {
     ) -> (gpui_kit::Bounds<Pixels>, gpui_kit::Bounds<Pixels>, Pixels) {
         use gpui_kit::test::TestWindowExt;
         crate::theme::init_test(cx);
+        // Where it rests, not where its opening slides it from.
+        cx.update(|cx| cx.set_reduce_motion(true));
         let window = cx.add_window(move |_, _| TriggerHost { at_bottom, items });
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -1047,5 +1084,27 @@ mod tests {
             "over it: {menu:?}, {trigger:?}"
         );
         assert!(menu.top() >= px(8.0) && menu.bottom() <= height - px(8.0), "inside the window: {menu:?}");
+    }
+
+    /// A menu opens fading in and sliding out of the trigger's side (`reveal`), and rests where it was placed.
+    #[gpui_kit::test]
+    fn a_menu_slides_in_and_rests(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let window = host(cx, Rc::default());
+        let menu = window.update(cx, |host, _, _| host.menu.clone()).unwrap();
+        let top = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.find("menu").bounds().top()
+            })
+            .unwrap()
+        };
+        // Just opened (any time from now on counts as the start).
+        menu.update(cx, |menu, _| menu.opened = Instant::now() + std::time::Duration::from_secs(60));
+        let opening = top(cx);
+        // Opened a while ago: at rest.
+        menu.update(cx, |menu, _| menu.opened = Instant::now() - super::super::reveal::DURATION * 2);
+        let resting = top(cx);
+        assert_eq!(opening, resting - px(8.0), "8 px above while it opens");
     }
 }

@@ -14,17 +14,19 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::Placement;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, Context, Decorations, DismissEvent, Div, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    Anchor, AnimationExt, AnyElement, App, Bounds, Context, Decorations, DismissEvent, Div, ElementId,
+    Entity, EventEmitter, FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
     StyleRefinement, Window, canvas, div, px, rgb,
 };
 
 use super::menu::shadow_2xl;
+use super::reveal::{animation, reveal};
 use super::{native_scrollbar, smooth_wheel};
 use crate::theme::{StyleExt, color, radius, space, text};
 
@@ -96,7 +98,6 @@ fn frame<V: EventEmitter<DismissEvent>>(
         .bg(rgb(color::CARD))
         .text(text::SM)
         .text_color(rgb(color::FOREGROUND))
-        .shadow(shadow_2xl())
 }
 
 /// A popover's content: a view that takes the focus and says when it is done.
@@ -201,7 +202,20 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                 let frame = window_frame(window);
                 let room =
                     trigger.get().map_or(height - px(64.0), |trigger| room(anchor, trigger, height, frame));
-                let fitted = |view: Entity<V>| div().flex().flex_col().max_h(room).child(view);
+                // As large as the panel: it carries the panel's shadow, so the opening can fade it in after the panel
+                // (`reveal`). The popover keeps its side, so it slides in from the anchor's.
+                let side = match anchor {
+                    Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Placement::Top,
+                    _ => Placement::Bottom,
+                };
+                let fitted = move |view: Entity<V>| {
+                    let key = ElementId::NamedInteger("popover-reveal".into(), view.entity_id().as_u64());
+                    div().flex().flex_col().max_h(room).rounded(radius::XL).child(view).with_animation(
+                        key,
+                        animation(),
+                        move |this, delta| reveal(this, side, &shadow_2xl(), delta),
+                    )
+                };
                 if let Some(view) = state.read(cx).view.clone() {
                     return fitted(view);
                 }
