@@ -33,11 +33,17 @@ checkbox items (`menu.rs`; a menu opens above its trigger where it has no room b
 neither side; submenus open beside the menu, at its left where the window has no room on the right),
 popover (`popover.rs`; never taller than the room below its trigger, a long one scrolls with the browser's always-shown
 scrollbar), the opening of menus, submenus and popovers (`reveal.rs`: fading in and sliding 8 px out of the
-trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, select, text input, number field
+trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, select, text input (disabled: a still box in `text-fg-2`, as gpui-base would
+draw its text at half alpha), number field
 (`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
 wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through), focus rings on
 buttons only after keyboard input (`:focus-visible`, `track_input`), modal dialogs (`dialog.rs`: the window's
-`DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below). Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
+`DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below), slider field (`slider.rs`:
+`SliderField` on gpui-base's `Slider`, live while dragged and set when let go, double-click resets, the tooltip with
+the value while hovered or dragged, the "type a value" toggle to a `NumberField`), `TextField` (commits on Enter or
+leaving, only when changed), `checkbox_with` (a checkbox whose label is any element), `link` (shadcn's link
+button). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
+list inside the inspector scrolls before the inspector. Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
 
@@ -179,8 +185,6 @@ watch (name, kind select, countdown start typed as minutes, `m:ss` or `h:mm:ss`,
 name (with the tooltip), while sending and in show mode, where everything is disabled; closing with changes asks
 (`askUnsaved`: keep editing / discard / apply). Opened from the panel's link and the show menu's row.
 
-Open: the inspector's link to the dialog (`ControlMain`, "Stopwatches …") comes with the inspector.
-
 Known differences: the name and " · overtime" are two texts in a row: a long name is cut before the overtime note,
 which always shows (the web UI cuts the whole line); the panel's link sits a space after the text in a wrapping
 row. The dialog's grid is a row of fixed widths (`1fr 8rem 6rem auto` as flex). The panel matches the web UI on screen
@@ -194,7 +198,11 @@ click), checked against the shadcn classes.
 `panels/inspector/`: `mod.rs` (`Inspector.svelte`), `body.rs` (`InspectorBody`, `context.ts`), `edit.rs`
 (`lib/cueEdit.ts`), `header.rs` (`CueHeader`), `notices.rs` (`Notices`), `tabs.rs` (`InspectorTabs`, `inspectorTabs`,
 `shownTab`, `noticesOf`), `rows.rs` (`FieldGroup`, `FieldRow`, `OwnMark`, `SelectRow`, `SwitchRow`, `NumberRow`,
-`CountRow`), `main_tab.rs` (`MainTab`); `options.rs` (`lib/options.ts`: outputs, loop/repeat counts).
+`CountRow`, `toggle_row`, `switch_line`), `main_tab.rs` (`MainTab`), `control_main.rs` (`ControlMain`), `effect.rs`
+(`EffectRows`, `ExitLoopFields`), `fades.rs` (`FadeRows`), `goto.rs` (`GoToFields`), `midi_fields.rs` (`MidiFields`,
+`MidiMessageFields`), `osc_fields.rs` (`OscFields`); `options.rs` (`lib/options.ts`: outputs, loop/repeat counts,
+group modes, actions, curves), `control.rs` (`lib/control.ts`: target modes, positions, pan curves), `midi.rs`
+(`lib/midi.ts`: message kinds, MSC commands), `osc.rs` (`lib/osc.ts`: typed arguments).
 
 Step 1, the shell, is done: the panel title; "locked" with its tooltip in show mode; Preview/Stop for one sound cue
 with a file (pressed while previewed, tooltip with the bound keys, fire and forget); "Click a cue …" without one;
@@ -212,10 +220,24 @@ tab panel scrolls with the hover scrollbar and is disabled in show mode. The row
 rows, the label on top where the panel is 22rem or narrower, measured). Main tab: a group's fields (start mode
 rows excepted) and the Output select.
 
-Open: the rest of every tab (`SoundMain`, `PlaylistMain`, `ControlMain` with the stopwatch link, `FadeRows`,
-`EffectRows`, `GoToFields`, `ExitLoopFields`, `MidiFields`, `MidiMessageFields`, `OscFields`, `ItemOverrides`,
-`Normalization`, "other cues on start"; `SoundTab`, `FlowTab`, `TriggerTab`, `NotesTab`), `PresetBox`, the fields
-`SliderField`, `RichTextField`, `RichText`, `MarkList`, `MidiLabel`, `KeyCapture`, the `cueId` prop (an inspector fixed
+Step 2a, the main tab of cues without media, is done, arranged as `MainTab` does (fades for audio cues, a group's
+fields, control, MIDI, OSC, GoTo, Wait, the Effect group for several of one type, Output). `ControlMain`: the stopwatch
+and its action with "Stopwatches …" opening the dialog and "deleted" when the watch is gone; "Acts on" (previous entry
+with its hint, chosen cues, all, an output); the cue picker with its filter (every word), the checkboxes (number in
+mono primary, title cut off), its own scroll area and hover scrollbar, "n chosen", "No target" / "Target missing".
+`EffectRows`: start/stop with "start at", pause, volume (fade to level / by / mute …), pan with the slider (one cue)
+and its curve, rate, position (seconds, mark, to the end), exit loop (`ExitLoopFields`: how, level, end the cue),
+reset, wait, group; duration and curve where the action fades. `FadeRows`: fade-in (with the playlist's hint),
+fade-out with the end fade beside it for sound cues, curve. `GoToFields`: the target (cues of the list, a deleted one
+named as missing) and "select only" / "select and start". `MidiFields`: "to <output>" or the hint, a box per message
+(kind, channel from 1, program, controller and value, note and velocity, MSC device with its tooltip, command, cue and
+list), remove, "+ Message" (a copy of the last one's channel). `OscFields`: the device (or none) with "create
+devices", per message address and arguments in mono (typed as `1`, `1.0`, `"text"`), remove, "+ Message".
+
+Open: `SoundMain`, `PlaylistMain`, `OthersGroup` (step 2b), `ItemOverrides`, `Normalization`, "other cues on start";
+`SoundTab`, `FlowTab`, `TriggerTab`, `NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`, `MarkList`,
+`MidiLabel`, `KeyCapture`; the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
+ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
 (`lib/draftHistory.ts`).
 
@@ -223,7 +245,14 @@ Known differences: no error boundary (a panic in GPUI ends the process; the nati
 the colour field is a palette and a hex field in the popover where the web UI opens the system's colour dialog
 (`<input type="color">`); in the linked box the "unlink" glyph sits after the text block, not inline at the end of
 its last line; the notices' caret swaps up/down instead of rotating; a number field with a unit shows its arrows only
-while focused.
+while focused. Step 2a: the slider's thumb grows (12 → 13.8 px) where shadcn scales it; the cue filter's placeholder
+is set once per field and not re-translated on a language change; the placeholder of an editable text field without a
+unit is in the field's own font (gpui-base draws it so), not in `text-xs` sans; an OSC
+integer beyond i32 is sent as a float (the web UI's number has no limit); rows of the cue picker are 25 px where the
+browser lays out 24.6 px without rounding. Compared on screen with the web UI for pan, volume, MIDI, OSC, GoTo, exit
+loop, start/stop, position and fade cues (in show mode, the inspector moved into the show layout): within 1–3 px. A stop cue (a start/stop cue that stops) also offers "all running" and "on an output" as targets, which the
+web UI leaves out although the backend stops them; switching it to "start" puts such a target back to the previous
+entry.
 
 New shared pieces: `widgets/color_field.rs` (`ColorField`, `parse_hex`), `select_or` (a select with a placeholder
 for no or mixed value), `toggle_group_with` (`ToggleLook`: small, disabled, no item picked), `NumberField` unit,

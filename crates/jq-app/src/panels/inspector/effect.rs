@@ -1,0 +1,672 @@
+//! What a control, wait or group cue does (`EffectRows.svelte`), for one cue or several of the same type, and how a
+//! loop is left (`ExitLoopFields.svelte`, shared with the second trigger "Exit loop").
+
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Entity, SharedString, Window, div};
+use jq_show::{
+    Cue, CueKind, ExitLoop, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, StartStopAction,
+    TRANSPOSE_MAX, Targets, VolumeAction,
+};
+
+use super::edit::{CueEdit, patch};
+use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line, toggle_row};
+use crate::control::{
+    PositionKind, pan_curve_choices, pan_label, position_choices, position_kind, position_of,
+};
+use crate::i18n::t;
+use crate::input::clamp;
+use crate::options::{
+    curve_choices, devamp_mode_choices, exit_level_choices, group_mode_choices, pause_action_choices,
+    volume_action_choices,
+};
+use crate::theme::space;
+use crate::widgets::{NumberSpec, SliderField, SliderSpec, Toggle, hint, select};
+
+/// The rows of the edited cues' effect; nothing for several cues of a type whose effect is edited one at a time.
+pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> Vec<FieldRow> {
+    let Some(first) = edit.cues().first() else {
+        return Vec::new();
+    };
+    let single = edit.single();
+    let setter = &rows.setter;
+    let duration = || NumberRow {
+        unit: Some("s".into()),
+        min: Some(0.0),
+        ..NumberRow::new("duration", t!("field.duration"))
+    };
+    match (&first.kind, single.map(|cue| &cue.kind)) {
+        (CueKind::StartStop(_), Some(CueKind::StartStop(control))) => {
+            let items = vec![
+                Toggle { value: StartStopAction::Start, label: t!("effect.start").into() },
+                Toggle { value: StartStopAction::Stop, label: t!("effect.stop").into() },
+            ];
+            let action = toggle_row(
+                rows,
+                "action",
+                t!("field.action").into(),
+                t!("field.action").into(),
+                items,
+                Some(control.action),
+                setter.write(|cue, action: &StartStopAction| {
+                    if let CueKind::StartStop(control) = &mut cue.kind {
+                        control.action = *action;
+                        // A start cannot start all running cues or those on an output: as `convert` does for a
+                        // new start cue, it takes the previous entry then.
+                        if *action == StartStopAction::Start
+                            && matches!(control.targets, Targets::All(_) | Targets::Output { .. })
+                        {
+                            control.targets = Targets::Previous(PreviousKeyword::Previous);
+                        }
+                    }
+                }),
+                window,
+                cx,
+            );
+            if control.action != StartStopAction::Start {
+                return vec![action];
+            }
+            let from = NumberRow {
+                unit: Some("s".into()),
+                min: Some(0.0),
+                optional: true,
+                placeholder: t!("effect.start_point").into(),
+                ..NumberRow::new("from", t!("effect.start_from"))
+            };
+            let value = edit.value(|cue| match &cue.kind {
+                CueKind::StartStop(control) => control.from,
+                _ => None,
+            });
+            let from = number_row(
+                rows,
+                from,
+                value,
+                |cue, from| {
+                    if let CueKind::StartStop(control) = &mut cue.kind {
+                        control.from = from;
+                    }
+                },
+                window,
+                cx,
+            );
+            vec![action.child(hint(t!("effect.paused_resume"))), from.sub()]
+        }
+        (CueKind::Pause(_), _) => {
+            let value = edit.value(|cue| match &cue.kind {
+                CueKind::Pause(control) => Some(control.action),
+                _ => None,
+            });
+            vec![select_row(
+                rows,
+                "action",
+                t!("field.action"),
+                pause_action_choices(),
+                lift(value),
+                setter.write(|cue, action| {
+                    if let CueKind::Pause(control) = &mut cue.kind {
+                        control.action = *action;
+                    }
+                }),
+                cx,
+            )]
+        }
+        (CueKind::Volume(_), _) => volume_rows(edit, rows, duration(), window, cx),
+        (CueKind::Pan(_), _) => pan_rows(edit, rows, duration(), window, cx),
+        (CueKind::Rate(_), _) => rate_rows(edit, rows, duration(), window, cx),
+        (CueKind::Position(_), Some(CueKind::Position(control))) => {
+            position_rows(edit, rows, control.to, window, cx)
+        }
+        (CueKind::ExitLoop(_), Some(CueKind::ExitLoop(control))) => {
+            let setter = setter.clone();
+            exit_loop_fields(
+                rows,
+                "exit",
+                control.exit,
+                false,
+                move |exit, _, cx| {
+                    setter.set(
+                        patch(move |cue| {
+                            if let CueKind::ExitLoop(control) = &mut cue.kind {
+                                control.exit = exit;
+                            }
+                        }),
+                        false,
+                        cx,
+                    )
+                },
+                window,
+                cx,
+            )
+        }
+        (CueKind::ExitLoop(_), _) => {
+            let mode = edit.value(|cue| match &cue.kind {
+                CueKind::ExitLoop(control) => Some(control.exit.mode),
+                _ => None,
+            });
+            let level = edit.value(|cue| match &cue.kind {
+                CueKind::ExitLoop(control) => Some(control.exit.level),
+                _ => None,
+            });
+            vec![
+                select_row(
+                    rows,
+                    "mode",
+                    t!("exitloop.exit"),
+                    devamp_mode_choices(),
+                    lift(mode),
+                    setter.write(|cue, mode| {
+                        if let CueKind::ExitLoop(control) = &mut cue.kind {
+                            control.exit.mode = *mode;
+                        }
+                    }),
+                    cx,
+                ),
+                select_row(
+                    rows,
+                    "level",
+                    t!("exitloop.level"),
+                    exit_level_choices(),
+                    lift(level),
+                    setter.write(|cue, level| {
+                        if let CueKind::ExitLoop(control) = &mut cue.kind {
+                            control.exit.level = *level;
+                        }
+                    }),
+                    cx,
+                ),
+            ]
+        }
+        (CueKind::Reset(_), _) => {
+            let value = edit.value(|cue| match &cue.kind {
+                CueKind::Reset(control) => Some(control.duration),
+                _ => None,
+            });
+            let row = number_row(
+                rows,
+                duration(),
+                value,
+                |cue, duration| {
+                    if let (CueKind::Reset(control), Some(duration)) = (&mut cue.kind, duration) {
+                        control.duration = duration;
+                    }
+                },
+                window,
+                cx,
+            );
+            vec![row.child(hint(t!("effect.reset_hint")))]
+        }
+        (CueKind::Wait(_), _) => {
+            let value = edit.value(|cue| match &cue.kind {
+                CueKind::Wait(wait) => Some(wait.duration),
+                _ => None,
+            });
+            let row = number_row(
+                rows,
+                duration(),
+                value,
+                |cue, duration| {
+                    if let (CueKind::Wait(wait), Some(duration)) = (&mut cue.kind, duration) {
+                        wait.duration = duration;
+                    }
+                },
+                window,
+                cx,
+            );
+            vec![row.child(hint(t!("effect.wait_hint")))]
+        }
+        (CueKind::Group(_), _) => {
+            let value = edit.value(|cue| match &cue.kind {
+                CueKind::Group(group) => Some(group.mode),
+                _ => None,
+            });
+            vec![select_row(
+                rows,
+                "mode",
+                t!("type.start"),
+                group_mode_choices(),
+                lift(value),
+                setter.write(|cue, mode| {
+                    if let CueKind::Group(group) = &mut cue.kind {
+                        group.mode = *mode;
+                    }
+                }),
+                cx,
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A shared `Option` read from cues that all have it (`EffectRows` only shows cues of one type) as the value.
+fn lift<T>(value: super::edit::Shared<Option<T>>) -> super::edit::Shared<T> {
+    use super::edit::Shared;
+    match value {
+        Shared::Same(Some(value)) => Shared::Same(value),
+        _ => Shared::Mixed,
+    }
+}
+
+/// Action, target level (all "fade to"), duration (empty: the targets' own fade time) and curve of fade cues.
+fn volume_rows(
+    edit: &CueEdit,
+    rows: &Rows,
+    duration: NumberRow,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let setter = &rows.setter;
+    let volume = |cue: &Cue| match &cue.kind {
+        CueKind::Volume(control) => Some(control.clone()),
+        _ => None,
+    };
+    let action = edit.value(|cue| volume(cue).map(|control| control.action));
+    let all_fade_to = edit
+        .cues()
+        .iter()
+        .all(|cue| volume(cue).is_some_and(|control| control.action == VolumeAction::FadeTo));
+    let mut found = vec![select_row(
+        rows,
+        "action",
+        t!("field.action"),
+        volume_action_choices(),
+        lift(action),
+        setter.write(|cue, action| {
+            if let CueKind::Volume(control) = &mut cue.kind {
+                control.action = *action;
+            }
+        }),
+        cx,
+    )];
+    if all_fade_to {
+        let target = NumberRow {
+            unit: Some("dB".into()),
+            step: 0.5,
+            ..NumberRow::new("volume_db", t!("effect.target_level"))
+        };
+        let value = edit.value(|cue| volume(cue).and_then(|control| control.volume_db));
+        let row = number_row(
+            rows,
+            target,
+            value,
+            |cue, level| {
+                if let (CueKind::Volume(control), Some(level)) = (&mut cue.kind, level) {
+                    control.volume_db = Some(level);
+                }
+            },
+            window,
+            cx,
+        );
+        found.push(row.sub());
+    }
+    let duration = NumberRow { optional: true, placeholder: t!("control.target_fade").into(), ..duration };
+    let value = edit.value(|cue| volume(cue).and_then(|control| control.duration));
+    found.push(number_row(
+        rows,
+        duration,
+        value,
+        |cue, duration| {
+            if let CueKind::Volume(control) = &mut cue.kind {
+                control.duration = duration;
+            }
+        },
+        window,
+        cx,
+    ));
+    let curve = edit.value(|cue| volume(cue).map(|control| control.curve));
+    found.push(select_row(
+        rows,
+        "curve",
+        t!("field.curve"),
+        curve_choices(),
+        lift(curve),
+        setter.write(|cue, curve| {
+            if let CueKind::Volume(control) = &mut cue.kind {
+                control.curve = *curve;
+            }
+        }),
+        cx,
+    ));
+    found
+}
+
+/// The pan of one cue as a slider (`SliderField`: the live set while dragged), of several as a number; duration and
+/// curve.
+fn pan_rows(
+    edit: &CueEdit,
+    rows: &Rows,
+    duration: NumberRow,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let setter = &rows.setter;
+    let read = |cue: &Cue| match &cue.kind {
+        CueKind::Pan(control) => Some((control.pan, control.duration, control.curve)),
+        _ => None,
+    };
+    let write_pan = |pan: f64| {
+        patch(move |cue| {
+            if let CueKind::Pan(control) = &mut cue.kind {
+                control.pan = clamp(pan, Some(-1.0), Some(1.0));
+            }
+        })
+    };
+    let pan_row = match edit.single().and_then(read) {
+        Some((pan, _, _)) => {
+            let label: SharedString = t!("control.pan").into();
+            let slider = pan_slider(label.clone(), window, cx);
+            let (live, commit, typed) = (setter.clone(), setter.clone(), setter.clone());
+            slider.update(cx, |slider, cx| {
+                slider.on_change(move |pan, _, cx| live.set(write_pan(pan), true, cx));
+                slider.on_commit(move |pan, _, cx| commit.set(write_pan(pan), false, cx));
+                slider.on_number(move |pan, _, cx| typed.set(write_pan(pan), false, cx), cx);
+                slider.format(pan_label);
+                slider.show(pan, pan, rows.locked, window, cx);
+            });
+            FieldRow::new(label).child(slider)
+        }
+        None => {
+            let row = NumberRow {
+                min: Some(-1.0),
+                max: Some(1.0),
+                placeholder: "\u{2212}1 \u{2026} +1".into(),
+                ..NumberRow::new("pan", t!("control.pan"))
+            };
+            let value = edit.value(|cue| read(cue).map(|(pan, _, _)| pan));
+            number_row(
+                rows,
+                row,
+                value,
+                |cue, pan| {
+                    if let (CueKind::Pan(control), Some(pan)) = (&mut cue.kind, pan) {
+                        control.pan = pan;
+                    }
+                },
+                window,
+                cx,
+            )
+        }
+    };
+    let value = edit.value(|cue| read(cue).map(|(_, duration, _)| duration));
+    let duration = number_row(
+        rows,
+        duration,
+        value,
+        |cue, duration| {
+            if let (CueKind::Pan(control), Some(duration)) = (&mut cue.kind, duration) {
+                control.duration = duration;
+            }
+        },
+        window,
+        cx,
+    );
+    let curve = edit.value(|cue| read(cue).map(|(_, _, curve)| curve));
+    let curve = select_row(
+        rows,
+        "curve",
+        t!("field.curve"),
+        pan_curve_choices(),
+        lift(curve),
+        setter.write(|cue, curve| {
+            if let CueKind::Pan(control) = &mut cue.kind {
+                control.curve = *curve;
+            }
+        }),
+        cx,
+    );
+    vec![pan_row, duration, curve]
+}
+
+/// The pan slider (−1 … +1 in hundredths, back to the middle on a double click), kept with the element tree.
+fn pan_slider(label: SharedString, window: &mut Window, cx: &mut App) -> Entity<SliderField> {
+    window.use_keyed_state("pan-slider", cx, |window, cx| {
+        let spec = SliderSpec { min: -1.0, max: 1.0, step: 0.01, reset: Some(0.0) };
+        let number =
+            NumberSpec { min: Some(-1.0), max: Some(1.0), step: 0.01, integer: false, optional: false };
+        SliderField::new(label, spec, number, window, cx)
+    })
+}
+
+/// Rate and transposition (empty: unchanged), duration, curve and the hint of rate cues.
+fn rate_rows(
+    edit: &CueEdit,
+    rows: &Rows,
+    duration: NumberRow,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let read = |cue: &Cue| match &cue.kind {
+        CueKind::Rate(control) => Some(control.clone()),
+        _ => None,
+    };
+    let rate = NumberRow {
+        unit: Some("%".into()),
+        step: 1.0,
+        min: Some(RATE_MIN),
+        max: Some(RATE_MAX),
+        optional: true,
+        placeholder: t!("effect.unchanged").into(),
+        ..NumberRow::new("rate", t!("control.rate"))
+    };
+    let rate = number_row(
+        rows,
+        rate,
+        edit.value(|cue| read(cue).and_then(|control| control.rate)),
+        |cue, rate| {
+            if let CueKind::Rate(control) = &mut cue.kind {
+                control.rate = rate;
+            }
+        },
+        window,
+        cx,
+    );
+    let transpose = NumberRow {
+        unit: Some(t!("speed.semitones").into()),
+        step: 0.5,
+        min: Some(-TRANSPOSE_MAX),
+        max: Some(TRANSPOSE_MAX),
+        optional: true,
+        placeholder: t!("effect.unchanged").into(),
+        ..NumberRow::new("transpose", t!("effect.transposition"))
+    };
+    let transpose = number_row(
+        rows,
+        transpose,
+        edit.value(|cue| read(cue).and_then(|control| control.transpose)),
+        |cue, transpose| {
+            if let CueKind::Rate(control) = &mut cue.kind {
+                control.transpose = transpose;
+            }
+        },
+        window,
+        cx,
+    );
+    let duration = number_row(
+        rows,
+        duration,
+        edit.value(|cue| read(cue).map(|control| control.duration)),
+        |cue, duration| {
+            if let (CueKind::Rate(control), Some(duration)) = (&mut cue.kind, duration) {
+                control.duration = duration;
+            }
+        },
+        window,
+        cx,
+    );
+    let curve = select_row(
+        rows,
+        "curve",
+        t!("field.curve"),
+        pan_curve_choices(),
+        lift(edit.value(|cue| read(cue).map(|control| control.curve))),
+        rows.setter.write(|cue, curve| {
+            if let CueKind::Rate(control) = &mut cue.kind {
+                control.curve = *curve;
+            }
+        }),
+        cx,
+    );
+    vec![rate, transpose, duration, curve, FieldRow::bare().child(hint(t!("effect.rate_hint")))]
+}
+
+/// Where one position cue jumps, its seconds or mark, and the crossfade.
+fn position_rows(
+    edit: &CueEdit,
+    rows: &Rows,
+    to: PositionTo,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let setter = rows.setter.clone();
+    let write_to = move |to: PositionTo| {
+        patch(move |cue| {
+            if let CueKind::Position(control) = &mut cue.kind {
+                control.to = to;
+            }
+        })
+    };
+    let label: SharedString = t!("effect.jump").into();
+    let choose = {
+        let setter = setter.clone();
+        move |kind: PositionKind, _: &mut Window, cx: &mut App| {
+            setter.set(write_to(position_of(kind, to)), false, cx)
+        }
+    };
+    let kind = position_kind(to);
+    let jump = select("select-jump", position_choices(), &kind, rows.locked, label.clone(), choose, cx);
+    let mut found = vec![FieldRow::new(label).child(jump).child(hint(t!("effect.jump_playlists")))];
+    match to {
+        PositionTo::Absolute { secs } | PositionTo::Relative { secs } => {
+            let absolute = kind == PositionKind::Absolute;
+            let (key, name, label) = if absolute {
+                ("position-at", t!("effect.secs_in_file"), t!("effect.at"))
+            } else {
+                ("position-by", t!("effect.secs_negative"), t!("effect.by"))
+            };
+            let field = number_field(key, name.into(), window, cx);
+            let spec = NumberSpec {
+                min: absolute.then_some(0.0),
+                max: None,
+                step: 0.1,
+                integer: false,
+                optional: false,
+            };
+            let setter = setter.clone();
+            field.update(cx, |field, cx| {
+                field.on_change(move |secs, _, cx| {
+                    if let Some(secs) = secs {
+                        let to = if absolute {
+                            PositionTo::Absolute { secs }
+                        } else {
+                            PositionTo::Relative { secs }
+                        };
+                        setter.set(write_to(to), false, cx);
+                    }
+                });
+                field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
+                field.show(Some(secs), rows.locked, window, cx);
+            });
+            let row = FieldRow::new(label).sub().child(div().w(space(28.0)).child(field));
+            found.push(if absolute { row } else { row.child(hint(t!("effect.negative_back"))) });
+        }
+        PositionTo::Mark { index } => {
+            let label: SharedString = t!("effect.mark_no").into();
+            let field = number_field("position-mark", label.clone(), window, cx);
+            let spec = NumberSpec { min: Some(1.0), max: None, step: 1.0, integer: true, optional: false };
+            let setter = setter.clone();
+            field.update(cx, |field, cx| {
+                field.on_change(move |index, _, cx| {
+                    if let Some(index) = index {
+                        setter.set(write_to(PositionTo::Mark { index: index.max(1.0) as usize }), false, cx);
+                    }
+                });
+                field.configure(spec, None, SharedString::default(), window, cx);
+                field.show(Some(index as f64), rows.locked, window, cx);
+            });
+            found.push(FieldRow::new(label).sub().child(div().w(space(28.0)).child(field)));
+        }
+        PositionTo::NextMark | PositionTo::PreviousMark => {}
+    }
+    let crossfade = NumberRow {
+        unit: Some("ms".into()),
+        step: 5.0,
+        min: Some(0.0),
+        ..NumberRow::new("crossfade_ms", t!("check.field.crossfade"))
+    };
+    found.push(number_row(
+        rows,
+        crossfade,
+        edit.value(|cue| match &cue.kind {
+            CueKind::Position(control) => Some(control.crossfade_ms),
+            _ => None,
+        }),
+        |cue, crossfade| {
+            if let (CueKind::Position(control), Some(crossfade)) = (&mut cue.kind, crossfade) {
+                control.crossfade_ms = crossfade;
+            }
+        },
+        window,
+        cx,
+    ));
+    found
+}
+
+/// How a loop is left, in three rows (`ExitLoopFields`): when (a select), which loops (segments) and whether the
+/// cue ends there (a switch with what that means below it). `key` tells the controls apart; `sub` indents the rows.
+#[allow(clippy::too_many_arguments)]
+pub fn exit_loop_fields(
+    rows: &Rows,
+    key: &'static str,
+    exit: ExitLoop,
+    sub: bool,
+    on_change: impl Fn(ExitLoop, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let on_change = Rc::new(on_change);
+    let indent = |row: FieldRow| if sub { row.sub() } else { row };
+    let label: SharedString = t!("exitloop.exit").into();
+    let change = on_change.clone();
+    let mode = select(
+        format!("select-{key}-mode"),
+        devamp_mode_choices(),
+        &exit.mode,
+        rows.locked,
+        label.clone(),
+        move |mode, window, cx| change(ExitLoop { mode, ..exit }, window, cx),
+        cx,
+    );
+    let items = vec![
+        Toggle { value: LoopLevel::Innermost, label: t!("options.exit_level.innermost").into() },
+        Toggle { value: LoopLevel::All, label: t!("exitloop.all").into() },
+    ];
+    let change = on_change.clone();
+    let level = toggle_row(
+        rows,
+        &format!("{key}-level"),
+        t!("exitloop.level").into(),
+        t!("exitloop.level").into(),
+        items,
+        Some(exit.level),
+        move |level, window, cx| change(ExitLoop { level, ..exit }, window, cx),
+        window,
+        cx,
+    );
+    let switch_key: &'static str = if sub { "exit-stop-sub" } else { "exit-stop" };
+    let stop = switch_line(
+        rows,
+        switch_key,
+        t!("exitloop.stop_at_exit"),
+        t!("exitloop.stop_at_exit"),
+        super::edit::Shared::Same(exit.stop),
+        move |stop, window, cx| on_change(ExitLoop { stop, ..exit }, window, cx),
+        window,
+        cx,
+    );
+    let means = if exit.stop { t!("exitloop.ends") } else { t!("exitloop.continues") };
+    vec![
+        indent(FieldRow::new(label).child(mode)),
+        indent(level),
+        indent(FieldRow::new(t!("exitloop.then")).child(stop).child(hint(means))),
+    ]
+}

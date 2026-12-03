@@ -378,7 +378,10 @@ impl Render for InspectorBody {
             places: self.places.clone(),
         };
         let content: Vec<AnyElement> = match tab {
-            InspectorTab::Main => groups(main_tab::main_tab(&self.edit, &rows, &self.store, cx), &rows, cx),
+            InspectorTab::Main => {
+                let found = main_tab::main_tab(&self.edit, &rows, &self.store, window, cx);
+                groups(found, &rows, cx)
+            }
             // The other tabs come with the later steps of the port.
             InspectorTab::Sound | InspectorTab::Flow | InspectorTab::Trigger | InspectorTab::Notes => {
                 Vec::new()

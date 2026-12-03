@@ -3,8 +3,8 @@
 //! Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
-    ControlKind, Cue, CueKind, DevampMode, LoopLevel, PauseAction, PositionTo, Show, StartStopAction,
-    StopwatchAction, Targets, VolumeAction,
+    AllKeyword, ControlKind, Cue, CueKind, DevampMode, LoopLevel, PanCurve, PauseAction, PositionTo,
+    PreviousKeyword, Show, StartStopAction, StopwatchAction, Targets, VolumeAction,
 };
 
 use crate::cue::{rate_label, transpose_label};
@@ -13,6 +13,7 @@ use crate::format::{db, secs, time};
 use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::theme::color;
+use crate::widgets::Choice;
 
 /// Whether the cue is a control cue (`isControl`): it acts on other cues or a stopwatch.
 pub fn is_control(cue: &Cue) -> bool {
@@ -81,6 +82,173 @@ pub fn control_label(kind: ControlKind) -> String {
         ControlKind::ExitLoop => t!("control.exit_loop"),
         ControlKind::Reset => t!("control.reset"),
         ControlKind::Stopwatch => t!("control.stopwatch"),
+    }
+}
+
+/// The control type of a control cue (its `type`), `None` for another cue.
+pub fn control_kind(kind: &CueKind) -> Option<ControlKind> {
+    Some(match kind {
+        CueKind::StartStop(_) => ControlKind::StartStop,
+        CueKind::Pause(_) => ControlKind::Pause,
+        CueKind::Volume(_) => ControlKind::Volume,
+        CueKind::Pan(_) => ControlKind::Pan,
+        CueKind::Rate(_) => ControlKind::Rate,
+        CueKind::Position(_) => ControlKind::Position,
+        CueKind::ExitLoop(_) => ControlKind::ExitLoop,
+        CueKind::Reset(_) => ControlKind::Reset,
+        CueKind::Stopwatch(_) => ControlKind::Stopwatch,
+        _ => return None,
+    })
+}
+
+/// What a control cue acts on (its `targets`); `None` for a stopwatch cue and other cues.
+pub fn targets_of(kind: &CueKind) -> Option<&Targets> {
+    match kind {
+        CueKind::StartStop(control) => Some(&control.targets),
+        CueKind::Pause(control) => Some(&control.targets),
+        CueKind::Volume(control) => Some(&control.targets),
+        CueKind::Pan(control) => Some(&control.targets),
+        CueKind::Rate(control) => Some(&control.targets),
+        CueKind::Position(control) => Some(&control.targets),
+        CueKind::ExitLoop(control) => Some(&control.targets),
+        CueKind::Reset(control) => Some(&control.targets),
+        _ => None,
+    }
+}
+
+/// [`targets_of`] to change.
+pub fn targets_mut(kind: &mut CueKind) -> Option<&mut Targets> {
+    match kind {
+        CueKind::StartStop(control) => Some(&mut control.targets),
+        CueKind::Pause(control) => Some(&mut control.targets),
+        CueKind::Volume(control) => Some(&mut control.targets),
+        CueKind::Pan(control) => Some(&mut control.targets),
+        CueKind::Rate(control) => Some(&mut control.targets),
+        CueKind::Position(control) => Some(&mut control.targets),
+        CueKind::ExitLoop(control) => Some(&mut control.targets),
+        CueKind::Reset(control) => Some(&mut control.targets),
+        _ => None,
+    }
+}
+
+/// Whether a control cue of `kind` can act on `cue` (`targetable`): start/stop and pause on any cue, loop exits on
+/// sound cues and groups, the others on sound, playlist and group cues.
+pub fn targetable(kind: ControlKind, cue: &Cue) -> bool {
+    match kind {
+        ControlKind::StartStop | ControlKind::Pause => true,
+        ControlKind::ExitLoop => matches!(cue.kind, CueKind::Sound(_) | CueKind::Group(_)),
+        _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
+    }
+}
+
+/// How a control cue picks its targets (the kinds of [`Targets`], `targetMode`'s values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetMode {
+    Previous,
+    Cues,
+    All,
+    Output,
+}
+
+/// The ways a control cue can pick its targets (`targetModes`): a start cue (a start/stop cue that starts) only the
+/// previous entry or chosen cues, which it can start; every other one also all running cues or those on an output.
+pub fn target_modes(kind: &CueKind) -> Vec<TargetMode> {
+    if starts(kind) {
+        vec![TargetMode::Previous, TargetMode::Cues]
+    } else {
+        vec![TargetMode::Previous, TargetMode::Cues, TargetMode::All, TargetMode::Output]
+    }
+}
+
+/// Whether `kind` is a start/stop cue that starts its targets.
+pub fn starts(kind: &CueKind) -> bool {
+    matches!(kind, CueKind::StartStop(control) if control.action == StartStopAction::Start)
+}
+
+/// A [`TargetMode`]'s name (`targetModeLabels`).
+pub fn target_mode_label(mode: TargetMode) -> String {
+    match mode {
+        TargetMode::Previous => t!("target_mode.previous"),
+        TargetMode::Cues => t!("target_mode.cues"),
+        TargetMode::All => t!("target_mode.all"),
+        TargetMode::Output => t!("target_mode.output"),
+    }
+}
+
+/// How `targets` picks (`targetMode`).
+pub fn target_mode(targets: &Targets) -> TargetMode {
+    match targets {
+        Targets::Previous(_) => TargetMode::Previous,
+        Targets::All(_) => TargetMode::All,
+        Targets::Cues(_) => TargetMode::Cues,
+        Targets::Output { .. } => TargetMode::Output,
+    }
+}
+
+/// The targets a newly chosen mode starts with (`setTargetMode`): no cues yet, or the first output (`first_output`,
+/// "main" without one).
+pub fn targets_for(mode: TargetMode, first_output: Option<&str>) -> Targets {
+    match mode {
+        TargetMode::Previous => Targets::Previous(PreviousKeyword::Previous),
+        TargetMode::All => Targets::All(AllKeyword::All),
+        TargetMode::Cues => Targets::Cues(Vec::new()),
+        TargetMode::Output => Targets::Output { output: first_output.unwrap_or("main").to_owned() },
+    }
+}
+
+/// The curves of a pan or rate change (`panCurveOptions`).
+pub fn pan_curve_choices() -> Vec<Choice<PanCurve>> {
+    vec![
+        Choice::new(PanCurve::SCurve, t!("pan_curve.s_curve")),
+        Choice::new(PanCurve::Linear, t!("pan_curve.linear")),
+    ]
+}
+
+/// Where a position cue jumps, by kind (`positionLabels`; `PositionTo['to']`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PositionKind {
+    Absolute,
+    Relative,
+    Mark,
+    NextMark,
+    PreviousMark,
+}
+
+/// Every [`PositionKind`] with its name (`optionsOf(positionLabels)`).
+pub fn position_choices() -> Vec<Choice<PositionKind>> {
+    vec![
+        Choice::new(PositionKind::Absolute, t!("position.absolute")),
+        Choice::new(PositionKind::Relative, t!("position.relative")),
+        Choice::new(PositionKind::Mark, t!("position.mark")),
+        Choice::new(PositionKind::NextMark, t!("position.next_mark")),
+        Choice::new(PositionKind::PreviousMark, t!("position.previous_mark")),
+    ]
+}
+
+/// The kind of a jump (`to.to`).
+pub fn position_kind(to: PositionTo) -> PositionKind {
+    match to {
+        PositionTo::Absolute { .. } => PositionKind::Absolute,
+        PositionTo::Relative { .. } => PositionKind::Relative,
+        PositionTo::Mark { .. } => PositionKind::Mark,
+        PositionTo::NextMark => PositionKind::NextMark,
+        PositionTo::PreviousMark => PositionKind::PreviousMark,
+    }
+}
+
+/// The jump a newly chosen kind makes (`setPositionKind`): seconds are kept between a point and a step, a mark
+/// starts at 1.
+pub fn position_of(kind: PositionKind, current: PositionTo) -> PositionTo {
+    let secs = match current {
+        PositionTo::Absolute { secs } | PositionTo::Relative { secs } => secs,
+        _ => 0.0,
+    };
+    match kind {
+        PositionKind::Absolute => PositionTo::Absolute { secs },
+        PositionKind::Relative => PositionTo::Relative { secs },
+        PositionKind::Mark => PositionTo::Mark { index: 1 },
+        PositionKind::NextMark => PositionTo::NextMark,
+        PositionKind::PreviousMark => PositionTo::PreviousMark,
     }
 }
 
@@ -363,5 +531,23 @@ mod tests {
         let status = control_status(&show, &cues[2], false).unwrap();
         assert!(status.info.unwrap().contains("dB") && !status.bad);
         assert!(control_status(&show, &cues[2], true).unwrap().bad, "its target is gone");
+    }
+
+    /// A start cue can only start the previous entry or chosen cues; a stop cue also stops all or those on an output.
+    #[test]
+    fn only_a_start_needs_chosen_cues() {
+        let start_stop = |action| {
+            CueKind::StartStop(jq_show::StartStopCue {
+                targets: Targets::Previous(PreviousKeyword::Previous),
+                action,
+                from: None,
+            })
+        };
+        assert_eq!(
+            target_modes(&start_stop(StartStopAction::Start)),
+            [TargetMode::Previous, TargetMode::Cues]
+        );
+        let all = [TargetMode::Previous, TargetMode::Cues, TargetMode::All, TargetMode::Output];
+        assert_eq!(target_modes(&start_stop(StartStopAction::Stop)), all);
     }
 }

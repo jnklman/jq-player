@@ -62,6 +62,16 @@ pub struct View {
     pub audio_lost: Option<serde_json::Value>,
     #[serde(default)]
     pub keep_alive: KeepAlive,
+    #[serde(default)]
+    pub midi: MidiView,
+}
+
+/// `ShowView.midi`: the machine's MIDI ports. Only what the inspector reads.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MidiView {
+    /// Name of the open output port (MIDI cues).
+    pub out: Option<String>,
 }
 
 /// `OutputInfo`: the open audio device.

@@ -13,10 +13,16 @@
 //! still open.
 
 mod body;
+mod control_main;
 mod edit;
+mod effect;
+mod fades;
+mod goto;
 mod header;
 mod main_tab;
+mod midi_fields;
 mod notices;
+mod osc_fields;
 mod rows;
 mod tabs;
 

@@ -1,6 +1,6 @@
 //! Selection lists used more than once (`app/src/lib/options.ts`); only what ported regions use.
 
-use jq_show::{Repeat, Show};
+use jq_show::{DevampMode, FadeCurve, GroupMode, LoopLevel, PauseAction, Repeat, Show, VolumeAction};
 
 use crate::i18n::t;
 use crate::widgets::{Choice, Toggle};
@@ -8,6 +8,60 @@ use crate::widgets::{Choice, Toggle};
 /// The show's outputs (`outputOptions`).
 pub fn output_choices(show: &Show) -> Vec<Choice<String>> {
     show.outputs.iter().map(|output| Choice::new(output.id.clone(), output.name.clone())).collect()
+}
+
+/// A group's start mode (`groupModeOptions`).
+pub fn group_mode_choices() -> Vec<Choice<GroupMode>> {
+    vec![
+        Choice::new(GroupMode::All, t!("options.group_mode.all")),
+        Choice::new(GroupMode::Sequence, t!("options.group_mode.sequence")),
+    ]
+}
+
+/// What a fade cue does (`volumeActionOptions`).
+pub fn volume_action_choices() -> Vec<Choice<VolumeAction>> {
+    vec![
+        Choice::new(VolumeAction::FadeStop, t!("options.volume_action.fade_stop")),
+        Choice::new(VolumeAction::FadeTo, t!("options.volume_action.fade_to")),
+    ]
+}
+
+/// What a pause cue does (`pauseActionOptions`).
+pub fn pause_action_choices() -> Vec<Choice<PauseAction>> {
+    vec![
+        Choice::new(PauseAction::Pause, t!("options.pause_action.pause")),
+        Choice::new(PauseAction::Resume, t!("options.pause_action.resume")),
+        Choice::new(PauseAction::Toggle, t!("options.pause_action.toggle")),
+    ]
+}
+
+/// When a loop is left (`devampModeOptions`).
+pub fn devamp_mode_choices() -> Vec<Choice<DevampMode>> {
+    vec![
+        Choice::new(DevampMode::LoopEnd, t!("options.devamp.loop_end")),
+        Choice::new(DevampMode::NextMark, t!("options.devamp.next_mark")),
+        Choice::new(DevampMode::Immediate, t!("options.devamp.immediate")),
+    ]
+}
+
+/// Which loops are left (`exitLevelOptions`).
+pub fn exit_level_choices() -> Vec<Choice<LoopLevel>> {
+    vec![
+        Choice::new(LoopLevel::Innermost, t!("options.exit_level.innermost")),
+        Choice::new(LoopLevel::All, t!("options.exit_level.all")),
+    ]
+}
+
+/// A fade's curve (`curveOptions` of `lib/cue.ts`).
+pub fn curve_choices() -> Vec<Choice<FadeCurve>> {
+    vec![
+        Choice::new(FadeCurve::DecibelSlowTop, t!("curve.decibel_slow_top")),
+        Choice::new(FadeCurve::DecibelSlowBottom, t!("curve.decibel_slow_bottom")),
+        Choice::new(FadeCurve::DecibelS, t!("curve.decibel_s")),
+        Choice::new(FadeCurve::Decibel, t!("curve.decibel")),
+        Choice::new(FadeCurve::Linear, t!("curve.linear")),
+        Choice::new(FadeCurve::SCurve, t!("curve.s_curve")),
+    ]
 }
 
 /// The kind of a loop or repeat count (`CountKind`).

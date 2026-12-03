@@ -10,13 +10,14 @@
 //!
 //! Positions are how far an area is scrolled down, in pixels (0 at the top).
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, DispatchPhase, ElementId, Entity, HitboxBehavior, ScrollDelta, ScrollEvent, ScrollHandle, Window,
-    canvas, point, px,
+    App, DispatchPhase, ElementId, Entity, Global, HitboxBehavior, HitboxId, ScrollDelta, ScrollEvent,
+    ScrollHandle, Window, canvas, point, px,
 };
 
 /// The cue list's travel per notch of a mouse wheel (`ScrollDelta::Lines`): three rows. A little more than WebKitGTK
@@ -110,6 +111,45 @@ fn notch_for(height: f32) -> f32 {
     AREA_NOTCH.min(height * NOTCH_SHARE).max(1.0)
 }
 
+/// The smooth areas as they were drawn, an area inside another after it (its number is higher), so the area around
+/// one leaves the wheel to it while it can scroll that way (scroll chaining, as in the browser). Only the last few
+/// are kept: one under the pointer is in this frame's hit test, an older one is not.
+#[derive(Default)]
+struct Areas {
+    next: u64,
+    drawn: VecDeque<(u64, HitboxId, ScrollHandle)>,
+}
+
+impl Global for Areas {}
+
+/// How many drawn areas [`Areas`] keeps.
+const KEPT_AREAS: usize = 64;
+
+impl Areas {
+    fn add(&mut self, hitbox: HitboxId, handle: ScrollHandle) -> u64 {
+        self.next += 1;
+        if self.drawn.len() == KEPT_AREAS {
+            self.drawn.pop_front();
+        }
+        self.drawn.push_back((self.next, hitbox, handle));
+        self.next
+    }
+
+    /// Whether an area drawn after the one numbered `number` is under the pointer and can scroll `down` (or up).
+    fn inner_takes(&self, number: u64, down: bool, window: &Window) -> bool {
+        self.drawn.iter().any(|(other, hitbox, handle)| {
+            *other > number && hitbox.should_handle_scroll(window) && can_move(handle, down)
+        })
+    }
+}
+
+/// Whether the area of `handle` can scroll further `down` (or up).
+fn can_move(handle: &ScrollHandle, down: bool) -> bool {
+    let current = -f32::from(handle.offset().y);
+    let most = f32::from(handle.max_offset().y);
+    if down { current < most - 0.5 } else { current > 0.5 }
+}
+
 /// Makes a mouse wheel's notches glide over the scroll area of `handle` (gpui's `overflow_y_scroll` with
 /// `track_scroll`). Put it into the area's wrapper that does not scroll, before the scrolling element, covering the
 /// wrapper (`absolute inset_0`; it draws nothing and takes no clicks): it takes the notches in the capture phase
@@ -141,9 +181,11 @@ impl RenderOnce for SmoothWheel {
                 if glider.read(cx).active() {
                     window.request_animation_frame();
                 }
-                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                let number = cx.default_global::<Areas>().add(hitbox.id, handle.clone());
+                (hitbox, number)
             },
-            move |bounds, hitbox, window, _| {
+            move |bounds, (hitbox, number), window, _| {
                 let view = window.current_view();
                 let handle = wheel_handle;
                 let glider = wheel_glider;
@@ -156,6 +198,14 @@ impl RenderOnce for SmoothWheel {
                             let most = f32::from(handle.max_offset().y);
                             if most <= 0.0 {
                                 // Nothing to scroll here: an area around it may.
+                                return;
+                            }
+                            // An area inside this one takes it while it can scroll that way.
+                            let down = lines.y < 0.0;
+                            if cx
+                                .try_global::<Areas>()
+                                .is_some_and(|areas| areas.inner_takes(number, down, window))
+                            {
                                 return;
                             }
                             cx.stop_propagation();

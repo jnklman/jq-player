@@ -1,15 +1,25 @@
-//! The first tab: what the cue type itself does (`tabs/MainTab.svelte`). With several cues: what they share of it.
-//! Ported so far: a group's fields (`GroupFields.svelte`, without its effect rows) and the output of sound and
-//! playlist cues; the other kinds' fields (sound, playlist, fades, control, MIDI, OSC, go-to, effect, "other cues on
-//! start") come with later steps and show nothing yet.
+//! The first tab: what the cue type itself does (`tabs/MainTab.svelte`). With several cues: what they share of it
+//! (all sound cues, all playlists, or several cues of one type).
+//!
+//! Ported: the fades of mixed sound and playlist cues ([`super::fades`]), a group's fields (`GroupFields.svelte`),
+//! control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect of waits and of several cues of one
+//! type ([`super::effect`]), and the output of sound and playlist cues. Sound and playlist cues' own fields
+//! (`SoundMain`, `PlaylistMain`) and "other cues on start" (`OthersGroup`) come with step 2b and show nothing yet.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, FontWeight, div, rgb};
+use gpui_kit::{App, Entity, FontWeight, Window, div, rgb};
 use jq_show::{Cue, CueKind};
 
+use super::control_main::control_main;
 use super::edit::CueEdit;
+use super::effect::effect_rows;
+use super::fades::fade_rows;
+use super::goto::{goto_fields, target_choices};
+use super::midi_fields::midi_fields;
+use super::osc_fields::osc_fields;
 use super::rows::{FieldGroup, FieldRow, Rows, select_row};
 use super::tabs::has_audio;
+use crate::control::is_control;
 use crate::i18n::t;
 use crate::options::output_choices;
 use crate::store::Store;
@@ -33,16 +43,62 @@ fn set_output(cue: &mut Cue, output: &str) {
     }
 }
 
-/// The tab's groups for the edited cues.
-pub fn main_tab(edit: &CueEdit, rows: &Rows, store: &Entity<Store>, cx: &App) -> Vec<FieldGroup> {
+/// The tab's groups for the edited cues, arranged as `MainTab.svelte` does.
+pub fn main_tab(
+    edit: &CueEdit,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldGroup> {
     let cues = edit.cues();
     let Some(first) = cues.first() else {
         return Vec::new();
     };
     let same_type = cues.iter().all(|cue| cue.kind.type_name() == first.kind.type_name());
+    let single = edit.single();
+    let target_missing = single.is_some_and(|cue| {
+        store
+            .read(cx)
+            .show
+            .as_ref()
+            .and_then(|show| show.info(cue.id))
+            .is_some_and(|info| info.target_missing)
+    });
     let mut groups = Vec::new();
-    if same_type && matches!(first.kind, CueKind::Group(_)) {
-        groups.push(group_fields(edit, rows, cx));
+    match (&first.kind, single.map(|cue| &cue.kind)) {
+        // `SoundMain` and `PlaylistMain` come with step 2b of the port.
+        (CueKind::Sound(_) | CueKind::Playlist(_), _) if same_type => {}
+        _ if cues.iter().all(has_audio) => {
+            groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(edit, rows, None, window, cx)));
+        }
+        (CueKind::Group(_), _) if same_type => groups.push(group_fields(edit, rows, window, cx)),
+        (_, Some(_)) if is_control(first) => {
+            groups.extend(control_main(edit, rows, store, target_missing, window, cx));
+        }
+        (_, Some(CueKind::Midi(midi))) => {
+            let out = store.read(cx).show.as_ref().and_then(|show| show.view.midi.out.clone());
+            groups.push(midi_fields(&midi.messages, out.as_deref(), rows, window, cx));
+        }
+        (_, Some(CueKind::Osc(osc))) => {
+            let devices =
+                store.read(cx).show.as_ref().map(|show| show.view.show.devices.clone()).unwrap_or_default();
+            groups.extend(osc_fields(osc.device.as_deref(), &osc.messages, &devices, rows, window, cx));
+        }
+        (_, Some(CueKind::GoTo(goto))) => {
+            let choices = match (single, store.read(cx).show.as_ref()) {
+                (Some(cue), Some(show)) => target_choices(show, cue, goto.target),
+                _ => Vec::new(),
+            };
+            groups.push(goto_fields(goto, choices, rows, target_missing, window, cx));
+        }
+        (CueKind::Wait(_), _) if same_type => {
+            groups.push(FieldGroup::untitled().rows(effect_rows(edit, rows, window, cx)));
+        }
+        _ if same_type => {
+            groups.push(FieldGroup::new(t!("control_main.effect")).rows(effect_rows(edit, rows, window, cx)));
+        }
+        _ => {}
     }
     if cues.iter().all(has_audio) {
         let show = store.read(cx).show.as_ref();
@@ -60,12 +116,13 @@ pub fn main_tab(edit: &CueEdit, rows: &Rows, store: &Entity<Store>, cx: &App) ->
         );
         groups.push(FieldGroup::new(label).row(row));
     }
+    // "Other cues on start" (`OthersGroup`) comes with step 2b of the port.
     groups
 }
 
 /// A group's start mode and, for one group, its cues (`GroupFields`); the cues are edited in the group dialog.
-fn group_fields(edit: &CueEdit, rows: &Rows, cx: &App) -> FieldGroup {
-    let group = FieldGroup::new(t!("inspector.tab.group"));
+fn group_fields(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> FieldGroup {
+    let group = FieldGroup::new(t!("inspector.tab.group")).rows(effect_rows(edit, rows, window, cx));
     let Some(CueKind::Group(inner)) = edit.single().map(|cue| &cue.kind) else {
         return group;
     };

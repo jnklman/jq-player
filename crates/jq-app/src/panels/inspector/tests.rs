@@ -12,6 +12,8 @@ use jq_backend::error::{AppError, Error};
 use jq_backend::session::EditOp;
 use jq_show::{Cue, CueId, CueKind, GroupCue, Show, WaitCue};
 
+use crate::i18n::t;
+
 use super::edit::patch;
 use super::*;
 use crate::model::{CueInfo, Preview, ShowModel, View};
@@ -337,4 +339,209 @@ fn rows_put_the_label_on_top_when_narrow(cx: &mut TestAppContext) {
     let (label, control) = layout(cx, 360.0);
     assert_eq!(control.left(), label.left(), "under it");
     assert!(control.top() >= label.bottom());
+}
+
+/// A cue of `kind` as the show file has it (`{"type": …}` with its fields).
+fn cue_of(number: &str, kind: serde_json::Value) -> Cue {
+    let mut cue = Cue::new(serde_json::from_value(kind).expect("a cue kind"));
+    cue.number = number.into();
+    cue
+}
+
+/// The cues sent with `update_cue`, in order.
+fn updated(rx: &Receiver<Request>) -> Vec<Cue> {
+    edits(rx)
+        .into_iter()
+        .filter_map(|op| match op {
+            EditOp::UpdateCue { cue } => Some(*cue),
+            _ => None,
+        })
+        .collect()
+}
+
+fn row(label: impl std::fmt::Display) -> ElementId {
+    ElementId::Name(format!("field-control-{label}").into())
+}
+
+#[gpui_kit::test]
+fn a_fade_picks_its_cues_and_shows_its_effect(cx: &mut TestAppContext) {
+    let music = sound("1", "Rain", "main");
+    let fade = cue_of("2", serde_json::json!({ "type": "volume", "targets": [], "action": "fade_stop" }));
+    let (music_id, fade_id) = (music.id, fade.id);
+    let (window, store, rx) = harness(vec![music, fade], |_| {}, cx);
+    select(&store, &[fade_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("targets")).is_some(), "revealed by its notice");
+        for id in ["select-targets", "select-action", "select-curve", "target-area"] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+        // Fade-out and stop: no target level.
+        assert!(window.try_find(row(t!("effect.target_level"))).is_none());
+        // The sound cue is the only one a fade can act on.
+        assert!(window.try_find(("target", 1usize)).is_none());
+        window.click(("target", 0usize), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Volume(volume) = &cue.kind else { panic!("a fade") };
+    assert_eq!(volume.targets, jq_show::Targets::Cues(vec![music_id]));
+}
+
+#[gpui_kit::test]
+fn a_stopwatch_cue_links_to_the_stopwatches(cx: &mut TestAppContext) {
+    let watch = cue_of("1", serde_json::json!({ "type": "stopwatch", "watch": "gone", "action": "start" }));
+    let id = watch.id;
+    let (window, store, _rx) = harness(vec![watch], |_| {}, cx);
+    select(&store, &[id], cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _subscription = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            opened
+                .set(*event == crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::Stopwatches));
+        })
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("watch")).is_some());
+        assert!(window.try_find("select-watch-action").is_some());
+        // No target cues for a stopwatch cue.
+        assert!(window.try_find("select-targets").is_none());
+        window.click("open-stopwatches", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(opened.get());
+}
+
+#[gpui_kit::test]
+fn the_pan_slider_follows_live_and_commits(cx: &mut TestAppContext) {
+    let pan = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));
+    let id = pan.id;
+    let (window, store, rx) = harness(vec![pan], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        // A press in the middle of the slider: pan 0, live while held, committed on release.
+        window.click("slider", cx);
+    })
+    .unwrap();
+    let requests: Vec<_> = rx.try_iter().collect();
+    let pans: Vec<_> = requests
+        .iter()
+        .filter_map(|request| match request {
+            Request::LiveCue(cue) => Some(("live", cue.clone())),
+            Request::Edit(op, _) => match op.as_ref() {
+                EditOp::UpdateCue { cue } => Some(("update", cue.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .map(|(kind, cue)| match cue.kind {
+            CueKind::Pan(pan) => (kind, (pan.pan * 100.0).round() / 100.0),
+            _ => panic!("a pan cue"),
+        })
+        .collect();
+    assert_eq!(pans.first().map(|(kind, _)| *kind), Some("live"), "{pans:?}");
+    assert_eq!(pans.last(), Some(&("update", 0.0)), "{pans:?}");
+    // The button swaps the slider for a number field.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("slider-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_none());
+        assert_eq!(window.find("slider-mode").label(), Some(t!("field.use_slider").as_str()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_goto_starts_its_target_when_told(cx: &mut TestAppContext) {
+    let goto = cue_of("2", serde_json::json!({ "type": "goto" }));
+    let id = goto.id;
+    let (window, store, rx) = harness(vec![wait("1"), goto], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("target")).is_some());
+        window.within("toggle-goto-start").click(("toggle", 1usize), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    assert!(matches!(sent.as_slice(), [cue] if matches!(&cue.kind, CueKind::GoTo(goto) if goto.start)));
+}
+
+#[gpui_kit::test]
+fn midi_and_osc_messages_are_added(cx: &mut TestAppContext) {
+    let midi = cue_of(
+        "1",
+        serde_json::json!({ "type": "midi", "messages": [{ "kind": "note_on", "channel": 3, "note": 60, "velocity": 9 }] }),
+    );
+    let osc = cue_of("2", serde_json::json!({ "type": "osc" }));
+    let (midi_id, osc_id) = (midi.id, osc.id);
+    let (window, store, rx) = harness(vec![midi, osc], |_| {}, cx);
+    select(&store, &[midi_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("midi-kind", 0usize)).is_some());
+        assert!(window.try_find(("midi-remove", 0usize)).is_some());
+        window.click("midi-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update") };
+    let CueKind::Midi(midi) = &cue.kind else { panic!("a MIDI cue") };
+    // The new one keeps the channel of the last.
+    assert_eq!(midi.messages[1], jq_show::MidiMessage::ProgramChange { channel: 3, program: 0 });
+
+    select(&store, &[osc_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("select-osc-device").is_some());
+        // No network devices yet: the link to create them.
+        assert!(window.try_find("osc-create-devices").is_some());
+        window.click("osc-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update") };
+    let CueKind::Osc(osc) = &cue.kind else { panic!("an OSC cue") };
+    assert_eq!(osc.messages.len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_main_tab_arranges_each_kind(cx: &mut TestAppContext) {
+    let playlist = cue_of("3", serde_json::json!({ "type": "playlist", "items": [] }));
+    let (first, second) = (wait("1"), wait("2"));
+    let sound_cue = sound("4", "Rain", "main");
+    let group = Cue::new(CueKind::Group(GroupCue::default()));
+    let ids = [first.id, second.id, playlist.id, sound_cue.id, group.id];
+    let (window, store, _rx) = harness(vec![first, second, playlist, sound_cue, group], |_| {}, cx);
+    // Two waits: their shared duration, without a title.
+    select(&store, &ids[..2], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("field.duration"))).is_some());
+    })
+    .unwrap();
+    // A sound cue and a playlist: their fades, without the end fade of sound cues.
+    select(&store, &ids[2..4], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("check.field.fade_in"))).is_some());
+        assert!(window.try_find(row(t!("check.field.fade_out"))).is_some());
+        assert!(window.try_find("switch-row-end_fade").is_none());
+        assert!(window.try_find("select-output").is_some());
+    })
+    .unwrap();
+    // A group: its start mode and its cues.
+    select(&store, &ids[4..], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("type.start"))).is_some());
+        assert!(window.try_find("edit-group").is_some());
+    })
+    .unwrap();
 }

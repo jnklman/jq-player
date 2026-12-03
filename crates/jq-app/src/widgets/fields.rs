@@ -9,15 +9,16 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::Checkbox as BaseCheckbox;
+use gpui_kit::base::{A11yDisabledExt, Checkbox as BaseCheckbox};
 use gpui_kit::component::Disableable;
 use gpui_kit::component::FocusableExt as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, Context, Div, ElementId, Entity, EventEmitter, Focusable, IntoElement, MouseButton,
-    SharedString, Subscription, TextAlign, Window, div, px, rgb,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, Focusable, IntoElement,
+    MouseButton, Role, SharedString, StyleRefinement, Subscription, TestSupportExt, TextAlign, Window, div,
+    px, rgb,
 };
 
 use super::controls::clickable;
@@ -56,6 +57,18 @@ pub fn checkbox(
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> BaseCheckbox {
     let label: SharedString = label.into();
+    checkbox_with(id, checked, disabled, label.clone(), label, on_change)
+}
+
+/// A [`checkbox`] whose label is `content` (a cue's number and title), `name` its accessible name.
+pub fn checkbox_with(
+    id: impl Into<ElementId>,
+    checked: bool,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    content: impl IntoElement,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> BaseCheckbox {
     let indicator = div()
         .flex()
         .flex_none()
@@ -72,7 +85,7 @@ pub fn checkbox(
     BaseCheckbox::new(id)
         .checked(checked)
         .disabled(disabled)
-        .accessibility_label(label.clone())
+        .accessibility_label(name.into())
         .on_change(move |state, _, window, cx| {
             on_change(state == gpui_kit::base::CheckboxState::Checked, window, cx);
             cx.stop_propagation();
@@ -86,7 +99,7 @@ pub fn checkbox(
         .text_color(rgb(color::FG_2))
         .when(!disabled, |this| this.cursor_pointer())
         .child(indicator)
-        .child(label)
+        .child(content)
 }
 
 /// An entry of a [`select`] (`Option` of `lib/options.ts`).
@@ -172,6 +185,8 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
         // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
         // is set here, so the trigger looks the same hovered or not (no `hover:` in `SimpleSelect`).
         .bg(rgb(color::BACKGROUND))
+        // A disabled button draws its text in `muted-foreground` at half its alpha; `disabled:text-fg-2`.
+        .when(disabled, |this| this.text_color(rgb(color::FG_2)))
         .font_weight(gpui_kit::FontWeight::NORMAL)
         .when(!disabled, |this| this.cursor_pointer())
         .child(
@@ -219,17 +234,215 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
 }
 
 /// The box of a text input (`input.svelte`): `min-h-8 w-full rounded-lg border border-input bg-background px-2.5
-/// text-sm`, disabled in `text-fg-2`.
-pub fn text_input(state: &Entity<InputState>, disabled: bool) -> Input {
-    Input::new(state)
-        .disabled(disabled)
-        .h(space(8.0))
-        .w_full()
-        .rounded(radius::LG)
-        .px(space(2.5))
-        .bg(rgb(color::BACKGROUND))
-        .text_size(text::SM.size)
-        .when(disabled, |this| this.text_color(rgb(color::FG_2)))
+/// text-sm`, disabled in `text-fg-2`. Style it like any element; see [`TextBox`].
+pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
+    TextBox { state: state.clone(), disabled, style: StyleRefinement::default(), label: None, suffix: None }
+}
+
+/// A text input: gpui-component's `Input` while it can be changed; while disabled, a still box in the input's look
+/// with its value (or placeholder) in it.
+///
+/// Built by hand for the disabled state: gpui-base draws a disabled input's text, placeholder and suffix at half
+/// their alpha, which no colour given to it can undo, where the web UI's disabled input only turns its text
+/// `text-fg-2` (`disabled:text-fg-2`, a locked inspector or dialog reads at full strength). The still box is what a
+/// disabled `<input>` is: not focusable, its text not selectable (`select-none`), announced as a disabled text input.
+#[derive(IntoElement)]
+pub struct TextBox {
+    state: Entity<InputState>,
+    disabled: bool,
+    style: StyleRefinement,
+    label: Option<SharedString>,
+    suffix: Option<AnyElement>,
+}
+
+impl Styled for TextBox {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl TextBox {
+    /// The accessible name.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// What goes at the box's right end (a number field's arrows and unit).
+    pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.suffix = Some(suffix.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for TextBox {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.disabled {
+            let mut input = Input::new(&self.state)
+                .h(space(8.0))
+                .w_full()
+                .rounded(radius::LG)
+                .px(space(2.5))
+                .bg(rgb(color::BACKGROUND))
+                .text_size(text::SM.size);
+            input.style().refine(&self.style);
+            let input = match self.label {
+                Some(label) => input.aria_label(label),
+                None => input,
+            };
+            return match self.suffix {
+                Some(suffix) => input.suffix(suffix).into_any_element(),
+                None => input.into_any_element(),
+            };
+        }
+        let state = self.state.read(cx);
+        let value = state.value();
+        let shown = if value.is_empty() { state.presentation().placeholder().clone() } else { value.clone() };
+        let mut still = div()
+            .id(("text-box", self.state.entity_id().as_u64()))
+            .role(Role::TextInput)
+            .when_some(self.label, |this, label| this.aria_label(label))
+            .aria_value(value.clone())
+            .flex()
+            .items_center()
+            .h(space(8.0))
+            .w_full()
+            .overflow_hidden()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(rgb(color::INPUT))
+            .px(space(2.5))
+            .bg(rgb(color::BACKGROUND))
+            .text_size(text::SM.size)
+            .whitespace_nowrap();
+        still.style().refine(&self.style);
+        still
+            // `disabled:text-fg-2` wins over the field's own colour (the cue number's `text-primary`).
+            .text_color(rgb(color::FG_2))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    // `placeholder:font-sans placeholder:text-xs placeholder:text-dim`.
+                    .when(value.is_empty(), |this| {
+                        this.font_family(crate::theme::font::SANS).text(text::XS).text_color(rgb(color::DIM))
+                    })
+                    .child(shown),
+            )
+            .children(self.suffix)
+            .a11y_disabled(true)
+            .test_support()
+            .into_any_element()
+    }
+}
+
+/// A text input whose entry is sent when it is left or Enter is pressed (an `<Input onchange>`: only a changed
+/// text). The text shown follows [`TextField::show`] while the field is not being typed in. For a field kept in a
+/// keyed state, as the inspector's rows keep theirs.
+pub struct TextField {
+    input: Entity<InputState>,
+    /// The accessible name.
+    name: SharedString,
+    /// The text from outside.
+    value: String,
+    disabled: bool,
+    mono: bool,
+    placeholder: SharedString,
+    /// The text last put into the input (a different one was typed and not yet committed).
+    synced: String,
+    on_change: Option<Rc<TextHandler>>,
+    _subscription: Subscription,
+}
+
+/// What a [`TextField`] calls with a changed text.
+type TextHandler = dyn Fn(String, &mut Window, &mut App);
+
+impl TextField {
+    pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.commit(window, cx);
+                    window.blur(cx);
+                }
+                InputEvent::Blur => this.commit(window, cx),
+                _ => {}
+            });
+        Self {
+            input,
+            name: name.into(),
+            value: String::new(),
+            disabled: false,
+            mono: false,
+            placeholder: SharedString::default(),
+            synced: String::new(),
+            on_change: None,
+            _subscription: subscription,
+        }
+    }
+
+    /// Calls `handler` with a changed text; replaces the handler set before. It runs inside this field's update.
+    pub fn on_change(&mut self, handler: impl Fn(String, &mut Window, &mut App) + 'static) {
+        self.on_change = Some(Rc::new(handler));
+    }
+
+    /// The placeholder and whether the text is in the monospaced font (`font-mono`).
+    pub fn configure(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        mono: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        }
+        if mono != self.mono {
+            self.mono = mono;
+            cx.notify();
+        }
+    }
+
+    /// The text from outside, shown unless the field is being typed in.
+    pub fn show(&mut self, text_: &str, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.value = text_.to_owned();
+        if disabled != self.disabled {
+            self.disabled = disabled;
+            cx.notify();
+        }
+        let current = self.input.read(cx).value();
+        if self.input.focus_handle(cx).is_focused(window) || current.as_ref() != self.synced {
+            return;
+        }
+        if current.as_ref() != text_ {
+            self.synced = text_.to_owned();
+            self.input.update(cx, |input, cx| input.set_value(text_.to_owned(), window, cx));
+        }
+    }
+
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().to_string();
+        self.synced = typed.clone();
+        if typed != self.value
+            && let Some(handler) = self.on_change.clone()
+        {
+            handler(typed, window, cx);
+        }
+    }
+}
+
+impl Render for TextField {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w_full().child(
+            text_input(&self.input, self.disabled)
+                .aria_label(self.name.clone())
+                .when(self.mono, |this| this.font_family(crate::theme::font::MONO)),
+        )
+    }
 }
 
 /// What a [`NumberField`] says.
@@ -306,6 +519,8 @@ impl NumberField {
                     window.blur(cx);
                 }
                 InputEvent::Blur => this.commit(window, cx),
+                // Emptied or no longer empty: the placeholder's font (see `render`).
+                InputEvent::Change => cx.notify(),
                 _ => {}
             });
         Self {
@@ -357,6 +572,14 @@ impl NumberField {
         if let Some(handler) = self.on_change.clone() {
             handler(next, window, cx);
         }
+    }
+
+    /// Takes the focus, its text selected (to type over it).
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     }
 
     /// The value from the show, shown unless the field is being typed in; `disabled` takes the arrows away.
@@ -450,7 +673,9 @@ impl Render for NumberField {
         let unit = self.unit.clone().filter(|_| !shows_arrows).map(|unit| {
             div().pr(space(0.5)).text(text::XS).text_color(rgb(color::DIM)).whitespace_nowrap().child(unit)
         });
-        let suffix = div().flex().flex_none().items_center().justify_center().min_w(space(4.0));
+        // The text's `pr-1` before the cell of the unit and the arrows (`grid shrink-0 place-items-center`).
+        let suffix =
+            div().flex().flex_none().items_center().justify_center().min_w(space(4.0)).ml(space(1.0));
         div()
             .id("number-field")
             .w_full()
@@ -462,7 +687,17 @@ impl Render for NumberField {
                 text_input(&self.input, self.disabled)
                     .aria_label(self.name.clone())
                     .pr(space(1.0))
-                    .when(self.unit.is_some(), |this| this.mono().text_size(px(13.0)))
+                    .when(self.unit.is_some(), |this| {
+                        // The value in `font-mono text-[13px]`; empty, the placeholder in the input's `font-sans
+                        // text-xs` (gpui-base draws a placeholder in the input's own font, and "unchanged" in the
+                        // mono would run into the unit).
+                        let this = this.text_right();
+                        if self.input.read(cx).value().is_empty() {
+                            this.text(text::XS)
+                        } else {
+                            this.mono().text_size(px(13.0))
+                        }
+                    })
                     .suffix(suffix.children(arrows).children(unit)),
             )
     }
@@ -491,5 +726,41 @@ mod tests {
         assert_eq!(with_missing(choices.clone(), Some(&"ALSA".to_owned()), "gone").len(), 2);
         let kept = with_missing(choices, Some(&"JACK".to_owned()), "JACK (gone)");
         assert_eq!(kept.last().map(|choice| choice.label.as_ref()), Some("JACK (gone)"));
+    }
+
+    struct Boxes {
+        name: Entity<InputState>,
+        empty: Entity<InputState>,
+    }
+
+    impl Render for Boxes {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(text_input(&self.name, true).aria_label("Name"))
+                .child(text_input(&self.empty, true).aria_label("Empty"))
+        }
+    }
+
+    /// A disabled text input is a still box: announced as a disabled text input with its value, the placeholder shown
+    /// where it is empty, nothing to focus.
+    #[gpui_kit::test]
+    fn a_disabled_input_is_a_still_box(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::{TestQueryExt, TestWindowExt};
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| Boxes {
+            name: cx.new(|cx| InputState::new(window, cx).default_value("Show")),
+            empty: cx.new(|cx| InputState::new(window, cx).placeholder("none")),
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let name = window.find_by_label("Name");
+            assert_eq!(
+                (name.role(), name.disabled(), name.value()),
+                (Some(Role::TextInput), Some(true), Some("Show"))
+            );
+            assert_eq!(window.find_by_label("Empty").value(), Some(""));
+            assert!(window.focused(cx).is_none());
+        })
+        .unwrap();
     }
 }

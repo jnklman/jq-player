@@ -179,6 +179,32 @@ pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
         .cursor_pointer()
 }
 
+/// A link-like button (`variant="link"`, `min-h-0 p-0`): `label` in `text-primary` at `size`, underlined while
+/// hovered, `rounded-xs`; disabled at 45 %.
+pub fn link(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    size: text::Size,
+    enabled: bool,
+    cx: &App,
+) -> Button {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
+    button(ElementId::Name(id.clone()), color::PRIMARY, None, cx)
+        .group(id.clone())
+        .rounded(radius::XS)
+        .accessibility_label(label.clone())
+        .disabled(!enabled)
+        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+        .child(
+            div()
+                .id(ElementId::Name(format!("{id}-label").into()))
+                .text(size)
+                .when(enabled, |this| this.group_hover(id, |style| style.underline()))
+                .child(label),
+        )
+}
+
 /// What an [`outline`] button shows:`text-[13px] gap-1.5` in a row. gpui-component's `Button` lays out its
 /// children in a row of its own with `text-sm` and `gap-2`, which the button's style does not reach, so the content
 /// brings its size and gap along: give the button this one child.

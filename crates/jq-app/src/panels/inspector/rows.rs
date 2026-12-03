@@ -12,10 +12,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::Easing;
+use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ElementId, FontWeight, MouseButton, Pixels, Role,
-    SharedString, TestSupportExt, Window, canvas, div, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, MouseButton,
+    Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_show::{Cue, Repeat};
 
@@ -23,10 +24,10 @@ use super::edit::{CueEdit, Patch, Shared, patch};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::options::{CountKind, count_kind, count_of};
-use crate::theme::{StyleExt, alpha, color, space, text};
+use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
-    Choice, NumberField, NumberSpec, Tip, TipExt, Toggle, ToggleLook, icon, select_or, switch,
-    toggle_group_with,
+    Choice, NumberField, NumberSpec, TextField, Tip, TipExt, Toggle, ToggleLook, icon, outline,
+    outline_content, select_or, switch, toggle_group_with,
 };
 
 /// The width of the label column (`7rem`).
@@ -358,6 +359,23 @@ pub fn switch_row(
     cx: &mut App,
 ) -> FieldRow {
     let label: SharedString = label.into();
+    let line = switch_line(rows, key, label.clone(), sentence, checked, on_change, window, cx);
+    FieldRow::new(label).child(line)
+}
+
+/// A switch with its sentence, the whole line a label around it (`<Label class="min-h-8 font-normal
+/// text-fg-2"><Switch />sentence</Label>`): `name` is the switch's accessible name; " (mixed)" when the cues differ.
+#[allow(clippy::too_many_arguments)]
+pub fn switch_line(
+    rows: &Rows,
+    key: &'static str,
+    name: impl Into<SharedString>,
+    sentence: impl Into<SharedString>,
+    checked: Shared<bool>,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let mixed = checked.is_mixed();
     let on = checked == Shared::Same(true);
     let on_change = Rc::new(on_change);
@@ -367,7 +385,7 @@ pub fn switch_row(
         format!("switch-{key}"),
         on,
         false,
-        label.clone(),
+        name.into(),
         move |next, window, cx| {
             if !locked {
                 toggle(next, window, cx)
@@ -377,7 +395,7 @@ pub fn switch_row(
         cx,
     )
     .disabled(locked);
-    let line = div()
+    div()
         .id(ElementId::Name(format!("switch-row-{key}").into()))
         .flex()
         .min_h(space(8.0))
@@ -401,8 +419,49 @@ pub fn switch_row(
                     .text_color(rgb(color::MUTED_FOREGROUND))
                     .child(format!("({})", t!("field.mixed"))),
             )
-        });
-    FieldRow::new(label).child(line)
+        })
+        .into_any_element()
+}
+
+/// The `sm` outline button of a row (`<Button size="sm" class="self-start">`): `min-h-7 rounded-md px-2.5 text-xs`.
+pub fn small_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    cx: &App,
+) -> Button {
+    let label: SharedString = label.into();
+    outline(id, enabled, cx)
+        .accessibility_label(label.clone())
+        .min_h(space(7.0))
+        .px(space(2.5))
+        .rounded(radius::MD)
+        .child(outline_content().text(text::XS).child(label))
+}
+
+/// A short hint in a colour of warning (`text-xs text-stop-soft`): a target that is gone.
+pub fn warning(text_: impl Into<SharedString>) -> Div {
+    div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_.into())
+}
+
+/// A row with a single-choice toggle group of `items` (`ToggleGroup.Root type="single" variant="outline"
+/// size="sm"`) named `name`, the group as wide as its items. `key` tells it apart.
+#[allow(clippy::too_many_arguments)]
+pub fn toggle_row<T: Copy + PartialEq + 'static>(
+    rows: &Rows,
+    key: &str,
+    label: SharedString,
+    name: SharedString,
+    items: Vec<Toggle<T>>,
+    value: Option<T>,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldRow {
+    let look = ToggleLook { small: true, disabled: rows.locked };
+    let group = toggle_group_with(format!("toggle-{key}"), items, value, look, on_change, window, cx)
+        .aria_label(name);
+    FieldRow::new(label).child(div().flex().child(group))
 }
 
 /// A number field's settings in a [`number_row`] (`NumberRow`'s props).
@@ -479,14 +538,16 @@ pub fn number_row(
 }
 
 /// The number field `key` names, kept with the element tree (made the first time it is drawn).
-fn number_field(
-    key: &str,
-    name: SharedString,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui_kit::Entity<NumberField> {
+pub fn number_field(key: &str, name: SharedString, window: &mut Window, cx: &mut App) -> Entity<NumberField> {
     window.use_keyed_state(ElementId::Name(key.to_owned().into()), cx, |window, cx| {
         NumberField::new(name, NumberSpec { step: 1.0, ..NumberSpec::default() }, window, cx)
+    })
+}
+
+/// The text field `key` names, kept with the element tree (made the first time it is drawn).
+pub fn text_field(key: &str, name: SharedString, window: &mut Window, cx: &mut App) -> Entity<TextField> {
+    window.use_keyed_state(ElementId::Name(key.to_owned().into()), cx, |window, cx| {
+        TextField::new(name, window, cx)
     })
 }
 
