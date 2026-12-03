@@ -374,17 +374,19 @@ fn on_click(
     }
 }
 
-/// `cueRow`: fixed height, the bottom line, the default cursor.
+/// `cueRow`: fixed height, room for the bottom line ([`row_lines`]), the default cursor.
 fn row_box(id: ElementId, height: f32) -> Stateful<Div> {
-    grid(div())
-        .id(id)
-        .relative()
-        .w_full()
-        .h(px(height))
-        .flex_none()
-        .border_b_1()
-        .border_color(rgb(color::ROW_LINE))
-        .py(space(1.5))
+    grid(div()).id(id).relative().w_full().h(px(height)).flex_none().pt(space(1.5)).pb(space(1.5) + px(1.0))
+}
+
+/// A row's lines: the bottom one (`border-b border-row-line`) and, for a scene marker, the top one
+/// (`border-t-line-strong`). Not CSS borders: GPUI paints those after the children, over the chain lines that run
+/// across them; these go in after the row's backgrounds and before its content.
+fn row_lines(top: bool) -> impl Iterator<Item = Div> {
+    let at = |this: Div, colour: u32| this.absolute().left_0().right_0().h(px(1.0)).bg(rgb(colour));
+    top.then(|| at(div().top_0(), color::LINE_STRONG))
+        .into_iter()
+        .chain(std::iter::once(at(div().bottom_0(), color::ROW_LINE)))
 }
 
 /// The cue colour as a stripe on the left (`from-(--cue-color) from-[8px]`), under everything else.
@@ -392,9 +394,9 @@ fn stripe(colour: Option<u32>) -> Option<Div> {
     colour.map(|colour| div().absolute().top_0().bottom_0().left_0().w(px(8.0)).bg(rgb(colour)))
 }
 
-/// The playhead row's frame (`inset-ring inset-ring-primary`).
+/// The playhead row's frame (`inset-ring inset-ring-primary`), inside the bottom line.
 fn head_frame() -> Div {
-    div().absolute().top_0().bottom_0().left_0().right_0().border_1().border_color(rgb(color::PRIMARY))
+    div().absolute().top_0().bottom(px(1.0)).left_0().right_0().border_1().border_color(rgb(color::PRIMARY))
 }
 
 fn chain_colour(waiting: bool) -> Hsla {
@@ -404,9 +406,27 @@ fn chain_colour(waiting: bool) -> Hsla {
 /// The x of a chain line's middle in a row: the column's left plus the SVG's 6 px.
 const CHAIN_X: f32 = LEFT + 6.0;
 
-/// A vertical chain line from `top` to `bottom` (1.5 px, as the SVG strokes it).
-fn line(top: f32, bottom: f32, colour: Hsla) -> Div {
-    div().absolute().left(px(CHAIN_X - 0.75)).top(px(top)).w(px(1.5)).h(px(bottom - top)).bg(colour)
+/// A vertical chain line from `top` to `bottom`, stroked 1.5 px wide as the SVG does: a path, smoothed like the
+/// browser's stroke (a 1.5 px quad comes out a pixel thin).
+fn line(top: f32, bottom: f32, colour: Hsla) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x = bounds.origin.x + px(6.0);
+            let mut path = PathBuilder::stroke(px(1.5));
+            path.move_to(point(x, bounds.origin.y));
+            path.line_to(point(x, bounds.origin.y + px(bottom - top)));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour);
+            }
+        },
+    )
+    .absolute()
+    .left(px(LEFT))
+    .top(px(top))
+    .w(px(12.0))
+    .h(px(bottom - top))
+    .into_any_element()
 }
 
 /// The dot a chain starts at (`<circle r="2.5">`).
@@ -470,21 +490,21 @@ fn chains(look: &CueLook) -> Vec<AnyElement> {
         let colour = chain_colour(arrow.waiting);
         let start = MIDDLE - CUE_ROW;
         drawn.push(dot(start, colour).into_any_element());
-        drawn.push(line(start, start + 45.0, colour).into_any_element());
+        drawn.push(line(start, start + 45.0, colour));
         drawn.push(head(start + 46.0, colour));
         drawn.push(arrow_label(arrow, start + 24.0).into_any_element());
     }
     if let Some(waiting) = look.through {
         // From a scene marker above: a line from the top with the head.
         let colour = chain_colour(waiting);
-        drawn.push(line(0.0, 21.0, colour).into_any_element());
+        drawn.push(line(0.0, 21.0, colour));
         drawn.push(head(22.0, colour));
     }
     if let Some(arrow) = &look.outgoing_to_scene {
         // To the scene marker below, which carries the chain on.
         let colour = chain_colour(arrow.waiting);
         drawn.push(dot(MIDDLE, colour).into_any_element());
-        drawn.push(line(MIDDLE, MIDDLE + 24.0, colour).into_any_element());
+        drawn.push(line(MIDDLE, MIDDLE + 24.0, colour));
         drawn.push(arrow_label(arrow, MIDDLE + 12.0).into_any_element());
     }
     drawn
@@ -677,6 +697,7 @@ pub fn cue_row(i: usize, look: &CueLook, editing: bool, store: &Entity<Store>) -
         .aria_selected(look.selected)
         .when_some(background, |this, background| this.bg(rgb(background)))
         .children(stripe(look.color))
+        .children(row_lines(false))
         .when(look.head, |this| this.child(head_frame()))
         .child(cell(Col::Chain))
         .child(
@@ -779,14 +800,10 @@ pub fn scene_row(
         .role(Role::Row)
         .aria_label(look.title.clone())
         .aria_selected(look.selected)
-        .border_t_1()
-        .border_color(rgb(color::ROW_LINE))
-        .child(
-            // The top line is `border-t-line-strong`; the bottom one stays `row-line`.
-            div().absolute().top(px(-1.0)).left_0().right_0().h(px(1.0)).bg(rgb(color::LINE_STRONG)),
-        )
+        .pt(space(1.5) + px(1.0))
         .child(div().absolute().top_0().bottom_0().left(px(8.0)).right_0().bg(rgb(tinted)))
         .children(stripe(look.color))
+        .children(row_lines(true))
         .child(cell(Col::Chain))
         .child(
             cell(Col::Mark)
@@ -818,9 +835,9 @@ pub fn scene_row(
                 }),
         )
         .child(handle(editing))
-        // Inside the top border: from the row's top (or where the stuck copy draws it back to) to its bottom.
+        // From the row's top (or where the stuck copy draws it back to) to its bottom, over both lines.
         .when_some(look.through.filter(|_| cut < SCENE_ROW), |this, waiting| {
-            this.child(line(cut - 1.0, SCENE_ROW - 1.0, chain_colour(waiting)))
+            this.child(line(cut, SCENE_ROW, chain_colour(waiting)))
         })
         .on_click(on_click(store, look.id, true, editing))
         .test_support()
@@ -831,6 +848,7 @@ pub fn end_row(at_end: bool) -> impl IntoElement {
     row_box("end".into(), CUE_ROW)
         .role(Role::Row)
         .aria_label(t!("cuelist.end"))
+        .children(row_lines(false))
         .when(at_end, |this| this.bg(rgb(color::ROW_NEXT)).child(head_frame()))
         .child(cell(Col::Chain))
         .child(
