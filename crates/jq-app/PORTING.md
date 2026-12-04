@@ -246,8 +246,8 @@ to one cue), the group dialog behind "Edit cues …" (the button does nothing ye
 (`lib/draftHistory.ts`).
 
 Known differences: no error boundary (a panic in GPUI ends the process; the native code must not panic instead);
-the colour field is a palette and a hex field in the popover where the web UI opens the system's colour dialog
-(`<input type="color">`); a dropdown that fits on neither side of its trigger stays on its own side and scrolls where bits-ui
+the colour field draws its own picker in the popover (a saturation/brightness area, a hue slider, presets and a hex
+field) where the web UI opens the system's colour dialog (`<input type="color">`); a dropdown that fits on neither side of its trigger stays on its own side and scrolls where bits-ui
 would take the side with more room; in the linked box the "unlink" glyph sits after the text block, not inline at the end of
 its last line; the notices' caret swaps up/down instead of rotating; a number field with a unit shows its arrows only
 while focused. Step 2a: the slider's thumb grows (12 → 13.8 px) where shadcn scales it; the cue filter's placeholder

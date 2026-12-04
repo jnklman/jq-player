@@ -697,6 +697,9 @@ const en = {
   'selmode.linked': 'Selection and playhead linked',
   // Fields and layout
   'field.color': 'Color',
+  'field.color_area': 'Saturation and brightness',
+  'field.color_area_value': 'Saturation {saturation} %, brightness {brightness} %',
+  'field.hue': 'Hue',
   'field.mixed': 'mixed',
   'field.enter_value': 'Enter value',
   'field.use_slider': 'Use slider',

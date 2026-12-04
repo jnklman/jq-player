@@ -67,7 +67,7 @@ impl InspectorBody {
                         value.shown().flatten(),
                         mixed,
                         locked,
-                        move |next, _, cx| {
+                        move |next, cx| {
                             setter.set(patch(move |cue| cue.color = next.clone()), false, cx);
                         },
                         window,

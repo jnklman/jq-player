@@ -698,6 +698,9 @@ const de: Record<MessageKey, string> = {
   'selmode.linked': 'Auswahl und Playhead verbunden',
   // Fields and layout
   'field.color': 'Farbe',
+  'field.color_area': 'Sättigung und Helligkeit',
+  'field.color_area_value': 'Sättigung {saturation} %, Helligkeit {brightness} %',
+  'field.hue': 'Farbton',
   'field.mixed': 'gemischt',
   'field.enter_value': 'Wert eingeben',
   'field.use_slider': 'Schieberegler verwenden',
