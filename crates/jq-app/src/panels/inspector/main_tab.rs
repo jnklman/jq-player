@@ -1,10 +1,10 @@
 //! The first tab: what the cue type itself does (`tabs/MainTab.svelte`). With several cues: what they share of it
 //! (all sound cues, all playlists, or several cues of one type).
 //!
-//! Ported: the fades of mixed sound and playlist cues ([`super::fades`]), a group's fields (`GroupFields.svelte`),
-//! control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect of waits and of several cues of one
-//! type ([`super::effect`]), and the output of sound and playlist cues. Sound and playlist cues' own fields
-//! (`SoundMain`, `PlaylistMain`) and "other cues on start" (`OthersGroup`) come with step 2b and show nothing yet.
+//! Sound cues ([`super::sound_main`]), playlists ([`super::playlist_main`]), the fades of mixed sound and playlist cues
+//! ([`super::fades`]), a group's fields (`GroupFields.svelte`), control cues ([`super::control_main`]), MIDI, OSC and
+//! go-to cues, the effect of waits and of several cues of one type ([`super::effect`]); then the output of sound and
+//! playlist cues and, for cues with media, "other cues on start" ([`super::others_group`]).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, Window, div, rgb};
@@ -17,8 +17,11 @@ use super::fades::fade_rows;
 use super::goto::{goto_fields, target_choices};
 use super::midi_fields::midi_fields;
 use super::osc_fields::osc_fields;
+use super::others_group::others_group;
+use super::playlist_main::playlist_main;
 use super::rows::{FieldGroup, FieldRow, Rows, select_row};
-use super::tabs::has_audio;
+use super::sound_main::sound_main;
+use super::tabs::{has_audio, plays_media};
 use crate::control::is_control;
 use crate::i18n::t;
 use crate::options::output_choices;
@@ -57,18 +60,18 @@ pub fn main_tab(
     };
     let same_type = cues.iter().all(|cue| cue.kind.type_name() == first.kind.type_name());
     let single = edit.single();
-    let target_missing = single.is_some_and(|cue| {
-        store
-            .read(cx)
-            .show
-            .as_ref()
-            .and_then(|show| show.info(cue.id))
-            .is_some_and(|info| info.target_missing)
-    });
+    // What the backend found out about the one cue.
+    let info =
+        single.and_then(|cue| store.read(cx).show.as_ref().and_then(|show| show.info(cue.id)).cloned());
+    let target_missing = info.as_ref().is_some_and(|info| info.target_missing);
     let mut groups = Vec::new();
     match (&first.kind, single.map(|cue| &cue.kind)) {
-        // `SoundMain` and `PlaylistMain` come with step 2b of the port.
-        (CueKind::Sound(_) | CueKind::Playlist(_), _) if same_type => {}
+        (CueKind::Sound(_), _) if same_type => {
+            groups.extend(sound_main(edit, rows, store, info.as_ref(), window, cx));
+        }
+        (CueKind::Playlist(_), _) if same_type => {
+            groups.extend(playlist_main(edit, rows, store, info.as_ref(), window, cx));
+        }
         _ if cues.iter().all(has_audio) => {
             groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(edit, rows, None, window, cx)));
         }
@@ -116,7 +119,9 @@ pub fn main_tab(
         );
         groups.push(FieldGroup::new(label).row(row));
     }
-    // "Other cues on start" (`OthersGroup`) comes with step 2b of the port.
+    if cues.iter().all(plays_media) {
+        groups.push(others_group(edit, rows, store, window, cx));
+    }
     groups
 }
 

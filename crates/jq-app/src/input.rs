@@ -58,6 +58,11 @@ pub fn parse_clock(text: &str) -> Option<f64> {
     })
 }
 
+/// Seconds rounded to whole milliseconds (`roundMs`).
+pub fn round_ms(secs: f64) -> f64 {
+    (secs * 1000.0).round() / 1000.0
+}
+
 /// `value` within `min`…`max` (either may be left out).
 pub fn clamp(value: f64, min: Option<f64>, max: Option<f64>) -> f64 {
     let value = min.map_or(value, |min| value.max(min));

@@ -124,6 +124,8 @@ pub struct CueInfo {
     pub case_mismatch: Option<String>,
     /// Positions and fade times that do not fit the file.
     pub timing: Vec<Timing>,
+    /// Per playlist item, in order: its start and end that do not fit its file.
+    pub item_timing: Vec<Vec<Timing>>,
     /// The file's length is still being read.
     pub probing: bool,
     /// The file is still being copied into the media folder.
@@ -389,6 +391,8 @@ pub struct Preview {
     pub cue: CueId,
     pub playing: bool,
     pub progress: f64,
+    /// Where in the file it plays, seconds.
+    pub position: f64,
 }
 
 /// A stopwatch in `RuntimeState.stopwatches`: whole seconds as shown.

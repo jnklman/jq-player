@@ -1,7 +1,9 @@
 //! Derived facts of a cue that several regions show, as `app/src/lib/cue.ts`, `advance.ts` (the chain arrows'
 //! labels) and `speed.ts` (rate and transposition) word them.
 
-use jq_show::{AdvanceAt, Cue, CueKind, LoopMode, SecondTrigger, Speed};
+use jq_show::{
+    AdvanceAt, Cue, CueKind, ItemOverrides, LoopMode, OthersAction, PlaylistItem, SecondTrigger, Speed,
+};
 
 use crate::format::number;
 use crate::i18n::t;
@@ -19,6 +21,37 @@ pub fn cue_label(cue: &Cue) -> String {
     }
     let title = if cue.title.is_empty() { t!("cue.untitled") } else { cue.title.clone() };
     t!("cue.quoted", title = title)
+}
+
+/// How a cue's effect on the others is named (`othersLabels`).
+pub fn others_label(effect: OthersAction) -> String {
+    match effect {
+        OthersAction::None => t!("others.none"),
+        OthersAction::FadeStop => t!("others.fade_stop"),
+        OthersAction::Duck => t!("others.duck"),
+    }
+}
+
+/// Whether a playlist item plays with any setting of its own (`hasOverrides`); a gain or start of 0 is none.
+pub fn has_overrides(item: &PlaylistItem) -> bool {
+    item.overrides != ItemOverrides::default()
+}
+
+/// The playlist's items with `change` made to item `at`'s own settings; `None`: all of them back to the playlist's
+/// (`withItem`).
+pub fn with_item(
+    items: &[PlaylistItem],
+    at: usize,
+    change: Option<&dyn Fn(&mut ItemOverrides)>,
+) -> Vec<PlaylistItem> {
+    let mut items = items.to_vec();
+    if let Some(item) = items.get_mut(at) {
+        match change {
+            Some(change) => change(&mut item.overrides),
+            None => item.overrides = ItemOverrides::default(),
+        }
+    }
+    items
 }
 
 /// The other cues linked with `cue`, in list order (`linkedCues`; `all` with groups' cues).
@@ -230,6 +263,21 @@ mod tests {
         assert_eq!(vamp_spans(&music, None), vec![(0.2, 0.3)]);
         let pass = Pass { pass: 2, count: None, vamp: None };
         assert!(pass_label(&pass).contains("2/∞"));
+    }
+
+    #[test]
+    fn an_item_has_settings_of_its_own_or_not() {
+        let items = vec![PlaylistItem::new("a.wav"), PlaylistItem::new("b.wav")];
+        assert!(!has_overrides(&items[0]));
+        let mut zero = items[0].clone();
+        zero.overrides.gain_db = 0.0;
+        assert!(!has_overrides(&zero), "a gain of 0 is the playlist's");
+        let changed = with_item(&items, 1, Some(&|own: &mut ItemOverrides| own.rate = Some(90.0)));
+        assert!(!has_overrides(&changed[0]) && has_overrides(&changed[1]));
+        assert_eq!(changed[1].file, "b.wav");
+        let reset = with_item(&changed, 1, None);
+        assert_eq!(reset, items);
+        assert_eq!(with_item(&items, 5, None), items, "no such item");
     }
 
     #[test]

@@ -117,8 +117,9 @@ cut, paste and its menu, duplicate, delete, link menu, group/ungroup, renumber, 
 edit-mode shortcuts (Ctrl+Z/Y/C/X/V/A, Delete), the actions on the selected cue.
 
 Open:
-- Adding sound and playlist cues and "from the library": entries and the Sound button are there but do nothing
-  (they need the file picker and the library dialog).
+- Adding "from the library": the entries are there but do nothing (they need the library dialog). Adding sound and
+  playlist cues (the menu entries and the Sound button) picks files (`commands::add_files`, `media::pick_audio` and
+  `import_audio`).
 - Context menu (`CueMenu.svelte`).
 - Drag and drop of rows (reorder, into groups) and dropping files (`lib/fileDrop.ts`, `lib/sortable.ts`).
 - Cue hotkeys (shown as badges, not taken as keys).
@@ -206,7 +207,10 @@ click), checked against the shadcn classes.
 (`EffectRows`, `ExitLoopFields`), `fades.rs` (`FadeRows`), `goto.rs` (`GoToFields`), `midi_fields.rs` (`MidiFields`,
 `MidiMessageFields`), `osc_fields.rs` (`OscFields`); `options.rs` (`lib/options.ts`: outputs, loop/repeat counts,
 group modes, actions, curves), `control.rs` (`lib/control.ts`: target modes, positions, pan curves), `midi.rs`
-(`lib/midi.ts`: message kinds, MSC commands), `osc.rs` (`lib/osc.ts`: typed arguments).
+(`lib/midi.ts`: message kinds, MSC commands), `osc.rs` (`lib/osc.ts`: typed arguments); `sound_main.rs` (`SoundMain`),
+`playlist_main.rs` (`PlaylistMain`), `item_overrides.rs` (`ItemOverrides`), `others_group.rs` (`OthersGroup`),
+`widgets/mark_list.rs` (`MarkList`), `sound_times.rs` (next mark, next vamp, tidy marks), `media.rs` (`pickAudio`,
+`importAudio`), `commands.rs` (`replaceSoundFile`, `replacePlaylistFile`, `addToPlaylist`).
 
 Step 1, the shell, is done: the panel title; "locked" with its tooltip in show mode; Preview/Stop for one sound cue
 with a file (pressed while previewed, tooltip with the bound keys, fire and forget); "Click a cue …" without one;
@@ -238,16 +242,33 @@ named as missing) and "select only" / "select and start". `MidiFields`: "to <out
 list), remove, "+ Message" (a copy of the last one's channel). `OscFields`: the device (or none) with "create
 devices", per message address and arguments in mono (typed as `1`, `1.0`, `"text"`), remove, "+ Message".
 
-Open: `SoundMain`, `PlaylistMain`, `OthersGroup` (step 2b), `ItemOverrides`, `Normalization`, "other cues on start";
-`SoundTab`, `FlowTab`, `TriggerTab`, `NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`, `MarkList`,
+Step 2b, the main tab of sound and playlist cues, is done. `SoundMain`: the file (name read-only with the path as
+tooltip, "Choose file" for a placeholder, replace with the retitle question), the range with its timing warnings
+(start/end, for several cues the shared range), `FadeRows`, loop count and delay, the vamps (start/end, remove,
+"+ Vamp" at the next free place), the marks (`MarkList`: mono fields, remove, "+ Mark" at the preview's position or
+after the last mark, with its tooltip). `PlaylistMain`: the items with number (a warning while the file is missing),
+name with the path or "missing" as tooltip, `ItemOverrides` (tinted while an item has settings of its own; the
+popover with its own start, end, fades, curve, volume, pitch, rate, reset), replace, up, down, remove, "+ Item"; the
+count; gap, repeat, shuffle; the fades with the per-item hint. `OthersGroup` for every cue with media: the show's
+default or an effect of its own, with fade, scope and reduction for one cue. Picking files: the copy question
+(Cancel / Don't copy / Copy), `ClashDialog`, the retitle question; questions from a region go through `Store::ask`
+(`StoreEvent::Ask`, answered by the main view's dialog host).
+
+Open: the waveform in `SoundMain` (and `openWaveform`, see Waveform), `Normalization`;
+`SoundTab`, `FlowTab`, `TriggerTab`, `NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`,
 `MidiLabel`, `KeyCapture`; the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
 ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
 (`lib/draftHistory.ts`).
 
 Known differences: no error boundary (a panic in GPUI ends the process; the native code must not panic instead);
+a count row (loop, repeat) is always as tall as its number field, where the web UI's grows by 4 px when "n times"
+shows the field;
 the colour field draws its own picker in the popover (a saturation/brightness area, a hue slider, presets and a hex
-field) where the web UI opens the system's colour dialog (`<input type="color">`); a dropdown that fits on neither side of its trigger stays on its own side and scrolls where bits-ui
+field) where the web UI opens the system's colour dialog (`<input type="color">`); the file picker (GPUI's
+`prompt_for_paths`) offers every file, not only audio, and does not start in the folder last picked from (it is
+stored with `set_audio_dir` as the web UI does); the item overrides popover reads the cue's draft, so it follows
+edits made while it is open; a dropdown that fits on neither side of its trigger stays on its own side and scrolls where bits-ui
 would take the side with more room; in the linked box the "unlink" glyph sits after the text block, not inline at the end of
 its last line; the notices' caret swaps up/down instead of rotating; a number field with a unit shows its arrows only
 while focused. Step 2a: the slider's thumb grows (12 → 13.8 px) where shadcn scales it; the cue filter's placeholder
@@ -267,7 +288,8 @@ The stand-in `panels/empty.rs` is gone.
 ### Waveform (`waveform/`) — open
 
 `Waveform`, `WaveformTimeline`, `WaveformTimes`, `WaveformDialog`, peak tiles (`lib/peakTiles.svelte.ts`,
-`lib/waveformCanvas.ts`).
+`lib/waveformCanvas.ts`); in the inspector the waveform of `SoundMain` (between the file and the range) and
+`openWaveform` (the waveform dialog).
 
 ## Dialogs and other screens — partial
 
@@ -285,8 +307,12 @@ the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`) comes with
 
 Open: `Welcome` (no show open), `settings/` (all tabs: device, routing, media, MIDI, OSC, remote, library, shortcuts,
 show, UI), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
-`AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `ClashDialog`, `GroupDialog`, `LeaveDialog`,
-the remaining uses of `QuestionDialog`, file pickers.
+`AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`, `LeaveDialog`,
+the remaining uses of `QuestionDialog`, the other file pickers.
+
+Done as well: `ClashDialog` (`dialogs/clash.rs`: per file rename / use existing / skip, "for all" with several,
+Cancel, Apply focused, Esc cancels) and questions asked from async flows (`Store::ask`, `Store::ask_clashes`), the
+audio file picker (`media::pick_audio`).
 
 ## Layout and windows — partial
 

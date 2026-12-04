@@ -138,12 +138,17 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
 /// text-foreground`; disabled at 45 %. The caller gives the size (`min-h-8 px-3`, `sm`: `min-h-7 rounded-md px-2.5`,
 /// `icon-sm`: `size-7 rounded-md`) and one child (see [`outline_content`]).
 pub fn ghost(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
+    ghost_with(id, enabled, color::MUTED_FOREGROUND, cx)
+}
+
+/// A [`ghost`] button resting in `foreground` instead (`text-primary`, `text-stop-soft`).
+pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: &App) -> Button {
     Button::new(id)
         .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(transparent_black())
-                .foreground(rgb(color::MUTED_FOREGROUND).into())
+                .foreground(rgb(foreground).into())
                 .hover(rgb(color::ACCENT).into())
                 .active(rgb(color::ACCENT).into())
                 .hover_foreground(rgb(color::FOREGROUND).into()),

@@ -13,6 +13,8 @@ use jq_show::CueId;
 
 use crate::bridge::Inbox;
 use crate::dialogs::DialogKind;
+use crate::dialogs::clash::{Choices, Clash};
+use crate::dialogs::question::Ask;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{RunState, ShowModel};
 use crate::notices::{Shelf, WARNING_TIME};
@@ -34,6 +36,17 @@ pub struct Store {
     pub selection: Selection,
     /// Waiting for the view of the revision a command answered with.
     after_edit: Vec<(u64, AfterEdit)>,
+    /// Questions waiting for the main view to put them on screen (`ui.question`, `ui.clashQuestion`).
+    pub asked: Vec<Asked>,
+}
+
+/// A question a region asks the operator, with where its answer goes; a dialog closed without an answer drops the
+/// sender, which reads as no answer.
+pub enum Asked {
+    /// `ask`: the index of the answer.
+    Question(Ask, async_channel::Sender<usize>),
+    /// `askClashes`: a choice per clashing file, `None` if cancelled.
+    Clashes(Vec<Clash>, async_channel::Sender<Option<Choices>>),
 }
 
 /// How the cue list scrolls to a row.
@@ -55,6 +68,8 @@ pub enum StoreEvent {
     FocusGoto,
     /// Open this dialog (the main view does, on the window's dialog host).
     OpenDialog(DialogKind),
+    /// A question waits in [`Store::asked`] (the main view puts it on its dialog host).
+    Ask,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -71,6 +86,7 @@ impl Store {
             failures: async_channel::unbounded(),
             selection: Selection::default(),
             after_edit: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -298,6 +314,26 @@ impl Store {
     /// Opens a dialog (`ui.*Open = true`).
     pub fn open_dialog(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::OpenDialog(kind));
+    }
+
+    /// Asks in a question dialog (`ask`); the answer's index, `None` if the dialog went without one.
+    pub fn ask(&mut self, ask: Ask, cx: &mut Context<Self>) -> impl Future<Output = Option<usize>> + use<> {
+        let (sender, answer) = async_channel::bounded(1);
+        self.asked.push(Asked::Question(ask, sender));
+        cx.emit(StoreEvent::Ask);
+        async move { answer.recv().await.ok() }
+    }
+
+    /// Asks what to do with each file whose name is taken (`askClashes`); `None` if cancelled.
+    pub fn ask_clashes(
+        &mut self,
+        clashes: Vec<Clash>,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Option<Choices>> + use<> {
+        let (sender, answer) = async_channel::bounded(1);
+        self.asked.push(Asked::Clashes(clashes, sender));
+        cx.emit(StoreEvent::Ask);
+        async move { answer.recv().await.ok().flatten() }
     }
 
     /// Fire and forget, like GO from the web UI: the show thread never answers an action.

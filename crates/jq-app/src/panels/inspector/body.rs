@@ -172,9 +172,13 @@ impl InspectorBody {
     /// this body's own update (none does: they are plain closures).
     pub fn setter(cx: &Context<Self>) -> Setter {
         let this = cx.entity().downgrade();
-        Setter::new(move |change, live, cx| {
-            let _ = this.update(cx, |body, cx| body.set(change, live, cx));
-        })
+        let reader = this.clone();
+        Setter::new(
+            move |change, live, cx| {
+                let _ = this.update(cx, |body, cx| body.set(change, live, cx));
+            },
+            move |cx| reader.upgrade().and_then(|body| body.read(cx).edit.single().cloned()),
+        )
     }
 
     fn input(&self, which: Text) -> &Entity<InputState> {

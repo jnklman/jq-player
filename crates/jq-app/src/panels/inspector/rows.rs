@@ -38,20 +38,32 @@ pub const NARROW: Pixels = px(352.0);
 const FLASH: Duration = Duration::from_millis(1400);
 
 /// Writes a change into the edited cues (`edit.set`); `live` while a slider is dragged. Safe from any listener
-/// that is not the inspector body's own.
+/// that is not the inspector body's own. It also reads the one cue's draft as it is now, for a view of its own (a
+/// popover) that shows what the rows show.
 #[derive(Clone)]
-pub struct Setter(Rc<SetFn>);
+pub struct Setter(Rc<SetFn>, Rc<ReadFn>);
 
 /// What a [`Setter`] calls: the change, whether it is live, the app.
 type SetFn = dyn Fn(Patch, bool, &mut App);
 
+/// What a [`Setter`] reads the one edited cue with.
+type ReadFn = dyn Fn(&App) -> Option<Cue>;
+
 impl Setter {
-    pub fn new(set: impl Fn(Patch, bool, &mut App) + 'static) -> Self {
-        Self(Rc::new(set))
+    pub fn new(
+        set: impl Fn(Patch, bool, &mut App) + 'static,
+        read: impl Fn(&App) -> Option<Cue> + 'static,
+    ) -> Self {
+        Self(Rc::new(set), Rc::new(read))
     }
 
     pub fn set(&self, change: Patch, live: bool, cx: &mut App) {
         (self.0)(change, live, cx);
+    }
+
+    /// The one edited cue as the fields show it (its draft); `None` with several cues or once the body is gone.
+    pub fn current(&self, cx: &App) -> Option<Cue> {
+        (self.1)(cx)
     }
 
     /// A control's change handler that writes the value it is given with `write` (`edit.set({ [key]: next })`).
@@ -627,6 +639,16 @@ pub fn count_row(
         });
         div().w(space(28.0)).child(field)
     });
-    FieldRow::new(label.clone())
-        .child(div().flex().flex_wrap().items_center().gap(space(2.0)).child(group).children(number))
+    // As tall as the number field even without it, so the row keeps its height when the field comes and goes (the
+    // web UI's row grows by 4 px there).
+    FieldRow::new(label.clone()).child(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_h(space(8.0))
+            .gap(space(2.0))
+            .child(group)
+            .children(number),
+    )
 }

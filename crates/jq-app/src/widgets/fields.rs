@@ -236,7 +236,14 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
 /// The box of a text input (`input.svelte`): `min-h-8 w-full rounded-lg border border-input bg-background px-2.5
 /// text-sm`, disabled in `text-fg-2`. Style it like any element; see [`TextBox`].
 pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
-    TextBox { state: state.clone(), disabled, style: StyleRefinement::default(), label: None, suffix: None }
+    TextBox {
+        state: state.clone(),
+        disabled,
+        readonly: false,
+        style: StyleRefinement::default(),
+        label: None,
+        suffix: None,
+    }
 }
 
 /// A text input: gpui-component's `Input` while it can be changed; while disabled, a still box in the input's look
@@ -250,6 +257,8 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
 pub struct TextBox {
     state: Entity<InputState>,
     disabled: bool,
+    /// Focusable and selectable, not changeable (`readonly`).
+    readonly: bool,
     style: StyleRefinement,
     label: Option<SharedString>,
     suffix: Option<AnyElement>,
@@ -268,6 +277,12 @@ impl TextBox {
         self
     }
 
+    /// Read-only (`<Input readonly>`): it looks and focuses as an input, but its text cannot be changed.
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.readonly = readonly;
+        self
+    }
+
     /// What goes at the box's right end (a number field's arrows and unit).
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
@@ -282,6 +297,7 @@ impl RenderOnce for TextBox {
             let key = ("text-box-focus", self.state.entity_id().as_u64());
             let ring = super::controls::field_focus_visible(key.into(), &focus, window, cx);
             let mut input = Input::new(&self.state)
+                .readonly(self.readonly)
                 .focus_bordered(ring)
                 .h(space(8.0))
                 .w_full()
@@ -352,6 +368,9 @@ pub struct TextField {
     value: String,
     disabled: bool,
     mono: bool,
+    /// `text-xs` instead of the input's `text-sm`.
+    small: bool,
+    readonly: bool,
     placeholder: SharedString,
     /// The text last put into the input (a different one was typed and not yet committed).
     synced: String,
@@ -380,6 +399,8 @@ impl TextField {
             value: String::new(),
             disabled: false,
             mono: false,
+            small: false,
+            readonly: false,
             placeholder: SharedString::default(),
             synced: String::new(),
             on_change: None,
@@ -407,6 +428,15 @@ impl TextField {
         }
         if mono != self.mono {
             self.mono = mono;
+            cx.notify();
+        }
+    }
+
+    /// A read-only field in `text-xs` (a file's path): it can be focused and its text selected and copied.
+    pub fn read_only_small(&mut self, cx: &mut Context<Self>) {
+        if !(self.readonly && self.small) {
+            self.readonly = true;
+            self.small = true;
             cx.notify();
         }
     }
@@ -443,8 +473,10 @@ impl Render for TextField {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().w_full().child(
             text_input(&self.input, self.disabled)
+                .readonly(self.readonly)
                 .aria_label(self.name.clone())
-                .when(self.mono, |this| this.font_family(crate::theme::font::MONO)),
+                .when(self.mono, |this| this.font_family(crate::theme::font::MONO))
+                .when(self.small, |this| this.text_size(text::XS.size)),
         )
     }
 }
@@ -495,6 +527,8 @@ pub struct NumberField {
     hovered: bool,
     /// After the number, where the arrows are while the field is not focused (`unit`).
     unit: Option<SharedString>,
+    /// Without a unit, the value in `font-mono text-xs` (a mark's time).
+    mono: bool,
     placeholder: SharedString,
     /// The text last put into the input (a different one was typed and not yet committed).
     synced: String,
@@ -535,6 +569,7 @@ impl NumberField {
             disabled: false,
             hovered: false,
             unit: None,
+            mono: false,
             placeholder: SharedString::default(),
             synced: String::new(),
             on_change: None,
@@ -567,6 +602,14 @@ impl NumberField {
         if self.placeholder != placeholder {
             self.placeholder = placeholder.clone();
             self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        }
+    }
+
+    /// The value in `font-mono text-xs` (a field without a unit).
+    pub fn set_mono(&mut self, mono: bool, cx: &mut Context<Self>) {
+        if self.mono != mono {
+            self.mono = mono;
+            cx.notify();
         }
     }
 
@@ -702,6 +745,7 @@ impl Render for NumberField {
                             this.mono().text_size(px(13.0))
                         }
                     })
+                    .when(self.mono && self.unit.is_none(), |this| this.mono().text(text::XS))
                     .suffix(suffix.children(arrows).children(unit)),
             )
     }

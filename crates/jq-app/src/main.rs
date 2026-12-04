@@ -34,6 +34,7 @@ mod rich_text;
 mod running;
 mod selection;
 mod shows;
+mod sound_times;
 mod stopwatches;
 mod store;
 mod theme;
@@ -125,10 +126,10 @@ impl Root {
                 let focus = this.dialogs.read(cx).fallback_focus().unwrap_or_else(|| this.focus.clone());
                 window.focus(&focus, cx);
             }),
-            cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| {
-                if let StoreEvent::OpenDialog(kind) = *event {
-                    dialogs::open(kind, store, &this.dialogs, window, cx);
-                }
+            cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| match *event {
+                StoreEvent::OpenDialog(kind) => dialogs::open(kind, store, &this.dialogs, window, cx),
+                StoreEvent::Ask => dialogs::ask_waiting(store, &this.dialogs, window, cx),
+                _ => {}
             }),
             // Tab is bound (gpui-base's Root moves the focus), so no key listener sees it.
             cx.intercept_keystrokes(move |e, _, _| {
@@ -585,5 +586,56 @@ mod tests {
         cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
         assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
         cx.run_until_parked();
+    }
+
+    /// A region's question and a choice per clashing file reach the window's dialogs, and their answers the asker.
+    #[gpui_kit::test]
+    fn questions_asked_through_the_store_are_answered(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use dialogs::clash::{Choices, Clash};
+        use dialogs::question::{Answer, Ask};
+        use jq_backend::session::OnClash;
+
+        let (window, store, _rx) = open(cx);
+        let answered: Rc<RefCell<Option<Option<usize>>>> = Rc::default();
+        let question = Ask {
+            title: "Copy?".into(),
+            text: "Text".into(),
+            answers: vec![Answer::new("No".into()), Answer::focused("Yes".into())],
+            escape: Some(0),
+        };
+        let answer = store.update(cx, |store, cx| store.ask(question, cx));
+        let into = answered.clone();
+        cx.spawn(async move |_| *into.borrow_mut() = Some(answer.await)).detach();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("answer", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*answered.borrow(), Some(Some(1)));
+
+        let chosen: Rc<RefCell<Option<Option<Choices>>>> = Rc::default();
+        let clashes = ["/a/x.wav", "/b/x.wav"]
+            .map(|path| Clash { path: path.into(), existing: "x.wav".into(), picked: false })
+            .to_vec();
+        let answer = store.update(cx, |store, cx| store.ask_clashes(clashes, cx));
+        let into = chosen.clone();
+        cx.spawn(async move |_| *into.borrow_mut() = Some(answer.await)).detach();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("clash", 1usize)).is_some());
+            window.click("clash-all-Skip", cx);
+            window.render_frame(cx);
+            window.click("clash-apply", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let chosen = chosen.borrow().clone().flatten().expect("an answer");
+        assert!(chosen.values().all(|choice| *choice == OnClash::Skip) && chosen.len() == 2);
     }
 }

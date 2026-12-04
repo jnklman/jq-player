@@ -140,7 +140,7 @@ fn a_sound_cue_has_its_tabs_and_previews(cx: &mut TestAppContext) {
     assert_eq!(previews.len(), 1);
     // While it plays: the progress under the head.
     store.update(cx, |store, cx| {
-        store.state.preview = Some(Preview { cue: id, playing: true, progress: 0.25 });
+        store.state.preview = Some(Preview { cue: id, playing: true, progress: 0.25, ..Preview::default() });
         cx.notify();
     });
     cx.update_window(window.into(), |_, window, cx| {
@@ -542,6 +542,142 @@ fn the_main_tab_arranges_each_kind(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find(row(t!("type.start"))).is_some());
         assert!(window.try_find("edit-group").is_some());
+    })
+    .unwrap();
+}
+
+/// One sound cue: its file, range, loop, vamps and marks; "+ Vamp" and "+ Mark" add after the last one.
+#[gpui_kit::test]
+fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
+    let cue = cue_of(
+        "1",
+        serde_json::json!({ "type": "sound", "file": "music/rain.wav", "end": 20.0, "marks": [2.0],
+            "vamps": [{ "start": 4.0, "end": 8.0 }] }),
+    );
+    let id = cue.id;
+    let info = CueInfo {
+        file_duration: Some(30.0),
+        missing: true,
+        timing: vec![crate::problems::Timing::EndPastFile],
+        ..CueInfo::default()
+    };
+    let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for id in ["sound-file-tip", "sound-replace", "vamp-add", "sound-mark-add"] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+        assert!(window.try_find(row("file")).is_some());
+        assert!(window.try_find(row(t!("sound_main.vamps"))).is_some());
+        assert!(window.try_find(("vamp-remove", 0usize)).is_some());
+        // With vamps the loop does not apply.
+        assert!(window.try_find(row(t!("sound_main.loop_delay"))).is_none());
+        assert!(window.try_find("select-others").is_some(), "other cues on start");
+        window.click("vamp-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!(sound.vamps.last(), Some(&jq_show::Vamp { start: 8.0, end: 12.0 }));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("sound-mark-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!(sound.marks, [2.0, 3.0]);
+}
+
+/// A placeholder offers to choose a file; several sound cues share range, fades and loop only.
+#[gpui_kit::test]
+fn a_placeholder_chooses_a_file_and_several_share_the_range(cx: &mut TestAppContext) {
+    let placeholder = cue_of("1", serde_json::json!({ "type": "sound" }));
+    let (one, two) = (sound("2", "A", "main"), sound("3", "B", "main"));
+    let ids = [placeholder.id, one.id, two.id];
+    let (window, store, _rx) = harness(vec![placeholder, one, two], |_| {}, cx);
+    select(&store, &ids[..1], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("sound-choose-file").is_some());
+        assert!(window.try_find("sound-replace").is_none());
+    })
+    .unwrap();
+    select(&store, &ids[1..], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("file")).is_none());
+        assert!(window.try_find(row("range")).is_some());
+        assert!(window.try_find(row(t!("sound_main.loop"))).is_some());
+        assert!(window.try_find(row(t!("sound_main.vamps"))).is_none());
+        assert!(window.try_find(row(t!("sound_main.marks"))).is_none());
+    })
+    .unwrap();
+}
+
+/// A playlist's items: a missing one is marked, moving one down swaps it with the next, and its own settings (of the
+/// item as moved) open in a popover whose "like the playlist" takes them back.
+#[gpui_kit::test]
+fn a_playlist_moves_its_items_and_edits_their_own_settings(cx: &mut TestAppContext) {
+    let list = cue_of(
+        "1",
+        serde_json::json!({ "type": "playlist", "items": [{ "file": "a.wav", "rate": 90.0 }, { "file": "b.wav" }] }),
+    );
+    let id = list.id;
+    let info = CueInfo { missing_items: vec![false, true], ..CueInfo::default() };
+    let (window, store, rx) = harness(vec![list], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("item-missing", 1usize)).is_some());
+        assert!(window.try_find(("item-missing", 0usize)).is_none());
+        assert!(window.try_find("playlist-add").is_some());
+        assert!(window.try_find(row(t!("playlist.gap"))).is_some());
+        assert!(window.try_find("select-shuffle").is_some());
+        assert!(window.try_find(row(t!("playlist.at_end"))).is_some());
+        window.click(("item-down", 0usize), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Playlist(playlist) = &cue.kind else { panic!("a playlist") };
+    let files: Vec<&str> = playlist.items.iter().map(|item| item.file.as_str()).collect();
+    assert_eq!(files, ["b.wav", "a.wav"]);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("item-overrides", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("item-overrides-panel").is_some());
+        window.click("overrides-reset", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Playlist(playlist) = &cue.kind else { panic!("a playlist") };
+    assert!(playlist.items.iter().all(|item| !crate::cue::has_overrides(item)));
+}
+
+/// One cue that ducks the others: its fade, scope and reduction.
+#[gpui_kit::test]
+fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
+    let mut cue = sound("1", "Rain", "main");
+    cue.others = Some(jq_show::OthersEffect { effect: jq_show::OthersAction::Duck, ..Default::default() });
+    let id = cue.id;
+    let (window, store, _rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("select-others").is_some());
+        assert!(window.within("toggle-others-scope").try_find(("toggle", 1usize)).is_some());
+        assert!(window.try_find(row(t!("others_group.duck"))).is_some());
+        assert!(window.try_find(row(t!("type.fade"))).is_some());
     })
     .unwrap();
 }

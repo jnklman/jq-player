@@ -1,7 +1,11 @@
 //! Selection lists used more than once (`app/src/lib/options.ts`); only what ported regions use.
 
-use jq_show::{DevampMode, FadeCurve, GroupMode, LoopLevel, PauseAction, Repeat, Show, VolumeAction};
+use jq_show::{
+    Cue, CueKind, DevampMode, FadeCurve, GroupMode, LoopLevel, LoopMode, OthersAction, PauseAction, Repeat,
+    Show, Shuffle, VolumeAction,
+};
 
+use crate::cue::others_label;
 use crate::i18n::t;
 use crate::widgets::{Choice, Toggle};
 
@@ -91,8 +95,50 @@ pub fn count_of(kind: CountKind, current: Repeat) -> Repeat {
     }
 }
 
+/// A sound cue's loop count as a count (`LoopMode` and `Repeat` are stored alike).
+pub fn loop_count(mode: LoopMode) -> Repeat {
+    match mode {
+        LoopMode::Off => Repeat::Off,
+        LoopMode::Times(times) => Repeat::Times(times),
+        LoopMode::Forever => Repeat::Forever,
+    }
+}
+
+/// A count as a sound cue's loop.
+pub fn loop_mode(count: Repeat) -> LoopMode {
+    match count {
+        Repeat::Off => LoopMode::Off,
+        Repeat::Times(times) => LoopMode::Times(times),
+        Repeat::Forever => LoopMode::Forever,
+    }
+}
+
+/// The kind of a cue's loop; "off" for cues other than sound cues (`loopKind`).
+pub fn loop_kind(cue: &Cue) -> CountKind {
+    match &cue.kind {
+        CueKind::Sound(sound) => count_kind(loop_count(sound.loop_mode)),
+        _ => CountKind::Off,
+    }
+}
+
+/// A playlist's random order (`shuffleOptions`).
+pub fn shuffle_choices() -> Vec<Choice<Shuffle>> {
+    vec![
+        Choice::new(Shuffle::Off, t!("options.off")),
+        Choice::new(Shuffle::PerStart, t!("options.shuffle.per_start")),
+        Choice::new(Shuffle::PerPass, t!("options.shuffle.per_pass")),
+    ]
+}
+
+/// What a starting cue does to the others (`othersOptions`).
+pub fn others_choices() -> Vec<Choice<OthersAction>> {
+    [OthersAction::None, OthersAction::FadeStop, OthersAction::Duck]
+        .into_iter()
+        .map(|effect| Choice::new(effect, others_label(effect)))
+        .collect()
+}
+
 /// A sound cue's loop count (`loopOptions`).
-#[allow(dead_code, reason = "the sound tab's loop row, a later step of the inspector")]
 pub fn loop_options() -> Vec<Toggle<CountKind>> {
     vec![
         Toggle { value: CountKind::Off, label: t!("options.off").into() },

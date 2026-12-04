@@ -1,14 +1,19 @@
 //! What the operator does to the cue list, shared by the toolbar and the keys (`app/src/lib/commands.ts`): one
 //! function per command, so a button and its shortcut do the same, the selection afterwards included. Each sends
 //! an edit through [`Store::edit`] and, where the web UI does, selects what came out once its view has arrived.
-//! Adding sound and playlist cues needs a file picker, which this frontend does not have yet.
+//! Sound and playlist cues (adding, another file, more items) pick their files first ([`crate::media::pick_audio`]).
 
 use std::collections::HashSet;
 
-use gpui_kit::Context;
+use gpui_kit::{App, Context, Entity};
 use jq_backend::session::EditOp;
+use jq_i18n::Lang;
 use jq_show::{ControlKind, Cue, CueId, CueKind};
 
+use crate::cue::is_placeholder;
+use crate::dialogs::question::{Answer, Ask};
+use crate::i18n::{t, translate_in};
+use crate::media::pick_audio;
 use crate::store::{Scroll, Store, StoreEvent};
 
 /// The cues of `list` whose ids are not in `before`.
@@ -262,12 +267,9 @@ pub enum Add {
 /// Adds a cue after the selected one (or at the end), selects it and shows it (`addCueAndSelect`). A control cue
 /// acts on the selected cues if several are, else on the entry before it.
 pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
-    let Some(show) = store.show.as_ref() else {
+    let Some(index) = place_after_selection(store) else {
         return;
     };
-    let index = Some(
-        store.selection.selected.and_then(|id| show.position(id)).map_or(show.cues().len(), |at| at + 1),
-    );
     let marked = store.selected();
     let op = match what {
         Add::Control(kind) => {
@@ -282,6 +284,20 @@ pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
         Add::Osc => EditOp::AddOsc { index, group: None },
         Add::Midi => EditOp::AddMidi { index, group: None },
     };
+    add_op(store, op, cx);
+}
+
+/// Where new cues go in the main list (`placeAfterSelection`): after the selected cue, else at the end; `None`
+/// without a show.
+fn place_after_selection(store: &Store) -> Option<Option<usize>> {
+    let show = store.show.as_ref()?;
+    Some(Some(
+        store.selection.selected.and_then(|id| show.position(id)).map_or(show.cues().len(), |at| at + 1),
+    ))
+}
+
+/// Sends an edit that adds cues to the main list and selects and shows the first new one.
+fn add_op(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
     let before = main_ids(store);
     store.edit(
         op,
@@ -294,6 +310,125 @@ pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
         },
         cx,
     );
+}
+
+/// Which cues of files [`add_files`] adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Files {
+    /// A sound cue per file.
+    Sounds,
+    /// One playlist with all of them.
+    Playlist,
+}
+
+/// Picks audio files and adds a sound cue for each, or one playlist, after the selection (`addCueAndSelect` with
+/// `sound` or `playlist`); the first new cue is selected and shown.
+pub fn add_files(store: &Entity<Store>, files: Files, cx: &mut App) {
+    let Some(index) = place_after_selection(store.read(cx)) else {
+        return;
+    };
+    let picked = pick_audio(store, true, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let Some(picked) = picked.await else {
+            return;
+        };
+        let (paths, import) = (picked.paths, picked.import);
+        let op = match files {
+            Files::Sounds => EditOp::AddSounds { paths, index, import, group: None },
+            Files::Playlist => EditOp::AddPlaylist { paths, index, import, group: None },
+        };
+        store.update(cx, |store, cx| add_op(store, op, cx));
+    })
+    .detach();
+}
+
+/// Picks files and appends them to a playlist cue (`addToPlaylist`).
+pub fn add_to_playlist(store: &Entity<Store>, id: CueId, cx: &mut App) {
+    let picked = pick_audio(store, true, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        if let Some(picked) = picked.await {
+            let op = EditOp::AddToPlaylist { id, paths: picked.paths, import: picked.import };
+            store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
+        }
+    })
+    .detach();
+}
+
+/// The file name of `path` without its extension, as the backend titles a cue (`name`).
+pub fn file_stem(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    match name.rfind('.') {
+        Some(dot) => name[..dot].to_owned(),
+        None => name.to_owned(),
+    }
+}
+
+/// Whether a sound cue given the file `path` takes its name as title without asking: a placeholder with no title
+/// or its default one (in any language).
+fn retitles_by_itself(cue: &Cue) -> bool {
+    is_placeholder(cue)
+        && (cue.title.is_empty()
+            || Lang::ALL.iter().any(|&lang| translate_in(lang, "cue.placeholder_title", &[]) == cue.title))
+}
+
+/// Another file for this sound cue only (`replaceSoundFile`; other cues using the old file keep it); asks whether
+/// the title follows. A placeholder's default title follows without asking.
+pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, cx: &mut App) {
+    if !matches!(cue.kind, CueKind::Sound(_)) {
+        return;
+    }
+    let (id, title, by_itself) = (cue.id, cue.title.clone(), retitles_by_itself(cue));
+    let picked = pick_audio(store, false, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let Some(picked) = picked.await else {
+            return;
+        };
+        let Some(path) = picked.paths.into_iter().next() else {
+            return;
+        };
+        let name = file_stem(&path.to_string_lossy());
+        let mut retitle = by_itself;
+        if !retitle && name != title {
+            let question = Ask {
+                title: t!("commands.retitle_title"),
+                text: t!("commands.retitle_text", title = title, name = name),
+                answers: vec![
+                    Answer::new(t!("common.cancel")),
+                    Answer::focused(t!("commands.keep_title")),
+                    Answer::new(t!("commands.take_name")),
+                ],
+                escape: Some(0),
+            };
+            match store.update(cx, |store, cx| store.ask(question, cx)).await {
+                Some(1) => {}
+                Some(2) => retitle = true,
+                _ => return,
+            }
+        }
+        let op = EditOp::SetFile { id, path, item: None, retitle, import: picked.import };
+        store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
+    })
+    .detach();
+}
+
+/// Another file for item `item` of a playlist (`replacePlaylistFile`; other cues using the old file keep it).
+pub fn replace_playlist_file(store: &Entity<Store>, id: CueId, item: usize, cx: &mut App) {
+    let picked = pick_audio(store, false, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let Some(picked) = picked.await else {
+            return;
+        };
+        let Some(path) = picked.paths.into_iter().next() else {
+            return;
+        };
+        let op = EditOp::SetFile { id, path, item: Some(item), retitle: false, import: picked.import };
+        store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
+    })
+    .detach();
 }
 
 /// Selects every cue of the main list (`selectEveryCue`).
@@ -316,6 +451,25 @@ mod tests {
 
     fn wait() -> Cue {
         Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+    }
+
+    #[test]
+    fn a_file_names_its_cue_without_the_extension() {
+        assert_eq!(file_stem("/music/Rain.final.wav"), "Rain.final");
+        assert_eq!(file_stem("C:\\x\\Storm.mp3"), "Storm");
+        assert_eq!(file_stem("noext"), "noext");
+    }
+
+    #[test]
+    fn a_placeholder_takes_the_file_name_without_asking() {
+        let mut placeholder = Cue::new(CueKind::Sound(jq_show::SoundCue::placeholder()));
+        assert!(retitles_by_itself(&placeholder));
+        placeholder.title = translate_in(Lang::De, "cue.placeholder_title", &[]);
+        assert!(retitles_by_itself(&placeholder), "its default title in any language");
+        placeholder.title = "Thunder".into();
+        assert!(!retitles_by_itself(&placeholder));
+        let sound = Cue::new(CueKind::Sound(jq_show::SoundCue::new("a.wav")));
+        assert!(!retitles_by_itself(&sound));
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! The cue list's actions in its title row (`CueToolbar.svelte`, `GotoField.svelte`, `SelectionModePicker.svelte`):
 //! in show mode the count of cues and scenes; in edit mode adding, the clipboard, links, grouping and renumbering.
 //! Both end with the "Go to" field and the selection mode. Every button goes through [`crate::commands`], so it
-//! does what its shortcut does. Adding sound and playlist cues and cue libraries needs a file picker this frontend does
-//! not have yet: their entries (and the "Sound" button) are there, as in the web UI, and do nothing so far.
+//! does what its shortcut does. Sound and playlist cues are added from the system's file picker
+//! ([`commands::add_files`]); adding from a cue library needs the library dialog, not ported yet: its entry is there,
+//! as in the web UI, and does nothing so far.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +20,7 @@ use jq_core::keys::ControlAction;
 use jq_show::{ControlKind, CueKind};
 
 use crate::assets::Icon;
-use crate::commands::{self, Add};
+use crate::commands::{self, Add, Files};
 use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::keys::bound_keys;
@@ -64,8 +65,10 @@ const CONTROLS: [(ControlKind, &str, Icon); 9] = [
 enum Adds {
     /// Adds the cue straight away.
     Cue(Add),
-    /// Needs a file picker (sound, playlist) or the library dialog; not built yet.
-    Picker,
+    /// Picks files first (sound, playlist).
+    Files(Files),
+    /// The library dialog; not built yet.
+    Library,
 }
 
 /// An entry of the add menu: its name, icon and what it does.
@@ -78,9 +81,9 @@ fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
         (
             t!("add.audio"),
             vec![
-                entry("add.sound", Icon::Waveform, Adds::Picker),
+                entry("add.sound", Icon::Waveform, Adds::Files(Files::Sounds)),
                 entry("add.placeholder", Icon::FileDashed, Adds::Cue(Add::Placeholder)),
-                entry("add.playlist", Icon::Playlist, Adds::Picker),
+                entry("add.playlist", Icon::Playlist, Adds::Files(Files::Playlist)),
             ],
         ),
         (
@@ -109,7 +112,7 @@ fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
             ],
         ),
         // Opens the library dialog for the place.
-        (t!("add.library_group"), vec![entry("add.library", Icon::Books, Adds::Picker)]),
+        (t!("add.library_group"), vec![entry("add.library", Icon::Books, Adds::Library)]),
     ]
 }
 
@@ -275,8 +278,10 @@ impl Toolbar {
         // Adding.
         let sound = grouped(labelled("add-sound", Icon::Waveform, t!("type.sound"), true), 0, 3)
             .with_tip(Tip::new(t!("toolbar.add_sound_tip")))
-            // TODO: add a sound cue per file chosen in a file picker (`addCueAndSelect({ kind: 'sound' })`).
-            .on_click(|_, _, _| {});
+            .on_click({
+                let store = self.store.clone();
+                move |_, _, cx| commands::add_files(&store, Files::Sounds, cx)
+            });
         let volume = grouped(labelled("add-volume", Icon::SpeakerHigh, t!("control.volume"), true), 1, 3)
             .with_tip(Tip::new(t!("toolbar.add_volume_tip")))
             .on_click({
@@ -422,8 +427,9 @@ fn add_menu(menu: Menu, store: &Entity<Store>) -> Menu {
             let store = store.clone();
             menu = menu.item(MenuItem::new(label).icon(glyph).on_click(move |_, cx| match adds {
                 Adds::Cue(add) => store.update(cx, |store, cx| commands::add(store, add, cx)),
-                // TODO: the file picker (sound, playlist) and the library dialog; nothing happens yet.
-                Adds::Picker => {}
+                Adds::Files(files) => commands::add_files(&store, files, cx),
+                // TODO: the library dialog; nothing happens yet.
+                Adds::Library => {}
             }));
         }
     }
@@ -513,7 +519,7 @@ impl Render for Toolbar {
 mod tests {
     use super::*;
 
-    /// The add menu has the web UI's groups and entries (`addGroups`), also those that need a file picker.
+    /// The add menu has the web UI's groups and entries (`addGroups`), also those that pick files or open a dialog.
     #[test]
     fn add_menu_has_every_entry_of_the_web_ui() {
         let groups = add_groups();
@@ -522,7 +528,7 @@ mod tests {
         let pickers: Vec<&str> = groups
             .iter()
             .flat_map(|(_, entries)| entries)
-            .filter(|(_, _, adds)| *adds == Adds::Picker)
+            .filter(|(_, _, adds)| matches!(adds, Adds::Files(_) | Adds::Library))
             .map(|(label, _, _)| label.as_str())
             .collect();
         assert_eq!(pickers.len(), 3, "sound, playlist and the library: {pickers:?}");

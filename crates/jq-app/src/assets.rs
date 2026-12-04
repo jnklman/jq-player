@@ -70,6 +70,7 @@ pub enum Icon {
     SpeakerHighFill,
     Stack,
     StopFill,
+    Swap,
     Textbox,
     Timer,
     Trash,
@@ -79,7 +80,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 66] = [
+    const ALL: [Icon; 67] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowElbowDownRight,
@@ -140,6 +141,7 @@ impl Icon {
         Icon::SpeakerHighFill,
         Icon::Stack,
         Icon::StopFill,
+        Icon::Swap,
         Icon::Textbox,
         Icon::Timer,
         Icon::Trash,
@@ -215,6 +217,7 @@ impl Icon {
             Icon::SpeakerHighFill => ph!("speaker-high-fill"),
             Icon::Stack => ph!("stack-bold"),
             Icon::StopFill => ph!("stop-fill"),
+            Icon::Swap => ph!("swap-bold"),
             Icon::Textbox => ph!("textbox-bold"),
             Icon::Timer => ph!("timer-bold"),
             Icon::Trash => ph!("trash-bold"),

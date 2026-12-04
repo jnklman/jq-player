@@ -19,11 +19,15 @@ mod effect;
 mod fades;
 mod goto;
 mod header;
+mod item_overrides;
 mod main_tab;
 mod midi_fields;
 mod notices;
 mod osc_fields;
+mod others_group;
+mod playlist_main;
 mod rows;
+mod sound_main;
 mod tabs;
 
 use std::cell::Cell;

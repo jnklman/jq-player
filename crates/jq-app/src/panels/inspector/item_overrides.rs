@@ -1,0 +1,373 @@
+//! The settings one playlist item plays with instead of the playlist's (`ItemOverrides.svelte`): a button by the item
+//! (in the colour of a timing warning, or the primary colour while the item has settings of its own), its fields in
+//! a popover aligned to the button's end. An empty field plays the playlist's value, shown as its placeholder;
+//! "like the playlist" takes every one of them back.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Render, SharedString, Subscription, TestSupportExt, Window, div, px,
+};
+use jq_show::{CueId, CueKind, ItemOverrides, PlaylistCue, RATE_MAX, RATE_MIN, TRANSPOSE_MAX};
+
+use super::edit::patch;
+use super::rows::{Setter, small_button, warning};
+use crate::assets::Icon;
+use crate::cue::{has_overrides, with_item};
+use crate::format::number;
+use crate::i18n::t;
+use crate::layout::Mode;
+use crate::problems::{Timing, timing_text};
+use crate::store::Store;
+use crate::theme::{StyleExt, color, radius, space, text};
+use crate::widgets::{
+    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, field, ghost_with, hint, icon, popover_panel,
+    select,
+};
+
+/// Writes `value` with `change` into the own settings of item `at` of the edited playlist (no `change`: all of them
+/// back to the playlist's).
+fn set_item(
+    setter: &Setter,
+    at: usize,
+    change: Option<fn(&mut ItemOverrides, Option<f64>)>,
+    value: Option<f64>,
+    cx: &mut App,
+) {
+    setter.set(
+        patch(move |cue| {
+            if let CueKind::Playlist(playlist) = &mut cue.kind {
+                let write = |own: &mut ItemOverrides| {
+                    if let Some(change) = change {
+                        change(own, value);
+                    }
+                };
+                let write: Option<&dyn Fn(&mut ItemOverrides)> = change.is_some().then_some(&write);
+                playlist.items = with_item(&playlist.items, at, write);
+            }
+        }),
+        false,
+        cx,
+    );
+}
+
+/// The button's tooltip: the item's timing warnings, else whether it has settings of its own.
+pub fn overrides_tip(timing: &[Timing], own: bool) -> String {
+    if !timing.is_empty() {
+        timing.iter().filter_map(timing_text).collect::<Vec<_>>().join(" · ")
+    } else if own {
+        t!("overrides.own_settings")
+    } else {
+        t!("overrides.settings_only")
+    }
+}
+
+/// The button of item `at` of `playlist` (cue `id`), opening the popover.
+#[allow(clippy::too_many_arguments)]
+pub fn item_overrides(
+    id: CueId,
+    playlist: &PlaylistCue,
+    at: usize,
+    timing: &[Timing],
+    setter: &Setter,
+    store: &Entity<Store>,
+    locked: bool,
+    cx: &App,
+) -> AnyElement {
+    let own = playlist.items.get(at).is_some_and(has_overrides);
+    let tint = if !timing.is_empty() {
+        color::STOP_SOFT
+    } else if own {
+        color::PRIMARY
+    } else {
+        color::MUTED_FOREGROUND
+    };
+    let (store, setter) = (store.clone(), setter.clone());
+    ghost_with(ElementId::NamedInteger("item-overrides".into(), at as u64), !locked, tint, cx)
+        .size(space(7.0))
+        .flex_none()
+        .rounded(radius::MD)
+        .accessibility_label(t!("overrides.settings_of", number = at + 1))
+        .child(div().flex().child(icon(Icon::SlidersHorizontal, px(19.2))))
+        .with_tip(Tip::new(overrides_tip(timing, own)))
+        .popover(Anchor::TopRight, move |window, cx| {
+            let (store, setter) = (store.clone(), setter.clone());
+            cx.new(|cx| OverridesPanel::new(store, setter, id, at, window, cx))
+        })
+        .into_any_element()
+}
+
+/// Which field of the popover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Own {
+    Start,
+    End,
+    Gain,
+    Pan,
+    Rate,
+    Transpose,
+    FadeIn,
+    FadeOut,
+}
+
+impl Own {
+    const ALL: [Own; 8] =
+        [Own::Start, Own::End, Own::Gain, Own::Pan, Own::Rate, Own::Transpose, Own::FadeIn, Own::FadeOut];
+
+    fn label(self) -> String {
+        match self {
+            Own::Start => t!("check.field.start"),
+            Own::End => t!("overrides.end"),
+            Own::Gain => t!("control.volume"),
+            Own::Pan => t!("control.pan"),
+            Own::Rate => t!("control.rate"),
+            Own::Transpose => t!("effect.transposition"),
+            Own::FadeIn => t!("check.field.fade_in"),
+            Own::FadeOut => t!("check.field.fade_out"),
+        }
+    }
+
+    fn unit(self) -> Option<SharedString> {
+        match self {
+            Own::Start | Own::End | Own::FadeIn | Own::FadeOut => Some("s".into()),
+            Own::Gain => Some("dB".into()),
+            Own::Pan => None,
+            Own::Rate => Some("%".into()),
+            Own::Transpose => Some(t!("speed.semitones").into()),
+        }
+    }
+
+    fn spec(self) -> NumberSpec {
+        let (step, min, max) = match self {
+            Own::Start | Own::End => (0.1, Some(0.0), None),
+            Own::Gain => (0.5, Some(-60.0), Some(24.0)),
+            Own::Pan => (0.1, Some(-1.0), Some(1.0)),
+            Own::Rate => (1.0, Some(RATE_MIN), Some(RATE_MAX)),
+            Own::Transpose => (0.5, Some(-TRANSPOSE_MAX), Some(TRANSPOSE_MAX)),
+            Own::FadeIn | Own::FadeOut => (0.5, Some(0.0), None),
+        };
+        NumberSpec { min, max, step, integer: false, optional: true }
+    }
+
+    /// The item's own value (a gain or start of 0 shows empty).
+    fn value(self, own: &ItemOverrides) -> Option<f64> {
+        match self {
+            Own::Start => Some(own.start).filter(|start| *start != 0.0),
+            Own::End => own.end,
+            Own::Gain => Some(own.gain_db).filter(|gain| *gain != 0.0),
+            Own::Pan => own.pan,
+            Own::Rate => own.rate,
+            Own::Transpose => own.transpose,
+            Own::FadeIn => own.fade_in,
+            Own::FadeOut => own.fade_out,
+        }
+    }
+
+    /// The playlist's value it stands in for.
+    fn placeholder(self, playlist: &PlaylistCue) -> String {
+        match self {
+            Own::Start => t!("overrides.file_start"),
+            Own::End => t!("overrides.file_end"),
+            Own::Gain => "±0".to_owned(),
+            Own::Pan => number(playlist.pan, None),
+            Own::Rate => number(playlist.speed.rate, None),
+            Own::Transpose => number(playlist.speed.transpose, None),
+            Own::FadeIn => number(playlist.fade_in, None),
+            Own::FadeOut => number(playlist.fade_out, None),
+        }
+    }
+
+    fn write(self) -> fn(&mut ItemOverrides, Option<f64>) {
+        match self {
+            Own::Start => |own, value| own.start = value.unwrap_or(0.0),
+            Own::End => |own, value| own.end = value,
+            Own::Gain => |own, value| own.gain_db = value.unwrap_or(0.0),
+            Own::Pan => |own, value| own.pan = value,
+            Own::Rate => |own, value| own.rate = value,
+            Own::Transpose => |own, value| own.transpose = value,
+            Own::FadeIn => |own, value| own.fade_in = value,
+            Own::FadeOut => |own, value| own.fade_out = value,
+        }
+    }
+}
+
+/// The popover's content (`Popover.Content align="end" class="flex w-72 flex-col gap-3"`), following the playlist in
+/// the show.
+pub struct OverridesPanel {
+    store: Entity<Store>,
+    setter: Setter,
+    id: CueId,
+    at: usize,
+    focus: FocusHandle,
+    fields: Vec<(Own, Entity<NumberField>)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<DismissEvent> for OverridesPanel {}
+
+impl Focusable for OverridesPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl OverridesPanel {
+    fn new(
+        store: Entity<Store>,
+        setter: Setter,
+        id: CueId,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let fields = Own::ALL
+            .iter()
+            .map(|&which| {
+                let field = cx.new(|cx| NumberField::new(which.label(), which.spec(), window, cx));
+                let setter = setter.clone();
+                field.update(cx, |field, _| {
+                    field.on_change(move |value, _, cx| set_item(&setter, at, Some(which.write()), value, cx))
+                });
+                (which, field)
+            })
+            .collect();
+        let subscriptions = vec![cx.observe(&store, |_, _, cx| cx.notify())];
+        Self { store, setter, id, at, focus: cx.focus_handle(), fields, _subscriptions: subscriptions }
+    }
+
+    /// The playlist as the inspector's fields show it (the draft), the item's timing warnings and show mode.
+    fn current(&self, cx: &App) -> Option<(PlaylistCue, Vec<Timing>, bool)> {
+        let cue = self.setter.current(cx).filter(|cue| cue.id == self.id)?;
+        let CueKind::Playlist(playlist) = cue.kind else {
+            return None;
+        };
+        let store = self.store.read(cx);
+        let show = store.show.as_ref()?;
+        let timing =
+            show.info(self.id).and_then(|info| info.item_timing.get(self.at).cloned()).unwrap_or_default();
+        Some((playlist, timing, show.mode() == Mode::Show))
+    }
+}
+
+impl Render for OverridesPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = t!("overrides.settings_of", number = self.at + 1);
+        let panel = popover_panel("item-overrides-panel", label, &self.focus, cx);
+        let Some((playlist, timing, locked)) = self.current(cx) else {
+            return panel.test_support();
+        };
+        let Some(item) = playlist.items.get(self.at) else {
+            return panel.test_support();
+        };
+        let own = item.overrides;
+        let file = item.file.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+        let mut cells: Vec<(Own, AnyElement)> = Vec::new();
+        for (which, number_field) in &self.fields {
+            let which = *which;
+            number_field.update(cx, |field, cx| {
+                field.configure(which.spec(), which.unit(), which.placeholder(&playlist).into(), window, cx);
+                field.show(which.value(&own), locked, window, cx);
+            });
+            let mut cell = field(which.label(), number_field.clone()).flex_1().min_w_0();
+            if which == Own::Gain {
+                // `tip` on the input.
+                cell = div().flex_1().min_w_0().child(
+                    div()
+                        .id("overrides-gain-tip")
+                        .child(field(which.label(), number_field.clone()))
+                        .with_tip(Tip::new(t!("overrides.volume_tip"))),
+                );
+            }
+            cells.push((which, cell.into_any_element()));
+        }
+        // `grid grid-cols-2 gap-x-3 gap-y-2`: two to a line, the timing warnings after start and end.
+        let mut lines: Vec<AnyElement> = Vec::new();
+        let mut cells = cells.into_iter();
+        while let (Some((first, left)), Some((_, right))) = (cells.next(), cells.next()) {
+            lines.push(div().flex().gap_x(space(3.0)).child(left).child(right).into_any_element());
+            if first == Own::Start {
+                lines.extend(
+                    timing.iter().filter_map(timing_text).map(|text| warning(text).into_any_element()),
+                );
+            }
+        }
+        let pitch_choices = vec![
+            Choice::new(None, t!("overrides.like_playlist")),
+            Choice::new(Some(true), t!("overrides.pitch_keep")),
+            Choice::new(Some(false), t!("overrides.pitch_follow")),
+        ];
+        let (setter, at) = (self.setter.clone(), self.at);
+        let pitch = select(
+            "overrides-pitch",
+            pitch_choices,
+            &own.preserve_pitch,
+            locked,
+            t!("overrides.pitch"),
+            move |keep: Option<bool>, _, cx| {
+                setter.set(
+                    patch(move |cue| {
+                        if let CueKind::Playlist(playlist) = &mut cue.kind {
+                            let write = |own: &mut ItemOverrides| own.preserve_pitch = keep;
+                            playlist.items = with_item(&playlist.items, at, Some(&write));
+                        }
+                    }),
+                    false,
+                    cx,
+                )
+            },
+            cx,
+        );
+        lines.push(field(t!("overrides.pitch"), pitch).into_any_element());
+        let setter = self.setter.clone();
+        let reset = small_button(
+            "overrides-reset",
+            t!("overrides.like_playlist"),
+            has_overrides(item) && !locked,
+            cx,
+        )
+        .on_click(move |_, _, cx| set_item(&setter, at, None, None, cx));
+        panel
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(space(0.5))
+                    .child(
+                        div()
+                            .truncate()
+                            .text(text::arbitrary(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t!("overrides.item", number = self.at + 1, file = file)),
+                    )
+                    .child(hint(t!("overrides.empty_hint"))),
+            )
+            .child(div().flex().flex_col().gap_y(space(2.0)).children(lines))
+            .child(div().flex().justify_end().child(reset))
+            .test_support()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_tells_warnings_before_own_settings() {
+        assert_eq!(overrides_tip(&[], false), t!("overrides.settings_only"));
+        assert_eq!(overrides_tip(&[], true), t!("overrides.own_settings"));
+        let both = overrides_tip(&[Timing::StartPastEnd, Timing::EndPastFile], true);
+        assert_eq!(both, format!("{} · {}", t!("timing.start_past_end"), t!("timing.end_past_file")));
+    }
+
+    #[test]
+    fn an_empty_field_plays_the_playlists_value() {
+        let mut own = ItemOverrides::default();
+        Own::Start.write()(&mut own, None);
+        Own::Gain.write()(&mut own, Some(-3.0));
+        assert_eq!((own.start, own.gain_db), (0.0, -3.0));
+        assert_eq!(Own::Start.value(&own), None, "a start of 0 shows empty");
+        assert_eq!(Own::Gain.value(&own), Some(-3.0));
+        let playlist = PlaylistCue::new(vec!["a.wav".into()]);
+        assert_eq!(Own::Rate.placeholder(&playlist), "100");
+    }
+}
