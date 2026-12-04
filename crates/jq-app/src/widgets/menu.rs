@@ -488,8 +488,8 @@ impl Menu {
             .when(selected, |this| this.bg(rgb(color::ACCENT)).text_color(rgb(color::FOREGROUND)))
             .when(item.disabled, |this| this.opacity(0.45).cursor_not_allowed())
             .when(!item.disabled, |this| {
-                this.when(check, |this| this.cursor_default())
-                    .when(!check, |this| this.cursor_pointer())
+                // Also radio and checkbox items, which the web UI leaves at `cursor-default`: every item picks.
+                this.cursor_pointer()
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         this.on_row_hover(target, *hovered, window);
                         cx.notify();
