@@ -32,6 +32,7 @@ mod rows;
 mod sound_main;
 mod sound_tab;
 mod tabs;
+mod trigger_tab;
 
 use std::cell::Cell;
 use std::rc::Rc;

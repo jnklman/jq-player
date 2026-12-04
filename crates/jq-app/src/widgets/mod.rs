@@ -6,6 +6,7 @@ mod controls;
 mod dialog;
 mod fields;
 mod inline_icon;
+mod key_capture;
 mod mark_list;
 mod menu;
 mod popover;
@@ -32,6 +33,7 @@ pub use fields::{
     select_or, text_input, with_missing,
 };
 pub use inline_icon::text_with_icon;
+pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 pub use mark_list::mark_list;
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};

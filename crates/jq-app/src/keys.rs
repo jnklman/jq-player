@@ -114,6 +114,11 @@ pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
         free("escape", "Popover"),
         free("escape", "PopoverContent"),
         free("escape", "PopupMenu"),
+        // A recording key field takes these too (`widgets::key_capture`).
+        free("tab", crate::widgets::KEY_CAPTURE),
+        free("shift-tab", crate::widgets::KEY_CAPTURE),
+        free("ctrl-c", crate::widgets::KEY_CAPTURE),
+        free("cmd-c", crate::widgets::KEY_CAPTURE),
     ]);
 }
 
@@ -261,6 +266,195 @@ fn character(chord: &Chord) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The chord of a key press (`chordOf`): the key with Ctrl (or Cmd), Shift and Alt; `None` for a key it cannot name.
+/// A named key gets its `KeyboardEvent.code`; a character key the code of the key that has the character on the
+/// current layout ([`code_of_character`]) and the character as its label.
+pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
+    let key = keystroke.key.as_str();
+    let (code, label) = match code_of_name(key) {
+        Some(code) => {
+            let label = if code == "Space" { " ".to_owned() } else { code.clone() };
+            (code, label)
+        }
+        None => {
+            let mut chars = key.chars();
+            let character = chars.next()?;
+            if chars.next().is_some() {
+                return None;
+            }
+            (code_of_character(character), key.to_owned())
+        }
+    };
+    let modifiers = &keystroke.modifiers;
+    Some(Chord {
+        code,
+        ctrl: modifiers.control || modifiers.platform,
+        shift: modifiers.shift,
+        alt: modifiers.alt,
+        label,
+    })
+}
+
+/// The code of a key GPUI names (the inverse of [`key_name`]); `None` for a character key.
+fn code_of_name(name: &str) -> Option<String> {
+    let code = match name {
+        "space" => "Space",
+        "escape" => "Escape",
+        "enter" => "Enter",
+        "tab" => "Tab",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "insert" => "Insert",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "pause" => "Pause",
+        _ => {
+            let upper = name.to_uppercase();
+            return is_function_key(&upper).then_some(upper);
+        }
+    };
+    Some(code.to_owned())
+}
+
+/// The code (`KeyboardEvent.code`, the key's place) of the key that types `character` on the current layout. On
+/// Windows the layout is asked, so a key gets the code the web UI records (the Z of a German keyboard is `KeyY`);
+/// elsewhere it is the place on a US keyboard, and a character that has none there (`ü`) is its own code, which no
+/// other key has (GPUI does not tell the key's place).
+fn code_of_character(character: char) -> String {
+    if let Some(code) = platform::code_of(character) {
+        return code.to_owned();
+    }
+    let lower = character.to_ascii_lowercase();
+    if lower.is_ascii_lowercase() {
+        return format!("Key{}", lower.to_ascii_uppercase());
+    }
+    if lower.is_ascii_digit() {
+        return format!("Digit{lower}");
+    }
+    let code = match lower {
+        '`' => "Backquote",
+        '-' => "Minus",
+        '=' => "Equal",
+        '[' => "BracketLeft",
+        ']' => "BracketRight",
+        '\\' => "Backslash",
+        ';' => "Semicolon",
+        '\'' => "Quote",
+        ',' => "Comma",
+        '.' => "Period",
+        '/' => "Slash",
+        _ => return character.to_uppercase().collect(),
+    };
+    code.to_owned()
+}
+
+/// `KeyboardEvent.code` of the character keys and their PC scan code (set 1), as `app/src-tauri/src/key_labels.rs`.
+#[cfg(windows)]
+const SCAN_CODES: [(&str, u32); 48] = [
+    ("Backquote", 41),
+    ("Digit1", 2),
+    ("Digit2", 3),
+    ("Digit3", 4),
+    ("Digit4", 5),
+    ("Digit5", 6),
+    ("Digit6", 7),
+    ("Digit7", 8),
+    ("Digit8", 9),
+    ("Digit9", 10),
+    ("Digit0", 11),
+    ("Minus", 12),
+    ("Equal", 13),
+    ("KeyQ", 16),
+    ("KeyW", 17),
+    ("KeyE", 18),
+    ("KeyR", 19),
+    ("KeyT", 20),
+    ("KeyY", 21),
+    ("KeyU", 22),
+    ("KeyI", 23),
+    ("KeyO", 24),
+    ("KeyP", 25),
+    ("BracketLeft", 26),
+    ("BracketRight", 27),
+    ("KeyA", 30),
+    ("KeyS", 31),
+    ("KeyD", 32),
+    ("KeyF", 33),
+    ("KeyG", 34),
+    ("KeyH", 35),
+    ("KeyJ", 36),
+    ("KeyK", 37),
+    ("KeyL", 38),
+    ("Semicolon", 39),
+    ("Quote", 40),
+    ("Backslash", 43),
+    ("KeyZ", 44),
+    ("KeyX", 45),
+    ("KeyC", 46),
+    ("KeyV", 47),
+    ("KeyB", 48),
+    ("KeyN", 49),
+    ("KeyM", 50),
+    ("Comma", 51),
+    ("Period", 52),
+    ("Slash", 53),
+    ("IntlBackslash", 86),
+];
+
+#[cfg(windows)]
+mod platform {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, VkKeyScanExW,
+    };
+
+    /// The code of the key that types `character` (unshifted or shifted) on the thread's layout.
+    pub fn code_of(character: char) -> Option<&'static str> {
+        let mut units = [0u16; 2];
+        let [unit] = character.encode_utf16(&mut units) else {
+            return None;
+        };
+        // SAFETY: plain Win32 calls without pointers.
+        let scan = unsafe {
+            let layout = GetKeyboardLayout(0);
+            let found = VkKeyScanExW(*unit, layout);
+            if found == -1 {
+                return None;
+            }
+            MapVirtualKeyExW(u32::from(found as u16 & 0xff), MAPVK_VK_TO_VSC, layout)
+        };
+        super::SCAN_CODES.iter().find(|(_, code)| *code == scan).map(|(name, _)| *name)
+    }
+}
+
+#[cfg(not(windows))]
+mod platform {
+    pub fn code_of(_: char) -> Option<&'static str> {
+        None
+    }
+}
+
+/// The keys of the chord (`keyParts`): "Strg", "Umschalt", "F5".
+pub fn key_parts(chord: &Chord) -> Vec<String> {
+    let mut parts = Vec::new();
+    if chord.ctrl {
+        parts.push(t!("key.ctrl"));
+    }
+    if chord.alt {
+        parts.push(t!("key.alt"));
+    }
+    if chord.shift {
+        parts.push(t!("key.shift"));
+    }
+    parts.push(key_label(chord));
+    parts
+}
+
 /// The key alone, as printed on it (`keyName`): "F5", "Num 1", "Leertaste", "Ü".
 pub fn key_label(chord: &Chord) -> String {
     let code = chord.code.as_str();
@@ -311,18 +505,7 @@ pub fn key_label(chord: &Chord) -> String {
 
 /// The whole chord (`keyText`): "Strg + Umschalt + F5".
 pub fn key_text(chord: &Chord) -> String {
-    let mut parts = Vec::new();
-    if chord.ctrl {
-        parts.push(t!("key.ctrl"));
-    }
-    if chord.alt {
-        parts.push(t!("key.alt"));
-    }
-    if chord.shift {
-        parts.push(t!("key.shift"));
-    }
-    parts.push(key_label(chord));
-    parts.join(" + ")
+    key_parts(chord).join(" + ")
 }
 
 /// The keys bound to the first of `actions` that has any (`boundKeys`), "Leertaste / F1"; empty if none has. Panic
@@ -474,6 +657,23 @@ mod tests {
         assert_eq!(take("f", Mode::Show, Focused::Tabbed), None);
         assert_eq!(take("space", Mode::Show, Focused::Tabbed), Some(Key::Act(Action::Go)));
         assert_eq!(take("escape", Mode::Edit, Focused::Tabbed), Some(Key::Act(Action::Panic)));
+    }
+
+    #[test]
+    fn a_press_becomes_a_chord_that_matches_it() {
+        let chord = |name| chord_of(&Keystroke::parse(name).unwrap()).unwrap();
+        let f5 = chord("ctrl-shift-f5");
+        assert_eq!((f5.code.as_str(), f5.ctrl, f5.shift, f5.alt), ("F5", true, true, false));
+        assert_eq!((chord("space").code.as_str(), chord("space").label.as_str()), ("Space", " "));
+        assert_eq!(chord("up").code, "ArrowUp");
+        assert_eq!(chord("k").label, "k");
+        assert!(chord("k").code.starts_with("Key"), "a letter has a letter key's code");
+        for name in ["ctrl-shift-f5", "space", "up", "delete", "alt-k", "1", "pause"] {
+            assert!(matches(&chord(name), &Keystroke::parse(name).unwrap()), "{name}");
+        }
+        assert_eq!(key_parts(&f5), [t!("key.ctrl"), t!("key.shift"), "F5".to_owned()]);
+        assert_eq!(code_of_name("f13").as_deref(), Some("F13"));
+        assert_eq!(code_of_name("ü"), None);
     }
 
     #[test]

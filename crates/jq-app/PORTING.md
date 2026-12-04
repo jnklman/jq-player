@@ -46,7 +46,7 @@ Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, h
 `SliderField` on gpui-base's `Slider`, live while dragged and set when let go, double-click resets, the tooltip with
 the value while hovered or dragged, the "type a value" toggle to a `NumberField`), `TextField` (commits on Enter or
 leaving, only when changed), `checkbox_with` (a checkbox whose label is any element), `link` (shadcn's link
-button). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
+button), `KeyCapture` and `kbd` (`key_capture.rs`). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
 list inside the inspector scrolls before the inspector. Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
@@ -267,12 +267,24 @@ the target); Repeat for top-level cues with "blocked" or "ignored" below it. Com
 (Windows, a sound cue of the demo show, the inspector in the narrow layout): the fader thumb sits where the web UI's
 does; rows run about 1 px (slider rows 2 px) taller each, as in the earlier steps.
 
+Step 3b, the Trigger tab, is done. `TriggerTab` (`trigger_tab.rs`): for one top-level cue the keys table (the
+captions, the hotkey field, the MIDI cell, the hint, "the same key also starts …" from `hotkey_shared`, the group's
+own mark while linked); the MIDI cell learns (`midi_learn`, disabled with its tooltip without a MIDI input), shows
+"Press on the controller …" pulsing (`animate-pulse`, still with reduced motion) with Cancel while learning, else the
+learned control short (`midi_trigger_short` = `fmtMidiShort`, the full one as tooltip and accessible name) with its
+×; leaving the tab or the cue (or the body going) ends a learn still pending for it. "Trigger on release" with what
+releasing does; "Second trigger" ("Next item" only for playlists, "mixed" for several) and the exit's rows for "Exit
+loop". `widgets/key_capture.rs` (`KeyCapture.svelte`): click, press; Delete removes; a second click or leaving
+cancels; while it records the window's keys rest (`capturing`, `keyCapture.active`; Esc, Tab and Ctrl+C are recorded
+too, as in the web UI); the keys as `kbd`s; an optional ×. `keys::chord_of` (`chordOf`): named keys by their code, a
+character key by the code of the key that types it on the current layout (asked from Windows, as the Tauri app's
+`key_labels.rs`; elsewhere the US place, or the character itself where the US layout has none), `key_parts`.
+
 Open: the waveform in `SoundMain` (and `openWaveform`, see Waveform);
-`TriggerTab`, `NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`,
-`MidiLabel`, `KeyCapture`; the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
+`NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`; the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
 ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
-(`lib/draftHistory.ts`).
+(`lib/draftHistory.ts`). Step 3b is checked in tests only, not yet on screen next to the web UI.
 
 Known differences: no error boundary (a panic in GPUI ends the process; the native code must not panic instead);
 a count row (loop, repeat) is always as tall as its number field, where the web UI's grows by 4 px when "n times"
@@ -290,6 +302,10 @@ browser lays out 24.6 px without rounding. Compared on screen with the web UI fo
 loop, start/stop, position and fade cues (in show mode, the inspector moved into the show layout): within 1–3 px. A stop cue (a start/stop cue that stops) also offers "all running" and "on an output" as targets, which the
 web UI leaves out although the backend stops them; switching it to "start" puts such a target back to the previous
 entry.
+
+Step 3b's known differences: the key field's resting border is solid, not dashed (it shows only under the
+pointer); GPUI does not tell the numpad's keys from the top row's, nor a key's place on Linux, so a character key
+recorded there carries the US code (a German Z is `KeyZ` where the web UI records `KeyY`).
 
 New shared pieces: `widgets/color_field.rs` (`ColorField`, `parse_hex`), `select_or` (a select with a placeholder
 for no or mixed value), `toggle_group_with` (`ToggleLook`: small, disabled, no item picked), `NumberField` unit,
@@ -338,7 +354,8 @@ Note: the panel frame paints its corners in the main window's background; a pane
 
 Done: GO, FADE/PAUSE/STOP ALL, panic, playhead and stop-preview keys from the settings, the selection and
 selected-cue actions, edit shortcuts, Esc closing a menu or dialog first when the settings say so, GO/panic reachable
-while a menu or dialog is open, the keys a dialog keeps (above). Open: cue hotkeys, keys inside dialogs and fields of later regions.
+while a menu or dialog is open, the keys a dialog keeps (above), a key field taking every press while it records.
+Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
 ## Outside the UI — open
 

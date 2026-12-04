@@ -66,10 +66,14 @@ pub struct View {
     pub midi: MidiView,
 }
 
-/// `ShowView.midi`: the machine's MIDI ports. Only what the inspector reads.
+/// `ShowView.midi`: the machine's MIDI ports and learning. Only what the inspector reads.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct MidiView {
+    /// Name of the open input port.
+    pub port: Option<String>,
+    /// Waiting for a control to learn for this.
+    pub learning: Option<jq_backend::session::LearnTarget>,
     /// Name of the open output port (MIDI cues).
     pub out: Option<String>,
 }

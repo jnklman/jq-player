@@ -21,14 +21,14 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
-use jq_show::Cue;
+use jq_show::{Cue, CueId};
 
 use super::edit::{CueEdit, Outcome, Patch};
 use super::rows::{Places, Reveal, Rows, Setter, groups};
 use super::tabs::{
     InspectorTab, Notice, TabDef, inspector_tabs, notices_of, problem_tabs, shown_tab, tab_bar,
 };
-use super::{flow_tab, main_tab, notices, sound_tab};
+use super::{flow_tab, main_tab, notices, sound_tab, trigger_tab};
 use crate::commands;
 use crate::cue::linked_cues;
 use crate::i18n::t;
@@ -68,6 +68,8 @@ pub struct InspectorBody {
     reveal: Option<Reveal>,
     serial: usize,
     glider: Glider,
+    /// The cue a MIDI control is learned for while its trigger tab shows.
+    learning_for: Option<CueId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -89,7 +91,11 @@ impl InspectorBody {
         });
         let title = cx.new(|cx| InputState::new(window, cx));
         let script = cx.new(|cx| InputState::new(window, cx));
-        let mut subscriptions = vec![cx.observe(&store, |this, _, cx| this.refresh(cx))];
+        let mut subscriptions = vec![
+            cx.observe(&store, |this, _, cx| this.refresh(cx)),
+            // A body that goes ends a learn for its cue.
+            cx.on_release(|this, cx| this.stop_learning(None, cx)),
+        ];
         for (state, which) in [(&number, Text::Number), (&title, Text::Title), (&script, Text::Script)] {
             subscriptions.push(cx.subscribe_in(
                 state,
@@ -121,6 +127,7 @@ impl InspectorBody {
             reveal: None,
             serial: 0,
             glider: Glider::default(),
+            learning_for: None,
             _subscriptions: subscriptions,
         };
         body.sync_texts(window, cx);
@@ -139,6 +146,18 @@ impl InspectorBody {
             self.edit.refresh(&cues);
         }
         cx.notify();
+    }
+
+    /// Leaving the cue's trigger tab (another tab, another cue) ends a learn still pending for it, so the next
+    /// control does not bind to a cue no longer shown; `now` is the cue learned for while the tab shows.
+    fn stop_learning(&mut self, now: Option<CueId>, cx: &mut App) {
+        let before = std::mem::replace(&mut self.learning_for, now);
+        let Some(cue) = before.filter(|&cue| Some(cue) != now) else {
+            return;
+        };
+        if trigger_tab::learning_cue(self.store.read(cx)) == Some(cue) {
+            trigger_tab::midi_learn(&self.store, None, cx);
+        }
     }
 
     /// Writes into the edited cues (`edit.set`); see [`CueEdit::set`].
@@ -403,9 +422,20 @@ impl Render for InspectorBody {
                 let found = flow_tab::flow_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
                 groups(found, &rows, cx)
             }
-            // The other tabs come with the later steps of the port.
-            InspectorTab::Trigger | InspectorTab::Notes => Vec::new(),
+            InspectorTab::Trigger => {
+                let info = self.info(cx);
+                let found =
+                    trigger_tab::trigger_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
+                groups(found, &rows, cx)
+            }
+            // The notes tab comes with the next step of the port.
+            InspectorTab::Notes => Vec::new(),
         };
+        let learning = (tab == InspectorTab::Trigger)
+            .then(|| self.edit.single().map(|cue| cue.id))
+            .flatten()
+            .filter(|&cue| trigger_tab::learning_cue(self.store.read(cx)) == Some(cue));
+        self.stop_learning(learning, cx);
         let label =
             tabs.iter().find(|other| other.id == tab).map(|other| other.label.clone()).unwrap_or_default();
         let this = cx.entity().downgrade();

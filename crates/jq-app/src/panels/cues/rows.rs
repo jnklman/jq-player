@@ -10,7 +10,7 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, PathBuilder, Role, Stateful,
-    TestSupportExt, Window, canvas, div, point, px, rgb, transparent_black,
+    TestSupportExt, Window, canvas, div, point, px, rgb,
 };
 use jq_show::{Cue, CueId, CueKind};
 
@@ -458,19 +458,7 @@ fn chains(look: &CueLook) -> Vec<AnyElement> {
 
 /// A key as `kbd.svelte` draws it (`py-0 text-fg-2` in a row).
 fn kbd(keys: String) -> Kbd {
-    Kbd::label(keys)
-        .outline()
-        .bg(transparent_black())
-        .rounded(radius::SM)
-        .border_color(rgb(color::INPUT))
-        .min_w_0()
-        .px(space(1.5))
-        .py(px(0.0))
-        .mono()
-        .text_size(px(11.0))
-        .line_height(px(16.5))
-        .whitespace_nowrap()
-        .text_color(rgb(color::FG_2))
+    crate::widgets::kbd(keys).py(px(0.0)).text_color(rgb(color::FG_2))
 }
 
 fn badge(i: usize, badge: &Badge) -> AnyElement {

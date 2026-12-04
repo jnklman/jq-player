@@ -123,6 +123,18 @@ pub fn midi_trigger(trigger: &MidiTrigger) -> String {
     }
 }
 
+/// `fmtMidiShort`, `fmtMidi` for tight spaces: "C4 · Ch 1", "CC 64 · Ch 10", "PC 5 · Ch 2".
+pub fn midi_trigger_short(trigger: &MidiTrigger) -> String {
+    let channel = |channel: &u8| t!("midi.channel_short", channel = u32::from(*channel) + 1);
+    match trigger {
+        MidiTrigger::Cc { channel: at, controller } => format!("CC {controller} · {}", channel(at)),
+        MidiTrigger::Program { channel: at, program } => {
+            format!("{} {program} · {}", t!("midi.program_short"), channel(at))
+        }
+        MidiTrigger::Note { channel: at, note } => format!("{} · {}", note_name(*note), channel(at)),
+    }
+}
+
 /// `midiSummary`: "PC 5 · Channel 1", "MSC GO 12.5".
 pub fn midi_message(message: &MidiMessage) -> String {
     let channel = |channel: &u8| t!("midi.channel", channel = u32::from(*channel) + 1);

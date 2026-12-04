@@ -156,6 +156,10 @@ impl Root {
     /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
     /// turn its release into a click, and kept from everything below.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A key field records this press.
+        if widgets::capturing(cx) {
+            return;
+        }
         let store = self.store.read(cx);
         // Without a show no key acts (`onKeydown`).
         let Some(show) = store.show.as_ref() else {
