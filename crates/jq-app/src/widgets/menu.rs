@@ -785,6 +785,12 @@ impl MenuTrigger {
         self.stretch = true;
         self
     }
+
+    /// A select one step lower (`min-h-7`), to sit in a row of `min-h-7` fields without making it taller.
+    pub fn compact(mut self) -> Self {
+        self.trigger = self.trigger.min_h(space(7.0));
+        self
+    }
 }
 
 impl RenderOnce for MenuTrigger {

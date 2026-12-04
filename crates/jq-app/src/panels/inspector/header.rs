@@ -135,15 +135,20 @@ impl InspectorBody {
                         };
                         div()
                             .w(space(40.0))
-                            .child(select(
-                                "cue-type",
-                                choices,
-                                &kind,
-                                locked,
-                                t!("cuelist.col_type"),
-                                choose,
-                                cx,
-                            ))
+                            .child(
+                                select(
+                                    "cue-type",
+                                    choices,
+                                    &kind,
+                                    locked,
+                                    t!("cuelist.col_type"),
+                                    choose,
+                                    cx,
+                                )
+                                // `min-h-7` as the script field beside it, or the row grows from a sound cue's to a
+                                // control cue's (the web UI's select keeps `min-h-8` there).
+                                .compact(),
+                            )
                             .into_any_element()
                     }
                     None => {
