@@ -93,8 +93,7 @@ Open:
 Known differences: the focus ring's look is gpui-component's; the mode toggle's items are announced as toggle buttons, not
 radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
 as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
-where the minimum is 0 and have no unit; the system's file picker cannot filter `.jqshow` files or start in the
-shows' folder; with a popover or menu open, a click on another trigger first only closes it. Menus and popovers open
+where the minimum is 0 and have no unit; with a popover or menu open, a click on another trigger first only closes it. Menus and popovers open
 without shadcn's `zoom-in-95` (GPUI cannot scale an element) and close without a motion. The menus and popovers are
 checked headlessly against the shadcn classes; on screen only the show menu was seen (opened with a scripted click).
 
@@ -173,7 +172,7 @@ Open:
 
 Known differences: a notice's text cannot be selected (GPUI text has no selection; the selectable `TextView` reads
 markdown); the folder name is underlined solid, not dotted; the menu is the shared dropdown menu (content-wide, 30 px
-items) where the web UI has a `w-56` popover of buttons; the folder picker cannot be told where to start; the
+items) where the web UI has a `w-56` popover of buttons; the
 folder is opened with `open_with_system` (the platform's opener) where the web UI runs `xdg-open`/`explorer`.
 Notices at start-up are seen by the native frontend (it listens from the start), the web UI's window sometimes
 misses those sent before its listener is up.
@@ -265,9 +264,7 @@ Known differences: no error boundary (a panic in GPUI ends the process; the nati
 a count row (loop, repeat) is always as tall as its number field, where the web UI's grows by 4 px when "n times"
 shows the field;
 the colour field draws its own picker in the popover (a saturation/brightness area, a hue slider, presets and a hex
-field) where the web UI opens the system's colour dialog (`<input type="color">`); the file picker (GPUI's
-`prompt_for_paths`) offers every file, not only audio, and does not start in the folder last picked from (it is
-stored with `set_audio_dir` as the web UI does); the item overrides popover reads the cue's draft, so it follows
+field) where the web UI opens the system's colour dialog (`<input type="color">`); the item overrides popover reads the cue's draft, so it follows
 edits made while it is open; a dropdown that fits on neither side of its trigger stays on its own side and scrolls where bits-ui
 would take the side with more room; in the linked box the "unlink" glyph sits after the text block, not inline at the end of
 its last line; the notices' caret swaps up/down instead of rotating; a number field with a unit shows its arrows only
@@ -312,7 +309,10 @@ the remaining uses of `QuestionDialog`, the other file pickers.
 
 Done as well: `ClashDialog` (`dialogs/clash.rs`: per file rename / use existing / skip, "for all" with several,
 Cancel, Apply focused, Esc cancels) and questions asked from async flows (`Store::ask`, `Store::ask_clashes`), the
-audio file picker (`media::pick_audio`).
+audio file picker (`media::pick_audio`). The system's file and folder pickers (`pick.rs`: the desktop portal through
+ashpd on Linux, as GPUI's own picker, rfd elsewhere, as Tauri's dialog plugin) offer the web UI's file types (each
+extension in both cases, as the portal tells case apart), start where the web UI's do and belong to the main window.
+Not tried on Windows yet.
 
 ## Layout and windows — partial
 

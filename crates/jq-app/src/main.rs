@@ -29,6 +29,7 @@ mod notices;
 mod options;
 mod osc;
 mod panels;
+mod pick;
 mod problems;
 mod rich_text;
 mod running;

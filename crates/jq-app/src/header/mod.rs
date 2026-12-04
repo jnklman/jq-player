@@ -115,13 +115,13 @@ impl Header {
     }
 
     /// Picks a show and opens it (the app menu's "Open"), one at a time.
-    fn open_show(&mut self, cx: &mut Context<Self>) {
+    fn open_show(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.opening {
             return;
         }
         self.opening = true;
         cx.notify();
-        let opened = crate::shows::open_show(&self.store, cx);
+        let opened = crate::shows::open_show(&self.store, window, cx);
         cx.spawn(async move |this, cx| {
             opened.await;
             let _ = this.update(cx, |this, cx| {

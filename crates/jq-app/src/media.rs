@@ -1,14 +1,10 @@
 //! The media folder (`app/src/lib/media.ts`): which files are missing, the footer's actions on the folder, and picking
 //! audio files (`pickAudio`, `importAudio`): files from outside the media folder are offered to be copied in, and
 //! for names taken there each file gets its own choice ([`crate::dialogs::clash`]).
-//!
-//! The system's file picker (GPUI's `prompt_for_paths`) cannot be told which file types to offer nor where to start:
-//! every file can be picked (the backend refuses what it cannot read), and the folder last picked from
-//! (`set_audio_dir`, as the web UI keeps it) is stored but not used to start in.
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{App, AsyncApp, Entity, PathPromptOptions, Task};
+use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
 use jq_backend::error::AppError;
 use jq_backend::session::{Import, OnClash, check_import};
@@ -19,6 +15,7 @@ use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::ShowModel;
+use crate::pick::{self, Filter, Pick};
 use crate::store::Store;
 
 /// The stored paths of the files that are missing, each once (`missingMediaFiles`): a sound cue's file and the
@@ -78,24 +75,17 @@ pub fn copying(store: &Store) -> Option<(usize, u32)> {
     Some((imports.len(), (progress * 100.0).round() as u32))
 }
 
-/// Asks for another media folder with the system's folder picker and stores it in the show (`chooseMediaFolder`).
-/// The picker cannot be told where to start.
-pub fn choose_folder(store: &Entity<Store>, cx: &mut App) {
-    let chosen = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some(t!("media.choose_folder").into()),
-    });
+/// Asks for another media folder with the system's folder picker, starting in the current one, and stores it in the
+/// show (`chooseMediaFolder`).
+pub fn choose_folder(store: &Entity<Store>, window: &Window, cx: &mut App) {
+    let start = store.read(cx).show.as_ref().map(|show| PathBuf::from(&show.view.media_dir));
+    let chosen =
+        pick::folder(store, Pick { title: Some(t!("media.choose_folder")), filter: None, start }, window, cx);
     let store = store.clone();
-    cx.spawn(async move |cx| match chosen.await {
-        Ok(Ok(Some(paths))) => {
-            if let Some(dir) = paths.into_iter().next() {
-                store.update(cx, |store, cx| store.send(|reply| Request::SetMediaDir(dir, reply), cx));
-            }
+    cx.spawn(async move |cx| {
+        if let Some(dir) = chosen.await {
+            store.update(cx, |store, cx| store.send(|reply| Request::SetMediaDir(dir, reply), cx));
         }
-        Ok(Ok(None)) | Err(_) => {}
-        Ok(Err(e)) => store.update(cx, |store, cx| store.fail_text(e.to_string(), cx)),
     })
     .detach();
 }
@@ -184,22 +174,32 @@ pub fn decide(
     }
 }
 
-/// Lets the operator pick audio files (`pickAudio`; with `multiple` false at most one) and prepares adding them
-/// ([`import_audio`]). The folder picked from is stored (none for the media folder, so it follows another show).
-/// `None`: cancelled or every file skipped.
-pub fn pick_audio(store: &Entity<Store>, multiple: bool, cx: &mut App) -> Task<Option<Picked>> {
-    let chosen =
-        cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple, prompt: None });
+/// The extensions the file picker offers for audio (`AUDIO`).
+pub const AUDIO: &[&str] = &[
+    "wav", "w64", "flac", "mp3", "mp2", "ogg", "oga", "opus", "m4a", "aac", "aif", "aiff", "caf", "mp4",
+    "mov",
+];
+
+/// Lets the operator pick audio files (`pickAudio`; with `multiple` false at most one), starting in the folder last
+/// picked from (else the media folder), and prepares adding them ([`import_audio`]). The folder picked from is stored
+/// (none for the media folder, so it follows another show). `None`: cancelled or every file skipped.
+pub fn pick_audio(
+    store: &Entity<Store>,
+    multiple: bool,
+    window: &Window,
+    cx: &mut App,
+) -> Task<Option<Picked>> {
+    let start = store.read(cx).show.as_ref().map(|show| {
+        show.view.settings.audio_dir.clone().unwrap_or_else(|| PathBuf::from(&show.view.media_dir))
+    });
+    let filter = Filter { name: t!("add.audio"), extensions: AUDIO };
+    let chosen = pick::files(store, Pick { title: None, filter: Some(filter), start }, multiple, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
-        let picked = match chosen.await {
-            Ok(Ok(Some(paths))) if !paths.is_empty() => paths,
-            Ok(Err(e)) => {
-                store.update(cx, |store, cx| store.fail_text(e.to_string(), cx));
-                return None;
-            }
-            _ => return None,
-        };
+        let picked = chosen.await;
+        if picked.is_empty() {
+            return None;
+        }
         let dir = picked.first().and_then(|path| path.parent()).map(Path::to_path_buf);
         store.update(cx, |store, cx| {
             let media_dir = store.show.as_ref().map(|show| show.view.media_dir.clone()).unwrap_or_default();

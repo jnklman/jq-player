@@ -280,7 +280,7 @@ impl Toolbar {
             .with_tip(Tip::new(t!("toolbar.add_sound_tip")))
             .on_click({
                 let store = self.store.clone();
-                move |_, _, cx| commands::add_files(&store, Files::Sounds, cx)
+                move |_, window, cx| commands::add_files(&store, Files::Sounds, window, cx)
             });
         let volume = grouped(labelled("add-volume", Icon::SpeakerHigh, t!("control.volume"), true), 1, 3)
             .with_tip(Tip::new(t!("toolbar.add_volume_tip")))
@@ -425,9 +425,9 @@ fn add_menu(menu: Menu, store: &Entity<Store>) -> Menu {
         menu = menu.heading(heading);
         for (label, glyph, adds) in entries {
             let store = store.clone();
-            menu = menu.item(MenuItem::new(label).icon(glyph).on_click(move |_, cx| match adds {
+            menu = menu.item(MenuItem::new(label).icon(glyph).on_click(move |window, cx| match adds {
                 Adds::Cue(add) => store.update(cx, |store, cx| commands::add(store, add, cx)),
-                Adds::Files(files) => commands::add_files(&store, files, cx),
+                Adds::Files(files) => commands::add_files(&store, files, window, cx),
                 // TODO: the library dialog; nothing happens yet.
                 Adds::Library => {}
             }));

@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::{App, Context, Entity};
+use gpui_kit::{App, Context, Entity, Window};
 use jq_backend::session::EditOp;
 use jq_i18n::Lang;
 use jq_show::{ControlKind, Cue, CueId, CueKind};
@@ -323,11 +323,11 @@ pub enum Files {
 
 /// Picks audio files and adds a sound cue for each, or one playlist, after the selection (`addCueAndSelect` with
 /// `sound` or `playlist`); the first new cue is selected and shown.
-pub fn add_files(store: &Entity<Store>, files: Files, cx: &mut App) {
+pub fn add_files(store: &Entity<Store>, files: Files, window: &Window, cx: &mut App) {
     let Some(index) = place_after_selection(store.read(cx)) else {
         return;
     };
-    let picked = pick_audio(store, true, cx);
+    let picked = pick_audio(store, true, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
         let Some(picked) = picked.await else {
@@ -344,8 +344,8 @@ pub fn add_files(store: &Entity<Store>, files: Files, cx: &mut App) {
 }
 
 /// Picks files and appends them to a playlist cue (`addToPlaylist`).
-pub fn add_to_playlist(store: &Entity<Store>, id: CueId, cx: &mut App) {
-    let picked = pick_audio(store, true, cx);
+pub fn add_to_playlist(store: &Entity<Store>, id: CueId, window: &Window, cx: &mut App) {
+    let picked = pick_audio(store, true, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
         if let Some(picked) = picked.await {
@@ -375,12 +375,12 @@ fn retitles_by_itself(cue: &Cue) -> bool {
 
 /// Another file for this sound cue only (`replaceSoundFile`; other cues using the old file keep it); asks whether
 /// the title follows. A placeholder's default title follows without asking.
-pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, cx: &mut App) {
+pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, window: &Window, cx: &mut App) {
     if !matches!(cue.kind, CueKind::Sound(_)) {
         return;
     }
     let (id, title, by_itself) = (cue.id, cue.title.clone(), retitles_by_itself(cue));
-    let picked = pick_audio(store, false, cx);
+    let picked = pick_audio(store, false, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
         let Some(picked) = picked.await else {
@@ -415,8 +415,8 @@ pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, cx: &mut App) {
 }
 
 /// Another file for item `item` of a playlist (`replacePlaylistFile`; other cues using the old file keep it).
-pub fn replace_playlist_file(store: &Entity<Store>, id: CueId, item: usize, cx: &mut App) {
-    let picked = pick_audio(store, false, cx);
+pub fn replace_playlist_file(store: &Entity<Store>, id: CueId, item: usize, window: &Window, cx: &mut App) {
+    let picked = pick_audio(store, false, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
         let Some(picked) = picked.await else {

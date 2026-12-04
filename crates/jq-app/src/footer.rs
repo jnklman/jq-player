@@ -2,8 +2,7 @@
 //! folder with its menu, and whether all media are found.
 //!
 //! Differences: the folder's name is underlined solid (GPUI has no dotted underline), the menu is the shared
-//! dropdown menu (content-wide, 30 px items) where the web UI has a `w-56` popover of buttons, and the system's
-//! folder picker cannot be told where to start. "Relink …" needs the relink dialog, which is not ported: the link
+//! dropdown menu (content-wide, 30 px items) where the web UI has a `w-56` popover of buttons. "Relink …" needs the relink dialog, which is not ported: the link
 //! is there and does nothing.
 
 use gpui_kit::prelude::*;
@@ -56,7 +55,7 @@ impl Footer {
                     .item(
                         item(t!("footer.choose_folder"), Icon::FolderOpen)
                             .disabled(!can_choose)
-                            .on_click(move |_, cx| media::choose_folder(&choose, cx)),
+                            .on_click(move |window, cx| media::choose_folder(&choose, window, cx)),
                     )
                     .item(
                         item(t!("footer.open_in_manager"), Icon::ArrowSquareOut)

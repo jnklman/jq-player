@@ -79,7 +79,9 @@ fn file_group(
     }
     let replace = {
         let (store, cue) = (store.clone(), cue.clone());
-        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| replace_sound_file(&store, &cue, cx)
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            replace_sound_file(&store, &cue, window, cx)
+        }
     };
     let row = FieldRow::bare().field("file");
     if is_placeholder(cue) {

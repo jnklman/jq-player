@@ -26,5 +26,15 @@ async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 
+# The system's file pickers with file types and a start folder (`pick.rs`; GPUI's cannot). On Linux the desktop
+# portal through ashpd (with the features GPUI already takes), elsewhere rfd. Each is already in the tree.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
+raw-window-handle = "0.6"
+url = "2"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
 [dev-dependencies]
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }

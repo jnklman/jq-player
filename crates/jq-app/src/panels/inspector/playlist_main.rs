@@ -187,7 +187,7 @@ fn items_group(
                     cx,
                 )
                 .with_tip(Tip::new(t!("cuemenu.replace_file")))
-                .on_click(move |_, _, cx| replace_playlist_file(&store, id, i, cx))
+                .on_click(move |_, window, cx| replace_playlist_file(&store, id, i, window, cx))
             };
             let move_by = |by: isize| {
                 let setter = rows.setter.clone();
@@ -257,7 +257,7 @@ fn items_group(
         .collect();
     let store = store.clone();
     let add = small_button("playlist-add", t!("playlist.add_item"), !rows.locked, cx)
-        .on_click(move |_, _, cx| add_to_playlist(&store, id, cx));
+        .on_click(move |_, window, cx| add_to_playlist(&store, id, window, cx));
     FieldGroup::new(title)
         .aside(t!("status.items", count = count))
         .row(FieldRow::bare().field("files").children(lines).child(div().flex().child(add)))

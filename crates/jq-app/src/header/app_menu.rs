@@ -69,8 +69,8 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>, cx: &App) -> M
                     .icon(Icon::FolderOpen)
                     .keys(format!("{ctrl} + O"))
                     .disabled(!now.open_enabled())
-                    .on_click(move |_, cx| {
-                        let _ = open_header.update(cx, |header, cx| header.open_show(cx));
+                    .on_click(move |window, cx| {
+                        let _ = open_header.update(cx, |header, cx| header.open_show(window, cx));
                     }),
             )
             .separator()
