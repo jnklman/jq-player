@@ -14,11 +14,11 @@ use gpui_kit::base::ColorSwatch;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Hsla, Rgba, SharedString,
-    Subscription, Window, div, hsla, px, rgb,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Hsla, Rgba, ScrollHandle,
+    SharedString, Subscription, Window, div, hsla, px, rgb,
 };
 
-use super::popover::panel;
+use super::popover::scrolling_panel;
 use super::{field, hint, outline, outline_content, text_input};
 use crate::i18n::t;
 use crate::theme::{color, radius, space};
@@ -66,6 +66,8 @@ fn palette() -> Vec<Vec<Hsla>> {
 /// The field, made each time its popover opens.
 pub struct ColorField {
     focus: FocusHandle,
+    /// Where there is less room than the palette takes.
+    scroll: ScrollHandle,
     /// The colour shown; follows what this field sent.
     value: Option<String>,
     mixed: bool,
@@ -102,6 +104,7 @@ impl ColorField {
         });
         Self {
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             value,
             mixed,
             disabled,
@@ -203,13 +206,15 @@ impl Render for ColorField {
             })
             .collect();
         let label: SharedString = t!("field.color").into();
-        panel("color-field", label.clone(), &self.focus, cx)
-            .w_auto()
-            .child(field(label.clone(), row))
-            .child(div().flex().flex_col().gap(space(1.0)).children(swatches))
-            .child(
-                text_input(&self.hex, self.disabled).aria_label(label).font_family(crate::theme::font::MONO),
-            )
+        let content = [
+            field(label.clone(), row).into_any_element(),
+            div().flex().flex_col().gap(space(1.0)).children(swatches).into_any_element(),
+            text_input(&self.hex, self.disabled)
+                .aria_label(label.clone())
+                .font_family(crate::theme::font::MONO)
+                .into_any_element(),
+        ];
+        scrolling_panel("color-field", label, &self.focus, &self.scroll, content, cx).w_auto()
     }
 }
 

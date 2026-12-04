@@ -24,10 +24,12 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render, Role, SharedString,
-    StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div, font, point, px, rgb,
+    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render, Role, ScrollHandle,
+    SharedString, StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div, font, point,
+    px, rgb,
 };
 
+use super::popover::{EDGE, room, window_frame};
 use super::reveal::{progress, reveal};
 use super::{icon, tracked};
 use crate::assets::Icon;
@@ -165,6 +167,8 @@ pub struct Menu {
     /// When the menu opened, and which submenu was opened when, for their [`reveal`].
     opened: Instant,
     revealed_sub: Option<(usize, Instant)>,
+    /// Where a menu taller than its room scrolls; also says how tall all of it is.
+    scroll: ScrollHandle,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -192,7 +196,13 @@ impl Menu {
             sub_side: Rc::new(Cell::new(Placement::Right)),
             opened: Instant::now(),
             revealed_sub: None,
+            scroll: ScrollHandle::new(),
         }
+    }
+
+    /// The height of all of the menu, scrolled or not, as it was last laid out (zero before).
+    fn full_height(&self) -> Pixels {
+        self.scroll.bounds().size.height + self.scroll.max_offset().y
     }
 
     /// A menu as `build` fills it, to put in a window by hand (tests); a dropdown builds its own.
@@ -722,8 +732,11 @@ impl Render for Menu {
             .flex()
             .flex_col()
             .min_w(self.min_width)
-            .max_h(window.viewport_size().height - px(16.0))
+            // A dropdown's is the room beside its trigger ([`MenuTrigger`]).
+            .min_h_0()
+            .max_h(window.viewport_size().height - EDGE - EDGE)
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p(space(1.0))
             .rounded(radius::LG)
             .border_1()
@@ -734,6 +747,40 @@ impl Render for Menu {
             .map(|this| reveal(this, self.side.get(), &shadow_2xl(), delta))
             .test_support()
     }
+}
+
+/// The gap between a dropdown and its trigger: `sideOffset={4}`.
+const GAP: Pixels = px(4.0);
+
+/// The height a dropdown on `placement`'s side of `trigger` may take: the room on that side, or the other side's
+/// where the menu (`full` tall when it was last laid out) fits only there or its own side has next to no room
+/// ([`LEAST_ROOM`]). gpui-base's positioner takes the preferred
+/// side for a menu that fits its room and the gap (it does not count the gap), else the other side where it fits
+/// there; so the other side's room is given only where the menu is taller than that, and the menu then fits there.
+/// `None` beside the trigger (left or right), where the menu is only kept inside the window.
+fn fitted(placement: Placement, trigger: Bounds<Pixels>, full: Pixels, window: &Window) -> Option<Pixels> {
+    let other = match placement {
+        Placement::Bottom => Placement::Top,
+        Placement::Top => Placement::Bottom,
+        Placement::Left | Placement::Right => return None,
+    };
+    let (height, frame) = (window.viewport_size().height, window_frame(window));
+    Some(choose_room(
+        room(placement, trigger, GAP, height, frame),
+        room(other, trigger, GAP, height, frame),
+        full,
+    ))
+}
+
+/// Less room than this on a menu's own side (about three items) is no room: the menu takes the other side where
+/// that has more.
+const LEAST_ROOM: Pixels = px(96.0);
+
+/// [`fitted`]'s choice between the room on the menu's own side and on the other.
+fn choose_room(own: Pixels, other: Pixels, full: Pixels) -> Pixels {
+    let fits_only_there = full > own + GAP && full <= other;
+    let none_here = own < LEAST_ROOM && other > own + GAP;
+    if fits_only_there || none_here { other } else { own }
 }
 
 /// A button that opens a [`Menu`] (`DropdownMenu.Trigger`), below it, on the side `anchor` names.
@@ -832,22 +879,30 @@ impl RenderOnce for MenuTrigger {
                     }
                 };
                 // The popover only clamps its content into the window, over the trigger where there is no room on
-                // its side; like bits-ui (`avoidCollisions`), the menu opens on the other side of the trigger
-                // instead where it fits there, and covers the trigger only where it fits on neither.
+                // its side. The menu stays on its side and is never taller than the room there, scrolling, unless
+                // all of it fits on the other side and not on its own, or its side has next to no room: then it
+                // opens there (bits-ui's `avoidCollisions`), as a select low in the window does.
                 let Some(bounds) = trigger.get() else {
                     return div();
                 };
+                let full = menu.read(cx).full_height();
+                let room = fitted(placement, bounds, full, window);
                 let side = menu.read(cx).side.clone();
                 div().child(
                     deferred(
                         Positioner::side(bounds)
                             .placement(placement)
                             .align(align)
-                            // `sideOffset={4}`.
-                            .offset(px(4.0))
-                            .margin(px(8.0))
+                            .offset(GAP)
+                            .margin(EDGE)
                             .on_position(move |position| side.set(position.placement.unwrap_or(placement)))
-                            .child(menu),
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .when_some(room, |this, room| this.max_h(room))
+                                    .child(menu),
+                            ),
                     )
                     .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
                 )
@@ -1059,8 +1114,9 @@ mod tests {
         .unwrap()
     }
 
-    /// Like bits-ui's: below the trigger, above it where there is no room below, over it only where neither side has
-    /// room, and always inside the window.
+    /// Below the trigger, above it where all of it fits only there (bits-ui's `avoidCollisions`); where it fits on
+    /// neither side, on its own side as tall as the room there and scrolling, unless that side has next to no room:
+    /// never over the trigger, always inside the window.
     #[gpui_kit::test]
     fn a_menu_opens_where_it_has_room(cx: &mut gpui_kit::TestAppContext) {
         let (trigger, menu, _) = open_menu(cx, false, 3);
@@ -1068,12 +1124,27 @@ mod tests {
         assert_eq!(menu.left(), trigger.left());
         let (trigger, menu, _) = open_menu(cx, true, 3);
         assert_eq!(menu.bottom(), trigger.top() - px(4.0), "above: {menu:?} over {trigger:?}");
-        let (trigger, menu, height) = open_menu(cx, true, 200);
-        assert!(
-            menu.top() < trigger.top() && menu.bottom() > trigger.top(),
-            "over it: {menu:?}, {trigger:?}"
+        let (trigger, menu, height) = open_menu(cx, false, 200);
+        assert_eq!(
+            menu.top(),
+            trigger.bottom() + px(4.0),
+            "below, too long for it: {menu:?} under {trigger:?}"
         );
-        assert!(menu.top() >= px(8.0) && menu.bottom() <= height - px(8.0), "inside the window: {menu:?}");
+        assert_eq!(menu.bottom(), height - px(8.0), "as tall as the room below: {menu:?}");
+        let (trigger, menu, _) = open_menu(cx, true, 200);
+        assert_eq!(menu.bottom(), trigger.top() - px(4.0), "above, no room below: {menu:?} over {trigger:?}");
+        assert_eq!(menu.top(), px(8.0), "as tall as the room above: {menu:?}");
+    }
+
+    #[test]
+    fn a_menu_keeps_its_side_unless_it_fits_only_on_the_other_or_its_own_is_too_small() {
+        let (own, other) = (px(200.0), px(400.0));
+        assert_eq!(choose_room(own, other, px(150.0)), own, "fits");
+        assert_eq!(choose_room(own, other, px(300.0)), other, "fits only on the other side");
+        assert_eq!(choose_room(own, other, px(600.0)), own, "fits nowhere");
+        assert_eq!(choose_room(own, other, px(0.0)), own, "not laid out yet");
+        assert_eq!(choose_room(px(40.0), other, px(600.0)), other, "next to no room");
+        assert_eq!(choose_room(px(40.0), px(30.0), px(600.0)), px(40.0), "less on the other side");
     }
 
     /// A menu opens fading in and sliding out of the trigger's side (`reveal`), and rests where it was placed.

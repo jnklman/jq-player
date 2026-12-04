@@ -141,25 +141,30 @@ struct Open<V> {
 
 /// The gap between trigger and content: the popover's offset and the content's own `top-1`.
 const GAP: Pixels = px(8.0);
-/// How far the content keeps from the window's edge (gpui-base's popup margin, `WINDOW_MARGIN`).
-const EDGE: Pixels = px(8.0);
+/// How far a popup keeps from the window's edge (gpui-base's popup margin, `WINDOW_MARGIN`).
+pub(super) const EDGE: Pixels = px(8.0);
 
-/// The height the content has on its side of `trigger` in a window `height` tall whose own frame (the shadow a
-/// window with client-side decorations draws around itself) takes `frame` at the top and the bottom: below the
-/// trigger for the anchors on top (the content hangs from it), above it for the others. gpui-base's positioner keeps
-/// popups out of that frame and [`EDGE`] more.
-fn room(anchor: Anchor, trigger: Bounds<Pixels>, height: Pixels, frame: (Pixels, Pixels)) -> Pixels {
+/// The height a popup `gap` away from `trigger` has on its `side` of it (below or above) in a window `height` tall
+/// whose own frame (the shadow a window with client-side decorations draws around itself) takes `frame` at the top
+/// and the bottom. gpui-base's positioner keeps popups out of that frame and [`EDGE`] more.
+pub(super) fn room(
+    side: Placement,
+    trigger: Bounds<Pixels>,
+    gap: Pixels,
+    height: Pixels,
+    frame: (Pixels, Pixels),
+) -> Pixels {
     let (top, bottom) = frame;
-    let room = match anchor {
-        Anchor::TopLeft | Anchor::TopCenter | Anchor::TopRight => height - bottom - trigger.bottom(),
+    let room = match side {
+        Placement::Bottom => height - bottom - trigger.bottom(),
         _ => trigger.top() - top,
     };
-    (room - GAP - EDGE).max(px(0.0))
+    (room - gap - EDGE).max(px(0.0))
 }
 
 /// The window frame's height at the top and the bottom, as gpui-base's positioner reckons it (`frame_insets`): the
 /// client inset on the edges a window drawing its own decorations is not tiled at.
-fn window_frame(window: &Window) -> (Pixels, Pixels) {
+pub(super) fn window_frame(window: &Window) -> (Pixels, Pixels) {
     let inset = window.client_inset().unwrap_or(px(0.0));
     match window.window_decorations() {
         Decorations::Server => (px(0.0), px(0.0)),
@@ -200,14 +205,17 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                 // The content closure runs on every frame, the view is made once per opening.
                 let height = window.viewport_size().height;
                 let frame = window_frame(window);
-                let room =
-                    trigger.get().map_or(height - px(64.0), |trigger| room(anchor, trigger, height, frame));
-                // As large as the panel: it carries the panel's shadow, so the opening can fade it in after the panel
-                // (`reveal`). The popover keeps its side, so it slides in from the anchor's.
+                // The popover keeps its side: the content hangs below the trigger for the anchors on top, stands
+                // above it for the others, and slides in from there.
                 let side = match anchor {
                     Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Placement::Top,
                     _ => Placement::Bottom,
                 };
+                let room = trigger
+                    .get()
+                    .map_or(height - px(64.0), |trigger| room(side, trigger, GAP, height, frame));
+                // As large as the panel: it carries the panel's shadow, so the opening can fade it in after the panel
+                // (`reveal`).
                 let fitted = move |view: Entity<V>| {
                     let key = ElementId::NamedInteger("popover-reveal".into(), view.entity_id().as_u64());
                     div().flex().flex_col().max_h(room).rounded(radius::XL).child(view).with_animation(
@@ -252,11 +260,13 @@ mod tests {
         let trigger = Bounds::new(point(px(100.0), px(30.0)), size(px(80.0), px(20.0)));
         let none = (px(0.0), px(0.0));
         // Below: 400 − 50 − 8 − 8.
-        assert_eq!(room(Anchor::TopLeft, trigger, px(400.0), none), px(334.0));
+        assert_eq!(room(Placement::Bottom, trigger, GAP, px(400.0), none), px(334.0));
         // Above: 30 − 8 − 8.
-        assert_eq!(room(Anchor::BottomRight, trigger, px(400.0), none), px(14.0));
-        assert_eq!(room(Anchor::TopLeft, trigger, px(40.0), none), px(0.0));
+        assert_eq!(room(Placement::Top, trigger, GAP, px(400.0), none), px(14.0));
+        assert_eq!(room(Placement::Bottom, trigger, GAP, px(40.0), none), px(0.0));
+        // A menu's gap of 4 px.
+        assert_eq!(room(Placement::Bottom, trigger, px(4.0), px(400.0), none), px(338.0));
         // A window's own frame of 20 px takes its part as well.
-        assert_eq!(room(Anchor::TopLeft, trigger, px(400.0), (px(20.0), px(20.0))), px(314.0));
+        assert_eq!(room(Placement::Bottom, trigger, GAP, px(400.0), (px(20.0), px(20.0))), px(314.0));
     }
 }

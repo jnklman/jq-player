@@ -29,10 +29,12 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 Shared widgets (`src/widgets/`): tooltip (bits-ui timing), button, pill, icon button, clear outline, ghost and primary
 buttons, switch, toggle group, badge (also with a time), fill bar (fill and marks cut to its rounded ends, `bar.rs`),
 baseline, letter-spaced text, transport buttons, dropdown menu in shadcn metrics with labels, submenus and radio or
-checkbox items (`menu.rs`; a menu opens above its trigger where it has no room below, over it only where it fits on
-neither side; submenus open beside the menu, at its left where the window has no room on the right),
+checkbox items (`menu.rs`; a menu opens below its trigger, above it where all of it fits only there; where it fits on
+neither side it stays on its own side, as tall as the room there and scrolling, unless that side has room for fewer
+than about three items; never over the trigger; submenus open beside the menu, at its left where the window has no
+room on the right),
 popover (`popover.rs`; never taller than the room below its trigger, a long one scrolls with the browser's always-shown
-scrollbar), the opening of menus, submenus and popovers (`reveal.rs`: fading in and sliding 8 px out of the
+scrollbar, the colour field too), the opening of menus, submenus and popovers (`reveal.rs`: fading in and sliding 8 px out of the
 trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, select, text input (disabled: a still box in `text-fg-2`, as gpui-base would
 draw its text at half alpha), number field
 (`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
@@ -245,7 +247,8 @@ to one cue), the group dialog behind "Edit cues …" (the button does nothing ye
 
 Known differences: no error boundary (a panic in GPUI ends the process; the native code must not panic instead);
 the colour field is a palette and a hex field in the popover where the web UI opens the system's colour dialog
-(`<input type="color">`); in the linked box the "unlink" glyph sits after the text block, not inline at the end of
+(`<input type="color">`); a dropdown that fits on neither side of its trigger stays on its own side and scrolls where bits-ui
+would take the side with more room; in the linked box the "unlink" glyph sits after the text block, not inline at the end of
 its last line; the notices' caret swaps up/down instead of rotating; a number field with a unit shows its arrows only
 while focused. Step 2a: the slider's thumb grows (12 → 13.8 px) where shadcn scales it; the cue filter's placeholder
 is set once per field and not re-translated on a language change; the placeholder of an editable text field without a
