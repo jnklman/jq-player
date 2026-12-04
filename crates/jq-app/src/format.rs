@@ -84,6 +84,16 @@ pub fn db(db: Option<f64>) -> String {
     format!("{sign}{} dB", number(tenths.abs(), Some(1)))
 }
 
+/// `fmtLufs`: "−18,3 LUFS"; "−∞ LUFS" for silence.
+pub fn lufs(lufs: Option<f64>) -> String {
+    let Some(lufs) = lufs.filter(|lufs| lufs.is_finite()) else {
+        return "\u{2212}∞ LUFS".to_owned();
+    };
+    let tenths = (lufs * 10.0).round() / 10.0;
+    let sign = if tenths < 0.0 { "\u{2212}" } else { "" };
+    format!("{sign}{} LUFS", number(tenths.abs(), Some(1)))
+}
+
 /// `meterPercent`: a level's share of a meter from the show's floor to its ceiling, 0…1 (the web UI's percent / 100).
 pub fn meter(db: Option<f64>, limits: LevelLimits) -> f64 {
     let Some(db) = db.filter(|db| db.is_finite() && *db > limits.min_db) else {
@@ -223,6 +233,8 @@ mod tests {
         assert_eq!(db(Some(1.5)).replace(',', "."), "+1.5 dB");
         assert_eq!(db(Some(-0.01)).replace(',', "."), "0.0 dB");
         assert_eq!(db(None), "\u{2212}∞ dB");
+        assert_eq!(lufs(Some(-18.26)).replace(',', "."), "\u{2212}18.3 LUFS");
+        assert_eq!(lufs(None), "\u{2212}∞ LUFS");
         let limits = LevelLimits { max_db: 0.0, min_db: -60.0 };
         assert_eq!(meter(Some(-30.0), limits), 0.5);
         assert_eq!(meter(Some(-70.0), limits), 0.0);

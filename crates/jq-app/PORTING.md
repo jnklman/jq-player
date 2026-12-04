@@ -253,8 +253,22 @@ default or an effect of its own, with fade, scope and reduction for one cue. Pic
 (Cancel / Don't copy / Copy), `ClashDialog`, the retitle question; questions from a region go through `Store::ask`
 (`StoreEvent::Ask`, answered by the main view's dialog host).
 
-Open: the waveform in `SoundMain` (and `openWaveform`, see Waveform), `Normalization`;
-`SoundTab`, `FlowTab`, `TriggerTab`, `NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`,
+Step 3a, the Sound and Flow tabs, is done. `SoundTab` (`sound_tab.rs`): for one cue the level on a fader slider
+(`fader.rs` = `lib/fader.ts`: the taper between the show's level limits as the slider's value mapping, in tenths of a
+dB, the bottom silence, back to 0 dB on a double click; dB in the number field), the warnings below it (silenced,
+capped), pan, rate and transposition as sliders (each with its number field and unit), for several cues number
+fields; "preserve pitch"; the rate hint. `Normalization` (`normalization.rs`): loudness and true peak, the offset or
+the suggestion, "Measuring …" / "Not known", a playlist's measured and normalized counts, the stale warning,
+Normalize / Recalculate (`normalize`) and Remove. `FlowTab` (`flow_tab.rs`): pre-wait; "start the next cue" (own
+mark), the point every edited cue offers (`cue.rs`: `advance_points`, `advance_at` keeping the seconds,
+`AdvanceKind`), its seconds after the start or before the end with the hint, "counts as" where the cue type reads the
+point otherwise; a loop exit cue's "exit of" (`loop_cues`, the missing one named, the warning when it is no longer in
+the target); Repeat for top-level cues with "blocked" or "ignored" below it. Compared on screen with the web UI
+(Windows, a sound cue of the demo show, the inspector in the narrow layout): the fader thumb sits where the web UI's
+does; rows run about 1 px (slider rows 2 px) taller each, as in the earlier steps.
+
+Open: the waveform in `SoundMain` (and `openWaveform`, see Waveform);
+`TriggerTab`, `NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`,
 `MidiLabel`, `KeyCapture`; the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
 ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts

@@ -19,7 +19,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::base::{Slider, SliderIndicator, SliderThumb, SliderTrack, Transition, transition};
+use gpui_kit::base::{
+    Slider, SliderIndicator, SliderThumb, SliderTrack, Transition, ValueMapping, transition,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, ElementId, Entity, FocusHandle, MouseButton, MouseDownEvent, SharedString,
@@ -92,8 +94,27 @@ impl SliderField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::mapped(name, spec, None, number, window, cx)
+    }
+
+    /// A slider whose values do not spread evenly along the track: `mapping` takes a value to its place (0…1)
+    /// and back (a fader's taper).
+    pub fn mapped(
+        name: impl Into<SharedString>,
+        spec: SliderSpec,
+        mapping: Option<ValueMapping>,
+        number: NumberSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let name: SharedString = name.into();
-        let state = cx.new(|_| slider_state(&spec));
+        let state = cx.new(|_| {
+            let state = slider_state(&spec);
+            match mapping {
+                Some(mapping) => state.mapping(mapping),
+                None => state,
+            }
+        });
         let subscription = cx.subscribe_in(&state, window, |this, _, event: &SliderEvent, window, cx| {
             match event {
                 SliderEvent::Change(value) => {
@@ -155,6 +176,17 @@ impl SliderField {
                 }
             })
         });
+    }
+
+    /// The number field's range, step and unit (`number.min`, `number.unit`, …), as it is now.
+    pub fn number(
+        &mut self,
+        spec: NumberSpec,
+        unit: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.number.update(cx, |field, cx| field.configure(spec, unit, SharedString::default(), window, cx));
     }
 
     /// How the tooltip words a value (`format`, by default the plain number).

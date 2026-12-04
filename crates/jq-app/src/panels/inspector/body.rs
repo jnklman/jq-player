@@ -28,11 +28,12 @@ use super::rows::{Places, Reveal, Rows, Setter, groups};
 use super::tabs::{
     InspectorTab, Notice, TabDef, inspector_tabs, notices_of, problem_tabs, shown_tab, tab_bar,
 };
-use super::{main_tab, notices};
+use super::{flow_tab, main_tab, notices, sound_tab};
 use crate::commands;
 use crate::cue::linked_cues;
 use crate::i18n::t;
 use crate::layout::Mode;
+use crate::model::CueInfo;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
 use crate::widgets::{Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, smooth_wheel};
@@ -258,6 +259,12 @@ impl InspectorBody {
         notices_of(cue, show.info(cue.id), show.view.show.level_limits.max_db)
     }
 
+    /// What the backend found out about the one cue edited.
+    fn info(&self, cx: &App) -> Option<CueInfo> {
+        let cue = self.edit.single()?;
+        self.store.read(cx).show.as_ref()?.info(cue.id).cloned()
+    }
+
     /// The other cues linked with the one edited.
     pub(super) fn linked(&self, cx: &App) -> Vec<Cue> {
         let (Some(cue), Some(show)) = (self.edit.single(), self.store.read(cx).show.as_ref()) else {
@@ -386,10 +393,18 @@ impl Render for InspectorBody {
                 let found = main_tab::main_tab(&self.edit, &rows, &self.store, window, cx);
                 groups(found, &rows, cx)
             }
-            // The other tabs come with the later steps of the port.
-            InspectorTab::Sound | InspectorTab::Flow | InspectorTab::Trigger | InspectorTab::Notes => {
-                Vec::new()
+            InspectorTab::Sound => {
+                let info = self.info(cx);
+                let found = sound_tab::sound_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
+                groups(found, &rows, cx)
             }
+            InspectorTab::Flow => {
+                let info = self.info(cx);
+                let found = flow_tab::flow_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
+                groups(found, &rows, cx)
+            }
+            // The other tabs come with the later steps of the port.
+            InspectorTab::Trigger | InspectorTab::Notes => Vec::new(),
         };
         let label =
             tabs.iter().find(|other| other.id == tab).map(|other| other.label.clone()).unwrap_or_default();

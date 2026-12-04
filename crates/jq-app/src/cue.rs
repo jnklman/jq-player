@@ -127,6 +127,91 @@ pub fn loops(cue: &Cue) -> bool {
     matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == LoopMode::Forever)
 }
 
+/// The kind of an advance point (`AdvanceKind`), without its seconds or loop exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AdvanceKind {
+    Start,
+    After,
+    AfterFadeIn,
+    End,
+    BeforeFadeOut,
+    BeforeEnd,
+    LoopExit,
+}
+
+impl AdvanceKind {
+    pub fn of(at: AdvanceAt) -> Self {
+        match at {
+            AdvanceAt::Start => Self::Start,
+            AdvanceAt::After { .. } => Self::After,
+            AdvanceAt::AfterFadeIn => Self::AfterFadeIn,
+            AdvanceAt::End => Self::End,
+            AdvanceAt::BeforeFadeOut => Self::BeforeFadeOut,
+            AdvanceAt::BeforeEnd { .. } => Self::BeforeEnd,
+            AdvanceAt::LoopExit { .. } => Self::LoopExit,
+        }
+    }
+
+    /// How the inspector's list names it (`advanceLabels`).
+    pub fn label(self) -> String {
+        match self {
+            Self::Start => t!("advance.start"),
+            Self::After => t!("advance.after"),
+            Self::AfterFadeIn => t!("advance.after_fade_in"),
+            Self::End => t!("advance.end"),
+            Self::BeforeFadeOut => t!("advance.before_fade_out"),
+            Self::BeforeEnd => t!("advance.before_end"),
+            Self::LoopExit => t!("advance.loop_exit"),
+        }
+    }
+}
+
+/// The points a cue type offers, in the order of the inspector's list (`advancePoints`).
+pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
+    use AdvanceKind::*;
+    match &cue.kind {
+        CueKind::Sound(_) => vec![Start, After, AfterFadeIn, End, BeforeFadeOut, BeforeEnd],
+        CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, End, BeforeEnd],
+        CueKind::Group(_) => vec![Start, After, End],
+        CueKind::Wait(_) | CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Reset(_) => {
+            vec![Start, After, End, BeforeEnd]
+        }
+        CueKind::ExitLoop(_) => vec![Start, After, LoopExit],
+        _ => vec![Start, After],
+    }
+}
+
+/// A point of `kind`, keeping the seconds of `from` where both have some (`advanceAt`).
+pub fn advance_at(kind: AdvanceKind, from: AdvanceAt) -> AdvanceAt {
+    let secs = match from {
+        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } => Some(secs),
+        _ => None,
+    };
+    match kind {
+        AdvanceKind::Start => AdvanceAt::Start,
+        AdvanceKind::After => AdvanceAt::After { secs: secs.unwrap_or(5.0) },
+        AdvanceKind::AfterFadeIn => AdvanceAt::AfterFadeIn,
+        AdvanceKind::End => AdvanceAt::End,
+        AdvanceKind::BeforeFadeOut => AdvanceAt::BeforeFadeOut,
+        AdvanceKind::BeforeEnd => AdvanceAt::BeforeEnd { secs: secs.unwrap_or(2.0) },
+        AdvanceKind::LoopExit => AdvanceAt::LoopExit { of: None },
+    }
+}
+
+/// Sound cues inside a loop exit target (the target itself if it is one) whose loop it can leave (`loopCues`).
+pub fn loop_cues(target: Option<&Cue>) -> Vec<&Cue> {
+    let Some(target) = target else {
+        return Vec::new();
+    };
+    match &target.kind {
+        CueKind::Group(group) => group.cues.iter().flat_map(|cue| loop_cues(Some(cue))).collect(),
+        CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == LoopMode::Forever => {
+            vec![target]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Cue types that are over as soon as they fire (`INSTANT`).
 fn instant(kind: &CueKind) -> bool {
     matches!(
@@ -263,6 +348,25 @@ mod tests {
         assert_eq!(vamp_spans(&music, None), vec![(0.2, 0.3)]);
         let pass = Pass { pass: 2, count: None, vamp: None };
         assert!(pass_label(&pass).contains("2/∞"));
+    }
+
+    #[test]
+    fn advance_points_keep_their_seconds() {
+        assert_eq!(advance_points(&sound()).len(), 6);
+        assert_eq!(
+            advance_at(AdvanceKind::After, AdvanceAt::BeforeEnd { secs: 3.0 }),
+            AdvanceAt::After { secs: 3.0 }
+        );
+        assert_eq!(advance_at(AdvanceKind::BeforeEnd, AdvanceAt::End), AdvanceAt::BeforeEnd { secs: 2.0 });
+        assert_eq!(advance_at(AdvanceKind::After, AdvanceAt::Start), AdvanceAt::After { secs: 5.0 });
+        assert_eq!(advance_at(AdvanceKind::LoopExit, AdvanceAt::Start), AdvanceAt::LoopExit { of: None });
+        assert_eq!(AdvanceKind::of(AdvanceAt::BeforeEnd { secs: 1.0 }), AdvanceKind::BeforeEnd);
+        let mut music = sound();
+        assert!(loop_cues(Some(&music)).is_empty());
+        if let CueKind::Sound(sound) = &mut music.kind {
+            sound.loop_mode = LoopMode::Forever;
+        }
+        assert_eq!(loop_cues(Some(&music)).len(), 1);
     }
 
     #[test]

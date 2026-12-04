@@ -15,6 +15,7 @@ mod control;
 mod cue;
 mod dialogs;
 mod errors;
+mod fader;
 mod footer;
 mod format;
 mod header;

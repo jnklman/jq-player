@@ -140,6 +140,24 @@ pub struct CueInfo {
     pub normalize_stale: bool,
     /// Repeat never takes effect: the cue does not end by itself and ignores GO.
     pub repeat_blocked: bool,
+    /// Per file (a playlist's in order); `None` until measured.
+    pub loudness: Vec<Option<FileLoudness>>,
+    /// Some file is still being measured.
+    pub measuring: bool,
+    /// Other cues with the same hotkey.
+    pub hotkey_shared: Vec<CueId>,
+}
+
+/// `FileLoudness`: a file's measured loudness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct FileLoudness {
+    /// Integrated loudness, LUFS; `None` for a silent file.
+    pub lufs: Option<f64>,
+    /// True peak, dBTP.
+    pub peak_db: Option<f64>,
+    /// The offset that brings it to the show's target; `None` for a silent file.
+    pub suggested_db: Option<f64>,
 }
 
 /// The open show.

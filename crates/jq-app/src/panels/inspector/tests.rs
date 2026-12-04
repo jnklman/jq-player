@@ -681,3 +681,77 @@ fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn the_sound_tab_sets_the_level_on_the_fader_and_normalizes(cx: &mut TestAppContext) {
+    let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "rate": 90.0 }));
+    let id = cue.id;
+    let loudness =
+        crate::model::FileLoudness { lufs: Some(-18.0), peak_db: Some(-1.0), suggested_db: Some(-5.0) };
+    let info = CueInfo { loudness: vec![Some(loudness)], ..CueInfo::default() };
+    let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-sound", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        for label in ["volume".to_owned(), t!("control.pan"), t!("control.rate"), t!("effect.transposition")]
+        {
+            assert!(window.try_find(row(&label)).is_some(), "{label}");
+        }
+        assert!(window.try_find(row("normalize")).is_some());
+        assert!(window.try_find("switch-row-preserve_pitch").is_some());
+        // Nothing to remove yet.
+        assert_eq!(window.find("normalize-remove").disabled(), Some(true));
+        window.click("normalize-cue", cx);
+        // The middle of the fader is −10 dB at the default limits.
+        window.within(row("volume")).click("slider", cx);
+    })
+    .unwrap();
+    let ops = edits(&rx);
+    assert!(ops.iter().any(|op| matches!(op, EditOp::Normalize { ids } if ids == &[id])), "{ops:?}");
+    let levels: Vec<f64> = ops
+        .iter()
+        .filter_map(|op| match op {
+            EditOp::UpdateCue { cue } => match &cue.kind {
+                CueKind::Sound(sound) => Some(sound.volume_db),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(levels.last(), Some(&-10.0), "{levels:?}");
+}
+
+#[gpui_kit::test]
+fn the_flow_tab_starts_the_next_cue_at_a_point(cx: &mut TestAppContext) {
+    let mut first = wait("1");
+    first.advance = jq_show::Advance::new(jq_show::AdvanceAt::After { secs: 3.0 });
+    let second = wait("2");
+    let (first_id, second_id) = (first.id, second.id);
+    let (window, store, rx) = harness(vec![first, second], |_| {}, cx);
+    select(&store, &[second_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-flow", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("check.field.pre_wait"))).is_some());
+        assert!(window.try_find(row("repeat")).is_some(), "a top-level cue repeats");
+        // Off: no point to choose.
+        assert!(window.try_find("select-advance").is_none());
+        window.click("switch-row-next", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert!(cue.advance.start_next);
+    select(&store, &[first_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("select-advance").is_some());
+        assert!(window.try_find("select-exit-of").is_none());
+    })
+    .unwrap();
+}

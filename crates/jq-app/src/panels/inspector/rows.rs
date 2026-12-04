@@ -131,27 +131,23 @@ impl FieldRow {
     }
 
     /// Without a label: the control takes the whole row.
-    #[allow(dead_code, reason = "rows of later steps of the inspector")]
     pub fn bare() -> Self {
         Self { label: None, own: false, sub: false, field: None, children: Vec::new() }
     }
 
     /// A linked cue keeps this field for itself (see [`own_mark`]).
-    #[allow(dead_code, reason = "rows of later steps of the inspector")]
     pub fn own(mut self, own: bool) -> Self {
         self.own = own;
         self
     }
 
     /// Indented under the row it depends on.
-    #[allow(dead_code, reason = "rows of later steps of the inspector")]
     pub fn sub(mut self) -> Self {
         self.sub = true;
         self
     }
 
     /// The name a notice reveals it by (`data-field`).
-    #[allow(dead_code, reason = "rows of later steps of the inspector")]
     pub fn field(mut self, field: &'static str) -> Self {
         self.field = Some(field);
         self
@@ -244,12 +240,10 @@ impl FieldGroup {
     }
 
     /// Without a title.
-    #[allow(dead_code, reason = "groups of later steps of the inspector")]
     pub fn untitled() -> Self {
         Self::default()
     }
 
-    #[allow(dead_code, reason = "groups of later steps of the inspector")]
     pub fn aside(mut self, aside: impl IntoElement) -> Self {
         self.aside.push(aside.into_any_element());
         self
@@ -260,7 +254,6 @@ impl FieldGroup {
         self
     }
 
-    #[allow(dead_code, reason = "groups of later steps of the inspector")]
     pub fn rows(mut self, rows: impl IntoIterator<Item = FieldRow>) -> Self {
         self.rows.extend(rows);
         self
@@ -358,7 +351,6 @@ pub fn select_row<T: Clone + PartialEq + 'static>(
 
 /// A yes/no field of the edited cues as a row (`SwitchRow`): a switch with a sentence (`text`), " (mixed)" when
 /// they differ. A click on the sentence switches too, as on the web UI's label around it.
-#[allow(dead_code, reason = "rows of later steps of the inspector")]
 #[allow(clippy::too_many_arguments)]
 pub fn switch_row(
     rows: &Rows,
@@ -432,6 +424,7 @@ pub fn switch_line(
                     .child(format!("({})", t!("field.mixed"))),
             )
         })
+        .test_support()
         .into_any_element()
 }
 
@@ -494,7 +487,6 @@ pub struct NumberRow {
 }
 
 impl NumberRow {
-    #[allow(dead_code, reason = "rows of later steps of the inspector")]
     pub fn new(key: &'static str, label: impl Into<SharedString>) -> Self {
         Self {
             key,
@@ -513,7 +505,6 @@ impl NumberRow {
 
 /// A number field of the edited cues as a row (`NumberRow`); "mixed" (empty) when they differ, and an empty mixed
 /// field keeps each cue's value. The field lives as long as the inspector's body draws it.
-#[allow(dead_code, reason = "rows of later steps of the inspector")]
 pub fn number_row(
     rows: &Rows,
     row: NumberRow,
@@ -572,7 +563,6 @@ pub fn shared_kind(cues: &[Cue], read: &dyn Fn(&Cue) -> Repeat) -> Option<CountK
 /// A count of the edited cues (loop passes, repeat GOs) as a row (`CountRow`): off, a number or endless, as
 /// segments (`size="sm"`), with the number next to them while it is a number of times (`unit` after it: "×",
 /// "GOs"). Choosing a kind keeps each cue's number where it is one already.
-#[allow(dead_code, reason = "rows of later steps of the inspector")]
 #[allow(clippy::too_many_arguments)]
 pub fn count_row(
     rows: &Rows,
