@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "app/src-tauri"]
+# Patched copies of published crates (see vendor/README.md), not ours to lint or test.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.5.0"
@@ -27,3 +29,7 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+# GPUI's Windows backend, patched so touchscreens scroll (vendor/README.md).
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

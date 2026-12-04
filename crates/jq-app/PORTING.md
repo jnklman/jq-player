@@ -38,7 +38,7 @@ scrollbar, the colour field too), the opening of menus, submenus and popovers (`
 trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, select, text input (disabled: a still box in `text-fg-2`, as gpui-base would
 draw its text at half alpha), number field
 (`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
-wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through), focus rings on
+wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through, as does a finger on a touchscreen: on Windows only through our patched GPUI backend, `vendor/README.md`), focus rings on
 buttons only after keyboard input (`:focus-visible`, `track_input`) and on text fields only when the keyboard brought
 the focus (`field_focus_visible`, as WebKit's `:focus-visible` on an input; a click doesn't ring it), shadows as
 Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, half CSS's blur, so it is halved), modal dialogs (`dialog.rs`: the window's
