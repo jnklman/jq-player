@@ -216,7 +216,7 @@ impl SliderField {
         let key = (ElementId::Name(format!("slider-thumb-{}", self.state.entity_id()).into()), "size");
         let thumb = if self.dragging { THUMB_PRESSED } else { THUMB };
         let thumb = transition(key, px(thumb), Transition::new(PRESS).easing(EASE_IN_OUT), window, cx);
-        let ring = focus_visible(&self.focus, window);
+        let ring = focus_visible(&self.focus, window, cx);
         let tip = (self.hovered || self.dragging) && bounds.size.width > px(0.0);
         let tip = tip.then(|| {
             // The thumb's box: its middle at the value along the indicator, which is half a thumb inside the track.

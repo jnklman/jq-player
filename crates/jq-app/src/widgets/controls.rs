@@ -298,30 +298,39 @@ pub(super) fn focus_outline(radius: Pixels, offset: f32) -> Div {
         .border_color(rgb(color::RING))
 }
 
-/// Whether the last input came from the keyboard, as of this frame: the main view records it ([`track_input`]) for
-/// the buttons, which are built without the window.
+/// Whether the last key press or pointer press was a key press (`:focus-visible`'s modality): unlike GPUI's own
+/// (`Window::last_input_was_keyboard`), moving the pointer keeps it, as in the browser, so a ring stays put while the
+/// mouse moves. The main view records key presses ([`track_input`]) and pointer presses ([`pointer_pressed`]) for the
+/// buttons, which are built without the window.
 #[derive(Clone, Copy, Default)]
 struct KeyboardInput(bool);
 
 impl gpui_kit::Global for KeyboardInput {}
 
-/// Records how the last input came, for [`keyboard_input`]; the main view calls it first thing each frame.
+/// Records a key press, for [`keyboard_input`]; the main view calls it first thing each frame.
 pub fn track_input(window: &Window, cx: &mut App) {
-    let keyboard = window.last_input_was_keyboard();
-    if cx.try_global::<KeyboardInput>().map(|input| input.0) != Some(keyboard) {
-        cx.set_global(KeyboardInput(keyboard));
+    if window.last_input_was_keyboard() && !keyboard_input(cx) {
+        cx.set_global(KeyboardInput(true));
     }
 }
 
-/// Whether a focused button shows its ring (`:focus-visible`): gpui-component's draws it whenever the button has the
-/// focus, the web UI only after keyboard input (a click, or a dialog taking the focus on a click, shows none).
-pub(super) fn keyboard_input(cx: &App) -> bool {
+/// Records a pointer press, for [`keyboard_input`]: the rings go until the next key press.
+pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
+    if keyboard_input(cx) {
+        cx.set_global(KeyboardInput(false));
+        window.refresh();
+    }
+}
+
+/// Whether a focused control shows its ring (`:focus-visible`): gpui-component's buttons draw it whenever they have
+/// the focus, the web UI only after keyboard input (a click, or a dialog taking the focus on a click, shows none).
+pub fn keyboard_input(cx: &App) -> bool {
     cx.try_global::<KeyboardInput>().is_some_and(|input| input.0)
 }
 
-/// Whether `focus` shows the focus ring: focused, and the last input came from the keyboard (`:focus-visible`).
-pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
-    focus.is_focused(window) && window.last_input_was_keyboard()
+/// Whether `focus` shows the focus ring: focused, and the last press came from the keyboard (`:focus-visible`).
+pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    focus.is_focused(window) && keyboard_input(cx)
 }
 
 /// Whether a text field shows its focus ring (`:focus-visible`): only where the focus came from the keyboard (Tab, a
@@ -331,7 +340,7 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
 pub fn field_focus_visible(key: ElementId, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
     let came_by_keyboard = window.use_keyed_state(key, cx, |_, _| None::<bool>);
     let focused = focus.is_focused(window);
-    let keyboard = window.last_input_was_keyboard();
+    let keyboard = keyboard_input(cx);
     came_by_keyboard.update(cx, |came, _| {
         *came = match (focused, *came) {
             (false, _) => None,
@@ -377,7 +386,7 @@ pub fn switch(
     let thumb = transition((key.clone(), "thumb"), Paint(rgb(thumb)), policy(), window, cx);
     let offset = transition((key, "offset"), px(offset), policy(), window, cx);
     let focus = focus_handle(format!("{id}-focus"), window, cx);
-    let ring = focus_visible(&focus, window);
+    let ring = focus_visible(&focus, window, cx);
     BaseSwitch::new(id)
         .checked(checked)
         .accessibility_label(label)
@@ -572,7 +581,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
                 });
             }
         };
-        let ring = focus_visible(&focus[i], window);
+        let ring = focus_visible(&focus[i], window, cx);
         BaseToggle::new(("toggle", i))
             .pressed(on)
             .accessibility_label(item.label.clone())
@@ -769,8 +778,16 @@ mod tests {
 
     impl Render for Spot {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            // As the main view does.
+            track_input(window, cx);
             self.ring = field_focus_visible("field".into(), &self.focus, window, cx);
-            div().id("spot").test_support().track_focus(&self.focus).size(px(40.0)).on_click(|_, _, _| {})
+            div()
+                .id("spot")
+                .test_support()
+                .track_focus(&self.focus)
+                .size(px(40.0))
+                .capture_any_mouse_down(|_, window, cx| pointer_pressed(window, cx))
+                .on_click(|_, _, _| {})
         }
     }
 
@@ -802,5 +819,30 @@ mod tests {
         })
         .unwrap();
         assert!(ring(cx), "reached by the keyboard");
+        cx.update_window(window.into(), |_, window, cx| window.hover("spot", cx)).unwrap();
+        assert!(ring(cx), "the pointer moved over it");
+    }
+
+    /// Moving the pointer keeps a button's ring (`:focus-visible`); pressing it takes the ring away.
+    #[gpui_kit::test]
+    fn the_rings_stay_until_a_pointer_press(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Spot { focus: cx.focus_handle(), ring: false });
+        let keyboard = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.update(|cx| keyboard_input(cx))
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+        assert!(keyboard(cx), "a key pressed");
+        cx.update_window(window.into(), |_, window, cx| window.hover("spot", cx)).unwrap();
+        assert!(keyboard(cx), "the pointer moved");
+        assert!(!cx.update_window(window.into(), |_, window, _| window.last_input_was_keyboard()).unwrap());
+        cx.update_window(window.into(), |_, window, cx| window.click("spot", cx)).unwrap();
+        assert!(!keyboard(cx), "the pointer pressed");
     }
 }

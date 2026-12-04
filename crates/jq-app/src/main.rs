@@ -233,9 +233,10 @@ impl Render for Root {
         let presses = canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         pointer.set(true);
+                        widgets::pointer_pressed(window, cx);
                     }
                 })
             },

@@ -74,7 +74,7 @@ pub fn transport_button(
         cx,
     );
     let focus = focus_handle(format!("{id}-focus"), window, cx);
-    let ring = focus_visible(&focus, window);
+    let ring = focus_visible(&focus, window, cx);
     let set = move |pressed: &Entity<bool>, value: bool, cx: &mut App| {
         pressed.update(cx, |pressed, cx| {
             if *pressed != value {

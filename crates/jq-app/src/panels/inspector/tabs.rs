@@ -11,8 +11,8 @@ use std::rc::Rc;
 use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ElementId, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, TestSupportExt, Window, div,
-    px, rgb,
+    App, BoxShadow, ElementId, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, TestSupportExt,
+    Window, div, point, px, rgb,
 };
 use jq_show::{Cue, CueKind};
 
@@ -288,7 +288,16 @@ pub fn tab_bar(
                 .text_color(rgb(if selected { color::FG } else { color::MUTED_FOREGROUND }))
                 .when(!selected, |this| this.hover(|style| style.text_color(rgb(color::FG_2))))
                 .when(keyboard, |this| {
-                    this.focus(|style| style.border_2().border_color(rgb(color::RING)).rounded(radius::XS))
+                    // An inset shadow: a border would widen the tab, and the bar would clip an outer ring.
+                    this.focus(|style| {
+                        style.shadow(vec![BoxShadow {
+                            color: rgb(color::RING).into(),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(0.0),
+                            spread_radius: px(2.0),
+                            inset: true,
+                        }])
+                    })
                 })
                 .child(tab.label.clone())
                 .children(dot)

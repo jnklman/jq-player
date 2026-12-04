@@ -398,7 +398,7 @@ impl Render for InspectorBody {
             move |next, _, cx| {
                 let _ = this.update(cx, |body, cx| body.select_tab(next, cx));
             },
-            window.last_input_was_keyboard(),
+            crate::widgets::keyboard_input(cx),
         );
         let measure = {
             let this = cx.entity().downgrade();
