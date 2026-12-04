@@ -10,8 +10,8 @@ use std::rc::Rc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, Context, Div, Entity, IntoElement, Pixels, SharedString, Subscription,
-    Window, canvas, div, px, rgb,
+    Anchor, AnyElement, App, Bounds, Context, Div, Entity, Focusable, IntoElement, Pixels, SharedString,
+    Subscription, Window, canvas, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_core::SelectionMode;
@@ -27,7 +27,8 @@ use crate::layout::Mode;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Menu, MenuExt, MenuItem, Tip, TipExt, grouped, icon, outline, outline_content, outline_icon, pinned,
+    Menu, MenuExt, MenuItem, Tip, TipExt, field_focus_visible, grouped, icon, outline, outline_content,
+    outline_icon, pinned,
 };
 
 /// The selection modes in the picker's order, with their names.
@@ -181,13 +182,15 @@ impl Toolbar {
         }
     }
 
-    fn goto_field(&self, cx: &App) -> AnyElement {
+    /// The "Go to" field; `ring`: whether it shows its focus ring ([`field_focus_visible`]).
+    fn goto_field(&self, ring: bool, cx: &App) -> AnyElement {
         let store = self.store.read(cx);
         let keys =
             store.show.as_ref().map(|show| bound_keys(&show.view.settings.keys, &[ControlAction::FocusGoto]));
         let number = self.goto.read(cx).value().trim().to_owned();
         let field = self.field.clone();
         let input = Input::new(&self.goto)
+            .focus_bordered(ring)
             .aria_label(t!("goto.tip"))
             .h(space(8.0))
             .w(space(20.0))
@@ -465,7 +468,9 @@ fn link_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
 }
 
 impl Render for Toolbar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = self.goto.focus_handle(cx);
+        let goto_ring = field_focus_visible("goto-focus".into(), &focus, window, cx);
         let store = self.store.read(cx);
         let Some(show) = store.show.as_ref() else {
             return div().into_any_element();
@@ -474,7 +479,7 @@ impl Render for Toolbar {
             .flex()
             .items_center()
             .gap(space(1.5))
-            .child(self.goto_field(cx))
+            .child(self.goto_field(goto_ring, cx))
             .child(self.mode_picker(cx));
         if show.mode() == Mode::Edit {
             div()

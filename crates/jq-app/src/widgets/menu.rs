@@ -31,7 +31,7 @@ use gpui_kit::{
 use super::reveal::{progress, reveal};
 use super::{icon, tracked};
 use crate::assets::Icon;
-use crate::theme::{StyleExt, alpha, color, font as fonts, radius, space, text};
+use crate::theme::{StyleExt, color, font as fonts, radius, shadow, space, text};
 
 /// Fills a menu each time it opens (and again for a menu that follows an entity).
 type Builder = Rc<dyn Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu>;
@@ -636,32 +636,16 @@ fn step(selectable: &[bool], from: Option<usize>, forward: bool) -> Option<usize
         .find(|&ix| selectable[ix])
 }
 
-/// `shadow-2xl`: `0 25px 50px -12px rgb(0 0 0 / 25%)`.
+/// `shadow-2xl` ([`shadow::xxl`]).
 pub(super) fn shadow_2xl() -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: alpha(0x000000, 0.25),
-        offset: point(px(0.0), px(25.0)),
-        blur_radius: px(50.0),
-        spread_radius: px(-12.0),
-        inset: false,
-    }]
+    shadow::xxl()
 }
 
-/// `shadow-lg ring-1 ring-foreground/10`: the ring a 1 px spread, then `0 10px 15px -3px` and `0 4px 6px -4px` in
-/// black at 10 %.
+/// `shadow-lg ring-1 ring-foreground/10`.
 fn ring_and_shadow_lg() -> Vec<BoxShadow> {
-    let shadow = |y: f32, blur: f32, spread: f32, color| BoxShadow {
-        color,
-        offset: point(px(0.0), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(spread),
-        inset: false,
-    };
-    vec![
-        shadow(0.0, 0.0, 1.0, alpha(color::FOREGROUND, 0.1)),
-        shadow(10.0, 15.0, -3.0, alpha(0x000000, 0.1)),
-        shadow(4.0, 6.0, -4.0, alpha(0x000000, 0.1)),
-    ]
+    let mut shadows = vec![shadow::ring()];
+    shadows.extend(shadow::lg());
+    shadows
 }
 
 impl Render for Menu {

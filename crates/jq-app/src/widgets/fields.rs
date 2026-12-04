@@ -276,9 +276,13 @@ impl TextBox {
 }
 
 impl RenderOnce for TextBox {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if !self.disabled {
+            let focus = self.state.focus_handle(cx);
+            let key = ("text-box-focus", self.state.entity_id().as_u64());
+            let ring = super::controls::field_focus_visible(key.into(), &focus, window, cx);
             let mut input = Input::new(&self.state)
+                .focus_bordered(ring)
                 .h(space(8.0))
                 .w_full()
                 .rounded(radius::LG)

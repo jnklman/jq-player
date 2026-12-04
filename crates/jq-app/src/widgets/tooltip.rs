@@ -345,7 +345,7 @@ fn popup(tip: &Tip, id: &'static str) -> Tooltip {
         .bg(rgb(color::POPOVER))
         .px(space(2.5))
         .py(space(1.5))
-        .shadow_xl()
+        .shadow(crate::theme::shadow::xl())
         .text_size(text::XS.size)
         .line_height(px(16.5))
         .text_color(rgb(color::FOREGROUND))

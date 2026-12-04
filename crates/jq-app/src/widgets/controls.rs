@@ -324,6 +324,24 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window) -> bool {
     focus.is_focused(window) && window.last_input_was_keyboard()
 }
 
+/// Whether a text field shows its focus ring (`:focus-visible`): only where the focus came from the keyboard (Tab, a
+/// shortcut that focuses it), not from a click. Unlike a button's ([`keyboard_input`]), decided when the field gets the
+/// focus and kept while it has it: typing into a clicked field is keyboard input too, and shows no ring in the web UI.
+/// `key` names the field (its input state), so the decision lives with it.
+pub fn field_focus_visible(key: ElementId, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+    let came_by_keyboard = window.use_keyed_state(key, cx, |_, _| None::<bool>);
+    let focused = focus.is_focused(window);
+    let keyboard = window.last_input_was_keyboard();
+    came_by_keyboard.update(cx, |came, _| {
+        *came = match (focused, *came) {
+            (false, _) => None,
+            (true, None) => Some(keyboard),
+            (true, kept) => kept,
+        };
+        *came == Some(true)
+    })
+}
+
 /// A focus handle that lives with the element `key` names.
 pub(super) fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> FocusHandle {
     window.use_keyed_state(ElementId::Name(key.into()), cx, |_, cx| cx.focus_handle()).read(cx).clone()
@@ -742,5 +760,47 @@ mod tests {
             assert!(window.try_find("toggle-indicator").is_none(), "the highlight is back on its item");
         })
         .unwrap();
+    }
+
+    struct Spot {
+        focus: FocusHandle,
+        ring: bool,
+    }
+
+    impl Render for Spot {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.ring = field_focus_visible("field".into(), &self.focus, window, cx);
+            div().id("spot").test_support().track_focus(&self.focus).size(px(40.0)).on_click(|_, _, _| {})
+        }
+    }
+
+    /// A text field shows its ring where the focus came from the keyboard, not after a click, also while typing.
+    #[gpui_kit::test]
+    fn a_field_rings_only_when_the_keyboard_brought_the_focus(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Spot { focus: cx.focus_handle(), ring: false });
+        let focus = window.update(cx, |spot, _, _| spot.focus.clone()).unwrap();
+        let ring = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            window.update(cx, |spot, _, _| spot.ring).unwrap()
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("spot", cx);
+            focus.focus(window, cx);
+        })
+        .unwrap();
+        assert!(!ring(cx), "clicked");
+        cx.update_window(window.into(), |_, window, cx| window.press("a", cx)).unwrap();
+        assert!(!ring(cx), "typed into after a click");
+        cx.update_window(window.into(), |_, window, cx| window.blur(cx)).unwrap();
+        assert!(!ring(cx), "left");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.press("a", cx);
+            focus.focus(window, cx);
+        })
+        .unwrap();
+        assert!(ring(cx), "reached by the keyboard");
     }
 }

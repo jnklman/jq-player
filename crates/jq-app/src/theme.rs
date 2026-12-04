@@ -108,6 +108,65 @@ pub mod font {
     pub const MONO: &str = "JetBrains Mono";
 }
 
+/// Tailwind's shadows as the markup uses them.
+///
+/// GPUI takes a shadow's `blur_radius` as the Gaussian's standard deviation, CSS's blur radius is twice that: a CSS
+/// shadow given as it is (GPUI's own `shadow_xl()` and so on do so) comes out twice as soft and wide, a large blurred
+/// blob under a menu. [`shadow::css`] takes the CSS values and halves the blur.
+pub mod shadow {
+    use gpui_kit::{BoxShadow, Hsla, point, px};
+
+    use super::{alpha, color};
+
+    /// A shadow written as in CSS: `x y blur spread color`.
+    pub fn css(x: f32, y: f32, blur: f32, spread: f32, color: Hsla) -> BoxShadow {
+        BoxShadow {
+            color,
+            offset: point(px(x), px(y)),
+            blur_radius: px(blur / 2.0),
+            spread_radius: px(spread),
+            inset: false,
+        }
+    }
+
+    /// `shadow-lg`: `0 10px 15px -3px`, `0 4px 6px -4px`, black at 10 %.
+    pub fn lg() -> Vec<BoxShadow> {
+        vec![css(0.0, 10.0, 15.0, -3.0, alpha(0x000000, 0.1)), css(0.0, 4.0, 6.0, -4.0, alpha(0x000000, 0.1))]
+    }
+
+    /// `shadow-xl`: `0 20px 25px -5px`, `0 8px 10px -6px`, black at 10 %.
+    pub fn xl() -> Vec<BoxShadow> {
+        vec![
+            css(0.0, 20.0, 25.0, -5.0, alpha(0x000000, 0.1)),
+            css(0.0, 8.0, 10.0, -6.0, alpha(0x000000, 0.1)),
+        ]
+    }
+
+    /// `shadow-2xl`: `0 25px 50px -12px`, black at 25 %.
+    pub fn xxl() -> Vec<BoxShadow> {
+        vec![css(0.0, 25.0, 50.0, -12.0, alpha(0x000000, 0.25))]
+    }
+
+    /// `ring-1 ring-foreground/10`: a 1 px spread without blur.
+    pub fn ring() -> BoxShadow {
+        css(0.0, 0.0, 0.0, 1.0, alpha(color::FOREGROUND, 0.1))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_blur_is_half_the_css_radius() {
+            let shadow = &xxl()[0];
+            assert_eq!(
+                (shadow.blur_radius, shadow.offset.y, shadow.spread_radius),
+                (px(25.0), px(25.0), px(-12.0))
+            );
+        }
+    }
+}
+
 /// Tailwind's text sizes as the markup uses them, with their line heights (`text-sm` = 14 px on 20 px).
 #[allow(dead_code)]
 pub mod text {

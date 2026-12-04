@@ -37,7 +37,9 @@ trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, 
 draw its text at half alpha), number field
 (`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
 wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through), focus rings on
-buttons only after keyboard input (`:focus-visible`, `track_input`), modal dialogs (`dialog.rs`: the window's
+buttons only after keyboard input (`:focus-visible`, `track_input`) and on text fields only when the keyboard brought
+the focus (`field_focus_visible`, as WebKit's `:focus-visible` on an input; a click doesn't ring it), shadows as
+Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, half CSS's blur, so it is halved), modal dialogs (`dialog.rs`: the window's
 `DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below), slider field (`slider.rs`:
 `SliderField` on gpui-base's `Slider`, live while dragged and set when let go, double-click resets, the tooltip with
 the value while hovered or dragged, the "type a value" toggle to a `NumberField`), `TextField` (commits on Enter or
