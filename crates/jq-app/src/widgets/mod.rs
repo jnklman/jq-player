@@ -5,6 +5,7 @@ mod color_field;
 mod controls;
 mod dialog;
 mod fields;
+mod inline_icon;
 mod menu;
 mod popover;
 mod reveal;
@@ -29,6 +30,7 @@ pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, field, hint, select,
     select_or, text_input, with_missing,
 };
+pub use inline_icon::text_with_icon;
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};

@@ -22,7 +22,7 @@ use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, ColorField, PopoverExt, badge, button, clear_outline_content, icon, outline, parse_hex, select,
-    text_input,
+    text_input, text_with_icon,
 };
 
 impl InspectorBody {
@@ -235,25 +235,13 @@ impl InspectorBody {
                     .text_color(rgb(color::PRIMARY))
                     .child(icon(Icon::LinkSimple, px(16.0))),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_end()
-                    .gap(space(1.0))
-                    .child(div().min_w_0().child(text_))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .pb(px(2.0))
-                            .text_color(rgb(color::DIM))
-                            .child(icon(Icon::LinkSimpleBreak, px(12.0)))
-                            .child(div().text_color(rgb(color::FG_2)).child(".")),
-                    ),
-            )
+            .child(div().flex_1().min_w_0().child(text_with_icon(
+                &format!("{text_} "),
+                Icon::LinkSimpleBreak,
+                px(12.0),
+                rgb(color::DIM).into(),
+                ".",
+            )))
             .child(unlink)
     }
 }
