@@ -111,6 +111,7 @@ impl InspectorBody {
                         .aria_label(t!("header_cue.number"))
                         .w(space(16.0))
                         .flex_none()
+                        .text_center()
                         .font_family(font::MONO)
                         .text_color(rgb(color::PRIMARY))
                 });
