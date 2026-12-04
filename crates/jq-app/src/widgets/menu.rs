@@ -24,9 +24,9 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render, Role, ScrollHandle,
-    SharedString, StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div, font, point,
-    px, rgb,
+    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Render, Role,
+    ScrollHandle, SharedString, StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div,
+    font, point, px, rgb,
 };
 
 use super::popover::{EDGE, room, window_frame};
@@ -160,6 +160,9 @@ pub struct Menu {
     follows: Vec<Subscription>,
     /// Where each submenu's trigger was last drawn (by entry), to open its items beside it.
     sub_triggers: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    /// Where the open submenu's items were last drawn: beside the menu, outside its box, so a press there is not
+    /// one outside the menu (which would close it before the item's click).
+    sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The side of its trigger the menu was placed on, and an open submenu beside its trigger: where they slide in
     /// from ([`reveal`]).
     side: Rc<Cell<Placement>>,
@@ -192,6 +195,7 @@ impl Menu {
             refilling: false,
             follows: Vec::new(),
             sub_triggers: Rc::default(),
+            sub_bounds: Rc::default(),
             side: Rc::new(Cell::new(Placement::Bottom)),
             sub_side: Rc::new(Cell::new(Placement::Right)),
             opened: Instant::now(),
@@ -549,6 +553,7 @@ impl Menu {
             let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, Instant::now(), cx));
             let side = self.sub_side.clone();
             let placed = side.clone();
+            let drawn = self.sub_bounds.clone();
             div().absolute().child(
                 deferred(
                     Positioner::side(beside)
@@ -572,6 +577,11 @@ impl Menu {
                                 .rounded(radius::LG)
                                 .bg(rgb(color::POPOVER))
                                 .text_color(rgb(color::FOREGROUND))
+                                .child(
+                                    canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                                        .absolute()
+                                        .inset_0(),
+                                )
                                 .children(rows)
                                 .map(|this| reveal(this, side.get(), &ring_and_shadow_lg(), sub_delta))
                                 .test_support(),
@@ -668,6 +678,9 @@ impl Render for Menu {
         }
         let delta = progress(self.opened, now, cx);
         let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, now, cx));
+        if self.sub.is_none() {
+            self.sub_bounds.set(None);
+        }
         if delta < 1.0 || sub_delta < 1.0 {
             window.request_animation_frame();
         }
@@ -725,7 +738,11 @@ impl Render for Menu {
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.cancel(&Cancel, window, cx)))
+            .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                if !this.sub_bounds.get().is_some_and(|sub| sub.contains(&e.position)) {
+                    this.cancel(&Cancel, window, cx);
+                }
+            }))
             // Kept from a popover the menu opened in (a select in a form), which would close on it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .occlude()
@@ -1021,6 +1038,27 @@ mod tests {
         assert_eq!(items.top(), trigger.top() - px(3.0), "3 px up (alignOffset)");
         let (trigger, items) = open_submenu(cx, true);
         assert!(items.right() <= trigger.left(), "at the left: {items:?} beside {trigger:?}");
+    }
+
+    /// A click on the trigger opens the items, a click on an item picks it.
+    #[gpui_kit::test]
+    fn submenu_items_take_clicks(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let picked = Rc::new(std::cell::Cell::new(usize::MAX));
+        let window = host(cx, picked.clone());
+        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("menu-sub-trigger", 1usize), cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("menu-sub-item", 1usize), cx);
+        })
+        .unwrap();
+        assert_eq!(picked.get(), 1);
     }
 
     /// Right opens the submenu with its first item, Down moves in it, Enter picks and keeps it open, Left closes it.
