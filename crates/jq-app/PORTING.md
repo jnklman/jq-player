@@ -46,7 +46,7 @@ Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, h
 `SliderField` on gpui-base's `Slider`, live while dragged and set when let go, double-click resets, the tooltip with
 the value while hovered or dragged, the "type a value" toggle to a `NumberField`), `TextField` (commits on Enter or
 leaving, only when changed), `checkbox_with` (a checkbox whose label is any element), `link` (shadcn's link
-button), `KeyCapture` and `kbd` (`key_capture.rs`). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
+button), `KeyCapture` and `kbd` (`key_capture.rs`), the formatted text field (`rich_text_field.rs`). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
 list inside the inspector scrolls before the inspector. Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
@@ -209,7 +209,8 @@ group modes, actions, curves), `control.rs` (`lib/control.ts`: target modes, pos
 (`lib/midi.ts`: message kinds, MSC commands), `osc.rs` (`lib/osc.ts`: typed arguments); `sound_main.rs` (`SoundMain`),
 `playlist_main.rs` (`PlaylistMain`), `item_overrides.rs` (`ItemOverrides`), `others_group.rs` (`OthersGroup`),
 `widgets/mark_list.rs` (`MarkList`), `sound_times.rs` (next mark, next vamp, tidy marks), `media.rs` (`pickAudio`,
-`importAudio`), `commands.rs` (`replaceSoundFile`, `replacePlaylistFile`, `addToPlaylist`).
+`importAudio`), `commands.rs` (`replaceSoundFile`, `replacePlaylistFile`, `addToPlaylist`); `notes_tab.rs` (`NotesTab`),
+`widgets/rich_text_field.rs` (`RichTextField`, `lib/richTextEditor.ts`), `rich_text.rs` (`parsePieces`, `toggleFormat`).
 
 Step 1, the shell, is done: the panel title; "locked" with its tooltip in show mode; Preview/Stop for one sound cue
 with a file (pressed while previewed, tooltip with the bound keys, fire and forget); "Click a cue …" without one;
@@ -280,8 +281,18 @@ too, as in the web UI); the keys as `kbd`s; an optional ×. `keys::chord_of` (`c
 character key by the code of the key that types it on the current layout (asked from Windows, as the Tauri app's
 `key_labels.rs`; elsewhere the US place, or the character itself where the US layout has none), `key_parts`.
 
+Step 3c, the Notes tab, is done. `NotesTab` (`notes_tab.rs`): the detail text in `RichTextField`
+(`widgets/rich_text_field.rs`), `h-72`, "mixed" as placeholder for several cues with different texts. The field: the
+formatting bar (a button group of bold, italic, underline, strike-through with their tooltips and keys; a press keeps
+the focus in the editor), the editor (gpui-component's `Textarea`: undo, pasting, input methods, soft wrap) with the
+formats drawn as you type and the markers faint (`rich_text::editor_highlights`, text decorations, so bold runs wrap
+where they are drawn), Ctrl+B/I/U and Ctrl+Shift+X (`formatShortcut`), a format switched for the selection as one
+undo step (`toggle_format` = `toggleFormat`); the text is sent when the field is left and only when it changed;
+read-only in `text-fg-2` with the not-allowed cursor in show mode; the focus ring only where the keyboard brought
+the focus. Compared on screen with the web UI (a playlist cue of the demo show): within 1–3 px.
+
 Open: the waveform in `SoundMain` (and `openWaveform`, see Waveform);
-`NotesTab`; `PresetBox`, the fields `RichTextField`, `RichText`; the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
+`PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
 ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
 (`lib/draftHistory.ts`). Step 3b is checked in tests only, not yet on screen next to the web UI.
@@ -302,6 +313,11 @@ browser lays out 24.6 px without rounding. Compared on screen with the web UI fo
 loop, start/stop, position and fade cues (in show mode, the inspector moved into the show layout): within 1–3 px. A stop cue (a start/stop cue that stops) also offers "all running" and "on an output" as targets, which the
 web UI leaves out although the backend stops them; switching it to "start" puts such a target back to the previous
 entry.
+
+Step 3c's known differences: the editor has no `resize-y` grip; a line wraps only at spaces, where the browser
+also breaks after a hyphen; Ctrl+S does not send the text first (the native app has no Ctrl+S yet); in show mode
+the editor is read-only (it can take the focus), where CodeMirror's locked content cannot; the placeholder is in
+gpui-component's muted colour, not `text-dim`.
 
 Step 3b's known differences: the key field's resting border is solid, not dashed (it shows only under the
 pointer); GPUI does not tell the numpad's keys from the top row's, nor a key's place on Linux, so a character key
@@ -356,6 +372,11 @@ Done: GO, FADE/PAUSE/STOP ALL, panic, playhead and stop-preview keys from the se
 selected-cue actions, edit shortcuts, Esc closing a menu or dialog first when the settings say so, GO/panic reachable
 while a menu or dialog is open, the keys a dialog keeps (above), a key field taking every press while it records.
 Open: cue hotkeys, keys inside dialogs and fields of later regions.
+
+## Across regions — open
+
+- Disabled states need to be refined: they are inconsistent in parts (opacity, text colour, cursor, focusability
+  and how a locked show mode shows differ between widgets and regions); bring them in line with the web UI's.
 
 ## Outside the UI — open
 

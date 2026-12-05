@@ -71,6 +71,10 @@ pub enum Icon {
     Stack,
     StopFill,
     Swap,
+    TextB,
+    TextItalic,
+    TextStrikethrough,
+    TextUnderline,
     Textbox,
     Timer,
     Trash,
@@ -80,7 +84,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 67] = [
+    const ALL: [Icon; 71] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowElbowDownRight,
@@ -142,6 +146,10 @@ impl Icon {
         Icon::Stack,
         Icon::StopFill,
         Icon::Swap,
+        Icon::TextB,
+        Icon::TextItalic,
+        Icon::TextStrikethrough,
+        Icon::TextUnderline,
         Icon::Textbox,
         Icon::Timer,
         Icon::Trash,
@@ -218,6 +226,10 @@ impl Icon {
             Icon::Stack => ph!("stack-bold"),
             Icon::StopFill => ph!("stop-fill"),
             Icon::Swap => ph!("swap-bold"),
+            Icon::TextB => ph!("text-b"),
+            Icon::TextItalic => ph!("text-italic"),
+            Icon::TextStrikethrough => ph!("text-strikethrough"),
+            Icon::TextUnderline => ph!("text-underline"),
             Icon::Textbox => ph!("textbox-bold"),
             Icon::Timer => ph!("timer-bold"),
             Icon::Trash => ph!("trash-bold"),

@@ -815,3 +815,58 @@ fn leaving_the_trigger_tab_ends_a_learn(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(learns, [None]);
 }
+
+#[gpui_kit::test]
+fn the_notes_tab_formats_the_detail_text_and_sends_it_when_left(cx: &mut TestAppContext) {
+    let mut cue = wait("1");
+    cue.notes = "a word".into();
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    let field = format!("rich-text-{}", t!("inspector.tab.notes"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-notes", cx);
+        window.render_frame(cx);
+        window.click(field.clone(), cx);
+        window.render_frame(cx);
+        for keys in ["ctrl-a", "ctrl-b"] {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse(keys).unwrap(), cx);
+        }
+        window.render_frame(cx);
+        // The button keeps the focus in the field and switches the format for the selection.
+        window.click("richtext-italic", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(updated(&rx).is_empty(), "nothing sent while it has the focus");
+    blur(window, cx);
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert_eq!(cue.notes, "***a word***");
+}
+
+#[gpui_kit::test]
+fn the_notes_tab_is_locked_in_show_mode(cx: &mut TestAppContext) {
+    let mut cue = wait("1");
+    cue.notes = "a word".into();
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |view| view.settings.show_mode = true, cx);
+    select(&store, &[id], cx);
+    let field = format!("rich-text-{}", t!("inspector.tab.notes"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-notes", cx);
+        window.render_frame(cx);
+        window.click(field.clone(), cx);
+        window.render_frame(cx);
+        for keys in ["ctrl-a", "ctrl-b"] {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse(keys).unwrap(), cx);
+        }
+        window.click("richtext-italic", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    blur(window, cx);
+    assert!(updated(&rx).is_empty(), "nothing changes in show mode");
+}

@@ -28,7 +28,7 @@ use super::rows::{Places, Reveal, Rows, Setter, groups};
 use super::tabs::{
     InspectorTab, Notice, TabDef, inspector_tabs, notices_of, problem_tabs, shown_tab, tab_bar,
 };
-use super::{flow_tab, main_tab, notices, sound_tab, trigger_tab};
+use super::{flow_tab, main_tab, notes_tab, notices, sound_tab, trigger_tab};
 use crate::commands;
 use crate::cue::linked_cues;
 use crate::i18n::t;
@@ -428,8 +428,7 @@ impl Render for InspectorBody {
                     trigger_tab::trigger_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
                 groups(found, &rows, cx)
             }
-            // The notes tab comes with the next step of the port.
-            InspectorTab::Notes => Vec::new(),
+            InspectorTab::Notes => vec![notes_tab::notes_tab(&self.edit, &rows, window, cx)],
         };
         let learning = (tab == InspectorTab::Trigger)
             .then(|| self.edit.single().map(|cue| cue.id))

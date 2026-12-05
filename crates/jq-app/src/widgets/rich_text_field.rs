@@ -1,0 +1,297 @@
+//! A multi-line text with simple formatting (`fields/RichTextField.svelte`, `lib/richTextEditor.ts`): a formatting
+//! bar and the editor, which shows the formats as you type, the markers faint ([`crate::rich_text`]). Like a
+//! textarea, the text is sent when the field loses the focus, and only when it changed.
+//!
+//! The editor is gpui-component's `Textarea` (text, undo history, pasting as plain text, input methods, soft wrap)
+//! with the formats as its text decorations, laid out again on every change; bold and italic runs wrap where they
+//! are drawn. Its own frame is off (`appearance(false)`): gpui-component's input draws its focus border on every
+//! focus and cannot be told otherwise, so the box around it draws the web UI's (`rounded-lg border border-input
+//! bg-background`) and its ring only where the keyboard brought the focus, as on the other text fields. The padding
+//! (`px-2.5 py-2`) is the editor's own at its default size, inside its scroll area.
+
+use std::rc::Rc;
+
+use gpui_kit::component::input::{InputEvent, TextDecoration, Textarea, TextareaState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Role, SharedString, Subscription,
+    TestSupportExt, Window, div, px, rgb,
+};
+
+use super::controls::{field_focus_visible, focus_outline};
+use super::{Tip, TipExt, grouped, icon, outline};
+use crate::assets::Icon;
+use crate::i18n::t;
+use crate::rich_text::{Format, editor_highlights, toggle_format};
+use crate::theme::{color, radius, space, text};
+
+/// What a [`RichTextField`] calls with a changed text.
+type TextHandler = dyn Fn(String, &mut Window, &mut App);
+
+/// The formats in the bar's order, with their icons.
+const FORMATS: [(Format, Icon); 4] = [
+    (Format::Bold, Icon::TextB),
+    (Format::Italic, Icon::TextItalic),
+    (Format::Underline, Icon::TextUnderline),
+    (Format::Strike, Icon::TextStrikethrough),
+];
+
+/// A format's name (`richtext.*`).
+fn format_name(format: Format) -> String {
+    match format {
+        Format::Bold => t!("richtext.bold"),
+        Format::Italic => t!("richtext.italic"),
+        Format::Underline => t!("richtext.underline"),
+        Format::Strike => t!("richtext.strike"),
+    }
+}
+
+/// A format's keys as the tooltip shows them (`FORMAT_KEYS`: Ctrl + B, I, U and Ctrl + Shift + X).
+fn format_keys(format: Format) -> String {
+    let ctrl = t!("key.ctrl");
+    match format {
+        Format::Bold => format!("{ctrl} + B"),
+        Format::Italic => format!("{ctrl} + I"),
+        Format::Underline => format!("{ctrl} + U"),
+        Format::Strike => format!("{ctrl} + {} + X", t!("key.shift")),
+    }
+}
+
+/// The format a key press switches, if any (`formatShortcut`): Ctrl (or Cmd) with the letter typed, no Alt.
+pub fn format_shortcut(event: &KeyDownEvent) -> Option<Format> {
+    let modifiers = &event.keystroke.modifiers;
+    if !(modifiers.control || modifiers.platform) || modifiers.alt {
+        return None;
+    }
+    let letter = event.keystroke.key.to_lowercase();
+    if modifiers.shift {
+        return (letter == "x").then_some(Format::Strike);
+    }
+    match letter.as_str() {
+        "b" => Some(Format::Bold),
+        "i" => Some(Format::Italic),
+        "u" => Some(Format::Underline),
+        _ => None,
+    }
+}
+
+/// The field, kept in a keyed state by the region that shows it. [`RichTextField::show`] gives it its text,
+/// placeholder and whether it is disabled; [`RichTextField::on_change`] what to do with a changed text.
+pub struct RichTextField {
+    editor: Entity<TextareaState>,
+    /// The accessible name (the tab's name in the inspector).
+    name: SharedString,
+    placeholder: SharedString,
+    disabled: bool,
+    /// The text last sent or shown from outside (a different one was typed and not yet sent).
+    committed: String,
+    on_change: Option<Rc<TextHandler>>,
+    _subscription: Subscription,
+}
+
+impl RichTextField {
+    pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| TextareaState::new(window, cx));
+        let subscription =
+            cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.decorate(cx),
+                InputEvent::Blur => this.commit(window, cx),
+                _ => {}
+            });
+        Self {
+            editor,
+            name: name.into(),
+            placeholder: SharedString::default(),
+            disabled: false,
+            committed: String::new(),
+            on_change: None,
+            _subscription: subscription,
+        }
+    }
+
+    /// Calls `handler` with a changed text when the field is left; replaces the handler set before. It runs inside
+    /// this field's update.
+    pub fn on_change(&mut self, handler: impl Fn(String, &mut Window, &mut App) + 'static) {
+        self.on_change = Some(Rc::new(handler));
+    }
+
+    /// The text from outside (another cue's, or this one's after a change), shown with a fresh undo history unless
+    /// the field holds a text not sent yet; the placeholder; whether it is disabled.
+    pub fn show(
+        &mut self,
+        value: &str,
+        placeholder: impl Into<SharedString>,
+        disabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.editor.update(cx, |editor, cx| editor.set_placeholder(placeholder, window, cx));
+        }
+        if disabled != self.disabled {
+            self.disabled = disabled;
+            self.editor.update(cx, |editor, cx| editor.set_readonly(disabled, cx));
+            cx.notify();
+        }
+        let current = self.editor.read(cx).value();
+        if current.as_ref() != self.committed || current.as_ref() == value {
+            return;
+        }
+        self.committed = value.to_owned();
+        self.editor.update(cx, |editor, cx| editor.set_value(value.to_owned(), window, cx));
+        self.decorate(cx);
+    }
+
+    /// Lays the formats out again for the text as it is now.
+    fn decorate(&mut self, cx: &mut Context<Self>) {
+        let value = self.editor.read(cx).value();
+        let decorations = editor_highlights(&value)
+            .into_iter()
+            .map(|(range, style)| TextDecoration::new(range, style))
+            .collect();
+        self.editor.update(cx, |editor, cx| editor.set_decorations(decorations, cx));
+    }
+
+    /// Sends the text if it changed since it was last sent or shown.
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.editor.read(cx).value().to_string();
+        if current == self.committed {
+            return;
+        }
+        self.committed = current.clone();
+        if let Some(handler) = self.on_change.clone() {
+            handler(current, window, cx);
+        }
+    }
+
+    /// Switches `format` for the selection as one undo step (`applyFormat`) and keeps the focus in the editor.
+    fn apply(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            let value = editor.value();
+            let range = editor.selected_range();
+            let change = toggle_format(&value, range.start, range.end, format);
+            editor.set_selected_range(change.from..change.to, cx);
+            editor.replace(change.text, window, cx);
+            editor.set_selected_range(change.start..change.end, cx);
+            editor.focus(window, cx);
+        });
+        self.decorate(cx);
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = FORMATS.len();
+        let buttons = FORMATS.iter().enumerate().map(|(at, &(format, glyph))| {
+            let name = format_name(format);
+            let id = SharedString::from(format!("richtext-{}", format_key(format)));
+            let this = cx.entity().downgrade();
+            // `size="icon-sm"`: `size-7 rounded-md text-base`; the group rounds its last button `rounded-r-lg`.
+            let button = outline(id, !self.disabled, cx)
+                .size(space(7.0))
+                .p_0()
+                .rounded(radius::MD)
+                .when(at + 1 == count, |this| this.rounded_r(radius::LG))
+                .child(icon(glyph, px(19.2)))
+                .accessibility_label(name.clone())
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |field, cx| field.apply(format, window, cx));
+                });
+            grouped(button, at, count).with_tip(Tip::new(name).keys(format_keys(format)))
+        });
+        div()
+            .id("richtext-formatting")
+            .role(Role::Group)
+            .aria_label(t!("richtext.formatting"))
+            .flex()
+            .items_stretch()
+            .children(buttons)
+    }
+}
+
+/// A format's key in element ids.
+fn format_key(format: Format) -> &'static str {
+    match format {
+        Format::Bold => "bold",
+        Format::Italic => "italic",
+        Format::Underline => "underline",
+        Format::Strike => "strike",
+    }
+}
+
+impl Focusable for RichTextField {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.focus_handle(cx)
+    }
+}
+
+/// The editor's height (`h-72`).
+const HEIGHT: Pixels = px(288.0);
+
+impl Render for RichTextField {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = self.editor.focus_handle(cx);
+        let key = ("rich-text-focus", self.editor.entity_id().as_u64());
+        let ring = !self.disabled && field_focus_visible(key.into(), &focus, window, cx);
+        let this = cx.entity().downgrade();
+        let editor = Textarea::new(&self.editor)
+            .appearance(false)
+            .readonly(self.disabled)
+            .aria_label(self.name.clone())
+            .size_full()
+            .text_size(text::SM.size)
+            .line_height(text::SM.line)
+            .text_color(rgb(if self.disabled { color::FG_2 } else { color::FOREGROUND }));
+        let frame = div()
+            .id(SharedString::from(format!("rich-text-{}", self.name)))
+            .relative()
+            .w_full()
+            .min_w_0()
+            .h(HEIGHT)
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(rgb(color::INPUT))
+            .bg(rgb(color::BACKGROUND))
+            .when(self.disabled, |this| this.cursor_not_allowed())
+            // The formatting keys, before the editor sees them.
+            .capture_key_down(move |event, window, cx| {
+                let Some(format) = format_shortcut(event) else { return };
+                cx.stop_propagation();
+                let _ = this.update(cx, |field, cx| field.apply(format, window, cx));
+            })
+            .child(editor)
+            .when(ring, |this| this.child(focus_outline(radius::LG, 1.0)))
+            .test_support();
+        div().flex().flex_col().gap(space(2.0)).child(self.bar(cx)).child(frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::Keystroke;
+
+    use super::*;
+
+    fn press(key: &'static str) -> Option<Format> {
+        format_shortcut(&KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        })
+    }
+
+    #[test]
+    fn the_formatting_keys() {
+        assert_eq!(press("ctrl-b"), Some(Format::Bold));
+        assert_eq!(press("ctrl-i"), Some(Format::Italic));
+        assert_eq!(press("ctrl-u"), Some(Format::Underline));
+        assert_eq!(press("ctrl-shift-x"), Some(Format::Strike));
+        assert_eq!(press("ctrl-x"), None);
+        assert_eq!(press("ctrl-shift-b"), None);
+        assert_eq!(press("ctrl-alt-b"), None);
+        assert_eq!(press("b"), None);
+    }
+}

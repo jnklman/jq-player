@@ -24,6 +24,7 @@ mod item_overrides;
 mod main_tab;
 mod midi_fields;
 mod normalization;
+mod notes_tab;
 mod notices;
 mod osc_fields;
 mod others_group;
