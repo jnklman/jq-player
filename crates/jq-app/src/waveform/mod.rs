@@ -1,8 +1,10 @@
 //! Positions of a sound cue on its waveform (`app/src/lib/waveform.ts`), shared by the inspector's small waveform
 //! and the waveform dialog: what dragging a handle or double-clicking does, the fade envelope, the loudest peak
-//! under a stretch of time. The peaks themselves come from [`peaks`]; the inspector's waveform is [`view`].
+//! under a stretch of time, the ruler, trimming silence. The peaks themselves come from [`peaks`]; the inspector's
+//! waveform is [`view`], the waveform dialog's zoomable one [`timeline`] (the dialog: `crate::dialogs::waveform`).
 
 pub mod peaks;
+pub mod timeline;
 pub mod view;
 
 use jq_show::{FadeCurve, SoundCue, Vamp};
@@ -37,6 +39,18 @@ impl Times {
         }
     }
 
+    /// Writes them into `sound`.
+    pub fn apply_to(&self, sound: &mut SoundCue) {
+        sound.start = self.start;
+        sound.end = self.end;
+        sound.vamps = self.vamps.clone();
+        sound.marks = self.marks.clone();
+        sound.fade_in = self.fade_in;
+        sound.fade_out = self.fade_out;
+        sound.end_fade = self.end_fade;
+        sound.curve = self.curve;
+    }
+
     /// Start, end, vamps and marks are the same (`Positions`).
     pub fn same_positions(&self, other: &Self) -> bool {
         self.start == other.start
@@ -46,8 +60,7 @@ impl Times {
     }
 }
 
-/// A draggable handle on the waveform. The fades' handles are the waveform dialog's (not ported yet).
-#[cfg_attr(not(test), allow(dead_code))]
+/// A draggable handle on the waveform. The fades' handles are the waveform dialog's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handle {
     Start,
@@ -181,6 +194,74 @@ impl Shape {
             Some(floor) => floor.powf(self.share(t, false)),
             None => 1.0 - self.share(t, false),
         }
+    }
+}
+
+/// Where a file is audible (from its peaks); `end: None` to the file's end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Audible {
+    pub start: f64,
+    pub end: Option<f64>,
+}
+
+/// Which edge trimming moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
+}
+
+/// The start (or end) of `times` moved onto where the file becomes audible (or falls silent), to the millisecond
+/// outwards so nothing audible is cut; an end audible to the file's end is "to the end". Start and end never cross
+/// (`trimTimes`).
+pub fn trim_times(times: &Times, edge: Edge, audible: Audible, duration: f64) -> Times {
+    let mut next = times.clone();
+    match edge {
+        Edge::Start => {
+            let last = times.end.unwrap_or(duration).min(duration);
+            next.start = ((audible.start * 1000.0).floor() / 1000.0).min(last - MIN_LENGTH).max(0.0);
+        }
+        Edge::End => {
+            next.end = audible.end.map(|end| ((end * 1000.0).ceil() / 1000.0).max(times.start + MIN_LENGTH));
+        }
+    }
+    next
+}
+
+/// Ruler steps in seconds; the first that leaves enough room between labels is used.
+const STEPS: [f64; 16] =
+    [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
+
+/// The ruler's step and marks in the visible part (`from`–`to` px of content `px_per_sec` wide per second)
+/// (`rulerTicks`).
+pub fn ruler_ticks(px_per_sec: f64, from: f64, to: f64) -> (f64, Vec<f64>) {
+    if px_per_sec <= 0.0 {
+        return (1.0, Vec::new());
+    }
+    let step = STEPS.iter().copied().find(|step| step * px_per_sec >= 80.0).unwrap_or(STEPS[STEPS.len() - 1]);
+    let first = (from / px_per_sec / step).floor().max(0.0) as i64;
+    let last = (to / px_per_sec / step).ceil() as i64;
+    (step, (first..=last).map(|i| i as f64 * step).collect())
+}
+
+/// A ruler label with as many decimals as the step needs: "12", "1:05,5", "0,25" (a point in English)
+/// (`rulerLabel`).
+pub fn ruler_label(secs: f64, step: f64) -> String {
+    let digits = if step < 0.1 {
+        2
+    } else if step < 1.0 {
+        1
+    } else {
+        0
+    };
+    let total = (secs * 100.0).round() / 100.0;
+    let minutes = (total / 60.0).floor();
+    let rest = crate::format::number(total - minutes * 60.0, Some(digits));
+    if minutes > 0.0 {
+        let width = if digits > 0 { 3 + digits } else { 2 };
+        format!("{minutes}:{rest:0>width$}")
+    } else {
+        rest
     }
 }
 
@@ -344,6 +425,42 @@ mod tests {
         assert!(fade_segments(&t, 1.0, -60.0).is_empty());
         t.fade_in = 20.0;
         assert_eq!(fade_segments(&t, 9.0, -60.0)[0].to, 9.0);
+    }
+
+    #[test]
+    fn trimming_moves_outwards_to_the_millisecond() {
+        let t = times();
+        let audible = Audible { start: 1.23456, end: Some(7.65432) };
+        assert_eq!(trim_times(&t, Edge::Start, audible, 10.0).start, 1.234);
+        assert_eq!(trim_times(&t, Edge::End, audible, 10.0).end, Some(7.655));
+        assert_eq!(trim_times(&t, Edge::End, Audible { end: None, ..audible }, 10.0).end, None);
+        // Never past the other edge.
+        assert!(
+            (trim_times(&t, Edge::Start, Audible { start: 9.5, end: None }, 10.0).start - 8.99).abs() < 1e-9
+        );
+        assert!(
+            (trim_times(&t, Edge::End, Audible { start: 0.0, end: Some(0.5) }, 10.0).end.unwrap() - 1.01)
+                .abs()
+                < 1e-9
+        );
+    }
+
+    #[test]
+    fn the_ruler_leaves_room_between_labels() {
+        let (step, ticks) = ruler_ticks(10.0, 0.0, 400.0);
+        assert_eq!(step, 10.0);
+        assert_eq!(ticks, vec![0.0, 10.0, 20.0, 30.0, 40.0]);
+        let (step, ticks) = ruler_ticks(1000.0, 5000.0, 5100.0);
+        assert_eq!(step, 0.1);
+        assert_eq!(ticks.len(), 2, "5.0 and 5.1 s");
+        assert!((ticks[0] - 5.0).abs() < 1e-9);
+        assert_eq!(ruler_ticks(0.0, 0.0, 10.0).1, Vec::<f64>::new());
+        // In either language's decimal sign.
+        let label = |secs, step| ruler_label(secs, step).replace(',', ".");
+        assert_eq!(label(12.0, 1.0), "12");
+        assert_eq!(label(65.5, 0.5), "1:05.5");
+        assert_eq!(label(0.25, 0.05), "0.25");
+        assert_eq!(label(125.0, 5.0), "2:05");
     }
 
     #[test]

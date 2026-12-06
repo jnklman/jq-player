@@ -6,19 +6,24 @@ pub mod clash;
 pub mod edit;
 pub mod question;
 pub mod stopwatches;
+pub mod waveform;
 
 use gpui_kit::{App, AppContext, Entity, Window};
+use jq_show::CueId;
 
 use crate::store::{Asked, Store};
 use crate::widgets::DialogHost;
 use clash::ClashDialog;
 use stopwatches::StopwatchesDialog;
+use waveform::WaveformDialog;
 
 /// A dialog a region can ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogKind {
     /// `StopwatchesDialog` (`ui.stopwatchesOpen`).
     Stopwatches,
+    /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
+    Waveform(CueId),
 }
 
 /// Puts the questions waiting in the store on `host` (`ui.question`, `ui.clashQuestion`), each answer to its asker.
@@ -69,6 +74,14 @@ pub fn open(
             }
             let (store, weak) = (store.clone(), host.downgrade());
             let view = cx.new(|cx| StopwatchesDialog::new(store, weak, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::Waveform(cue) => {
+            if host.read(cx).shows::<WaveformDialog>() || !waveform::can_open(store.read(cx), cue) {
+                return;
+            }
+            let (store, weak) = (store.clone(), host.downgrade());
+            let view = cx.new(|cx| WaveformDialog::new(store, weak, cue, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
     }

@@ -1,7 +1,8 @@
 //! The first tab of sound cues (`SoundMain.svelte`): file, range and fades, loop, vamps and marks. With several sound
 //! cues only what they all can share (range, fades, loop).
 //!
-//! Under the file its waveform ([`crate::waveform::Waveform`]). Not here yet: the waveform dialog (`openWaveform`).
+//! Under the file its waveform ([`crate::waveform::view::Waveform`]), which opens the waveform dialog
+//! (`openWaveform`).
 
 use std::rc::Rc;
 
@@ -18,6 +19,7 @@ use super::rows::{
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
 use crate::cue::is_placeholder;
+use crate::dialogs::DialogKind;
 use crate::format::time;
 use crate::i18n::t;
 use crate::input::round_ms;
@@ -28,7 +30,7 @@ use crate::sound_times::{next_mark_at, next_vamp, with_vamp_edge};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::waveform::Times;
-use crate::waveform::view::{OnChange, Shown, Waveform};
+use crate::waveform::view::{OnChange, OnExpand, Shown, Waveform};
 use crate::widgets::{NumberSpec, Tip, TipExt, ghost, hint, icon, mark_list, outline, outline_content};
 
 fn sound(cue: &Cue) -> Option<&SoundCue> {
@@ -164,6 +166,7 @@ fn waveform(
 ) -> Entity<Waveform> {
     let view = window.use_keyed_state("sound-waveform", cx, |_, cx| cx.new(Waveform::new));
     let view = view.read(cx).clone();
+    let store_entity = store.clone();
     let store = store.read(cx);
     let Some(show) = store.show.as_ref() else {
         return view;
@@ -190,7 +193,11 @@ fn waveform(
             cx,
         )
     });
-    view.update(cx, |view, cx| view.show(shown, on_change, None, cx));
+    let (store, id) = (store_entity, cue.id);
+    let on_expand: OnExpand = Rc::new(move |_: &mut Window, cx: &mut App| {
+        store.update(cx, |store, cx| store.open_dialog(DialogKind::Waveform(id), cx))
+    });
+    view.update(cx, |view, cx| view.show(shown, on_change, Some(on_expand), cx));
     view
 }
 

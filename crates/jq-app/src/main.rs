@@ -14,6 +14,7 @@ mod commands;
 mod control;
 mod cue;
 mod dialogs;
+mod draft_history;
 mod errors;
 mod fader;
 mod footer;
@@ -203,6 +204,8 @@ impl Root {
             selected: store.selection.selected,
             has_selection: !store.selected().is_empty(),
             in_dialog,
+            dialog_undo: dialogs.undo().is_some(),
+            player: dialogs.space().is_some(),
         };
         let Some(key) = global_key(&e.keystroke, &now) else {
             return;
@@ -212,6 +215,23 @@ impl Root {
         // A held key repeats: GO only once per press.
         if e.is_held && !key.repeats() {
             return;
+        }
+        // The topmost dialog's own keys: its player, its draft's history.
+        let dialogs = self.dialogs.read(cx);
+        match key {
+            Key::Player => {
+                if let Some(space) = dialogs.space() {
+                    space(window, cx);
+                }
+                return;
+            }
+            Key::Undo | Key::Redo if in_dialog => {
+                if let Some(undo) = dialogs.undo() {
+                    undo(key == Key::Redo, window, cx);
+                }
+                return;
+            }
+            _ => {}
         }
         self.store.update(cx, |store, cx| match key {
             Key::Act(action) | Key::Step(action) => store.act(action),
@@ -224,6 +244,7 @@ impl Root {
             Key::SelectAll => commands::select_every_cue(store, cx),
             Key::Undo => commands::undo(store, false, cx),
             Key::Redo => commands::undo(store, true, cx),
+            Key::Player => {}
         });
         // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
         if key == Key::Act(jq_core::Action::Panic) && focused == Focused::TextField {

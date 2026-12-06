@@ -291,8 +291,7 @@ undo step (`toggle_format` = `toggleFormat`); the text is sent when the field is
 read-only in `text-fg-2` with the not-allowed cursor in show mode; the focus ring only where the keyboard brought
 the focus. Compared on screen with the web UI (a playlist cue of the demo show): within 1–3 px.
 
-Open: `openWaveform` (the waveform dialog, see Waveform; the button under the waveform does nothing yet);
-`PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
+Open: `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
 ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
 (`lib/draftHistory.ts`). Step 3b is checked in tests only, not yet on screen next to the web UI.
@@ -328,13 +327,16 @@ for no or mixed value), `toggle_group_with` (`ToggleLook`: small, disabled, no i
 placeholder and `on_change`, `Store::edit_or` (a callback on refusal), `commands::unlink_cues`/`update_cues`.
 The stand-in `panels/empty.rs` is gone.
 
-### Waveform (`waveform/`) — partial
+### Waveform (`waveform/`) — done
 
 `src/waveform/`: `mod.rs` (`lib/waveform.ts`: `Times`, handles and dragging them, `settleTimes`, `toggleMark`, the fade
-envelope with `fadeGains` of `lib/cue.ts`, `levelOf`), `peaks.rs` (`overviewPeaks` and the Tauri commands behind it: a
-global over the peak cache the show thread uses, read off the UI thread, kept per file version, views redraw when the
-peaks arrive; a failed read is tried again when the file is shown anew), `view.rs` (`Waveform.svelte`);
-`format::position` (`fmtPosition`).
+envelope with `fadeGains` of `lib/cue.ts`, `levelOf`, `trimTimes`, `rulerTicks`, `rulerLabel`), `peaks.rs`
+(`overviewPeaks`, `lib/peakTiles.svelte.ts` and the Tauri commands behind them: a global over the peak cache the show
+thread uses, read off the UI thread, overviews kept per file version and resolution, views redraw when the peaks
+arrive; a failed read is tried again when the file is shown anew; detail `Tiles`; `audible_range`), `view.rs`
+(`Waveform.svelte`), `timeline.rs` (`WaveformTimeline.svelte`, `lib/waveformCanvas.ts`); `dialogs/waveform.rs`
+(`WaveformDialog.svelte`, `WaveformTimes.svelte`); `draft_history.rs` (`lib/draftHistory.ts`); `format::position`
+(`fmtPosition`).
 
 Step 1, the inspector's waveform, is done: under the file in `SoundMain` (not while the file is missing or being
 copied), `h-20` on the canvas colour with the line border; "Computing …" or the error until the peaks are there; the
@@ -343,14 +345,35 @@ the show's minimum level); vamps, the dimmed parts before the start and after th
 position; handles for start, end, vamp edges and marks (the diamond) with their tooltips and accessible names, dragged
 anywhere in the window and sent as one `update_cue` when let go (a click without a move sends nothing; an end within
 5 ms of the file's end becomes "to the end"); a double-click sets a mark or removes the one within 8 px; in show mode
-no handles and no hint. The hint and the "Expand" button below it.
+no handles and no hint. The hint and the "Expand" button below it, which opens the dialog.
 
-Open: `WaveformDialog` with `WaveformTimeline` (zoom, the ruler, fade handles, detail peaks: `lib/peakTiles.svelte.ts`,
-`lib/waveformCanvas.ts`), `WaveformTimes`, trimming silence (`audibleRange`), `openWaveform` (the "Expand" button).
+Step 2, the waveform dialog, is done (`DialogKind::Waveform`, opened where `canOpenWaveform` allows): the title with the
+cue's number and title and "locked" in show mode, `max-w-7xl`, `h-[min(820px,100%-2rem)]`, the focus on the dialog
+first. The toolbar: Play/Stop (pressed while previewing, the tooltip with Space or "no preview output"), from the
+start, 5 s before the end, the range, trimming silence off the start or end (from the file's peaks off the UI thread;
+"silent" as a warning), the playing position or the cursor or its hint, zoom out/in/whole file. The timeline: the
+ruler with steps that leave room for their labels, the peaks one column per pixel at about 200 per second, detail tiles
+fetched around the view when zoomed in further (nearest first, three at a time, 128 kept), fades shaded with their
+curves, vamps with their labels, dimmed outside start–end, marks, the cursor, the preview's position (followed when it
+runs out of sight); handles for start and end (with their tags), vamp edges, marks and both fades, dragged anywhere in
+the window; a click places the cursor and a scrub ends playing from there while the preview runs; a double-click sets
+or removes a mark; Ctrl+wheel zooms around the pointer, the wheel scrolls sideways when zoomed (a notch glides); the
+hover scrollbar's thumb (`role=scrollbar`, dragged, a press beside it jumps there, arrows, Shift, Page Up/Down,
+Home/End when focused). The hints, the rate hint. The fields: start, end, fades (each with the crosshair that sets it to
+where the preview plays, else the cursor), the end fade, the curve; the vamps (fields, crosshairs, remove, "+ Vamp" at
+the position) and marks (`MarkList`, "+ Mark" at the position) in a scroll area. Edits stay in a draft, "Done" sends one
+`update_cue` (nothing changed: it just closes), closing otherwise asks about unsaved changes; undo and redo step
+through the draft while it is on top (`DialogView::claims_undo`, `claimUndo`); Space works the player (not from a
+field, nor from a control reached with Tab while editing; GO wins in show mode; `DialogView::takes_space`); a cue
+deleted meanwhile closes it, closing stops its preview. In show mode only playing works. New shared pieces:
+`dialog_header_with`, `edit_footer_with` (an apply button's own label), `Store::warn` (a warning of the UI's own,
+`notify({ level, message })`, worded when drawn), `DialogView::own_focus`; icons for the toolbar and the crosshair.
 
-Known differences: the peaks are drawn one column per pixel (the web UI scales 1000 strokes into the box); the time
-under the pointer is measured inside the border, where the web UI's includes it (under 1 px). Not yet compared on
-screen with the web UI.
+Known differences: the peaks are drawn one column per pixel (the inspector's: the web UI scales 1000 strokes into the
+box); the time under the pointer is measured inside the border, where the web UI's includes it (under 1 px). The
+dialog's timeline keeps its own scroll offset instead of scrolling a wide element; a wheel notch zooming with Ctrl
+counts as 100 px of `deltaY`; the thumb shows while the pointer is over the timeline, not also for a moment after
+scrolling. Neither step is compared on screen with the web UI yet.
 
 ## Dialogs and other screens — partial
 
@@ -364,7 +387,8 @@ stay inside (gpui-base's focus trap), role dialog/alert dialog with the title as
 transport keys work while one is open (the host is inside the main view); behind a dialog the cue list's keys,
 clipboard, undo/redo and "Go to" do nothing (`inDialog`); a dialog's control reached with Tab keeps Space in edit
 mode (`isTabbedControl`). Known differences: no zoom (95 %) in the fade in and no fade out; GPUI's `opacity` fades
-the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`) comes with the first dialog that claims it.
+the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`): a dialog claims it with `DialogView::claims_undo` (the waveform
+dialog).
 
 Open: `Welcome` (no show open), `settings/` (all tabs: device, routing, media, MIDI, OSC, remote, library, shortcuts,
 show, UI), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
@@ -388,7 +412,7 @@ Note: the panel frame paints its corners in the main window's background; a pane
 
 Done: GO, FADE/PAUSE/STOP ALL, panic, playhead and stop-preview keys from the settings, the selection and
 selected-cue actions, edit shortcuts, Esc closing a menu or dialog first when the settings say so, GO/panic reachable
-while a menu or dialog is open, the keys a dialog keeps (above), a key field taking every press while it records.
+while a menu or dialog is open, the keys a dialog keeps (above), a key field taking every press while it records; Space for the waveform dialog's player and undo/redo of its draft.
 Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
 ## Across regions — open
@@ -408,5 +432,5 @@ Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
 Running cues and playhead cue → footer and notices → header menus and stopwatch popover → stopwatches panel and
 dialog (done) → inspector (largest; split
-by tab) → waveform (the inspector's done, the dialog next) → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
+by tab) → waveform (done) → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
 file drop → Welcome, close check, Windows.

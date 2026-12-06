@@ -612,7 +612,16 @@ fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
         cx,
     );
     let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 400] };
-    cx.update(|cx| Peaks::put("media", "rain.wav", 3, Load::Ready(std::sync::Arc::new(peaks)), cx));
+    cx.update(|cx| {
+        Peaks::put(
+            "media",
+            "rain.wav",
+            3,
+            crate::waveform::peaks::OVERVIEW_BUCKETS,
+            Load::Ready(std::sync::Arc::new(peaks)),
+            cx,
+        )
+    });
     select(&store, &[id], cx);
     let time_x = |area: gpui_kit::Bounds<gpui_kit::Pixels>, secs: f32| {
         // Inside the 1 px border.

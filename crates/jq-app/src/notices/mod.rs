@@ -34,6 +34,8 @@ pub enum Message {
     Notice(Value),
     /// A command's rejection (`CommandError`), as sent.
     Error(Value),
+    /// A warning of the UI's own (`notify({ level, message })`), by the key of its text.
+    Text(&'static str),
 }
 
 /// A notice on screen (`ShownNotice`).
@@ -52,6 +54,7 @@ impl Shown {
         match &self.message {
             Message::Notice(notice) => notice_text(notice),
             Message::Error(error) => detail_text(error),
+            Message::Text(key) => crate::i18n::translate(key, &[]),
         }
     }
 }
@@ -76,6 +79,11 @@ impl Shelf {
         };
         let key = notice_key(&notice);
         self.show(level, key, Message::Notice(notice))
+    }
+
+    /// Shows a warning of the UI's own, the text of `key` (the same one again takes its place).
+    pub fn warn(&mut self, key: &'static str) -> u64 {
+        self.show(Level::Warning, format!("text:{key}"), Message::Text(key))
     }
 
     /// Shows the rejection of a command (`attempt`'s `show`).

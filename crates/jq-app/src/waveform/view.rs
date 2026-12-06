@@ -16,7 +16,8 @@ use gpui_kit::{
     Window, black, canvas, div, fill, point, px, relative, rgb, size,
 };
 
-use super::peaks::{Load, Peaks};
+use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks};
+use super::timeline::paint_diamond;
 use super::{Handle, Stretch, Times, drag_handle, fade_segments, level_of, settle_times, toggle_mark};
 use crate::assets::Icon;
 use crate::errors::detail_text;
@@ -82,7 +83,7 @@ impl Waveform {
         let same_version = same_file && self.shown.as_ref().is_some_and(|old| old.version == shown.version);
         // Without a media folder nothing is read ("Computing …" stays).
         if !same_version && !shown.media_dir.is_empty() {
-            Peaks::request(&shown.media_dir, &shown.file, shown.version, !same_file, cx);
+            Peaks::request(&shown.media_dir, &shown.file, shown.version, OVERVIEW_BUCKETS, !same_file, cx);
         }
         if !same_file {
             self.dragging = None;
@@ -94,7 +95,7 @@ impl Waveform {
 
     fn load(&self, cx: &App) -> Option<Load> {
         let shown = self.shown.as_ref()?;
-        Peaks::overview(&shown.media_dir, &shown.file, shown.version, cx)
+        Peaks::overview(&shown.media_dir, &shown.file, shown.version, OVERVIEW_BUCKETS, cx)
     }
 
     /// The seconds under `x` (window coordinates), to the hundredth (`timeAt`).
@@ -318,7 +319,7 @@ impl Render for Waveform {
                         .top_auto()
                         .h(space(3.0))
                         .child(
-                            canvas(|_, _, _| {}, |bounds, _, window, _| paint_diamond(bounds, window))
+                            canvas(|_, _, _| {}, |bounds, _, window, _| paint_diamond(bounds, 8.0, window))
                                 .size_full(),
                         )
                         .into_any_element(),
@@ -351,7 +352,10 @@ impl Render for Waveform {
                 .justify_between()
                 .gap(space(2.0))
                 .child(
+                    // Wraps instead of pushing the button out of the panel (GPUI's text does not shrink by itself).
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(11.0))
                         .line_height(px(16.5))
                         .text_color(rgb(color::MUTED_FOREGROUND))
@@ -433,21 +437,5 @@ fn paint_fades(fades: &[super::FadeSegment], duration: f64, bounds: Bounds<Pixel
         if let Ok(path) = line.build() {
             window.paint_path(path, rgb(color::FADE));
         }
-    }
-}
-
-/// A mark's handle: `size-2 rotate-45 bg-primary` in the middle of its box.
-fn paint_diamond(bounds: Bounds<Pixels>, window: &mut Window) {
-    let middle = bounds.center();
-    // Half the diagonal of an 8 px square.
-    let reach = px(8.0 * std::f32::consts::FRAC_1_SQRT_2);
-    let mut path = PathBuilder::fill();
-    path.move_to(point(middle.x, middle.y - reach));
-    path.line_to(point(middle.x + reach, middle.y));
-    path.line_to(point(middle.x, middle.y + reach));
-    path.line_to(point(middle.x - reach, middle.y));
-    path.close();
-    if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(color::PRIMARY));
     }
 }

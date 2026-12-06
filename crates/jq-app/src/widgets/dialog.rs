@@ -71,9 +71,34 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
     fn alert(&self) -> bool {
         false
     }
+
+    /// A focus that counts as the dialog itself, not as one of its controls (a dialog that takes the focus first,
+    /// `focusDialog`).
+    fn own_focus(&self) -> Option<FocusHandle> {
+        None
+    }
+
+    /// Whether undo and redo step through the dialog's own draft while it is on top (`claimUndo`); behind any other
+    /// dialog they do nothing.
+    fn claims_undo(&self) -> bool {
+        false
+    }
+
+    /// One step back (or forward, `redo`) in the draft; see [`DialogView::claims_undo`].
+    fn undo(&mut self, _redo: bool, _: &mut Window, _: &mut Context<Self>) {}
+
+    /// Whether Space goes to the dialog's player while it is on top (the waveform dialog's preview).
+    fn takes_space(&self) -> bool {
+        false
+    }
+
+    /// Space, for the player; see [`DialogView::takes_space`].
+    fn space(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 }
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Undo (`false`) or redo in a dialog's draft.
+type Undo = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 struct Shown {
     view: AnyView,
@@ -86,6 +111,12 @@ struct Shown {
     label: Rc<dyn Fn(&App) -> SharedString>,
     close: Close,
     escapes: Rc<dyn Fn(&App) -> bool>,
+    /// The focus that counts as the dialog itself.
+    own_focus: Option<FocusHandle>,
+    /// Where the dialog claims undo.
+    undo: Option<Undo>,
+    /// Where the dialog takes Space.
+    space: Option<Close>,
     _dismissed: Subscription,
 }
 
@@ -118,6 +149,19 @@ impl DialogHost {
             let view = view.downgrade();
             Rc::new(move |cx: &App| view.upgrade().is_some_and(|view| view.read(cx).closes_on_escape(cx)))
         };
+        let undo: Option<Undo> = view.read(cx).claims_undo().then(|| {
+            let view = view.downgrade();
+            Rc::new(move |redo: bool, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.undo(redo, window, cx));
+            }) as Undo
+        });
+        let space: Option<Close> = view.read(cx).takes_space().then(|| {
+            let view = view.downgrade();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.space(window, cx));
+            }) as Close
+        });
+        let own_focus = view.read(cx).own_focus();
         self.stack.push(Shown {
             view: view.into(),
             id,
@@ -127,6 +171,9 @@ impl DialogHost {
             label,
             close,
             escapes,
+            own_focus,
+            undo,
+            space,
             _dismissed: dismissed,
         });
         // After what else this event does (a popover it came from gives the focus back when it closes).
@@ -178,10 +225,22 @@ impl DialogHost {
         })
     }
 
+    /// Undo and redo of the topmost dialog, if it claims them.
+    pub fn undo(&self) -> Option<Undo> {
+        self.stack.last()?.undo.clone()
+    }
+
+    /// The topmost dialog's player, if it takes Space.
+    pub fn space(&self) -> Option<Close> {
+        self.stack.last()?.space.clone()
+    }
+
     /// Whether the focus is on a control in the topmost dialog (not on the dialog itself).
     pub fn control_focused(&self, window: &Window, cx: &App) -> bool {
         self.stack.last().is_some_and(|top| {
-            top.container.contains_focused(window, cx) && !top.container.is_focused(window)
+            top.container.contains_focused(window, cx)
+                && !top.container.is_focused(window)
+                && !top.own_focus.as_ref().is_some_and(|own| own.is_focused(window))
         })
     }
 
@@ -280,6 +339,11 @@ pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> S
 /// justify-between gap-3 border-b border-border px-4 py-3`, the title `text-sm font-semibold`. Add the
 /// [`close_button`] as a child.
 pub fn dialog_header(title: impl Into<SharedString>) -> Div {
+    dialog_header_with(title.into())
+}
+
+/// A [`dialog_header`] whose title is any element (a title with a note beside it).
+pub fn dialog_header_with(title: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_none()
@@ -291,7 +355,7 @@ pub fn dialog_header(title: impl Into<SharedString>) -> Div {
         .border_color(rgb(color::BORDER))
         .px(space(4.0))
         .py(space(3.0))
-        .child(div().min_w_0().text(text::SM).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .child(div().min_w_0().text(text::SM).font_weight(FontWeight::SEMIBOLD).child(title))
 }
 
 /// The × of an edit dialog (`EditDialog.svelte`'s `Dialog.Close`: ghost, `icon-sm`, `size-7 rounded-md text-base`),

@@ -43,8 +43,19 @@ pub fn edit_footer<V: 'static>(
     apply: Handler<V>,
     cx: &mut Context<V>,
 ) -> Div {
+    edit_footer_with(draft, t!("common.apply"), invalid_tip, cancel, apply, cx)
+}
+
+/// An [`edit_footer`] whose apply button says `label` (`applyLabel`).
+pub fn edit_footer_with<V: 'static>(
+    draft: Draft,
+    label: String,
+    invalid_tip: String,
+    cancel: Handler<V>,
+    apply: Handler<V>,
+    cx: &mut Context<V>,
+) -> Div {
     let enabled = draft.can_apply();
-    let label = t!("common.apply");
     let apply = primary("dialog-apply", cx)
         .min_h(space(8.0))
         .px(space(3.0))

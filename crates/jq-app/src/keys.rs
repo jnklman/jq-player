@@ -71,6 +71,8 @@ pub enum Key {
     SelectAll,
     Undo,
     Redo,
+    /// Space for the topmost dialog's player (the waveform dialog's preview).
+    Player,
 }
 
 impl Key {
@@ -92,6 +94,10 @@ pub struct Situation<'a> {
     pub has_selection: bool,
     /// A dialog is open.
     pub in_dialog: bool,
+    /// The topmost dialog steps through its draft with undo and redo (`claimUndo`).
+    pub dialog_undo: bool,
+    /// The topmost dialog takes Space for its player (`ui.waveformOpen`).
+    pub player: bool,
 }
 
 /// The step actions, which repeat while their key is held (`REPEATING`).
@@ -135,13 +141,18 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     if editing && typing {
         return None;
     }
-    // The fixed Ctrl shortcuts of edit mode, by the letter typed; behind a dialog they act on nothing (no dialog
-    // has claimed undo yet, `claimUndo`).
+    // The fixed Ctrl shortcuts of edit mode, by the letter typed; behind a dialog they act on nothing, but undo and
+    // redo go to a dialog that claims them (`claimUndo`).
     if editing && ctrl && !modifiers.alt {
-        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v") {
-            return None;
-        }
         let shift = modifiers.shift;
+        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v") {
+            let undo = match keystroke.key.as_str() {
+                "z" => Some(if shift { Key::Redo } else { Key::Undo }),
+                "y" => Some(Key::Redo),
+                _ => None,
+            };
+            return undo.filter(|_| now.dialog_undo);
+        }
         let key = match keystroke.key.as_str() {
             "z" => Some(if shift { Key::Redo } else { Key::Undo }),
             "y" => Some(Key::Redo),
@@ -160,6 +171,11 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     let wins = !editing && matches!(bound, Some(ControlAction::Go | ControlAction::Panic));
     if typing && !wins {
         return None;
+    }
+    // The waveform dialog's player takes Space (`playerKey`), but not from a control reached with Tab while editing,
+    // which clicks with it.
+    if now.player && keystroke.key == "space" && !ctrl && !modifiers.alt && !wins {
+        return (!(editing && now.focused == Focused::Tabbed)).then_some(Key::Player);
     }
     if now.focused == Focused::Tabbed && !wins && bound != Some(ControlAction::Panic) {
         return None;
@@ -534,7 +550,16 @@ mod tests {
     use super::*;
 
     fn situation<'a>(mode: Mode, focused: Focused, keys: &'a [KeyBinding]) -> Situation<'a> {
-        Situation { mode, focused, keys, selected: None, has_selection: false, in_dialog: false }
+        Situation {
+            mode,
+            focused,
+            keys,
+            selected: None,
+            has_selection: false,
+            in_dialog: false,
+            dialog_undo: false,
+            player: false,
+        }
     }
 
     fn key(key: &'static str, mode: Mode, focused: Focused) -> Option<Key> {
@@ -657,6 +682,32 @@ mod tests {
         assert_eq!(take("f", Mode::Show, Focused::Tabbed), None);
         assert_eq!(take("space", Mode::Show, Focused::Tabbed), Some(Key::Act(Action::Go)));
         assert_eq!(take("escape", Mode::Edit, Focused::Tabbed), Some(Key::Act(Action::Panic)));
+    }
+
+    /// The waveform dialog: Space plays (not from a field, nor from a control reached with Tab while editing; GO
+    /// wins in show mode), Ctrl+Z/Y step through its draft.
+    #[test]
+    fn the_waveform_dialog_takes_space_and_undo() {
+        let keys = default_keys();
+        let take = |name, mode, focused| {
+            let now = Situation {
+                in_dialog: true,
+                dialog_undo: true,
+                player: true,
+                ..situation(mode, focused, &keys)
+            };
+            global_key(&Keystroke::parse(name).unwrap(), &now)
+        };
+        assert_eq!(take("space", Mode::Edit, Focused::Control), Some(Key::Player));
+        assert_eq!(take("shift-space", Mode::Edit, Focused::Control), Some(Key::Player));
+        assert_eq!(take("space", Mode::Edit, Focused::Tabbed), None);
+        assert_eq!(take("space", Mode::Edit, Focused::TextField), None);
+        assert_eq!(take("ctrl-space", Mode::Edit, Focused::Control), None);
+        assert_eq!(take("space", Mode::Show, Focused::Control), Some(Key::Act(Action::Go)), "GO wins");
+        assert_eq!(take("ctrl-z", Mode::Edit, Focused::Control), Some(Key::Undo));
+        assert_eq!(take("ctrl-y", Mode::Edit, Focused::Control), Some(Key::Redo));
+        assert_eq!(take("ctrl-c", Mode::Edit, Focused::Control), None);
+        assert_eq!(take("f", Mode::Edit, Focused::Control), Some(Key::Act(Action::FadeAll)));
     }
 
     #[test]

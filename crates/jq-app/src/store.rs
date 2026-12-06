@@ -180,6 +180,13 @@ impl Store {
         cx.notify();
     }
 
+    /// Shows a warning of the UI's own: the text of `key`, worded when drawn.
+    pub fn warn(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let id = self.notices.warn(key);
+        self.expire(id, cx);
+        cx.notify();
+    }
+
     /// Shows the rejection of a command as an error notice (`attempt`).
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
         self.show_failure(serde_json::to_value(error).unwrap_or_default(), cx);
