@@ -1,7 +1,7 @@
-//! The device part of the audio settings (`app/src/lib/audioSetup.svelte.ts`), as far as the audio menu uses it: the
+//! The audio settings (`app/src/lib/audioSetup.svelte.ts`) as the audio menu and the settings dialog use them: the
 //! devices of the chosen host and the choices for host, device and buffer, read from a draft of the settings (which
-//! host and device changes write) and the open device from the view. The routing is not part of the menu, so the
-//! channels only have to fit the device.
+//! host and device changes write) and the open device from the view; whether the draft's channels and channel pairs
+//! fit them.
 
 use jq_audio::DeviceInfo;
 use jq_core::LocalSettings;
@@ -186,6 +186,87 @@ impl AudioSetup {
     pub fn too_many_channels(&self, draft: &LocalSettings, view: &View) -> bool {
         draft.channels.zip(self.main_max(draft, view)).is_some_and(|(channels, max)| channels > max)
     }
+
+    /// Channel pairs must fit the set channel count, or else the device (`mainLimit`).
+    pub fn main_limit(&self, draft: &LocalSettings, view: &View) -> Option<u16> {
+        draft.channels.or_else(|| self.main_max(draft, view))
+    }
+
+    /// The preview pair's limit: the preview device's channels, or the main one's (`previewLimit`).
+    pub fn preview_limit(&self, draft: &LocalSettings, view: &View) -> Option<u16> {
+        match PreviewMode::of(draft) {
+            PreviewMode::Device => self.devices.as_ref().and_then(|devices| {
+                let device = draft.preview_device.as_deref()?;
+                devices.devices.iter().find(|info| info.id == device)?.max_channels
+            }),
+            _ => self.main_limit(draft, view),
+        }
+    }
+
+    /// Every output's pair fits the main device (`outputsFit` in `tabProblems`).
+    pub fn outputs_fit(&self, draft: &LocalSettings, view: &View) -> bool {
+        let limit = self.main_limit(draft, view);
+        view.show.outputs.iter().all(|output| fits(output_pair(draft, &output.id), limit))
+    }
+
+    /// The preview pair fits its device, or there is no preview.
+    pub fn preview_fits(&self, draft: &LocalSettings, view: &View) -> bool {
+        PreviewMode::of(draft) == PreviewMode::Off
+            || fits(draft.preview_channel.unwrap_or(1), self.preview_limit(draft, view))
+    }
+
+    /// The pairs must exist when the routing is set; on a device picked under routing set before, pairs it lacks stay
+    /// silent (the backend warns), as the backend's check (`channelsValid`).
+    pub fn channels_valid(&self, draft: &LocalSettings, view: &View) -> bool {
+        !self.too_many_channels(draft, view)
+            && (!routing_changed(draft, view)
+                || (self.outputs_fit(draft, view) && self.preview_fits(draft, view)))
+    }
+}
+
+/// Where the preview plays (`previewMode`): nowhere, on a pair of the main device or on a device of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewMode {
+    Off,
+    Main,
+    Device,
+}
+
+impl PreviewMode {
+    pub fn of(draft: &LocalSettings) -> Self {
+        if draft.preview_device.is_some() {
+            Self::Device
+        } else if draft.preview_channel.is_some() {
+            Self::Main
+        } else {
+            Self::Off
+        }
+    }
+}
+
+/// The first channel of an output's pair (1 where none is set).
+fn output_pair(draft: &LocalSettings, output: &str) -> usize {
+    draft.outputs.get(output).copied().unwrap_or(1)
+}
+
+/// `fits`: whether the pair starting at `first` (1-based) exists within `limit`.
+pub fn fits(first: usize, limit: Option<u16>) -> bool {
+    limit.is_none_or(|limit| first < usize::from(limit))
+}
+
+/// The outputs and the preview pair differ from the ones in use (`routingChanged`).
+pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
+    let current = &view.settings;
+    draft.outputs != current.outputs
+        || draft.preview_device != current.preview_device
+        || draft.preview_channel != current.preview_channel
+}
+
+/// A preview pair overlapping a show output would be heard in the hall (`previewOverlaps`).
+pub fn preview_overlaps(draft: &LocalSettings, view: &View) -> bool {
+    let preview = draft.preview_channel.unwrap_or(1);
+    PreviewMode::of(draft) == PreviewMode::Main
+        && view.show.outputs.iter().any(|output| output_pair(draft, &output.id).abs_diff(preview) < 2)
 }
 
 /// `positiveOrNull`: a whole number above 0 typed into a field; anything else is none.
@@ -287,5 +368,26 @@ mod tests {
         assert_eq!(positive_or_none("0"), None);
         assert_eq!(positive_or_none("-2"), None);
         assert_eq!(positive_or_none(""), None);
+    }
+
+    #[test]
+    fn pairs_must_fit_once_the_routing_changes() {
+        let setup = setup();
+        let mut view = view();
+        view.show.outputs = vec![jq_show::Output { id: "main".into(), name: "Main".into() }];
+        let mut draft = LocalSettings::default();
+        assert!(fits(1, Some(2)) && !fits(2, Some(2)) && fits(7, None));
+        draft.outputs.insert("main".into(), 3);
+        // The open default device has 2 channels: the pair 3/4 is not there.
+        assert!(!setup.outputs_fit(&draft, &view));
+        assert!(!setup.channels_valid(&draft, &view));
+        view.settings.outputs = draft.outputs.clone();
+        assert!(setup.channels_valid(&draft, &view), "unchanged routing stays as it is");
+        draft.preview_channel = Some(4);
+        assert_eq!(PreviewMode::of(&draft), PreviewMode::Main);
+        assert!(preview_overlaps(&draft, &view));
+        assert!(!setup.preview_fits(&draft, &view));
+        draft.preview_channel = Some(5);
+        assert!(!preview_overlaps(&draft, &view));
     }
 }

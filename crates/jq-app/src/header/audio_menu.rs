@@ -4,9 +4,9 @@
 //! is applied at once (the device is opened again), one at a time, never while cues run; a locked show mode keeps
 //! the device as it is here. The settings work on a draft of the machine settings, taken when the popover opens.
 //! `w-96` where the web UI's is `w-80`: "All audio settings …" and "Try again" fit in one row in German too.
+//! "More settings" closes it and opens the settings dialog at the device tab.
 //!
-//! Not ported yet: "More settings" opens the settings dialog: it does nothing. The device select has no tooltip
-//! with the device's description.
+//! Not ported yet: the device select has no tooltip with the device's description.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -392,12 +392,18 @@ impl Render for AudioMenu {
                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
                 .child(outline_content().text(text::XS).child(t!("header.audio_retry")))
         });
-        // Opens the settings dialog's device tab: not ported.
+        // Closes the menu and opens the settings dialog at the device tab.
         let more = ghost("audio-more", true, cx)
             .accessibility_label(t!("header.audio_more"))
             .min_h(space(7.0))
             .px(space(2.5))
             .rounded(radius::MD)
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.emit(DismissEvent);
+                let tab = Some(crate::dialogs::settings::SettingsTab::Device);
+                this.store
+                    .update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::Settings(tab), cx));
+            }))
             .child(outline_content().text(text::XS).child(t!("header.audio_more")));
 
         let content = lock_note.into_iter().map(IntoElement::into_any_element).chain([

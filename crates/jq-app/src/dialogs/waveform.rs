@@ -157,7 +157,13 @@ impl WaveformDialog {
 
     fn draft_state(&self, cx: &App) -> Draft {
         let locked = self.locked(cx);
-        Draft { dirty: !locked && self.draft != self.initial, valid: true, locked, saving: self.saving }
+        Draft {
+            dirty: !locked && self.draft != self.initial,
+            valid: true,
+            locked,
+            saving: self.saving,
+            stays: false,
+        }
     }
 
     fn preview_set(&self, cx: &App) -> bool {

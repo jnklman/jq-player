@@ -67,6 +67,12 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
         true
     }
 
+    /// Esc with `close_first`, where [`DialogView::closes_on_escape`]: asks to close, unless the dialog has a use of
+    /// its own for it (the settings' search field clears its query first).
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_close(window, cx);
+    }
+
     /// A question (`alert-dialog`): announced as an alert dialog, the overlay does not close it.
     fn alert(&self) -> bool {
         false
@@ -110,6 +116,8 @@ struct Shown {
     alert: bool,
     label: Rc<dyn Fn(&App) -> SharedString>,
     close: Close,
+    /// What Esc does with `close_first`.
+    escape: Close,
     escapes: Rc<dyn Fn(&App) -> bool>,
     /// The focus that counts as the dialog itself.
     own_focus: Option<FocusHandle>,
@@ -141,6 +149,12 @@ impl DialogHost {
                 let _ = view.update(cx, |view, cx| view.request_close(window, cx));
             })
         };
+        let escape: Close = {
+            let view = view.downgrade();
+            Rc::new(move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.escape(window, cx));
+            })
+        };
         let label = {
             let view = view.downgrade();
             Rc::new(move |cx: &App| view.upgrade().map(|view| view.read(cx).label(cx)).unwrap_or_default())
@@ -170,6 +184,7 @@ impl DialogHost {
             alert,
             label,
             close,
+            escape,
             escapes,
             own_focus,
             undo,
@@ -220,8 +235,8 @@ impl DialogHost {
     pub fn escape(&self, cx: &App) -> Option<impl Fn(&mut Window, &mut App) + use<>> {
         let top = self.stack.last()?;
         (top.escapes)(cx).then(|| {
-            let close = top.close.clone();
-            move |window: &mut Window, cx: &mut App| close(window, cx)
+            let escape = top.escape.clone();
+            move |window: &mut Window, cx: &mut App| escape(window, cx)
         })
     }
 

@@ -6,7 +6,7 @@
 //! press and a move start the window's move, and on Linux a right click opens the window menu.
 //! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
 //! The app menu, the show menu (a popover), the audio menu (a popover), the layout menu and the stopwatches' popovers
-//! are modules of their own; the settings button waits for the settings dialog.
+//! are modules of their own; the settings button opens the settings dialog.
 
 mod app_menu;
 mod audio;
@@ -28,6 +28,7 @@ use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 
 use crate::assets::Icon;
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::{KeepAlive, RunState, View};
@@ -382,7 +383,11 @@ impl Header {
                 .child(
                     pill_button("settings", Icon::GearSix, cx)
                         .accessibility_label(t!("header.settings"))
-                        .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom)),
+                        .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.store
+                                .update(cx, |store, cx| store.open_dialog(DialogKind::Settings(None), cx))
+                        })),
                 ),
         )
     }

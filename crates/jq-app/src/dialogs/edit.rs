@@ -1,11 +1,12 @@
 //! What every dialog that edits a draft shares (`EditDialog.svelte`): the footer with "Cancel", which discards the
 //! draft, and the apply button, which sends it (disabled while it is sent, in show mode and while the draft is not
 //! valid, then with a tooltip saying why); closing any other way (×, Esc, a click outside) asks about unsaved changes
-//! first ([`leave`]).
+//! first ([`leave`]). A dialog that stays open on applying (`closeOnApply={false}`, the settings) has nothing to apply
+//! until the next change, and its "Cancel" says "Close" while nothing is changed.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, DismissEvent, Div, EventEmitter, WeakEntity, Window, div};
+use gpui_kit::{AnyElement, Context, DismissEvent, Div, EventEmitter, WeakEntity, Window, div};
 
 use super::question::{Unsaved, ask_unsaved};
 use crate::i18n::t;
@@ -23,12 +24,19 @@ pub struct Draft {
     pub locked: bool,
     /// Being sent.
     pub saving: bool,
+    /// Applying keeps the dialog open (`closeOnApply={false}`).
+    pub stays: bool,
 }
 
 impl Draft {
     /// Whether the apply button works.
     pub fn can_apply(&self) -> bool {
-        !self.saving && !self.locked && self.valid
+        !self.saving && !self.locked && self.valid && (!self.stays || self.dirty)
+    }
+
+    /// What the button that discards the draft says: "Close" where applying stays and nothing is changed.
+    fn cancel_label(&self) -> String {
+        if self.stays && !self.dirty { t!("common.close") } else { t!("common.cancel") }
     }
 }
 
@@ -55,6 +63,19 @@ pub fn edit_footer_with<V: 'static>(
     apply: Handler<V>,
     cx: &mut Context<V>,
 ) -> Div {
+    edit_footer_status(draft, label, invalid_tip, None, cancel, apply, cx)
+}
+
+/// An [`edit_footer_with`] with `status` at its left (`status`: how much was changed).
+pub fn edit_footer_status<V: 'static>(
+    draft: Draft,
+    label: String,
+    invalid_tip: String,
+    status: Option<AnyElement>,
+    cancel: Handler<V>,
+    apply: Handler<V>,
+    cx: &mut Context<V>,
+) -> Div {
     let enabled = draft.can_apply();
     let apply = primary("dialog-apply", cx)
         .min_h(space(8.0))
@@ -70,12 +91,14 @@ pub fn edit_footer_with<V: 'static>(
         .flex()
         .when(!draft.valid, |this| this.with_tip(Tip::new(invalid_tip)))
         .child(apply);
+    let cancel_label = draft.cancel_label();
     dialog_footer()
+        .children(status.map(|status| div().mr_auto().flex().items_center().child(status)))
         .child(
             outline("dialog-cancel", true, cx)
-                .accessibility_label(t!("common.cancel"))
+                .accessibility_label(cancel_label.clone())
                 .on_click(cx.listener(move |this, _, window, cx| cancel(this, window, cx)))
-                .child(outline_content().child(t!("common.cancel"))),
+                .child(outline_content().child(cancel_label)),
         )
         .child(apply)
 }
@@ -111,10 +134,16 @@ mod tests {
 
     #[test]
     fn applying_needs_a_valid_draft_outside_show_mode() {
-        let draft = Draft { dirty: true, valid: true, locked: false, saving: false };
+        let draft = Draft { dirty: true, valid: true, ..Draft::default() };
         assert!(draft.can_apply());
         assert!(!Draft { valid: false, ..draft }.can_apply());
         assert!(!Draft { locked: true, ..draft }.can_apply());
         assert!(!Draft { saving: true, ..draft }.can_apply());
+        assert_eq!(draft.cancel_label(), t!("common.cancel"));
+        // Staying open: nothing to apply and "Close" until the next change.
+        let stays = Draft { dirty: false, stays: true, ..draft };
+        assert!(!stays.can_apply());
+        assert_eq!(stays.cancel_label(), t!("common.close"));
+        assert!(Draft { dirty: true, ..stays }.can_apply());
     }
 }

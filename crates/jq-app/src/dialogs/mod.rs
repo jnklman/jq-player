@@ -5,6 +5,7 @@
 pub mod clash;
 pub mod edit;
 pub mod question;
+pub mod settings;
 pub mod stopwatches;
 pub mod waveform;
 
@@ -14,12 +15,15 @@ use jq_show::CueId;
 use crate::store::{Asked, Store};
 use crate::widgets::DialogHost;
 use clash::ClashDialog;
+use settings::{SettingsDialog, SettingsTab};
 use stopwatches::StopwatchesDialog;
 use waveform::WaveformDialog;
 
 /// A dialog a region can ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogKind {
+    /// `Settings` (`ui.settingsOpen`), at a tab or the first.
+    Settings(Option<SettingsTab>),
     /// `StopwatchesDialog` (`ui.stopwatchesOpen`).
     Stopwatches,
     /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
@@ -68,6 +72,14 @@ pub fn open(
         return;
     }
     match kind {
+        DialogKind::Settings(tab) => {
+            if host.read(cx).shows::<SettingsDialog>() {
+                return;
+            }
+            let (store, weak) = (store.clone(), host.downgrade());
+            let view = cx.new(|cx| SettingsDialog::new(store, weak, tab, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
         DialogKind::Stopwatches => {
             if host.read(cx).shows::<StopwatchesDialog>() {
                 return;

@@ -1,0 +1,431 @@
+//! The tabs of the settings dialog and the search over them (`lib/settings.ts`'s `SETTINGS_GROUPS`,
+//! `lib/settingsView.svelte.ts`, `SettingsPanel.svelte`, `SettingGroup.svelte`, `SettingRow.svelte`).
+//!
+//! Every tab is a function that adds its groups and rows to a [`Panel`]. A row is found by its tab's title, its
+//! group's title, its label and its keywords; the panel counts the rows the search finds and builds a row's control
+//! only where it is shown (the open tab, or while searching a row the search finds), so all tabs can be asked for
+//! their hits each frame.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, FontWeight, Role, SharedString, TestSupportExt, div, px, rgb};
+
+use crate::assets::Icon;
+use crate::i18n::t;
+use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::widgets::{Tip, TipExt, hint};
+
+/// A tab of the settings dialog (`SettingsTab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    #[default]
+    Device,
+    Routing,
+    Show,
+    Keys,
+    Midi,
+    Osc,
+    Remote,
+    Library,
+    Ui,
+    Media,
+}
+
+/// The tabs in the dialog's order, under the key of their group's heading.
+pub const GROUPS: [(&str, &[SettingsTab]); 4] = [
+    ("settings.group.audio", &[SettingsTab::Device, SettingsTab::Routing]),
+    ("settings.group.show", &[SettingsTab::Show, SettingsTab::Keys]),
+    (
+        "settings.group.remote",
+        &[SettingsTab::Midi, SettingsTab::Osc, SettingsTab::Remote, SettingsTab::Library],
+    ),
+    ("settings.group.program", &[SettingsTab::Ui, SettingsTab::Media]),
+];
+
+impl SettingsTab {
+    /// Every tab in the dialog's order.
+    pub fn all() -> impl Iterator<Item = SettingsTab> {
+        GROUPS.into_iter().flat_map(|(_, tabs)| tabs.iter().copied())
+    }
+
+    /// Its name in the web UI (`settings-tab-device`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Device => "device",
+            Self::Routing => "routing",
+            Self::Show => "show",
+            Self::Keys => "keys",
+            Self::Midi => "midi",
+            Self::Osc => "osc",
+            Self::Remote => "remote",
+            Self::Library => "library",
+            Self::Ui => "ui",
+            Self::Media => "media",
+        }
+    }
+
+    /// `tabTitle`.
+    pub fn title(self) -> String {
+        crate::i18n::translate(&format!("settings.tab.{}", self.key()), &[])
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Device => Icon::SpeakerHifi,
+            Self::Routing => Icon::ArrowsSplit,
+            Self::Show => Icon::Play,
+            Self::Keys => Icon::Keyboard,
+            Self::Midi => Icon::PianoKeys,
+            Self::Osc => Icon::BroadcastRegular,
+            Self::Remote => Icon::DeviceTablet,
+            Self::Library => Icon::BooksRegular,
+            Self::Ui => Icon::CursorClickRegular,
+            Self::Media => Icon::WaveformRegular,
+        }
+    }
+
+    /// The tab `step` places after (or before) this one, round (the arrow keys).
+    pub fn step(self, step: isize) -> SettingsTab {
+        let order: Vec<_> = Self::all().collect();
+        let at = order.iter().position(|tab| *tab == self).unwrap_or(0) as isize;
+        order[(at + step).rem_euclid(order.len() as isize) as usize]
+    }
+}
+
+/// The search's words (`SettingsView.words`): every one must be in a row's text, case ignored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Search {
+    words: Vec<String>,
+}
+
+impl Search {
+    pub fn new(query: &str) -> Self {
+        Self { words: query.split_whitespace().map(str::to_lowercase).collect() }
+    }
+
+    /// Whether a search runs (`searching`).
+    pub fn active(&self) -> bool {
+        !self.words.is_empty()
+    }
+
+    pub fn matches(&self, text_: &str) -> bool {
+        let text_ = text_.to_lowercase();
+        self.words.iter().all(|word| text_.contains(word.as_str()))
+    }
+}
+
+/// A row's mark for settings that behave unlike the rest (`SettingsBadge`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // `Show` comes with the tabs that have show settings.
+pub enum Badge {
+    /// Saved with the show.
+    Show,
+    /// Applied at once, not with "Apply".
+    Now,
+}
+
+/// A shown row: its label, badge and control.
+struct Row {
+    label: SharedString,
+    badge: Option<Badge>,
+    content: AnyElement,
+}
+
+/// A group of rows with its title (`SettingGroup`).
+struct Group {
+    title: Option<String>,
+    rows: Vec<Row>,
+}
+
+/// What a tab adds its groups and rows to (`SettingsPanel`); see the module documentation.
+pub struct Panel<'a> {
+    tab: SettingsTab,
+    search: &'a Search,
+    /// This tab is the open one.
+    open: bool,
+    description: Option<String>,
+    status: Option<AnyElement>,
+    groups: Vec<Group>,
+    hits: usize,
+    /// The first row the search finds, by its label.
+    first_hit: Option<SharedString>,
+}
+
+impl<'a> Panel<'a> {
+    pub fn new(tab: SettingsTab, open: bool, search: &'a Search) -> Self {
+        Self {
+            tab,
+            search,
+            open,
+            description: None,
+            status: None,
+            groups: Vec::new(),
+            hits: 0,
+            first_hit: None,
+        }
+    }
+
+    /// Whether the panel is drawn (`showsPanel`): the open tab, or while searching a tab with hits.
+    pub fn shown(&self) -> bool {
+        if self.search.active() { self.hits > 0 } else { self.open }
+    }
+
+    /// Whether the rows' controls are built now: the open tab, or any while searching (only those found are).
+    fn builds(&self) -> bool {
+        self.open || self.search.active()
+    }
+
+    pub fn tab(&self) -> SettingsTab {
+        self.tab
+    }
+
+    pub fn hits(&self) -> usize {
+        self.hits
+    }
+
+    pub fn first_hit(&self) -> Option<&SharedString> {
+        self.first_hit.as_ref()
+    }
+
+    /// The text below the title, left out while searching.
+    pub fn description(&mut self, text_: String) {
+        self.description = Some(text_);
+    }
+
+    /// The state of what the tab sets up (`StatusBar`), above its settings; left out while searching.
+    pub fn status(&mut self, build: impl FnOnce() -> AnyElement) {
+        if self.open && !self.search.active() {
+            self.status = Some(build());
+        }
+    }
+
+    /// Starts a group; `title` is found by the search with each of its rows.
+    pub fn group(&mut self, title: Option<String>) {
+        self.groups.push(Group { title, rows: Vec::new() });
+    }
+
+    /// A setting (`SettingRow`): `label`, the words `keywords` the search finds besides it, and its control.
+    pub fn row(&mut self, label: String, keywords: String, build: impl FnOnce() -> AnyElement) {
+        self.row_with(label, keywords, None, build);
+    }
+
+    /// A [`Panel::row`] with a badge after its label.
+    pub fn row_with(
+        &mut self,
+        label: String,
+        keywords: String,
+        badge: Option<Badge>,
+        build: impl FnOnce() -> AnyElement,
+    ) {
+        if self.groups.is_empty() {
+            self.group(None);
+        }
+        let group = self.groups.last().and_then(|group| group.title.clone()).unwrap_or_default();
+        let found = !self.search.active()
+            || self.search.matches(&[self.tab.title(), group, label.clone(), keywords].join(" "));
+        let label: SharedString = label.into();
+        if self.search.active() && found {
+            self.hits += 1;
+            self.first_hit.get_or_insert_with(|| label.clone());
+        }
+        if !found || !self.builds() {
+            return;
+        }
+        let content = build();
+        if let Some(group) = self.groups.last_mut() {
+            group.rows.push(Row { label, badge, content });
+        }
+    }
+
+    /// The panel (`flex flex-col gap-5 px-5.5`, `pt-4 pb-2` while searching, else `pt-4.5 pb-7`): the title
+    /// (`text-base font-semibold`, while searching `text-[13px] text-muted-foreground`), the description, the status
+    /// and the groups with rows to show.
+    pub fn render(self) -> impl IntoElement + use<> {
+        let searching = self.search.active();
+        let title = div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .map(|this| {
+                if searching {
+                    this.text(text::arbitrary(13.0)).text_color(rgb(color::MUTED_FOREGROUND))
+                } else {
+                    this.text(text::BASE)
+                }
+            })
+            .child(self.tab.title());
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap(space(1.0))
+            .child(title)
+            .children(self.description.filter(|_| !searching).map(hint));
+        let groups = self.groups.into_iter().filter(|group| !group.rows.is_empty()).map(group);
+        div()
+            .id(gpui_kit::ElementId::Name(format!("settings-panel-{}", self.tab.key()).into()))
+            .role(Role::TabPanel)
+            .aria_label(SharedString::from(self.tab.title()))
+            .flex()
+            .flex_col()
+            .gap(space(5.0))
+            .px(space(5.5))
+            .map(|this| {
+                if searching {
+                    this.pt(space(4.0)).pb(space(2.0))
+                } else {
+                    this.pt(space(4.5)).pb(space(7.0))
+                }
+            })
+            .child(header)
+            .children(self.status)
+            .children(groups)
+            .test_support()
+    }
+}
+
+/// A group: its title row (`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-1.5 text-xs
+/// font-semibold text-fg-2`) and its rows.
+fn group(group: Group) -> impl IntoElement {
+    let count = group.rows.len();
+    let title = group.title.map(|title| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(space(2.0))
+            .gap_y(space(1.0))
+            .border_b_1()
+            .border_color(rgb(color::LINE))
+            .pb(space(1.5))
+            .text(text::XS)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(color::FG_2))
+            .child(title)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .children(title)
+        .children(group.rows.into_iter().enumerate().map(move |(i, row)| setting_row(row, i + 1 == count)))
+}
+
+/// A setting (`SettingRow`): `grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-4 border-b border-row-line py-2.5
+/// last:border-b-0`, the label `flex flex-wrap items-center gap-2 pt-1.5 text-[13px] text-fg-2`, the control
+/// `flex min-w-0 flex-col gap-1.5`. Announced as a group named by its label.
+fn setting_row(row: Row, last: bool) -> impl IntoElement {
+    let label = div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .w(space(44.0))
+        .items_center()
+        .gap(space(2.0))
+        .pt(space(1.5))
+        .text(text::arbitrary(13.0))
+        .text_color(rgb(color::FG_2))
+        // A text box of its own, at most the column's width: a bare text in a flex row keeps to one line in GPUI,
+        // where the browser wraps it.
+        .child(div().max_w_full().min_w_0().child(row.label.clone()))
+        .children(row.badge.map(badge));
+    div()
+        .id(gpui_kit::ElementId::Name(format!("setting-{}", row.label).into()))
+        .role(Role::Group)
+        .aria_label(row.label)
+        .flex()
+        .items_start()
+        .gap(space(4.0))
+        .py(space(2.5))
+        .when(!last, |this| this.border_b_1().border_color(rgb(color::ROW_LINE)))
+        .child(label)
+        .child(div().flex().flex_1().min_w_0().flex_col().gap(space(1.5)).child(row.content))
+        .test_support()
+}
+
+/// `SettingsBadge`: an outline badge (`rounded-md border px-1.5 py-px text-[11px] font-semibold uppercase`) in the
+/// primary colour (this show) or the fade colour (at once), with its tooltip.
+pub fn badge(kind: Badge) -> impl IntoElement {
+    let (label, tip, foreground, line, fill) = match kind {
+        Badge::Show => (
+            t!("settings.badge_show"),
+            t!("settings.badge_show_tip"),
+            color::PRIMARY,
+            alpha(color::PRIMARY, 0.4),
+            alpha(color::PRIMARY, 0.1),
+        ),
+        Badge::Now => (
+            t!("settings.badge_now"),
+            t!("settings.badge_now_tip"),
+            color::FADE_SOFT,
+            rgb(color::FADE_LINE).into(),
+            alpha(color::FADE, 0.1),
+        ),
+    };
+    let label = label.to_uppercase();
+    div()
+        .id(gpui_kit::ElementId::Name(format!("settings-badge-{label}").into()))
+        .role(Role::Label)
+        .aria_label(SharedString::from(label.clone()))
+        .flex_none()
+        .px(space(1.5))
+        .py(px(1.0))
+        .rounded(radius::MD)
+        .border_1()
+        .border_color(line)
+        .bg(fill)
+        .text_color(rgb(foreground))
+        .text_size(px(11.0))
+        .line_height(px(11.0 * 20.0 / 14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .with_tip(Tip::new(tip))
+        .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_word_must_be_found() {
+        let search = Search::new("  Buffer  LAT ");
+        assert!(search.active());
+        assert!(search.matches("Audio device Buffer size latency"));
+        assert!(!search.matches("Buffer size"));
+        assert!(!Search::new("   ").active());
+    }
+
+    #[test]
+    fn the_arrows_go_round_all_tabs() {
+        assert_eq!(SettingsTab::all().count(), 10);
+        assert_eq!(SettingsTab::Device.step(-1), SettingsTab::Media);
+        assert_eq!(SettingsTab::Routing.step(1), SettingsTab::Show);
+        assert_eq!(SettingsTab::Media.step(1), SettingsTab::Device);
+    }
+
+    #[test]
+    fn a_panel_counts_and_builds_only_what_it_shows() {
+        let search = Search::new("cache");
+        let mut panel = Panel::new(SettingsTab::Media, false, &search);
+        panel.group(Some(t!("media_tab.changes")));
+        let mut built = 0;
+        panel.row(t!("media_tab.watch"), t!("media_tab.watch_keywords"), || {
+            built += 1;
+            div().into_any_element()
+        });
+        panel.group(Some(t!("media_tab.waveforms")));
+        panel.row(t!("media_tab.peak_cache"), "cache".into(), || {
+            built += 1;
+            div().into_any_element()
+        });
+        assert_eq!((panel.hits(), built), (1, 1));
+        assert!(panel.shown(), "a tab with hits shows while searching");
+        assert_eq!(panel.first_hit().map(SharedString::as_ref), Some(t!("media_tab.peak_cache").as_str()));
+
+        // Not searching: only the open tab builds its rows.
+        let search = Search::default();
+        let mut panel = Panel::new(SettingsTab::Media, false, &search);
+        let mut built = false;
+        panel.row(t!("media_tab.watch"), String::new(), || {
+            built = true;
+            div().into_any_element()
+        });
+        assert!(!built && !panel.shown());
+    }
+}

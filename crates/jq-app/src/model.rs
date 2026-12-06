@@ -64,9 +64,29 @@ pub struct View {
     pub keep_alive: KeepAlive,
     #[serde(default)]
     pub midi: MidiView,
+    #[serde(default)]
+    pub osc: OscView,
+    #[serde(default)]
+    pub preview: PreviewView,
 }
 
-/// `ShowView.midi`: the machine's MIDI ports and learning. Only what the inspector reads.
+/// `ShowView.osc`: incoming OSC. Only what the settings read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OscView {
+    /// Why the port could not be opened (a `Detail`).
+    pub error: Option<serde_json::Value>,
+}
+
+/// `ShowView.preview`: the preview device. Only what the settings read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PreviewView {
+    /// Why the preview device could not be opened (a `Detail`).
+    pub error: Option<serde_json::Value>,
+}
+
+/// `ShowView.midi`: the machine's MIDI ports and learning. Only what the inspector and the settings read.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct MidiView {
@@ -76,6 +96,10 @@ pub struct MidiView {
     pub learning: Option<jq_backend::session::LearnTarget>,
     /// Name of the open output port (MIDI cues).
     pub out: Option<String>,
+    /// Why the input could not be opened (a `Detail`).
+    pub error: Option<serde_json::Value>,
+    /// Why the output could not be opened (a `Detail`).
+    pub out_error: Option<serde_json::Value>,
 }
 
 /// `OutputInfo`: the open audio device.

@@ -82,8 +82,8 @@ and primary buttons.
 Open:
 - Entries that need a dialog not ported yet do nothing: New show and Save as (`QuestionDialog`), About, the show
   menu's setup rows for outputs and devices (`OutputsDialog`, `DevicesDialog`; the stopwatches row opens its
-  dialog) and "clean up media folder" (`QuestionDialog`), the audio menu's "More settings" and the settings button (settings dialog), "edit layout"
-  (moving panels).
+  dialog) and "clean up media folder" (`QuestionDialog`), "edit layout" (moving panels). The settings button and
+  the audio menu's "More settings" (at the device tab) open the settings dialog.
 - Open and Quit are disabled while the web UI would ask first (`LeaveDialog`: unsaved changes, show mode, running
   cues, files being copied); the close button still quits without asking (`CloseCheck`).
 - Level limits that would change cues are not applied (the web UI asks first); the fields show the old limits again.
@@ -388,10 +388,48 @@ transport keys work while one is open (the host is inside the main view); behind
 clipboard, undo/redo and "Go to" do nothing (`inDialog`); a dialog's control reached with Tab keeps Space in edit
 mode (`isTabbedControl`). Known differences: no zoom (95 %) in the fade in and no fade out; GPUI's `opacity` fades
 the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`): a dialog claims it with `DialogView::claims_undo` (the waveform
-dialog).
+dialog). An edit dialog can stay open on applying (`Draft::stays`, `closeOnApply={false}`) and show a status
+in its footer (`edit_footer_status`); a dialog can take Esc itself before closing (`DialogView::escape`).
 
-Open: `Welcome` (no show open), `settings/` (all tabs: device, routing, media, MIDI, OSC, remote, library, shortcuts,
-show, UI), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
+### Settings (`settings/`) — partial
+
+`dialogs/settings/`: `mod.rs` (`Settings.svelte`, `SettingsNav.svelte`), `search.rs` (`SETTINGS_GROUPS`,
+`settingsView.svelte.ts`, `SettingsPanel`, `SettingGroup`, `SettingRow`, `SettingsBadge`), `rules.rs`
+(`lib/settings.ts`: `TAB_FIELDS`, `withEdits`, `changedFields`, `tabProblems`), `tabs.rs` (`DeviceTab`, `ShowTab`,
+`UiTab`, `MediaTab`, `StatusBar`); `audio_setup.rs` now has the routing rules (`fits`, `mainLimit`, `previewLimit`,
+`previewMode`, `routingChanged`, `channelsValid`, `previewOverlaps`); `format::megabytes`, `format::default_config`.
+
+Step 1, the shell and four tabs, is done: `max-w-240`, `h-[min(44rem,100%-2rem)]`; the draft of the machine settings,
+"Apply" sends only the dialog's fields (`withEdits`) and stays open, what the backend runs then is the new baseline;
+nothing changed: Apply disabled and "Close" in place of "Cancel"; Apply disabled with its tooltip while channels do not
+fit; closing with changes asks (`askUnsaved`); the footer counts the changes or says the settings are this computer's.
+The nav: the search field with its icon and the `Ctrl + F` key (Ctrl+F focuses it, Enter opens the first hit's tab,
+Esc with `close_first` clears a query before it closes the dialog), the tab list (gpui-base's vertical `Tabs`) under
+its group headings with icons, the open tab, the hits while searching (no hits: 40 %), the problem dot (device failed
+or too many channels, routing pairs that do not fit or a failed preview device, MIDI or OSC ports that failed) and
+the changed dot; Up/Down/Home/End open the tab they move to. The panels: title and description, while searching
+every tab with hits showing only the rows found (their group headings with them) and "Nothing found for …"; a new tab
+starts at its top. The rows: 11rem label with its badge ("At once" with its tooltip), the control with its hints.
+Tabs: audio device (status bar running/failed with rate, channels, buffer and "requested …"; host, device with "list
+again", channels typed live with the device's default format and "up to n" or "only n", buffer with the JACK hint,
+disk underruns, keep-alive signal with its level slider in dBFS), flow (FADE ALL, panic fade, GO lockout, warning
+time, in seconds with their hints), operation (language, start-up, wheel, Esc with the link to the keys tab, focus
+warning, updates), media files (watching, the peak cache's size and bar, "Clear peak cache" at once).
+
+Open: the tabs routing (`RoutingTab`), keys (`ShortcutsTab`, `ShortcutRow`), MIDI, OSC, web remote and libraries show
+their title only; the remote's state in the problem dots; `settingsProblem` (the flow tab's fields cannot hold an
+invalid value; the keys tab's steps and jumps can); opening the remote tab from the header's remote badge.
+
+Known differences: Enter on a hit opens its tab but does not put the focus on its first control or scroll it into
+view; Left/Right do not move between the tabs (the vertical tab list takes Up/Down, Home/End also open the tab);
+while searching the open tab stays announced as selected; the badge is not reachable with Tab and its uppercase text has
+no `tracking-wide`; the escape hint's link sits on its own line where the text wraps; the narrow layout (`max-sm`,
+nav above the panel) is not there; the device select has no tooltip with the device's description. Not compared on
+screen with the web UI yet.
+
+### Other dialogs — partial
+
+Open: `Welcome` (no show open), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
 `AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`, `LeaveDialog`,
 the remaining uses of `QuestionDialog`, the other file pickers.
 

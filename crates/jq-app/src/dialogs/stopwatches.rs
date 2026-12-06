@@ -122,6 +122,7 @@ impl StopwatchesDialog {
             valid: watches.iter().all(|watch| !watch.name.trim().is_empty()),
             locked: self.locked(cx),
             saving: self.saving,
+            stays: false,
         }
     }
 

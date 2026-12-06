@@ -187,6 +187,22 @@ pub fn countdown(remaining: f64) -> String {
     if secs < 0.0 { format!("\u{2212}{}", watch_time(-secs)) } else { watch_time(secs) }
 }
 
+/// `fmtMegabytes`: a size on disk, "3,4 MB" below 10 MB, whole megabytes from there.
+pub fn megabytes(bytes: u64) -> String {
+    let tenths = (bytes as f64 / f64::from(1u32 << 20) * 10.0).round() / 10.0;
+    if tenths < 10.0 { format!("{} MB", number(tenths, Some(1))) } else { format!("{} MB", tenths.round()) }
+}
+
+/// `fmtDefaultConfig`: a device's default format, "48000 Hz, 2 channels, F32".
+pub fn default_config(config: &jq_audio::DefaultConfig) -> String {
+    t!(
+        "device_name.default_config",
+        rate = config.sample_rate,
+        channels = config.channels,
+        format = config.sample_format.as_str()
+    )
+}
+
 /// `deviceName`: a device's name; the program's own in the current language.
 pub fn device_name(name: &str) -> String {
     match name {
@@ -231,6 +247,13 @@ mod tests {
         assert_eq!(number_in(Lang::De, 48.0, None), "48");
         assert_eq!(number_in(Lang::De, 2.5, Some(2)), "2,50");
         assert_eq!(secs(5.0).replace(',', "."), "5.0 s");
+    }
+
+    #[test]
+    fn sizes_on_disk() {
+        assert_eq!(megabytes(0).replace(',', "."), "0.0 MB");
+        assert_eq!(megabytes(3 << 20).replace(',', "."), "3.0 MB");
+        assert_eq!(megabytes(120 << 20), "120 MB");
     }
 
     #[test]

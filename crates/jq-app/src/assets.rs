@@ -89,11 +89,20 @@ pub enum Icon {
     Trash,
     Warning,
     Waveform,
+    ArrowsSplit,
+    BooksRegular,
+    BroadcastRegular,
+    CursorClickRegular,
+    DeviceTablet,
+    Keyboard,
+    Play,
+    SpeakerHifi,
+    WaveformRegular,
     X,
 }
 
 impl Icon {
-    const ALL: [Icon; 80] = [
+    const ALL: [Icon; 89] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowElbowDownRight,
@@ -173,6 +182,15 @@ impl Icon {
         Icon::Trash,
         Icon::Warning,
         Icon::Waveform,
+        Icon::ArrowsSplit,
+        Icon::BooksRegular,
+        Icon::BroadcastRegular,
+        Icon::CursorClickRegular,
+        Icon::DeviceTablet,
+        Icon::Keyboard,
+        Icon::Play,
+        Icon::SpeakerHifi,
+        Icon::WaveformRegular,
         Icon::X,
     ];
 
@@ -183,6 +201,15 @@ impl Icon {
             };
         }
         match self {
+            Icon::ArrowsSplit => ph!("arrows-split"),
+            Icon::BooksRegular => ph!("books"),
+            Icon::BroadcastRegular => ph!("broadcast"),
+            Icon::CursorClickRegular => ph!("cursor-click"),
+            Icon::DeviceTablet => ph!("device-tablet"),
+            Icon::Keyboard => ph!("keyboard"),
+            Icon::Play => ph!("play"),
+            Icon::SpeakerHifi => ph!("speaker-hifi"),
+            Icon::WaveformRegular => ph!("waveform"),
             Icon::ArrowLineLeft => ph!("arrow-line-left-bold"),
             Icon::ArrowLineRight => ph!("arrow-line-right-bold"),
             Icon::ArrowsOutLineHorizontal => ph!("arrows-out-line-horizontal-bold"),
