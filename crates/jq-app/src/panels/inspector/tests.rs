@@ -592,6 +592,79 @@ fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
     assert_eq!(sound.marks, [2.0, 3.0]);
 }
 
+/// The waveform under the file: its handles once the peaks are read; dragging the end sends one update, a
+/// double-click sets a mark, a plain click on a handle sends nothing; in show mode there are no handles.
+#[gpui_kit::test]
+fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
+    use crate::waveform::Stretch;
+    use crate::waveform::peaks::{Load, Peaks};
+
+    let cue =
+        cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "end": 20.0, "marks": [2.0] }));
+    let id = cue.id;
+    let info = CueInfo { file_duration: Some(40.0), file_version: 3, ..CueInfo::default() };
+    let (window, store, rx) = harness(
+        vec![cue],
+        |view| {
+            view.media_dir = "media".into();
+            view.cue_info = HashMap::from([(id, info)]);
+        },
+        cx,
+    );
+    let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 400] };
+    cx.update(|cx| Peaks::put("media", "rain.wav", 3, Load::Ready(std::sync::Arc::new(peaks)), cx));
+    select(&store, &[id], cx);
+    let time_x = |area: gpui_kit::Bounds<gpui_kit::Pixels>, secs: f32| {
+        // Inside the 1 px border.
+        area.origin.x + px(1.0) + (area.size.width - px(2.0)) * (secs / 40.0)
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("wave-start").label(), Some(t!("check.field.start").as_str()));
+        assert_eq!(window.find("wave-end").label(), Some(t!("overrides.end").as_str()));
+        assert!(window.try_find(("wave-mark", 0usize)).is_some());
+        assert!(window.try_find("wave-expand").is_some());
+        window.click("wave-end", cx);
+    })
+    .unwrap();
+    assert!(updated(&rx).is_empty(), "a click on a handle moves nothing");
+    cx.update_window(window.into(), |_, window, cx| {
+        let area = window.find("waveform").bounds();
+        let from = window.find("wave-end").bounds().center();
+        window.drag(from, gpui_kit::point(time_x(area, 10.0), from.y), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert!(sound.end.is_some_and(|end| (end - 10.0).abs() < 0.2), "{:?}", sound.end);
+    assert_eq!(sound.marks, [2.0]);
+    cx.update_window(window.into(), |_, window, cx| {
+        // In the middle: 20 s.
+        window.double_click("waveform", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!(sound.marks.len(), 2, "{:?}", sound.marks);
+    assert!((sound.marks[1] - 20.0).abs() < 0.2, "{:?}", sound.marks);
+    // Show mode: the waveform shows, without handles or the hint.
+    store.update(cx, |store, cx| {
+        if let Some(show) = store.show.as_mut() {
+            show.view.settings.show_mode = true;
+        }
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("waveform").is_some());
+        assert!(window.try_find("wave-start").is_none());
+        assert!(window.try_find("wave-expand").is_none());
+    })
+    .unwrap();
+}
+
 /// A placeholder offers to choose a file; several sound cues share range, fades and loop only.
 #[gpui_kit::test]
 fn a_placeholder_chooses_a_file_and_several_share_the_range(cx: &mut TestAppContext) {

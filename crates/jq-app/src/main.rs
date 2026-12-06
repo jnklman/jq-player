@@ -40,6 +40,7 @@ mod sound_times;
 mod stopwatches;
 mod store;
 mod theme;
+mod waveform;
 mod widgets;
 mod workspace;
 
@@ -90,7 +91,8 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bridge::Started { backend, mailbox, wake } = started;
+        let bridge::Started { backend, mailbox, wake, peaks } = started;
+        cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
         let _ = backend.send(Request::View(reply));

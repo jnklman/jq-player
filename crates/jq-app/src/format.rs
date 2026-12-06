@@ -29,6 +29,14 @@ pub fn secs(value: f64) -> String {
     format!("{} s", number(value, Some(1)))
 }
 
+/// `fmtPosition`: a position in a file to the millisecond, "1:05,250", "12,500 s".
+pub fn position(secs: f64) -> String {
+    let total = (secs.max(0.0) * 1000.0).round() / 1000.0;
+    let minutes = (total / 60.0).floor();
+    let rest = number(total - minutes * 60.0, Some(3));
+    if minutes > 0.0 { format!("{minutes}:{rest:0>6}") } else { format!("{rest} s") }
+}
+
 /// `fmtTime`: "12,5 s" under a minute, "1:05" from there; "∞" for an unknown or endless time.
 pub fn time(secs: Option<f64>) -> String {
     let Some(secs) = secs.filter(|secs| secs.is_finite()) else {

@@ -1,7 +1,9 @@
 //! The first tab of sound cues (`SoundMain.svelte`): file, range and fades, loop, vamps and marks. With several sound
 //! cues only what they all can share (range, fades, loop).
 //!
-//! Not here yet: the waveform under the file (`Waveform`, a region of its own) and its dialog (`openWaveform`).
+//! Under the file its waveform ([`crate::waveform::Waveform`]). Not here yet: the waveform dialog (`openWaveform`).
+
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
@@ -25,6 +27,8 @@ use crate::problems::timing_text;
 use crate::sound_times::{next_mark_at, next_vamp, with_vamp_edge};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::waveform::Times;
+use crate::waveform::view::{OnChange, Shown, Waveform};
 use crate::widgets::{NumberSpec, Tip, TipExt, ghost, hint, icon, mark_list, outline, outline_content};
 
 fn sound(cue: &Cue) -> Option<&SoundCue> {
@@ -131,6 +135,8 @@ fn file_group(
                 .child(outline_content().child(label)),
         );
     let info = info.cloned().unwrap_or_default();
+    let waveform =
+        (!info.missing && !info.importing).then(|| waveform(cue, sound, &info, rows, store, window, cx));
     let copying = info.importing.then(|| {
         let progress = store.read(cx).state.import(&sound.file).unwrap_or(0.0);
         hint(format!("{} {} %", t!("sound_main.copying"), (progress * 100.0).round()))
@@ -141,8 +147,51 @@ fn file_group(
             .children(copying)
             .children(
                 info.case_mismatch.map(|name| warning(t!("inspector.notice.case_mismatch", name = name))),
-            ),
+            )
+            .children(waveform),
     )
+}
+
+/// The file's waveform; a change made on it goes into the cue as one edit.
+fn waveform(
+    cue: &Cue,
+    sound: &SoundCue,
+    info: &CueInfo,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Waveform> {
+    let view = window.use_keyed_state("sound-waveform", cx, |_, cx| cx.new(Waveform::new));
+    let view = view.read(cx).clone();
+    let store = store.read(cx);
+    let Some(show) = store.show.as_ref() else {
+        return view;
+    };
+    let shown = Shown {
+        media_dir: show.view.media_dir.clone(),
+        file: sound.file.clone(),
+        version: info.file_version,
+        times: Times::of(sound),
+        locked: rows.locked,
+        floor_db: show.view.show.level_limits.min_db,
+        progress: store.state.active(cue.id).map(|active| active.progress),
+    };
+    let setter = rows.setter.clone();
+    let on_change: OnChange = Rc::new(move |times: Times, _: &mut Window, cx: &mut App| {
+        setter.set(
+            sound_patch(move |sound| {
+                sound.start = times.start;
+                sound.end = times.end;
+                sound.vamps = times.vamps.clone();
+                sound.marks = times.marks.clone();
+            }),
+            false,
+            cx,
+        )
+    });
+    view.update(cx, |view, cx| view.show(shown, on_change, None, cx));
+    view
 }
 
 /// Start "to" end (the end empty: the file's end), the timing warnings, and the fades.

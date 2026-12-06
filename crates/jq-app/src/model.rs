@@ -126,6 +126,8 @@ pub struct CueInfo {
     pub missing_items: Vec<bool>,
     /// The actual spelling if the file only matches ignoring case.
     pub case_mismatch: Option<String>,
+    /// Grows when the file changes on disk; views of it (the waveform) read it again.
+    pub file_version: u32,
     /// Positions and fade times that do not fit the file.
     pub timing: Vec<Timing>,
     /// Per playlist item, in order: its start and end that do not fit its file.

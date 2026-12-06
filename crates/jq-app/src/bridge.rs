@@ -79,6 +79,8 @@ pub struct Started {
     pub backend: Backend,
     pub mailbox: Arc<Mailbox>,
     pub wake: async_channel::Receiver<()>,
+    /// The peak cache the show thread uses too (waveforms).
+    pub peaks: Arc<PeakCache>,
 }
 
 /// Starts the show thread like the app's setup does (without the startup
@@ -126,9 +128,9 @@ pub fn start() -> Started {
             remote::Remote::new(shared, notify)
         }
     };
-    let services = Services { settings_file, peaks, writer, libraries, hub };
+    let services = Services { settings_file, peaks: peaks.clone(), writer, libraries, hub };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
-    Started { backend: Backend::new(tx), mailbox, wake }
+    Started { backend: Backend::new(tx), mailbox, wake, peaks }
 }
 
 /// Opens `path` and waits for it (as the app does with a show on the command line).

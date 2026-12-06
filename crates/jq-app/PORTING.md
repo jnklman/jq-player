@@ -291,7 +291,7 @@ undo step (`toggle_format` = `toggleFormat`); the text is sent when the field is
 read-only in `text-fg-2` with the not-allowed cursor in show mode; the focus ring only where the keyboard brought
 the focus. Compared on screen with the web UI (a playlist cue of the demo show): within 1–3 px.
 
-Open: the waveform in `SoundMain` (and `openWaveform`, see Waveform);
+Open: `openWaveform` (the waveform dialog, see Waveform; the button under the waveform does nothing yet);
 `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
 ported; the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
@@ -328,11 +328,29 @@ for no or mixed value), `toggle_group_with` (`ToggleLook`: small, disabled, no i
 placeholder and `on_change`, `Store::edit_or` (a callback on refusal), `commands::unlink_cues`/`update_cues`.
 The stand-in `panels/empty.rs` is gone.
 
-### Waveform (`waveform/`) — open
+### Waveform (`waveform/`) — partial
 
-`Waveform`, `WaveformTimeline`, `WaveformTimes`, `WaveformDialog`, peak tiles (`lib/peakTiles.svelte.ts`,
-`lib/waveformCanvas.ts`); in the inspector the waveform of `SoundMain` (between the file and the range) and
-`openWaveform` (the waveform dialog).
+`src/waveform/`: `mod.rs` (`lib/waveform.ts`: `Times`, handles and dragging them, `settleTimes`, `toggleMark`, the fade
+envelope with `fadeGains` of `lib/cue.ts`, `levelOf`), `peaks.rs` (`overviewPeaks` and the Tauri commands behind it: a
+global over the peak cache the show thread uses, read off the UI thread, kept per file version, views redraw when the
+peaks arrive; a failed read is tried again when the file is shown anew), `view.rs` (`Waveform.svelte`);
+`format::position` (`fmtPosition`).
+
+Step 1, the inspector's waveform, is done: under the file in `SoundMain` (not while the file is missing or being
+copied), `h-20` on the canvas colour with the line border; "Computing …" or the error until the peaks are there; the
+peaks one column per pixel, mirrored; the fade-in and end fade shaded with their curve in the fade colour (in dB from
+the show's minimum level); vamps, the dimmed parts before the start and after the end, marks, the running cue's
+position; handles for start, end, vamp edges and marks (the diamond) with their tooltips and accessible names, dragged
+anywhere in the window and sent as one `update_cue` when let go (a click without a move sends nothing; an end within
+5 ms of the file's end becomes "to the end"); a double-click sets a mark or removes the one within 8 px; in show mode
+no handles and no hint. The hint and the "Expand" button below it.
+
+Open: `WaveformDialog` with `WaveformTimeline` (zoom, the ruler, fade handles, detail peaks: `lib/peakTiles.svelte.ts`,
+`lib/waveformCanvas.ts`), `WaveformTimes`, trimming silence (`audibleRange`), `openWaveform` (the "Expand" button).
+
+Known differences: the peaks are drawn one column per pixel (the web UI scales 1000 strokes into the box); the time
+under the pointer is measured inside the border, where the web UI's includes it (under 1 px). Not yet compared on
+screen with the web UI.
 
 ## Dialogs and other screens — partial
 
@@ -390,5 +408,5 @@ Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
 Running cues and playhead cue → footer and notices → header menus and stopwatch popover → stopwatches panel and
 dialog (done) → inspector (largest; split
-by tab) → waveform → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
+by tab) → waveform (the inspector's done, the dialog next) → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
 file drop → Welcome, close check, Windows.
