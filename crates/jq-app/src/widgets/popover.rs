@@ -14,9 +14,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::Button;
 use gpui_kit::base::Placement;
 use gpui_kit::base::actions::Cancel;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{

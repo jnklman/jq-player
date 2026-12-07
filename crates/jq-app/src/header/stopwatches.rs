@@ -2,7 +2,7 @@
 //! running ones bright with a green icon, a countdown in overtime red. They run in the backend. A click opens
 //! start/stop, restart and reset in a popover, which stays open and follows the watch.
 
-use gpui_kit::component::button::Button;
+use crate::widgets::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render,
@@ -19,23 +19,23 @@ use crate::widgets::{PopoverExt, ghost, icon, outline, outline_content, pill, po
 
 /// A stopwatch's button: `flex min-h-7 items-center gap-1.5 rounded-full border border-input bg-secondary px-2.5
 /// text-xs hover:bg-accent`; a click opens its [`WatchPopover`].
-pub fn watch_button(i: usize, watch: Watch, store: &Entity<Store>, cx: &App) -> impl IntoElement {
+pub fn watch_button(i: usize, watch: Watch, store: &Entity<Store>) -> impl IntoElement {
     let store = store.clone();
     let (id, name) = (watch.id.clone(), watch.name.clone());
-    watch_pill(i, watch, cx).popover(Anchor::TopLeft, move |window, cx| {
+    watch_pill(i, watch).popover(Anchor::TopLeft, move |window, cx| {
         let (store, id, name) = (store.clone(), id.clone(), name.clone());
         cx.new(|cx| WatchPopover::new(store, id, name, window, cx))
     })
 }
 
-fn watch_pill(i: usize, watch: Watch, cx: &App) -> Button {
+fn watch_pill(i: usize, watch: Watch) -> Button {
     let foreground = if watch.running { color::FG } else { color::MUTED_FOREGROUND };
     let label = if watch.countdown {
         t!("stopwatches.countdown_named", name = watch.name.as_str())
     } else {
         t!("stopwatches.watch_named", name = watch.name.as_str())
     };
-    pill(("watch", i), foreground, cx).accessibility_label(label).child(
+    pill(("watch", i), foreground).accessibility_label(label).child(
         div()
             .flex()
             .items_center()
@@ -104,19 +104,19 @@ impl Render for WatchPopover {
             .gap(space(1.5))
             .p(space(2.0))
             .child(
-                outline("watch-start", true, cx)
+                outline("watch-start", true)
                     .accessibility_label(label.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.act(action, cx)))
                     .child(outline_content().child(icon(glyph, px(14.0))).child(label)),
             )
             .child(
-                outline("watch-restart", true, cx)
+                outline("watch-restart", true)
                     .accessibility_label(t!("stopwatches.restart"))
                     .on_click(cx.listener(|this, _, _, cx| this.act(StopwatchAction::Restart, cx)))
                     .child(outline_content().child(t!("stopwatches.restart"))),
             )
             .child(
-                ghost("watch-reset", true, cx)
+                ghost("watch-reset", true)
                     .accessibility_label(t!("common.reset"))
                     .min_h(space(8.0))
                     .px(space(3.0))

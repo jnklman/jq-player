@@ -142,7 +142,7 @@ pub fn midi_tab(
     let draft = this.draft.clone();
 
     panel.note(|| {
-        let keys = link("settings-midi-keys", SettingsTab::Keys.title(), text::XS, true, cx)
+        let keys = link("settings-midi-keys", SettingsTab::Keys.title(), text::XS, true)
             .on_click(cx.listener(|this, _, window, cx| this.open_tab(SettingsTab::Keys, window, cx)));
         div()
             .flex()

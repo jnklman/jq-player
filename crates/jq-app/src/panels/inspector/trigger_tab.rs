@@ -197,7 +197,7 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
         let press = learning_note("midi-learning", cx);
         let store = store.clone();
         let cancel_label: SharedString = t!("common.cancel").into();
-        let cancel = ghost("midi-learn-cancel", enabled, cx)
+        let cancel = ghost("midi-learn-cancel", enabled)
             .min_h(space(7.0))
             .px(space(2.5))
             .rounded(radius::MD)
@@ -210,7 +210,7 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
         let shown = midi_label("midi-trigger", trigger);
         let setter = rows.setter.clone();
         // `variant="ghost" size="icon-xs"`: `size-6 rounded-md text-sm`.
-        let remove = ghost("midi-trigger-remove", enabled, cx)
+        let remove = ghost("midi-trigger-remove", enabled)
             .size(space(6.0))
             .flex_none()
             .rounded(radius::MD)
@@ -220,7 +220,7 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
         return cell.child(shown).child(remove).into_any_element();
     }
     let store = store.clone();
-    let learn = small_button("midi-learn", t!("trigger.learn"), enabled && port, cx)
+    let learn = small_button("midi-learn", t!("trigger.learn"), enabled && port)
         .on_click(move |_, _, cx| midi_learn(&store, Some(id), cx));
     let wrap = div().id("midi-learn-wrap").flex().child(learn);
     let wrap = if port { wrap } else { wrap.with_tip(Tip::new(t!("trigger.no_midi_input"))) };
@@ -254,7 +254,6 @@ fn second_group(
         rows.locked,
         t!("trigger.second"),
         rows.setter.write(|cue, next: &SecondTrigger| cue.second_trigger = *next),
-        cx,
     );
     let group = FieldGroup::new(t!("trigger.second")).row(
         FieldRow::new(t!("trigger.while_running"))

@@ -308,7 +308,6 @@ impl Render for AudioMenu {
                     menu.apply(cx);
                 });
             },
-            cx,
         );
         let menu = cx.entity().downgrade();
         let device_select = select(
@@ -324,10 +323,9 @@ impl Render for AudioMenu {
                     menu.apply(cx);
                 });
             },
-            cx,
         );
         let reload_enabled = !disabled && !self.setup.loading;
-        let reload = ghost("reload-devices", reload_enabled, cx)
+        let reload = ghost("reload-devices", reload_enabled)
             .accessibility_label(t!("device.reload"))
             .size(space(7.0))
             .flex_none()
@@ -348,7 +346,6 @@ impl Render for AudioMenu {
                     menu.apply(cx);
                 });
             },
-            cx,
         );
         let status = if locks.busy {
             div().text(text::XS).text_color(rgb(color::FADE_SOFT)).child(t!("header.audio_busy"))
@@ -384,7 +381,7 @@ impl Render for AudioMenu {
             .child(status);
 
         let retry = view.audio_error.is_some().then(|| {
-            outline("audio-retry", !locks.locked, cx)
+            outline("audio-retry", !locks.locked)
                 .accessibility_label(t!("header.audio_retry"))
                 .min_h(space(7.0))
                 .px(space(2.5))
@@ -393,7 +390,7 @@ impl Render for AudioMenu {
                 .child(outline_content().text(text::XS).child(t!("header.audio_retry")))
         });
         // Closes the menu and opens the settings dialog at the device tab.
-        let more = ghost("audio-more", true, cx)
+        let more = ghost("audio-more", true)
             .accessibility_label(t!("header.audio_more"))
             .min_h(space(7.0))
             .px(space(2.5))

@@ -58,7 +58,7 @@ pub fn mark_list(
             });
             let list = marks.to_vec();
             let changed = on_change.clone();
-            let remove = ghost(ElementId::Name(format!("{key}-mark-remove-{i}").into()), !disabled, cx)
+            let remove = ghost(ElementId::Name(format!("{key}-mark-remove-{i}").into()), !disabled)
                 .size(space(7.0))
                 .flex_none()
                 .rounded(radius::MD)
@@ -73,7 +73,7 @@ pub fn mark_list(
         })
         .collect();
     let list = marks.to_vec();
-    let add = outline(ElementId::Name(format!("{key}-mark-add").into()), !disabled && next.is_some(), cx)
+    let add = outline(ElementId::Name(format!("{key}-mark-add").into()), !disabled && next.is_some())
         .accessibility_label(t!("marks.add"))
         .on_click(move |_, window, cx| {
             if let Some(next) = next {

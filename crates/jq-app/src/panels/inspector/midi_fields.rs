@@ -44,7 +44,7 @@ pub fn midi_fields(
         messages.iter().enumerate().map(|(i, message)| message_box(i, message, rows, window, cx)).collect();
     let last = messages.last().cloned();
     let setter = rows.setter.clone();
-    let add = small_button("midi-add", t!("midi_fields.add"), !rows.locked, cx).on_click(move |_, _, cx| {
+    let add = small_button("midi-add", t!("midi_fields.add"), !rows.locked).on_click(move |_, _, cx| {
         let added = midi_message_of(MidiKind::ProgramChange, last.as_ref());
         setter.set(
             patch(move |cue| {
@@ -114,7 +114,6 @@ fn message_box(
             let next = midi_message_of(kind, Some(&current));
             set_message(&setter, at, move |message| *message = next.clone(), cx);
         },
-        cx,
     );
     let mut cells = vec![field(kind_label, kind).min_w(space(40.0)).flex_1()];
     match message {
@@ -159,7 +158,6 @@ fn message_box(
                         cx,
                     )
                 },
-                cx,
             );
             let cue_field = msc_text(
                 at,
@@ -299,7 +297,7 @@ fn message_box(
         }
     }
     let setter = rows.setter.clone();
-    let remove = remove_button(ElementId::NamedInteger("midi-remove".into(), at as u64), at, rows.locked, cx)
+    let remove = remove_button(ElementId::NamedInteger("midi-remove".into(), at as u64), at, rows.locked)
         .on_click(move |_, _, cx| {
             setter.set(
                 patch(move |cue| {
@@ -362,13 +360,8 @@ fn msc_text(
 }
 
 /// The ghost × that removes message `at` (`variant="ghost" size="icon-sm"`: `size-7 rounded-md text-base`).
-pub fn remove_button(
-    id: impl Into<ElementId>,
-    at: usize,
-    locked: bool,
-    cx: &App,
-) -> gpui_kit::component::button::Button {
-    ghost(id, !locked, cx)
+pub fn remove_button(id: impl Into<ElementId>, at: usize, locked: bool) -> crate::widgets::Button {
+    ghost(id, !locked)
         .size(space(7.0))
         .flex_none()
         .rounded(radius::MD)

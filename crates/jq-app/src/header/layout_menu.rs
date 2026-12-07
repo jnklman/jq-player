@@ -55,8 +55,8 @@ fn change_layout(store: &Entity<Store>, change: impl FnOnce(&mut Layout) -> bool
 }
 
 /// The round button and its menu (`align="end"`).
-pub fn layout_menu(store: Entity<Store>, cx: &App) -> MenuTrigger {
-    pill_button("layout", Icon::Layout, cx)
+pub fn layout_menu(store: Entity<Store>) -> MenuTrigger {
+    pill_button("layout", Icon::Layout)
         .accessibility_label(t!("layout.view"))
         .with_tip(Tip::new(t!("layout.view")).side(Side::Bottom))
         .menu(Anchor::TopRight, move |menu, window, cx| {

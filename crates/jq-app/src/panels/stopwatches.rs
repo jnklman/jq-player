@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, TestSupportExt, Window, div,
-    px, relative, rgb,
+    Context, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, TestSupportExt, Window, div, px,
+    relative, rgb,
 };
 use jq_show::StopwatchAction;
 
@@ -89,19 +89,19 @@ impl StopwatchesPanel {
             .flex_wrap()
             .gap(space(1.5))
             .child(
-                outline(("watch-toggle", i), true, cx)
+                outline(("watch-toggle", i), true)
                     .accessibility_label(label.clone())
                     .on_click(cx.listener(send(action, watch.id.clone())))
                     .child(outline_content().child(icon(glyph, px(14.0))).child(label)),
             )
             .child(
-                outline(("watch-restart", i), true, cx)
+                outline(("watch-restart", i), true)
                     .accessibility_label(t!("stopwatches.restart"))
                     .on_click(cx.listener(send(StopwatchAction::Restart, watch.id.clone())))
                     .child(outline_content().child(t!("stopwatches.restart"))),
             )
             .child(
-                ghost(("watch-reset", i), true, cx)
+                ghost(("watch-reset", i), true)
                     .accessibility_label(t!("common.reset"))
                     .min_h(space(8.0))
                     .px(space(3.0))
@@ -124,7 +124,7 @@ impl StopwatchesPanel {
     }
 
     /// "The show has no stopwatches." with the link that opens the dialog (`variant="link"`, `text-[13px]`).
-    fn empty(&self, cx: &App) -> impl IntoElement {
+    fn empty(&self) -> impl IntoElement {
         let group: SharedString = "create-watches".into();
         let label = t!("stopwatches.create");
         let store = self.store.clone();
@@ -139,7 +139,7 @@ impl StopwatchesPanel {
             .text_color(rgb(color::MUTED_FOREGROUND))
             .child(t!("stopwatches.none"))
             .child(
-                button("create-watches", color::PRIMARY, None, cx)
+                button("create-watches", color::PRIMARY, None)
                     .group(group.clone())
                     .rounded(radius::XS)
                     .accessibility_label(label.clone())
@@ -163,7 +163,7 @@ impl Render for StopwatchesPanel {
         let store = self.store.read(cx);
         let shown = store.show.as_ref().map(|show| watches(&show.view, &store.state)).unwrap_or_default();
         let content = if shown.is_empty() {
-            self.empty(cx).into_any_element()
+            self.empty().into_any_element()
         } else {
             let rows: Vec<_> = shown
                 .into_iter()

@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use super::Button;
 use gpui_kit::base::{Easing, Placement, Positioner, Tooltip};
-use gpui_kit::component::button::Button;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{

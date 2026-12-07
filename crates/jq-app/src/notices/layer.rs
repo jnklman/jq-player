@@ -5,9 +5,7 @@
 //! reads markdown, which would change what a path or an error says).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, Entity, FontWeight, Render, Role, TestSupportExt, Window, deferred, div, px, rgb,
-};
+use gpui_kit::{Context, Entity, FontWeight, Render, Role, TestSupportExt, Window, deferred, div, px, rgb};
 
 use super::{Level, Shown};
 use crate::assets::Icon;
@@ -34,7 +32,7 @@ impl Notices {
         Self { store }
     }
 
-    fn card(store: &Entity<Store>, notice: &Shown, cx: &App) -> impl IntoElement {
+    fn card(store: &Entity<Store>, notice: &Shown) -> impl IntoElement {
         let (foreground, border) = match notice.level {
             Level::Warning => (color::FADE_SOFT, color::FADE_LINE),
             Level::Error => (color::STOP_SOFT, color::STOP_LINE),
@@ -62,7 +60,7 @@ impl Notices {
             .text_color(rgb(foreground))
             .child(div().min_w_0().flex_grow(1.0).child(message))
             .child(
-                button(("dismiss", id), foreground, Some(color::ACCENT), cx)
+                button(("dismiss", id), foreground, Some(color::ACCENT))
                     .size(space(6.0))
                     .flex_none()
                     .rounded(crate::theme::radius::MD)
@@ -78,7 +76,7 @@ impl Render for Notices {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.store.read(cx).notices.shown().to_vec();
         let width = px(WIDTH).min(window.viewport_size().width - px(2.0 * RIGHT));
-        let cards: Vec<_> = shown.iter().map(|notice| Self::card(&self.store, notice, cx)).collect();
+        let cards: Vec<_> = shown.iter().map(|notice| Self::card(&self.store, notice)).collect();
         deferred(
             div()
                 .id("notices")

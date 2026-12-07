@@ -115,7 +115,6 @@ pub fn main_tab(
             choices,
             value,
             rows.setter.write(|cue, output: &String| set_output(cue, output)),
-            cx,
         );
         groups.push(FieldGroup::new(label).row(row));
     }
@@ -158,7 +157,7 @@ fn group_fields(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) 
             }))
     };
     // The group dialog is not ported yet: the button is there and does nothing.
-    let edit_group = outline("edit-group", !rows.locked, cx)
+    let edit_group = outline("edit-group", !rows.locked)
         .accessibility_label(t!("group_fields.edit", count = inner.cues.len()))
         .min_h(space(7.0))
         .px(space(2.5))

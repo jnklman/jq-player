@@ -141,7 +141,6 @@ fn then_group(
                 setter.set(set_at(move |cue| advance_at(next, cue.advance.at)), false, cx)
             }
         },
-        cx,
     );
     let timed = matches!(kind, Some(AdvanceKind::After | AdvanceKind::BeforeEnd));
     let seconds = timed.then(|| {
@@ -204,7 +203,6 @@ fn then_group(
             rows.locked,
             label.clone(),
             rows.setter.write(|cue, of: &Option<CueId>| cue.advance.at = AdvanceAt::LoopExit { of: *of }),
-            cx,
         );
         let gone = info.is_some_and(|info| info.target_missing).then(|| warning(t!("flow.exit_gone")));
         group = group.row(FieldRow::new(label).sub().child(select).children(gone));

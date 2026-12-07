@@ -3,7 +3,7 @@
 //! overlay does not close it, and Esc answers only where the question names an answer for Esc (and the settings let
 //! Esc close dialogs); otherwise Esc stays a panic.
 
-use gpui_kit::component::button::Button;
+use crate::widgets::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, SharedString, TestSupportExt,
@@ -157,9 +157,9 @@ impl Render for Question {
             .map(|(i, answer)| {
                 let id = ("answer", i);
                 let button = if answer.focus {
-                    primary(id, cx).min_h(space(8.0)).px(space(3.0))
+                    primary(id).min_h(space(8.0)).px(space(3.0))
                 } else {
-                    outline(id, true, cx)
+                    outline(id, true)
                 };
                 button
                     .track_focus(&self.focus[i])

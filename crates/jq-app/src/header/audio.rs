@@ -2,9 +2,9 @@
 //! failed or was lost), the device's short name, its rate and channels; details in the tooltip. A click opens the
 //! audio menu (`audio_menu.rs`).
 
-use gpui_kit::component::button::Button;
+use crate::widgets::Button;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, div, px, rgb};
+use gpui_kit::{div, px, rgb};
 
 use crate::errors::detail_text;
 use crate::format::{device_detail, number, short_device};
@@ -56,9 +56,9 @@ impl AudioStatus {
 }
 
 /// The trigger: `flex max-w-80 min-w-0 items-center gap-1.5` in the header's `text-xs text-muted-foreground`.
-pub fn audio_status(status: AudioStatus, cx: &App) -> Button {
+pub fn audio_status(status: AudioStatus) -> Button {
     let dot = rgb(if status.fault { color::STOP_SOFT } else { color::GO });
-    button("audio", color::MUTED_FOREGROUND, None, cx)
+    button("audio", color::MUTED_FOREGROUND, None)
         .accessibility_label(t!("header.audio_device", name = status.device.as_str()))
         .min_w_0()
         .max_w(px(320.0))

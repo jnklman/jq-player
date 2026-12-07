@@ -39,8 +39,8 @@ use std::any::TypeId;
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::Button;
 use gpui_kit::base::{AlertDialog, Dialog, Placement};
-use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter, FocusHandle,
@@ -454,8 +454,8 @@ pub fn dialog_header_with(title: impl IntoElement) -> Div {
 
 /// The × of an edit dialog (`EditDialog.svelte`'s `Dialog.Close`: ghost, `icon-sm`, `size-7 rounded-md text-base`),
 /// named "Close"; `focus` is the dialog's [`DialogView::initial_focus`]. The caller makes a click request the close.
-pub fn close_button(focus: &FocusHandle, cx: &App) -> Button {
-    ghost("dialog-close", true, cx)
+pub fn close_button(focus: &FocusHandle) -> Button {
+    ghost("dialog-close", true)
         .track_focus(focus)
         .size(space(7.0))
         .flex_none()

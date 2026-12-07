@@ -4,7 +4,7 @@
 //! store. What a row shows is worked out apart from drawing it ([`badges`], [`bar_fill`], [`Speed`]), so it can be
 //! tested without a window.
 
-use gpui_kit::component::button::Button;
+use crate::widgets::{Button, layered};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, Role, SharedString, Stateful,
@@ -172,9 +172,9 @@ impl Rows<'_> {
     }
 
     /// Pause or resume, fade (optional) and stop of one running cue (`CueButtons`).
-    fn cue_buttons(&self, cue: CueId, number: &str, paused: bool, fade: bool, cx: &App) -> Vec<AnyElement> {
+    fn cue_buttons(&self, cue: CueId, number: &str, paused: bool, fade: bool) -> Vec<AnyElement> {
         let small = |id: &'static str, foreground: u32, border: u32| {
-            clear_outline(id, foreground, border, true, cx).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
+            clear_outline(id, foreground, border, true).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
         };
         let mut buttons = Vec::new();
         if fade {
@@ -210,8 +210,8 @@ impl Rows<'_> {
     }
 
     /// Goes on to a playlist's next item; stays, disabled, while none can follow (`NextItemButton`).
-    fn next_item(&self, cue: CueId, number: &str, enabled: bool, cx: &App) -> Button {
-        clear_outline("next-item", color::FG_2, color::INPUT, enabled, cx)
+    fn next_item(&self, cue: CueId, number: &str, enabled: bool) -> Button {
+        clear_outline("next-item", color::FG_2, color::INPUT, enabled)
             .px(space(2.0))
             .accessibility_label(t!("active.next_item_label", number = number))
             .child(clear_outline_content().child(icon(Icon::SkipForward, px(14.0))).child(t!("active.next")))
@@ -221,7 +221,7 @@ impl Rows<'_> {
 
     /// A playing cue (`RunningRow`): times and progress, level and pan as they play now, rehearsal jumps and its
     /// buttons.
-    pub fn running(&self, active: &Active, cx: &App) -> Stateful<Div> {
+    pub fn running(&self, active: &Active) -> Stateful<Div> {
         let id = active.cue;
         let cue = self.cue(id);
         let (number, title) = self.names(id);
@@ -313,50 +313,53 @@ impl Rows<'_> {
             |settings| (secs(settings.jump_back), secs(settings.jump_forward), secs(settings.jump_end)),
         );
         let jump = |id: &'static str, at: usize, text: String, name: String, tip: String, action: Action| {
-            grouped(clear_outline(id, color::FG_2, color::INPUT, true, cx).px(space(2.0)), at, 3)
+            grouped(clear_outline(id, color::FG_2, color::INPUT, true).px(space(2.0)), at, 3)
                 .accessibility_label(name)
                 .child(clear_outline_content().child(text))
                 .with_tip(Tip::new(tip))
                 .on_click(send(self.store, action))
         };
-        let jumps = div()
-            .id("jump")
-            .role(Role::Group)
-            .aria_label(t!("active.jump_group"))
-            .flex()
-            .child(jump(
-                "jump-back",
-                0,
-                format!("\u{2212}{back}"),
-                t!("active.jump_back_label", number = number.as_str(), secs = back.as_str()),
-                t!("active.jump_back_tip", secs = back.as_str()),
-                Action::JumpBack(id),
-            ))
-            .child(jump(
-                "jump-forward",
-                1,
-                format!("+{forward}"),
-                t!("active.jump_forward_label", number = number.as_str(), secs = forward.as_str()),
-                t!("active.jump_forward_tip", secs = forward.as_str()),
-                Action::JumpForward(id),
-            ))
-            .child(jump(
-                "jump-end",
-                2,
-                t!("active.end"),
-                t!("active.jump_end_label", number = number.as_str(), secs = to_end.as_str()),
-                t!("active.jump_end_tip", secs = to_end.as_str()),
-                Action::JumpEnd(id),
-            ));
+        // In a layer, so that each button's focus ring is drawn above its neighbours.
+        let jumps = layered(
+            div()
+                .id("jump")
+                .role(Role::Group)
+                .aria_label(t!("active.jump_group"))
+                .flex()
+                .child(jump(
+                    "jump-back",
+                    0,
+                    format!("\u{2212}{back}"),
+                    t!("active.jump_back_label", number = number.as_str(), secs = back.as_str()),
+                    t!("active.jump_back_tip", secs = back.as_str()),
+                    Action::JumpBack(id),
+                ))
+                .child(jump(
+                    "jump-forward",
+                    1,
+                    format!("+{forward}"),
+                    t!("active.jump_forward_label", number = number.as_str(), secs = forward.as_str()),
+                    t!("active.jump_forward_tip", secs = forward.as_str()),
+                    Action::JumpForward(id),
+                ))
+                .child(jump(
+                    "jump-end",
+                    2,
+                    t!("active.end"),
+                    t!("active.jump_end_label", number = number.as_str(), secs = to_end.as_str()),
+                    t!("active.jump_end_tip", secs = to_end.as_str()),
+                    Action::JumpEnd(id),
+                )),
+        );
         let actions = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(space(1.5))
             .child(jumps)
-            .when(active.item.is_some(), |this| this.child(self.next_item(id, &number, active.has_next, cx)))
+            .when(active.item.is_some(), |this| this.child(self.next_item(id, &number, active.has_next)))
             .child(div().flex_1())
-            .children(self.cue_buttons(id, &number, active.paused, true, cx));
+            .children(self.cue_buttons(id, &number, active.paused, true));
 
         row("running", id)
             .flex_col()
@@ -373,7 +376,7 @@ impl Rows<'_> {
     }
 
     /// A playlist between two items (`GapRow`): nothing plays, but it still runs until the next item.
-    pub fn gap(&self, gap: &Gap, cx: &App) -> Stateful<Div> {
+    pub fn gap(&self, gap: &Gap) -> Stateful<Div> {
         let (number, title) = self.names(gap.cue);
         let item = t!("active.item", index = gap.next.index + 1, count = gap.next.count);
         let left = if gap.paused {
@@ -389,12 +392,12 @@ impl Rows<'_> {
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
             .child(badge("item", item, color::PRIMARY))
             .child(left.draw("left"))
-            .child(self.next_item(gap.cue, &number, true, cx))
-            .children(self.cue_buttons(gap.cue, &number, gap.paused, false, cx))
+            .child(self.next_item(gap.cue, &number, true))
+            .children(self.cue_buttons(gap.cue, &number, gap.paused, false))
     }
 
     /// A cue counting down its pre-wait (`PreWaitRow`); `nested` under the running cue of its chain.
-    pub fn pre_wait(&self, wait: &Waiting, nested: bool, cx: &App) -> Stateful<Div> {
+    pub fn pre_wait(&self, wait: &Waiting, nested: bool) -> Stateful<Div> {
         let (number, title) = self.names(wait.cue);
         let left = if wait.paused {
             BadgeLook::timed(t!("active.pre_wait_paused"), wait.remaining, color::PAUSE_SOFT)
@@ -409,12 +412,12 @@ impl Rows<'_> {
             .child(number_cell(&number, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
             .child(left.draw("left"))
-            .children(self.cue_buttons(wait.cue, &number, wait.paused, false, cx))
+            .children(self.cue_buttons(wait.cue, &number, wait.paused, false))
     }
 
     /// A cue a chain starts next, dimmed, with the time until then; its button breaks the chain off here
     /// (`FollowRow`).
-    pub fn follow(&self, follow: &Follow, cx: &App) -> Stateful<Div> {
+    pub fn follow(&self, follow: &Follow) -> Stateful<Div> {
         let (number, title) = self.names(follow.cue);
         let after = self.cue(follow.after).map(|cue| cue.number.clone());
         let tint = if follow.paused { color::PAUSE_SOFT } else { color::MUTED_FOREGROUND };
@@ -423,7 +426,7 @@ impl Rows<'_> {
             Some(remaining) => BadgeLook::timed(format!("{state} {}", t!("active.in")), remaining, tint),
             None => BadgeLook::new(state, tint),
         };
-        let halt = clear_outline("halt", color::FG_2, color::INPUT, true, cx)
+        let halt = clear_outline("halt", color::FG_2, color::INPUT, true)
             .px(space(2.0))
             .accessibility_label(t!("active.halt_label", number = number.as_str()))
             .child(clear_outline_content().child(t!("active.halt")))

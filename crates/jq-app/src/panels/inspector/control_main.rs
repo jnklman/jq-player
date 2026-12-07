@@ -112,7 +112,6 @@ fn stopwatch_group(
                 stopwatch.watch = (!watch.is_empty()).then(|| watch.clone());
             }
         }),
-        cx,
     );
     let actions = vec![
         Choice::new(StopwatchAction::Start, t!("control_main.watch_start")),
@@ -132,10 +131,9 @@ fn stopwatch_group(
                 stopwatch.action = *action;
             }
         }),
-        cx,
     );
     let store = store.clone();
-    let open = link("open-stopwatches", t!("control_main.stopwatches"), text::XS, !rows.locked, cx).on_click(
+    let open = link("open-stopwatches", t!("control_main.stopwatches"), text::XS, !rows.locked).on_click(
         move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(DialogKind::Stopwatches, cx)),
     );
     FieldGroup::new(label.clone())
@@ -192,7 +190,6 @@ fn target_group(
                 cx,
             )
         },
-        cx,
     );
     let previous = matches!(targets, Targets::Previous(_)).then_some(previous).flatten();
     let acts_on = FieldRow::new(t!("control_main.acts_on"))
@@ -215,7 +212,6 @@ fn target_group(
                         *targets = Targets::Output { output: output.clone() };
                     }
                 }),
-                cx,
             );
             group.row(FieldRow::new(label).sub().child(output_select))
         }

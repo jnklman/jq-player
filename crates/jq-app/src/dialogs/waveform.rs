@@ -296,7 +296,7 @@ impl WaveformDialog {
         let preview = self.preview(cx);
         let shown = self.shown(cx);
         let small = |glyph: Icon| icon(glyph, px(14.0));
-        let tipped = |id: &'static str, tip: String, button: gpui_kit::component::button::Button| {
+        let tipped = |id: &'static str, tip: String, button: crate::widgets::Button| {
             div().id(id).flex().with_tip(Tip::new(tip)).child(button)
         };
 
@@ -311,7 +311,7 @@ impl WaveformDialog {
             Tip::new(t!("runner.no_preview_output"))
         };
         let play = div().id("wave-play-tip").flex().with_tip(play_tip).child(
-            primary("wave-play", cx)
+            primary("wave-play")
                 .min_h(space(8.0))
                 .px(space(3.0))
                 .accessibility_label(label.clone())
@@ -325,7 +325,7 @@ impl WaveformDialog {
         let from_start = tipped(
             "wave-from-start-tip",
             t!("wave.from_start_tip"),
-            outline("wave-from-start", preview_set, cx)
+            outline("wave-from-start", preview_set)
                 .accessibility_label(t!("wave.from_start"))
                 .on_click(cx.listener(move |this, _, _, cx| this.play_from(start, cx)))
                 .child(outline_content().child(small(Icon::SkipBackFill)).child(t!("wave.from_start"))),
@@ -333,7 +333,7 @@ impl WaveformDialog {
         let before_end = tipped(
             "wave-before-end-tip",
             t!("wave.before_end_tip", secs = END_LEAD),
-            outline("wave-before-end", preview_set && duration > 0.0, cx)
+            outline("wave-before-end", preview_set && duration > 0.0)
                 .accessibility_label(t!("shortcuts.before_end"))
                 .on_click(cx.listener(move |this, _, _, cx| this.play_from(end - END_LEAD, cx)))
                 .child(
@@ -344,7 +344,7 @@ impl WaveformDialog {
         let range = tipped(
             "wave-range-tip",
             t!("wave.range_tip"),
-            ghost("wave-range", preview_set && duration > 0.0, cx)
+            ghost("wave-range", preview_set && duration > 0.0)
                 .min_h(space(8.0))
                 .px(space(3.0))
                 .accessibility_label(t!("wave.range"))
@@ -359,7 +359,7 @@ impl WaveformDialog {
         let trim_start = tipped(
             "wave-trim-start-tip",
             t!("wave.trim_start_tip"),
-            outline("wave-trim-start", can_trim, cx)
+            outline("wave-trim-start", can_trim)
                 .accessibility_label(t!("wave.trim_start"))
                 .on_click(cx.listener(|this, _, _, cx| this.trim(Edge::Start, cx)))
                 .child(outline_content().child(small(Icon::ArrowLineRight)).child(t!("wave.trim_start"))),
@@ -368,7 +368,7 @@ impl WaveformDialog {
         let trim_end = tipped(
             "wave-trim-end-tip",
             t!("wave.trim_end_tip"),
-            outline("wave-trim-end", can_trim, cx)
+            outline("wave-trim-end", can_trim)
                 .accessibility_label(t!("wave.trim_end"))
                 .on_click(cx.listener(|this, _, _, cx| this.trim(Edge::End, cx)))
                 .child(outline_content().child(small(Icon::ArrowLineLeft)).child(t!("wave.trim_end"))),
@@ -394,22 +394,21 @@ impl WaveformDialog {
 
         let timeline = self.timeline.read(cx);
         let (zoom, max_zoom) = (timeline.zoom(), timeline.max_zoom(cx));
-        let zoom_button =
-            |id: &'static str, glyph: Icon, label: String, enabled: bool, to: f64, cx: &mut Context<Self>| {
-                let timeline = self.timeline.clone();
-                tipped(
-                    id,
-                    label.clone(),
-                    ghost(SharedString::from(format!("{id}-button")), enabled, cx)
-                        .size(space(7.0))
-                        .rounded(radius::MD)
-                        .accessibility_label(label)
-                        .on_click(move |_, _, cx| {
-                            timeline.update(cx, |timeline, cx| timeline.set_zoom(to, None, cx))
-                        })
-                        .child(div().flex().child(icon(glyph, px(19.2)))),
-                )
-            };
+        let zoom_button = |id: &'static str, glyph: Icon, label: String, enabled: bool, to: f64| {
+            let timeline = self.timeline.clone();
+            tipped(
+                id,
+                label.clone(),
+                ghost(SharedString::from(format!("{id}-button")), enabled)
+                    .size(space(7.0))
+                    .rounded(radius::MD)
+                    .accessibility_label(label)
+                    .on_click(move |_, _, cx| {
+                        timeline.update(cx, |timeline, cx| timeline.set_zoom(to, None, cx))
+                    })
+                    .child(div().flex().child(icon(glyph, px(19.2)))),
+            )
+        };
         let zooms = div()
             .ml_auto()
             .flex()
@@ -421,7 +420,6 @@ impl WaveformDialog {
                 t!("wave.zoom_out"),
                 zoom > 1.0,
                 zoom / 2.0,
-                cx,
             ))
             .child(zoom_button(
                 "wave-zoom-in",
@@ -429,7 +427,6 @@ impl WaveformDialog {
                 t!("wave.zoom_in"),
                 zoom < max_zoom,
                 zoom * 2.0,
-                cx,
             ))
             .child(zoom_button(
                 "wave-zoom-all",
@@ -437,7 +434,6 @@ impl WaveformDialog {
                 t!("wave.whole_file"),
                 zoom > 1.0,
                 1.0,
-                cx,
             ));
 
         div()
@@ -474,7 +470,7 @@ impl WaveformDialog {
             .flex_none()
             .with_tip(Tip::new(tip))
             .child(
-                outline_icon(SharedString::from(id.to_owned()), Icon::Crosshair, enabled, cx)
+                outline_icon(SharedString::from(id.to_owned()), Icon::Crosshair, enabled)
                     .accessibility_label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(at) = here {
@@ -626,7 +622,6 @@ impl WaveformDialog {
             move |curve, _, cx| {
                 let _ = this.update(cx, |this, cx| this.change(|times| times.curve = curve, cx));
             },
-            cx,
         );
         let label = |text_: String| div().child(text_);
         let left = div()
@@ -650,7 +645,7 @@ impl WaveformDialog {
         let add_vamp = {
             let list = times.vamps.clone();
             div().id("wf-vamp-add-tip").flex().with_tip(Tip::new(t!("wave.add_vamp_tip"))).child(
-                outline("wf-vamp-add", !locked, cx)
+                outline("wf-vamp-add", !locked)
                     .accessibility_label(t!("sound_main.add_vamp"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // At the position (or after the last vamp), 4 s long.
@@ -765,7 +760,7 @@ impl WaveformDialog {
             move |times, at| set_edge(times, false, at),
             cx,
         );
-        let remove = ghost(("wf-vamp-remove", i), !locked, cx)
+        let remove = ghost(("wf-vamp-remove", i), !locked)
             .size(space(7.0))
             .flex_none()
             .rounded(radius::MD)
@@ -937,7 +932,7 @@ impl Render for WaveformDialog {
             .h(height)
             .child(
                 dialog_header_with(header_title).child(
-                    close_button(&self.close, cx)
+                    close_button(&self.close)
                         .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )

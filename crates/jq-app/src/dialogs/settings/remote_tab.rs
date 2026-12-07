@@ -147,7 +147,7 @@ fn own_keys(keys: &[KeyBinding]) -> String {
 }
 
 /// The `sm` buttons (`min-h-7 rounded-md px-2.5 text-xs`): the primary one and the destructive one.
-fn small(button: gpui_kit::component::button::Button, label: String) -> gpui_kit::component::button::Button {
+fn small(button: crate::widgets::Button, label: String) -> crate::widgets::Button {
     let label: SharedString = label.into();
     button
         .min_h(space(7.0))
@@ -240,7 +240,6 @@ pub fn remote_tab(
                             if done { Icon::Check } else { Icon::Copy },
                             14.0,
                             true,
-                            cx,
                         )
                         .size(space(5.0))
                         .accessibility_label(t!("remote_tab.copy_url"))
@@ -332,15 +331,15 @@ pub fn remote_tab(
                     .items_center()
                     .gap(space(2.0))
                     .child(
-                        small(primary(button_id("view"), cx), t!("remote_tab.let_view"))
+                        small(primary(button_id("view")), t!("remote_tab.let_view"))
                             .on_click(call(|registry, id| registry.set_role(id, ClientRole::View))),
                     )
                     .child(
-                        small(primary(button_id("control"), cx), t!("remote_tab.let_control"))
+                        small(primary(button_id("control")), t!("remote_tab.let_control"))
                             .on_click(call(|registry, id| registry.set_role(id, ClientRole::Control))),
                     )
                     .child(
-                        small(destructive(button_id("decline"), true, cx), t!("remote_tab.decline"))
+                        small(destructive(button_id("decline"), true), t!("remote_tab.decline"))
                             .on_click(call(|registry, id| registry.remove(id))),
                     )
                     .into_any_element();
@@ -368,19 +367,12 @@ pub fn remote_tab(
                     Choice::new(ClientRole::Control, t!("remote.role.control")),
                 ];
                 let name = t!("remote_tab.role_of", name = client.name.as_str());
-                let select = select(
-                    element("role"),
-                    choices,
-                    &client.role,
-                    false,
-                    name,
-                    move |role, _, cx| {
+                let select =
+                    select(element("role"), choices, &client.role, false, name, move |role, _, cx| {
                         store.update(cx, |store, cx| {
                             store.change_remote(|registry| registry.set_role(&id, role), cx)
                         });
-                    },
-                    cx,
-                );
+                    });
                 div().w(space(40.0)).child(select)
             };
             let preview = {
@@ -400,7 +392,7 @@ pub fn remote_tab(
             };
             let remove = {
                 let (store, id) = (store.clone(), client.id.clone());
-                small(destructive(element("remove"), true, cx), t!("remote_tab.remove")).on_click(
+                small(destructive(element("remove"), true), t!("remote_tab.remove")).on_click(
                     move |_, _, cx| {
                         store
                             .update(cx, |store, cx| store.change_remote(|registry| registry.remove(&id), cx));

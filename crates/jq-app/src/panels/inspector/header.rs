@@ -2,8 +2,8 @@
 //! reference; the link to other cues. With several cues: how many and what they are, and the fields all of them
 //! can share here (colour, script reference).
 
+use crate::widgets::Button;
 use gpui_kit::component::Disableable;
-use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Context, FontWeight, PathBuilder, Pixels, Role, TestSupportExt,
@@ -34,7 +34,7 @@ impl InspectorBody {
         let locked = self.edit.locked;
         let this = cx.entity().downgrade();
         let setter = Self::setter(cx);
-        let trigger: Button = button("swatch", color::FG, None, cx)
+        let trigger: Button = button("swatch", color::FG, None)
             .accessibility_label(t!("field.color"))
             .disabled(locked)
             .relative()
@@ -44,7 +44,7 @@ impl InspectorBody {
             .rounded(radius::SM)
             .border_1()
             .border_color(rgb(color::LINE_STRONG))
-            .overflow_hidden()
+            .p_0()
             .when_some(fill, |this, fill| this.bg(fill))
             .when(fill.is_none(), |this| {
                 this.child(
@@ -136,18 +136,10 @@ impl InspectorBody {
                         div()
                             .w(space(40.0))
                             .child(
-                                select(
-                                    "cue-type",
-                                    choices,
-                                    &kind,
-                                    locked,
-                                    t!("cuelist.col_type"),
-                                    choose,
-                                    cx,
-                                )
-                                // `min-h-7` as the script field beside it, or the row grows from a sound cue's to a
-                                // control cue's (the web UI's select keeps `min-h-8` there).
-                                .compact(),
+                                select("cue-type", choices, &kind, locked, t!("cuelist.col_type"), choose)
+                                    // `min-h-7` as the script field beside it, or the row grows from a sound cue's to a
+                                    // control cue's (the web UI's select keeps `min-h-8` there).
+                                    .compact(),
                             )
                             .into_any_element()
                     }
@@ -186,7 +178,7 @@ impl InspectorBody {
             }
         };
         let below = match self.edit.single() {
-            Some(cue) if !linked.is_empty() => Some(self.linked_box(cue, linked, cx).into_any_element()),
+            Some(cue) if !linked.is_empty() => Some(self.linked_box(cue, linked).into_any_element()),
             None => Some(
                 div()
                     .mx(space(4.0))
@@ -203,12 +195,12 @@ impl InspectorBody {
 
     /// The cues the edited one is linked with and Unlink (`mx-4 mb-2.5 flex items-center gap-2.5 rounded-lg border
     /// border-line bg-panel-2 px-3 py-2 text-xs text-fg-2`).
-    fn linked_box(&self, cue: &Cue, linked: &[Cue], cx: &mut Context<Self>) -> impl IntoElement {
+    fn linked_box(&self, cue: &Cue, linked: &[Cue]) -> impl IntoElement {
         let names = linked.iter().map(cue_label).collect::<Vec<_>>().join(", ");
         let text_ = t!("header_cue.linked", cues = names, count = linked.len() + 1);
         let store = self.store.clone();
         let id = cue.id;
-        let unlink = outline("unlink", !self.edit.locked, cx)
+        let unlink = outline("unlink", !self.edit.locked)
             .accessibility_label(t!("header_cue.unlink"))
             .min_h(space(7.0))
             .px(space(2.5))

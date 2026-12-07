@@ -69,7 +69,6 @@ pub fn others_group(
         move |next, _, cx| {
             setter.set(patch(move |cue| cue.others = others_after(cue, next, show_others)), false, cx)
         },
-        cx,
     );
     let mut group = FieldGroup::new(t!("others_group.on_start")).row(
         FieldRow::new(t!("others_group.other_cues"))

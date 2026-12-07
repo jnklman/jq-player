@@ -293,20 +293,12 @@ pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let this = cx.weak_entity();
-    let select = select(
-        id,
-        choices,
-        value,
-        disabled,
-        name,
-        move |value, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                write(this, value, cx);
-                cx.notify();
-            });
-        },
-        cx,
-    );
+    let select = select(id, choices, value, disabled, name, move |value, _, cx| {
+        let _ = this.update(cx, |this, cx| {
+            write(this, value, cx);
+            cx.notify();
+        });
+    });
     div().w_full().max_w(space(SELECT_WIDTH)).child(select).into_any_element()
 }
 
@@ -471,7 +463,7 @@ fn device_tab(
             },
             cx,
         );
-        let reload = ghost("settings-reload-devices", !this.setup.loading, cx)
+        let reload = ghost("settings-reload-devices", !this.setup.loading)
             .accessibility_label(t!("device.reload"))
             .size(space(7.0))
             .flex_none()
@@ -672,7 +664,7 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
             |this, escape, _| this.draft.escape = escape,
             cx,
         );
-        let keys = link("settings-open-keys", SettingsTab::Keys.title(), text::XS, true, cx)
+        let keys = link("settings-open-keys", SettingsTab::Keys.title(), text::XS, true)
             .on_click(cx.listener(|this, _, window, cx| this.open_tab(SettingsTab::Keys, window, cx)));
         let note = div()
             .flex()
@@ -737,7 +729,7 @@ fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Sett
     panel.row_with(t!("media_tab.peak_cache"), t!("media_tab.peak_keywords"), Some(Badge::Now), || {
         let shown = size.map_or_else(|| "\u{2026}".to_owned(), megabytes);
         let fraction = size.unwrap_or(0) as f64 / PEAK_LIMIT as f64;
-        let clear = outline("settings-clear-peaks", !clearing && size != Some(0), cx)
+        let clear = outline("settings-clear-peaks", !clearing && size != Some(0))
             .accessibility_label(t!("media_tab.clear"))
             .min_h(space(7.0))
             .px(space(2.5))

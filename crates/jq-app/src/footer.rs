@@ -6,7 +6,7 @@
 //! is there and does nothing.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, Render, SharedString, TestSupportExt, Window, div, px, rgb};
+use gpui_kit::{Anchor, Context, Entity, Render, SharedString, TestSupportExt, Window, div, px, rgb};
 
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -27,11 +27,11 @@ impl Footer {
     }
 
     /// The folder's name, which opens the menu (`Popover.Trigger`).
-    fn folder(&self, root: SharedString, foreground: u32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn folder(&self, root: SharedString, foreground: u32) -> impl IntoElement {
         let store = self.store.clone();
         let name = t!("footer.media_folder_named", name = root);
         let group: SharedString = "media-folder".into();
-        button("media-folder", foreground, None, cx)
+        button("media-folder", foreground, None)
             .group(group.clone())
             .rounded(radius::SM)
             .accessibility_label(name)
@@ -70,10 +70,10 @@ impl Footer {
     }
 
     /// The `link` button after the status (`variant="link"`): not yet connected to the relink dialog.
-    fn relink(&self, cx: &App) -> impl IntoElement {
+    fn relink(&self) -> impl IntoElement {
         let group: SharedString = "relink".into();
         let label = t!("footer.relink");
-        button("relink", color::PRIMARY, None, cx)
+        button("relink", color::PRIMARY, None)
             .group(group.clone())
             .rounded(radius::XS)
             .accessibility_label(label.clone())
@@ -151,10 +151,10 @@ impl Render for Footer {
                     .gap(px(3.0))
                     .text_color(rgb(foreground))
                     .child(t!("footer.media_folder"))
-                    .child(self.folder(root.into(), foreground, cx))
+                    .child(self.folder(root.into(), foreground))
                     .child(format!("· {}", status(exists, has_show, missing))),
             )
-            .when(missing > 0 && edit && !searching, |this| this.child(self.relink(cx)))
+            .when(missing > 0 && edit && !searching, |this| this.child(self.relink()))
     }
 }
 

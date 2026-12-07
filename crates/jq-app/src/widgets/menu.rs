@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::Button;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::{A11yDisabledExt, Align, Placement, Positioner};
-use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -1112,7 +1112,7 @@ mod tests {
     impl Render for TriggerHost {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let items = self.items;
-            let trigger = Button::new("trigger").label("Open").menu(Anchor::TopLeft, move |menu, _, _| {
+            let trigger = Button::new("trigger").child("Open").menu(Anchor::TopLeft, move |menu, _, _| {
                 (0..items).fold(menu, |menu, i| menu.item(MenuItem::new(format!("entry {i}"))))
             });
             div()

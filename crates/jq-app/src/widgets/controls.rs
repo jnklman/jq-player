@@ -1,6 +1,6 @@
 //! Buttons, the switch and the toggle group as the web UI draws them (classes of the shadcn components and of
-//! `Header.svelte`). Buttons are gpui-component's `Button` (focus, keyboard, disabled state, accessibility), given
-//! the web UI's colours and boxes; they report clicks, what a click does is the caller's. A press on a button is
+//! `Header.svelte`). Buttons are [`Button`]s (gpui-base's: focus, keyboard, disabled state, accessibility; drawn as
+//! gpui-component's, with the web UI's focus ring), given the web UI's colours and boxes; they report clicks, what a click does is the caller's. A press on a button is
 //! marked handled (`prevent_default`; a disabled one stops it), so a draggable area around it (the header) does not
 //! move the window. Like a `<button>` in the web UI (`styles.css`), an enabled control shows the pointer cursor, a
 //! disabled one the not-allowed cursor. The switch and the toggle group animate a change as their web originals
@@ -16,15 +16,13 @@ use gpui_kit::base::{
     Transition, transition, transition_with_status,
 };
 use gpui_kit::component::Disableable;
-use gpui_kit::component::FocusableExt as _;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Div, ElementId, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba,
-    SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
+    App, Bounds, Corners, Div, Edges, ElementId, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels,
+    Rgba, SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
 };
 
-use super::icon;
+use super::{Button, Colors, icon};
 use crate::assets::Icon;
 use crate::theme::{StyleExt, color, radius, space, text};
 
@@ -42,12 +40,11 @@ pub(super) fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
 
 /// A button as the caller draws it: no fill, border or padding of its own and the height of its content, text and
 /// icons in `foreground` (also while hovered and pressed), on `hover` under the pointer (`hover:bg-…`).
-/// gpui-component lays out the children in a centred row with its own gap: give it one child.
-pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>, cx: &App) -> Button {
+/// [`Button`] lays out the children in a centred row with its own gap: give it one child.
+pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>) -> Button {
     let hover = hover.map_or(transparent_black(), |hover| rgb(hover).into());
     Button::new(id)
-        .focus_ring(keyboard_input(cx))
-        .custom(ButtonCustomVariant::new(cx).foreground(rgb(foreground).into()).hover(hover).active(hover))
+        .custom(Colors::new().foreground(rgb(foreground).into()).hover(hover).active(hover))
         .h_auto()
         .p_0()
         .text_size(text::SM.size)
@@ -57,12 +54,12 @@ pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>, cx:
 
 /// A small icon button (undo, redo, save in the header): `size-6 rounded-md text-muted-foreground`, on hover
 /// `bg-hover text-fg`; disabled at 60 % without hover. `icon_size`: 1.2 em of the 14 px text, or `size-4`.
-pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enabled: bool, cx: &App) -> Button {
+pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enabled: bool) -> Button {
     // The icon's colour follows the hover through a group: the button's own hover colour would fall back to
     // its resting one while pressed. The group's element has an id, so its hover is known while the icon (which
     // takes its colour then) is laid out, not only once painted.
     let group = SharedString::from("icon-button");
-    button(id, color::MUTED_FOREGROUND, Some(color::HOVER), cx)
+    button(id, color::MUTED_FOREGROUND, Some(color::HOVER))
         .group(group.clone())
         .size(space(6.0))
         .rounded(radius::MD)
@@ -79,11 +76,10 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enable
 
 /// A round bordered button with text (the stopwatches): `min-h-7 rounded-full border border-input bg-secondary
 /// hover:bg-accent`. [`pill_button`] is the one with only an icon.
-pub fn pill(id: impl Into<ElementId>, foreground: u32, cx: &App) -> Button {
+pub fn pill(id: impl Into<ElementId>, foreground: u32) -> Button {
     Button::new(id)
-        .focus_ring(keyboard_input(cx))
         .custom(
-            ButtonCustomVariant::new(cx)
+            Colors::new()
                 // Also the border, which the hover keeps.
                 .color(rgb(color::INPUT).into())
                 .foreground(rgb(foreground).into())
@@ -101,24 +97,23 @@ pub fn pill(id: impl Into<ElementId>, foreground: u32, cx: &App) -> Button {
 }
 
 /// A round bordered icon button (settings, layout menu): [`pill`] in `size-7 text-fg`, with a `size-4` icon.
-pub fn pill_button(id: impl Into<ElementId>, glyph: Icon, cx: &App) -> Button {
-    pill(id, color::FG, cx).size(space(7.0)).child(icon(glyph, px(16.0)))
+pub fn pill_button(id: impl Into<ElementId>, glyph: Icon) -> Button {
+    pill(id, color::FG).size(space(7.0)).child(icon(glyph, px(16.0)))
 }
 
 /// The web UI's plain grey button (`buttonVariants()`, outline): `min-h-8 rounded-lg border border-input
 /// bg-secondary hover:bg-accent`; `px-3` with text, `size-8 text-base` with only an icon ([`outline_icon`]).
 /// Disabled at 45 % (`disabled:opacity-45`), without hover. Its icons are 1.2 em. Text and icons go into one
 /// [`outline_content`].
-pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
-    outline_in(id, enabled, color::FOREGROUND, cx)
+pub fn outline(id: impl Into<ElementId>, enabled: bool) -> Button {
+    outline_in(id, enabled, color::FOREGROUND)
 }
 
 /// [`outline`] with its text and icons in `foreground`.
-fn outline_in(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: &App) -> Button {
+fn outline_in(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> Button {
     Button::new(id)
-        .focus_ring(keyboard_input(cx))
         .custom(
-            ButtonCustomVariant::new(cx)
+            Colors::new()
                 .color(rgb(color::INPUT).into())
                 .foreground(rgb(foreground).into())
                 .hover(rgb(color::ACCENT).into())
@@ -140,23 +135,22 @@ fn outline_in(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: &App
 }
 
 /// The destructive button (`variant="destructive"`): an [`outline`] button with its text in `text-destructive`.
-pub fn destructive(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
-    outline_in(id, enabled, color::DESTRUCTIVE, cx)
+pub fn destructive(id: impl Into<ElementId>, enabled: bool) -> Button {
+    outline_in(id, enabled, color::DESTRUCTIVE)
 }
 
 /// The ghost button (`variant="ghost"`): no fill or edge, `text-muted-foreground`, on hover `bg-accent
 /// text-foreground`; disabled at 45 %. The caller gives the size (`min-h-8 px-3`, `sm`: `min-h-7 rounded-md px-2.5`,
 /// `icon-sm`: `size-7 rounded-md`) and one child (see [`outline_content`]).
-pub fn ghost(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
-    ghost_with(id, enabled, color::MUTED_FOREGROUND, cx)
+pub fn ghost(id: impl Into<ElementId>, enabled: bool) -> Button {
+    ghost_with(id, enabled, color::MUTED_FOREGROUND)
 }
 
 /// A [`ghost`] button resting in `foreground` instead (`text-primary`, `text-stop-soft`).
-pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: &App) -> Button {
+pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> Button {
     Button::new(id)
-        .focus_ring(keyboard_input(cx))
         .custom(
-            ButtonCustomVariant::new(cx)
+            Colors::new()
                 .color(transparent_black())
                 .foreground(rgb(foreground).into())
                 .hover(rgb(color::ACCENT).into())
@@ -172,7 +166,7 @@ pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: 
         .when(!enabled, |this| disabled_text(this, foreground).opacity(0.45).cursor_not_allowed())
 }
 
-/// A disabled button keeps its own text colour (the web UI only fades it, `disabled:opacity-45`): gpui-component
+/// A disabled button keeps its own text colour (the web UI only fades it, `disabled:opacity-45`): [`Button`]
 /// paints a disabled button's text in `muted_foreground` at 50 % unless the button itself sets a text colour. Only
 /// while disabled, as a text colour of its own would override the variant's `hover_foreground`.
 fn disabled_text(button: Button, foreground: u32) -> Button {
@@ -181,12 +175,11 @@ fn disabled_text(button: Button, foreground: u32) -> Button {
 
 /// The primary button (`variant="default"`): `bg-primary font-semibold text-primary-foreground
 /// hover:bg-primary/85`, `rounded-lg`; the caller gives the size and one child.
-pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
+pub fn primary(id: impl Into<ElementId>) -> Button {
     let hover = crate::theme::alpha(color::PRIMARY, 0.85);
     Button::new(id)
-        .focus_ring(keyboard_input(cx))
         .custom(
-            ButtonCustomVariant::new(cx)
+            Colors::new()
                 .color(rgb(color::PRIMARY).into())
                 .foreground(rgb(color::PRIMARY_FOREGROUND).into())
                 .hover(hover)
@@ -197,7 +190,7 @@ pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
         .rounded(radius::LG)
         // A custom variant rests at 20 % of its colour: the fill at rest is set here.
         .bg(rgb(color::PRIMARY))
-        // Also while disabled, which gpui-component would paint in `muted_foreground` (see [`disabled_text`]).
+        // Also while disabled, which [`Button`] would paint in `muted_foreground` (see [`disabled_text`]).
         .text_color(rgb(color::PRIMARY_FOREGROUND))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
@@ -210,11 +203,10 @@ pub fn link(
     label: impl Into<SharedString>,
     size: text::Size,
     enabled: bool,
-    cx: &App,
 ) -> Button {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
-    button(ElementId::Name(id.clone()), color::PRIMARY, None, cx)
+    button(ElementId::Name(id.clone()), color::PRIMARY, None)
         .group(id.clone())
         .rounded(radius::XS)
         .accessibility_label(label.clone())
@@ -229,7 +221,7 @@ pub fn link(
         )
 }
 
-/// What an [`outline`] button shows:`text-[13px] gap-1.5` in a row. gpui-component's `Button` lays out its
+/// What an [`outline`] button shows:`text-[13px] gap-1.5` in a row. [`Button`] lays out its
 /// children in a row of its own with `text-sm` and `gap-2`, which the button's style does not reach, so the content
 /// brings its size and gap along: give the button this one child.
 pub fn outline_content() -> Div {
@@ -244,17 +236,10 @@ pub fn clear_outline_content() -> Div {
 /// [`outline`] on no fill of its own (`bg-transparent text-xs hover:bg-hover`, the running cues' buttons): text and
 /// icons in `foreground`, the edge in `border`; the caller gives the padding (`px-2`, `px-3`) and weight, and the
 /// content in one [`clear_outline_content`].
-pub fn clear_outline(
-    id: impl Into<ElementId>,
-    foreground: u32,
-    border: u32,
-    enabled: bool,
-    cx: &App,
-) -> Button {
+pub fn clear_outline(id: impl Into<ElementId>, foreground: u32, border: u32, enabled: bool) -> Button {
     Button::new(id)
-        .focus_ring(keyboard_input(cx))
         .custom(
-            ButtonCustomVariant::new(cx)
+            Colors::new()
                 // Also the border, which the hover keeps.
                 .color(rgb(border).into())
                 .foreground(rgb(foreground).into())
@@ -277,8 +262,8 @@ pub fn clear_outline(
 }
 
 /// [`outline`] with only an icon (`size="icon"`): 32 px square, the icon 1.2 em of `text-base`.
-pub fn outline_icon(id: impl Into<ElementId>, glyph: Icon, enabled: bool, cx: &App) -> Button {
-    outline(id, enabled, cx).size(space(8.0)).p_0().child(icon(glyph, px(19.2)))
+pub fn outline_icon(id: impl Into<ElementId>, glyph: Icon, enabled: bool) -> Button {
+    outline(id, enabled).size(space(8.0)).p_0().child(icon(glyph, px(19.2)))
 }
 
 /// A button of a `ButtonGroup` (`button-group.svelte`): the buttons share their borders, only the group's outer
@@ -307,19 +292,36 @@ impl Lerp for Paint {
 }
 
 /// The keyboard focus ring of the web UI (`:focus-visible` in `styles.css`: `outline: 2px solid ring`), `offset`
-/// px outside the box (`outline-offset`, 1 px; −2 px draws it inside, `-outline-offset-2`), on a box with `radius`
-/// corners. For a control that keeps its own focus handle: drawn while `focus` is focused by the keyboard.
-pub(super) fn focus_outline(radius: Pixels, offset: f32) -> Div {
+/// px outside the border box (`outline-offset`, 1 px; −2 px draws it inside, `-outline-offset-2`), on a box with
+/// `corners` and a border of `border` (an absolute child sits inside the border, so the ring reaches past it). A
+/// rounded corner rounds the ring with it, a square one leaves it square, as a browser draws an outline. Every
+/// control draws this one while [`focus_visible`] (buttons: [`super::Button`]).
+pub(super) fn focus_ring(corners: Corners<Pixels>, border: Edges<Pixels>, offset: f32) -> Div {
     let reach = px(2.0 + offset);
+    let round =
+        |radius: Pixels| if radius > Pixels::ZERO { (radius + reach).max(Pixels::ZERO) } else { radius };
     div()
         .absolute()
-        .top(-reach)
-        .bottom(-reach)
-        .left(-reach)
-        .right(-reach)
-        .rounded(radius + reach)
+        .top(-(reach + border.top))
+        .bottom(-(reach + border.bottom))
+        .left(-(reach + border.left))
+        .right(-(reach + border.right))
+        .rounded_tl(round(corners.top_left))
+        .rounded_tr(round(corners.top_right))
+        .rounded_br(round(corners.bottom_right))
+        .rounded_bl(round(corners.bottom_left))
         .border_2()
         .border_color(rgb(color::RING))
+}
+
+/// [`focus_ring`] around a box with `radius` corners and no border.
+pub(super) fn focus_outline(radius: Pixels, offset: f32) -> Div {
+    focus_ring(Corners::all(radius), Edges::default(), offset)
+}
+
+/// [`focus_ring`] around a box with `radius` corners and a 1 px border (`border`).
+pub(super) fn focus_outline_bordered(radius: Pixels, offset: f32) -> Div {
+    focus_ring(Corners::all(radius), Edges::all(px(1.0)), offset)
 }
 
 /// Whether the last key press or pointer press was a key press (`:focus-visible`'s modality): unlike GPUI's own
@@ -346,8 +348,8 @@ pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Whether a focused control shows its ring (`:focus-visible`): gpui-component's buttons draw it whenever they have
-/// the focus, the web UI only after keyboard input (a click, or a dialog taking the focus on a click, shows none).
+/// Whether a focused control shows its ring (`:focus-visible`): only after keyboard input, kept while the pointer
+/// moves, gone after a press (a click, or a dialog taking the focus on a click, shows none).
 pub fn keyboard_input(cx: &App) -> bool {
     cx.try_global::<KeyboardInput>().is_some_and(|input| input.0)
 }

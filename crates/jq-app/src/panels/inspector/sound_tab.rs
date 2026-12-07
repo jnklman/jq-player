@@ -57,7 +57,7 @@ pub fn sound_tab(
     let mut groups = vec![level_group(edit, rows, single.as_ref(), limits, info, window, cx)];
     if let Some(cue) = &single {
         let group = FieldGroup::new(t!("showmenu.normalization"));
-        groups.push(group.row(normalization(cue, info, target, rows, store, cx)));
+        groups.push(group.row(normalization(cue, info, target, rows, store)));
     }
     groups.push(speed_group(edit, rows, single.is_some(), window, cx));
     groups

@@ -81,7 +81,7 @@ pub fn window_controls(maximized: bool, window: &mut Window, cx: &mut App) -> Di
         let hovered =
             window.use_keyed_state(ElementId::Name(format!("{id}-hovered").into()), cx, |_, _| false);
         let shown = *hovered.read(cx);
-        button(ElementId::Name(id), color::FG, Some(hover), cx)
+        button(ElementId::Name(id), color::FG, Some(hover))
             .size(space(4.0))
             .rounded(radius::FULL)
             .bg(rgb(color::DIM))

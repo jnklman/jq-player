@@ -586,7 +586,7 @@ impl Render for ColorField {
                     .rounded(radius::SM)
                     .bg(chosen.filter(|_| !unset).unwrap_or_else(|| rgb(color::PANEL).into())),
             );
-        let none = outline("color-none", !self.disabled && (self.mixed || self.shown().is_some()), cx)
+        let none = outline("color-none", !self.disabled && (self.mixed || self.shown().is_some()))
             .accessibility_label(t!("keycapture.none"))
             .on_click(cx.listener(|this, _, window, cx| this.send(None, window, cx)))
             .child(outline_content().child(t!("keycapture.none")));

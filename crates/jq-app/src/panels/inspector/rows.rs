@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::widgets::Button;
 use gpui_kit::base::Easing;
-use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, MouseButton,
@@ -324,7 +324,6 @@ pub fn own_mark(label: SharedString, linked: bool) -> impl IntoElement {
 }
 
 /// A choice of the edited cues as a row (`SelectRow`); "mixed" when they differ. `key` tells the select apart.
-#[allow(clippy::too_many_arguments)]
 pub fn select_row<T: Clone + PartialEq + 'static>(
     rows: &Rows,
     key: &'static str,
@@ -332,7 +331,6 @@ pub fn select_row<T: Clone + PartialEq + 'static>(
     choices: Vec<Choice<T>>,
     value: Shared<T>,
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
-    cx: &App,
 ) -> FieldRow {
     let label: SharedString = label.into();
     let value = value.shown();
@@ -344,7 +342,6 @@ pub fn select_row<T: Clone + PartialEq + 'static>(
         rows.locked,
         label.clone(),
         on_change,
-        cx,
     );
     FieldRow::new(label).child(select)
 }
@@ -429,14 +426,9 @@ pub fn switch_line(
 }
 
 /// The `sm` outline button of a row (`<Button size="sm" class="self-start">`): `min-h-7 rounded-md px-2.5 text-xs`.
-pub fn small_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    cx: &App,
-) -> Button {
+pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> Button {
     let label: SharedString = label.into();
-    outline(id, enabled, cx)
+    outline(id, enabled)
         .accessibility_label(label.clone())
         .min_h(space(7.0))
         .px(space(2.5))

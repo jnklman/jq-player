@@ -317,8 +317,17 @@ fn main() {
             window_min_size: Some(size(px(900.0), px(600.0))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, failed, window, cx)))
-            .expect("open the window");
+        // The window opens on a later turn of the loop; without it there is nothing to show, so the app ends.
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Root::new(started, failed, window, cx))
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("could not open the window: {error:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         // The window closes itself on Windows (its close button is the system's caption button): then the app ends.
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
@@ -347,15 +356,22 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let view = View { name: "Show".into(), ..View::default() };
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
-        let window = cx
-            .update(|cx| {
-                let store = store.clone();
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| Root::with_store(store, window, cx))
-                })
+        let opened = cx.update(|cx| {
+            let store = store.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Root::with_store(store, window, cx))
             })
-            .unwrap()
-            .0;
+        });
+        // It opens on a later turn of the loop.
+        cx.run_until_parked();
+        use std::future::Future as _;
+        let mut opened = std::pin::pin!(opened);
+        let std::task::Poll::Ready(opened) =
+            opened.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        else {
+            panic!("the window did not open");
+        };
+        let window = opened.unwrap().0;
         (window, store, rx)
     }
 

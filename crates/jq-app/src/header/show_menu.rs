@@ -9,7 +9,7 @@
 //! first in the web UI: that question is not ported, so such limits are not applied and the field shows the old
 //! value again.
 
-use gpui_kit::component::button::Button;
+use crate::widgets::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -236,11 +236,10 @@ impl ShowMenu {
         count: Option<usize>,
         disabled: bool,
         locked: bool,
-        cx: &App,
     ) -> Button {
         let muted = rgb(color::MUTED_FOREGROUND);
         let end = if disabled && locked { Icon::LockSimple } else { Icon::CaretRight };
-        ghost(id, !disabled, cx).accessibility_label(label.clone()).min_h(space(8.0)).w_full().child(
+        ghost(id, !disabled).accessibility_label(label.clone()).min_h(space(8.0)).w_full().child(
             outline_content()
                 .w_full()
                 .px(space(2.0))
@@ -300,7 +299,7 @@ impl Render for ShowMenu {
 
         // Identity of the show and the lock, which can be lifted in show mode too.
         let rename = renamable.then(|| {
-            primary("rename", cx)
+            primary("rename")
                 .accessibility_label(t!("showmenu.rename"))
                 .size(space(8.0))
                 .flex_none()
@@ -366,7 +365,6 @@ impl Render for ShowMenu {
                         Some(show.outputs.len()),
                         false,
                         locked,
-                        cx,
                     ))
                     .child(Self::row(
                         "devices",
@@ -375,7 +373,6 @@ impl Render for ShowMenu {
                         Some(show.devices.len()),
                         false,
                         locked,
-                        cx,
                     ))
                     .child(
                         Self::row(
@@ -385,7 +382,6 @@ impl Render for ShowMenu {
                             Some(show.stopwatches.len()),
                             false,
                             locked,
-                            cx,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Stopwatches, cx))),
                     ),
@@ -416,7 +412,6 @@ impl Render for ShowMenu {
                         let _ = set_effect
                             .update(cx, |this, cx| this.set_others(|others| others.effect = effect, cx));
                     },
-                    cx,
                 ),
             ))
             .when(others.effect != OthersAction::None, |this| {
@@ -443,7 +438,6 @@ impl Render for ShowMenu {
                                             this.set_others(|others| others.scope = scope, cx)
                                         });
                                     },
-                                    cx,
                                 ),
                             )
                             .col_span(2),
@@ -479,7 +473,7 @@ impl Render for ShowMenu {
             }))
             .child(hint(t!("showmenu.normalize_hint")).mt(space(-1.0)))
             .child(
-                outline("normalize-all", !locked, cx)
+                outline("normalize-all", !locked)
                     .accessibility_label(t!("showmenu.normalize_all"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.edit(EditOp::Normalize { ids: ids.clone() }, cx);
@@ -496,7 +490,6 @@ impl Render for ShowMenu {
                 None,
                 locked,
                 locked,
-                cx,
             )),
         );
 

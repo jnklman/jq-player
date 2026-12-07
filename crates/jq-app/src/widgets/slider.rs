@@ -358,7 +358,7 @@ impl Render for SliderField {
         let label = if self.typing { t!("field.use_slider") } else { t!("field.enter_value") };
         let glyph = if self.typing { Icon::SlidersHorizontal } else { Icon::Textbox };
         // `variant="ghost" size="icon-xs"`: `size-6 rounded-md`, the icon 1.2 em of `text-sm`.
-        let button = ghost("slider-mode", !self.disabled, cx)
+        let button = ghost("slider-mode", !self.disabled)
             .size(space(6.0))
             .rounded(radius::MD)
             .ml_auto()

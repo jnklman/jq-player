@@ -5,7 +5,7 @@ Copies of published crates with a small fix, wired in through `[patch.crates-io]
 `jq-player patch` in the source). When the pinned version changes, copy the new release from
 `~/.cargo/registry/src/*/` and carry the change over, or drop the patch once upstream has it.
 
-## gpui-pre-windows 0.3.15 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
+## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
 contacts are handed to Direct Manipulation like touchpad ones, so a finger drag pans scroll areas

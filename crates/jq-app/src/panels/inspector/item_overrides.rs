@@ -63,7 +63,6 @@ pub fn overrides_tip(timing: &[Timing], own: bool) -> String {
 }
 
 /// The button of item `at` of `playlist` (cue `id`), opening the popover.
-#[allow(clippy::too_many_arguments)]
 pub fn item_overrides(
     id: CueId,
     playlist: &PlaylistCue,
@@ -72,7 +71,6 @@ pub fn item_overrides(
     setter: &Setter,
     store: &Entity<Store>,
     locked: bool,
-    cx: &App,
 ) -> AnyElement {
     let own = playlist.items.get(at).is_some_and(has_overrides);
     let tint = if !timing.is_empty() {
@@ -83,7 +81,7 @@ pub fn item_overrides(
         color::MUTED_FOREGROUND
     };
     let (store, setter) = (store.clone(), setter.clone());
-    ghost_with(ElementId::NamedInteger("item-overrides".into(), at as u64), !locked, tint, cx)
+    ghost_with(ElementId::NamedInteger("item-overrides".into(), at as u64), !locked, tint)
         .size(space(7.0))
         .flex_none()
         .rounded(radius::MD)
@@ -315,17 +313,12 @@ impl Render for OverridesPanel {
                     cx,
                 )
             },
-            cx,
         );
         lines.push(field(t!("overrides.pitch"), pitch).into_any_element());
         let setter = self.setter.clone();
-        let reset = small_button(
-            "overrides-reset",
-            t!("overrides.like_playlist"),
-            has_overrides(item) && !locked,
-            cx,
-        )
-        .on_click(move |_, _, cx| set_item(&setter, at, None, None, cx));
+        let reset =
+            small_button("overrides-reset", t!("overrides.like_playlist"), has_overrides(item) && !locked)
+                .on_click(move |_, _, cx| set_item(&setter, at, None, None, cx));
         panel
             .child(
                 div()

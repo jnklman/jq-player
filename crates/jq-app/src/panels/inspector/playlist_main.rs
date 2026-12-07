@@ -47,7 +47,7 @@ pub fn playlist_main(
 ) -> Vec<FieldGroup> {
     let mut groups = Vec::new();
     if let Some((cue, list)) = edit.single().and_then(|cue| playlist(cue).map(|list| (cue, list))) {
-        groups.push(items_group(cue.id, list, rows, store, info, cx));
+        groups.push(items_group(cue.id, list, rows, store, info));
     }
     let gap = NumberRow {
         unit: Some("s".into()),
@@ -96,7 +96,6 @@ pub fn playlist_main(
                 list.shuffle = *shuffle;
             }
         }),
-        cx,
     );
     groups.push(FieldGroup::new(t!("inspector.tab.playback")).row(gap).row(repeat).row(shuffle));
     groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(
@@ -117,7 +116,6 @@ fn items_group(
     rows: &Rows,
     store: &Entity<Store>,
     info: Option<&CueInfo>,
-    cx: &mut App,
 ) -> FieldGroup {
     let title = if list.shuffle == Shuffle::Off {
         t!("playlist.items_in_order")
@@ -125,8 +123,8 @@ fn items_group(
         t!("playlist.items_shuffled")
     };
     let count = list.items.len();
-    let icon_button = |key: &str, at: usize, glyph: Icon, label: String, enabled: bool, cx: &App| {
-        ghost(ElementId::NamedInteger(key.to_owned().into(), at as u64), enabled && !rows.locked, cx)
+    let icon_button = |key: &str, at: usize, glyph: Icon, label: String, enabled: bool| {
+        ghost(ElementId::NamedInteger(key.to_owned().into(), at as u64), enabled && !rows.locked)
             .size(space(7.0))
             .flex_none()
             .rounded(radius::MD)
@@ -178,16 +176,9 @@ fn items_group(
                 );
             let replace = {
                 let store = store.clone();
-                icon_button(
-                    "item-replace",
-                    i,
-                    Icon::Swap,
-                    t!("playlist.replace_item", number = number),
-                    true,
-                    cx,
-                )
-                .with_tip(Tip::new(t!("cuemenu.replace_file")))
-                .on_click(move |_, window, cx| replace_playlist_file(&store, id, i, window, cx))
+                icon_button("item-replace", i, Icon::Swap, t!("playlist.replace_item", number = number), true)
+                    .with_tip(Tip::new(t!("cuemenu.replace_file")))
+                    .on_click(move |_, window, cx| replace_playlist_file(&store, id, i, window, cx))
             };
             let move_by = |by: isize| {
                 let setter = rows.setter.clone();
@@ -205,21 +196,19 @@ fn items_group(
                     )
                 }
             };
-            let up =
-                icon_button("item-up", i, Icon::CaretUp, t!("playlist.item_up", number = number), i > 0, cx)
-                    .on_click(move_by(-1));
+            let up = icon_button("item-up", i, Icon::CaretUp, t!("playlist.item_up", number = number), i > 0)
+                .on_click(move_by(-1));
             let down = icon_button(
                 "item-down",
                 i,
                 Icon::CaretDown,
                 t!("playlist.item_down", number = number),
                 number < count,
-                cx,
             )
             .on_click(move_by(1));
             let setter = rows.setter.clone();
             let remove =
-                icon_button("item-remove", i, Icon::X, t!("playlist.remove_item", number = number), true, cx)
+                icon_button("item-remove", i, Icon::X, t!("playlist.remove_item", number = number), true)
                     .on_click(move |_, _, cx| {
                         setter.set(
                             patch(move |cue| {
@@ -248,7 +237,7 @@ fn items_group(
                         .child(mark),
                 )
                 .child(file)
-                .child(item_overrides(id, list, i, &timing, &rows.setter, store, rows.locked, cx))
+                .child(item_overrides(id, list, i, &timing, &rows.setter, store, rows.locked))
                 .child(replace)
                 .child(up)
                 .child(down)
@@ -256,7 +245,7 @@ fn items_group(
         })
         .collect();
     let store = store.clone();
-    let add = small_button("playlist-add", t!("playlist.add_item"), !rows.locked, cx)
+    let add = small_button("playlist-add", t!("playlist.add_item"), !rows.locked)
         .on_click(move |_, window, cx| add_to_playlist(&store, id, window, cx));
     FieldGroup::new(title)
         .aside(t!("status.items", count = count))

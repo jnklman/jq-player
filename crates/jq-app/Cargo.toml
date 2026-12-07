@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Pins a matching set of published GPUI crates and brings gpui-component.
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 jq-audio = { path = "../jq-audio" }
 jq-backend = { path = "../jq-backend" }
 jq-core = { path = "../jq-core" }
@@ -42,4 +42,4 @@ rfd = { version = "0.18", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 [dev-dependencies]
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }

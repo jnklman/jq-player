@@ -5,9 +5,9 @@
 //! ask first (unsaved changes, show mode, running cues; the `LeaveDialog` is not ported). New show and Save as ask
 //! where and how (`QuestionDialog`), About opens its dialog: none of these is ported, the entries do nothing yet.
 
-use gpui_kit::component::button::Button;
+use crate::widgets::Button;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Entity, FontWeight, WeakEntity, div, img, px, rgb};
+use gpui_kit::{Anchor, Entity, FontWeight, WeakEntity, div, img, px, rgb};
 
 use super::Header;
 use crate::assets::{APP_ICON, Icon};
@@ -48,8 +48,8 @@ impl AppMenuState {
 
 /// The trigger, icon and "jQ Player" (`-ml-1.5 flex shrink-0 items-center gap-2.5 rounded-md px-1.5 py-0.5
 /// hover:bg-hover`), and its menu (`align="start" class="min-w-56"`).
-pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>, cx: &App) -> MenuTrigger {
-    trigger(cx).menu(Anchor::TopLeft, move |menu, _, cx| {
+pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger {
+    trigger().menu(Anchor::TopLeft, move |menu, _, cx| {
         let opening = header.upgrade().is_some_and(|header| header.read(cx).opening);
         let now = AppMenuState::of(store.read(cx), opening);
         let ctrl = t!("key.ctrl");
@@ -100,8 +100,8 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>, cx: &App) -> M
     })
 }
 
-fn trigger(cx: &App) -> Button {
-    button("app-menu", color::FG, Some(color::HOVER), cx)
+fn trigger() -> Button {
+    button("app-menu", color::FG, Some(color::HOVER))
         .accessibility_label(t!("appmenu.label"))
         .flex_none()
         .ml(space(-1.5))

@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use gpui_kit::base::{A11yDisabledExt, Checkbox as BaseCheckbox};
 use gpui_kit::component::Disableable;
-use gpui_kit::component::FocusableExt as _;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+
+use super::{Button, Colors};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -140,14 +140,12 @@ pub fn select<T: Clone + PartialEq + 'static>(
     disabled: bool,
     name: impl Into<SharedString>,
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
-    cx: &App,
 ) -> MenuTrigger {
-    select_or(id, choices, Some(value), SharedString::default(), disabled, name, on_change, cx)
+    select_or(id, choices, Some(value), SharedString::default(), disabled, name, on_change)
 }
 
 /// A [`select`] whose value may be none of the choices (`value=""`): the trigger shows `placeholder` then, in
 /// `text-muted-foreground` (several cues that differ: "mixed").
-#[allow(clippy::too_many_arguments)]
 pub fn select_or<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<Choice<T>>,
@@ -156,16 +154,14 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
     disabled: bool,
     name: impl Into<SharedString>,
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
-    cx: &App,
 ) -> MenuTrigger {
     let name: SharedString = name.into();
     let chosen =
         choices.iter().find(|choice| Some(&choice.value) == value).map(|choice| choice.label.clone());
     let placeholder = chosen.is_none().then_some(placeholder);
     let trigger = Button::new(id)
-        .focus_ring(super::controls::keyboard_input(cx))
         .custom(
-            ButtonCustomVariant::new(cx)
+            Colors::new()
                 // Also the border, which the hover keeps.
                 .color(rgb(color::INPUT).into())
                 .foreground(rgb(if disabled { color::FG_2 } else { color::FOREGROUND }).into())

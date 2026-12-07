@@ -1,21 +1,21 @@
 ---
 name: gpui-kit
-description: How to work with GPUI through gpui-kit 0.12.0 (gpui-pre 0.3.15, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - porting a region of the Svelte UI, building a widget, theming, keys/focus, animation, accessibility or UI tests.
+description: How to work with GPUI through gpui-kit 0.13.0 (gpui-pre 0.3.16, gpui-component, gpui-base) in this repository. Use for any work on crates/jq-app (the native frontend), and whenever writing or reviewing GPUI, gpui-component or gpui-base code - porting a region of the Svelte UI, building a widget, theming, keys/focus, animation, accessibility or UI tests.
 ---
 
 # gpui-kit in jq-app
 
 `crates/jq-app` is the native port of the Svelte/shadcn UI (`app/src`). It must look and behave like the web UI;
-read `CLAUDE.md` ("Native frontend") first. Everything here was checked against the 0.12.0 sources in
-`~/.cargo/registry/src/*/{gpui-kit-0.12.0,gpui-component-0.12.0,gpui-base-0.12.0,gpui-pre-0.3.15}`; the website
+read `CLAUDE.md` ("Native frontend") first. Everything here was checked against the 0.13.0 sources in
+`~/.cargo/registry/src/*/{gpui-kit-0.13.0,gpui-component-0.13.0,gpui-base-0.13.0,gpui-pre-0.3.16}`; the website
 (https://gpui-kit.com/docs, `/component`, `/base`; all of it as one file: https://gpui-kit.com/llms-full.txt) documents
-0.12.0 too. When in doubt, grep the sources: they are the ground truth, the docs are sometimes ahead or vaguer.
+0.13.0 too. When in doubt, grep the sources: they are the ground truth, the docs are sometimes ahead or vaguer.
 
 ## The layers
 
 | Path | Crate | What it is |
 | --- | --- | --- |
-| `gpui_kit::*` | gpui-pre 0.3.15 (Zed's GPUI, unmodified snapshot) | runtime, entities, elements, layout, text, windows |
+| `gpui_kit::*` | gpui-pre 0.3.16 (Zed's GPUI, unmodified snapshot) | runtime, entities, elements, layout, text, windows |
 | `gpui_kit::base` | gpui-base | **unstyled** behaviour: Switch, Toggle, ToggleGroup, Tooltip(Overlay), Positioner, Popover, Select, Tabs, Slider, VirtualList, Motion (`transition`, `spring`, `Presence`), `Root`, `TestSupportExt` |
 | `gpui_kit::component` | gpui-component | **styled** shadcn-like components (Button, Kbd, Icon, Input, Select, PopupMenu, Dialog, Notification, Theme, ...) built on base |
 | `gpui_kit::assets` | gpui-kit-assets | gpui-component's icon bundle |
@@ -23,8 +23,8 @@ read `CLAUDE.md` ("Native frontend") first. Everything here was checked against 
 
 ## Choosing a building block (in this order)
 
-1. **A gpui-component component**, styled to the shadcn original via its builder (`ButtonCustomVariant`, style
-   refinements; `Button` refines the caller's style over every state). Our palette is mapped onto `Theme` in
+1. **A gpui-component component**, styled to the shadcn original via its builder (style refinements, its own
+   options). Buttons are the exception: `widgets::Button` (gpui-base's, drawn as gpui-component's, with our ring). Our palette is mapped onto `Theme` in
    `theme.rs`; map further tokens there when a component reads them (see `components.md`).
 2. **A gpui-base primitive** when the styled component's *look or motion* can't be reached: it brings role, focus,
    Tab stop, Enter/Space activation, disabled handling and AccessKit state, and leaves every visual to you
@@ -55,10 +55,22 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
 - Accessibility: icon-only buttons need `.accessibility_label(...)`; a tooltip is not a name. Bare `.child("text")` is
   not in the AccessKit tree (`Label` is).
 
+## Updating gpui-kit
+
+- Pin the new version in `crates/jq-app/Cargo.toml` (`=x.y.z`, both entries), `cargo update -p gpui-kit`. Release notes:
+  `gh release view vX.Y.Z -R longbridge/gpui-kit` (breaking changes first); the sources are the ground truth.
+- `vendor/gpui-pre-windows` (touchscreen patch, `vendor/README.md`) must match the new gpui-pre: copy the release
+  from the registry and carry the `jq-player patch` hunks over, or cargo drops the patch with a warning.
+- `cargo update` reuses versions already in the lock: crates the Tauri app shares with the GPUI stack (`windows-sys`,
+  `windows-registry`, `itertools`, `base64`, ...) can move to the older versions GPUI needs. Compare the lock's
+  dependency references with the old one and point non-GPUI crates back; `cd app && npm run licenses` must leave
+  the licence files of the Tauri app unchanged.
+- Then update the versions in these skill files and re-check "Known gaps" in `components.md` against the release.
+
 ## Files
 
 - `components.md`: catalogue of the components/primitives worth knowing, how they map to shadcn, theme tokens, known
   gaps found in this project.
 - `patterns.md`: app setup, theming, state/entities, keys/actions/focus, animation, tooltips, title bar, tests, assets,
-  performance; snippets verified against 0.12.0.
+  performance; snippets verified against 0.13.0.
 - `pitfalls.md`: GPUI gotchas met in this project.

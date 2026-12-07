@@ -52,7 +52,6 @@ pub fn goto_fields(
                 goto.target = *target;
             }
         }),
-        cx,
     );
     let items = vec![
         Toggle { value: false, label: t!("goto_fields.select_only").into() },

@@ -108,7 +108,6 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                         control.action = *action;
                     }
                 }),
-                cx,
             )]
         }
         (CueKind::Volume(_), _) => volume_rows(edit, rows, duration(), window, cx),
@@ -160,7 +159,6 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                             control.exit.mode = *mode;
                         }
                     }),
-                    cx,
                 ),
                 select_row(
                     rows,
@@ -173,7 +171,6 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                             control.exit.level = *level;
                         }
                     }),
-                    cx,
                 ),
             ]
         }
@@ -231,7 +228,6 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                         group.mode = *mode;
                     }
                 }),
-                cx,
             )]
         }
         _ => Vec::new(),
@@ -276,7 +272,6 @@ fn volume_rows(
                 control.action = *action;
             }
         }),
-        cx,
     )];
     if all_fade_to {
         let target = NumberRow {
@@ -325,7 +320,6 @@ fn volume_rows(
                 control.curve = *curve;
             }
         }),
-        cx,
     ));
     found
 }
@@ -412,7 +406,6 @@ fn pan_rows(
                 control.curve = *curve;
             }
         }),
-        cx,
     );
     vec![pan_row, duration, curve]
 }
@@ -504,7 +497,6 @@ fn rate_rows(
                 control.curve = *curve;
             }
         }),
-        cx,
     );
     vec![rate, transpose, duration, curve, FieldRow::bare().child(hint(t!("effect.rate_hint")))]
 }
@@ -533,7 +525,7 @@ fn position_rows(
         }
     };
     let kind = position_kind(to);
-    let jump = select("select-jump", position_choices(), &kind, rows.locked, label.clone(), choose, cx);
+    let jump = select("select-jump", position_choices(), &kind, rows.locked, label.clone(), choose);
     let mut found = vec![FieldRow::new(label).child(jump).child(hint(t!("effect.jump_playlists")))];
     match to {
         PositionTo::Absolute { secs } | PositionTo::Relative { secs } => {
@@ -634,7 +626,6 @@ pub fn exit_loop_fields(
         rows.locked,
         label.clone(),
         move |mode, window, cx| change(ExitLoop { mode, ..exit }, window, cx),
-        cx,
     );
     let items = vec![
         Toggle { value: LoopLevel::Innermost, label: t!("options.exit_level.innermost").into() },

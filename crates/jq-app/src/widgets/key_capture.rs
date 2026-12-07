@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 use jq_show::Chord;
 
-use super::controls::focus_outline;
+use super::controls::focus_outline_bordered;
 use super::field_focus_visible;
 use super::{ghost, icon};
 use crate::assets::Icon;
@@ -236,7 +236,7 @@ impl Render for KeyCapture {
             .when(enabled, |this| this.cursor_pointer())
             .when(!enabled, |this| this.opacity(0.4).cursor_not_allowed())
             .child(content)
-            .when(ring, |this| this.child(focus_outline(radius::MD, 0.0)));
+            .when(ring, |this| this.child(focus_outline_bordered(radius::MD, 0.0)));
         let field = div()
             .id("key-capture-field")
             .flex()
@@ -247,7 +247,7 @@ impl Render for KeyCapture {
             .child(field);
         let clear = (self.clearable && self.value.is_some() && !recording).then(|| {
             // `variant="ghost" size="icon-xs"`: `size-6 rounded-md text-sm`, the icon 1.2 em.
-            ghost("key-capture-clear", enabled, cx)
+            ghost("key-capture-clear", enabled)
                 .size(space(6.0))
                 .flex_none()
                 .rounded(radius::MD)

@@ -18,8 +18,8 @@ use gpui_kit::{
     TestSupportExt, Window, div, px, rgb,
 };
 
-use super::controls::{field_focus_visible, focus_outline};
-use super::{Tip, TipExt, grouped, icon, outline};
+use super::controls::{field_focus_visible, focus_outline_bordered};
+use super::{Tip, TipExt, grouped, icon, layered, outline};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::rich_text::{Format, editor_highlights, toggle_format};
@@ -190,7 +190,7 @@ impl RichTextField {
             let id = SharedString::from(format!("richtext-{}", format_key(format)));
             let this = cx.entity().downgrade();
             // `size="icon-sm"`: `size-7 rounded-md text-base`; the group rounds its last button `rounded-r-lg`.
-            let button = outline(id, !self.disabled, cx)
+            let button = outline(id, !self.disabled)
                 .size(space(7.0))
                 .p_0()
                 .rounded(radius::MD)
@@ -202,13 +202,16 @@ impl RichTextField {
                 });
             grouped(button, at, count).with_tip(Tip::new(name).keys(format_keys(format)))
         });
-        div()
-            .id("richtext-formatting")
-            .role(Role::Group)
-            .aria_label(t!("richtext.formatting"))
-            .flex()
-            .items_stretch()
-            .children(buttons)
+        // In a layer, so that each button's focus ring is drawn above its neighbours.
+        layered(
+            div()
+                .id("richtext-formatting")
+                .role(Role::Group)
+                .aria_label(t!("richtext.formatting"))
+                .flex()
+                .items_stretch()
+                .children(buttons),
+        )
     }
 }
 
@@ -263,7 +266,7 @@ impl Render for RichTextField {
                 let _ = this.update(cx, |field, cx| field.apply(format, window, cx));
             })
             .child(editor)
-            .when(ring, |this| this.child(focus_outline(radius::LG, 1.0)))
+            .when(ring, |this| this.child(focus_outline_bordered(radius::LG, 1.0)))
             .test_support();
         div().flex().flex_col().gap(space(2.0)).child(self.bar(cx)).child(frame)
     }

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Anchor, AnyElement, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
     Stateful, Task, Window, WindowControlArea, div, px, rgb,
 };
 use jq_backend::backend::Request;
@@ -199,22 +199,19 @@ impl Header {
         let ctrl = t!("key.ctrl");
         // A menu's trigger occludes the drag area through a wrapper: occluding the button itself would also hide it
         // from the popover around it, which opens on a press of its own.
-        let menu = div().flex().flex_none().occlude().child(app_menu(
-            cx.entity().downgrade(),
-            self.store.clone(),
-            cx,
-        ));
+        let menu =
+            div().flex().flex_none().occlude().child(app_menu(cx.entity().downgrade(), self.store.clone()));
         let mut left = div().flex().flex_1().min_w_0().items_center().gap(space(2.5)).child(menu);
         if let Some(view) = view {
             left = left.child(div().text_color(rgb(color::MUTED_FOREGROUND)).child("·")).child(
-                div().flex().min_w_0().occlude().child(show_menu(view.name.clone(), self.store.clone(), cx)),
+                div().flex().min_w_0().occlude().child(show_menu(view.name.clone(), self.store.clone())),
             );
         }
         if let Some(controls) = controls {
             left = left
                 .when(controls.history, |this| {
                     this.child(
-                        icon_button("undo", Icon::ArrowUUpLeft, 16.8, controls.can_undo, cx)
+                        icon_button("undo", Icon::ArrowUUpLeft, 16.8, controls.can_undo)
                             .occlude()
                             .accessibility_label(t!("header.undo"))
                             .with_tip(
@@ -223,7 +220,7 @@ impl Header {
                             .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Undo, cx))),
                     )
                     .child(
-                        icon_button("redo", Icon::ArrowUUpRight, 16.8, controls.can_redo, cx)
+                        icon_button("redo", Icon::ArrowUUpRight, 16.8, controls.can_redo)
                             .occlude()
                             .accessibility_label(t!("header.redo"))
                             .with_tip(
@@ -239,7 +236,7 @@ impl Header {
                         (t!("common.save"), t!("common.save"))
                     };
                     this.child(
-                        icon_button("save", Icon::FloppyDisk, 16.0, true, cx)
+                        icon_button("save", Icon::FloppyDisk, 16.0, true)
                             .occlude()
                             .accessibility_label(label)
                             .with_tip(Tip::new(tip_text).keys(format!("{ctrl} + S")).side(Side::Bottom))
@@ -320,7 +317,7 @@ impl Header {
         }
         let foreground = if waiting > 0 { color::FADE_SOFT } else { color::MUTED_FOREGROUND };
         Some(
-            crate::widgets::button("remote-badge", foreground, Some(color::HOVER), cx)
+            crate::widgets::button("remote-badge", foreground, Some(color::HOVER))
                 .min_h(space(7.0))
                 .px(space(1.5))
                 .gap(space(1.5))
@@ -368,7 +365,7 @@ impl Header {
             watches(view, state)
                 .into_iter()
                 .enumerate()
-                .map(|(i, watch)| watch_button(i, watch, &self.store, cx)),
+                .map(|(i, watch)| watch_button(i, watch, &self.store)),
         );
         let row = row.children(self.remote_badge(cx));
         let keep_alive = &view.keep_alive;
@@ -389,7 +386,7 @@ impl Header {
                 .text_color(rgb(color::MUTED_FOREGROUND))
                 .child({
                     let store = self.store.clone();
-                    audio_status(AudioStatus::of(view), cx).popover(Anchor::TopRight, move |window, cx| {
+                    audio_status(AudioStatus::of(view)).popover(Anchor::TopRight, move |window, cx| {
                         let store = store.clone();
                         cx.new(|cx| AudioMenu::new(store, window, cx))
                     })
@@ -419,9 +416,9 @@ impl Header {
                         .child(keep_label)
                         .test_support(),
                 )
-                .child(layout_menu(self.store.clone(), cx))
+                .child(layout_menu(self.store.clone()))
                 .child(
-                    pill_button("settings", Icon::GearSix, cx)
+                    pill_button("settings", Icon::GearSix)
                         .accessibility_label(t!("header.settings"))
                         .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -435,8 +432,8 @@ impl Header {
 
 /// The show menu's trigger, the show's name and a caret (`Header.svelte`: `flex max-w-full items-center gap-1
 /// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`), and its popover (`align="start"`).
-fn show_menu(name: String, store: Entity<Store>, cx: &App) -> impl IntoElement {
-    button("show-menu", color::FG, Some(color::HOVER), cx)
+fn show_menu(name: String, store: Entity<Store>) -> impl IntoElement {
+    button("show-menu", color::FG, Some(color::HOVER))
         .min_w_0()
         .rounded(radius::MD)
         // Named by its text in the web UI: the show's name.

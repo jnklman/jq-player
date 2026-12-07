@@ -77,7 +77,7 @@ pub fn edit_footer_status<V: 'static>(
     cx: &mut Context<V>,
 ) -> Div {
     let enabled = draft.can_apply();
-    let apply = primary("dialog-apply", cx)
+    let apply = primary("dialog-apply")
         .min_h(space(8.0))
         .px(space(3.0))
         .accessibility_label(label.clone())
@@ -95,7 +95,7 @@ pub fn edit_footer_status<V: 'static>(
     dialog_footer()
         .children(status.map(|status| div().mr_auto().flex().items_center().child(status)))
         .child(
-            outline("dialog-cancel", true, cx)
+            outline("dialog-cancel", true)
                 .accessibility_label(cancel_label.clone())
                 .on_click(cx.listener(move |this, _, window, cx| cancel(this, window, cx)))
                 .child(outline_content().child(cancel_label)),

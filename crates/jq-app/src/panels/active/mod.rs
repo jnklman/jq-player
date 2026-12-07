@@ -45,14 +45,14 @@ impl Render for ActiveCues {
         let found = |row: Stateful<Div>| row.test_support().into_any_element();
         let mut content = Vec::new();
         for group in &list.active {
-            content.push(found(rows.running(group.state, cx)));
-            content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true, cx))));
-            content.extend(group.following.iter().map(|follow| found(rows.follow(follow, cx))));
+            content.push(found(rows.running(group.state)));
+            content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true))));
+            content.extend(group.following.iter().map(|follow| found(rows.follow(follow))));
         }
         for group in &list.gaps {
-            content.push(found(rows.gap(group.state, cx)));
-            content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true, cx))));
-            content.extend(group.following.iter().map(|follow| found(rows.follow(follow, cx))));
+            content.push(found(rows.gap(group.state)));
+            content.extend(group.pre_waits.iter().map(|wait| found(rows.pre_wait(wait, true))));
+            content.extend(group.following.iter().map(|follow| found(rows.follow(follow))));
         }
         let idle = list.idle().then(|| {
             div()
@@ -66,8 +66,8 @@ impl Render for ActiveCues {
         let alone = list
             .pre_waits
             .iter()
-            .map(|wait| found(rows.pre_wait(wait, false, cx)))
-            .chain(list.following.iter().map(|follow| found(rows.follow(follow, cx))));
+            .map(|wait| found(rows.pre_wait(wait, false)))
+            .chain(list.following.iter().map(|follow| found(rows.follow(follow))));
         let count = div()
             .id("active-count")
             .test_support()

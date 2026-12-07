@@ -38,8 +38,11 @@ scrollbar, the colour field too), the opening of menus, submenus and popovers (`
 trigger's side in 100 ms, the shadow after the surface), form fields: checkbox, select, text input (disabled: a still box in `text-fg-2`, as gpui-base would
 draw its text at half alpha), number field
 (`fields.rs`), colour field (`color_field.rs`), hover scrollbar and sticking to the bottom (`scroll.rs`), smooth scrolling (`smooth.rs`: a mouse
-wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through, as does a finger on a touchscreen: on Windows only through our patched GPUI backend, `vendor/README.md`), focus rings on
-buttons only after keyboard input (`:focus-visible`, `track_input`) and on text fields only when the keyboard brought
+wheel's notch glides in every scroll area, as in WebKitGTK/WebView2; a touchpad goes straight through, as does a finger on a touchscreen: on Windows only through our patched GPUI backend, `vendor/README.md`), focus rings
+as the web UI's `:focus-visible` outline (2 px `ring`, 1 px outside the border, round the corners; `focus_ring` in
+`controls.rs`, the same on every control) on buttons only after keyboard input and kept while the pointer moves, until a
+press (`track_input`; buttons are `widgets::Button`, gpui-base's `Button` drawn as gpui-component's, whose own ring
+has another look and goes with any mouse move) and on text fields only when the keyboard brought
 the focus (`field_focus_visible`, as WebKit's `:focus-visible` on an input; a click doesn't ring it), shadows as
 Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, half CSS's blur, so it is halved), modal dialogs (`dialog.rs`: the window's
 `DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below), slider field (`slider.rs`:
@@ -93,7 +96,7 @@ Open:
 The web remote's badge (devices connected or waiting, opening the settings at the web remote tab) is done with the
 settings' remote tab.
 
-Known differences: the focus ring's look is gpui-component's; the mode toggle's items are announced as toggle buttons, not
+Known differences: the mode toggle's items are announced as toggle buttons, not
 radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
 as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
 where the minimum is 0 and have no unit; with a popover or menu open, a click on another trigger first only closes it. Menus and popovers open

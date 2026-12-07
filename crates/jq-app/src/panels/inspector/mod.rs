@@ -162,7 +162,7 @@ impl Inspector {
             let tip = if keys.is_empty() { tip } else { tip.keys(keys) };
             let store = self.store.clone();
             let id = cue.id;
-            outline("preview", true, cx)
+            outline("preview", true)
                 .accessibility_label(label.clone())
                 .toggled(playing)
                 .on_click(move |_, _, cx| store.read(cx).act(Action::Preview(id)))

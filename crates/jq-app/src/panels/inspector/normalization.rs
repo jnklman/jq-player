@@ -2,7 +2,7 @@
 //! what was measured, the offset or the suggestion, "Normalize" / "Recalculate" and "Remove".
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Window, div, rgb};
+use gpui_kit::{Entity, Window, div, rgb};
 use jq_backend::session::EditOp;
 use jq_show::{Cue, CueKind};
 
@@ -22,7 +22,6 @@ pub fn normalization(
     target: f64,
     rows: &Rows,
     store: &Entity<Store>,
-    cx: &App,
 ) -> FieldRow {
     let loudness = info.map(|info| info.loudness.as_slice()).unwrap_or_default();
     let measuring = info.is_some_and(|info| info.measuring);
@@ -78,7 +77,7 @@ pub fn normalization(
     let stale = info.is_some_and(|info| info.normalize_stale).then(|| warning(t!("normalization.stale")));
 
     let label = if normalized { t!("normalization.recalculate") } else { t!("normalization.normalize") };
-    let normalize = small_button("normalize-cue", label, measured > 0 && !rows.locked, cx).on_click({
+    let normalize = small_button("normalize-cue", label, measured > 0 && !rows.locked).on_click({
         let (store, id) = (store.clone(), cue.id);
         move |_, _: &mut Window, cx| {
             store.update(cx, |store, cx| store.edit(EditOp::Normalize { ids: vec![id] }, |_, _| {}, cx));
@@ -87,7 +86,7 @@ pub fn normalization(
     // `variant="ghost" size="sm"`.
     let label = t!("normalization.remove");
     let setter = rows.setter.clone();
-    let remove = ghost("normalize-remove", normalized && !rows.locked, cx)
+    let remove = ghost("normalize-remove", normalized && !rows.locked)
         .accessibility_label(label.clone())
         .min_h(space(7.0))
         .px(space(2.5))

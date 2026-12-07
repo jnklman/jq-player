@@ -92,7 +92,7 @@ fn file_group(
     let row = FieldRow::bare().field("file");
     if is_placeholder(cue) {
         let label = t!("cuemenu.choose_file");
-        let choose = outline("sound-choose-file", !rows.locked, cx)
+        let choose = outline("sound-choose-file", !rows.locked)
             .accessibility_label(label.clone())
             .on_click(replace)
             .child(outline_content().child(label));
@@ -131,7 +131,7 @@ fn file_group(
                 .test_support(),
         )
         .child(
-            outline("sound-replace", !rows.locked, cx)
+            outline("sound-replace", !rows.locked)
                 .accessibility_label(label.clone())
                 .on_click(replace)
                 .child(outline_content().child(label)),
@@ -360,7 +360,7 @@ fn vamp_rows(
             let setter = rows.setter.clone();
             let rest: Vec<Vamp> =
                 vamps.iter().enumerate().filter(|(at, _)| *at != i).map(|(_, vamp)| *vamp).collect();
-            let remove = ghost(ElementId::NamedInteger("vamp-remove".into(), i as u64), !rows.locked, cx)
+            let remove = ghost(ElementId::NamedInteger("vamp-remove".into(), i as u64), !rows.locked)
                 .size(space(7.0))
                 .flex_none()
                 .rounded(radius::MD)
@@ -390,12 +390,13 @@ fn vamp_rows(
         .collect();
     let added = next_vamp(&vamps, sound.start, play_end);
     let setter = rows.setter.clone();
-    let add = small_button("vamp-add", t!("sound_main.add_vamp"), !rows.locked && added.is_some(), cx)
-        .on_click(move |_, _, cx| {
+    let add = small_button("vamp-add", t!("sound_main.add_vamp"), !rows.locked && added.is_some()).on_click(
+        move |_, _, cx| {
             if let Some(added) = added {
                 setter.set(sound_patch(move |sound| sound.vamps.push(added)), false, cx);
             }
-        });
+        },
+    );
     FieldRow::new(t!("sound_main.vamps"))
         .children(lines)
         .child(div().flex().child(add))

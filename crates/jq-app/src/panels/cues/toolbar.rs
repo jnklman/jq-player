@@ -28,8 +28,8 @@ use crate::layout::Mode;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Menu, MenuExt, MenuItem, Tip, TipExt, field_focus_visible, grouped, icon, outline, outline_content,
-    outline_icon, pinned,
+    Layered, Menu, MenuExt, MenuItem, Tip, TipExt, field_focus_visible, grouped, icon, layered, outline,
+    outline_content, outline_icon, pinned,
 };
 
 /// The selection modes in the picker's order, with their names.
@@ -228,7 +228,7 @@ impl Toolbar {
         let current = self.store.read(cx).selection_mode();
         let name = mode_name(current);
         let store = self.store.clone();
-        outline_icon("selection-mode", Icon::CursorClick, true, cx)
+        outline_icon("selection-mode", Icon::CursorClick, true)
             .accessibility_label(name.clone())
             .with_tip(Tip::new(name))
             .menu(Anchor::TopRight, move |menu, _, cx| {
@@ -265,14 +265,14 @@ impl Toolbar {
         let muted =
             |glyph: Icon| div().flex().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(glyph, px(15.6)));
         let labelled = |id: &'static str, glyph: Icon, label: String, enabled: bool| {
-            outline(id, enabled, cx).child(outline_content().child(muted(glyph)).child(label))
+            outline(id, enabled).child(outline_content().child(muted(glyph)).child(label))
         };
         let square = |id: &'static str, glyph: Icon, label: String, keys: Option<String>, enabled: bool| {
             let mut tip = Tip::new(label.clone());
             if let Some(keys) = keys {
                 tip = tip.keys(keys);
             }
-            outline_icon(id, glyph, enabled, cx).accessibility_label(label).with_tip(tip)
+            outline_icon(id, glyph, enabled).accessibility_label(label).with_tip(tip)
         };
 
         // Adding.
@@ -296,16 +296,14 @@ impl Toolbar {
                 .child(icon(Icon::CaretDown, px(15.6)))
                 .menu(Anchor::TopRight, move |menu, _, _| add_menu(menu, &store))
         };
-        let adding = button_group(
-            "adding",
-            vec![sound.into_any_element(), volume.into_any_element(), more.into_any_element()],
-        );
+        let adding =
+            button_group(vec![sound.into_any_element(), volume.into_any_element(), more.into_any_element()]);
 
         // The clipboard.
         let paste_more = {
             let store = self.store.clone();
             grouped(
-                outline_icon("paste-more", Icon::CaretDown, can_paste, cx)
+                outline_icon("paste-more", Icon::CaretDown, can_paste)
                     .accessibility_label(t!("toolbar.more_paste"))
                     .with_tip(Tip::new(t!("toolbar.more_paste"))),
                 3,
@@ -330,49 +328,38 @@ impl Toolbar {
                     )
             })
         };
-        let clipboard = button_group(
-            "clipboard",
-            vec![
-                grouped(square("copy", Icon::Copy, t!("cuemenu.copy"), Some(ctrl("C")), has_selection), 0, 6)
-                    .on_click(run(commands::copy))
-                    .into_any_element(),
-                grouped(
-                    square("cut", Icon::Scissors, t!("cuemenu.cut"), Some(ctrl("X")), has_selection),
-                    1,
-                    6,
-                )
+        let clipboard = button_group(vec![
+            grouped(square("copy", Icon::Copy, t!("cuemenu.copy"), Some(ctrl("C")), has_selection), 0, 6)
+                .on_click(run(commands::copy))
+                .into_any_element(),
+            grouped(square("cut", Icon::Scissors, t!("cuemenu.cut"), Some(ctrl("X")), has_selection), 1, 6)
                 .on_click(run(|store, cx| commands::remove(store, true, cx)))
                 .into_any_element(),
-                grouped(
-                    square("paste", Icon::Clipboard, t!("cuemenu.paste"), Some(ctrl("V")), can_paste),
-                    2,
-                    6,
-                )
+            grouped(square("paste", Icon::Clipboard, t!("cuemenu.paste"), Some(ctrl("V")), can_paste), 2, 6)
                 .on_click(run(|store, cx| commands::paste(store, false, cx)))
                 .into_any_element(),
-                paste_more.into_any_element(),
-                grouped(
-                    square("duplicate", Icon::RowsPlusBottom, t!("group.duplicate"), None, has_selected),
-                    4,
-                    6,
-                )
-                .on_click(run(|store, cx| commands::duplicate(store, false, cx)))
-                .into_any_element(),
-                grouped(
-                    square("delete", Icon::Trash, t!("common.delete"), Some(t!("key.delete")), has_selection),
-                    5,
-                    6,
-                )
-                .on_click(run(|store, cx| commands::remove(store, false, cx)))
-                .into_any_element(),
-            ],
-        );
+            paste_more.into_any_element(),
+            grouped(
+                square("duplicate", Icon::RowsPlusBottom, t!("group.duplicate"), None, has_selected),
+                4,
+                6,
+            )
+            .on_click(run(|store, cx| commands::duplicate(store, false, cx)))
+            .into_any_element(),
+            grouped(
+                square("delete", Icon::Trash, t!("common.delete"), Some(t!("key.delete")), has_selection),
+                5,
+                6,
+            )
+            .on_click(run(|store, cx| commands::remove(store, false, cx)))
+            .into_any_element(),
+        ]);
 
         // Links and groups.
         let link = {
             let store = self.store.clone();
             grouped(
-                outline_icon("link", Icon::LinkSimple, has_selected || can_paste, cx)
+                outline_icon("link", Icon::LinkSimple, has_selected || can_paste)
                     .accessibility_label(t!("cuemenu.link"))
                     .with_tip(Tip::new(t!("cuemenu.link"))),
                 0,
@@ -382,15 +369,12 @@ impl Toolbar {
         };
         let group_label = if grouping.ungroup { t!("cuemenu.ungroup") } else { t!("cuemenu.group") };
         let group_icon = if grouping.ungroup { Icon::SelectionSlash } else { Icon::SelectionPlus };
-        let linking = button_group(
-            "linking",
-            vec![
-                link.into_any_element(),
-                grouped(square("group", group_icon, group_label, None, grouping.enabled), 1, 2)
-                    .on_click(run(commands::toggle_group))
-                    .into_any_element(),
-            ],
-        );
+        let linking = button_group(vec![
+            link.into_any_element(),
+            grouped(square("group", group_icon, group_label, None, grouping.enabled), 1, 2)
+                .on_click(run(commands::toggle_group))
+                .into_any_element(),
+        ]);
         let renumber =
             square("renumber", Icon::ListNumbers, t!("cuemenu.renumber"), None, !show.cues().is_empty())
                 .on_click(run(commands::renumber));
@@ -405,10 +389,10 @@ impl Toolbar {
     }
 }
 
-/// Buttons sharing their borders (`ButtonGroup`).
-fn button_group(id: &'static str, buttons: Vec<AnyElement>) -> Div {
-    let _ = id;
-    div().flex().items_stretch().children(buttons)
+/// Buttons sharing their borders (`ButtonGroup`), painted in a layer so that each one's focus ring is drawn above
+/// its neighbours ([`layered`]).
+fn button_group(buttons: Vec<AnyElement>) -> Layered {
+    layered(div().flex().items_stretch().children(buttons))
 }
 
 /// `Separator orientation="vertical" class="mx-1 h-5 bg-line-strong"`.

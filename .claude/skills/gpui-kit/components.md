@@ -1,13 +1,13 @@
-# Components and primitives (gpui-kit 0.12.0)
+# Components and primitives (gpui-kit 0.13.0)
 
 Paths: `gpui_kit::component::<module>::<Type>` (styled) and `gpui_kit::base::<Type>` (unstyled). Builder method lists
-are the public ones in the 0.12.0 source; grep the file before relying on a signature.
+are the public ones in the 0.13.0 source; grep the file before relying on a signature.
 
 ## Styled components that map onto the web UI's shadcn ones
 
 | shadcn (web) | gpui-component | Notes for matching the web look |
 | --- | --- | --- |
-| `button` | `button::Button` (`button/button.rs`) | `.custom(ButtonCustomVariant::new(cx).color(bg).foreground(fg).hover(bg).active(bg).hover_foreground(fg).shadow(false))`; also `.ghost()`, `.outline()`, `.primary()`, `.danger()` (these read the `button_*` theme tokens, which `theme.rs` does not map yet). Geometry: `.h_auto().p_0()` then your own size; `.rounded(px)`; `.label()`, `.icon()`, `.children()`. Has `.accessibility_label()`, `.tooltip()` (gpui-component's look), `.tab_stop()`, `.track_focus()`, `.toggled()`, `.loading()`, `.disabled()` (trait `Disableable`). An enabled Button `prevent_default`s every mouse down (it never takes focus on click) and refines the caller's style over its hover/active/selected/disabled states. Pressed (`active`) foreground falls back to `foreground`: there is no `active_foreground`. Lays out `label`/children in a centred row with its own gap (`gap_2`): give it one child for exact spacing. |
+| `button` | `button::Button` (`button/button.rs`) | jq-app does not use it: `widgets::Button` (`widgets/button.rs`) is gpui-base's `Button` drawn as this one draws `.custom(ButtonCustomVariant)` (same root defaults `h-8 px-2.5`, theme radius, line height 1.25; same state colours, given as `widgets::Colors::new().color(..).foreground(..).hover(..).active(..).hover_foreground(..)`; same clipping content box `text-sm gap-2`), with the web UI's focus ring on the root; the root never clips (a caller's `overflow_hidden` is dropped, the content box clips), or the ring outside the border would be cut off. gpui-component's own puts the caller's children into that clipping `label` box (so a ring among them is cut at the padding), draws its ring in its own look and, since 0.13, only while `last_input_was_keyboard()`. The helpers in `widgets/controls.rs` (`outline`, `ghost`, `primary`, `pill`, ...) build `widgets::Button`s and need no `cx`. |
 | `toggle` / `toggle-group` | `button::Toggle`, `button::ToggleGroup` (`.single()`, `.segmented()`, `.outline()`) | No sliding indicator; hover fills the item; in `single()` a click on the checked item clears it. jq-app uses its own `widgets::toggle_group` (see Known gaps). |
 | `switch` | `switch::Switch` (`.checked()`, `.on_click`, `.label()`, `.label_side()`, `.color()`, `.accessibility_label()`) | Thumb has one colour, moves on a spring (`motion_tokens().spring_move`), track colour switches instantly. For shadcn's look use `base::Switch` + own visuals. |
 | `kbd` | `kbd::Kbd` (`Kbd::label(text)`, `Kbd::new(keystroke)`, `.outline()`, `.appearance(bool)`, `Kbd::binding_for_action[_in]`, `Kbd::format`) | Styled like the web's `kbd.svelte` via refinements (see `widgets/tooltip.rs`). |
@@ -55,7 +55,7 @@ region uses a component that reads them: `primary_hover/_active`, all `button_*`
 Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, `font_size` (16 px; also the rem size),
 `mono_font_size` (13), `radius`, `radius_lg`, `shadow`, `focus_ring`, `scrollbar_mode`, `motion` (`MotionTokens`).
 
-## Known gaps found in this project (0.12.0)
+## Known gaps found in this project (0.13.0)
 
 - Managed tooltips are `pub(crate)` → `widgets::tooltip` (bits-ui timing: 500 ms delay, 300 ms skip-delay, fade in with
   8 px slide only after a delayed open, fade out where it was). The Base `TooltipOverlay` cannot express "close now
@@ -64,12 +64,14 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
 - `Switch` (styled): single-colour thumb, spring, instant track colour → `widgets::switch`.
 - `Progress`: 20 % track, eased fill → `widgets::progress`.
 - `TitleBar`: fixed geometry/look and own caption buttons → header draws its own (`header/window_controls.rs`).
-- `Button` pressed state resets the foreground → `icon_button` drives the icon colour by a group hover.
-- Focus ring: `Button` draws gpui-component's own (`focus_style`: a 3 px band at 50 % `ring`, or a 1 px line), not
-  the web UI's 2 px `ring` outline 1 px outside, and its focus handle is internal. Controls that keep their own handle
-  (`widgets::switch`, `widgets::toggle_group`) draw the web's ring as an absolute bordered child while
-  `focus.is_focused(window) && window.last_input_was_keyboard()` (`focus_outline` in `widgets/controls.rs`); box
-  shadows can't do it (they fill under a transparent control).
+- `Button` pressed state resets the foreground (`widgets::Button` keeps that) → `icon_button` drives the icon colour by a group hover.
+- Focus ring: gpui-component's `Button` draws its own (`focus_style`: a 3 px band at 50 % `ring`, or a 1 px line),
+  not the web UI's 2 px `ring` outline 1 px outside, inside a box that clips children, and since 0.13 only while
+  `window.last_input_was_keyboard()`, which any mouse move ends → `widgets::Button` (see the table). Every control
+  draws the web's ring with `focus_ring(corners, border, offset)` / `focus_outline(radius, offset)` /
+  `focus_outline_bordered` in `widgets/controls.rs` (an absolute child sits inside the border, so the ring reaches past
+  it) while `focus_visible(focus, window, cx)`: focused and `keyboard_input` (set by a key press, kept through pointer
+  moves, cleared by a press, as `:focus-visible`). Box shadows can't draw it (they fill under a transparent control).
 - `base::ToggleGroup` has no roving focus (arrows) and no accessible name setter; `widgets::toggle_group` moves the
   focus with Left/Right itself and makes only the chosen item a Tab stop, as bits-ui does.
 - gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it): pass texts explicitly

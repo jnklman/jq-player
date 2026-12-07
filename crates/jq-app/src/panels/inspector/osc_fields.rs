@@ -58,7 +58,6 @@ pub fn osc_fields(
                 osc.device = (!device.is_empty()).then(|| device.clone());
             }
         }),
-        cx,
     );
     // The network devices dialog (`DevicesDialog`) is not ported yet: the link is there and does nothing.
     let create = devices.is_empty().then(|| {
@@ -67,7 +66,6 @@ pub fn osc_fields(
             t!("osc_fields.create_devices"),
             text::XS,
             !rows.locked,
-            cx,
         ))
     });
     let device_group = FieldGroup::new(name)
@@ -109,7 +107,7 @@ pub fn osc_fields(
             });
             let setter = rows.setter.clone();
             let remove =
-                remove_button(ElementId::NamedInteger("osc-remove".into(), i as u64), i, rows.locked, cx)
+                remove_button(ElementId::NamedInteger("osc-remove".into(), i as u64), i, rows.locked)
                     .on_click(move |_, _, cx| {
                         setter.set(
                             patch(move |cue| {
@@ -133,7 +131,7 @@ pub fn osc_fields(
         })
         .collect();
     let setter = rows.setter.clone();
-    let add = small_button("osc-add", t!("midi_fields.add"), !rows.locked, cx).on_click(move |_, _, cx| {
+    let add = small_button("osc-add", t!("midi_fields.add"), !rows.locked).on_click(move |_, _, cx| {
         setter.set(
             patch(|cue| {
                 if let CueKind::Osc(osc) = &mut cue.kind {

@@ -139,7 +139,6 @@ pub fn fade_rows(
         curve_choices(),
         curve,
         rows.setter.write(|cue, curve: &FadeCurve| set_curve(cue, *curve)),
-        cx,
     );
     vec![fade_in, fade_out, curve]
 }

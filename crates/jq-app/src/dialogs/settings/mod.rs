@@ -596,7 +596,7 @@ impl Render for SettingsDialog {
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 dialog_header(t!("header.settings")).child(
-                    close_button(&self.close, cx)
+                    close_button(&self.close)
                         .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )

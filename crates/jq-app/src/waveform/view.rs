@@ -363,7 +363,7 @@ impl Render for Waveform {
                 )
                 .child(
                     div().id("wave-expand-tip").flex_none().with_tip(Tip::new(t!("wave.expand_tip"))).child(
-                        outline("wave-expand", true, cx)
+                        outline("wave-expand", true)
                             .min_h(space(6.0))
                             .px(space(2.0))
                             .rounded(radius::MD)

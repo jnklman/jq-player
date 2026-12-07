@@ -11,9 +11,8 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight,
-    MouseButton, Pixels, Role, SharedString, Subscription, TestSupportExt, Window, canvas, div, px, radians,
-    rgb,
+    Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight, MouseButton,
+    Pixels, Role, SharedString, Subscription, TestSupportExt, Window, canvas, div, px, radians, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
@@ -326,9 +325,9 @@ fn caption(text_: &str, window: &Window) -> AnyElement {
 }
 
 /// The `sm` ghost button with a text (`min-h-7 rounded-md px-2.5 text-xs`).
-fn ghost_text(id: impl Into<ElementId>, label: String, cx: &App) -> gpui_kit::component::button::Button {
+fn ghost_text(id: impl Into<ElementId>, label: String) -> crate::widgets::Button {
     let label: SharedString = label.into();
-    ghost(id, true, cx)
+    ghost(id, true)
         .min_h(space(7.0))
         .px(space(2.5))
         .rounded(radius::MD)
@@ -337,14 +336,9 @@ fn ghost_text(id: impl Into<ElementId>, label: String, cx: &App) -> gpui_kit::co
 }
 
 /// The `sm` primary button (`min-h-7 rounded-md px-2.5 text-xs`), disabled at 45 %.
-fn primary_small(
-    id: impl Into<ElementId>,
-    label: String,
-    enabled: bool,
-    cx: &App,
-) -> gpui_kit::component::button::Button {
+fn primary_small(id: impl Into<ElementId>, label: String, enabled: bool) -> crate::widgets::Button {
     let label: SharedString = label.into();
-    primary(id, cx)
+    primary(id)
         .min_h(space(7.0))
         .px(space(2.5))
         .rounded(radius::MD)
@@ -355,13 +349,8 @@ fn primary_small(
 }
 
 /// The `icon-xs` ghost button (`size-6 rounded-md`).
-fn ghost_icon(
-    id: impl Into<ElementId>,
-    glyph: Icon,
-    label: String,
-    cx: &App,
-) -> gpui_kit::component::button::Button {
-    ghost(id, true, cx)
+fn ghost_icon(id: impl Into<ElementId>, glyph: Icon, label: String) -> crate::widgets::Button {
+    ghost(id, true)
         .size(space(6.0))
         .flex_none()
         .rounded(radius::MD)
@@ -430,7 +419,7 @@ pub fn keys_tab(
             cx,
         )
         .aria_label(SharedString::from(t!("shortcuts.filter")));
-        let reset = primary_small("shortcuts-reset-all", t!("shortcuts.keys_default"), true, cx)
+        let reset = primary_small("shortcuts-reset-all", t!("shortcuts.keys_default"), true)
             .on_click(cx.listener(|this, _, _, cx| this.reset_all_keys(cx)));
         div()
             .flex()
@@ -698,15 +687,15 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
                 .child(t!("actions.scope.keys_only")),
         ),
         Some(_) if row.learning => cell.child(learning_note(id("learning"), cx)).child(
-            ghost_text(id("learn-cancel"), t!("common.cancel"), cx)
+            ghost_text(id("learn-cancel"), t!("common.cancel"))
                 .on_click(cx.listener(move |this, _, _, cx| this.learn(action, false, cx))),
         ),
         Some(Some(trigger)) => cell.child(midi_label(id("midi"), &trigger)).child(
-            ghost_icon(id("unbind"), Icon::X, t!("shortcuts.remove_midi", label = row.name.as_str()), cx)
+            ghost_icon(id("unbind"), Icon::X, t!("shortcuts.remove_midi", label = row.name.as_str()))
                 .on_click(cx.listener(move |this, _, _, cx| this.unbind(action, cx))),
         ),
         Some(None) => {
-            let learn = primary_small(id("learn"), t!("trigger.learn"), row.can_learn, cx)
+            let learn = primary_small(id("learn"), t!("trigger.learn"), row.can_learn)
                 .on_click(cx.listener(move |this, _, _, cx| this.learn(action, true, cx)));
             let wrap = div().id(id("learn-wrap")).flex().child(learn);
             let wrap = if row.can_learn { wrap } else { wrap.with_tip(Tip::new(t!("shortcuts.learn_tip"))) };
@@ -724,7 +713,6 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
                     id("reset"),
                     Icon::ArrowCounterClockwiseRegular,
                     t!("shortcuts.default_keys_of", label = row.name.as_str()),
-                    cx,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.reset_keys(action, cx))),
             )

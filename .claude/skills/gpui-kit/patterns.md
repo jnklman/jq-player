@@ -1,6 +1,6 @@
-# Patterns (gpui-kit 0.12.0, gpui-pre 0.3.15)
+# Patterns (gpui-kit 0.13.0, gpui-pre 0.3.16)
 
-Snippets use the names as they exist in 0.12.0; ones marked *(unverified)* were not compiled.
+Snippets use the names as they exist in 0.13.0; ones marked *(unverified)* were not compiled.
 
 ## App setup
 
@@ -12,18 +12,29 @@ gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
     theme::load_fonts(cx);              // cx.text_system().add_fonts(..) before any text is measured
     theme::style_components(cx);        // Theme::change(Dark) then Theme::update(..)
     // cx.bind_keys([...]) here, after init (later bindings win at equal context depth)
-    let (window, root_view) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Main::new(window, cx)))
-        .expect("open the window");
+    let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Main::new(window, cx)));
+    cx.spawn(async move |cx| {
+        if let Err(error) = opened.await {
+            eprintln!("could not open the window: {error:#}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
 });
 ```
 
-- `open_window` returns `(AnyWindowHandle, Entity<V>)` and wraps `V` in `gpui_kit::base::Root`; the component layer's
+- `open_window` is asynchronous: it returns a `Task<Result<(AnyWindowHandle, Entity<V>)>>` (the window opens on a
+  later turn of the loop; dropping the task cancels it), takes a `'static` builder (move what it needs in, no
+  borrowed locals) and wraps `V` in `gpui_kit::base::Root`; the component layer's
   Root plugin sets the window's rem size from `theme.font_size`, and the surface's font, background and text colour
   from the theme.
 - Assets: an `AssetSource` that serves the app's own paths and falls through to `gpui_kit::assets::Assets` (see
   `assets.rs`). Icons implement `component::IconNamed` (`fn path(self) -> SharedString`).
 - Window without system decorations: `WindowDecorations::Client`, `titlebar.appears_transparent = true`,
   `app_owns_titlebar_drag = true`; gpui-component draws the frame (shadow, resize edges, `theme.window_radius`).
+- In tests, `TestAppContext::add_window` stays synchronous. To go through `open_window` itself (as `main.rs`'s tests
+  do), `cx.run_until_parked()` and then poll the task once with a no-op waker; `block_test` needs gpui-pre's own
+  test-support feature, which gpui-kit's does not turn on.
 - Closing: the app owns it. `window.on_window_should_close(cx, |window, cx| -> bool)` guards the platform close (do
   it in the `open_window` builder); `cx.on_window_closed(|cx, window_id| ...)` (keep the `Subscription`) to quit when
   the last window closed.

@@ -227,7 +227,6 @@ impl StopwatchesDialog {
             move |kind, window, cx| {
                 let _ = this.update(cx, |this, cx| this.set_kind(&id, kind, window, cx));
             },
-            cx,
         );
         let from = row.countdown.is_some().then(|| {
             field(
@@ -254,7 +253,7 @@ impl StopwatchesDialog {
             .child(field(t!("stopwatches.kind"), kind_select).w(space(32.0)).flex_none())
             .child(div().w(space(24.0)).flex_none().children(from))
             .child(
-                ghost(("watch-remove", i), !locked, cx)
+                ghost(("watch-remove", i), !locked)
                     .size(space(7.0))
                     .flex_none()
                     .rounded(crate::theme::radius::MD)
@@ -302,7 +301,7 @@ impl Render for StopwatchesDialog {
             .children(rows)
             .child(
                 div().flex().child(
-                    outline("watch-add", !locked, cx)
+                    outline("watch-add", !locked)
                         .accessibility_label(t!("stopwatches.add"))
                         .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
                         .child(outline_content().child(t!("stopwatches.add"))),
@@ -312,7 +311,7 @@ impl Render for StopwatchesDialog {
         dialog_box("stopwatches-dialog", DIALOG_WIDTH, window)
             .child(
                 dialog_header(t!("stopwatches.title")).child(
-                    close_button(&self.close, cx)
+                    close_button(&self.close)
                         .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )

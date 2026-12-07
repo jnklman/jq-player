@@ -135,7 +135,6 @@ impl ClashDialog {
                     cx.notify();
                 });
             },
-            cx,
         );
         let what = if clash.picked {
             t!("clash.same_picked")
@@ -193,7 +192,7 @@ impl Render for ClashDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let for_all = (self.clashes.len() > 1).then(|| {
             let buttons = choices().into_iter().map(|(choice, label)| {
-                outline(SharedString::from(format!("clash-all-{choice:?}")), true, cx)
+                outline(SharedString::from(format!("clash-all-{choice:?}")), true)
                     .accessibility_label(label.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         set_all(&mut this.choices, &this.clashes, choice);
@@ -221,13 +220,13 @@ impl Render for ClashDialog {
         let body = dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, list, cx);
         let footer = dialog_footer()
             .child(
-                outline("clash-cancel", true, cx)
+                outline("clash-cancel", true)
                     .accessibility_label(t!("common.cancel"))
                     .on_click(cx.listener(|this, _, window, cx| this.answer(None, window, cx)))
                     .child(outline_content().child(t!("common.cancel"))),
             )
             .child(
-                primary("clash-apply", cx)
+                primary("clash-apply")
                     .track_focus(&self.accept)
                     .min_h(space(8.0))
                     .px(space(3.0))

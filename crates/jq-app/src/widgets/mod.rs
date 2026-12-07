@@ -1,12 +1,14 @@
 //! Small pieces several regions draw, modelled on the web UI's shadcn components (`app/src/lib/components/ui`).
 
 mod bar;
+mod button;
 mod color_field;
 mod controls;
 mod dialog;
 mod fields;
 mod inline_icon;
 mod key_capture;
+mod layer;
 mod mark_list;
 mod menu;
 mod midi;
@@ -20,6 +22,7 @@ mod tooltip;
 mod transport;
 
 pub use bar::{Part, fill_bar};
+pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, clear_outline, clear_outline_content, destructive, field_focus_visible,
@@ -36,6 +39,7 @@ pub use fields::{
 };
 pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
+pub use layer::{Layered, layered};
 pub use mark_list::mark_list;
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
 pub use midi::{learning_note, midi_label};
