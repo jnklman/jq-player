@@ -29,11 +29,23 @@
 //! window asks the topmost dialog to close ([`DialogHost::escape`]), otherwise Esc stays a panic and the dialog
 //! stays open; a question closes on Esc only when it names an answer for it.
 //!
-//! Built on gpui-base's unstyled `Dialog` / `AlertDialog` (role, modal flag, name, focus trap: Tab and Shift-Tab stay
-//! inside, layering), drawn here. gpui-component's styled `Dialog` is not used: it opens only in Root's own dialog
-//! layer, outside the main view (the window's keys would not see GO while it has the focus), lays out title,
-//! content and footer with its own paddings and gaps instead of shadcn's bordered header and footer, sits at a
-//! tenth of the window's height instead of its middle, and names its × "Close" in English.
+//! Drawn like gpui-base's unstyled `Dialog` / `AlertDialog` (role, modal flag, name, focus trap: Tab and Shift-Tab
+//! stay inside), but not with them: they paint at a fixed priority of 10 + their layer, under every popup (gpui-base's
+//! `POPUP_PRIORITY`, which no caller can change), so a popover or menu open under a dialog (the show menu under the
+//! level-limits question) was drawn over its overlay and kept taking presses. gpui-component's styled `Dialog` is
+//! not used either: it opens only in Root's own dialog layer, outside the main view (the window's keys would not see
+//! GO while it has the focus), lays out title, content and footer with its own paddings and gaps instead of shadcn's
+//! bordered header and footer, sits at a tenth of the window's height instead of its middle, and names its ×
+//! "Close" in English.
+//!
+//! Stacking, as bits-ui's layers stack: a dialog covers, dims and takes the pointer from all that was open before it,
+//! popovers and other dialogs, and what opens inside it lies above it. GPUI paints deferred elements by priority and,
+//! within one priority, in the order they were deferred; it lays out (and hit-tests, the last on top) one depth of
+//! nesting after the other. So a dialog paints at `POPUP_PRIORITY` too and is deferred once more for each dialog
+//! below it ([`nested`]): a popover in the dialog below (one deeper than that dialog) comes before it, a popover in
+//! the main view before the first. A menu does not stay open under a new dialog (bits-ui's dropdown closes when the
+//! focus leaves it), it closes ([`opened`]); a popover stays, inert, and is not closed by presses in the dialog over
+//! it ([`covers`]).
 
 use super::scroll_scope;
 use std::any::TypeId;
@@ -41,12 +53,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::Button;
-use gpui_kit::base::{AlertDialog, Dialog, Placement};
+use gpui_kit::base::{FocusTrapElement, POPUP_PRIORITY, Placement};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter, FocusHandle,
-    FontWeight, MouseButton, Pixels, Render, ScrollHandle, SharedString, Stateful, Subscription, Window,
-    anchored, deferred, div, point, px, rgb,
+    AnyElement, AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter,
+    FocusHandle, FontWeight, Global, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, TestSupportExt, Window, anchored, deferred, div, point, px, rgb,
 };
 
 use super::menu::shadow_2xl;
@@ -146,6 +158,52 @@ pub struct DialogHost {
     stack: Vec<Shown>,
 }
 
+/// What popups need to know of the dialogs over them (see the module documentation).
+#[derive(Clone, Default)]
+struct DialogLayers {
+    /// How many dialogs have been opened: a menu closes when it changes.
+    opened: u64,
+    /// The topmost open dialog's container.
+    top: Option<FocusHandle>,
+}
+
+impl Global for DialogLayers {}
+
+/// Counts the dialogs opened so far; observe [`DialogLayers`] changes with [`observe_opened`].
+pub fn opened(cx: &App) -> u64 {
+    cx.try_global::<DialogLayers>().map_or(0, |layers| layers.opened)
+}
+
+/// Calls `f` whenever a dialog opens or closes (a menu closes when [`opened`] has changed).
+pub fn observe_opened<T: 'static>(
+    cx: &mut Context<T>,
+    f: impl Fn(&mut T, &mut Context<T>) + 'static,
+) -> Subscription {
+    cx.observe_global::<DialogLayers>(f)
+}
+
+/// Whether an open dialog lies over the popup or other content `focus` tracks: the topmost dialog does not contain it.
+pub fn covers(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    cx.try_global::<DialogLayers>()
+        .and_then(|layers| layers.top.as_ref())
+        .is_some_and(|top| !top.contains(focus, window))
+}
+
+/// How many times more a dialog is deferred for each one below it, at most: four, so its content's popups (a menu in
+/// a popover: three more) and a tooltip in them stay within GPUI's ten depths of nesting, past which it panics. A
+/// sixth stacked dialog shares the fifth's depth (a popover open in the fifth would draw over it).
+const MAX_NESTING: usize = 4;
+
+/// `element` deferred at `POPUP_PRIORITY`, once and then once more for each of the `layer` dialogs below it (at most
+/// [`MAX_NESTING`]), so it is laid out, hit-tested and drawn after all that was deferred inside the dialogs below.
+fn nested(element: impl IntoElement, layer: usize) -> AnyElement {
+    let mut element = deferred(element).with_priority(POPUP_PRIORITY).into_any_element();
+    for _ in 0..layer.min(MAX_NESTING) {
+        element = deferred(element).with_priority(POPUP_PRIORITY).into_any_element();
+    }
+    element
+}
+
 impl DialogHost {
     /// Opens `view` on top of the open dialogs; the focus moves into it.
     pub fn open<V: DialogView>(&mut self, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>) {
@@ -205,18 +263,31 @@ impl DialogHost {
             closing: None,
             _dismissed: dismissed,
         });
-        // After what else this event does (a popover it came from gives the focus back when it closes).
+        // Menus close now (they observe this), popovers know they are covered.
+        self.publish(true, cx);
+        // After what else this event does: a popover it came from gives the focus back when it closes, and so does
+        // a menu, once its closing (an effect of the line above) has run, which the second deferral waits for.
         let host = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
-            let previous = window.focused(cx);
-            let _ = host.update(cx, |host, _| {
-                if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == id) {
-                    shown.previous = previous;
-                }
+            window.defer(cx, move |window, cx| {
+                let previous = window.focused(cx);
+                let _ = host.update(cx, |host, _| {
+                    if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == id) {
+                        shown.previous = previous;
+                    }
+                });
+                window.focus(&initial, cx);
             });
-            window.focus(&initial, cx);
         });
         cx.notify();
+    }
+
+    /// Tells the popups what lies over them now ([`DialogLayers`]); `opening` counts one more opened dialog.
+    fn publish(&self, opening: bool, cx: &mut App) {
+        let mut layers = cx.try_global::<DialogLayers>().cloned().unwrap_or_default();
+        layers.opened += u64::from(opening);
+        layers.top = self.top().map(|top| top.container.clone());
+        cx.set_global(layers);
     }
 
     /// Closes the dialog of `view` and gives the focus back; it fades out (see the module documentation).
@@ -238,6 +309,7 @@ impl DialogHost {
                 }
             }
         }
+        self.publish(false, cx);
         cx.notify();
     }
 
@@ -380,7 +452,7 @@ impl Render for DialogHost {
                 if shown.closing.is_some() {
                     // On its way out: drawn over what is below it, but no longer a dialog, and taking no input.
                     let shield = div().absolute().inset_0().occlude();
-                    return deferred(
+                    return nested(
                         anchored().position(point(px(0.0), px(0.0))).child(
                             div()
                                 .absolute()
@@ -394,33 +466,33 @@ impl Render for DialogHost {
                                 .child(overlay)
                                 .child(popup.child(shield)),
                         ),
-                    )
-                    .with_priority(10 + i)
-                    .into_any_element();
+                        i,
+                    );
                 }
+                // What gpui-base's `Dialog` host is (role, name, modal while topmost, focus trap), without its key
+                // context (the window decides Esc) and its fixed priority (see the module documentation).
                 let label = (shown.label)(cx);
-                if shown.alert {
-                    AlertDialog::new(cx)
-                        .layer(i, topmost)
-                        .focus_handle(shown.container.clone())
-                        .accessibility_label(label)
-                        .close_on_escape(false)
-                        .on_cancel(|_, _, _| false)
-                        .backdrop(overlay)
-                        .popup(popup)
-                        .into_any_element()
-                } else {
-                    Dialog::new(cx)
-                        .layer(i, topmost)
-                        .focus_handle(shown.container.clone())
-                        .accessibility_label(label)
-                        .close_on_escape(false)
-                        .close_on_backdrop_press(false)
-                        .on_cancel(|_, _, _| false)
-                        .backdrop(overlay)
-                        .popup(popup)
-                        .into_any_element()
-                }
+                let host = div()
+                    .id(("dialog-host", i))
+                    .test_support()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .role(if shown.alert { Role::AlertDialog } else { Role::Dialog })
+                    .aria_label(label)
+                    .when(topmost, |this| {
+                        this.a11y_synthetic_children(|builder| builder.parent_node().set_modal())
+                    })
+                    .track_focus(&shown.container)
+                    .focus_trap(format!("dialog-{i}"), &shown.container)
+                    .child(overlay)
+                    .child(popup);
+                nested(anchored().position(point(px(0.0), px(0.0))).child(host), i)
             })
             .collect();
         div().children(dialogs)
@@ -731,5 +803,137 @@ mod tests {
         );
         cx.executor().advance_clock(MOTION);
         assert!(!drawn(cx), "gone once faded");
+    }
+
+    /// A popover's content: a button that fills it and counts its presses.
+    struct Pop {
+        focus: FocusHandle,
+        presses: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl EventEmitter<DismissEvent> for Pop {}
+
+    impl Focusable for Pop {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Render for Pop {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let presses = self.presses.clone();
+            crate::widgets::popover_panel("pop", "Pop", &self.focus, cx).child(
+                Button::new("pop-button")
+                    .h(px(200.0))
+                    .w_full()
+                    .on_click(move |_, _, _| presses.set(presses.get() + 1)),
+            )
+        }
+    }
+
+    /// The main view's own popover and menu under the dialog host, as the header's are.
+    struct Covered {
+        host: Entity<DialogHost>,
+        presses: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use crate::widgets::{MenuExt, MenuItem, PopoverExt};
+            let presses = self.presses.clone();
+            let popover = Button::new("pop-trigger").child("Pop").popover(Anchor::TopLeft, move |_, cx| {
+                let presses = presses.clone();
+                cx.new(|cx| Pop { focus: cx.focus_handle(), presses })
+            });
+            let menu = Button::new("menu-trigger")
+                .child("Menu")
+                .menu(Anchor::TopLeft, |menu, _, _| menu.item(MenuItem::new("entry")));
+            div()
+                .size_full()
+                .flex()
+                .items_start()
+                .gap(px(300.0))
+                .child(popover)
+                .child(menu)
+                .child(self.host.clone())
+        }
+    }
+
+    use gpui_kit::{Anchor, Focusable};
+
+    fn covered(cx: &mut TestAppContext) -> (gpui_kit::WindowHandle<Covered>, Rc<std::cell::Cell<usize>>) {
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let presses = Rc::new(std::cell::Cell::new(0));
+        let window = cx.add_window({
+            let presses = presses.clone();
+            move |_, cx| Covered { host: cx.new(|_| DialogHost::default()), presses }
+        });
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        (window, presses)
+    }
+
+    fn open_plain(window: gpui_kit::WindowHandle<Covered>, cx: &mut TestAppContext) {
+        window
+            .update(cx, |main, window, cx| {
+                let view = cx.new(|cx| Plain(cx.focus_handle()));
+                main.host.update(cx, |host, cx| host.open(view, window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn frame(
+        window: gpui_kit::WindowHandle<Covered>,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Window, &mut App),
+    ) {
+        cx.update_window(window.into(), |_, window, cx| {
+            f(window, cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// A dialog opened over an open popover lies over it: the popover stays open, but a press on it reaches the
+    /// dialog's overlay (closing the dialog), not the popover, and does not close the popover.
+    #[gpui_kit::test]
+    fn a_dialog_covers_an_open_popover(cx: &mut TestAppContext) {
+        let (window, presses) = covered(cx);
+        frame(window, cx, |window, cx| window.click("pop-trigger", cx));
+        frame(window, cx, |window, cx| window.click("pop-button", cx));
+        assert_eq!(presses.get(), 1, "the popover takes presses while it is on top");
+        open_plain(window, cx);
+        frame(window, cx, |_, _| {});
+        // A press where the popover's button is drawn (the helper's `click` refuses a covered element).
+        frame(window, cx, |window, cx| {
+            let at = window.find("pop-button").bounds().center();
+            window.drag(at, at, cx);
+        });
+        assert_eq!(presses.get(), 1, "the dialog's overlay took the press");
+        let open = window.update(cx, |main, _, cx| main.host.read(cx).is_open()).unwrap();
+        assert!(!open, "the press on the overlay closed the dialog");
+        frame(window, cx, |window, cx| window.click("pop-button", cx));
+        assert_eq!(presses.get(), 2, "the popover is still open and on top again");
+    }
+
+    /// A menu does not stay open under a dialog that opens while it is open.
+    #[gpui_kit::test]
+    fn a_dialog_closes_an_open_menu(cx: &mut TestAppContext) {
+        let (window, _) = covered(cx);
+        frame(window, cx, |window, cx| window.click("menu-trigger", cx));
+        let menu_shown = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, _| window.try_find("menu").is_some()).unwrap()
+        };
+        assert!(menu_shown(cx));
+        open_plain(window, cx);
+        frame(window, cx, |_, _| {});
+        assert!(!menu_shown(cx), "closed by the dialog");
+        let focused = window
+            .update(cx, |main, window, cx| main.host.read(cx).stack[0].container.contains_focused(window, cx))
+            .unwrap();
+        assert!(focused, "the dialog has the focus");
     }
 }

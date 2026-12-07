@@ -222,7 +222,16 @@ impl Menu {
     fn with_builder(builder: Builder, window: &mut Window, cx: &mut App) -> Entity<Menu> {
         cx.new(|cx| {
             let menu = Menu { builder: Some(builder.clone()), ..Menu::empty(cx.focus_handle()) };
-            builder(menu, window, cx)
+            let mut menu = builder(menu, window, cx);
+            // A dialog opened over it (a question coming in, a shortcut) closes it, as the focus leaving a bits-ui
+            // menu does; see `widgets::dialog`.
+            let opened = super::dialog::opened(cx);
+            menu.follows.push(super::dialog::observe_opened(cx, move |menu, cx| {
+                if super::dialog::opened(cx) != opened {
+                    menu.close(cx);
+                }
+            }));
+            menu
         })
     }
 
@@ -386,6 +395,10 @@ impl Menu {
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         self.sub = None;
         cx.emit(DismissEvent);

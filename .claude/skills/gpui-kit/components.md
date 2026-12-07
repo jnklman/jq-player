@@ -103,15 +103,18 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   `PopupMenu` key context (Esc is bound there and closed by the window), Up/Down/Enter via the base actions, hover
   highlight, roles/labels, and gpui-component's `Popover` for anchoring and focus restore.
 - Outline badge (`badge.svelte`): `widgets::badge` (gpui-component's `Tag`/`Badge` don't take `border-current`).
-- Dialogs: `widgets::DialogHost` (`widgets/dialog.rs`), a child view of the main view, renders gpui-base's unstyled
-  `Dialog`/`AlertDialog` (role, modal, name, focus trap via `layer(i, topmost)` and `focus_handle(..)`, both
-  `#[doc(hidden)]` but public; pass a stable `focus_handle`, `Dialog::new` makes a new one each render) with our own
-  overlay and box. Being inside the main view, the window's capture key listener keeps GO and panic. Details found:
-  `close_on_escape(false)` also drops the `Dialog` key context (no Enter→Confirm binding), so the window decides Esc;
-  the base backdrop's own press handler sits under an `occlude()`d child (hit testing stops at the topmost occluding
-  hitbox), so the overlay child handles its press itself and the box `occlude()`s too; the findable id of the host is
-  its focus trap's, `"dialog-{layer}"`. Deferred paint is sorted by priority across nesting: dialogs are 10 + layer,
-  gpui-base popups (our menus, popovers, selects) `POPUP_PRIORITY` 100, so they draw above a dialog; a deferred child
-  with a lower priority would draw under it (the menu's submenus take `POPUP_PRIORITY + 1`). A dialog's view is told apart by
+- Dialogs: `widgets::DialogHost` (`widgets/dialog.rs`), a child view of the main view, draws what gpui-base's
+  `Dialog`/`AlertDialog` host is (role, name, modal while topmost, `focus_trap("dialog-{layer}", ..)` from
+  `base::FocusTrapElement`, no key context, so the window decides Esc) with our own overlay and box, but not with
+  them: base `Dialog` defers at a fixed 10 + layer, under every popup (`POPUP_PRIORITY` 100, also fixed), so a
+  popover open under a dialog drew over it and kept the pointer. Being inside the main view, the window's capture key
+  listener keeps GO and panic. The overlay handles its own press and the box `occlude()`s; the findable id of the
+  host is its focus trap's, `"dialog-{layer}"`.
+  **Deferred order:** paint is sorted by priority across all nesting, ties in the order things were deferred; layout
+  and hit testing (the last inserted on top) go one depth of nesting after the other, so something nested deeper
+  takes the pointer from a shallower one whatever its priority. Hence a dialog defers at `POPUP_PRIORITY` and once
+  more per dialog below it (capped: GPUI panics past ten depths), a menu closes when a dialog opens over it
+  (`dialog::observe_opened`), and a covered popover stays open, inert, ignoring presses in the dialog
+  (`dialog::covers`). Menus and submenus defer at `POPUP_PRIORITY + 1`/`+ 2`. A dialog's view is told apart by
   `AnyView::entity_type()` (`DialogHost::shows::<V>()`). Tab is bound in base Root's context, so no key listener sees
   it: watch it with `cx.intercept_keystrokes`.

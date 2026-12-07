@@ -5,7 +5,8 @@
 //!
 //! Built like [`super::MenuExt`]: gpui-component's `Popover` without its look anchors the content and gives the focus
 //! back when it closes; the panel ([`panel`]) takes the focus, closes on Esc (the window decides, see `main.rs`), on
-//! a click outside and when the view emits `DismissEvent`.
+//! a click outside (not one in a dialog opened over it, which leaves it open and inert) and when the view emits
+//! `DismissEvent`.
 //!
 //! Like bits-ui's (`max-h-(--bits-popover-content-available-height)`), the content is never taller than the room on
 //! its side of the trigger, so it stays anchored there instead of being pushed over the trigger; a long one scrolls
@@ -89,7 +90,15 @@ fn frame<V: EventEmitter<DismissEvent>>(
         .key_context("PopoverContent")
         .track_focus(focus)
         .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
-        .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+        .on_mouse_down_out({
+            // A press in a dialog over the popover is not one outside it: only the topmost layer closes on it.
+            let focus = focus.clone();
+            cx.listener(move |_, _, window, cx| {
+                if !super::dialog::covers(&focus, window, cx) {
+                    cx.emit(DismissEvent)
+                }
+            })
+        })
         .occlude()
         .flex()
         .flex_col()
