@@ -87,7 +87,7 @@ hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimu
 and primary buttons.
 
 Open:
-- Entries that need a dialog not ported yet do nothing: About, "clean up media folder" (`QuestionDialog`), "edit
+- Entries that need a dialog not ported yet do nothing: "clean up media folder" (`QuestionDialog`), "edit
   layout" (moving panels). The show menu's setup rows open the outputs, devices and stopwatches dialogs. The settings button and
   the audio menu's "More settings" (at the device tab) open the settings dialog.
 - Level limits that would change cues are not applied (the web UI asks first); the fields show the old limits again.
@@ -167,15 +167,14 @@ wording of every kind and `noticeKey`; `layer.rs`: the column at the bottom righ
 
 Done: the footer's copy progress, search message, media folder name with its menu (choose another folder with the
 system's folder picker and `SetMediaDir`, open in the file manager, rescan; the entries enabled as the web UI does),
-the status (folder not found / n files missing / all found, red when something is wrong), the Relink link's
-visibility. Notices from the backend (`EventSink::notice`, also the remote's) and the rejection of every command
+the status (folder not found / n files missing / all found, red when something is wrong), the Relink link (shown
+as the web UI shows it, opening the relink dialog). Notices from the backend (`EventSink::notice`, also the remote's) and the rejection of every command
 sent through `Store::send`/`Store::edit` are shown as notices (warning/error colours, dismiss button, replaced by
 key), worded when drawn so they follow the language. The shared menu now marks disabled items disabled for
 accessibility clients.
 
 Open:
-- "Relink …" needs the relink dialog (`RelinkDialog`): the link is there and does nothing.
-- The update notice (`update.available_notice`) comes with the About dialog's update check.
+- The update notice (`update.available_notice`) comes with the update check (jq-app has no updater yet).
 - Requests sent with `Store::request` directly (not `send`/`edit`) show their refusal themselves.
 
 Known differences: a notice's text cannot be selected (GPUI text has no selection; the selectable `TextView` reads
@@ -488,9 +487,29 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: `library/` (library, editor, import, save preset),
-`AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`,
+Open: `library/` (library, editor, import, save preset), `GroupDialog`,
 the remaining uses of `QuestionDialog` ("clean up media folder", level limits that change cues), the other file pickers.
+
+The relink, recovery and About dialogs are done. Relink (`dialogs/relink.rs` = `RelinkDialog.svelte`, from the
+footer's "Relink …"): a row per missing file (`media::missing_files`, now with the cues using it as `cueLabel` names
+them), "Choose file …" picking one audio file (`pickAudio`, the copy question included) and sending `relink_file`;
+"Linking …" and every button disabled meanwhile; only in edit mode and not while searching; the list follows the
+show ("All missing files have been relinked." once empty); the list scrolls within 60 % of the window's height.
+Recovery (`dialogs/recovery.rs` = `RecoveryDialog.svelte`): opened by the main view whenever the show has an autosave
+not yet decided on (`view.recovery`, also at start), closing itself once it has none; the time as
+`dateStyle: 'medium', timeStyle: 'short'` writes it (`format::date_time_short`); no ×, Esc and the overlay do not answer
+it; both buttons disabled from the choice on (a refusal is an error notice and enables them again); the focus starts
+on "Discard", as bits-ui's alert dialog focuses its first button. About (`dialogs/about.rs` = `AboutDialog.svelte`, from
+the app menu and the start screen; it opens without a show too): icon, "jQ", "Player" and the version on one
+baseline, tagline, copyright, the licence paragraph with the source's address in mono, the tabs "GNU GPL v3" and
+"Libraries used (n)" (the open one primary, the other ghost), the GPL's text and the sections of packages, each
+unfolding its repository, note and licence texts (the texts and the repository selectable). The licence data is
+`app/src/lib/licenses.json`, embedded and parsed off the UI thread when the dialog first opens.
+Known differences: no update check, status line or "Check for updates" button (jq-app has no updater yet); the
+libraries listed are the Tauri app's (`licenses.json`), not jq-app's (its own list comes with packaging); the source's
+address in the licence paragraph is a link (primary, underlined while hovered) that opens in the browser, where the web
+UI has it as selectable text (a selectable text here has one font); it is not reachable with Tab; a package's row lines up its
+parts at their bottoms, not on one baseline. Not compared on screen with the web UI yet.
 
 The outputs and network devices dialogs are done (`dialogs/outputs.rs` = `OutputsDialog.svelte`,
 `dialogs/devices.rs` = `DevicesDialog.svelte`), as the stopwatches dialog: a draft applied as one `set_outputs` /
@@ -528,7 +547,7 @@ show is open; the icon, "jQ" and "Player" on one baseline with their tracking, t
 with the extension in mono, "Open show …" in GO's look on its ledge (`ledge_button`, `rounded-lg`; "Opening show …"
 and disabled while a show is being opened), the new show's name (Enter creates), "a folder of its own" and "Create new
 show …" (disabled without a name; `shows::new_show` = `newShow`: the system's folder picker titled for the choice), the
-About link (does nothing until the About dialog is ported). A strip at the top is the title bar with the window's
+About link (opens the About dialog). A strip at the top is the title bar with the window's
 buttons (`header/drag.rs`, now shared with the header). The start is the Tauri app's (`jq_backend::startup`, shared
 with it now): the show file on the command line, else the last show opened at once or offered as the settings say; a
 show opened at start that does not run for 5 s is only offered on the next start; one that cannot be opened is an error

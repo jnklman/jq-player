@@ -8,8 +8,9 @@ use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
 use jq_backend::error::AppError;
 use jq_backend::session::{Import, OnClash, check_import};
-use jq_show::CueKind;
+use jq_show::{Cue, CueId, CueKind};
 
+use crate::cue::cue_label;
 use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
@@ -18,13 +19,28 @@ use crate::model::ShowModel;
 use crate::pick::{self, Filter, Pick};
 use crate::store::Store;
 
-/// The stored paths of the files that are missing, each once (`missingMediaFiles`): a sound cue's file and the
-/// files of a playlist's items.
-pub fn missing_files(show: &ShowModel) -> Vec<String> {
-    let mut files: Vec<String> = Vec::new();
-    let mut add = |file: &str| {
-        if !files.iter().any(|known| known == file) {
-            files.push(file.to_owned());
+/// A missing file (`MissingMediaFile`): its stored path and the cues using it, each named once (`cueLabel`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingFile {
+    pub path: String,
+    pub uses: Vec<(CueId, String)>,
+}
+
+/// The files that are missing, each once (`missingMediaFiles`): a sound cue's file and the files of a playlist's
+/// items, in the order of the cue list.
+pub fn missing_files(show: &ShowModel) -> Vec<MissingFile> {
+    let mut files: Vec<MissingFile> = Vec::new();
+    let mut add = |path: &str, cue: &Cue| {
+        let at = match files.iter().position(|file| file.path == path) {
+            Some(at) => at,
+            None => {
+                files.push(MissingFile { path: path.to_owned(), uses: Vec::new() });
+                files.len() - 1
+            }
+        };
+        let uses = &mut files[at].uses;
+        if !uses.iter().any(|(id, _)| *id == cue.id) {
+            uses.push((cue.id, cue_label(cue)));
         }
     };
     for cue in show.all_cues() {
@@ -32,7 +48,7 @@ pub fn missing_files(show: &ShowModel) -> Vec<String> {
             continue;
         };
         match &cue.kind {
-            CueKind::Sound(sound) if info.missing => add(&sound.file),
+            CueKind::Sound(sound) if info.missing => add(&sound.file, cue),
             CueKind::Playlist(playlist) => {
                 for (item, _) in playlist
                     .items
@@ -40,7 +56,7 @@ pub fn missing_files(show: &ShowModel) -> Vec<String> {
                     .zip(info.missing_items.iter().chain(std::iter::repeat(&false)))
                     .filter(|(_, missing)| **missing)
                 {
-                    add(&item.file);
+                    add(&item.file, cue);
                 }
             }
             _ => {}
@@ -264,7 +280,7 @@ pub async fn import_audio(store: &Entity<Store>, picked: Vec<PathBuf>, cx: &mut 
 
 #[cfg(test)]
 mod tests {
-    use jq_show::{Cue, PlaylistCue, Show, SoundCue};
+    use jq_show::{PlaylistCue, Show, SoundCue};
 
     use super::*;
     use crate::model::{CueInfo, Import, View};
@@ -291,7 +307,12 @@ mod tests {
         view.cue_info
             .insert(list.id, CueInfo { missing_items: vec![false, true, true], ..CueInfo::default() });
         let show = ShowModel::new(view);
-        assert_eq!(missing_files(&show), ["a.wav", "y.wav"]);
+        let files = missing_files(&show);
+        let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["a.wav", "y.wav"]);
+        let users = |file: &MissingFile| file.uses.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(users(&files[0]), [one.id, two.id, list.id], "each cue once");
+        assert_eq!(users(&files[1]), [list.id]);
     }
 
     #[test]

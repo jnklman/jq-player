@@ -184,6 +184,24 @@ pub fn date_time(millis: u64) -> String {
     }
 }
 
+/// A moment (milliseconds since 1970) in local time as `toLocaleString(…, { dateStyle: 'medium', timeStyle: 'short' })`
+/// writes it in the language: "Dec 7, 2026, 2:03 PM", "07.12.2026, 14:03".
+pub fn date_time_short(millis: u64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(millis as i64).single() {
+        Some(at) => date_time_short_in(jq_i18n::language(), &at.naive_local()),
+        None => String::new(),
+    }
+}
+
+fn date_time_short_in(lang: Lang, at: &chrono::NaiveDateTime) -> String {
+    match lang {
+        Lang::De => at.format("%d.%m.%Y, %H:%M").to_string(),
+        // chrono writes English month names whatever the system's locale.
+        Lang::En => at.format("%b %-d, %Y, %-I:%M %p").to_string(),
+    }
+}
+
 fn date_time_in(lang: Lang, at: &chrono::NaiveDateTime) -> String {
     match lang {
         Lang::De => at.format("%-d.%-m.%Y, %H:%M:%S").to_string(),
@@ -262,6 +280,8 @@ mod tests {
         let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(14, 3, 22).unwrap();
         assert_eq!(date_time_in(Lang::En, &at), "12/7/2026, 2:03:22 PM");
         assert_eq!(date_time_in(Lang::De, &at), "7.12.2026, 14:03:22");
+        assert_eq!(date_time_short_in(Lang::En, &at), "Dec 7, 2026, 2:03 PM");
+        assert_eq!(date_time_short_in(Lang::De, &at), "07.12.2026, 14:03");
         assert_eq!(number_in(Lang::En, 44.1, None), "44.1");
         assert_eq!(number_in(Lang::De, 44.1, None), "44,1");
         assert_eq!(number_in(Lang::De, 48.0, None), "48");

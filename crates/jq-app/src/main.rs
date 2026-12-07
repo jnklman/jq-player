@@ -136,6 +136,10 @@ impl Root {
                 let focus = this.dialogs.read(cx).fallback_focus().unwrap_or_else(|| this.focus.clone());
                 window.focus(&focus, cx);
             }),
+            // The recovery question while the show has an autosave to decide on (`RecoveryDialog`).
+            cx.observe_in(&store, window, |this, store, window, cx| {
+                dialogs::ask_recovery(&store, &this.dialogs, window, cx)
+            }),
             cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| match *event {
                 StoreEvent::OpenDialog(kind) => dialogs::open(kind, store, &this.dialogs, window, cx),
                 StoreEvent::Ask => dialogs::ask_waiting(store, &this.dialogs, window, cx),
@@ -148,6 +152,7 @@ impl Root {
                 }
             }),
         ];
+        dialogs::ask_recovery(&store, &dialogs, window, cx);
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
@@ -571,6 +576,37 @@ mod tests {
         .unwrap();
         assert_eq!(requests(&rx), [format!("{:?}", Action::Go), "SetShowMode".to_owned()]);
         cx.run_until_parked();
+    }
+
+    /// A show with an autosave to decide on asks about it (`RecoveryDialog`); Esc does not answer it, and it closes
+    /// once the show no longer has the recovery.
+    #[gpui_kit::test]
+    fn a_pending_recovery_is_asked_until_decided(cx: &mut TestAppContext) {
+        let (window, store, _rx) = open(cx);
+        set_escape(cx, &store, EscapeMode::CloseFirst);
+        let recovery = |cx: &mut TestAppContext, at: Option<u64>| {
+            store.update(cx, |store, cx| {
+                if let Some(show) = store.show.as_mut() {
+                    show.view.recovery = at;
+                }
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.executor().advance_clock(widgets::MOTION);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("recovery-dialog").is_some()
+            })
+            .unwrap()
+        };
+        assert!(recovery(cx, Some(1_700_000_000_000)), "asked");
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(window.find("recovery-discard").focused(), Some(true));
+            window.press("escape", cx);
+        })
+        .unwrap();
+        assert!(recovery(cx, Some(1_700_000_000_000)), "Esc does not answer it");
+        assert!(!recovery(cx, None), "closed once decided");
     }
 
     /// Opens the stopwatches dialog as the show menu does and draws it.

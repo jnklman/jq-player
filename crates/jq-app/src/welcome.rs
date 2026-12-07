@@ -13,6 +13,7 @@ use gpui_kit::{
 use jq_show::SHOW_FILE_EXTENSION;
 
 use crate::assets::APP_ICON;
+use crate::dialogs::DialogKind;
 use crate::dialogs::question::{Answer, Ask};
 use crate::header::drag::{Moving, title_bar};
 use crate::header::window_controls::window_controls;
@@ -220,9 +221,11 @@ impl Render for Welcome {
             .disabled(!creatable)
             .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)))
             .child(t!("welcome.create"));
-        // About is not ported yet: the link does nothing.
-        let about =
-            div().flex().justify_center().child(link("welcome-about", t!("welcome.about"), text::XS, true));
+        let about = div().flex().justify_center().child(
+            link("welcome-about", t!("welcome.about"), text::XS, true).on_click(cx.listener(
+                |this, _, _, cx| this.store.update(cx, |store, cx| store.open_dialog(DialogKind::About, cx)),
+            )),
+        );
         let panel = div()
             .flex()
             .flex_col()

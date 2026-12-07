@@ -2,12 +2,15 @@
 //! A region asks for one with [`Store::open_dialog`](crate::store::Store::open_dialog); the main view opens it on
 //! the window's host ([`open`]). A dialog already open is not opened twice.
 
+pub mod about;
 pub mod clash;
 pub mod devices;
 pub mod edit;
 pub mod leave;
 pub mod outputs;
 pub mod question;
+pub mod recovery;
+pub mod relink;
 pub mod settings;
 pub mod stopwatches;
 pub mod waveform;
@@ -17,10 +20,13 @@ use jq_show::CueId;
 
 use crate::store::{Asked, Store};
 use crate::widgets::DialogHost;
+use about::AboutDialog;
 use clash::ClashDialog;
 use devices::DevicesDialog;
 use leave::LeaveDialog;
 use outputs::OutputsDialog;
+use recovery::RecoveryDialog;
+use relink::RelinkDialog;
 use settings::{SettingsDialog, SettingsTab};
 use stopwatches::StopwatchesDialog;
 use waveform::WaveformDialog;
@@ -28,12 +34,16 @@ use waveform::WaveformDialog;
 /// A dialog a region can ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogKind {
+    /// `AboutDialog` (`ui.aboutOpen`), also without a show.
+    About,
     /// `Settings` (`ui.settingsOpen`), at a tab or the first.
     Settings(Option<SettingsTab>),
     /// `OutputsDialog` (`ui.outputsOpen`).
     Outputs,
     /// `DevicesDialog` (`ui.devicesOpen`).
     Devices,
+    /// `RelinkDialog` (`ui.relinkOpen`).
+    Relink,
     /// `StopwatchesDialog` (`ui.stopwatchesOpen`).
     Stopwatches,
     /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
@@ -75,7 +85,21 @@ pub fn ask_waiting(store: &Entity<Store>, host: &Entity<DialogHost>, window: &mu
     }
 }
 
-/// Opens the dialog `kind` on `host`, unless it is open already or no show is.
+/// Opens the recovery question on `host` while the show has an autosave not yet decided on (`ui.view.recovery`),
+/// unless it is open; it closes itself once decided.
+pub fn ask_recovery(store: &Entity<Store>, host: &Entity<DialogHost>, window: &mut Window, cx: &mut App) {
+    let Some(saved_at) = recovery::pending(store.read(cx)) else {
+        return;
+    };
+    if host.read(cx).shows::<RecoveryDialog>() {
+        return;
+    }
+    let store = store.clone();
+    let view = cx.new(|cx| RecoveryDialog::new(store, saved_at, cx));
+    host.update(cx, |host, cx| host.open(view, window, cx));
+}
+
+/// Opens the dialog `kind` on `host`, unless it is open already or (but About) no show is.
 pub fn open(
     kind: DialogKind,
     store: &Entity<Store>,
@@ -83,10 +107,17 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if store.read(cx).show.is_none() {
+    if kind != DialogKind::About && store.read(cx).show.is_none() {
         return;
     }
     match kind {
+        DialogKind::About => {
+            if host.read(cx).shows::<AboutDialog>() {
+                return;
+            }
+            let view = cx.new(|cx| AboutDialog::new(window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
         DialogKind::Settings(tab) => {
             if host.read(cx).shows::<SettingsDialog>() {
                 return;
@@ -109,6 +140,14 @@ pub fn open(
             }
             let (store, weak) = (store.clone(), host.downgrade());
             let view = cx.new(|cx| DevicesDialog::new(store, weak, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::Relink => {
+            if host.read(cx).shows::<RelinkDialog>() {
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| RelinkDialog::new(store, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Stopwatches => {

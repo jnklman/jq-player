@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, Render, SharedString, TestSupportExt, Window, div, px, rgb};
 
 use crate::assets::Icon;
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::media::{self, can_change_folder, copying, missing_files};
@@ -69,16 +70,17 @@ impl Footer {
             })
     }
 
-    /// The `link` button after the status (`variant="link"`): not yet connected to the relink dialog.
-    fn relink(&self) -> impl IntoElement {
+    /// The `link` button after the status (`variant="link"`), opening the relink dialog (`relinkMissing`).
+    fn relink(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let group: SharedString = "relink".into();
         let label = t!("footer.relink");
         button("relink", color::PRIMARY, None)
             .group(group.clone())
             .rounded(radius::XS)
             .accessibility_label(label.clone())
-            // TODO: open the relink dialog (`relinkMissing`) once it is ported.
-            .on_click(|_, _, _| {})
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.store.update(cx, |store, cx| store.open_dialog(DialogKind::Relink, cx))
+            }))
             .child(
                 div()
                     .id("relink-label")
@@ -154,7 +156,7 @@ impl Render for Footer {
                     .child(self.folder(root.into(), foreground))
                     .child(format!("· {}", status(exists, has_show, missing))),
             )
-            .when(missing > 0 && edit && !searching, |this| this.child(self.relink()))
+            .when(missing > 0 && edit && !searching, |this| this.child(self.relink(cx)))
     }
 }
 

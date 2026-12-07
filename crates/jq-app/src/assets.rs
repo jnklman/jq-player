@@ -47,6 +47,7 @@ pub enum Icon {
     Hourglass,
     Info,
     Layout,
+    Link,
     LinkSimple,
     LinkSimpleBreak,
     ListNumbers,
@@ -103,7 +104,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 90] = [
+    const ALL: [Icon; 91] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -141,6 +142,7 @@ impl Icon {
         Icon::Hourglass,
         Icon::Info,
         Icon::Layout,
+        Icon::Link,
         Icon::LinkSimple,
         Icon::LinkSimpleBreak,
         Icon::ListNumbers,
@@ -254,6 +256,7 @@ impl Icon {
             Icon::Hourglass => ph!("hourglass-bold"),
             Icon::Info => ph!("info-bold"),
             Icon::Layout => ph!("layout-bold"),
+            Icon::Link => ph!("link-bold"),
             Icon::LinkSimple => ph!("link-simple-bold"),
             Icon::LinkSimpleBreak => ph!("link-simple-break-bold"),
             Icon::ListNumbers => ph!("list-numbers-bold"),

@@ -50,8 +50,8 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
         let open_label = if now.opening { t!("appmenu.opening") } else { t!("appmenu.open") };
         let save_as_label = if now.saving_as { t!("appmenu.saving") } else { t!("appmenu.save_as") };
         let save_header = header.clone();
-        let (new_store, open_store, save_as_store, quit_store) =
-            (store.clone(), store.clone(), store.clone(), store.clone());
+        let (new_store, open_store, save_as_store, about_store, quit_store) =
+            (store.clone(), store.clone(), store.clone(), store.clone(), store.clone());
         menu.min_width(space(56.0))
             .accessibility_label(t!("appmenu.label"))
             .item(
@@ -84,8 +84,9 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                     .on_click(move |window, cx| shows::save_show_as(&save_as_store, window, cx)),
             )
             .separator()
-            // The About dialog is not ported.
-            .item(MenuItem::new(t!("about.title")).icon(Icon::Info))
+            .item(MenuItem::new(t!("about.title")).icon(Icon::Info).on_click(move |_, cx| {
+                about_store.update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::About, cx))
+            }))
             .item(
                 MenuItem::new(t!("leave.quit"))
                     .icon(Icon::Power)
