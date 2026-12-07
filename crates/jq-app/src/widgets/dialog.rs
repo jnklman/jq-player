@@ -355,8 +355,22 @@ impl Render for DialogHost {
                             close(window, cx);
                         }
                     });
-                // The box's shadow is drawn here, to fade in after it (`reveal`).
-                let popup = div().relative().rounded(radius::XL).child(shown.view.clone());
+                // The box's shadow is drawn here, to fade in after it (`reveal`). A press on the box stays in it (the
+                // overlay behind does not see it); one that no control inside took the focus with (they take it
+                // first, bubbling) gives the focus to the dialog itself, so a text field loses it as on the web.
+                let container = shown.container.clone();
+                let popup = div()
+                    .id(("dialog-popup", key))
+                    .relative()
+                    .rounded(radius::XL)
+                    .occlude()
+                    .on_any_mouse_down(move |_, window, cx| {
+                        if !window.default_prevented() {
+                            window.focus(&container, cx);
+                            window.prevent_default();
+                        }
+                    })
+                    .child(shown.view.clone());
                 let popup = reveal::reveal(popup, Placement::Bottom, &shadow_2xl(), delta);
                 if shown.closing.is_some() {
                     // On its way out: drawn over what is below it, but no longer a dialog, and taking no input.
@@ -410,13 +424,13 @@ impl Render for DialogHost {
 
 /// The dialog's box (`dialog-content.svelte`): `w-[calc(100%-2rem)] max-w-110 max-h-[calc(100%-2rem)] flex flex-col
 /// overflow-hidden rounded-xl border border-border bg-card text-sm text-card-foreground`, `width` wide (its `max-w-*`).
-/// A press on it stays in it. Its `shadow-2xl` is the host's, which fades it in after the box.
+/// A press on it stays in it, and blurs a text field (the host's, around it: the box must not occlude it). Its
+/// `shadow-2xl` is the host's, which fades it in after the box.
 pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> Stateful<Div> {
     let viewport = window.viewport_size();
     let edge = space(4.0) * 2.0;
     div()
         .id(id)
-        .occlude()
         .flex()
         .flex_col()
         .w(width.min(viewport.width - edge))
@@ -609,6 +623,71 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(opened(cx), Some(Some(_))), "the next frame starts it");
+    }
+
+    /// A field inside the box with a plain area beside it.
+    struct Form(FocusHandle);
+
+    impl EventEmitter<DismissEvent> for Form {}
+
+    impl Render for Form {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            dialog_box("form", WIDTH, window)
+                .child(div().id("field").test_support().track_focus(&self.0).h(px(20.0)).w_full())
+                .child(div().id("text").test_support().h(px(20.0)).w_full())
+        }
+    }
+
+    impl DialogView for Form {
+        fn label(&self, _: &App) -> SharedString {
+            "Form".into()
+        }
+
+        fn initial_focus(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+
+        fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+            cx.emit(DismissEvent);
+        }
+    }
+
+    /// A press in the box beside a focused field takes the focus from it to the dialog itself, which stays open.
+    #[gpui_kit::test]
+    fn a_press_beside_a_field_blurs_it(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Main(cx.new(|_| DialogHost::default())));
+        let view = window
+            .update(cx, |main, window, cx| {
+                let view = cx.new(|cx| Form(cx.focus_handle()));
+                main.0.update(cx, |host, cx| host.open(view.clone(), window, cx));
+                view
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let field = view.read_with(cx, |form, _| form.0.clone());
+        let state = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |main, window, cx| {
+                    let host = main.0.read(cx);
+                    (field.is_focused(window), host.control_focused(window, cx), host.is_open())
+                })
+                .unwrap()
+        };
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        assert_eq!(state(cx), (true, true, true));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click("text", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(state(cx), (false, false, true), "the dialog has the focus, and is still open");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click("field", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(state(cx), (true, true, true), "a press on the field still focuses it");
     }
 
     /// A closed dialog is no longer open at once and gives the focus back, but stays drawn, taking no input, until it
