@@ -9,6 +9,7 @@ use jq_backend::channel::Backend;
 use jq_backend::error::Error;
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
+use jq_backend::writer::Writer;
 use jq_core::{Action, SelectionMode};
 use jq_show::CueId;
 
@@ -20,6 +21,7 @@ use crate::layout::{self, Layout, Mode};
 use crate::model::{RunState, ShowModel};
 use crate::notices::{Shelf, WARNING_TIME};
 use crate::selection::{Move, Selection, selection_follows};
+use crate::shows::Leaving;
 
 /// What runs once the view showing an edit has arrived: given the store with that view.
 type AfterEdit = Box<dyn FnOnce(&mut Store, &mut Context<Store>)>;
@@ -43,6 +45,14 @@ pub struct Store {
     after_edit: Vec<(u64, AfterEdit)>,
     /// Questions waiting for the main view to put them on screen (`ui.question`, `ui.clashQuestion`).
     pub asked: Vec<Asked>,
+    /// A show is being picked, created or opened (`ui.openingShow`): one at a time.
+    pub opening: bool,
+    /// The show is being saved as a new one (`ui.savingAs`).
+    pub saving_as: bool,
+    /// Closing the window is being checked or asked about: one question at a time, however often × is clicked.
+    pub quitting: bool,
+    /// Where the settings and autosave writes go, flushed before the program ends.
+    writer: Option<Writer>,
 }
 
 /// A question a region asks the operator, with where its answer goes; a dialog closed without an answer drops the
@@ -52,6 +62,8 @@ pub enum Asked {
     Question(Ask, async_channel::Sender<usize>),
     /// `askClashes`: a choice per clashing file, `None` if cancelled.
     Clashes(Vec<Clash>, async_channel::Sender<Option<Choices>>),
+    /// Whether to leave the show (`ui.leaving`, the `LeaveDialog`).
+    Leave(Leaving),
 }
 
 /// How the cue list scrolls to a row.
@@ -94,7 +106,27 @@ impl Store {
             selection: Selection::default(),
             after_edit: Vec::new(),
             asked: Vec::new(),
+            opening: false,
+            saving_as: false,
+            quitting: false,
+            writer: None,
         }
+    }
+
+    /// With the writer of the settings and autosave, which [`Store::writer`] gives for flushing on exit.
+    pub fn with_writer(mut self, writer: Writer) -> Self {
+        self.writer = Some(writer);
+        self
+    }
+
+    pub fn writer(&self) -> Option<Writer> {
+        self.writer.clone()
+    }
+
+    /// Asks whether to leave the show (`ui.leaving = …`).
+    pub fn leave(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
+        self.asked.push(Asked::Leave(leaving));
+        cx.emit(StoreEvent::Ask);
     }
 
     /// With the web remote's devices, as they are now.
@@ -373,6 +405,11 @@ impl Store {
         self.asked.push(Asked::Clashes(clashes, sender));
         cx.emit(StoreEvent::Ask);
         async move { answer.recv().await.ok().flatten() }
+    }
+
+    /// The way into the show thread's queue, for work that waits for it off the UI thread ("save as").
+    pub fn backend(&self) -> &Backend {
+        &self.backend
     }
 
     /// Fire and forget, like GO from the web UI: the show thread never answers an action.

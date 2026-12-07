@@ -85,6 +85,8 @@ pub struct Started {
     pub peaks: Arc<PeakCache>,
     /// The web remote's devices (the Tauri app's `Registry` state).
     pub registry: remote::Registry,
+    /// The settings and autosave writes, flushed before the program ends.
+    pub writer: Writer,
 }
 
 /// Starts the show thread like the app's setup does (without the startup
@@ -158,9 +160,9 @@ pub fn start() -> Started {
             remote::Remote::new(shared, notify)
         }
     };
-    let services = Services { settings_file, peaks: peaks.clone(), writer, libraries, hub };
+    let services = Services { settings_file, peaks: peaks.clone(), writer: writer.clone(), libraries, hub };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
-    Started { backend: Backend::new(tx), mailbox, wake, peaks, registry }
+    Started { backend: Backend::new(tx), mailbox, wake, peaks, registry, writer }
 }
 
 /// The built web UI (`npm run build` in `app/`), which has the remote page (`remote.html`); the native frontend has

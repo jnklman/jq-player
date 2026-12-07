@@ -4,6 +4,7 @@
 
 pub mod clash;
 pub mod edit;
+pub mod leave;
 pub mod question;
 pub mod settings;
 pub mod stopwatches;
@@ -15,6 +16,7 @@ use jq_show::CueId;
 use crate::store::{Asked, Store};
 use crate::widgets::DialogHost;
 use clash::ClashDialog;
+use leave::LeaveDialog;
 use settings::{SettingsDialog, SettingsTab};
 use stopwatches::StopwatchesDialog;
 use waveform::WaveformDialog;
@@ -30,7 +32,8 @@ pub enum DialogKind {
     Waveform(CueId),
 }
 
-/// Puts the questions waiting in the store on `host` (`ui.question`, `ui.clashQuestion`), each answer to its asker.
+/// Puts the questions waiting in the store on `host` (`ui.question`, `ui.clashQuestion`, `ui.leaving`), each answer
+/// to its asker.
 pub fn ask_waiting(store: &Entity<Store>, host: &Entity<DialogHost>, window: &mut Window, cx: &mut App) {
     let asked = store.update(cx, |store, _| std::mem::take(&mut store.asked));
     for asked in asked {
@@ -54,6 +57,10 @@ pub fn ask_waiting(store: &Entity<Store>, host: &Entity<DialogHost>, window: &mu
                         cx,
                     )
                 });
+                host.update(cx, |host, cx| host.open(view, window, cx));
+            }
+            Asked::Leave(leaving) => {
+                let view = cx.new(|cx| LeaveDialog::new(store.clone(), leaving, cx));
                 host.update(cx, |host, cx| host.open(view, window, cx));
             }
         }

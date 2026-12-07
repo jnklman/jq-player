@@ -55,8 +55,6 @@ pub struct Header {
     should_move: bool,
     /// The last save that worked, for "Saved".
     saved: Option<Instant>,
-    /// A show is being picked or opened (`ui.openingShow`).
-    opening: bool,
     /// Redraws the clock every second.
     _ticker: Task<()>,
 }
@@ -108,32 +106,17 @@ impl Header {
                 }
             }
         });
-        Self { store, should_move: false, saved: None, opening: false, _ticker: ticker }
+        Self { store, should_move: false, saved: None, _ticker: ticker }
     }
 
     fn just_saved(&self) -> bool {
         self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
     }
 
-    /// Picks a show and opens it (the app menu's "Open"), one at a time.
-    fn open_show(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.opening {
-            return;
-        }
-        self.opening = true;
-        cx.notify();
-        let opened = crate::shows::open_show(&self.store, window, cx);
-        cx.spawn(async move |this, cx| {
-            opened.await;
-            let _ = this.update(cx, |this, cx| {
-                this.opening = false;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn save(&mut self, cx: &mut Context<Self>) {
+    /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first, as the web
+    /// UI's field is left before the click (and `commitTyping` before Ctrl+S). "Saved" shows for a moment after.
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::widgets::commit_typing(window, cx);
         let answer = self.store.read(cx).request(Request::Save, cx);
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
@@ -240,7 +223,7 @@ impl Header {
                             .occlude()
                             .accessibility_label(label)
                             .with_tip(Tip::new(tip_text).keys(format!("{ctrl} + S")).side(Side::Bottom))
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
                             .when(controls.dirty, |this| {
                                 // `absolute top-0.5 right-0.5 size-1.5 rounded-full bg-fade ring-2 ring-panel`
                                 this.child(
@@ -515,7 +498,7 @@ impl Render for Header {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let parts = self.parts(window, cx);
         // Also keeps state (which button is hovered).
-        let controls = window_controls(window.is_maximized(), window, cx);
+        let controls = window_controls(&self.store, window.is_maximized(), window, cx);
         let store = self.store.clone();
         let store = store.read(cx);
         let view = store.show.as_ref().map(|show| &show.view);

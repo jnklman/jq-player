@@ -79,12 +79,32 @@ pub fn folder(store: &Entity<Store>, pick: Pick, window: &Window, cx: &mut App) 
     })
 }
 
+/// Lets the operator choose where a new file or folder goes and its name (Tauri's `save` dialog), starting in
+/// `pick.start` with `name` filled in; `None` when cancelled. A picker that cannot open is an error notice.
+pub fn save(
+    store: &Entity<Store>,
+    pick: Pick,
+    name: String,
+    window: &Window,
+    cx: &mut App,
+) -> Task<Option<PathBuf>> {
+    let picked = system::save(pick, name, window, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| match picked.await {
+        Ok(path) => path,
+        Err(text) => {
+            store.update(cx, |store, cx| store.fail_text(text, cx));
+            None
+        }
+    })
+}
+
 #[cfg(target_os = "linux")]
 mod system {
     use std::path::PathBuf;
 
     use ashpd::WindowIdentifier;
-    use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest};
+    use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest, SaveFileRequest};
     use gpui_kit::{App, Task, Window};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -138,6 +158,36 @@ mod system {
             }
         })
     }
+
+    /// The path chosen, `None` when cancelled; the system's text when no picker opens.
+    pub fn save(
+        pick: Pick,
+        name: String,
+        window: &Window,
+        cx: &mut App,
+    ) -> Task<Result<Option<PathBuf>, String>> {
+        let request = SaveFileRequest::default()
+            .identifier(identifier(window))
+            .modal(true)
+            .title(pick.title.as_deref())
+            .current_name(name.as_str());
+        let start = pick.start().map(PathBuf::from);
+        cx.spawn(async move |_| {
+            let request = match start {
+                Some(start) => request.current_folder::<PathBuf>(Some(start)).map_err(|e| e.to_string())?,
+                None => request,
+            };
+            let response = request.send().await.and_then(|request| request.response());
+            match response {
+                Ok(files) => Ok(files
+                    .uris()
+                    .iter()
+                    .find_map(|uri| url::Url::parse(uri.as_str()).ok()?.to_file_path().ok())),
+                Err(ashpd::Error::Response(_)) => Ok(None),
+                Err(e) => Err(e.to_string()),
+            }
+        })
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -175,6 +225,23 @@ mod system {
             };
             Ok(handles.iter().map(|handle| handle.path().to_path_buf()).collect())
         })
+    }
+
+    /// The path chosen, `None` when cancelled.
+    pub fn save(
+        pick: Pick,
+        name: String,
+        window: &Window,
+        cx: &mut App,
+    ) -> Task<Result<Option<PathBuf>, String>> {
+        let mut dialog = AsyncFileDialog::new().set_parent(window).set_file_name(name);
+        if let Some(title) = &pick.title {
+            dialog = dialog.set_title(title);
+        }
+        if let Some(start) = pick.start() {
+            dialog = dialog.set_directory(start);
+        }
+        cx.spawn(async move |_| Ok(dialog.save_file().await.map(|handle| handle.path().to_path_buf())))
     }
 }
 

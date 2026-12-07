@@ -13,7 +13,7 @@ use gpui_kit::{
 use crate::i18n::t;
 use crate::theme::space;
 use crate::widgets::{
-    DIALOG_WIDTH, DialogHost, DialogView, dialog_box, dialog_description, dialog_footer, dialog_header,
+    DialogHost, DialogView, dialog_box, dialog_description, dialog_footer, dialog_header, fit_buttons,
     outline, outline_content, primary,
 };
 
@@ -168,7 +168,9 @@ impl Render for Question {
                     .child(outline_content().child(answer.label.clone()))
             })
             .collect();
-        dialog_box("question", DIALOG_WIDTH, window)
+        let width =
+            fit_buttons(self.answers.iter().map(|answer| (answer.label.as_str(), answer.focus)), window);
+        dialog_box("question", width, window)
             .child(dialog_header(self.title.clone()))
             .child(dialog_description(self.text.clone()))
             .child(dialog_footer().children(buttons))

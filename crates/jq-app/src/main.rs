@@ -92,7 +92,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bridge::Started { backend, mailbox, wake, peaks, registry } = started;
+        let bridge::Started { backend, mailbox, wake, peaks, registry, writer } = started;
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -101,7 +101,7 @@ impl Root {
             Ok(Ok(json)) => ShowModel::parse(&json.to_string()).ok().flatten(),
             _ => None,
         };
-        let store = cx.new(|_| Store::new(backend, show).with_registry(registry));
+        let store = cx.new(|_| Store::new(backend, show).with_registry(registry).with_writer(writer));
         if let Some(error) = failed {
             store.update(cx, |store, cx| store.show_failure(error, cx));
         }
@@ -123,6 +123,13 @@ impl Root {
         window.focus(&focus, cx);
         Store::watch_failures(&store, cx);
         let dialogs = cx.new(|_| DialogHost::default());
+        // Closing the window (Alt+F4, the system's caption button, the window manager) asks first where it would
+        // interrupt something; the program ends from there.
+        let closing = store.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            shows::quit(&closing, window, cx);
+            false
+        });
         let pointer = Rc::new(Cell::new(false));
         let tabbing = pointer.clone();
         let subscriptions = vec![
@@ -216,6 +223,18 @@ impl Root {
         if e.is_held && !key.repeats() {
             return;
         }
+        // The show's own keys: what the focused field holds is sent first.
+        match key {
+            Key::Save => {
+                self.header.update(cx, |header, cx| header.save(window, cx));
+                return;
+            }
+            Key::SaveAs => return shows::save_show_as(&self.store, window, cx),
+            Key::NewShow => return shows::create_show(&self.store, window, cx),
+            Key::OpenShow => return shows::open_show(&self.store, window, cx),
+            Key::Nothing => return,
+            _ => {}
+        }
         // The topmost dialog's own keys: its player, its draft's history.
         let dialogs = self.dialogs.read(cx);
         match key {
@@ -244,7 +263,7 @@ impl Root {
             Key::SelectAll => commands::select_every_cue(store, cx),
             Key::Undo => commands::undo(store, false, cx),
             Key::Redo => commands::undo(store, true, cx),
-            Key::Player => {}
+            Key::Player | Key::Save | Key::SaveAs | Key::NewShow | Key::OpenShow | Key::Nothing => {}
         });
         // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
         if key == Key::Act(jq_core::Action::Panic) && focused == Focused::TextField {
@@ -636,6 +655,73 @@ mod tests {
         cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
         assert_eq!(requests(&rx), [format!("{:?}", Action::Go)]);
         cx.run_until_parked();
+    }
+
+    /// Quitting with unsaved changes asks (the show thread says what would be lost), once however often it is asked
+    /// for, with Cancel focused; Cancel keeps the program. A save that fails keeps the question and the show open.
+    #[gpui_kit::test]
+    fn quitting_with_changes_asks_first(cx: &mut TestAppContext) {
+        use jq_backend::backend::CloseCheck;
+        use jq_backend::error::{AppError, Error};
+
+        let (window, store, rx) = open(cx);
+        let dirty =
+            CloseCheck { show_mode: false, show_mode_locked: false, dirty: true, running: 0, imports: 0 };
+        let quit_and_answer = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| shows::quit(&store, window, cx)).unwrap();
+            let checks: Vec<_> = rx
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::CloseCheck(reply) => Some(reply),
+                    _ => None,
+                })
+                .collect();
+            for reply in &checks {
+                reply.send(Some(dirty)).unwrap();
+            }
+            cx.run_until_parked();
+            checks.len()
+        };
+        assert_eq!(quit_and_answer(cx), 1);
+        assert_eq!(quit_and_answer(cx), 0, "one question at a time");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("leave-cancel").focused(), Some(true));
+            assert!(window.try_find(("leave-choice", 1usize)).is_some(), "save and quit");
+            window.click("leave-cancel", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(widgets::MOTION);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("leave").is_none());
+        })
+        .unwrap();
+        assert!(!store.read_with(cx, |store, _| store.quitting));
+
+        assert_eq!(quit_and_answer(cx), 1);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("leave-choice", 1usize), cx);
+        })
+        .unwrap();
+        let saves: Vec<_> = rx
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::Save(reply) => Some(reply),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(saves.len(), 1);
+        saves[0].send(Err(Error::from(AppError::NoReply))).unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("leave-cancel").is_some(), "the show stays open");
+        })
+        .unwrap();
+        assert_eq!(store.read_with(cx, |store, _| store.notices.shown().len()), 1);
     }
 
     /// A region's question and a choice per clashing file reach the window's dialogs, and their answers the asker.

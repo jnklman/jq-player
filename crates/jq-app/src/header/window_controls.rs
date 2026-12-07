@@ -3,10 +3,12 @@
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, SharedString, Window, WindowControlArea, div, px, rgb};
+use gpui_kit::{App, Div, ElementId, Entity, SharedString, Window, WindowControlArea, div, px, rgb};
 
 use crate::assets::Icon;
 use crate::i18n::t;
+use crate::shows;
+use crate::store::Store;
 use crate::theme::{color, radius, space};
 use crate::widgets::{button, icon};
 
@@ -60,12 +62,13 @@ impl WindowButton {
         }
     }
 
-    /// Closing quits for now; asking first (unsaved changes, running cues: `CloseCheck`) is a later step.
-    fn run(self, window: &mut Window, cx: &mut App) {
+    /// Closing asks first where it would interrupt something ([`shows::quit`]). On Windows the system handles a press
+    /// on the caption buttons and the close comes as the window's own (`on_window_should_close`), to the same end.
+    fn run(self, store: &Entity<Store>, window: &mut Window, cx: &mut App) {
         match self {
             WindowButton::Minimize => window.minimize_window(),
             WindowButton::Zoom => window.zoom_window(),
-            WindowButton::Close => cx.quit(),
+            WindowButton::Close => shows::quit(store, window, cx),
         }
     }
 }
@@ -74,7 +77,7 @@ impl WindowButton {
 /// and its glyph (`size-2.5`, `opacity-0 group-hover:opacity-100` in `text-win-*-fg`). Each button keeps whether the
 /// pointer is over it: gpui-component's `Icon` takes its colour while laid out, before GPUI knows the hovered
 /// group, so the glyph is drawn only while hovered rather than faded in by a group hover.
-pub fn window_controls(maximized: bool, window: &mut Window, cx: &mut App) -> Div {
+pub fn window_controls(store: &Entity<Store>, maximized: bool, window: &mut Window, cx: &mut App) -> Div {
     div().ml(space(4.0)).flex().items_center().gap(space(2.0)).children(WindowButton::ALL.map(|kind| {
         let (hover, glyph_color) = kind.colors();
         let id = SharedString::from(format!("window-{kind:?}"));
@@ -95,7 +98,10 @@ pub fn window_controls(maximized: bool, window: &mut Window, cx: &mut App) -> Di
                     cx.notify();
                 });
             })
-            .on_click(move |_, window, cx| kind.run(window, cx))
+            .on_click({
+                let store = store.clone();
+                move |_, window, cx| kind.run(&store, window, cx)
+            })
             .when(shown, |this| {
                 this.child(
                     div()

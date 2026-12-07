@@ -430,6 +430,32 @@ pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> S
         .text_color(rgb(color::FOREGROUND))
 }
 
+/// The width of a question whose footer holds buttons with these labels (semibold: the primary one's): [`WIDTH`],
+/// or wider where the buttons need it to stay in one row, as long German labels ("Ohne Speichern beenden",
+/// "Speichern und beenden") would wrap the last one to a row of its own. Its text wraps inside that width; a
+/// window too narrow for the row still wraps it ([`dialog_box`] keeps the box inside the window).
+pub fn fit_buttons<'a>(labels: impl IntoIterator<Item = (&'a str, bool)>, window: &Window) -> Pixels {
+    // Each outline or primary button: `px-3` and a 1 px border; `gap-2` between them; the footer's `px-4`; the box's
+    // border.
+    let (button, gap, footer) = (space(3.0) * 2.0 + px(2.0), space(2.0), space(4.0) * 2.0 + px(2.0));
+    let mut needed = footer;
+    for (i, (label, semibold)) in labels.into_iter().enumerate() {
+        let weight = if semibold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+        let run = gpui_kit::TextRun {
+            len: label.len(),
+            font: gpui_kit::Font { weight, ..gpui_kit::font(crate::theme::font::SANS) },
+            color: rgb(color::FOREGROUND).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = window.text_system().shape_line(label.to_owned().into(), text::SM.size, &[run], None);
+        // Rounded up, so a fraction of a pixel never wraps the row.
+        needed += shaped.width.ceil() + button + if i > 0 { gap } else { px(0.0) };
+    }
+    WIDTH.max(needed)
+}
+
 /// The header (`dialog-header.svelte`, with `dialog-title.svelte` in it): `flex min-h-12 shrink-0 items-center
 /// justify-between gap-3 border-b border-border px-4 py-3`, the title `text-sm font-semibold`. Add the
 /// [`close_button`] as a child.

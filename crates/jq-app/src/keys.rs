@@ -1,7 +1,8 @@
 //! The window's global keys, as `app/src/lib/shortcuts.ts` (`onKeydown`) decides them: panic (Esc, fixed), the
 //! fixed keys of the cue list (arrows, Home, End and Ctrl + arrows move the selection, Shift extends it while
 //! editing; Delete deletes while editing and stops the selected cue in show mode), the fixed Ctrl shortcuts of edit
-//! mode (undo, redo, copy, cut, paste, select all) and the actions bound in the settings' key bindings
+//! mode (undo, redo, copy, cut, paste, select all), the show's own (Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+N and
+//! Ctrl+O create and open a show; also from a field, not N and O behind a dialog) and the actions bound in the settings' key bindings
 //! (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the actions on the selected cue, "Go to", …). The main view
 //! takes them before the focused element sees them (capture phase), so a focused control never also acts on them:
 //! a button reached with Tab does not click on Space as well (the web UI's `onKeyup`), and GO does not depend on what
@@ -73,6 +74,16 @@ pub enum Key {
     Redo,
     /// Space for the topmost dialog's player (the waveform dialog's preview).
     Player,
+    /// Ctrl+S.
+    Save,
+    /// Ctrl+Shift+S (nothing in show mode).
+    SaveAs,
+    /// Ctrl+N.
+    NewShow,
+    /// Ctrl+O.
+    OpenShow,
+    /// Taken and left without effect (Ctrl+N and Ctrl+O behind a dialog, which would stay open on another show).
+    Nothing,
 }
 
 impl Key {
@@ -135,6 +146,20 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     // Esc always panics, also with Shift, and no field keeps it.
     if keystroke.key == "escape" && !(ctrl || modifiers.alt) {
         return Some(Key::Act(Action::Panic));
+    }
+    // The show's own keys, from a field too (its text is sent first); not with AltGr (Ctrl+Alt), which types.
+    if ctrl && !modifiers.alt {
+        match keystroke.key.as_str() {
+            "s" => return Some(if modifiers.shift { Key::SaveAs } else { Key::Save }),
+            "n" | "o" if !modifiers.shift => {
+                return Some(match keystroke.key.as_str() {
+                    _ if now.in_dialog => Key::Nothing,
+                    "n" => Key::NewShow,
+                    _ => Key::OpenShow,
+                });
+            }
+            _ => {}
+        }
     }
     let typing = now.focused == Focused::TextField;
     let editing = now.mode == Mode::Edit;
@@ -578,6 +603,22 @@ mod tests {
     }
 
     #[test]
+    fn the_shows_own_keys_work_from_fields_and_not_behind_dialogs() {
+        assert_eq!(key("ctrl-s", Mode::Edit, Focused::TextField), Some(Key::Save));
+        assert_eq!(key("ctrl-s", Mode::Show, Focused::Control), Some(Key::Save));
+        assert_eq!(key("ctrl-shift-s", Mode::Edit, Focused::Control), Some(Key::SaveAs));
+        assert_eq!(key("ctrl-n", Mode::Edit, Focused::TextField), Some(Key::NewShow));
+        assert_eq!(key("ctrl-o", Mode::Show, Focused::Control), Some(Key::OpenShow));
+        assert_eq!(key("ctrl-alt-s", Mode::Edit, Focused::TextField), None, "AltGr types");
+        let mut in_dialog = situation(Mode::Edit, Focused::Control, &[]);
+        in_dialog.in_dialog = true;
+        let take = |name| global_key(&Keystroke::parse(name).unwrap(), &in_dialog);
+        assert_eq!(take("ctrl-o"), Some(Key::Nothing));
+        assert_eq!(take("ctrl-n"), Some(Key::Nothing));
+        assert_eq!(take("ctrl-s"), Some(Key::Save));
+    }
+
+    #[test]
     fn go_panic_and_the_list_keys() {
         assert_eq!(action("space", Mode::Edit, Focused::Control), Some(Action::Go));
         assert_eq!(action("escape", Mode::Edit, Focused::Control), Some(Action::Panic));
@@ -598,14 +639,14 @@ mod tests {
         assert_eq!(action("shift-f", Mode::Show, Focused::Control), None);
         let keys = [
             bind(Chord::new("F12", ""), ControlAction::StopAll),
-            bind(Chord::new("KeyS", "s").ctrl().shift(), ControlAction::PauseAll),
+            bind(Chord::new("KeyP", "p").ctrl().shift(), ControlAction::PauseAll),
             bind(Chord::new("Digit1", "1"), ControlAction::ResumeAll),
         ];
         let take = |name| {
             global_key(&Keystroke::parse(name).unwrap(), &situation(Mode::Show, Focused::Control, &keys))
         };
         assert_eq!(take("f12"), Some(Key::Act(Action::StopAll)));
-        assert_eq!(take("ctrl-shift-s"), Some(Key::Act(Action::PauseAll)));
+        assert_eq!(take("ctrl-shift-p"), Some(Key::Act(Action::PauseAll)));
         assert_eq!(take("1"), Some(Key::Act(Action::ResumeAll)));
         assert_eq!(take("space"), None, "GO only where it is bound");
     }

@@ -33,7 +33,7 @@ pub use controls::{
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, close_button, dialog_body, dialog_box, dialog_description,
-    dialog_footer, dialog_header, dialog_header_with,
+    dialog_footer, dialog_header, dialog_header_with, fit_buttons,
 };
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, field, hint, select,

@@ -87,15 +87,12 @@ hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimu
 and primary buttons.
 
 Open:
-- Entries that need a dialog not ported yet do nothing: New show and Save as (`QuestionDialog`), About, the show
+- Entries that need a dialog not ported yet do nothing: About, the show
   menu's setup rows for outputs and devices (`OutputsDialog`, `DevicesDialog`; the stopwatches row opens its
   dialog) and "clean up media folder" (`QuestionDialog`), "edit layout" (moving panels). The settings button and
   the audio menu's "More settings" (at the device tab) open the settings dialog.
-- Open and Quit are disabled while the web UI would ask first (`LeaveDialog`: unsaved changes, show mode, running
-  cues, files being copied); the close button still quits without asking (`CloseCheck`).
 - Level limits that would change cues are not applied (the web UI asks first); the fields show the old limits again.
 - Panel windows: their two choices in the layout menu are disabled.
-- Keyboard shortcuts Ctrl+N/O/Shift+S (shown in the app menu, not taken).
 
 The web remote's badge (devices connected or waiting, opening the settings at the web remote tab) is done with the
 settings' remote tab.
@@ -326,7 +323,7 @@ web UI leaves out although the backend stops them; switching it to "start" puts 
 entry.
 
 Step 3c's known differences: the editor has no `resize-y` grip; a line wraps only at spaces, where the browser
-also breaks after a hyphen; Ctrl+S does not send the text first (the native app has no Ctrl+S yet); in show mode
+also breaks after a hyphen; in show mode
 the editor is read-only (it can take the focus), where CodeMirror's locked content cannot; the placeholder is in
 gpui-component's muted colour, not `text-dim`.
 
@@ -494,8 +491,27 @@ locale. Not compared on screen with the web UI yet.
 ### Other dialogs — partial
 
 Open: `Welcome` (no show open), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
-`AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`, `LeaveDialog`,
-the remaining uses of `QuestionDialog`, the other file pickers.
+`AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`,
+the remaining uses of `QuestionDialog` ("clean up media folder", level limits that change cues), the other file pickers.
+
+Leaving the show is done (`shows.rs` = `lib/shows.ts` with the Tauri app's `close.rs`, `dialogs/leave.rs` =
+`LeaveDialog.svelte`): New show (the system's save dialog in the shows folder with "New show", then "in the chosen
+folder" / "in a new show folder"), Open, Save as (the save dialog with "<name> copy", then copy or link the media;
+"Saving …" meanwhile; the copying, `jq_backend::save_as`, is shared with the Tauri app now) and Quit, from the app
+menu and Ctrl+N, Ctrl+O, Ctrl+Shift+S (Ctrl+S saves; all four from a field too, its text sent first; N and O do
+nothing behind a dialog). One at a time (`ui.openingShow`), the typed text sent first. Replacing the show and
+closing the window (the close button, Alt+F4, the system's caption button, the window manager: GPUI's
+`on_window_should_close`) ask the show thread what leaving would interrupt (`CloseCheck`, behind the text sent;
+no answer in 2 s counts as cues running) and ask in the `LeaveDialog` where it would: the reasons, Cancel focused,
+"… without saving" and "Save and …" with changes, else "Quit"/"Switch"; Esc cancels with "close first"; a failed save
+is an error notice and keeps the show; one close question however often × is pressed. Before the program ends the
+queued settings and autosave writes are flushed (the native frontend did not wait for them before).
+A question (the leave dialog and `QuestionDialog`) grows wider than its `max-w-110` where its buttons need it to stay
+in one row (`fit_buttons`); the web UI wraps the last of the German leave buttons to a row of its own.
+Known differences: no native question in place of the dialog when the UI hangs (the Tauri app's `ask_natively`: here
+the dialog and the UI share one thread); writes that take longer than 10 s on quitting are left, where the Tauri
+app asks whether to wait longer; replacing the show asks the show thread what it would interrupt, where the web UI
+reads its own copy of the state (the same answer, a moment later). Not yet tried on screen or on Windows.
 
 Done as well: `ClashDialog` (`dialogs/clash.rs`: per file rename / use existing / skip, "for all" with several,
 Cancel, Apply focused, Esc cancels) and questions asked from async flows (`Store::ask`, `Store::ask_clashes`), the
@@ -513,7 +529,7 @@ Note: the panel frame paints its corners in the main window's background; a pane
 ## Keyboard
 
 Done: GO, FADE/PAUSE/STOP ALL, panic, playhead and stop-preview keys from the settings, the selection and
-selected-cue actions, edit shortcuts, Esc closing a menu or dialog first when the settings say so, GO/panic reachable
+selected-cue actions, edit shortcuts, Ctrl+S, Ctrl+Shift+S, Ctrl+N, Ctrl+O, Esc closing a menu or dialog first when the settings say so, GO/panic reachable
 while a menu or dialog is open, the keys a dialog keeps (above), a key field taking every press while it records; Space for the waveform dialog's player and undo/redo of its draft.
 Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
