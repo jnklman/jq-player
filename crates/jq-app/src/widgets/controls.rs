@@ -1,10 +1,11 @@
 //! Buttons, the switch and the toggle group as the web UI draws them (classes of the shadcn components and of
 //! `Header.svelte`). Buttons are [`Button`]s (gpui-base's: focus, keyboard, disabled state, accessibility; drawn as
-//! gpui-component's, with the web UI's focus ring), given the web UI's colours and boxes; they report clicks, what a click does is the caller's. A press on a button is
-//! marked handled (`prevent_default`; a disabled one stops it), so a draggable area around it (the header) does not
-//! move the window. Like a `<button>` in the web UI (`styles.css`), an enabled control shows the pointer cursor, a
-//! disabled one the not-allowed cursor. The switch and the toggle group animate a change as their web originals
-//! do, with gpui-base's value transitions.
+//! gpui-component's, with the web UI's focus ring), given the web UI's colours and boxes; they report clicks, what a
+//! click does is the caller's. A press on a button is marked handled (`prevent_default`; a disabled one stops it), so a
+//! draggable area around it (the header) does not move the window. Like a `<button>` in the web UI (`styles.css`), an
+//! enabled control shows the pointer cursor; a disabled one has the one disabled look of [`crate::theme::DISABLED`]
+//! ([`Button`] draws it for buttons). The switch and the toggle group animate a change as their web originals do, with
+//! gpui-base's value transitions.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use gpui_kit::{
 
 use super::{Button, Colors, icon, reveal_focus};
 use crate::assets::Icon;
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{DISABLED, StyleExt, color, radius, space, text};
 
 /// `duration-200` (switch, the mode toggle's indicator).
 const DURATION_200: Duration = Duration::from_millis(200);
@@ -52,8 +53,9 @@ pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>) -> 
         .cursor_pointer()
 }
 
-/// A small icon button (undo, redo, save in the header): `size-6 rounded-md text-muted-foreground`, on hover
-/// `bg-hover text-fg`; disabled at 60 % without hover. `icon_size`: 1.2 em of the 14 px text, or `size-4`.
+/// A small icon button (undo, redo, save in the header): `size-6 rounded-md text-muted-foreground`, on hover `bg-hover
+/// text-fg`; disabled as every button (the web UI's header fades it to 60 %). `icon_size`: 1.2 em of the 14 px text, or
+/// `size-4`.
 pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enabled: bool) -> Button {
     // The icon's colour follows the hover through a group: the button's own hover colour would fall back to
     // its resting one while pressed. The group's element has an id, so its hover is known while the icon (which
@@ -64,7 +66,6 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enable
         .size(space(6.0))
         .rounded(radius::MD)
         .disabled(!enabled)
-        .when(!enabled, |this| this.opacity(0.6).cursor_not_allowed())
         .child(
             div()
                 .id("icon")
@@ -103,7 +104,7 @@ pub fn pill_button(id: impl Into<ElementId>, glyph: Icon) -> Button {
 
 /// The web UI's plain grey button (`buttonVariants()`, outline): `min-h-8 rounded-lg border border-input
 /// bg-secondary hover:bg-accent`; `px-3` with text, `size-8 text-base` with only an icon ([`outline_icon`]).
-/// Disabled at 45 % (`disabled:opacity-45`), without hover. Its icons are 1.2 em. Text and icons go into one
+/// Disabled at 45 % (`disabled:opacity-45`, drawn by [`Button`]). Its icons are 1.2 em. Text and icons go into one
 /// [`outline_content`].
 pub fn outline(id: impl Into<ElementId>, enabled: bool) -> Button {
     outline_in(id, enabled, color::FOREGROUND)
@@ -130,8 +131,7 @@ fn outline_in(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> Butto
         .bg(rgb(color::SECONDARY))
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
-        .when(enabled, |this| this.cursor_pointer())
-        .when(!enabled, |this| disabled_text(this, foreground).opacity(0.45).cursor_not_allowed())
+        .cursor_pointer()
 }
 
 /// The destructive button (`variant="destructive"`): an [`outline`] button with its text in `text-destructive`.
@@ -162,15 +162,7 @@ pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> B
         .rounded(radius::LG)
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
-        .when(enabled, |this| this.cursor_pointer())
-        .when(!enabled, |this| disabled_text(this, foreground).opacity(0.45).cursor_not_allowed())
-}
-
-/// A disabled button keeps its own text colour (the web UI only fades it, `disabled:opacity-45`): [`Button`]
-/// paints a disabled button's text in `muted_foreground` at 50 % unless the button itself sets a text colour. Only
-/// while disabled, as a text colour of its own would override the variant's `hover_foreground`.
-fn disabled_text(button: Button, foreground: u32) -> Button {
-    button.text_color(rgb(foreground))
+        .cursor_pointer()
 }
 
 /// The primary button (`variant="default"`): `bg-primary font-semibold text-primary-foreground
@@ -190,7 +182,6 @@ pub fn primary(id: impl Into<ElementId>) -> Button {
         .rounded(radius::LG)
         // A custom variant rests at 20 % of its colour: the fill at rest is set here.
         .bg(rgb(color::PRIMARY))
-        // Also while disabled, which [`Button`] would paint in `muted_foreground` (see [`disabled_text`]).
         .text_color(rgb(color::PRIMARY_FOREGROUND))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
@@ -211,7 +202,6 @@ pub fn link(
         .rounded(radius::XS)
         .accessibility_label(label.clone())
         .disabled(!enabled)
-        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
         .child(
             div()
                 .id(ElementId::Name(format!("{id}-label").into()))
@@ -257,8 +247,7 @@ pub fn clear_outline(id: impl Into<ElementId>, foreground: u32, border: u32, ena
         .text_color(rgb(foreground))
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
-        .when(enabled, |this| this.cursor_pointer())
-        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+        .cursor_pointer()
 }
 
 /// [`outline`] with only an icon (`size="icon"`): 32 px square, the icon 1.2 em of `text-base`.
@@ -312,6 +301,31 @@ pub(super) fn focus_ring(corners: Corners<Pixels>, border: Edges<Pixels>, offset
         .rounded_bl(round(corners.bottom_left))
         .border_2()
         .border_color(rgb(color::RING))
+}
+
+/// What a disabled control whose parts are drawn over each other (a thumb on its track, text on a filled button) lays
+/// over itself to fade ([`DISABLED`]): the surface it sits on at the rest of the alpha, over its border box with
+/// `corners` and `border` (as [`focus_ring`]). CSS fades such a control as one layer (`opacity` makes a group); GPUI's
+/// `opacity` fades each part on its own, so a part under another shines through it. Covering the control with its
+/// surface gives the browser's result exactly where that surface is `panel`, which is what panels, dialogs and
+/// popovers are (`bg-card`). A control of one layer (text and icons on nothing, a single box) takes `opacity`.
+///
+/// Painted in a layer of its own ([`layered`]): GPUI paints a box's border after its children, so a child would lie
+/// under the border and leave it at full strength.
+pub(crate) fn scrim(corners: Corners<Pixels>, border: Edges<Pixels>) -> super::Layered {
+    super::layered(
+        div()
+            .absolute()
+            .top(-border.top)
+            .bottom(-border.bottom)
+            .left(-border.left)
+            .right(-border.right)
+            .rounded_tl(corners.top_left)
+            .rounded_tr(corners.top_right)
+            .rounded_br(corners.bottom_right)
+            .rounded_bl(corners.bottom_left)
+            .bg(crate::theme::alpha(color::PANEL, 1.0 - DISABLED)),
+    )
 }
 
 /// [`focus_ring`] around a box with `radius` corners and no border.
@@ -382,9 +396,9 @@ pub(super) fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> Fo
     window.use_keyed_state(ElementId::Name(key.into()), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 
-/// The switch (`switch.svelte`): `h-4 w-7 rounded-full p-0.5`, green when on; `failed` turns the off track red
-/// (keep awake). A change slides the thumb and fades the colours (`transition duration-200`, Tailwind's default
-/// easing); `id` keeps the transitions between frames.
+/// The switch (`switch.svelte`): `h-4 w-7 rounded-full p-0.5`, green when on; `failed` turns the off track red (keep
+/// awake); disabled ([`Switch::disabled`]) faded to [`DISABLED`]. A change slides the thumb and fades the colours
+/// (`transition duration-200`, Tailwind's default easing); `id` keeps the transitions between frames.
 ///
 /// gpui-base's `Switch` gives it its role, state, name (`label`) and keyboard: a Tab stop, Enter switches; Space is
 /// GO (`keys`). A click does not take the focus (the web UI's `releasePointerFocus`) and is not passed on, so a
@@ -430,6 +444,7 @@ pub fn switch(
         .w(space(7.0))
         .p(space(0.5))
         .rounded(radius::FULL)
+        .cursor_pointer()
         .bg(track.0)
         .child(div().size(space(3.0)).rounded(radius::FULL).bg(thumb.0).ml(offset))
         .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0)));
@@ -444,8 +459,11 @@ pub struct Switch {
 }
 
 impl Switch {
+    /// Not switched by a click or key, faded with the not-allowed cursor.
     pub fn disabled(mut self, disabled: bool) -> Self {
-        self.base = self.base.disabled(disabled);
+        self.base = self.base.disabled(disabled).when(disabled, |this| {
+            this.cursor_not_allowed().child(scrim(Corners::all(radius::FULL), Edges::default()))
+        });
         self
     }
 }
@@ -503,8 +521,8 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
     toggle_group_with(id, items, Some(value), ToggleLook::default(), on_change, window, cx)
 }
 
-/// How a [`toggle_group_with`] looks: `size="sm"` (`min-h-7 min-w-7 px-2.5 text-xs`), disabled (at 45 %, nothing
-/// chosen by a click).
+/// How a [`toggle_group_with`] looks: `size="sm"` (`min-h-7 min-w-7 px-2.5 text-xs`), disabled (faded to
+/// [`DISABLED`], its items inert: no Tab stop, nothing chosen).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ToggleLook {
     pub small: bool,
@@ -552,7 +570,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
         })
         .filter(|motion| matches!(motion.status, MotionStatus::Delayed | MotionStatus::Running))
         .map(|motion| motion.value);
-    // GPUI clips to the group's box, not its rounded corners: what touches them rounds itself.
+    // Whatever touches the group's rounded corners rounds itself.
     let inner = radius::LG - px(1.0);
     let measure_frame = {
         let state = state.clone();
@@ -631,6 +649,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
         let ring = focus_visible(&focus[i], window, cx);
         let toggle = BaseToggle::new(("toggle", i))
             .pressed(on)
+            .disabled(disabled)
             .accessibility_label(item.label.clone())
             .track_focus(&focus[i])
             .tab_stop(stop && !disabled)
@@ -696,8 +715,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             .flex()
             .flex_none()
             .items_center()
-            .when(look.disabled, |this| this.opacity(0.45))
-            .overflow_hidden()
+            // Not clipping: the disabled look covers the border too.
             .rounded(radius::LG)
             .border_1()
             .border_color(rgb(color::INPUT))
@@ -722,7 +740,8 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             })
             .child(
                 BaseToggleGroup::new(ElementId::Name(format!("{id}-items").into())).flex().children(toggles),
-            ),
+            )
+            .when(look.disabled, |this| this.child(scrim(Corners::all(radius::LG), Edges::all(px(1.0))))),
     )
 }
 
@@ -735,6 +754,7 @@ mod tests {
 
     struct Group {
         value: bool,
+        disabled: bool,
     }
 
     impl Render for Group {
@@ -748,15 +768,30 @@ mod tests {
                     cx.notify();
                 });
             };
-            toggle_group("group", items, self.value, choose, window, cx).test_support()
+            let look = ToggleLook { small: false, disabled: self.disabled };
+            toggle_group_with("group", items, Some(self.value), look, choose, window, cx).test_support()
         }
+    }
+
+    /// A disabled group's items are announced as disabled, and a click chooses nothing.
+    #[gpui_kit::test]
+    fn a_disabled_group_chooses_nothing(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| Group { value: false, disabled: true });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.within("group").find(("toggle", 1usize)).disabled(), Some(true));
+            window.within("group").click(("toggle", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!window.update(cx, |group, _, _| group.value).unwrap());
     }
 
     /// Only the item under the pointer looks hovered, also after choosing items one after the other with the
     /// pointer: the item that was chosen before keeps no hover from back then.
     #[gpui_kit::test]
     fn hover_follows_the_pointer_across_choices(cx: &mut TestAppContext) {
-        let window = cx.add_window(|_, _| Group { value: false });
+        let window = cx.add_window(|_, _| Group { value: false, disabled: false });
         let hovered = |cx: &mut TestAppContext, i: usize| {
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -789,7 +824,7 @@ mod tests {
     /// The highlight slides only after a change, from the old item towards the new one; not on the first frame.
     #[gpui_kit::test]
     fn the_highlight_slides_on_a_change(cx: &mut TestAppContext) {
-        let window = cx.add_window(|_, _| Group { value: false });
+        let window = cx.add_window(|_, _| Group { value: false, disabled: false });
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.render_frame(cx);

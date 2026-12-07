@@ -33,7 +33,7 @@ use super::popover::{EDGE, room, window_frame};
 use super::reveal::{progress, reveal};
 use super::{icon, tracked};
 use crate::assets::Icon;
-use crate::theme::{StyleExt, color, font as fonts, radius, shadow, space, text};
+use crate::theme::{DISABLED, StyleExt, color, font as fonts, radius, shadow, space, text};
 
 /// Fills a menu each time it opens (and again for a menu that follows an entity).
 type Builder = Rc<dyn Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu>;
@@ -486,7 +486,7 @@ impl Menu {
             .line_height(px(18.0))
             .text_color(rgb(color::FOREGROUND))
             .when(selected, |this| this.bg(rgb(color::ACCENT)).text_color(rgb(color::FOREGROUND)))
-            .when(item.disabled, |this| this.opacity(0.45).cursor_not_allowed())
+            .when(item.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
             .when(!item.disabled, |this| {
                 // Also radio and checkbox items, which the web UI leaves at `cursor-default`: every item picks.
                 this.cursor_pointer()
@@ -608,7 +608,7 @@ impl Menu {
             .text(text::SM)
             .cursor_default()
             .when(highlighted, |this| this.bg(rgb(color::ACCENT)))
-            .when(trigger.disabled, |this| this.opacity(0.45))
+            .when(trigger.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
             .when(!trigger.disabled, |this| {
                 this.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                     this.on_row_hover(Target::Main(ix), *hovered, window);

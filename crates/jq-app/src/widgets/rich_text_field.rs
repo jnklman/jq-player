@@ -10,17 +10,19 @@
 //! (`px-2.5 py-2`) is the editor's own at its default size, inside its scroll area.
 
 use std::rc::Rc;
+use std::time::Instant;
 
+use gpui_kit::base::{A11yDisabledExt, SelectableText};
 use gpui_kit::component::input::{InputEvent, TextDecoration, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Role, SharedString, Subscription,
-    TestSupportExt, Window, div, px, rgb,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels, Role, ScrollHandle,
+    SharedString, Subscription, TestSupportExt, Window, div, px, rgb,
 };
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
 use super::reveal_focus;
-use super::{Tip, TipExt, grouped, icon, layered, outline};
+use super::{HoverBar, Tip, TipExt, grouped, icon, layered, outline, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::rich_text::{Format, editor_highlights, toggle_format};
@@ -87,6 +89,9 @@ pub struct RichTextField {
     /// The text last sent or shown from outside (a different one was typed and not yet sent).
     committed: String,
     on_change: Option<Rc<TextHandler>>,
+    /// The disabled paragraph's scroll position and scrollbar.
+    scroll: ScrollHandle,
+    bar: HoverBar,
     _subscription: Subscription,
 }
 
@@ -106,6 +111,8 @@ impl RichTextField {
             disabled: false,
             committed: String::new(),
             on_change: None,
+            scroll: ScrollHandle::new(),
+            bar: HoverBar::default(),
             _subscription: subscription,
         }
     }
@@ -134,6 +141,10 @@ impl RichTextField {
         if disabled != self.disabled {
             self.disabled = disabled;
             self.editor.update(cx, |editor, cx| editor.set_readonly(disabled, cx));
+            // Disabled, the field shows its text as a paragraph (see `render`); an entry not sent yet goes now.
+            if disabled && self.editor.focus_handle(cx).contains_focused(window, cx) {
+                window.blur(cx);
+            }
             cx.notify();
         }
         let current = self.editor.read(cx).value();
@@ -142,6 +153,8 @@ impl RichTextField {
         }
         self.committed = value.to_owned();
         self.editor.update(cx, |editor, cx| editor.set_value(value.to_owned(), window, cx));
+        // Another text starts at its top in the paragraph too.
+        self.scroll.set_offset(gpui_kit::Point::default());
         self.decorate(cx);
     }
 
@@ -235,20 +248,73 @@ impl Focusable for RichTextField {
 /// The editor's height (`h-72`).
 const HEIGHT: Pixels = px(288.0);
 
+impl RichTextField {
+    /// The disabled field's text: a paragraph in place of the editor, as it shows the text (markers faint) in
+    /// `text-fg-2`, with the editor's padding (`px-2.5 py-2`), scrolling where it is longer than the box (with the hover
+    /// scrollbar of a scroll area, [`HoverBar`], and the gliding wheel). Like the
+    /// text of a disabled `<textarea>` it can be selected and copied, but takes no focus and shows no caret. Announced
+    /// as a disabled text input with the text as its value, as the still box of a disabled text input
+    /// ([`super::text_input`]).
+    fn paragraph(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let value = self.editor.read(cx).value();
+        let content = if value.is_empty() {
+            // `placeholder:text-dim`.
+            div().text_color(rgb(color::DIM)).child(self.placeholder.clone()).into_any_element()
+        } else {
+            SelectableText::new("rich-text-paragraph-text", value.clone())
+                .highlights(editor_highlights(&value))
+                .into_any_element()
+        };
+        let text_ = div()
+            .id("rich-text-paragraph-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(space(2.5))
+            .py(space(2.0))
+            .text_size(text::SM.size)
+            .line_height(text::SM.line)
+            .text_color(rgb(color::FG_2))
+            .cursor_text()
+            .child(content);
+        div()
+            .id("rich-text-paragraph")
+            .role(Role::TextInput)
+            .aria_label(self.name.clone())
+            .aria_value(value.clone())
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(smooth_wheel("rich-text-paragraph-wheel", &self.scroll))
+            .child(text_)
+            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
+            .a11y_disabled(true)
+            .test_support()
+    }
+}
+
 impl Render for RichTextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.editor.focus_handle(cx);
         let key = ("rich-text-focus", self.editor.entity_id().as_u64());
         let ring = !self.disabled && field_focus_visible(key.into(), &focus, window, cx);
         let this = cx.entity().downgrade();
-        let editor = Textarea::new(&self.editor)
-            .appearance(false)
-            .readonly(self.disabled)
-            .aria_label(self.name.clone())
-            .size_full()
-            .text_size(text::SM.size)
-            .line_height(text::SM.line)
-            .text_color(rgb(if self.disabled { color::FG_2 } else { color::FOREGROUND }));
+        let content = if self.disabled {
+            self.paragraph(cx).into_any_element()
+        } else {
+            Textarea::new(&self.editor)
+                .appearance(false)
+                .aria_label(self.name.clone())
+                .size_full()
+                .text_size(text::SM.size)
+                .line_height(text::SM.line)
+                .text_color(rgb(color::FOREGROUND))
+                .into_any_element()
+        };
         let frame = div()
             .id(SharedString::from(format!("rich-text-{}", self.name)))
             .relative()
@@ -259,14 +325,13 @@ impl Render for RichTextField {
             .border_1()
             .border_color(rgb(color::INPUT))
             .bg(rgb(color::BACKGROUND))
-            .when(self.disabled, |this| this.cursor_not_allowed())
             // The formatting keys, before the editor sees them.
             .capture_key_down(move |event, window, cx| {
                 let Some(format) = format_shortcut(event) else { return };
                 cx.stop_propagation();
                 let _ = this.update(cx, |field, cx| field.apply(format, window, cx));
             })
-            .child(editor)
+            .child(content)
             .when(ring, |this| this.child(focus_outline_bordered(radius::LG, 1.0)))
             .test_support();
         div().flex().flex_col().gap(space(2.0)).child(self.bar(cx)).child(reveal_focus(&focus, frame))
@@ -297,5 +362,37 @@ mod tests {
         assert_eq!(press("ctrl-shift-b"), None);
         assert_eq!(press("ctrl-alt-b"), None);
         assert_eq!(press("b"), None);
+    }
+
+    /// A disabled field shows its text as a paragraph, announced as a disabled text input, and gives up the focus
+    /// it had (no caret); enabled again, the editor is back.
+    #[gpui_kit::test]
+    fn a_disabled_field_is_a_paragraph(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| RichTextField::new("Notes", window, cx));
+        window
+            .update(cx, |field, window, cx| {
+                field.show("**Cue**", "", false, window, cx);
+                field.editor.focus_handle(cx).focus(window, cx);
+            })
+            .unwrap();
+        window.update(cx, |field, window, cx| field.show("**Cue**", "", true, window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let paragraph = window.find("rich-text-paragraph");
+            assert_eq!(
+                (paragraph.role(), paragraph.disabled(), paragraph.value()),
+                (Some(Role::TextInput), Some(true), Some("**Cue**"))
+            );
+            assert!(window.focused(cx).is_none());
+        })
+        .unwrap();
+        window.update(cx, |field, window, cx| field.show("**Cue**", "", false, window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("rich-text-paragraph").is_none());
+        })
+        .unwrap();
     }
 }

@@ -1,16 +1,16 @@
 //! The slider with a button that swaps it for a number field (`components/fields/SliderField.svelte` over
-//! `slider.svelte`): to enter an exact value. The choice holds for this field only. The number field works in the
-//! units it shows, which need not be the slider's (a fader position against dB).
+//! `slider.svelte`): to enter an exact value. The choice holds for this field only. The number field works in the units
+//! it shows, which need not be the slider's (a fader position against dB).
 //!
-//! The slider is gpui-base's unstyled `Slider` with its track, indicator and thumb (role, value, keyboard: the
-//! arrows step, Page Up/Down ten steps, Home/End to the ends; Space stays GO), drawn as shadcn's: a `h-1` track in
-//! `bg-muted` with the range in `bg-primary` up to the thumb, the thumb `size-3 rounded-full bg-fg`, a little larger
-//! while dragged (`active:scale-115`, here the size: GPUI cannot scale), at 50 % when disabled. As bits-ui's
-//! `thumbPositioning="contain"`, the thumb stays inside the track: the indicator that maps the pointer is inset by
-//! half a thumb on either side. While the pointer is over the slider or the thumb is dragged, a tooltip over the
-//! thumb shows the value (`keepOpen`); a double click puts the value back to `reset`. Not gpui-component's `Slider`:
-//! its thumb is a ring in the bar's colour with a halo that grows on hover, hidden when disabled, and it has no
-//! tooltip or reset.
+//! The slider is gpui-base's unstyled `Slider` with its track, indicator and thumb (role, value, keyboard: the arrows
+//! step, Page Up/Down ten steps, Home/End to the ends; Space stays GO), drawn as shadcn's: a `h-1` track in `bg-muted`
+//! with the range in `bg-primary` up to the thumb, the thumb `size-3 rounded-full bg-fg`, a little larger while dragged
+//! (`active:scale-115`, here the size: GPUI cannot scale), faded when disabled (`theme::DISABLED`). As bits-ui's
+//! `thumbPositioning="contain"`, the thumb stays inside the track: the indicator that maps the pointer is inset by half
+//! a thumb on either side. While the pointer is over the slider or the thumb is dragged (not while disabled), a tooltip
+//! over the thumb shows the value (`keepOpen`); a double click puts the value back to `reset`. Not gpui-component's
+//! `Slider`: its thumb is a ring in the bar's colour with a halo that grows on hover, hidden when disabled, and it has
+//! no tooltip or reset.
 //!
 //! A drag reports each value as it goes ([`SliderField::on_change`], the inspector's live set) and the value it
 //! ends on ([`SliderField::on_commit`]); a step from the keyboard is both at once.
@@ -27,8 +27,9 @@ use gpui_kit::{
     App, Bounds, Context, ElementId, Entity, FocusHandle, MouseButton, MouseDownEvent, SharedString,
     Subscription, TestSupportExt, Window, div, point, px, relative, rgb, size,
 };
+use gpui_kit::{Corners, Edges};
 
-use super::controls::{EASE_IN_OUT, focus_outline, focus_visible, ghost};
+use super::controls::{EASE_IN_OUT, focus_outline, focus_visible, ghost, scrim};
 use super::{NumberField, NumberSpec, Tip, TipExt, icon, pinned, reveal_focus};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -249,7 +250,7 @@ impl SliderField {
         let thumb = if self.dragging { THUMB_PRESSED } else { THUMB };
         let thumb = transition(key, px(thumb), Transition::new(PRESS).easing(EASE_IN_OUT), window, cx);
         let ring = focus_visible(&self.focus, window, cx);
-        let tip = (self.hovered || self.dragging) && bounds.size.width > px(0.0);
+        let tip = !disabled && (self.hovered || self.dragging) && bounds.size.width > px(0.0);
         let tip = tip.then(|| {
             // The thumb's box: its middle at the value along the indicator, which is half a thumb inside the track.
             let middle = point(bounds.left() + bounds.size.width * percentage, bounds.center().y);
@@ -269,7 +270,7 @@ impl SliderField {
             .w_full()
             .min_h(space(8.0))
             .items_center()
-            .when(disabled, |this| this.opacity(0.5))
+            .when(disabled, |this| this.cursor_not_allowed())
             .child(
                 SliderTrack::new(&self.state)
                     .disabled(disabled)
@@ -318,7 +319,9 @@ impl SliderField {
                                     .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0))),
                             ),
                     ),
-            );
+            )
+            // The thumb lies on the track.
+            .when(disabled, |this| this.child(scrim(Corners::default(), Edges::default())));
         div()
             .id("slider")
             .flex()

@@ -82,7 +82,6 @@ pub fn edit_footer_status<V: 'static>(
         .px(space(3.0))
         .accessibility_label(label.clone())
         .disabled(!enabled)
-        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
         .on_click(cx.listener(move |this, _, window, cx| apply(this, window, cx)))
         .child(outline_content().child(label));
     // The tooltip explains the disabled button, so it sits on a wrapper.

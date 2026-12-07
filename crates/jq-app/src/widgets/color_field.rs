@@ -26,12 +26,13 @@ use gpui_kit::{
     ScrollHandle, SharedString, Subscription, Task, TestSupportExt, Window, canvas, div, hsla,
     linear_color_stop, linear_gradient, point, px, rgb,
 };
+use gpui_kit::{Corners, Edges};
 
-use super::controls::{focus_outline, focus_visible};
+use super::controls::{focus_outline, focus_visible, scrim};
 use super::popover::scrolling_panel;
 use super::{field, hint, outline, outline_content, text_input};
 use crate::i18n::t;
-use crate::theme::{color, radius, space};
+use crate::theme::{DISABLED, color, radius, space};
 
 /// What the field calls with a new colour (`None`: none).
 type OnChange = Rc<dyn Fn(Option<String>, &mut App)>;
@@ -394,7 +395,7 @@ impl ColorField {
             .w_full()
             .h(px(AREA_HEIGHT))
             .rounded(corner)
-            .when(self.disabled, |this| this.opacity(0.5))
+            .when(self.disabled, |this| this.cursor_not_allowed())
             // The hue a pixel inside the gradients over it: where layers of the same rounded shape are stacked, the
             // corners' antialiased pixels let the lower one show through, a bright fringe under the black.
             .child(div().absolute().inset(px(1.0)).rounded(corner - px(1.0)).bg(pure))
@@ -420,6 +421,8 @@ impl ColorField {
                     .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0))),
             )
             .child(tracker)
+            // Gradients, frame and handle lie on each other.
+            .when(self.disabled, |this| this.child(scrim(Corners::all(corner), Edges::default())))
             .when(!self.disabled, |this| {
                 this.cursor_crosshair()
                     .on_mouse_down(
@@ -478,7 +481,7 @@ impl ColorField {
             .w_full()
             .min_h(px(HANDLE + 2.0))
             .items_center()
-            .when(disabled, |this| this.opacity(0.5))
+            .when(disabled, |this| this.cursor_not_allowed())
             .child(
                 SliderTrack::new(&self.hue)
                     .disabled(disabled)
@@ -517,6 +520,8 @@ impl ColorField {
                             ),
                     ),
             )
+            // The handle lies on the rainbow.
+            .when(disabled, |this| this.child(scrim(Corners::all(radius::FULL), Edges::default())))
     }
 }
 
@@ -619,8 +624,12 @@ impl Render for ColorField {
                         } else {
                             Hsla::transparent_black()
                         })
-                        .when(!self.disabled, |this| {
-                            this.cursor_pointer().hover(|style| style.border_color(rgb(color::FG_2)))
+                        .map(|this| {
+                            if self.disabled {
+                                this.opacity(DISABLED).cursor_not_allowed()
+                            } else {
+                                this.cursor_pointer().hover(|style| style.border_color(rgb(color::FG_2)))
+                            }
                         })
                         .on_click(move |color, _, window, cx| {
                             let _ = target.update(cx, |this, cx| this.send(Some(hex_of(color)), window, cx));

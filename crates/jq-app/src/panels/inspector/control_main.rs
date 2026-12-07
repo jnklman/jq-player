@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ElementId, Entity, MouseButton, ScrollHandle, SharedString, TestSupportExt, Window, div, px, rgb,
@@ -28,7 +28,7 @@ use crate::options::output_choices;
 use crate::store::Store;
 use crate::theme::{color, font, radius, space, text};
 use crate::widgets::{
-    Choice, HoverBar, checkbox_with, hint, icon, link, reveal_focus, scroll_scope, select, smooth_wheel,
+    Choice, HoverBar, checkbox_with, hint, icon, link, scroll_scope, select, smooth_wheel, text_input,
     with_missing,
 };
 
@@ -294,30 +294,22 @@ fn chosen_row(
     });
     // `border-b border-line`, the icon at `left-2.5` in `text-xs text-dim`, the input `min-h-7 rounded-none border-0
     // bg-transparent pl-7 text-xs`.
-    let filter_focus = gpui_kit::Focusable::focus_handle(&filter, cx);
     let search = div()
         .relative()
         .border_b_1()
         .border_color(rgb(color::LINE))
-        // `Input::h` sizes only a multi-line input; the frame's own height is the style's.
-        .child(reveal_focus(
-            &filter_focus,
-            Styled::h(
-                Input::new(&filter)
-                    .aria_label(t!("control_main.filter_cues"))
-                    .disabled(rows.locked)
-                    .bordered(false)
-                    .focus_bordered(false)
-                    .w_full()
-                    .py_0()
-                    .rounded(px(0.0))
-                    .pl(space(7.0))
-                    .pr(space(2.5))
-                    .bg(gpui_kit::transparent_black())
-                    .text_size(text::XS.size),
-                space(7.0),
-            ),
-        ))
+        .child(
+            text_input(&filter, rows.locked)
+                .aria_label(t!("control_main.filter_cues"))
+                .bordered(false)
+                .h(space(7.0))
+                .py_0()
+                .rounded(px(0.0))
+                .pl(space(7.0))
+                .pr(space(2.5))
+                .bg(gpui_kit::transparent_black())
+                .text_size(text::XS.size),
+        )
         .child(
             div()
                 .absolute()

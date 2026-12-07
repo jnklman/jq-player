@@ -18,9 +18,10 @@ use gpui_kit::{
     App, Context, FocusHandle, Global, KeyDownEvent, SharedString, Subscription, Window, div, px, rgb,
     transparent_black,
 };
+use gpui_kit::{Corners, Edges};
 use jq_show::Chord;
 
-use super::controls::focus_outline_bordered;
+use super::controls::{focus_outline_bordered, scrim};
 use super::{field_focus_visible, reveal_focus};
 use super::{ghost, icon};
 use crate::assets::Icon;
@@ -233,9 +234,10 @@ impl Render for KeyCapture {
                     })
                 }
             })
-            .when(enabled, |this| this.cursor_pointer())
-            .when(!enabled, |this| this.opacity(0.4).cursor_not_allowed())
+            .map(|this| if enabled { this.cursor_pointer() } else { this.cursor_not_allowed() })
             .child(content)
+            // Its keys are boxes with text on them.
+            .when(!enabled, |this| this.child(scrim(Corners::all(radius::MD), Edges::all(px(1.0)))))
             .when(ring, |this| this.child(focus_outline_bordered(radius::MD, 0.0)));
         let field = reveal_focus(&self.focus, field);
         let field = div()

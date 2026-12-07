@@ -88,6 +88,20 @@ pub fn alpha(color: u32, opacity: f32) -> Hsla {
     color
 }
 
+/// How strong a disabled control is drawn (`disabled:opacity-45`). Every control has one disabled look, whatever its
+/// web original did (40 to 60 %):
+/// - a control that acts (button, toggle, switch, checkbox, menu item, slider, colour picker, key capture) fades as a
+///   whole to this opacity, as one layer (`widgets::controls::scrim` where its parts lie on each other); a label beside
+///   it (a checkbox's or switch's sentence) stays as it is;
+/// - a field that holds a value (text and number input, select, rich text) keeps its box at full strength and turns
+///   its text `fg-2` (`disabled:text-fg-2`), so a locked inspector or dialog still reads well.
+///
+/// Both show the not-allowed cursor over the control and its label, have no hover or pressed look, take no focus and
+/// show no tooltip of their own (one that says why the control is disabled goes on a wrapper). The rich text field
+/// shows its text as a paragraph instead of its editor: selectable with the pointer (the text cursor over it), no
+/// focus, no caret.
+pub const DISABLED: f32 = 0.45;
+
 /// `color` at `opacity` (0–1) over the opaque `under`, as one solid colour (`0xrrggbb`): what the browser shows where
 /// CSS `opacity` fades an element as a whole. GPUI's `opacity` fades each layer of an element on its own, so layers
 /// under the top one (a shadow) show through it; drawing the faded colours instead avoids that.

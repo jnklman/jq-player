@@ -515,10 +515,19 @@ selected-cue actions, edit shortcuts, Esc closing a menu or dialog first when th
 while a menu or dialog is open, the keys a dialog keeps (above), a key field taking every press while it records; Space for the waveform dialog's player and undo/redo of its draft.
 Open: cue hotkeys, keys inside dialogs and fields of later regions.
 
-## Across regions — open
+## Across regions
 
-- Disabled states need to be refined: they are inconsistent in parts (opacity, text colour, cursor, focusability
-  and how a locked show mode shows differ between widgets and regions); bring them in line with the web UI's.
+Done: one disabled look for every control (`theme::DISABLED`), deliberately more uniform than the web UI's (which
+fades by 40 to 60 % and leaves some cursors and labels as they are): a control that acts (button, toggle group,
+switch, checkbox box, menu item and submenu, slider, colour picker, key capture) fades as a whole to 45 %; a field with
+a value (text and number input, select, rich text, the inspector's cue filter) keeps its box and turns its text
+`fg-2`. Both show the not-allowed cursor, also over a checkbox's or switch row's label, which stays unfaded; no hover,
+press, focus or tooltip of their own; the rich text shows a selectable paragraph (`SelectableText`) in place of its editor. Buttons draw it themselves (`widgets::Button`,
+`Button::field` for a select's trigger); callers only say `disabled`. GPUI's `opacity` fades each part of an element
+on its own, so where parts lie on each other (a slider's thumb on its track, a switch, a checkbox, the toggle group,
+a filled button's text, the colour picker, key capture) the control is covered by its surface (`panel`) at 55 %
+instead (`controls::scrim`, in a layer of its own, as GPUI paints a border after the children), which is what the
+browser draws on panels, dialogs and popovers.
 
 ## Outside the UI — open
 

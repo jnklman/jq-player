@@ -19,14 +19,12 @@ use gpui_kit::{
 };
 
 use super::controls::{EASE_IN_OUT, focus_handle, focus_outline, focus_visible};
-use crate::theme::{StyleExt, color, over, radius, space, text};
+use crate::theme::{DISABLED, StyleExt, color, over, radius, space, text};
 
 /// `duration-100`.
 const PRESS: Duration = Duration::from_millis(100);
 /// How far the button sinks, the height of its ledge (`translate-y-1`, `0_4px_0`).
 const LEDGE: f32 = 4.0;
-/// `disabled:opacity-45`.
-const DISABLED: f32 = 0.45;
 
 /// A transport button's colours: face, text and ledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

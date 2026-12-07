@@ -335,7 +335,7 @@ fn ghost_text(id: impl Into<ElementId>, label: String) -> crate::widgets::Button
         .child(outline_content().text(text::XS).child(label))
 }
 
-/// The `sm` primary button (`min-h-7 rounded-md px-2.5 text-xs`), disabled at 45 %.
+/// The `sm` primary button (`min-h-7 rounded-md px-2.5 text-xs`).
 fn primary_small(id: impl Into<ElementId>, label: String, enabled: bool) -> crate::widgets::Button {
     let label: SharedString = label.into();
     primary(id)
@@ -344,7 +344,6 @@ fn primary_small(id: impl Into<ElementId>, label: String, enabled: bool) -> crat
         .rounded(radius::MD)
         .accessibility_label(label.clone())
         .disabled(!enabled)
-        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
         .child(outline_content().text(text::XS).child(label))
 }
 

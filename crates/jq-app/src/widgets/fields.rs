@@ -16,12 +16,12 @@ use super::{Button, Colors};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, Focusable, IntoElement,
-    MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription, TestSupportExt, TextAlign,
-    Window, div, px, rgb,
+    Anchor, AnyElement, App, Context, Corners, Div, Edges, ElementId, Entity, EventEmitter, Focusable,
+    IntoElement, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription, TestSupportExt,
+    TextAlign, Window, div, px, rgb,
 };
 
-use super::controls::clickable;
+use super::controls::{clickable, scrim};
 use super::{MenuExt, MenuItem, MenuTrigger, icon, reveal_focus};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -48,7 +48,8 @@ pub fn hint(text_: impl Into<SharedString>) -> Div {
 
 /// A checkbox with its label, the whole row one control (as the web UI's `<Label class={check}>` around it):
 /// `size-4 rounded-sm border border-input bg-background`, checked `border-primary bg-primary` with a `size-3` check,
-/// disabled at 60 %. gpui-base's `Checkbox` gives it role, state, name, focus and Enter.
+/// disabled with the box faded (under a [`scrim`]) to [`DISABLED`] (the web UI: 60 %) and the label as it is, the not-allowed cursor over
+/// both. gpui-base's `Checkbox` gives it role, state, name, focus and Enter.
 pub fn checkbox(
     id: impl Into<ElementId>,
     checked: bool,
@@ -81,8 +82,8 @@ pub fn checkbox_with(
         .border_color(rgb(if checked { color::PRIMARY } else { color::INPUT }))
         .bg(rgb(if checked { color::PRIMARY } else { color::BACKGROUND }))
         .text_color(rgb(color::PRIMARY_FOREGROUND))
-        .when(disabled, |this| this.opacity(0.6))
-        .when(checked, |this| this.child(icon(Icon::Check, px(12.0))));
+        .when(checked, |this| this.child(icon(Icon::Check, px(12.0))))
+        .when(disabled, |this| this.child(scrim(Corners::all(radius::SM), Edges::all(px(1.0)))));
     let base = BaseCheckbox::new(id.clone())
         .checked(checked)
         .disabled(disabled)
@@ -98,7 +99,7 @@ pub fn checkbox_with(
         .text_size(px(13.0))
         .line_height(px(13.0 * 20.0 / 14.0))
         .text_color(rgb(color::FG_2))
-        .when(!disabled, |this| this.cursor_pointer())
+        .map(|this| if disabled { this.cursor_not_allowed() } else { this.cursor_pointer() })
         .child(indicator)
         .child(content);
     Check { id, base }
@@ -196,6 +197,7 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
         )
         .accessibility_label(name.clone())
         .disabled(disabled)
+        .field()
         .h_auto()
         .min_h(space(8.0))
         .w_full()
@@ -207,10 +209,8 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
         // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
         // is set here, so the trigger looks the same hovered or not (no `hover:` in `SimpleSelect`).
         .bg(rgb(color::BACKGROUND))
-        // A disabled button draws its text in `muted-foreground` at half its alpha; `disabled:text-fg-2`.
-        .when(disabled, |this| this.text_color(rgb(color::FG_2)))
         .font_weight(gpui_kit::FontWeight::NORMAL)
-        .when(!disabled, |this| this.cursor_pointer())
+        .cursor_pointer()
         .child(
             div()
                 .flex()
@@ -262,6 +262,7 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
         state: state.clone(),
         disabled,
         readonly: false,
+        bordered: true,
         style: StyleRefinement::default(),
         label: None,
         suffix: None,
@@ -274,13 +275,16 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
 /// Built by hand for the disabled state: gpui-base draws a disabled input's text, placeholder and suffix at half
 /// their alpha, which no colour given to it can undo, where the web UI's disabled input only turns its text
 /// `text-fg-2` (`disabled:text-fg-2`, a locked inspector or dialog reads at full strength). The still box is what a
-/// disabled `<input>` is: not focusable, its text not selectable (`select-none`), announced as a disabled text input.
+/// disabled `<input>` is: not focusable, its text not selectable (`select-none`), the not-allowed cursor over it,
+/// announced as a disabled text input.
 #[derive(IntoElement)]
 pub struct TextBox {
     state: Entity<InputState>,
     disabled: bool,
     /// Focusable and selectable, not changeable (`readonly`).
     readonly: bool,
+    /// The input's border and focus border (`border-0` turns both off).
+    bordered: bool,
     style: StyleRefinement,
     label: Option<SharedString>,
     suffix: Option<AnyElement>,
@@ -305,6 +309,12 @@ impl TextBox {
         self
     }
 
+    /// Without the border and its focus colour (`border-0`, a filter that is part of its panel).
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.bordered = bordered;
+        self
+    }
+
     /// What goes at the box's right end (a number field's arrows and unit).
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
@@ -320,7 +330,8 @@ impl RenderOnce for TextBox {
             let ring = super::controls::field_focus_visible(key.into(), &focus, window, cx);
             let mut input = Input::new(&self.state)
                 .readonly(self.readonly)
-                .focus_bordered(ring)
+                .bordered(self.bordered)
+                .focus_bordered(ring && self.bordered)
                 .h(space(8.0))
                 .w_full()
                 .rounded(radius::LG)
@@ -352,12 +363,12 @@ impl RenderOnce for TextBox {
             .w_full()
             .overflow_hidden()
             .rounded(radius::LG)
-            .border_1()
-            .border_color(rgb(color::INPUT))
+            .when(self.bordered, |this| this.border_1().border_color(rgb(color::INPUT)))
             .px(space(2.5))
             .bg(rgb(color::BACKGROUND))
             .text_size(text::SM.size)
-            .whitespace_nowrap();
+            .whitespace_nowrap()
+            .cursor_not_allowed();
         still.style().refine(&self.style);
         still
             // `disabled:text-fg-2` wins over the field's own colour (the cue number's `text-primary`).

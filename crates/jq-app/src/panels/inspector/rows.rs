@@ -404,7 +404,7 @@ pub fn switch_line(
         .gap(space(2.0))
         .text(text::arbitrary(13.0))
         .text_color(rgb(color::FG_2))
-        .when(!locked, |this| this.cursor_pointer())
+        .map(|this| if locked { this.cursor_not_allowed() } else { this.cursor_pointer() })
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| {
             if !locked {

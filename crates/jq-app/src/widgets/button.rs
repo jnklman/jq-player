@@ -15,6 +15,11 @@
 //! The caller's style refines the root over those defaults, also while selected or disabled; hover and press colours
 //! win over it, as in gpui-component. Only its overflow is dropped: the root never clips (the content box does), or
 //! the ring would be cut off.
+//!
+//! Disabled, the button keeps its resting look and fades as a whole to [`DISABLED`] (one with a fill of its own under
+//! a [`scrim`](super::controls::scrim), so the fill does not shine through its text), with the not-allowed cursor over
+//! whatever cursor the caller gave, no hover, no press and no tooltip; a button that shows a field's value (a select's
+//! trigger, [`Button::field`]) keeps its strength instead. The callers set no disabled look of their own.
 
 use std::rc::Rc;
 
@@ -24,11 +29,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AbsoluteLength, AnyElement, App, ClickEvent, Corners, Edges, ElementId, FocusHandle, Hsla, Interactivity,
     MouseButton, Pixels, Refineable, SharedString, StyleRefinement, TestSupportExt, Window, accesskit, div,
-    relative,
+    relative, rgb,
 };
 
 use super::controls::{focus_ring, focus_visible};
 use super::{layered, reveal_focus};
+use crate::theme::DISABLED;
 
 type HoverHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -87,6 +93,8 @@ pub struct Button {
     colors: Colors,
     children: Vec<AnyElement>,
     disabled: bool,
+    /// Disabled, it reads as a field (see [`Button::field`]).
+    field: bool,
     selected: bool,
     /// The menu or popover it opens is open: drawn as selected.
     open: bool,
@@ -105,6 +113,7 @@ impl Button {
             colors: Colors::default(),
             children: Vec::new(),
             disabled: false,
+            field: false,
             selected: false,
             open: false,
             toggled: None,
@@ -115,6 +124,13 @@ impl Button {
     /// The corner radius on all corners (`rounded_l` and the like refine single ones over it).
     pub fn rounded(mut self, radius: Pixels) -> Self {
         self.rounded = Some(radius);
+        self
+    }
+
+    /// A button that shows a field's value (a select's trigger): disabled, it is not faded but keeps its box and turns
+    /// its text `fg-2` (`disabled:text-fg-2`), as a disabled text input does.
+    pub fn field(mut self) -> Self {
+        self.field = true;
         self
     }
 
@@ -190,9 +206,7 @@ impl RenderOnce for Button {
         let hover = colors.hover.unwrap_or(transparent);
         let active = colors.active.unwrap_or(transparent);
         let hover_foreground = colors.hover_foreground.unwrap_or(foreground);
-        let (fill, border, text) = if disabled {
-            (color.opacity(0.15), color.opacity(0.15), theme.muted_foreground.opacity(0.5))
-        } else if selected {
+        let (fill, border, text) = if selected {
             (active, color, foreground)
         } else {
             (color.mix_oklab(transparent, 0.2), color, foreground)
@@ -220,6 +234,21 @@ impl RenderOnce for Button {
         base.style().overflow = Default::default();
         let rem = window.rem_size();
         let (corners, edges) = frame(base.style(), rem);
+        // Disabled: a field's text in `fg-2`; a filled button under the scrim (its text and icons lie on the fill),
+        // one on no fill of its own faded.
+        let mut scrim = None;
+        if disabled {
+            base = base.cursor_not_allowed();
+            let fill =
+                base.style().background.as_ref().and_then(|fill| fill.color()).and_then(|bg| bg.as_solid());
+            if self.field {
+                base = base.text_color(rgb(crate::theme::color::FG_2));
+            } else if fill.is_some_and(|fill| fill.is_opaque()) {
+                scrim = Some(super::controls::scrim(corners, edges));
+            } else {
+                base = base.opacity(DISABLED);
+            }
+        }
         let ring = focus_visible(&focus, window, cx)
             .then(|| focus_ring(corners, edges, 1.0).id("focus-ring").test_support());
 
@@ -261,6 +290,7 @@ impl RenderOnce for Button {
                 this.aria_toggled(if toggled { accesskit::Toggled::True } else { accesskit::Toggled::False })
             })
             .child(content)
+            .children(scrim)
             .when_some(ring, |this, ring| this.child(layered(ring)));
         reveal_focus(&focus, button)
     }

@@ -317,7 +317,6 @@ impl WaveformDialog {
                 .accessibility_label(label.clone())
                 .toggled(preview.is_some())
                 .disabled(!preview_set)
-                .when(!preview_set, |this| this.opacity(0.45).cursor_not_allowed())
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))
                 .child(outline_content().child(small(glyph)).child(label)),
         );
