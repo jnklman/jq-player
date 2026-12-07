@@ -481,7 +481,9 @@ impl Header {
                     Toggle { value: Mode::Show, label: t!("header.show").into() },
                 ],
                 mode,
-                move |mode, _, cx| {
+                move |mode, window, cx| {
+                    // What a field holds goes first: in show mode the backend would refuse it.
+                    crate::widgets::commit_typing(window, cx);
                     store.read(cx).send(|reply| Request::SetShowMode(mode == Mode::Show, reply), cx);
                 },
                 window,

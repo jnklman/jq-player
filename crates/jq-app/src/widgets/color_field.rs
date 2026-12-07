@@ -199,8 +199,10 @@ impl ColorField {
     ) -> Self {
         let shown = value.clone().unwrap_or_default();
         let hex = cx.new(|cx| InputState::new(window, cx).default_value(shown));
-        let typed = cx.subscribe_in(&hex, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+        let typed = cx.subscribe_in(&hex, window, |this, hex, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                || super::sends_on_blur(hex.entity_id(), event, Self::typed, cx)
+            {
                 this.typed(window, cx);
             }
         });

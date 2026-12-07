@@ -22,7 +22,7 @@ use gpui_kit::{
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
 use super::reveal_focus;
-use super::{HoverBar, Tip, TipExt, grouped, icon, layered, outline, smooth_wheel};
+use super::{HoverBar, Tip, TipExt, grouped, icon, layered, outline, sends_on_blur, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::rich_text::{Format, editor_highlights, toggle_format};
@@ -99,9 +99,9 @@ impl RichTextField {
     pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx));
         let subscription =
-            cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| match event {
+            cx.subscribe_in(&editor, window, |this, editor, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.decorate(cx),
-                InputEvent::Blur => this.commit(window, cx),
+                _ if sends_on_blur(editor.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
                 _ => {}
             });
         Self {

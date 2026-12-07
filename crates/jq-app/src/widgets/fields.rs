@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use super::controls::{clickable, scrim};
-use super::{MenuExt, MenuItem, MenuTrigger, icon, reveal_focus};
+use super::{MenuExt, MenuItem, MenuTrigger, icon, reveal_focus, sends_on_blur};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::input::{clamp, parse_number, plain_number};
@@ -419,12 +419,12 @@ impl TextField {
     pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
                     this.commit(window, cx);
                     window.blur(cx);
                 }
-                InputEvent::Blur => this.commit(window, cx),
+                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
                 _ => {}
             });
         Self {
@@ -587,12 +587,12 @@ impl NumberField {
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscription =
-            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
                     this.commit(window, cx);
                     window.blur(cx);
                 }
-                InputEvent::Blur => this.commit(window, cx),
+                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
                 // Emptied or no longer empty: the placeholder's font (see `render`).
                 InputEvent::Change => cx.notify(),
                 _ => {}
@@ -853,5 +853,57 @@ mod tests {
             assert!(window.focused(cx).is_none());
         })
         .unwrap();
+    }
+
+    /// `commit_typing` sends what the focused field holds at once, before the blur reaches it, and leaves it; the
+    /// blur then sends nothing more (the backend has not answered yet, so the field would send the same text again).
+    /// A field left the usual way still sends on its blur.
+    #[gpui_kit::test]
+    fn commit_typing_sends_before_the_blur_and_only_once(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let window = cx.add_window(|window, cx| {
+            let mut field = TextField::new("Title", window, cx);
+            field.on_change(move |text_, _, _| seen.borrow_mut().push(text_));
+            field.show("Cue", false, window, cx);
+            field
+        });
+        // Focus events need an active window.
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        let type_in = |text_: &'static str, cx: &mut gpui_kit::TestAppContext| {
+            window.update(cx, |field, window, cx| field.input.focus_handle(cx).focus(window, cx)).unwrap();
+            // The frame that tells the input it has the focus.
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |field, window, cx| {
+                    field.input.update(cx, |input, cx| input.set_value(text_, window, cx));
+                })
+                .unwrap();
+        };
+        type_in("Intro", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            crate::widgets::commit_typing(window, cx);
+            assert_eq!(*sent.borrow(), ["Intro"], "sent before the blur");
+            window.render_frame(cx);
+            assert!(window.focused(cx).is_none());
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro"], "the blur sends nothing more");
+        // Nothing typed into: nothing to send, and the next blur is the field's own again.
+        cx.update_window(window.into(), |_, window, cx| crate::widgets::commit_typing(window, cx)).unwrap();
+        type_in("Outro", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro", "Outro"]);
     }
 }

@@ -50,7 +50,9 @@ Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, h
 `DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below), slider field (`slider.rs`:
 `SliderField` on gpui-base's `Slider`, live while dragged and set when let go, double-click resets, the tooltip with
 the value while hovered or dragged, the "type a value" toggle to a `NumberField`), `TextField` (commits on Enter or
-leaving, only when changed), `checkbox_with` (a checkbox whose label is any element), `link` (shadcn's link
+leaving, only when changed; the inspector's fields that commit on leaving register with `typing.rs`, so the switch to
+show mode sends what a focused field holds before its own request: GPUI delivers the blur a frame late, where the web
+UI's input blurs on the button's `mousedown`), `checkbox_with` (a checkbox whose label is any element), `link` (shadcn's link
 button), `KeyCapture` and `kbd` (`key_capture.rs`), the formatted text field (`rich_text_field.rs`). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
 list inside the inspector scrolls before the inspector. Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 

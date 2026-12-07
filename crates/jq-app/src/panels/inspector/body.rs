@@ -37,7 +37,9 @@ use crate::layout::Mode;
 use crate::model::CueInfo;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
-use crate::widgets::{Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, smooth_wheel};
+use crate::widgets::{
+    Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur, smooth_wheel,
+};
 
 /// The fieldset's padding on either side (`px-4`), which the rows' width query leaves out.
 const PADDING: Pixels = px(32.0);
@@ -101,9 +103,14 @@ impl InspectorBody {
             subscriptions.push(cx.subscribe_in(
                 state,
                 window,
-                move |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                move |this, input, event: &InputEvent, window, cx| {
+                    let commit = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                         this.commit_text(which, window, cx);
+                    };
+                    if matches!(event, InputEvent::PressEnter { .. })
+                        || sends_on_blur(input.entity_id(), event, commit, cx)
+                    {
+                        commit(this, window, cx);
                     }
                 },
             ));

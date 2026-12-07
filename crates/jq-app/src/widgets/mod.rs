@@ -21,6 +21,7 @@ mod slider;
 mod smooth;
 mod tooltip;
 mod transport;
+mod typing;
 
 pub use bar::{Part, fill_bar};
 pub use button::{Button, Colors};
@@ -55,6 +56,7 @@ pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
 pub use transport::{Look, transport_button, transport_hint};
+pub use typing::{commit_typing, sends_on_blur};
 
 use gpui_kit::component::Icon as IconElement;
 use gpui_kit::prelude::*;
