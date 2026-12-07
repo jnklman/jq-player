@@ -87,9 +87,8 @@ hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimu
 and primary buttons.
 
 Open:
-- Entries that need a dialog not ported yet do nothing: About, the show
-  menu's setup rows for outputs and devices (`OutputsDialog`, `DevicesDialog`; the stopwatches row opens its
-  dialog) and "clean up media folder" (`QuestionDialog`), "edit layout" (moving panels). The settings button and
+- Entries that need a dialog not ported yet do nothing: About, "clean up media folder" (`QuestionDialog`), "edit
+  layout" (moving panels). The show menu's setup rows open the outputs, devices and stopwatches dialogs. The settings button and
   the audio menu's "More settings" (at the device tab) open the settings dialog.
 - Level limits that would change cues are not applied (the web UI asks first); the fields show the old limits again.
 - Panel windows: their two choices in the layout menu are disabled.
@@ -300,8 +299,7 @@ undo step (`toggle_format` = `toggleFormat`); the text is sent when the field is
 read-only in `text-fg-2` with the not-allowed cursor in show mode; the focus ring only where the keyboard brought
 the focus. Compared on screen with the web UI (a playlist cue of the demo show): within 1–3 px.
 
-Open: `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the OSC "create devices" link does nothing until the devices dialog (`DevicesDialog`) is
-ported; the `cueId` prop (an inspector fixed
+Open: `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the `cueId` prop (an inspector fixed
 to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
 (`lib/draftHistory.ts`). Step 3b is checked in tests only, not yet on screen next to the web UI.
 
@@ -490,9 +488,21 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
+Open: `library/` (library, editor, import, save preset),
 `AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`,
 the remaining uses of `QuestionDialog` ("clean up media folder", level limits that change cues), the other file pickers.
+
+The outputs and network devices dialogs are done (`dialogs/outputs.rs` = `OutputsDialog.svelte`,
+`dialogs/devices.rs` = `DevicesDialog.svelte`), as the stopwatches dialog: a draft applied as one `set_outputs` /
+`set_devices`, Apply disabled with its tooltip while invalid, closing with changes asks, everything disabled in show
+mode. Outputs: a name per output, the main output's remove button disabled with "The main output stays" on a
+wrapper, "+ Output" as "Output n"; one still used by cues is refused by the backend (a notice) and the dialog stays.
+Devices: name, address (mono), port, remove, "No devices yet.", "+ Device" (lighting desk at 192.168.1.20:8000); a
+port is valid as a whole number from 1 to 65535. Opened from the show menu's rows and (devices) the OSC cue's "create
+devices" link. The "Port" caption is the new key `devices.port` (the web UI has it hard-coded). `ReloadDevices` was
+already done as the audio menu's and device tab's "list again". Known differences: the port is a text field without
+the browser's step arrows (as the settings' number fields); the columns are flex parts of the row (`2fr 2fr 1fr
+auto`, `1fr auto`). Not compared on screen with the web UI yet.
 
 Leaving the show is done (`shows.rs` = `lib/shows.ts` with the Tauri app's `close.rs`, `dialogs/leave.rs` =
 `LeaveDialog.svelte`): New show (the system's save dialog in the shows folder with "New show", then "in the chosen

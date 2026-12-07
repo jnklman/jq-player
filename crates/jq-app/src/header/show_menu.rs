@@ -4,8 +4,8 @@
 //! limits; normalization; tidying the media folder. Every change is an edit of the show, sent at once; show mode
 //! locks all but the lock.
 //!
-//! The stopwatches row opens the stopwatches dialog. Not ported yet: the other setup rows open their dialogs
-//! (`OutputsDialog`, `DevicesDialog`) and "clean up media folder" asks (`QuestionDialog`): they do nothing. New level limits that would change cues ask
+//! The setup rows open their dialogs (outputs, devices, stopwatches). Not ported yet: "clean up media folder" asks
+//! (`QuestionDialog`): it does nothing. New level limits that would change cues ask
 //! first in the web UI: that question is not ported, so such limits are not applied and the field shows the old
 //! value again.
 
@@ -358,22 +358,28 @@ impl Render for ShowMenu {
                     .flex()
                     .flex_col()
                     .mx(space(-2.0))
-                    .child(Self::row(
-                        "outputs",
-                        Icon::SpeakerHigh,
-                        t!("outputs.title"),
-                        Some(show.outputs.len()),
-                        false,
-                        locked,
-                    ))
-                    .child(Self::row(
-                        "devices",
-                        Icon::Network,
-                        t!("devices.title"),
-                        Some(show.devices.len()),
-                        false,
-                        locked,
-                    ))
+                    .child(
+                        Self::row(
+                            "outputs",
+                            Icon::SpeakerHigh,
+                            t!("outputs.title"),
+                            Some(show.outputs.len()),
+                            false,
+                            locked,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Outputs, cx))),
+                    )
+                    .child(
+                        Self::row(
+                            "devices",
+                            Icon::Network,
+                            t!("devices.title"),
+                            Some(show.devices.len()),
+                            false,
+                            locked,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open(DialogKind::Devices, cx))),
+                    )
                     .child(
                         Self::row(
                             "stopwatches",

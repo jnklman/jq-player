@@ -442,6 +442,7 @@ const de: Record<MessageKey, string> = {
     'Ziele der OSC-Cues, gespeichert in der Show. Auf einem anderen Rechner lässt sich die Adresse in den Einstellungen überschreiben.',
   'devices.name': 'Name',
   'devices.address': 'IP-Adresse',
+  'devices.port': 'Port',
   'devices.remove': '{name} entfernen',
   'devices.none': 'Noch keine Geräte.',
   'devices.add': '+ Gerät',

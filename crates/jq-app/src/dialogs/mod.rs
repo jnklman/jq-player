@@ -3,8 +3,10 @@
 //! the window's host ([`open`]). A dialog already open is not opened twice.
 
 pub mod clash;
+pub mod devices;
 pub mod edit;
 pub mod leave;
+pub mod outputs;
 pub mod question;
 pub mod settings;
 pub mod stopwatches;
@@ -16,7 +18,9 @@ use jq_show::CueId;
 use crate::store::{Asked, Store};
 use crate::widgets::DialogHost;
 use clash::ClashDialog;
+use devices::DevicesDialog;
 use leave::LeaveDialog;
+use outputs::OutputsDialog;
 use settings::{SettingsDialog, SettingsTab};
 use stopwatches::StopwatchesDialog;
 use waveform::WaveformDialog;
@@ -26,6 +30,10 @@ use waveform::WaveformDialog;
 pub enum DialogKind {
     /// `Settings` (`ui.settingsOpen`), at a tab or the first.
     Settings(Option<SettingsTab>),
+    /// `OutputsDialog` (`ui.outputsOpen`).
+    Outputs,
+    /// `DevicesDialog` (`ui.devicesOpen`).
+    Devices,
     /// `StopwatchesDialog` (`ui.stopwatchesOpen`).
     Stopwatches,
     /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
@@ -85,6 +93,22 @@ pub fn open(
             }
             let (store, weak) = (store.clone(), host.downgrade());
             let view = cx.new(|cx| SettingsDialog::new(store, weak, tab, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::Outputs => {
+            if host.read(cx).shows::<OutputsDialog>() {
+                return;
+            }
+            let (store, weak) = (store.clone(), host.downgrade());
+            let view = cx.new(|cx| OutputsDialog::new(store, weak, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::Devices => {
+            if host.read(cx).shows::<DevicesDialog>() {
+                return;
+            }
+            let (store, weak) = (store.clone(), host.downgrade());
+            let view = cx.new(|cx| DevicesDialog::new(store, weak, window, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Stopwatches => {

@@ -442,6 +442,7 @@ const en = {
     'Targets of the OSC cues, stored in the show. On another computer the address can be overridden in the settings.',
   'devices.name': 'Name',
   'devices.address': 'IP address',
+  'devices.port': 'Port',
   'devices.remove': 'Remove {name}',
   'devices.none': 'No devices yet.',
   'devices.add': '+ Device',

@@ -86,7 +86,15 @@ pub fn main_tab(
         (_, Some(CueKind::Osc(osc))) => {
             let devices =
                 store.read(cx).show.as_ref().map(|show| show.view.show.devices.clone()).unwrap_or_default();
-            groups.extend(osc_fields(osc.device.as_deref(), &osc.messages, &devices, rows, window, cx));
+            groups.extend(osc_fields(
+                osc.device.as_deref(),
+                &osc.messages,
+                &devices,
+                store,
+                rows,
+                window,
+                cx,
+            ));
         }
         (_, Some(CueKind::GoTo(goto))) => {
             let choices = match (single, store.read(cx).show.as_ref()) {

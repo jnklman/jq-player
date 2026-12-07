@@ -416,6 +416,29 @@ fn a_stopwatch_cue_links_to_the_stopwatches(cx: &mut TestAppContext) {
     assert!(opened.get());
 }
 
+/// Without network devices an OSC cue offers to create them, which opens the devices dialog.
+#[gpui_kit::test]
+fn an_osc_cue_without_devices_links_to_the_devices(cx: &mut TestAppContext) {
+    let osc = cue_of("1", serde_json::json!({ "type": "osc" }));
+    let id = osc.id;
+    let (window, store, _rx) = harness(vec![osc], |_| {}, cx);
+    select(&store, &[id], cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _subscription = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            opened.set(*event == crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::Devices));
+        })
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("osc-create-devices", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(opened.get());
+}
+
 #[gpui_kit::test]
 fn the_pan_slider_follows_live_and_commits(cx: &mut TestAppContext) {
     let pan = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));

@@ -1,14 +1,16 @@
 //! The device and messages of an OSC cue (`OscFields.svelte`).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, SharedString, Window, div};
+use gpui_kit::{App, ElementId, Entity, SharedString, Window, div};
 use jq_show::{CueKind, NetDevice, OscMessage};
 
 use super::edit::patch;
 use super::midi_fields::remove_button;
 use super::rows::{FieldGroup, FieldRow, Rows, Setter, small_button, text_field};
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::osc::{format_osc_args, parse_osc_args};
+use crate::store::Store;
 use crate::theme::{space, text};
 use crate::widgets::{Choice, hint, link, select};
 
@@ -42,6 +44,7 @@ pub fn osc_fields(
     device: Option<&str>,
     messages: &[OscMessage],
     devices: &[NetDevice],
+    store: &Entity<Store>,
     rows: &Rows,
     window: &mut Window,
     cx: &mut App,
@@ -59,14 +62,13 @@ pub fn osc_fields(
             }
         }),
     );
-    // The network devices dialog (`DevicesDialog`) is not ported yet: the link is there and does nothing.
     let create = devices.is_empty().then(|| {
-        div().flex().child(link(
-            "osc-create-devices",
-            t!("osc_fields.create_devices"),
-            text::XS,
-            !rows.locked,
-        ))
+        let store = store.clone();
+        div().flex().child(
+            link("osc-create-devices", t!("osc_fields.create_devices"), text::XS, !rows.locked).on_click(
+                move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(DialogKind::Devices, cx)),
+            ),
+        )
     });
     let device_group = FieldGroup::new(name)
         .row(FieldRow::new(t!("osc_fields.send_to")).child(device_select).children(create));
