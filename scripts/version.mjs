@@ -8,9 +8,10 @@
 //
 // Source of truth: [workspace.package] version in Cargo.toml (all crates
 // inherit it). Synchronised copies: app/package.json, app/package-lock.json,
-// app/src-tauri/tauri.conf.json and the workspace entries in Cargo.lock.
+// app/src-tauri/tauri.conf.json and the workspace entries in Cargo.lock (not the
+// patched upstream crates in vendor/, which keep their own versions).
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,6 +33,19 @@ function jsonVersion(file, next, count = 1) {
 
 const workspaceRe = /(\[workspace\.package\][^[]*?\nversion\s*=\s*")([^"]+)(")/;
 
+// The names of the crates in vendor/ (patched copies of upstream crates, outside the workspace).
+function vendoredCrates() {
+  const names = new Set();
+  if (!existsSync(p("vendor"))) return names;
+  for (const entry of readdirSync(p("vendor"), { withFileTypes: true })) {
+    const manifest = p("vendor", entry.name, "Cargo.toml");
+    if (!entry.isDirectory() || !existsSync(manifest)) continue;
+    const name = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/ms.exec(read(manifest))?.[1];
+    if (name) names.add(name);
+  }
+  return names;
+}
+
 function readVersions() {
   const cargoToml = read(p("Cargo.toml"));
   const m = workspaceRe.exec(cargoToml);
@@ -44,12 +58,13 @@ function readVersions() {
     "app/package-lock.json (packages[''])": lock.packages?.[""]?.version,
     "app/src-tauri/tauri.conf.json": JSON.parse(read(p("app/src-tauri/tauri.conf.json"))).version,
   };
-  // Workspace crates in Cargo.lock are the packages without a registry source.
+  // Workspace crates in Cargo.lock are the packages without a registry source, apart from the vendored ones.
+  const vendored = vendoredCrates();
   for (const block of read(p("Cargo.lock")).split(/\r?\n\r?\n/)) {
     if (!block.includes("[[package]]") || /^source\s*=/m.test(block)) continue;
     const name = /^name\s*=\s*"([^"]+)"/m.exec(block)?.[1];
     const version = /^version\s*=\s*"([^"]+)"/m.exec(block)?.[1];
-    if (name) versions[`Cargo.lock (${name})`] = version;
+    if (name && !vendored.has(name)) versions[`Cargo.lock (${name})`] = version;
   }
   return versions;
 }
