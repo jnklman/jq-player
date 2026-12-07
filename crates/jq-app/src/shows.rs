@@ -198,6 +198,42 @@ pub fn open_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Opens a show file chosen outside the program (the start screen's offer of the last show) in place of the open show
+/// (`openShowFile`). Left alone while the program is about to close.
+pub fn open_show_file(store: &Entity<Store>, path: PathBuf, window: &mut Window, cx: &mut App) {
+    if store.read(cx).quitting {
+        return;
+    }
+    exclusive(store, window, cx, |_, cx| {
+        let open = load(store, move |reply| Request::Open(path.clone(), reply));
+        let store = store.clone();
+        cx.spawn(async move |cx| replace_show(store, open, cx).await)
+    });
+}
+
+/// Picks a folder with the system's picker and creates the show `name` in a show folder of its own there
+/// (`create_folder`) or directly there (`newShow`, the start screen).
+pub fn new_show(store: &Entity<Store>, name: String, create_folder: bool, window: &mut Window, cx: &mut App) {
+    exclusive(store, window, cx, |window, cx| {
+        let title = if create_folder { t!("shows.pick_dir_folder") } else { t!("shows.pick_dir_files") };
+        let pick = Pick { title: Some(title), filter: None, start: store_shows_dir(store, cx) };
+        let chosen = pick::folder(store, pick, window, cx);
+        let store = store.clone();
+        cx.spawn(async move |cx| {
+            let Some(dir) = chosen.await else {
+                return;
+            };
+            let new = load(&store, move |reply| Request::New {
+                dir: dir.clone(),
+                name: name.clone(),
+                create_folder,
+                reply,
+            });
+            replace_show(store, new, cx).await;
+        })
+    });
+}
+
 /// Asks for the new show's place and name in one save dialog, then whether it gets a show folder of its own, and
 /// creates it in place of the open show (`createShow`).
 pub fn create_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {

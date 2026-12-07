@@ -42,11 +42,11 @@ mod stopwatches;
 mod store;
 mod theme;
 mod waveform;
+mod welcome;
 mod widgets;
 mod workspace;
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
@@ -64,6 +64,7 @@ use model::ShowModel;
 use notices::Notices;
 use store::{Store, StoreEvent};
 use theme::{StyleExt, color, font, text};
+use welcome::Welcome;
 use widgets::DialogHost;
 use workspace::Workspace;
 
@@ -75,6 +76,8 @@ struct Root {
     focus: FocusHandle,
     header: Entity<Header>,
     workspace: Entity<Workspace>,
+    /// Shown in place of header, panels and footer while no show is open.
+    welcome: Entity<Welcome>,
     footer: Entity<Footer>,
     notices: Entity<Notices>,
     /// The open dialogs, inside this view so the global keys see every key while one is open.
@@ -85,14 +88,8 @@ struct Root {
 }
 
 impl Root {
-    /// `failed`: why the show given on the command line could not be opened.
-    fn new(
-        started: bridge::Started,
-        failed: Option<serde_json::Value>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let bridge::Started { backend, mailbox, wake, peaks, registry, writer } = started;
+    fn new(started: bridge::Started, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer } = started;
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -101,10 +98,11 @@ impl Root {
             Ok(Ok(json)) => ShowModel::parse(&json.to_string()).ok().flatten(),
             _ => None,
         };
-        let store = cx.new(|_| Store::new(backend, show).with_registry(registry).with_writer(writer));
-        if let Some(error) = failed {
-            store.update(cx, |store, cx| store.show_failure(error, cx));
-        }
+        let store = cx.new(|_| {
+            let mut store = Store::new(backend, show).with_registry(registry).with_writer(writer);
+            store.startup_offer = offer;
+            store
+        });
         let receiver = store.downgrade();
         cx.spawn(async move |_, cx| {
             while wake.recv().await.is_ok() {
@@ -153,6 +151,7 @@ impl Root {
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
+            welcome: cx.new(|cx| Welcome::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
             notices: cx.new(|cx| Notices::new(store.clone(), cx)),
             dialogs,
@@ -303,9 +302,13 @@ impl Render for Root {
             .text(text::SM)
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::on_key))
-            .child(self.header.clone())
-            .child(self.workspace.clone())
-            .child(self.footer.clone())
+            .map(|this| {
+                if self.store.read(cx).show.is_some() {
+                    this.child(self.header.clone()).child(self.workspace.clone()).child(self.footer.clone())
+                } else {
+                    this.child(self.welcome.clone())
+                }
+            })
             .child(self.notices.clone())
             .child(self.dialogs.clone())
             .child(tips)
@@ -314,10 +317,8 @@ impl Render for Root {
 }
 
 fn main() {
-    let show = std::env::args_os().nth(1).map(PathBuf::from);
-    let started = bridge::start();
-    // Shown as an error notice once the window is there.
-    let failed = show.and_then(|path| bridge::open(&started.backend, path).err());
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let started = bridge::start(jq_backend::startup::show_arg(std::env::args().skip(1), &cwd));
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         keys::bind_overlay_keys(cx);
@@ -338,9 +339,8 @@ fn main() {
             ..Default::default()
         };
         // The window opens on a later turn of the loop; without it there is nothing to show, so the app ends.
-        let opened = gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Root::new(started, failed, window, cx))
-        });
+        let opened =
+            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, window, cx)));
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
                 eprintln!("could not open the window: {error:#}");
@@ -393,6 +393,78 @@ mod tests {
         };
         let window = opened.unwrap().0;
         (window, store, rx)
+    }
+
+    /// The main window without a show, offering `offer` as the last show.
+    fn open_empty(
+        cx: &mut TestAppContext,
+        offer: Option<std::path::PathBuf>,
+    ) -> (AnyWindowHandle, Entity<Store>, Receiver<Request>) {
+        theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| {
+            let mut store = Store::new(Backend::new(tx), None);
+            store.startup_offer = offer;
+            store
+        });
+        let opened = cx.update(|cx| {
+            let store = store.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Root::with_store(store, window, cx))
+            })
+        });
+        cx.run_until_parked();
+        use std::future::Future as _;
+        let mut opened = std::pin::pin!(opened);
+        let std::task::Poll::Ready(opened) =
+            opened.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        else {
+            panic!("the window did not open");
+        };
+        (opened.unwrap().0, store, rx)
+    }
+
+    /// Without a show the start screen stands in for header, panels and footer; a new show needs a name.
+    #[gpui_kit::test]
+    fn without_a_show_the_start_screen_is_shown(cx: &mut TestAppContext) {
+        let (window, _store, rx) = open_empty(cx, None);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("header").is_none());
+            assert!(window.try_find("welcome").is_some());
+            assert_eq!(window.find("welcome-create").disabled(), Some(true));
+            assert!(window.try_find("answer").is_none(), "nothing offered, nothing asked");
+            // Keys do nothing without a show.
+            window.press("space", cx);
+        })
+        .unwrap();
+        assert!(requests(&rx).is_empty());
+    }
+
+    /// The last show offered at start is asked about once; "Not now" leaves the start screen as it is. Esc does not
+    /// answer it: without a show there is no setting that lets Esc close dialogs (`escapeCloses`).
+    #[gpui_kit::test]
+    fn the_start_screen_offers_the_last_show_once(cx: &mut TestAppContext) {
+        let (window, store, rx) = open_empty(cx, Some("/shows/Hamlet/Hamlet.jqshow".into()));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(("answer", 0usize)).focused(), Some(true), "Open is the default answer");
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("answer", 1usize)).is_some());
+            window.click(("answer", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(widgets::MOTION);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("question").is_none());
+            assert!(window.try_find("welcome").is_some());
+        })
+        .unwrap();
+        assert!(store.read_with(cx, |store, _| store.startup_offer.is_none()));
+        assert!(requests(&rx).is_empty());
     }
 
     /// Moves the focus with Tab until `id` has it.

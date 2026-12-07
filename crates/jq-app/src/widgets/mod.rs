@@ -55,7 +55,7 @@ pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
-pub use transport::{Look, transport_button, transport_hint};
+pub use transport::{Look, ledge_button, transport_button, transport_hint};
 pub use typing::{commit_typing, sends_on_blur};
 
 use gpui_kit::component::Icon as IconElement;

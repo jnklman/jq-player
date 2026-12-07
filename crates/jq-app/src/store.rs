@@ -51,6 +51,8 @@ pub struct Store {
     pub saving_as: bool,
     /// Closing the window is being checked or asked about: one question at a time, however often × is clicked.
     pub quitting: bool,
+    /// The show the start screen offers to open (`startup_show`); taken when it asks.
+    pub startup_offer: Option<std::path::PathBuf>,
     /// Where the settings and autosave writes go, flushed before the program ends.
     writer: Option<Writer>,
 }
@@ -109,6 +111,7 @@ impl Store {
             opening: false,
             saving_as: false,
             quitting: false,
+            startup_offer: None,
             writer: None,
         }
     }
@@ -479,6 +482,10 @@ impl Store {
         }
         if let Some(remote) = inbox.remote {
             self.remote = remote;
+        }
+        if let Some(offer) = inbox.offer {
+            // If the start screen has not asked yet.
+            self.startup_offer.get_or_insert(offer);
         }
         for notice in inbox.notices {
             self.notify(notice, cx);

@@ -1,9 +1,7 @@
 //! The header (`app/src/components/Header.svelte`), which doubles as the title bar (the window has no system one).
 //! Row 1: the app menu, the show's name (its menu), undo/redo, save with the unsaved mark; the clock in the middle;
-//! the window's buttons. Everything in it that is no control moves the window, a double click maximizes it (as
-//! gpui-component's `TitleBar` does it): on Windows the row is the window's caption (`WindowControlArea::Drag`), and
-//! its controls block the pointer from it (`occlude`), the window buttons being the caption's buttons; elsewhere a
-//! press and a move start the window's move, and on Linux a right click opens the window menu.
+//! the window's buttons. The row is the window's title bar ([`drag`]), the window buttons being the caption's
+//! buttons.
 //! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
 //! The app menu, the show menu (a popover), the audio menu (a popover), the layout menu and the stopwatches' popovers
 //! are modules of their own; the settings button opens the settings dialog.
@@ -11,19 +9,17 @@
 mod app_menu;
 mod audio;
 mod audio_menu;
+pub mod drag;
 mod layout_menu;
 mod show_menu;
 mod stopwatches;
-mod window_controls;
+pub mod window_controls;
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Stateful, Task, Window, WindowControlArea, div, px, rgb,
-};
+use gpui_kit::{Anchor, AnyElement, Context, Div, Entity, FontWeight, Stateful, Task, Window, div, px, rgb};
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 
@@ -41,6 +37,7 @@ use crate::widgets::{
 use app_menu::app_menu;
 use audio::{AudioStatus, audio_status};
 use audio_menu::AudioMenu;
+use drag::{Moving, title_bar};
 use layout_menu::layout_menu;
 use show_menu::ShowMenu;
 use stopwatches::watch_button;
@@ -51,8 +48,8 @@ const SAVED_FOR: Duration = Duration::from_secs(2);
 
 pub struct Header {
     store: Entity<Store>,
-    /// The left button went down on the draggable area and the window moves with the next motion.
-    should_move: bool,
+    /// Row 1 moves the window.
+    moving: Moving,
     /// The last save that worked, for "Saved".
     saved: Option<Instant>,
     /// Redraws the clock every second.
@@ -106,7 +103,7 @@ impl Header {
                 }
             }
         });
-        Self { store, should_move: false, saved: None, _ticker: ticker }
+        Self { store, moving: Moving::default(), saved: None, _ticker: ticker }
     }
 
     fn just_saved(&self) -> bool {
@@ -140,39 +137,6 @@ impl Header {
 
     fn edit(&self, op: EditOp, cx: &Context<Self>) {
         self.store.read(cx).send(|reply| Request::Edit(Box::new(op), reply), cx);
-    }
-
-    fn on_drag_down(&mut self, e: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>) {
-        // A control took the press (see `widgets::controls`).
-        if window.default_prevented() {
-            self.should_move = false;
-            return;
-        }
-        if e.click_count == 2 {
-            self.should_move = false;
-            if cfg!(target_os = "macos") {
-                // As the system settings say (zoom or minimize).
-                window.titlebar_double_click();
-            } else {
-                window.zoom_window();
-            }
-        } else {
-            self.should_move = true;
-        }
-    }
-
-    fn on_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, _: &mut Context<Self>) {
-        if e.pressed_button != Some(MouseButton::Left) {
-            self.should_move = false;
-        } else if std::mem::take(&mut self.should_move) {
-            window.start_window_move();
-        }
-    }
-
-    fn on_menu_down(&mut self, e: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>) {
-        if cfg!(target_os = "linux") && !window.default_prevented() {
-            window.show_window_menu(e.position);
-        }
     }
 
     /// Row 1: menus, history and save; the clock; the window's buttons. `grid-cols-[1fr_auto_1fr] gap-4 px-5
@@ -251,19 +215,12 @@ impl Header {
                 });
         }
         let clock = crate::format::time_of_day(&chrono::Local::now());
-        div()
-            .id("title")
+        title_bar(div().id("title"), &self.moving)
             .flex()
             .gap(space(4.0))
             .px(space(5.0))
             .pt(space(2.5))
             .pb(space(1.5))
-            .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_drag_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_menu_down))
-            .on_mouse_down_out(cx.listener(|this, _, _, _| this.should_move = false))
-            .on_mouse_move(cx.listener(Self::on_drag_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.should_move = false))
             .child(left)
             .child(
                 div()

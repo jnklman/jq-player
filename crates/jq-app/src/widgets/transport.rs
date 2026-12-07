@@ -14,8 +14,8 @@ use std::time::Duration;
 use gpui_kit::base::{Button as BaseButton, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, SharedString, Window, div, point,
-    px, rgb,
+    App, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window, div,
+    point, px, rgb,
 };
 
 use super::controls::{EASE_IN_OUT, focus_handle, focus_outline, focus_visible};
@@ -56,6 +56,25 @@ pub fn transport_button(
     label: impl Into<SharedString>,
     enabled: bool,
     flash: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> BaseButton {
+    ledge_button(id, look, label, enabled, flash, radius::XL, window, cx)
+        .flex_col()
+        .gap(space(0.5))
+        .min_h(space(24.0))
+}
+
+/// A button in a transport [`Look`] on its ledge, at any size (`variant="go"` without `size="transport"`: the start
+/// screen's "Open show"), its corners `rounded`; the caller gives the size and layout.
+#[allow(clippy::too_many_arguments)]
+pub fn ledge_button(
+    id: impl Into<SharedString>,
+    look: Look,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    flash: bool,
+    rounded: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> BaseButton {
@@ -115,16 +134,13 @@ pub fn transport_button(
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| set(&release_out, false, cx))
         .relative()
         .top(sunk)
-        .flex_col()
-        .gap(space(0.5))
-        .min_h(space(24.0))
-        .rounded(radius::XL)
+        .rounded(rounded)
         .bg(rgb(look.fill))
         .text_color(rgb(look.foreground))
         .font_weight(FontWeight::BOLD)
         .shadow(shadows)
         .map(|this| if enabled { this.cursor_pointer() } else { this.cursor_not_allowed() })
-        .when(ring, |this| this.child(focus_outline(radius::XL, 1.0)))
+        .when(ring, |this| this.child(focus_outline(rounded, 1.0)))
 }
 
 /// The key hint under a transport button's label (`text-xs font-medium tracking-normal`); a line of its own even

@@ -4,13 +4,14 @@
 //! hangs). Several states between two UI frames collapse into the last one.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 
-use jq_backend::backend::{self, EventSink, Request, Services};
+use jq_backend::backend::{self, EventSink, Services};
 use jq_backend::channel::Backend;
 use jq_backend::language::{self, LanguageInfo};
 use jq_backend::library::Libraries;
 use jq_backend::remote::{self, Hub};
+use jq_backend::startup;
 use jq_backend::writer::Writer;
 use jq_core::{LocalSettings, Notice, PeakCache};
 use serde_json::value::RawValue;
@@ -26,6 +27,8 @@ pub struct Inbox {
     pub language: bool,
     /// The web remote's server and devices changed (the `remote` event).
     pub remote: Option<remote::RemoteStatus>,
+    /// The show opened at start that could not be opened, for the start screen to offer.
+    pub offer: Option<PathBuf>,
 }
 
 /// Shared between the show thread (writes) and the UI (takes).
@@ -87,11 +90,14 @@ pub struct Started {
     pub registry: remote::Registry,
     /// The settings and autosave writes, flushed before the program ends.
     pub writer: Writer,
+    /// The last show, for the start screen to offer (`startup_show`).
+    pub offer: Option<PathBuf>,
 }
 
-/// Starts the show thread like the app's setup does (without the startup
-/// crash guard and with the web remote's page left out).
-pub fn start() -> Started {
+/// Starts the show thread like the app's setup does, and opens the show given on the command line (`cli`) or the last
+/// one as the settings say ([`startup::plan`]); a show that cannot be opened is an error notice and offered on the
+/// start screen. The show is open before anything sent after this is answered.
+pub fn start(cli: Option<PathBuf>) -> Started {
     let config = app_dir(dirs::config_dir());
     let settings_file = backend::settings_file(config.as_deref());
     language::apply(&LocalSettings::load_general(&settings_file).unwrap_or_default().language);
@@ -160,9 +166,32 @@ pub fn start() -> Started {
             remote::Remote::new(shared, notify)
         }
     };
-    let services = Services { settings_file, peaks: peaks.clone(), writer: writer.clone(), libraries, hub };
+    let services = Services {
+        settings_file: settings_file.clone(),
+        peaks: peaks.clone(),
+        writer: writer.clone(),
+        libraries,
+        hub,
+    };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
-    Started { backend: Backend::new(tx), mailbox, wake, peaks, registry, writer }
+    let plan = startup::plan(&settings_file, &writer, &tx, cli).unwrap_or_else(|e| {
+        eprintln!("start-up: {e}");
+        startup::Plan::default()
+    });
+    if let Some(path) = plan.open {
+        let failed = mailbox.clone();
+        let opened = startup::open(&tx, path, move |notice, path| {
+            let sent = serde_json::to_value(notice.sent()).unwrap_or_default();
+            failed.put(|inbox| {
+                inbox.notices.push(sent);
+                inbox.offer.get_or_insert(path);
+            });
+        });
+        if let Err(e) = opened {
+            eprintln!("start-up: {e}");
+        }
+    }
+    Started { backend: Backend::new(tx), mailbox, wake, peaks, registry, writer, offer: plan.offer }
 }
 
 /// The built web UI (`npm run build` in `app/`), which has the remote page (`remote.html`); the native frontend has
@@ -196,18 +225,6 @@ fn mime_of(path: &str) -> &'static str {
         "json" => "application/json",
         "webmanifest" => "application/manifest+json",
         _ => "application/octet-stream",
-    }
-}
-
-/// Opens `path` and waits for it (as the app does with a show on the command line).
-pub fn open(backend: &Backend, path: PathBuf) -> Result<(), serde_json::Value> {
-    let (reply, opened) = mpsc::channel();
-    let gone = || serde_json::json!({ "kind": "thread_ended" });
-    backend.send(Request::Open(path, reply)).map_err(|_| gone())?;
-    match opened.recv() {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(serde_json::to_value(&e).unwrap_or_default()),
-        Err(_) => Err(gone()),
     }
 }
 

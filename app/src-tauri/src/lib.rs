@@ -14,6 +14,7 @@ mod updates;
 
 // The show thread and what it owns live in `jq-backend`; imported here so the
 // modules above reach them as `crate::backend` and so on.
+use jq_backend::startup::{library_arg, show_arg};
 use jq_backend::{backend, channel, error, session, writer};
 
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use std::time::Duration;
 use backend::Request;
 pub(crate) use channel::{Backend, REPLY_TIMEOUT};
 use jq_audio::DeviceInfo;
-use jq_core::{Action, LocalSettings, PeakCache, SelectionMode, Startup};
+use jq_core::{Action, LocalSettings, PeakCache, SelectionMode};
 use jq_show::{Cue, CueId, StopwatchAction};
 use serde::Serialize;
 use session::EditOp;
@@ -46,9 +47,6 @@ const EVENT_OPEN_REQUESTED: &str = "open_requested";
 /// UI shows what it holds and offers to install it.
 const EVENT_LIBRARY_REQUESTED: &str = "library_requested";
 
-/// A show opened at startup that runs this long did not crash the app.
-const STARTUP_GRACE: Duration = Duration::from_secs(5);
-
 /// Longest wait on exit for settings and autosave writes still queued; the
 /// window's close asks the operator before (see `close`), this is the last
 /// resort for other ways out.
@@ -63,22 +61,6 @@ struct StartupLibrary(Mutex<Option<PathBuf>>);
 #[tauri::command]
 async fn open_show(backend: State<'_, Backend>, path: PathBuf) -> Result<serde_json::Value, Error> {
     backend.ask(|r| Request::Open(path, r)).await
-}
-
-/// A show that could not be opened at startup is said so, and offered on
-/// the start screen (if it has not asked yet), where opening it again shows
-/// why. Without this the operator would only see the start screen.
-fn startup_open_failed(
-    app: &AppHandle,
-    path: PathBuf,
-    opened: mpsc::Receiver<Result<serde_json::Value, Error>>,
-) {
-    let Ok(Err(e)) = opened.recv() else { return };
-    let notice = jq_core::Notice::StartupOpenFailed { path: path.display().to_string(), error: e.detail() };
-    if let Ok(mut offer) = app.state::<StartupOffer>().0.lock() {
-        offer.get_or_insert(path);
-    }
-    let _ = app.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice.sent());
 }
 
 /// A library file the program was started with; only the first call gets it.
@@ -436,24 +418,6 @@ fn remote_asset(app: &AppHandle, path: &str) -> Option<remote::server::Asset> {
     Some(remote::server::Asset { bytes: asset.bytes, mime: asset.mime_type })
 }
 
-/// The show file among command-line arguments (without the program name),
-/// resolved against the folder the program was started in.
-fn show_arg(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<PathBuf> {
-    arg_with(args, cwd, jq_show::SHOW_FILE_EXTENSION)
-}
-
-/// The same for a cue library file.
-fn library_arg(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<PathBuf> {
-    arg_with(args, cwd, jq_library::EXTENSION)
-}
-
-fn arg_with(args: impl IntoIterator<Item = String>, cwd: &Path, extension: &str) -> Option<PathBuf> {
-    args.into_iter()
-        .map(PathBuf::from)
-        .find(|path| path.extension().is_some_and(|ext| ext == extension))
-        .map(|path| cwd.join(path))
-}
-
 /// The main window's place and size; in the portable build in its folder.
 fn window_state() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     let mut builder = tauri_plugin_window_state::Builder::new()
@@ -618,49 +582,19 @@ pub fn run() {
             let cwd = std::env::current_dir().unwrap_or_default();
             let cli = show_arg(std::env::args().skip(1), &cwd);
             app.manage(StartupLibrary(Mutex::new(library_arg(std::env::args().skip(1), &cwd))));
-            let settings = settings_file;
-            // Through the writer, like every other write of the settings file, so
-            // they cannot interleave. Read before anything is queued.
-            let set_pending = |pending: bool| {
-                let path = settings.clone();
-                let key = writer::Key::new(path.clone(), "startup");
-                writer.submit(Some(key), move || {
-                    // As before, a failure here is not worth a notice.
-                    let _ = Startup::set_pending(&path, pending);
-                    Ok(())
-                });
-            };
-            let mut offer = None;
-            let open = match Startup::read(&settings, cli.is_some()) {
-                Startup::Open(path) => {
-                    // Cleared once the show has run for a while; still set on the
-                    // next start, it is only offered then.
-                    set_pending(true);
-                    let survived = tx.clone();
-                    std::thread::Builder::new().name("jq-startup".into()).spawn(move || {
-                        std::thread::sleep(STARTUP_GRACE);
-                        let _ = survived.send(Request::StartupSurvived);
-                    })?;
-                    Some(path)
-                }
-                Startup::Ask(path) => {
-                    offer = Some(path);
-                    set_pending(false);
-                    None
-                }
-                Startup::Nothing => {
-                    set_pending(false);
-                    cli
-                }
-            };
-            app.manage(StartupOffer(Mutex::new(offer)));
-            if let Some(path) = open {
-                let (reply, opened) = mpsc::channel();
-                let _ = tx.send(Request::Open(path.clone(), reply));
+            // Through the writer, like every other write of the settings file, so they cannot interleave.
+            let plan = jq_backend::startup::plan(&settings_file, &writer, &tx, cli)?;
+            app.manage(StartupOffer(Mutex::new(plan.offer)));
+            if let Some(path) = plan.open {
+                // Said so, and offered on the start screen (if it has not asked yet), where opening it again shows
+                // why.
                 let app = app.handle().clone();
-                std::thread::Builder::new()
-                    .name("jq-startup-open".into())
-                    .spawn(move || startup_open_failed(&app, path, opened))?;
+                jq_backend::startup::open(&tx, path, move |notice, path| {
+                    if let Ok(mut offer) = app.state::<StartupOffer>().0.lock() {
+                        offer.get_or_insert(path);
+                    }
+                    let _ = app.emit_to(panel_windows::MAIN, backend::EVENT_NOTICE, notice.sent());
+                })?;
             }
             app.manage(Backend::new(tx));
             Ok(())
@@ -750,31 +684,4 @@ pub fn run() {
                 }
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn show_arg_finds_the_show_file() {
-        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        let cwd = Path::new("/home/op");
-        assert_eq!(show_arg(args(&["--flag", "Show/Show.jqshow"]), cwd), Some(cwd.join("Show/Show.jqshow")));
-        assert_eq!(show_arg(args(&["/shows/a.jqshow"]), cwd), Some(PathBuf::from("/shows/a.jqshow")));
-        assert_eq!(show_arg(args(&["notes.txt", "show.jq", "fakejqshow"]), cwd), None);
-        assert_eq!(show_arg(args(&[]), cwd), None);
-    }
-
-    #[test]
-    fn library_arg_finds_the_library_file() {
-        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-        let cwd = Path::new("/home/op");
-        assert_eq!(
-            library_arg(args(&["Downloads/x32.jqlibrary"]), cwd),
-            Some(cwd.join("Downloads/x32.jqlibrary"))
-        );
-        assert_eq!(library_arg(args(&["/shows/a.jqshow"]), cwd), None);
-        assert_eq!(show_arg(args(&["/l/x32.jqlibrary"]), cwd), None);
-    }
 }

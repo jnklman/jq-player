@@ -490,7 +490,7 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: `Welcome` (no show open), `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
+Open: `DevicesDialog`, `OutputsDialog`, `ReloadDevices`, `library/` (library, editor, import, save preset),
 `AboutDialog` (licences), `RecoveryDialog`, `RelinkDialog`, `GroupDialog`,
 the remaining uses of `QuestionDialog` ("clean up media folder", level limits that change cues), the other file pickers.
 
@@ -512,6 +512,19 @@ Known differences: no native question in place of the dialog when the UI hangs (
 the dialog and the UI share one thread); writes that take longer than 10 s on quitting are left, where the Tauri
 app asks whether to wait longer; replacing the show asks the show thread what it would interrupt, where the web UI
 reads its own copy of the state (the same answer, a moment later). Not yet tried on screen or on Windows.
+
+The start screen is done (`welcome.rs` = `Welcome.svelte`): shown in place of header, panels and footer while no
+show is open; the icon, "jQ" and "Player" on one baseline with their tracking, the tagline behind GO's dot, the intro
+with the extension in mono, "Open show …" in GO's look on its ledge (`ledge_button`, `rounded-lg`; "Opening show …"
+and disabled while a show is being opened), the new show's name (Enter creates), "a folder of its own" and "Create new
+show …" (disabled without a name; `shows::new_show` = `newShow`: the system's folder picker titled for the choice), the
+About link (does nothing until the About dialog is ported). A strip at the top is the title bar with the window's
+buttons (`header/drag.rs`, now shared with the header). The start is the Tauri app's (`jq_backend::startup`, shared
+with it now): the show file on the command line, else the last show opened at once or offered as the settings say; a
+show opened at start that does not run for 5 s is only offered on the next start; one that cannot be opened is an error
+notice and offered. The start screen asks once, "Open the last show?" with its path, Open focused
+(`shows::open_show_file` = `openShowFile`). As in the web UI, Esc does not answer it (without a show there is no
+setting that lets Esc close dialogs). Known differences: none found yet; not compared on screen with the web UI.
 
 Done as well: `ClashDialog` (`dialogs/clash.rs`: per file rename / use existing / skip, "for all" with several,
 Cancel, Apply focused, Esc cancels) and questions asked from async flows (`Store::ask`, `Store::ask_clashes`), the
@@ -560,4 +573,4 @@ browser draws on panels, dialogs and popovers.
 Running cues and playhead cue → footer and notices → header menus and stopwatch popover → stopwatches panel and
 dialog (done) → inspector (largest; split
 by tab) → waveform (done) → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
-file drop → Welcome, close check, Windows.
+file drop → close check, Windows.

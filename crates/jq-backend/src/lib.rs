@@ -14,4 +14,5 @@ pub mod library;
 pub mod remote;
 pub mod save_as;
 pub mod session;
+pub mod startup;
 pub mod writer;
