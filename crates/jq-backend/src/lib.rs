@@ -7,6 +7,7 @@
 
 pub mod backend;
 pub mod channel;
+pub mod clean_media;
 pub mod error;
 pub mod jobs;
 pub mod language;

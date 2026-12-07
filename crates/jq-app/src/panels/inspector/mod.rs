@@ -42,7 +42,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Role, Subscription, TestSupportExt, Window, div, px, rgb};
 use jq_core::Action;
 use jq_core::keys::ControlAction;
-use jq_show::{Cue, CueKind};
+use jq_show::{Cue, CueId, CueKind};
 
 pub use body::InspectorBody;
 pub use tabs::InspectorTab;
@@ -65,31 +65,64 @@ pub struct Inspector {
     key: String,
     /// The body that went last frame, until its fields have committed.
     retired: Option<Entity<InspectorBody>>,
-    /// The tab chosen last, shared by every body.
+    /// The tab chosen last, shared by every body of every inspector (`inspectorView.tab`).
     remembered: Rc<Cell<InspectorTab>>,
+    /// The one cue it shows (`cueId`, the group dialog's), instead of following the selection.
+    pinned: Option<CueId>,
     _subscription: Subscription,
 }
 
+thread_local! {
+    /// The tab chosen last (`inspectorView`), for every inspector of the UI thread.
+    static REMEMBERED: Rc<Cell<InspectorTab>> = Rc::new(Cell::new(InspectorTab::default()));
+}
+
 impl Inspector {
+    /// The inspector that follows the selection.
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with(store, None, window, cx)
+    }
+
+    /// The inspector of the one cue `id`, whatever is selected (`cueId`).
+    pub fn pinned(store: Entity<Store>, id: CueId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with(store, Some(id), window, cx)
+    }
+
+    fn with(
+        store: Entity<Store>,
+        pinned: Option<CueId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscription = cx.observe_in(&store, window, |this, _, window, cx| this.follow(window, cx));
         let mut inspector = Self {
             store,
             body: None,
             key: String::new(),
             retired: None,
-            remembered: Rc::new(Cell::new(InspectorTab::default())),
+            remembered: REMEMBERED.with(Rc::clone),
+            pinned,
             _subscription: subscription,
         };
         inspector.follow(window, cx);
         inspector
     }
 
-    /// The cues to inspect: the selection of the main list if it has several, else the selected cue (`cues`).
-    fn selected_cues(store: &Store) -> Vec<Cue> {
+    /// Shows the cue `id` from now on (an inspector made with [`Inspector::pinned`]).
+    pub fn pin(&mut self, id: CueId, window: &mut Window, cx: &mut Context<Self>) {
+        self.pinned = Some(id);
+        self.follow(window, cx);
+    }
+
+    /// The cues to inspect: the pinned cue; else the selection of the main list if it has several, else the
+    /// selected cue (`cues`).
+    fn cues(&self, store: &Store) -> Vec<Cue> {
         let Some(show) = store.show.as_ref() else {
             return Vec::new();
         };
+        if let Some(id) = self.pinned {
+            return show.cue(id).cloned().into_iter().collect();
+        }
         let ids = store.selected();
         if ids.len() > 1 {
             let many: Vec<Cue> = ids.iter().filter_map(|&id| show.cue(id)).cloned().collect();
@@ -102,7 +135,7 @@ impl Inspector {
 
     /// A new body when the cues changed (`{#key key}`).
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cues = Self::selected_cues(self.store.read(cx));
+        let cues = self.cues(self.store.read(cx));
         let key = edit::key_of(&cues);
         if key == self.key {
             return;
@@ -119,7 +152,7 @@ impl Inspector {
     /// The one sound cue with a file the head offers to preview.
     fn previewable(&self, cx: &Context<Self>) -> Option<Cue> {
         let store = self.store.read(cx);
-        let cues = Self::selected_cues(store);
+        let cues = self.cues(store);
         match cues.as_slice() {
             [cue] if matches!(cue.kind, CueKind::Sound(_)) && !is_placeholder(cue) => Some(cue.clone()),
             _ => None,
@@ -198,7 +231,9 @@ impl Render for Inspector {
                     .test_support(),
             ),
         };
-        PanelFrame::new(PanelId::Inspector.title()).actions(self.head_actions(cx)).child(content)
+        // A pinned inspector is the group dialog's, on its card.
+        let surface = if self.pinned.is_some() { color::CARD } else { color::BACKGROUND };
+        PanelFrame::new(PanelId::Inspector.title()).on(surface).actions(self.head_actions(cx)).child(content)
     }
 }
 

@@ -13,8 +13,8 @@ use gpui_kit::{
 use crate::i18n::t;
 use crate::theme::space;
 use crate::widgets::{
-    DialogHost, DialogView, dialog_box, dialog_description, dialog_footer, dialog_header, fit_buttons,
-    outline, outline_content, primary,
+    DialogHost, DialogView, destructive, dialog_box, dialog_description, dialog_footer, dialog_header,
+    fit_buttons, outline, outline_content, primary,
 };
 
 /// An answer (`Choice`).
@@ -22,15 +22,21 @@ pub struct Answer {
     pub label: String,
     /// The default answer: focused, the primary button.
     pub focus: bool,
+    /// Destroys something (`danger`): the destructive button.
+    pub danger: bool,
 }
 
 impl Answer {
     pub fn new(label: String) -> Self {
-        Self { label, focus: false }
+        Self { label, focus: false, danger: false }
     }
 
     pub fn focused(label: String) -> Self {
-        Self { label, focus: true }
+        Self { label, focus: true, danger: false }
+    }
+
+    pub fn danger(label: String) -> Self {
+        Self { label, focus: false, danger: true }
     }
 }
 
@@ -156,7 +162,9 @@ impl Render for Question {
             .enumerate()
             .map(|(i, answer)| {
                 let id = ("answer", i);
-                let button = if answer.focus {
+                let button = if answer.danger {
+                    destructive(id, true)
+                } else if answer.focus {
                     primary(id).min_h(space(8.0)).px(space(3.0))
                 } else {
                     outline(id, true)

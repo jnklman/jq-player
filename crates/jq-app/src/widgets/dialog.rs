@@ -256,6 +256,11 @@ impl DialogHost {
     }
 
     /// Whether a dialog of type `V` is open.
+    /// The open dialog of type `V`, the topmost if several are.
+    pub fn find<V: 'static>(&self) -> Option<Entity<V>> {
+        self.open_dialogs().rev().find_map(|shown| shown.view.clone().downcast::<V>().ok())
+    }
+
     pub fn shows<V: 'static>(&self) -> bool {
         self.open_dialogs().any(|shown| shown.view.entity_type() == TypeId::of::<V>())
     }

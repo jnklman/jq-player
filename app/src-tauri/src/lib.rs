@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use backend::Request;
-pub(crate) use channel::{Backend, REPLY_TIMEOUT};
+pub(crate) use channel::Backend;
 use jq_audio::DeviceInfo;
 use jq_core::{Action, LocalSettings, PeakCache, SelectionMode};
 use jq_show::{Cue, CueId, StopwatchAction};

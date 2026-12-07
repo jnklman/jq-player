@@ -465,6 +465,8 @@ const en = {
   'footer.relink': 'Relink …',
   'group.title': 'Group {number}',
   'group.untitled': '(untitled)',
+  'group.back': 'Back to {group}',
+  'group.up': 'Up one group',
   'group.cues_label': 'Cues of the group',
   'group.empty': 'No cues yet – add some below.',
   'group.move_up': 'Move up',

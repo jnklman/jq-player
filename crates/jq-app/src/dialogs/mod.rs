@@ -6,6 +6,7 @@ pub mod about;
 pub mod clash;
 pub mod devices;
 pub mod edit;
+pub mod group;
 pub mod leave;
 pub mod outputs;
 pub mod question;
@@ -23,6 +24,7 @@ use crate::widgets::DialogHost;
 use about::AboutDialog;
 use clash::ClashDialog;
 use devices::DevicesDialog;
+use group::GroupDialog;
 use leave::LeaveDialog;
 use outputs::OutputsDialog;
 use recovery::RecoveryDialog;
@@ -46,6 +48,8 @@ pub enum DialogKind {
     Relink,
     /// `StopwatchesDialog` (`ui.stopwatchesOpen`).
     Stopwatches,
+    /// `GroupDialog` of a group (`ui.groupOpen`, `editGroup`).
+    Group(CueId),
     /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
     Waveform(CueId),
 }
@@ -156,6 +160,25 @@ pub fn open(
             }
             let (store, weak) = (store.clone(), host.downgrade());
             let view = cx.new(|cx| StopwatchesDialog::new(store, weak, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::Group(group) => {
+            let is_group = store
+                .read(cx)
+                .show
+                .as_ref()
+                .and_then(|show| show.cue(group))
+                .is_some_and(|cue| matches!(cue.kind, jq_show::CueKind::Group(_)));
+            if !is_group {
+                return;
+            }
+            // One group dialog (`ui.groupOpen`): a group's "Edit group" inside it (a nested group) switches it.
+            if let Some(open) = host.read(cx).find::<GroupDialog>() {
+                open.update(cx, |dialog, cx| dialog.show_group(group, cx));
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| GroupDialog::new(store, group, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Waveform(cue) => {

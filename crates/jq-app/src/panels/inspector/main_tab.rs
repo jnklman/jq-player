@@ -23,6 +23,7 @@ use super::rows::{FieldGroup, FieldRow, Rows, select_row};
 use super::sound_main::sound_main;
 use super::tabs::{has_audio, plays_media};
 use crate::control::is_control;
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::options::output_choices;
 use crate::store::Store;
@@ -75,7 +76,7 @@ pub fn main_tab(
         _ if cues.iter().all(has_audio) => {
             groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(edit, rows, None, window, cx)));
         }
-        (CueKind::Group(_), _) if same_type => groups.push(group_fields(edit, rows, window, cx)),
+        (CueKind::Group(_), _) if same_type => groups.push(group_fields(edit, rows, store, window, cx)),
         (_, Some(_)) if is_control(first) => {
             groups.extend(control_main(edit, rows, store, target_missing, window, cx));
         }
@@ -133,7 +134,13 @@ pub fn main_tab(
 }
 
 /// A group's start mode and, for one group, its cues (`GroupFields`); the cues are edited in the group dialog.
-fn group_fields(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> FieldGroup {
+fn group_fields(
+    edit: &CueEdit,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldGroup {
     let group = FieldGroup::new(t!("inspector.tab.group")).rows(effect_rows(edit, rows, window, cx));
     let Some(CueKind::Group(inner)) = edit.single().map(|cue| &cue.kind) else {
         return group;
@@ -164,8 +171,13 @@ fn group_fields(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) 
                     .child(div().min_w_0().truncate().child(child.title.clone()))
             }))
     };
-    // The group dialog is not ported yet: the button is there and does nothing.
+    let (store, id) = (store.clone(), edit.single().map(|cue| cue.id));
     let edit_group = outline("edit-group", !rows.locked)
+        .on_click(move |_, _, cx| {
+            if let Some(id) = id {
+                store.update(cx, |store, cx| store.open_dialog(DialogKind::Group(id), cx));
+            }
+        })
         .accessibility_label(t!("group_fields.edit", count = inner.cues.len()))
         .min_h(space(7.0))
         .px(space(2.5))

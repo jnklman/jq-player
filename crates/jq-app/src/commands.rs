@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::{App, Context, Entity, Window};
+use gpui_kit::{App, Context, Entity, Task, Window};
 use jq_backend::session::EditOp;
 use jq_i18n::Lang;
 use jq_show::{ControlKind, Cue, CueId, CueKind};
@@ -122,6 +122,24 @@ pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
         },
         cx,
     );
+}
+
+/// Duplicates the cue `id` inside its list, leaving the selection as it is (`duplicateCue` of a group's cue): the
+/// copy's id once the show has it, `None` if refused.
+pub fn duplicate_cue(
+    store: &mut Store,
+    id: CueId,
+    cx: &mut Context<Store>,
+) -> impl Future<Output = Option<CueId>> + use<> {
+    let (sender, copied) = async_channel::bounded(1);
+    store.edit(
+        EditOp::Duplicate { id, linked: false },
+        move |store, _| {
+            let _ = sender.try_send(store.show.as_ref().and_then(|show| cue_after(show.cues(), id)));
+        },
+        cx,
+    );
+    async move { copied.recv().await.ok().flatten() }
 }
 
 /// The selected cues of every list (groups' included), in show order.
@@ -270,21 +288,118 @@ pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
     let Some(index) = place_after_selection(store) else {
         return;
     };
-    let marked = store.selected();
-    let op = match what {
+    let targets = Some(store.selected()).filter(|marked| marked.len() > 1);
+    if let Some(op) = add_op(what, Place { index, group: None }, targets) {
+        add_and_select(store, op, cx);
+    }
+}
+
+/// Where a new cue goes (`Place`): at `index` (`None`: the end) of the main list, or of the group `group`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub index: Option<usize>,
+    pub group: Option<CueId>,
+}
+
+/// The edit that adds `what` at `place` (`addOp`); `None` for a group or scene marker inside a group. `targets`: the
+/// cues a control cue acts on (in the main list only).
+pub fn add_op(what: Add, place: Place, targets: Option<Vec<CueId>>) -> Option<EditOp> {
+    let Place { index, group } = place;
+    Some(match what {
         Add::Control(kind) => {
-            let targets = (marked.len() > 1).then_some(marked);
-            EditOp::AddControl { kind, index, targets, group: None }
+            EditOp::AddControl { kind, index, targets: targets.filter(|_| group.is_none()), group }
         }
-        Add::Placeholder => EditOp::AddPlaceholder { index, group: None },
-        Add::Wait => EditOp::AddWait { index, group: None },
-        Add::Group => EditOp::AddGroup { index },
-        Add::GoTo => EditOp::AddGoto { index, group: None },
-        Add::Scene => EditOp::AddScene { index },
-        Add::Osc => EditOp::AddOsc { index, group: None },
-        Add::Midi => EditOp::AddMidi { index, group: None },
+        Add::Placeholder => EditOp::AddPlaceholder { index, group },
+        Add::Wait => EditOp::AddWait { index, group },
+        Add::Group if group.is_none() => EditOp::AddGroup { index },
+        Add::Scene if group.is_none() => EditOp::AddScene { index },
+        Add::Group | Add::Scene => return None,
+        Add::GoTo => EditOp::AddGoto { index, group },
+        Add::Osc => EditOp::AddOsc { index, group },
+        Add::Midi => EditOp::AddMidi { index, group },
+    })
+}
+
+/// Group and scene markers go only into the main list (`mainListOnly`).
+pub fn main_list_only(what: Add) -> bool {
+    matches!(what, Add::Group | Add::Scene)
+}
+
+/// The ids of the main list's cues (`group` `None`) or of the group `group`'s.
+fn ids_of(store: &Store, group: Option<CueId>) -> Vec<CueId> {
+    let Some(show) = store.show.as_ref() else {
+        return Vec::new();
     };
-    add_op(store, op, cx);
+    let list = match group {
+        None => show.cues(),
+        Some(group) => match show.cue(group).map(|cue| &cue.kind) {
+            Some(CueKind::Group(inner)) => inner.cues.as_slice(),
+            _ => &[],
+        },
+    };
+    list.iter().map(|cue| cue.id).collect()
+}
+
+/// What an add button or menu entry adds: a cue at once, or sound or playlist cues of files picked first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Adding {
+    Cue(Add),
+    Files(Files),
+}
+
+/// Adds a cue at `place` (`addCue`), leaving the selection as it is; the task ends with the new cue's id once the
+/// show has it, `None` if nothing was added (cancelled, refused). Sound and playlist cues pick their files first.
+pub fn add_cue(
+    store: &Entity<Store>,
+    what: Adding,
+    place: Place,
+    window: &Window,
+    cx: &mut App,
+) -> Task<Option<CueId>> {
+    let Place { index, group } = place;
+    let files = match what {
+        // Sent at once: nothing to pick first.
+        Adding::Cue(add) => {
+            let Some(op) = add_op(add, place, None) else {
+                return Task::ready(None);
+            };
+            let added = store.update(cx, |store, cx| add_into(store, op, group, cx));
+            return cx.spawn(async move |_| added.await);
+        }
+        Adding::Files(files) => files,
+    };
+    let picked = pick_audio(store, true, window, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let picked = picked.await?;
+        let (paths, import) = (picked.paths, picked.import);
+        let op = match files {
+            Files::Sounds => EditOp::AddSounds { paths, index, import, group },
+            Files::Playlist => EditOp::AddPlaylist { paths, index, import, group },
+        };
+        store.update(cx, |store, cx| add_into(store, op, group, cx)).await
+    })
+}
+
+/// Sends `op`, which adds cues to the main list or `group`; the first new cue's id once the show has it.
+fn add_into(
+    store: &mut Store,
+    op: EditOp,
+    group: Option<CueId>,
+    cx: &mut Context<Store>,
+) -> impl Future<Output = Option<CueId>> + use<> {
+    let (sender, added) = async_channel::bounded(1);
+    // Taken now (after the file picker, which can take long): the show may have changed meanwhile.
+    let before = ids_of(store, group);
+    store.edit(
+        op,
+        move |store, _| {
+            let new = ids_of(store, group).into_iter().find(|id| !before.contains(id));
+            let _ = sender.try_send(new);
+        },
+        cx,
+    );
+    async move { added.recv().await.ok().flatten() }
 }
 
 /// Where new cues go in the main list (`placeAfterSelection`): after the selected cue, else at the end; `None`
@@ -297,7 +412,7 @@ fn place_after_selection(store: &Store) -> Option<Option<usize>> {
 }
 
 /// Sends an edit that adds cues to the main list and selects and shows the first new one.
-fn add_op(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
+fn add_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
     let before = main_ids(store);
     store.edit(
         op,
@@ -338,7 +453,7 @@ pub fn add_files(store: &Entity<Store>, files: Files, window: &Window, cx: &mut 
             Files::Sounds => EditOp::AddSounds { paths, index, import, group: None },
             Files::Playlist => EditOp::AddPlaylist { paths, index, import, group: None },
         };
-        store.update(cx, |store, cx| add_op(store, op, cx));
+        store.update(cx, |store, cx| add_and_select(store, op, cx));
     })
     .detach();
 }

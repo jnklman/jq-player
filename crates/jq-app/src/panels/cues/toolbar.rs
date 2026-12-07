@@ -62,7 +62,7 @@ const CONTROLS: [(ControlKind, &str, Icon); 9] = [
 
 /// What an entry of the add menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Adds {
+pub(crate) enum Adds {
     /// Adds the cue straight away.
     Cue(Add),
     /// Picks files first (sound, playlist).
@@ -72,10 +72,10 @@ enum Adds {
 }
 
 /// An entry of the add menu: its name, icon and what it does.
-type AddEntry = (String, Icon, Adds);
+pub(crate) type AddEntry = (String, Icon, Adds);
 
 /// The add menu (`addGroups`): heading, then its entries with icon.
-fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
+pub(crate) fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
     let entry = |key: &str, glyph: Icon, adds: Adds| (crate::i18n::translate(key, &[]), glyph, adds);
     vec![
         (

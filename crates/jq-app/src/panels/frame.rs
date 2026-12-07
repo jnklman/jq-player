@@ -4,7 +4,8 @@
 //!
 //! GPUI clips children to a rectangle, not to rounded corners, so content that reaches a corner (a cue's colour
 //! stripe) would stick out of the curve the web UI's `overflow-hidden` cuts it to. Over the content the frame
-//! paints the outside of each corner in the window's background and draws the border's arc again ([`corners`]).
+//! paints the outside of each corner in the surface behind it (the window's background, a dialog's card: `on`) and
+//! draws the border's arc again ([`corners`]).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -18,18 +19,32 @@ use crate::theme::{StyleExt, color, radius, space, text};
 pub struct PanelFrame {
     title: SharedString,
     fit: bool,
+    /// The colour around the frame, which its corners are painted in.
+    surface: u32,
     actions: Vec<AnyElement>,
     content: Vec<AnyElement>,
 }
 
 impl PanelFrame {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), fit: false, actions: Vec::new(), content: Vec::new() }
+        Self {
+            title: title.into(),
+            fit: false,
+            surface: color::BACKGROUND,
+            actions: Vec::new(),
+            content: Vec::new(),
+        }
     }
 
     /// Actions on the right of the title row (`actions` snippet).
     pub fn actions(mut self, actions: impl IntoElement) -> Self {
         self.actions.push(actions.into_any_element());
+        self
+    }
+
+    /// Drawn on `surface` (a dialog's `CARD`), not on the window's background.
+    pub fn on(mut self, surface: u32) -> Self {
+        self.surface = surface;
         self
     }
 
@@ -48,6 +63,7 @@ impl ParentElement for PanelFrame {
 
 impl RenderOnce for PanelFrame {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let surface = self.surface;
         let head = div()
             .flex()
             .flex_none()
@@ -103,21 +119,17 @@ impl RenderOnce for PanelFrame {
             .border_color(rgb(color::LINE))
             .child(inside);
         // A wrapper without a border, so the overlay's box is exactly the frame's.
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_h_0()
-            .min_w_0()
-            .child(frame)
-            .child(canvas(|_, _, _| {}, |bounds, _, window, _| corners(bounds, window)).absolute().inset_0())
+        div().relative().flex().flex_col().size_full().min_h_0().min_w_0().child(frame).child(
+            canvas(|_, _, _| {}, move |bounds, _, window, _| corners(bounds, surface, window))
+                .absolute()
+                .inset_0(),
+        )
     }
 }
 
-/// Paints the outside of the frame's four rounded corners in the window's background and draws the border's arc over
-/// it, hiding whatever the content drew there.
-fn corners(bounds: Bounds<Pixels>, window: &mut Window) {
+/// Paints the outside of the frame's four rounded corners in `surface` and draws the border's arc over it, hiding
+/// whatever the content drew there.
+fn corners(bounds: Bounds<Pixels>, surface: u32, window: &mut Window) {
     let size = radius::XL;
     let half = px(0.5); // half the border's width: its arc runs along the middle
     // Each corner with the direction into the frame, and whether going clockwise along its curve starts on the
@@ -142,7 +154,7 @@ fn corners(bounds: Bounds<Pixels>, window: &mut Window) {
         outside.arc_to(point(size, size), px(0.0), false, true, to);
         outside.close();
         if let Ok(path) = outside.build() {
-            window.paint_path(path, rgb(color::BACKGROUND));
+            window.paint_path(path, rgb(surface));
         }
         let (from, to) = ends(half);
         let mut arc = PathBuilder::stroke(half * 2.0);

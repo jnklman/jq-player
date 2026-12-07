@@ -4,10 +4,8 @@
 //! limits; normalization; tidying the media folder. Every change is an edit of the show, sent at once; show mode
 //! locks all but the lock.
 //!
-//! The setup rows open their dialogs (outputs, devices, stopwatches). Not ported yet: "clean up media folder" asks
-//! (`QuestionDialog`): it does nothing. New level limits that would change cues ask
-//! first in the web UI: that question is not ported, so such limits are not applied and the field shows the old
-//! value again.
+//! The setup rows open their dialogs (outputs, devices, stopwatches); "clean up media folder" and new level limits
+//! that would change cues ask first (`QuestionDialog`).
 
 use crate::widgets::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -18,10 +16,12 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
-use jq_show::{LevelLimits, OthersAction, OthersEffect, OthersScope};
+use jq_show::{CueId, LevelLimits, OthersAction, OthersEffect, OthersScope};
 
 use crate::assets::Icon;
+use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
+use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
 use crate::model::LevelChanges;
 use crate::store::Store;
@@ -62,6 +62,41 @@ impl Focusable for ShowMenu {
 pub fn can_rename(typed: &str, current: &str, locked: bool) -> bool {
     let typed = typed.trim();
     !locked && !typed.is_empty() && typed != current
+}
+
+/// The question before new level limits change cues (`setLevelLimits`): which cues are lowered to the new maximum and
+/// which fall silent, six named at most each. `None` when no cue changes. Answer 1 applies.
+pub fn limits_question(store: &Store, limits: LevelLimits, changes: &LevelChanges) -> Option<Ask> {
+    let names = |ids: &[CueId]| {
+        let labels: Vec<String> = ids
+            .iter()
+            .map(|id| {
+                store.show.as_ref().and_then(|show| show.cue(*id)).map_or_else(|| "?".to_owned(), cue_label)
+            })
+            .collect();
+        if labels.len() > 6 {
+            format!("{} … ({})", labels[..6].join(", "), labels.len())
+        } else {
+            labels.join(", ")
+        }
+    };
+    let mut lines = Vec::new();
+    if !changes.capped.is_empty() {
+        let level = crate::format::db(Some(limits.max_db));
+        lines.push(t!("commands.limits_capped", level = level, cues = names(&changes.capped)));
+    }
+    if !changes.silenced.is_empty() {
+        lines.push(t!("commands.limits_silenced", cues = names(&changes.silenced)));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(Ask {
+        title: t!("commands.limits_title"),
+        text: format!("{}\n\n{}", lines.join("\n"), t!("commands.limits_undoable")),
+        answers: vec![Answer::focused(t!("common.cancel")), Answer::new(t!("commands.limits_apply"))],
+        escape: Some(0),
+    })
 }
 
 impl ShowMenu {
@@ -150,28 +185,46 @@ impl ShowMenu {
         }
     }
 
-    /// `setLevelLimits`: applied when no cue changes by it; otherwise the web UI asks first, which is not ported, so
-    /// nothing changes and the fields show the limits again.
+    /// `setLevelLimits`: applied at once when no cue changes by it; otherwise it asks first, naming the cues that
+    /// would be lowered or silenced. Cancelled or refused, the fields show the limits again.
     fn set_limits(&mut self, limits: LevelLimits, cx: &mut Context<Self>) {
-        let answer = self.store.read(cx).request(|reply| Request::CheckLevelLimits(limits, reply), cx);
+        let store = self.store.clone();
+        let answer = store.read(cx).request(|reply| Request::CheckLevelLimits(limits, reply), cx);
         cx.spawn(async move |this, cx| {
             let changes = match answer.await {
                 Some(Ok(changes)) => serde_json::from_value::<LevelChanges>(changes).ok(),
                 Some(Err(e)) => {
-                    let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.fail(&e, cx)));
+                    store.update(cx, |store, cx| store.fail(&e, cx));
                     None
                 }
                 None => None,
             };
-            let _ = this.update(cx, |this, cx| match changes {
-                Some(changes) if changes.capped.is_empty() && changes.silenced.is_empty() => {
-                    this.edit(EditOp::SetLevelLimits { limits }, cx)
+            let question = changes
+                .as_ref()
+                .and_then(|changes| store.read_with(cx, |store, _| limits_question(store, limits, changes)));
+            let apply = match (changes, question) {
+                (None, _) => false,
+                (Some(_), None) => true,
+                (Some(_), Some(question)) => {
+                    store.update(cx, |store, cx| store.ask(question, cx)).await == Some(1)
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                if apply {
+                    this.edit(EditOp::SetLevelLimits { limits }, cx);
                 }
                 // Shown again from the show.
-                _ => cx.notify(),
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// "Clean up media folder" (`cleanMediaFolder`): the popover closes, the rest asks in dialogs.
+    fn clean_media(&mut self, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
+        let store = self.store.clone();
+        cx.spawn(async move |_, cx| crate::media::clean_media_folder(&store, cx).await).detach();
     }
 
     fn rename(&mut self, cx: &mut Context<Self>) {
@@ -487,16 +540,11 @@ impl Render for ShowMenu {
                     .child(outline_content().child(t!("showmenu.normalize_all"))),
             );
 
-        // Asks before deleting (`QuestionDialog`): not ported.
         let clean = div().border_t_1().border_color(rgb(color::LINE)).pt(space(2.0)).child(
-            div().flex().flex_col().mx(space(-2.0)).child(Self::row(
-                "clean-media",
-                Icon::Broom,
-                t!("media.clean_title"),
-                None,
-                locked,
-                locked,
-            )),
+            div().flex().flex_col().mx(space(-2.0)).child(
+                Self::row("clean-media", Icon::Broom, t!("media.clean_title"), None, locked, locked)
+                    .on_click(cx.listener(|this, _, _, cx| this.clean_media(cx))),
+            ),
         );
 
         let content = [
@@ -557,5 +605,46 @@ mod tests {
         assert!(matches!(ops[0], EditOp::LockShowMode { locked: true }), "{:?}", ops[0]);
         assert!(matches!(ops[1], EditOp::Normalize { .. }), "{:?}", ops[1]);
         cx.run_until_parked();
+    }
+
+    /// Cues lowered or silenced are named by their label, six at most with the count; nothing changes: no question.
+    #[test]
+    fn the_limits_question_names_the_cues() {
+        use jq_show::{Cue, CueKind, SoundCue};
+        let cues: Vec<Cue> = (1..=8)
+            .map(|n| {
+                let mut cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
+                cue.number = n.to_string();
+                cue
+            })
+            .collect();
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let mut view = View::default();
+        view.show.cues = cues;
+        let (tx, _requests) = std::sync::mpsc::channel();
+        let store = Store::new(Backend::new(tx), Some(ShowModel::new(view)));
+        let limits = LevelLimits { min_db: -60.0, max_db: 0.0 };
+        let none = LevelChanges { capped: vec![], silenced: vec![] };
+        assert!(limits_question(&store, limits, &none).is_none());
+        let changes = LevelChanges { capped: ids.clone(), silenced: vec![ids[1]] };
+        let question = limits_question(&store, limits, &changes).expect("a question");
+        let capped = t!(
+            "commands.limits_capped",
+            level = crate::format::db(Some(0.0)),
+            cues = "1, 2, 3, 4, 5, 6 … (8)"
+        );
+        let silenced = t!("commands.limits_silenced", cues = "2");
+        assert_eq!(
+            question.text,
+            format!(
+                "{capped}
+{silenced}
+
+{}",
+                t!("commands.limits_undoable")
+            )
+        );
+        assert_eq!((question.answers.len(), question.escape), (2, Some(0)));
+        assert!(question.answers[0].focus);
     }
 }

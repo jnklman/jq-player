@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
+use jq_backend::clean_media::{Cleaned, UnusedFile, clean_media, unused_media};
 use jq_backend::error::AppError;
 use jq_backend::session::{Import, OnClash, check_import};
 use jq_show::{Cue, CueId, CueKind};
@@ -13,6 +14,8 @@ use jq_show::{Cue, CueId, CueKind};
 use crate::cue::cue_label;
 use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::question::{Answer, Ask};
+use crate::errors::detail_text;
+use crate::format;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::ShowModel;
@@ -278,6 +281,79 @@ pub async fn import_audio(store: &Entity<Store>, picked: Vec<PathBuf>, cx: &mut 
     decide(picked, check.identical, answer, chosen)
 }
 
+/// Lists the files no cue uses and deletes them once confirmed (`cleanMediaFolder`); each step asks or tells in a
+/// question, a refusal is an error notice. The folder is read and the files deleted off the UI thread.
+pub async fn clean_media_folder(store: &Entity<Store>, cx: &mut AsyncApp) {
+    let backend = store.read_with(cx, |store, _| store.backend().clone());
+    let listed = backend.clone();
+    let files = cx.background_executor().spawn(async move { unused_media(&listed) }).await;
+    let files = match files {
+        Ok(files) => files,
+        Err(e) => return store.update(cx, |store, cx| store.fail(&e, cx)),
+    };
+    if files.is_empty() {
+        let _ = store
+            .update(cx, |store, cx| store.ask(told(t!("media.clean_title"), t!("media.clean_all_used")), cx))
+            .await;
+        return;
+    }
+    let answer = store.update(cx, |store, cx| store.ask(clean_question(&files), cx)).await;
+    if answer != Some(1) {
+        return;
+    }
+    let files = files.into_iter().map(|file| file.file).collect();
+    let cleaned = cx.background_executor().spawn(async move { clean_media(&backend, files) }).await;
+    match cleaned {
+        Ok(cleaned) => {
+            let _ = store
+                .update(cx, |store, cx| store.ask(told(t!("media.clean_done"), cleaned_text(&cleaned)), cx))
+                .await;
+        }
+        Err(e) => store.update(cx, |store, cx| store.fail(&e, cx)),
+    }
+}
+
+/// A question with only "OK" (Esc answers it too).
+fn told(title: String, text: String) -> Ask {
+    Ask { title, text, answers: vec![Answer::focused(t!("common.ok"))], escape: Some(0) }
+}
+
+/// Whether to delete `files` for good: their count and size, the first eight by name. Answer 1 deletes.
+pub fn clean_question(files: &[UnusedFile]) -> Ask {
+    let bytes = files.iter().map(|file| file.bytes).sum();
+    let mut shown: Vec<String> = files.iter().take(8).map(|file| format!("• {}", file.file)).collect();
+    if files.len() > shown.len() {
+        shown.push(t!("media.clean_more", count = files.len() - shown.len()));
+    }
+    let size = format::megabytes(bytes);
+    let text = format!(
+        "{}\n\n{}\n\n{}",
+        t!("media.clean_text", count = files.len(), size = size),
+        shown.join("\n"),
+        t!("media.clean_irreversible")
+    );
+    Ask {
+        title: t!("media.clean_question"),
+        text,
+        answers: vec![Answer::focused(t!("common.cancel")), Answer::danger(t!("common.delete"))],
+        escape: Some(0),
+    }
+}
+
+/// What cleaning up did: the count deleted, then each file that was not, with its reason.
+pub fn cleaned_text(cleaned: &Cleaned) -> String {
+    let deleted = t!("media.clean_deleted", count = cleaned.deleted);
+    if cleaned.failed.is_empty() {
+        return deleted;
+    }
+    let failed: Vec<String> = cleaned
+        .failed
+        .iter()
+        .map(|detail| detail_text(&serde_json::to_value(detail).unwrap_or_default()))
+        .collect();
+    format!("{deleted}\n\n{}\n{}", t!("media.clean_failed"), failed.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use jq_show::{PlaylistCue, Show, SoundCue};
@@ -360,5 +436,38 @@ mod tests {
         store.state.imports =
             vec![Import { file: "a".into(), progress: 0.25 }, Import { file: "b".into(), progress: 0.5 }];
         assert_eq!(copying(&store), Some((2, 38)));
+    }
+
+    /// The question lists eight files and the rest as a count; Delete is the destructive answer, Cancel the default.
+    #[test]
+    fn the_clean_up_question_lists_the_files() {
+        let files: Vec<UnusedFile> =
+            (1..=10).map(|n| UnusedFile { file: format!("f{n}.wav"), bytes: 1 << 20 }).collect();
+        let question = clean_question(&files);
+        assert!(question.text.starts_with(&t!(
+            "media.clean_text",
+            count = 10,
+            size = format::megabytes(10 << 20)
+        )));
+        assert!(question.text.contains(
+            "• f8.wav
+"
+        ));
+        assert!(!question.text.contains("f9.wav"));
+        assert!(question.text.contains(&t!("media.clean_more", count = 2)));
+        assert!(question.answers[0].focus && question.answers[1].danger);
+    }
+
+    #[test]
+    fn what_was_not_deleted_is_worded() {
+        let reason = jq_i18n::Detail::text("busy");
+        let cleaned = Cleaned { deleted: 2, failed: vec![jq_show::paths::file_detail("a.wav", reason)] };
+        let text = cleaned_text(&cleaned);
+        assert!(text.starts_with(&t!("media.clean_deleted", count = 2)));
+        assert!(text.contains("a.wav") && text.contains("busy") && !text.contains('{'), "{text}");
+        assert_eq!(
+            cleaned_text(&Cleaned { deleted: 1, failed: vec![] }),
+            t!("media.clean_deleted", count = 1)
+        );
     }
 }

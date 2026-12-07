@@ -465,6 +465,8 @@ const de: Record<MessageKey, string> = {
   'footer.relink': 'Neu verknüpfen …',
   'group.title': 'Gruppe {number}',
   'group.untitled': '(ohne Titel)',
+  'group.back': 'Zurück zu {group}',
+  'group.up': 'Eine Gruppe nach oben',
   'group.cues_label': 'Cues der Gruppe',
   'group.empty': 'Noch keine Cues – unten hinzufügen.',
   'group.move_up': 'Nach oben',

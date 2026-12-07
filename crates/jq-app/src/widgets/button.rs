@@ -28,8 +28,8 @@ use gpui_kit::component::{ActiveTheme, Colorize, Disableable, GlobalState, Selec
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AbsoluteLength, AnyElement, App, ClickEvent, Corners, Edges, ElementId, FocusHandle, Hsla, Interactivity,
-    MouseButton, Pixels, Refineable, SharedString, StyleRefinement, TestSupportExt, Window, accesskit, div,
-    relative, rgb,
+    MouseButton, Pixels, Refineable, Role, SharedString, StyleRefinement, TestSupportExt, Window, accesskit,
+    div, relative, rgb,
 };
 
 use super::controls::{focus_ring, focus_visible};
@@ -99,6 +99,10 @@ pub struct Button {
     /// The menu or popover it opens is open: drawn as selected.
     open: bool,
     toggled: Option<bool>,
+    /// An option of a list box, and whether it is the selected one (for accessibility only).
+    option: Option<bool>,
+    /// Where the focus ring lies from the border box (`outline-offset`): 1 px outside unless given.
+    ring_offset: f32,
     on_hover: Option<HoverHandler>,
 }
 
@@ -117,6 +121,8 @@ impl Button {
             selected: false,
             open: false,
             toggled: None,
+            option: None,
+            ring_offset: 1.0,
             on_hover: None,
         }
     }
@@ -147,6 +153,20 @@ impl Button {
     /// A toggle's state, for accessibility only.
     pub fn toggled(mut self, toggled: bool) -> Self {
         self.toggled = Some(toggled);
+        self
+    }
+
+    /// Announced as an option of a list box (`role="option"`), `selected` or not (`aria-selected`); its look is the
+    /// caller's.
+    pub fn option(mut self, selected: bool) -> Self {
+        self.option = Some(selected);
+        self
+    }
+
+    /// The focus ring `offset` px outside the border box, inside where negative (`focus-visible:-outline-offset-2`
+    /// is −2: rows of a list, where the next row and the list's clipping would cover a ring outside).
+    pub fn ring_offset(mut self, offset: f32) -> Self {
+        self.ring_offset = offset;
         self
     }
 
@@ -250,7 +270,7 @@ impl RenderOnce for Button {
             }
         }
         let ring = focus_visible(&focus, window, cx)
-            .then(|| focus_ring(corners, edges, 1.0).id("focus-ring").test_support());
+            .then(|| focus_ring(corners, edges, self.ring_offset).id("focus-ring").test_support());
 
         let content = div()
             .id("label")
@@ -289,6 +309,7 @@ impl RenderOnce for Button {
             .when_some(self.toggled, |this, toggled| {
                 this.aria_toggled(if toggled { accesskit::Toggled::True } else { accesskit::Toggled::False })
             })
+            .when_some(self.option, |this, selected| this.role(Role::ListBoxOption).aria_selected(selected))
             .child(content)
             .children(scrim.then(|| super::controls::scrim(corners, edges)))
             .when_some(ring, |this, ring| this.child(layered(ring)));
@@ -367,6 +388,7 @@ mod tests {
                 .capture_any_mouse_down(|_, window, cx| pointer_pressed(window, cx))
                 .child(outline("first", true).child("A"))
                 .child(outline("second", true).child("B"))
+                .child(outline("inset", true).ring_offset(-2.0).child("C"))
         }
     }
 
@@ -404,5 +426,26 @@ mod tests {
         assert_eq!(rings(cx), [true, false], "the pointer moved");
         cx.update_window(window.into(), |_, window, cx| window.click("spot", cx)).unwrap();
         assert_eq!(rings(cx), [false, false], "a press");
+    }
+
+    /// With an offset of −2 (`-outline-offset-2`) the ring lies inside the border box, its outer edge on it.
+    #[gpui_kit::test]
+    fn an_inset_ring_lies_inside(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let view: Entity<Two> = cx.new(|_| Two);
+            Root::new(view, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for _ in 0..3 {
+                window.press("tab", cx);
+            }
+            window.render_frame(cx);
+            let button = window.find("inset").bounds();
+            let ring = window.within("inset").find("focus-ring").bounds();
+            assert_eq!((ring.origin, ring.size), (button.origin, button.size));
+        })
+        .unwrap();
     }
 }

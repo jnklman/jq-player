@@ -53,7 +53,8 @@ the value while hovered or dragged, the "type a value" toggle to a `NumberField`
 leaving, only when changed; the inspector's fields that commit on leaving register with `typing.rs`, so the switch to
 show mode sends what a focused field holds before its own request: GPUI delivers the blur a frame late, where the web
 UI's input blurs on the button's `mousedown`), `checkbox_with` (a checkbox whose label is any element), `link` (shadcn's link
-button), `KeyCapture` and `kbd` (`key_capture.rs`), the formatted text field (`rich_text_field.rs`). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
+button), `Button::option` (a button announced as a list box's option), `Button::ring_offset` (`outline-offset`, the ring
+inside a list's row), `KeyCapture` and `kbd` (`key_capture.rs`), the formatted text field (`rich_text_field.rs`). Nested scroll areas (`smooth.rs`): a notch goes to the innermost area that can still move that way, so a
 list inside the inspector scrolls before the inspector. Notices layer and footer are regions of their own (below). Icons: Phosphor SVGs in `icons/` (only those used so far).
 
 ## Main view
@@ -87,10 +88,9 @@ hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimu
 and primary buttons.
 
 Open:
-- Entries that need a dialog not ported yet do nothing: "clean up media folder" (`QuestionDialog`), "edit
-  layout" (moving panels). The show menu's setup rows open the outputs, devices and stopwatches dialogs. The settings button and
-  the audio menu's "More settings" (at the device tab) open the settings dialog.
-- Level limits that would change cues are not applied (the web UI asks first); the fields show the old limits again.
+- "Edit layout" (moving panels) does nothing yet. The show menu's setup rows open the outputs, devices and
+  stopwatches dialogs, "clean up media folder" asks (below). The settings button and the audio menu's "More settings"
+  (at the device tab) open the settings dialog.
 - Panel windows: their two choices in the layout menu are disabled.
 
 The web remote's badge (devices connected or waiting, opening the settings at the web remote tab) is done with the
@@ -298,9 +298,9 @@ undo step (`toggle_format` = `toggleFormat`); the text is sent when the field is
 read-only in `text-fg-2` with the not-allowed cursor in show mode; the focus ring only where the keyboard brought
 the focus. Compared on screen with the web UI (a playlist cue of the demo show): within 1–3 px.
 
-Open: `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`); the `cueId` prop (an inspector fixed
-to one cue), the group dialog behind "Edit cues …" (the button does nothing yet), `EditDialog` drafts
-(`lib/draftHistory.ts`). Step 3b is checked in tests only, not yet on screen next to the web UI.
+Open: `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`), `EditDialog` drafts
+(`lib/draftHistory.ts`). The `cueId` prop is `Inspector::pinned` (the group dialog's; its frame's corners are painted
+in the dialog's card colour, `PanelFrame::on`). Step 3b is checked in tests only, not yet on screen next to the web UI.
 
 Known differences: no error boundary (a panic in GPUI ends the process; the native code must not panic instead);
 a count row (loop, repeat) is always as tall as its number field, where the web UI's grows by 4 px when "n times"
@@ -487,8 +487,32 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: `library/` (library, editor, import, save preset), `GroupDialog`,
-the remaining uses of `QuestionDialog` ("clean up media folder", level limits that change cues), the other file pickers.
+Open: `library/` (library, editor, import, save preset), the other file pickers.
+
+The group dialog is done (`dialogs/group.rs` = `GroupDialog.svelte`, `DialogKind::Group`, opened by the inspector's
+"Edit group (n) …"): the title with the group's number and title and "simultaneous"/"sequential", `max-w-6xl`,
+`h-[min(760px,100%-2rem)]`; the group's cues as a list box (number in mono, title, type; picked `bg-selected`, else
+the hover colour), the first picked at first, "No cues yet …" while empty; up, down, duplicate (the copy picked),
+delete (the next cue picked, else the one before; also the Delete key, not while typing, in a menu or recording a
+key), "+ Sound" (picks files), "+ Volume", "+ More" (the add menu without groups and scene markers, no icons; the
+library entry does nothing yet), each new cue after the picked one and picked (`commands::add_cue`, `Place`, the web
+UI's `addCue` with a group); the hint for the group's mode; on the right an inspector pinned to the picked cue
+(`Inspector::pinned`, the web UI's `cueId`; the tab chosen last is shared by every inspector, as `inspectorView`) or
+"Select a cue on the left."; Done. Undo and redo stay the show's while it is open (`claimUndo` with `SHOW_HISTORY`); "Edit group"
+of a nested group in its inspector switches it to that group (one group dialog, `ui.groupOpen`), and a back button
+before the title (not in the web UI, which has no way back; disabled at the top level, named by the new keys
+`group.back` and `group.up`) goes up to the
+group it came from, the nested group picked; a nested group deleted meanwhile goes back up, the outermost closes it; show mode locks the buttons. Known differences: the list's rows are buttons in the
+Tab order (as the web UI's), announced as options; a long cue number widens its column (up to 40 % of the row, then
+cut with an ellipsis) where the web UI's runs over the title; not compared on screen with the web UI yet.
+
+The remaining questions are done: new level limits that would lower or silence cues ask first (`setLevelLimits`: the
+cues named, six at most, "Adjust" applies, Cancel focused; cancelled, the fields show the limits again), and "clean up
+media folder" (`cleanMediaFolder`, `media::clean_media_folder`): "all used", else the count, size and first eight
+files with Delete as the destructive answer, then what was deleted and what was not, with its reason. The folder is
+read and the files deleted off the UI thread by `jq_backend::clean_media`, shared with the Tauri app now. A question's
+answer can be destructive (`Answer::danger`). Known difference: the files that could not be deleted are worded with
+their reason, where the web UI lists them as "[object Object]".
 
 The relink, recovery and About dialogs are done. Relink (`dialogs/relink.rs` = `RelinkDialog.svelte`, from the
 footer's "Relink …"): a row per missing file (`media::missing_files`, now with the cues using it as `cueLabel` names
@@ -566,7 +590,8 @@ Not tried on Windows yet.
 
 Done: showing/hiding panels and resetting the layout from the layout menu, saved with `setLayout`. Open: moving and
 resizing panels, panel windows and overlay windows (`layout/PanelWindow`, `PanelWindowMenu`, `lib/windows.svelte.ts`), the main window's size and place.
-Note: the panel frame paints its corners in the main window's background; a panel window needs its own.
+Note: the panel frame paints its corners in the main window's background unless told another (`PanelFrame::on`); a
+panel window needs its own.
 
 ## Keyboard
 
