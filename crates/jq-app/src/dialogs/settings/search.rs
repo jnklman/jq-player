@@ -115,7 +115,6 @@ impl Search {
 
 /// A row's mark for settings that behave unlike the rest (`SettingsBadge`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // `Show` comes with the tabs that have show settings.
 pub enum Badge {
     /// Saved with the show.
     Show,
@@ -130,10 +129,14 @@ struct Row {
     content: AnyElement,
 }
 
-/// A group of rows with its title (`SettingGroup`).
+/// A group of rows with its title (`SettingGroup`), the title's badge and the note at its right (`aside`).
 struct Group {
     title: Option<String>,
+    badge: Option<Badge>,
+    aside: Option<String>,
     rows: Vec<Row>,
+    /// What the group says when it has no rows (shown only while not searching).
+    empty: Option<String>,
 }
 
 /// What a tab adds its groups and rows to (`SettingsPanel`); see the module documentation.
@@ -143,6 +146,7 @@ pub struct Panel<'a> {
     /// This tab is the open one.
     open: bool,
     description: Option<String>,
+    note: Option<AnyElement>,
     status: Option<AnyElement>,
     groups: Vec<Group>,
     hits: usize,
@@ -157,6 +161,7 @@ impl<'a> Panel<'a> {
             search,
             open,
             description: None,
+            note: None,
             status: None,
             groups: Vec::new(),
             hits: 0,
@@ -198,9 +203,31 @@ impl<'a> Panel<'a> {
         }
     }
 
+    /// A note under the title (`-mt-3`, closer to it than the rest), left out while searching.
+    pub fn note(&mut self, build: impl FnOnce() -> AnyElement) {
+        if self.open && !self.search.active() {
+            self.note = Some(build());
+        }
+    }
+
     /// Starts a group; `title` is found by the search with each of its rows.
     pub fn group(&mut self, title: Option<String>) {
-        self.groups.push(Group { title, rows: Vec::new() });
+        self.group_with(title, None, None);
+    }
+
+    /// A [`Panel::group`] with a badge after its title and a note at the title row's right.
+    pub fn group_with(&mut self, title: Option<String>, badge: Option<Badge>, aside: Option<String>) {
+        self.groups.push(Group { title, badge, aside, rows: Vec::new(), empty: None });
+    }
+
+    /// What the current group says while it has no rows (`{:else}` of its list); not shown while searching.
+    pub fn empty(&mut self, text_: String) {
+        if self.open
+            && !self.search.active()
+            && let Some(group) = self.groups.last_mut()
+        {
+            group.empty = Some(text_);
+        }
     }
 
     /// A setting (`SettingRow`): `label`, the words `keywords` the search finds besides it, and its control.
@@ -257,7 +284,11 @@ impl<'a> Panel<'a> {
             .gap(space(1.0))
             .child(title)
             .children(self.description.filter(|_| !searching).map(hint));
-        let groups = self.groups.into_iter().filter(|group| !group.rows.is_empty()).map(group);
+        let groups = self
+            .groups
+            .into_iter()
+            .filter(|group| !group.rows.is_empty() || group.empty.is_some())
+            .map(group);
         div()
             .id(gpui_kit::ElementId::Name(format!("settings-panel-{}", self.tab.key()).into()))
             .role(Role::TabPanel)
@@ -274,6 +305,7 @@ impl<'a> Panel<'a> {
                 }
             })
             .child(header)
+            .children(self.note.map(|note| div().mt(-space(3.0)).child(note)))
             .children(self.status)
             .children(groups)
             .test_support()
@@ -281,9 +313,11 @@ impl<'a> Panel<'a> {
 }
 
 /// A group: its title row (`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-1.5 text-xs
-/// font-semibold text-fg-2`) and its rows.
+/// font-semibold text-fg-2`) with the badge and the note (`ml-auto flex flex-wrap items-center gap-3 font-normal
+/// text-muted-foreground`), and its rows, or what it says without them (`py-2.5 text-xs text-muted-foreground`).
 fn group(group: Group) -> impl IntoElement {
     let count = group.rows.len();
+    let (badge_, aside) = (group.badge, group.aside);
     let title = group.title.map(|title| {
         div()
             .flex()
@@ -298,12 +332,26 @@ fn group(group: Group) -> impl IntoElement {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(color::FG_2))
             .child(title)
+            .children(badge_.map(badge))
+            .children(aside.map(|aside| {
+                div()
+                    .ml_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(space(3.0))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .child(aside)
+            }))
     });
+    let empty = group.empty.filter(|_| count == 0).map(|empty| hint(empty).py(space(2.5)));
     div()
         .flex()
         .flex_col()
         .children(title)
         .children(group.rows.into_iter().enumerate().map(move |(i, row)| setting_row(row, i + 1 == count)))
+        .children(empty)
 }
 
 /// A setting (`SettingRow`): `grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-4 border-b border-row-line py-2.5

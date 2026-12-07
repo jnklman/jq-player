@@ -5389,6 +5389,7 @@ dependencies = [
  "jq-backend",
  "jq-core",
  "jq-i18n",
+ "jq-midi",
  "jq-show",
  "raw-window-handle",
  "rfd",

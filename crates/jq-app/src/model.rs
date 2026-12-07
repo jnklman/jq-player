@@ -74,6 +74,8 @@ pub struct View {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct OscView {
+    /// UDP port incoming OSC is received on.
+    pub listening: Option<u16>,
     /// Why the port could not be opened (a `Detail`).
     pub error: Option<serde_json::Value>,
 }

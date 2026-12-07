@@ -5,8 +5,11 @@
 //! blue one for changes; right: the open tab, or while searching every tab with hits, showing only what was found.
 //! The footer counts the changes.
 //!
-//! Ported tabs: audio device, flow, operation, media files (`tabs.rs`). The other tabs show their title only.
+//! Ported tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), MIDI and OSC
+//! (`ports.rs`). The other tabs show their title only.
 
+mod ports;
+mod routing;
 mod rules;
 mod search;
 mod tabs;
@@ -84,7 +87,7 @@ impl SettingsDialog {
             }),
         ];
         let mut subscriptions = subscriptions;
-        let fields = Fields::new(&initial, &mut subscriptions, window, cx);
+        let fields = Fields::new(&mut subscriptions, window, cx);
         let mut dialog = Self {
             store,
             host,
@@ -105,6 +108,7 @@ impl SettingsDialog {
         };
         dialog.load(cx);
         dialog.fields.load_peak_size(cx);
+        ports::load_ports(cx);
         dialog
     }
 

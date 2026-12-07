@@ -127,3 +127,114 @@ fn opens_at_a_tab(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+fn dialog_with(
+    cx: &mut TestAppContext,
+    tab: SettingsTab,
+) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut view = View::default();
+    view.show.outputs = vec![jq_show::Output { id: "main".into(), name: "Main".into() }];
+    view.show.devices = vec![jq_show::NetDevice {
+        id: "desk".into(),
+        name: "Desk".into(),
+        host: "10.0.0.2".into(),
+        port: 8000,
+        template: None,
+    }];
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(tab), window, cx)
+    });
+    (window, rx)
+}
+
+/// Types `typed` into `input` after emptying it.
+fn type_into(
+    window: WindowHandle<SettingsDialog>,
+    cx: &mut TestAppContext,
+    input: impl Fn(&SettingsDialog) -> Entity<InputState>,
+    typed: &str,
+) {
+    window
+        .update(cx, |dialog, window, cx| {
+            let input = input(dialog);
+            input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.focus(window, cx);
+            });
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| window.input(typed, cx)).unwrap();
+}
+
+/// An output's pair and the preview's are written as typed; an emptied field writes nothing. The preview's device
+/// and channel rows show with the mode that has them.
+#[gpui_kit::test]
+fn routes_the_outputs_and_the_preview(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog_with(cx, SettingsTab::Routing);
+    let device_row = format!("setting-{}", t!("midi_fields.device"));
+    let channel_row = format!("setting-{}", t!("routing.first_channel"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "setting-Main"));
+        assert!(!found(window, &channel_row), "no preview");
+    })
+    .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.routing.outputs["main"].clone(), "5");
+    window
+        .update(cx, |dialog, window, cx| {
+            assert_eq!(dialog.draft.outputs.get("main"), Some(&5));
+            dialog.fields.routing.outputs["main"].update(cx, |input, cx| input.set_value("", window, cx));
+            let setup = dialog.setup.clone();
+            setup.set_preview_mode(&mut dialog.draft, crate::audio_setup::PreviewMode::Main);
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, &channel_row) && !found(window, &device_row));
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, _, _| assert_eq!(dialog.draft.outputs.get("main"), Some(&5), "kept while empty"))
+        .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.routing.preview.clone(), "7");
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7))).unwrap();
+}
+
+/// The MSC device ID and the OSC port are typed live; a device's address on this machine is set by typing and
+/// removed by emptying its field.
+#[gpui_kit::test]
+fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog_with(cx, SettingsTab::Midi);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-midi"));
+        assert!(found(window, "settings-midi-input"));
+    })
+    .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.msc.clone(), "12");
+    window
+        .update(cx, |dialog, window, cx| {
+            assert_eq!(dialog.draft.msc_device, Some(12));
+            dialog.open_tab(SettingsTab::Osc, window, cx);
+        })
+        .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.osc_listen.clone(), "9000");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "setting-Desk"));
+    })
+    .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.hosts["desk"].clone(), " 10.0.0.9:9000");
+    window
+        .update(cx, |dialog, _, _| {
+            assert_eq!(dialog.draft.osc_listen, Some(9000));
+            assert_eq!(dialog.draft.osc_hosts.get("desk").map(String::as_str), Some("10.0.0.9:9000"));
+        })
+        .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.hosts["desk"].clone(), " ");
+    window.update(cx, |dialog, _, _| assert!(dialog.draft.osc_hosts.is_empty())).unwrap();
+}

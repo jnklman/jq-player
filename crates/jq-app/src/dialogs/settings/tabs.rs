@@ -1,5 +1,6 @@
-//! The ported tabs of the settings dialog: the audio device (`DeviceTab.svelte`), the flow (`ShowTab.svelte`),
-//! operation (`UiTab.svelte`) and media files (`MediaTab.svelte`); and the fields they keep between frames.
+//! The tabs of the settings dialog: the audio device (`DeviceTab.svelte`), the flow (`ShowTab.svelte`), operation
+//! (`UiTab.svelte`) and media files (`MediaTab.svelte`) here, routing (`routing.rs`), MIDI and OSC (`ports.rs`); the
+//! fields they keep between frames, and the pieces they share.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -11,6 +12,8 @@ use jq_backend::error::{AppError, Error};
 use jq_core::{EscapeMode, LocalSettings, OpenLast, WatchMode, WheelMode};
 
 use super::SettingsDialog;
+use super::ports::PortFields;
+use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
 use crate::audio_setup::{AudioSetup, positive_or_none};
 use crate::errors::detail_text;
@@ -31,7 +34,7 @@ const PEAK_LIMIT: u64 = 500 * 1024 * 1024;
 /// The languages offered, each named in itself (`LANGUAGES`), so it can be found in any.
 const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("de", "Deutsch")];
 /// `w-full max-w-90` of the selects.
-const SELECT_WIDTH: f32 = 90.0;
+pub(super) const SELECT_WIDTH: f32 = 90.0;
 
 /// A seconds field of the flow tab.
 #[derive(Clone, Copy)]
@@ -81,6 +84,56 @@ pub struct Fields {
     /// Bytes the peak cache takes; `None` until known.
     peak_size: Option<u64>,
     clearing: bool,
+    pub(super) routing: RoutingFields,
+    pub(super) ports: PortFields,
+    /// Of the fields made when first shown (one per output or device of the show).
+    pub(super) subscriptions: Vec<Subscription>,
+}
+
+/// A text field for a number typed into the draft as it is typed (`liveNumber`): `write` takes every change; on
+/// Enter and on leaving it the field shows what the draft holds (`shown`), and so does [`show_live`] while it is not
+/// focused.
+pub(super) fn live_input(
+    placeholder: Option<String>,
+    write: impl Fn(&mut LocalSettings, &str) + 'static,
+    shown: impl Fn(&LocalSettings) -> String + 'static,
+    subscriptions: &mut Vec<Subscription>,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Entity<InputState> {
+    let input = cx.new(|cx| {
+        let input = InputState::new(window, cx);
+        match placeholder {
+            Some(placeholder) => input.placeholder(placeholder),
+            None => input,
+        }
+    });
+    subscriptions.push(cx.subscribe_in(
+        &input,
+        window,
+        move |this, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                let typed = input.read(cx).value().to_string();
+                write(&mut this.draft, &typed);
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                let text_ = shown(&this.draft);
+                if input.read(cx).value().as_ref() != text_ {
+                    input.update(cx, |input, cx| input.set_value(text_, window, cx));
+                }
+            }
+            _ => {}
+        },
+    ));
+    input
+}
+
+/// Puts `text_` into `input` unless it is focused (where it is being typed into) or shows it already.
+pub(super) fn show_live(input: &Entity<InputState>, text_: String, window: &mut Window, cx: &mut App) {
+    if !input.focus_handle(cx).is_focused(window) && input.read(cx).value().as_ref() != text_ {
+        input.update(cx, |input, cx| input.set_value(text_, window, cx));
+    }
 }
 
 fn channels_text(channels: Option<u16>) -> String {
@@ -89,7 +142,6 @@ fn channels_text(channels: Option<u16>) -> String {
 
 impl Fields {
     pub fn new(
-        initial: &LocalSettings,
         subscriptions: &mut Vec<Subscription>,
         window: &mut Window,
         cx: &mut Context<SettingsDialog>,
@@ -110,29 +162,14 @@ impl Fields {
                 field
             })
             .collect();
-        let channels = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t!("device.default"))
-                .default_value(channels_text(initial.channels))
-        });
-        // As typed (`liveNumber`); left, the field shows what the draft took.
-        subscriptions.push(cx.subscribe_in(
-            &channels,
+        let channels = live_input(
+            Some(t!("device.default")),
+            |draft, typed| draft.channels = positive_or_none(typed),
+            |draft| channels_text(draft.channels),
+            subscriptions,
             window,
-            |this, input, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    this.draft.channels = positive_or_none(&input.read(cx).value());
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    let shown = channels_text(this.draft.channels);
-                    if input.read(cx).value().as_ref() != shown {
-                        input.update(cx, |input, cx| input.set_value(shown, window, cx));
-                    }
-                }
-                _ => {}
-            },
-        ));
+            cx,
+        );
         let (min, max) = KEEP_ALIVE;
         let name = t!("device.keep_alive_level");
         let keep_alive = cx.new(|cx| {
@@ -161,7 +198,18 @@ impl Fields {
             );
             slider.format(|level| format!("{}FS", db(Some(level))));
         });
-        Self { seconds, channels, keep_alive, peak_size: None, clearing: false }
+        let routing = RoutingFields::new(subscriptions, window, cx);
+        let ports = PortFields::new(subscriptions, window, cx);
+        Self {
+            seconds,
+            channels,
+            keep_alive,
+            peak_size: None,
+            clearing: false,
+            routing,
+            ports,
+            subscriptions: Vec::new(),
+        }
     }
 
     /// Reads the peak cache's size off the UI thread (`peakCacheSize`).
@@ -217,12 +265,15 @@ pub fn fill(
         SettingsTab::Show => show_tab(this, panel, window, cx),
         SettingsTab::Ui => ui_tab(this, panel, cx),
         SettingsTab::Media => media_tab(this, panel, cx),
+        SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
+        SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
+        SettingsTab::Osc => super::ports::osc_tab(this, panel, window, cx),
         _ => {}
     }
 }
 
 /// A select `w-full max-w-90` that writes into the draft.
-fn draft_select<T: Clone + PartialEq + 'static>(
+pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
     id: &'static str,
     choices: Vec<Choice<T>>,
     value: &T,
@@ -271,15 +322,28 @@ fn draft_checkbox(
 }
 
 /// A control with hints under it (the row's `flex flex-col gap-1.5`).
-fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
 }
 
-/// `StatusBar`: a dot (green running, red failed) and the text, `flex flex-wrap items-center gap-2.5 rounded-lg
-/// border bg-panel-2 px-3 py-2.5 text-xs text-fg-2`, the border `border-stop-line` on a failure. The dot is `size-2`
-/// with a `ring-3` of its colour at 15 %.
-fn status_bar(failed: bool, content: impl IntoElement) -> AnyElement {
-    let dot = if failed { color::STOP_SOFT } else { color::GO };
+/// The state a [`status_bar`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    Running,
+    Error,
+    Off,
+}
+
+/// `StatusBar`: a dot (green running, red failed, grey off) and the text, `flex flex-wrap items-center gap-2.5
+/// rounded-lg border bg-panel-2 px-3 py-2.5 text-xs text-fg-2`, the border `border-stop-line` on a failure. The dot
+/// is `size-2` with a `ring-3` of its colour at 15 %.
+pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElement {
+    let failed = status == Status::Error;
+    let dot = match status {
+        Status::Running => color::GO,
+        Status::Error => color::STOP_SOFT,
+        Status::Off => color::MUTED_FOREGROUND,
+    };
     div()
         .flex()
         .flex_wrap()
@@ -326,7 +390,7 @@ fn device_tab(
     panel.description(t!("device.description"));
     panel.status(|| match &view.audio_error {
         Some(error) => status_bar(
-            true,
+            Status::Error,
             div()
                 .text_color(rgb(color::STOP_SOFT))
                 .child(t!("device.unavailable", error = detail_text(error))),
@@ -354,7 +418,7 @@ fn device_tab(
                 }
             }
             status_bar(
-                false,
+                Status::Running,
                 div()
                     .flex()
                     .flex_wrap()
@@ -419,12 +483,7 @@ fn device_tab(
     let label = t!("device.channels");
     panel.row(label.clone(), t!("device.channels_keywords"), || {
         let input = &this.fields.channels;
-        if !input.focus_handle(cx).is_focused(window) {
-            let shown = channels_text(draft.channels);
-            if input.read(cx).value().as_ref() != shown {
-                input.update(cx, |input, cx| input.set_value(shown, window, cx));
-            }
-        }
+        show_live(input, channels_text(draft.channels), window, cx);
         let note = if this.setup.too_many_channels(&draft, &view) {
             let count = this.setup.main_max(&draft, &view).unwrap_or(0);
             div()

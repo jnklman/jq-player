@@ -19,6 +19,7 @@ jq-audio = { path = "../jq-audio" }
 jq-backend = { path = "../jq-backend" }
 jq-core = { path = "../jq-core" }
 jq-i18n = { path = "../jq-i18n" }
+jq-midi = { path = "../jq-midi" }
 jq-show = { path = "../jq-show" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

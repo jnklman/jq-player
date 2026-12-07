@@ -416,16 +416,31 @@ disk underruns, keep-alive signal with its level slider in dBFS), flow (FADE ALL
 time, in seconds with their hints), operation (language, start-up, wheel, Esc with the link to the keys tab, focus
 warning, updates), media files (watching, the peak cache's size and bar, "Clear peak cache" at once).
 
-Open: the tabs routing (`RoutingTab`), keys (`ShortcutsTab`, `ShortcutRow`), MIDI, OSC, web remote and libraries show
-their title only; the remote's state in the problem dots; `settingsProblem` (the flow tab's fields cannot hold an
-invalid value; the keys tab's steps and jumps can); opening the remote tab from the header's remote badge.
+Step 2, the routing, MIDI and OSC tabs, is done (`routing.rs`, `ports.rs`). The panel's groups now take a badge
+("This show") and a note at the title's right (`badge`, `aside`), a text while they have no rows, and the panel a note
+under its title; the status bar has its grey "off" state; `tabs::live_input`/`show_live` are `liveNumber` (the
+channels field uses them too). Routing: per output of the show its first channel (written as typed, an emptied field
+writes nothing, shown again when left; "Channels n/n+1", red with "do not exist (n channels)" where the device lacks
+them), "The show has no outputs."; the preview's output (off, a pair on the audio device, its own device:
+`AudioSetup::set_preview_mode` = `setPreviewMode`) with the preview device's error, its device (a stored one that is
+gone stays, named as not found) and first channel with the overlap warning. MIDI: the note with the link to the keys
+tab, the status (input and output, each with its error), the input port with "opened on Apply" while it differs, the
+MSC device ID, the output port; the ports listed off the UI thread when the dialog opens (`jq_midi`, a failure is an
+error notice). OSC: the status (listening on, error, not listening), the port, the commands as `kbd`s, and for each
+device of the show its address on this machine (mono, the show's address as placeholder, emptied = removed).
+
+Open: the tabs keys (`ShortcutsTab`, `ShortcutRow`), web remote and libraries show their title only; the remote's
+state in the problem dots; `settingsProblem` (the flow tab's fields cannot hold an invalid value; the keys tab's steps
+and jumps can); opening the remote tab from the header's remote badge.
 
 Known differences: Enter on a hit opens its tab but does not put the focus on its first control or scroll it into
 view; Left/Right do not move between the tabs (the vertical tab list takes Up/Down, Home/End also open the tab);
 while searching the open tab stays announced as selected; the badge is not reachable with Tab and its uppercase text has
 no `tracking-wide`; the escape hint's link sits on its own line where the text wraps; the narrow layout (`max-sm`,
-nav above the panel) is not there; the device select has no tooltip with the device's description. Not compared on
-screen with the web UI yet.
+nav above the panel) is not there; the device select has no tooltip with the device's description. Step 2: the
+number fields (channel pairs, MSC ID, OSC port) are text fields without the browser's step arrows, as the channels
+field; an MSC ID above 126 is not taken (the web UI writes any whole number its field reads); the preview device's
+error is worded (`errors.rs`) where the web UI prints the detail as it is. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 

@@ -51,7 +51,7 @@ impl AudioSetup {
     }
 
     /// A stored device the list lacks (unplugged), by the name it had when last open (`missingLabel`).
-    fn missing_label(view: &View, device: &str) -> String {
+    pub fn missing_label(view: &View, device: &str) -> String {
         let name = match view.settings.device_names.get(device) {
             Some(known) => device_name(known),
             None if is_host_id(device) => t!("device.unknown"),
@@ -166,6 +166,32 @@ impl AudioSetup {
         let max = self.selected_device(draft).and_then(|info| info.max_channels);
         if draft.channels.is_some_and(|channels| max.is_none_or(|max| channels > max)) {
             draft.channels = None;
+        }
+    }
+
+    /// Where the preview plays (`setPreviewMode`): off clears both; a pair of the main device starts at channel 3
+    /// unless one is set; a device of its own is the stored one, else the first listed that is not the main device,
+    /// else the first listed, starting at its channel 1 unless one is set.
+    pub fn set_preview_mode(&self, draft: &mut LocalSettings, mode: PreviewMode) {
+        match mode {
+            PreviewMode::Off => {
+                draft.preview_device = None;
+                draft.preview_channel = None;
+            }
+            PreviewMode::Main => {
+                draft.preview_device = None;
+                draft.preview_channel = Some(draft.preview_channel.unwrap_or(3));
+            }
+            PreviewMode::Device => {
+                let listed =
+                    self.devices.as_ref().map(|devices| devices.devices.as_slice()).unwrap_or_default();
+                let other =
+                    listed.iter().find(|info| Some(&info.id) != draft.device.as_ref()).or(listed.first());
+                if draft.preview_device.is_none() {
+                    draft.preview_device = other.map(|info| info.id.clone());
+                }
+                draft.preview_channel = Some(draft.preview_channel.unwrap_or(1));
+            }
         }
     }
 
@@ -310,6 +336,25 @@ mod tests {
         view.audio.max_channels = Some(2);
         view.audio_frames = Some(256);
         view
+    }
+
+    #[test]
+    fn the_preview_moves_between_the_main_device_and_its_own() {
+        let mut setup = setup();
+        if let Some(devices) = setup.devices.as_mut() {
+            devices.devices.push(device("alsa:phones", Some(2), None));
+        }
+        let mut draft = LocalSettings { device: Some("alsa:usb".into()), ..LocalSettings::default() };
+        setup.set_preview_mode(&mut draft, PreviewMode::Main);
+        assert_eq!((draft.preview_device.as_deref(), draft.preview_channel), (None, Some(3)));
+        assert_eq!(PreviewMode::of(&draft), PreviewMode::Main);
+        setup.set_preview_mode(&mut draft, PreviewMode::Device);
+        // Not the main device; the channel already set stays.
+        assert_eq!((draft.preview_device.as_deref(), draft.preview_channel), (Some("alsa:phones"), Some(3)));
+        setup.set_preview_mode(&mut draft, PreviewMode::Off);
+        assert_eq!((draft.preview_device.as_deref(), draft.preview_channel), (None, None));
+        setup.set_preview_mode(&mut draft, PreviewMode::Device);
+        assert_eq!(draft.preview_channel, Some(1));
     }
 
     #[test]
