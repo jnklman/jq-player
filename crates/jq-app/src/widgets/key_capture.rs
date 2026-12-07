@@ -22,7 +22,7 @@ use gpui_kit::{Corners, Edges};
 use jq_show::Chord;
 
 use super::controls::{focus_outline_bordered, scrim};
-use super::{field_focus_visible, reveal_focus};
+use super::{field_focus_visible, layered, reveal_focus};
 use super::{ghost, icon};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -239,7 +239,9 @@ impl Render for KeyCapture {
             // Its keys are boxes with text on them.
             .when(!enabled, |this| this.child(scrim(Corners::all(radius::MD), Edges::all(px(1.0)))))
             .when(ring, |this| this.child(focus_outline_bordered(radius::MD, 0.0)));
+        // Disabled in a layer, for the scrim to cover the border.
         let field = reveal_focus(&self.focus, field);
+        let field = if enabled { field.into_any_element() } else { layered(field).into_any_element() };
         let field = div()
             .id("key-capture-field")
             .flex()

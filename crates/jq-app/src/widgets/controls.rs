@@ -311,7 +311,9 @@ pub(super) fn focus_ring(corners: Corners<Pixels>, border: Edges<Pixels>, offset
 /// popovers are (`bg-card`). A control of one layer (text and icons on nothing, a single box) takes `opacity`.
 ///
 /// Painted in a layer of its own ([`layered`]): GPUI paints a box's border after its children, so a child would lie
-/// under the border and leave it at full strength.
+/// under the border and leave it at full strength. A layer is drawn above what is painted after it only inside another
+/// one (the scene inserts nested layers when the outermost ends, in the order they began; an outermost one goes in at
+/// once), so a control with a border must itself be painted in a layer ([`layered`]) for the scrim to cover it.
 pub(crate) fn scrim(corners: Corners<Pixels>, border: Edges<Pixels>) -> super::Layered {
     super::layered(
         div()
@@ -708,9 +710,9 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             });
         reveal_focus(&focus[i], toggle)
     });
-    clickable(
+    let frame = clickable(
         div()
-            .id(ElementId::Name(id.clone()))
+            .id(ElementId::Name(format!("{id}-frame").into()))
             .relative()
             .flex()
             .flex_none()
@@ -742,7 +744,13 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
                 BaseToggleGroup::new(ElementId::Name(format!("{id}-items").into())).flex().children(toggles),
             )
             .when(look.disabled, |this| this.child(scrim(Corners::all(radius::LG), Edges::all(px(1.0))))),
-    )
+    );
+    // Disabled in a layer, for the scrim to cover the border.
+    div().id(ElementId::Name(id)).flex().flex_none().child(if look.disabled {
+        super::layered(frame).into_any_element()
+    } else {
+        frame.into_any_element()
+    })
 }
 
 #[cfg(test)]

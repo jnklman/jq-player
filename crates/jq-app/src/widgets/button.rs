@@ -236,7 +236,7 @@ impl RenderOnce for Button {
         let (corners, edges) = frame(base.style(), rem);
         // Disabled: a field's text in `fg-2`; a filled button under the scrim (its text and icons lie on the fill),
         // one on no fill of its own faded.
-        let mut scrim = None;
+        let mut scrim = false;
         if disabled {
             base = base.cursor_not_allowed();
             let fill =
@@ -244,7 +244,7 @@ impl RenderOnce for Button {
             if self.field {
                 base = base.text_color(rgb(crate::theme::color::FG_2));
             } else if fill.is_some_and(|fill| fill.is_opaque()) {
-                scrim = Some(super::controls::scrim(corners, edges));
+                scrim = true;
             } else {
                 base = base.opacity(DISABLED);
             }
@@ -290,9 +290,11 @@ impl RenderOnce for Button {
                 this.aria_toggled(if toggled { accesskit::Toggled::True } else { accesskit::Toggled::False })
             })
             .child(content)
-            .children(scrim)
+            .children(scrim.then(|| super::controls::scrim(corners, edges)))
             .when_some(ring, |this, ring| this.child(layered(ring)));
-        reveal_focus(&focus, button)
+        let button = reveal_focus(&focus, button);
+        // Under the scrim in a layer, for the scrim to cover the border.
+        if scrim { layered(button).into_any_element() } else { button.into_any_element() }
     }
 }
 

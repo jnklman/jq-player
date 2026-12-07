@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use super::controls::{clickable, scrim};
-use super::{MenuExt, MenuItem, MenuTrigger, icon, reveal_focus, sends_on_blur};
+use super::{MenuExt, MenuItem, MenuTrigger, icon, layered, reveal_focus, sends_on_blur};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::input::{clamp, parse_number, plain_number};
@@ -100,7 +100,7 @@ pub fn checkbox_with(
         .line_height(px(13.0 * 20.0 / 14.0))
         .text_color(rgb(color::FG_2))
         .map(|this| if disabled { this.cursor_not_allowed() } else { this.cursor_pointer() })
-        .child(indicator)
+        .child(if disabled { layered(indicator).into_any_element() } else { indicator.into_any_element() })
         .child(content);
     Check { id, base }
 }

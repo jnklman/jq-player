@@ -557,7 +557,8 @@ press, focus or tooltip of their own; the rich text shows a selectable paragraph
 `Button::field` for a select's trigger); callers only say `disabled`. GPUI's `opacity` fades each part of an element
 on its own, so where parts lie on each other (a slider's thumb on its track, a switch, a checkbox, the toggle group,
 a filled button's text, the colour picker, key capture) the control is covered by its surface (`panel`) at 55 %
-instead (`controls::scrim`, in a layer of its own, as GPUI paints a border after the children), which is what the
+instead (`controls::scrim`, in a layer of its own nested in one around a bordered control, as GPUI paints a border
+after the children and a layer outside any other is drawn under what follows), which is what the
 browser draws on panels, dialogs and popovers.
 
 ## Outside the UI — open
