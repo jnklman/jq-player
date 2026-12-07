@@ -238,3 +238,145 @@ fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
     type_into(window, cx, |dialog| dialog.fields.ports.hosts["desk"].clone(), " ");
     window.update(cx, |dialog, _, _| assert!(dialog.draft.osc_hosts.is_empty())).unwrap();
 }
+
+fn keys_dialog(cx: &mut TestAppContext) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
+    use jq_core::keys::{ControlAction, default_keys, fixed_keys};
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut view = View { default_keys: default_keys(), fixed_keys: fixed_keys(), ..View::default() };
+    view.settings.keys = default_keys();
+    view.settings.midi = vec![jq_core::midi::MidiBinding {
+        trigger: jq_show::MidiTrigger::Note { channel: 0, note: 60 },
+        action: ControlAction::Go,
+    }];
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Keys), window, cx)
+    });
+    (window, rx)
+}
+
+/// A key taken from another action moves with a note; a reserved key is refused with one; the changed action gets
+/// its dot and reset; the filter shows only changed actions; "Keys to default" puts everything back.
+#[gpui_kit::test]
+fn binds_keys_to_actions(cx: &mut TestAppContext) {
+    use jq_core::keys::ControlAction as A;
+    let (window, _rx) = keys_dialog(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-keys"));
+        assert!(found(window, "shortcut-go-row") && found(window, "shortcut-focus_goto-row"));
+        assert!(!found(window, "shortcut-go-changed"));
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, _, cx| {
+            // F, which fades all by default.
+            dialog.set_key(A::Go, 1, Some(jq_show::Chord::new("KeyF", "f")), cx);
+            let ctrl_s = jq_show::Chord { ctrl: true, ..jq_show::Chord::new("KeyS", "s") };
+            dialog.set_key(A::StopAll, 0, Some(ctrl_s), cx);
+            assert_eq!(key_rules::keys_of(&dialog.draft.keys, A::Go).len(), 2);
+            assert!(key_rules::keys_of(&dialog.draft.keys, A::FadeAll).is_empty());
+            assert!(key_rules::keys_of(&dialog.draft.keys, A::StopAll).is_empty(), "reserved");
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "shortcut-go-changed") && found(window, "shortcut-go-reset"));
+        assert!(found(window, "shortcut-fade_all-changed"));
+        assert!(found(window, "settings-changed-keys"));
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, _, cx| {
+            assert!(dialog.fields.keys.notes[&A::Go].displaced.len() == 1);
+            assert!(dialog.fields.keys.notes[&A::StopAll].fixed.is_some());
+            dialog.fields.keys.filter = keys_tab::Filter::Changed;
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "shortcut-go-row"));
+        assert!(!found(window, "shortcut-panic-row"), "unchanged, filtered out");
+        window.click("shortcut-go-reset", cx);
+        window.render_frame(cx);
+        window.click("shortcuts-reset-all", cx);
+    })
+    .unwrap();
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.keys, jq_core::keys::default_keys())).unwrap();
+}
+
+/// A learned control is removed at once (the settings as the backend has them, without it); "Learn" needs a MIDI
+/// input and asks the backend to learn for its action.
+#[gpui_kit::test]
+fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
+    let (window, rx) = keys_dialog(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "shortcut-go-unbind"), "a learned control");
+        assert!(!found(window, "shortcut-toggle_pause_cue-learn"), "keys only");
+        window.click("shortcut-go-unbind", cx);
+        // Without a MIDI input, learning is disabled.
+        window.click("shortcut-stop_all-learn", cx);
+    })
+    .unwrap();
+    let requests: Vec<Request> = rx.try_iter().collect();
+    let [Request::SetSettings(settings, _)] = &requests[..] else {
+        panic!("only the removal: {} requests", requests.len());
+    };
+    assert!(settings.midi.is_empty());
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.store.update(cx, |store, _| {
+                if let Some(show) = store.show.as_mut() {
+                    show.view.settings.midi_port = Some("Pad".into());
+                }
+            });
+            dialog.draft.midi_port = Some("Pad".into());
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("shortcut-stop_all-learn", cx);
+    })
+    .unwrap();
+    let learned = rx.try_iter().any(|request| {
+        matches!(
+            request,
+            Request::MidiLearn(
+                Some(jq_backend::session::LearnTarget::Action {
+                    action: jq_core::keys::ControlAction::StopAll
+                }),
+                _
+            )
+        )
+    });
+    assert!(learned);
+}
+
+/// Scrolled down, the table head sticks to the top of the scroll area; at the top, only the head in the table shows.
+#[gpui_kit::test]
+fn the_table_head_sticks_to_the_top(cx: &mut TestAppContext) {
+    let (window, _rx) = keys_dialog(cx);
+    let scroll_to = |window: WindowHandle<SettingsDialog>, cx: &mut TestAppContext, y: f32| {
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.scroll.set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-y)));
+                cx.notify();
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            // The places are measured in one frame and used in the next.
+            window.render_frame(cx);
+            window.refresh();
+            window.render_frame(cx);
+            found(window, "shortcuts-stuck-head")
+        })
+        .unwrap()
+    };
+    assert!(!scroll_to(window, cx, 0.0));
+    assert!(scroll_to(window, cx, 400.0));
+    assert!(!scroll_to(window, cx, 0.0));
+}

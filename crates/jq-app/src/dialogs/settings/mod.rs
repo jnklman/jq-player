@@ -5,9 +5,11 @@
 //! blue one for changes; right: the open tab, or while searching every tab with hits, showing only what was found.
 //! The footer counts the changes.
 //!
-//! Ported tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), MIDI and OSC
-//! (`ports.rs`). The other tabs show their title only.
+//! Ported tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`),
+//! MIDI and OSC (`ports.rs`). The other tabs show their title only.
 
+mod key_rules;
+mod keys_tab;
 mod ports;
 mod routing;
 mod rules;
@@ -62,6 +64,8 @@ pub struct SettingsDialog {
     scroll: ScrollHandle,
     bar: HoverBar,
     nav_scroll: ScrollHandle,
+    /// Where the scroll area was drawn (for the keys table's head that sticks to its top).
+    viewport: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -87,6 +91,13 @@ impl SettingsDialog {
             }),
         ];
         let mut subscriptions = subscriptions;
+        // Leaving the dialog ends a pending learn.
+        subscriptions.push(cx.on_release(|this, cx| {
+            let store = this.store.read(cx);
+            if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
+                store.send(|reply| Request::MidiLearn(None, reply), cx);
+            }
+        }));
         let fields = Fields::new(&mut subscriptions, window, cx);
         let mut dialog = Self {
             store,
@@ -104,6 +115,7 @@ impl SettingsDialog {
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
             nav_scroll: ScrollHandle::new(),
+            viewport: std::rc::Rc::default(),
             _subscriptions: subscriptions,
         };
         dialog.load(cx);
@@ -532,6 +544,12 @@ impl Render for SettingsDialog {
                 .text_color(rgb(color::MUTED_FOREGROUND))
                 .child(t!("settings.nothing_found", query = self.query(cx).trim()))
         });
+        let viewport = self.viewport.clone();
+        let measure =
+            gpui_kit::canvas(move |bounds, _, _| viewport.set(bounds), |_, _, _, _| {}).absolute().inset_0();
+        let stuck = (self.tab == SettingsTab::Keys && !search.active())
+            .then(|| keys_tab::stuck_head(&self.fields.keys, &self.scroll, self.viewport.get(), window))
+            .flatten();
         let content = div()
             .id("settings-content")
             .relative()
@@ -549,6 +567,8 @@ impl Render for SettingsDialog {
                     .children(shown)
                     .children(nothing),
             )
+            .child(measure)
+            .children(stuck)
             .children(self.bar.scrollbar(&self.scroll, std::time::Instant::now()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)));
         let nav = self.nav(&hits, &search, cx);

@@ -1,13 +1,8 @@
 //! The "Trigger" tab (`tabs/TriggerTab.svelte`): the hotkey and MIDI trigger of one top-level cue (in the look of
 //! the settings' shortcut table), triggering again on release, and what a trigger does while the cue runs.
 
-use std::time::Duration;
-
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Div, ElementId, Entity, Role, SharedString, TestSupportExt,
-    Window, div, px, rgb,
-};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
 use jq_show::{Cue, CueId, CueKind, DevampMode, ExitLoop, LoopLevel, SecondTrigger};
@@ -18,16 +13,13 @@ use super::rows::{FieldGroup, FieldRow, Rows, own_mark, small_button, switch_row
 use super::tabs::plays_media;
 use crate::assets::Icon;
 use crate::cue::{cue_label, second_trigger_label};
-use crate::format::{midi_trigger, midi_trigger_short};
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, KeyCapture, Tip, TipExt, ghost, hint, icon, outline_content, select_or, tracked,
+    Choice, KeyCapture, Tip, TipExt, ghost, hint, icon, learning_note, midi_label, outline_content,
+    select_or, tracked,
 };
-
-/// How long a pulse of "Press on the controller …" takes (`animate-pulse`).
-const PULSE: Duration = Duration::from_secs(2);
 
 /// The second triggers in the web UI's order, an exit with its defaults (`secondTriggerOptions`).
 fn second_triggers() -> [SecondTrigger; 7] {
@@ -202,26 +194,7 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
     };
     let cell = div().flex().min_w_0().items_center().gap(space(1.0));
     if learning {
-        let press = div()
-            .id("midi-learning")
-            .min_w_0()
-            .overflow_hidden()
-            .text_ellipsis()
-            .whitespace_nowrap()
-            .text(text::XS)
-            .text_color(rgb(color::PRIMARY))
-            .child(t!("trigger.press_controller"));
-        let press = if cx.reduce_motion() {
-            press.into_any_element()
-        } else {
-            // `animate-pulse`: down to half and back, `cubic-bezier(0.4, 0, 0.6, 1)`.
-            press
-                .with_animation("pulse", Animation::new(PULSE).repeat(), |this, progress| {
-                    let half = if progress < 0.5 { progress * 2.0 } else { (1.0 - progress) * 2.0 };
-                    this.opacity(1.0 - 0.5 * ease_in_out(half))
-                })
-                .into_any_element()
-        };
+        let press = learning_note("midi-learning", cx);
         let store = store.clone();
         let cancel_label: SharedString = t!("common.cancel").into();
         let cancel = ghost("midi-learn-cancel", enabled, cx)
@@ -234,20 +207,7 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
         return cell.child(press).child(cancel).into_any_element();
     }
     if let Some(trigger) = &cue.midi_trigger {
-        let full = midi_trigger(trigger);
-        let shown = div()
-            .id("midi-trigger")
-            .role(Role::Label)
-            .aria_label(full.clone())
-            .min_w_0()
-            .overflow_hidden()
-            .text_ellipsis()
-            .whitespace_nowrap()
-            .font_family(font::MONO)
-            .text_size(px(11.5))
-            .text_color(rgb(color::FG_2))
-            .child(midi_trigger_short(trigger))
-            .with_tip(Tip::new(full));
+        let shown = midi_label("midi-trigger", trigger);
         let setter = rows.setter.clone();
         // `variant="ghost" size="icon-xs"`: `size-6 rounded-md text-sm`.
         let remove = ghost("midi-trigger-remove", enabled, cx)
@@ -265,11 +225,6 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
     let wrap = div().id("midi-learn-wrap").flex().child(learn);
     let wrap = if port { wrap } else { wrap.with_tip(Tip::new(t!("trigger.no_midi_input"))) };
     cell.child(wrap).into_any_element()
-}
-
-/// `cubic-bezier(0.4, 0, 0.6, 1)`, Tailwind's pulse timing.
-fn ease_in_out(progress: f32) -> f32 {
-    gpui_kit::base::Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.6, y2: 1.0 }.sample(progress)
 }
 
 /// "Second trigger": what a trigger does while the cue runs, with the exit's settings for "Exit loop".

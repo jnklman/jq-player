@@ -34,7 +34,7 @@ pub enum Message {
     Notice(Value),
     /// A command's rejection (`CommandError`), as sent.
     Error(Value),
-    /// A warning of the UI's own (`notify({ level, message })`), by the key of its text.
+    /// A warning or error of the UI's own (`notify({ level, message })`), by the key of its text.
     Text(&'static str),
 }
 
@@ -84,6 +84,11 @@ impl Shelf {
     /// Shows a warning of the UI's own, the text of `key` (the same one again takes its place).
     pub fn warn(&mut self, key: &'static str) -> u64 {
         self.show(Level::Warning, format!("text:{key}"), Message::Text(key))
+    }
+
+    /// Shows an error of the UI's own, the text of `key` (the same one again takes its place).
+    pub fn fail_key(&mut self, key: &'static str) -> u64 {
+        self.show(Level::Error, format!("text:{key}"), Message::Text(key))
     }
 
     /// Shows the rejection of a command (`attempt`'s `show`).

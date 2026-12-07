@@ -12,6 +12,7 @@ use jq_backend::error::{AppError, Error};
 use jq_core::{EscapeMode, LocalSettings, OpenLast, WatchMode, WheelMode};
 
 use super::SettingsDialog;
+use super::keys_tab::KeysFields;
 use super::ports::PortFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
@@ -86,6 +87,7 @@ pub struct Fields {
     clearing: bool,
     pub(super) routing: RoutingFields,
     pub(super) ports: PortFields,
+    pub(super) keys: KeysFields,
     /// Of the fields made when first shown (one per output or device of the show).
     pub(super) subscriptions: Vec<Subscription>,
 }
@@ -200,6 +202,7 @@ impl Fields {
         });
         let routing = RoutingFields::new(subscriptions, window, cx);
         let ports = PortFields::new(subscriptions, window, cx);
+        let keys = KeysFields::new(subscriptions, window, cx);
         Self {
             seconds,
             channels,
@@ -208,6 +211,7 @@ impl Fields {
             clearing: false,
             routing,
             ports,
+            keys,
             subscriptions: Vec::new(),
         }
     }
@@ -266,6 +270,7 @@ pub fn fill(
         SettingsTab::Ui => ui_tab(this, panel, cx),
         SettingsTab::Media => media_tab(this, panel, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
+        SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
         SettingsTab::Osc => super::ports::osc_tab(this, panel, window, cx),
         _ => {}

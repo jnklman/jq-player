@@ -12,6 +12,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 pub enum Icon {
     ArrowClockwise,
     ArrowCounterClockwise,
+    ArrowCounterClockwiseRegular,
     ArrowElbowDownRight,
     ArrowLineLeft,
     ArrowLineRight,
@@ -102,9 +103,10 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 89] = [
+    const ALL: [Icon; 90] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
+        Icon::ArrowCounterClockwiseRegular,
         Icon::ArrowElbowDownRight,
         Icon::ArrowLineLeft,
         Icon::ArrowLineRight,
@@ -202,6 +204,7 @@ impl Icon {
         }
         match self {
             Icon::ArrowsSplit => ph!("arrows-split"),
+            Icon::ArrowCounterClockwiseRegular => ph!("arrow-counter-clockwise"),
             Icon::BooksRegular => ph!("books"),
             Icon::BroadcastRegular => ph!("broadcast"),
             Icon::CursorClickRegular => ph!("cursor-click"),

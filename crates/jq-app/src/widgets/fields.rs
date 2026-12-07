@@ -17,8 +17,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, Focusable, IntoElement,
-    MouseButton, Role, SharedString, StyleRefinement, Subscription, TestSupportExt, TextAlign, Window, div,
-    px, rgb,
+    MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription, TestSupportExt, TextAlign,
+    Window, div, px, rgb,
 };
 
 use super::controls::clickable;
@@ -530,6 +530,8 @@ pub struct NumberField {
     /// Without a unit, the value in `font-mono text-xs` (a mark's time).
     mono: bool,
     placeholder: SharedString,
+    /// Another height than `h-8` (`h-7` for a small one).
+    height: Option<Pixels>,
     /// The text last put into the input (a different one was typed and not yet committed).
     synced: String,
     /// Called with every change besides the event (set by [`NumberField::on_change`]).
@@ -571,6 +573,7 @@ impl NumberField {
             unit: None,
             mono: false,
             placeholder: SharedString::default(),
+            height: None,
             synced: String::new(),
             on_change: None,
             _subscription: subscription,
@@ -603,6 +606,11 @@ impl NumberField {
             self.placeholder = placeholder.clone();
             self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
         }
+    }
+
+    /// Another height than `h-8` (`h-7`).
+    pub fn set_height(&mut self, height: Pixels) {
+        self.height = Some(height);
     }
 
     /// The value in `font-mono text-xs` (a field without a unit).
@@ -734,6 +742,7 @@ impl Render for NumberField {
                 text_input(&self.input, self.disabled)
                     .aria_label(self.name.clone())
                     .pr(space(1.0))
+                    .when_some(self.height, |this, height| this.h(height))
                     .when(self.unit.is_some(), |this| {
                         // The value in `font-mono text-[13px]`; empty, the placeholder in the input's `font-sans
                         // text-xs` (gpui-base draws a placeholder in the input's own font, and "unchanged" in the

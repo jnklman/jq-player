@@ -429,9 +429,25 @@ MSC device ID, the output port; the ports listed off the UI thread when the dial
 error notice). OSC: the status (listening on, error, not listening), the port, the commands as `kbd`s, and for each
 device of the show its address on this machine (mono, the show's address as placeholder, emptied = removed).
 
-Open: the tabs keys (`ShortcutsTab`, `ShortcutRow`), web remote and libraries show their title only; the remote's
-state in the problem dots; `settingsProblem` (the flow tab's fields cannot hold an invalid value; the keys tab's steps
-and jumps can); opening the remote tab from the header's remote badge.
+Step 3, the keys tab, is done (`keys_tab.rs`, `key_rules.rs` = `ACTION_GROUPS`, `keysOf`, `bindKey`, `keysChanged`,
+`resetKeys`, `displacedText`, `isFixed`). The filter (all, assigned, changed; not while searching) and "Keys to
+default"; the table head; per group its title, what it acts on and the step sizes (jumps in s, volume in dB, pan and
+rate in %, `h-7` number fields that cannot go below their minimum, so `settingsProblem` has nothing to catch); per
+action its name with Esc as panic's reserved key (tooltip) and the changed dot, two key fields (`KeyCapture`, the second
+disabled without a first), the MIDI cell ("keys only", the learned control with its ×, removed at once with
+`set_settings`; "Learn", disabled with its tooltip without a MIDI input in the draft; "Press on the controller …" with
+Cancel), the reset to its default keys, the note on the last change (a reserved key refused in red, keys taken from
+other actions in the fade colour while they are not applied); "no action is assigned" / "all keys are as in the
+default"; the table head sticking to the top while the table scrolls under it (`stuck_head`); the reserved keys,
+folded, the caret turning in 150 ms (still with reduced motion). Learning with a MIDI input chosen but not applied first opens it alone
+(`openMidiPort`; its failure is an error notice) and then learns; closing the dialog ends a pending learn. Rows are
+found by their keys and learned control too. New shared pieces: `widgets/midi.rs` (`learning_note`, `midi_label`, now
+also the Trigger tab's), `NumberField::set_height`, `Store::fail_key` (an error of the UI's own, worded when drawn); the
+panel takes tables of rows that draw themselves (`table`, `plain_row`, `table_empty`), groups with a scope and fields
+(`group_of`) and pieces above and below the settings.
+
+Open: the tabs web remote and libraries show their title only; the remote's state in the problem dots; opening the
+remote tab from the header's remote badge.
 
 Known differences: Enter on a hit opens its tab but does not put the focus on its first control or scroll it into
 view; Left/Right do not move between the tabs (the vertical tab list takes Up/Down, Home/End also open the tab);
@@ -440,7 +456,10 @@ no `tracking-wide`; the escape hint's link sits on its own line where the text w
 nav above the panel) is not there; the device select has no tooltip with the device's description. Step 2: the
 number fields (channel pairs, MSC ID, OSC port) are text fields without the browser's step arrows, as the channels
 field; an MSC ID above 126 is not taken (the web UI writes any whole number its field reads); the preview device's
-error is worded (`errors.rs`) where the web UI prints the detail as it is. Not compared on screen with the web UI yet.
+error is worded (`errors.rs`) where the web UI prints the detail as it is. Step 3: the grid's columns are flex parts of the row
+(the same widths where no minimum applies); the key fields' accessible names are set when the dialog opens and do not
+follow a language change made while it is open; the table head sticks to the top as a copy drawn over the scroll area
+(placed from the last frame's layout, as the cue list's scene marker). Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 

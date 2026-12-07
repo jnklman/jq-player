@@ -187,6 +187,12 @@ impl Store {
         cx.notify();
     }
 
+    /// Shows an error of the UI's own: the text of `key`, worded when drawn.
+    pub fn fail_key(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.notices.fail_key(key);
+        cx.notify();
+    }
+
     /// Shows the rejection of a command as an error notice (`attempt`).
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
         self.show_failure(serde_json::to_value(error).unwrap_or_default(), cx);

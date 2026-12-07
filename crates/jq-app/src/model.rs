@@ -68,6 +68,12 @@ pub struct View {
     pub osc: OscView,
     #[serde(default)]
     pub preview: PreviewView,
+    /// Keys the app keeps for itself; they cannot be bound.
+    #[serde(default)]
+    pub fixed_keys: Vec<jq_show::Chord>,
+    /// The keys of a new machine.
+    #[serde(default)]
+    pub default_keys: Vec<jq_core::keys::KeyBinding>,
 }
 
 /// `ShowView.osc`: incoming OSC. Only what the settings read.
