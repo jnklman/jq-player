@@ -90,6 +90,9 @@ Open:
 - Panel windows: their two choices in the layout menu are disabled.
 - Keyboard shortcuts Ctrl+N/O/Shift+S (shown in the app menu, not taken).
 
+The web remote's badge (devices connected or waiting, opening the settings at the web remote tab) is done with the
+settings' remote tab.
+
 Known differences: the focus ring's look is gpui-component's; the mode toggle's items are announced as toggle buttons, not
 radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
 as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
@@ -446,8 +449,23 @@ also the Trigger tab's), `NumberField::set_height`, `Store::fail_key` (an error 
 panel takes tables of rows that draw themselves (`table`, `plain_row`, `table_empty`), groups with a scope and fields
 (`group_of`) and pieces above and below the settings.
 
-Open: the tabs web remote and libraries show their title only; the remote's state in the problem dots; opening the
-remote tab from the header's remote badge.
+Step 4, the web remote tab, is done (`remote_tab.rs`). The bridge now keeps the remote's devices as the Tauri setup
+does (`remote-clients.json` in the config folder, loaded at start and saved through the writer; a join request is a
+notice; status changes go to `Store::remote`, `ui.remoteStatus`), and `Store::change_remote` lets devices in, gives
+roles, keys and preview and removes them (the Tauri app's remote commands; a refusal is an error notice). The tab: the
+status (listening on, off, the error as its notice), the server on or off and its port (in the draft), the addresses
+with their QR codes (asked off the UI thread whenever the port the server listens on changes), the preview while idle
+with its hint, the security and firewall notes; the requests with Watch, Operate and Decline, the address and "probably
+a known device"; the devices with their role, preview, Remove, when
+they were last seen (green while connected) and their own keys; "No devices yet". The remote's error is the tab's
+problem dot. The header's remote badge (`Header.svelte`): shown while a device is connected or asks to join, the
+count and "+n" waiting, the tooltip, opening the settings at this tab. New shared pieces: `destructive` (the
+destructive button), `format::date_time` (`toLocaleString`). The remote page is the web UI's: the bridge serves it
+like the Tauri app, in a development build from the Vite dev server first (`remote::server::dev_server_asset`, shared
+with it), else from the built `app/dist` of the source tree (`cd app && npm run build` refreshes it). Packaging must
+embed those files instead.
+
+Open: the libraries tab shows its title only.
 
 Known differences: Enter on a hit opens its tab but does not put the focus on its first control or scroll it into
 view; Left/Right do not move between the tabs (the vertical tab list takes Up/Down, Home/End also open the tab);
@@ -459,7 +477,10 @@ field; an MSC ID above 126 is not taken (the web UI writes any whole number its 
 error is worded (`errors.rs`) where the web UI prints the detail as it is. Step 3: the grid's columns are flex parts of the row
 (the same widths where no minimum applies); the key fields' accessible names are set when the dialog opens and do not
 follow a language change made while it is open; the table head sticks to the top as a copy drawn over the scroll area
-(placed from the last frame's layout, as the cue list's scene marker). Not compared on screen with the web UI yet.
+(placed from the last frame's layout, as the cue list's scene marker). Step 4: no "Use host keys" button (on purpose;
+a device resets its own keys itself); a URL cannot be selected (`select-text`), but a button next to it copies it (a
+check for a moment; not in the web UI); a date is written as the program's language writes it, not the system's
+locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 

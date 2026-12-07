@@ -6,11 +6,12 @@
 //! The footer counts the changes.
 //!
 //! Ported tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`),
-//! MIDI and OSC (`ports.rs`). The other tabs show their title only.
+//! MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`). The libraries tab shows its title only.
 
 mod key_rules;
 mod keys_tab;
 mod ports;
+mod remote_tab;
 mod routing;
 mod rules;
 mod search;
@@ -329,7 +330,7 @@ impl SettingsDialog {
             .read(cx)
             .show
             .as_ref()
-            .map(|show| tab_problems(&show.view, &self.draft, &self.setup))
+            .map(|show| tab_problems(&show.view, &self.draft, &self.setup, &self.store.read(cx).remote))
             .unwrap_or_default();
         let keyboard = crate::widgets::keyboard_input(cx);
         let total = SettingsTab::all().count();

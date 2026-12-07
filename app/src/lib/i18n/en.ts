@@ -1618,6 +1618,8 @@ const en = {
   'remote_tab.address': 'Address',
   'remote_tab.address_keywords': 'URL QR code IP Adresse',
   'remote_tab.qr_of': 'QR code of {url}',
+  'remote_tab.copy_url': 'Copy address',
+  'remote_tab.url_copied': 'Copied',
   'remote_tab.security': 'Security',
   'remote_tab.security_keywords': 'encryption HTTPS password cookie Verschlüsselung',
   'remote_tab.security_hint':

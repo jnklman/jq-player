@@ -429,32 +429,11 @@ fn remote_setup(app: &AppHandle, writer: &writer::Writer) -> impl FnOnce(Backend
 /// sources (and nothing is built in).
 fn remote_asset(app: &AppHandle, path: &str) -> Option<remote::server::Asset> {
     #[cfg(debug_assertions)]
-    if let Some(asset) = dev_asset(path) {
+    if let Some(asset) = remote::server::dev_server_asset(path) {
         return Some(asset);
     }
     let asset = app.asset_resolver().get(path.to_owned())?;
     Some(remote::server::Asset { bytes: asset.bytes, mime: asset.mime_type })
-}
-
-/// GET `path` from the Vite dev server (`devUrl`), as plain HTTP/1.0.
-#[cfg(debug_assertions)]
-fn dev_asset(path: &str) -> Option<remote::server::Asset> {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", 1420)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-    write!(stream, "GET /{path} HTTP/1.0\r\nHost: localhost:1420\r\n\r\n").ok()?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).ok()?;
-    let split = response.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = String::from_utf8_lossy(&response[..split]);
-    if !head.lines().next()?.contains(" 200") {
-        return None;
-    }
-    let mime = head
-        .lines()
-        .find_map(|line| line.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-type")))
-        .map_or("application/octet-stream".to_owned(), |(_, v)| v.trim().to_owned());
-    Some(remote::server::Asset { bytes: response[split + 4..].to_vec(), mime })
 }
 
 /// The show file among command-line arguments (without the program name),

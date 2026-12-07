@@ -380,3 +380,97 @@ fn the_table_head_sticks_to_the_top(cx: &mut TestAppContext) {
     assert!(scroll_to(window, cx, 400.0));
     assert!(!scroll_to(window, cx, 0.0));
 }
+
+/// An address's button puts its URL on the clipboard and shows a check for a moment.
+#[gpui_kit::test]
+fn copies_the_remote_address(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    let (window, _rx) = dialog(cx, Some(SettingsTab::Remote));
+    let url = "http://10.0.0.2:8080".to_owned();
+    window
+        .update(cx, |dialog, _, cx| {
+            let remote = &mut dialog.fields.remote;
+            // As if the server were off (nothing asked again) but had found an address.
+            remote.asked = Some(None);
+            remote.addresses = vec![remote_tab::Address {
+                url: url.clone(),
+                interface: "Ethernet".into(),
+                qr: Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Svg, Vec::new())),
+            }];
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(gpui_kit::ElementId::Name(format!("remote-copy-{url}").into()), cx);
+    })
+    .unwrap();
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some(url.clone()));
+    let copied = |cx: &mut TestAppContext| {
+        window.read_with(cx, |dialog, _| dialog.fields.remote.copied.clone()).unwrap()
+    };
+    assert_eq!(copied(cx), Some(url));
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(copied(cx), None, "the check goes again");
+}
+
+/// A request is let in from its row and a device removed from its row, both at once; the port is typed into the
+/// draft; a server that should listen but does not marks the tab.
+#[gpui_kit::test]
+fn lets_remote_devices_in_and_removes_them(cx: &mut TestAppContext) {
+    use jq_backend::remote::{Registry, protocol::Role};
+    crate::theme::init_test(cx);
+    let registry = Registry::new(Vec::new(), |_| {}, |_| {}, |_| {});
+    let (_, lookup) = registry.join("Tablet", Some("10.0.0.5".into())).unwrap();
+    let id = lookup.id;
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_registry(registry.clone())
+    });
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(SettingsTab::Remote), window, cx)
+    });
+    // Only the device's row, so it is in view.
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| search.set_value("Tablet", window, cx));
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "setting-Tablet"), "the request");
+        window.click(gpui_kit::ElementId::Name(format!("remote-view-{id}").into()), cx);
+    })
+    .unwrap();
+    assert_eq!(registry.status().clients[0].role, Role::View);
+    store.update(cx, |store, cx| {
+        store.remote = registry.status();
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, &format!("remote-role-{id}")), "now a device with its role");
+        window.click(gpui_kit::ElementId::Name(format!("remote-remove-{id}").into()), cx);
+    })
+    .unwrap();
+    assert!(registry.status().clients.is_empty());
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| search.set_value("", window, cx))
+        })
+        .unwrap();
+
+    type_into(window, cx, |dialog| dialog.fields.remote.port.clone(), "9000");
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.remote.port, 9000)).unwrap();
+
+    store.update(cx, |store, cx| {
+        store.remote.error = Some(jq_core::Notice::RemoteJoinRequest { name: "x".into() });
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-problem-remote"));
+    })
+    .unwrap();
+}

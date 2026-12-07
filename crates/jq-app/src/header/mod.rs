@@ -299,6 +299,45 @@ impl Header {
             .child(div().flex().flex_1().min_w_0().items_center().justify_end().child(window_controls))
     }
 
+    /// The web remote's devices, shown while one is connected or asks to join: `flex min-h-7 items-center gap-1.5
+    /// rounded-md px-1.5 text-xs hover:bg-hover`, in the fade colour while one waits, else muted; the tablet icon, the
+    /// connected count and "+n" waiting. It opens the settings at the web remote tab.
+    fn remote_badge(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        use jq_backend::remote::protocol::Role as ClientRole;
+        let clients = &self.store.read(cx).remote.clients;
+        let connected = clients.iter().filter(|client| client.connected > 0).count();
+        let waiting = clients.iter().filter(|client| client.role == ClientRole::Pending).count();
+        if connected == 0 && waiting == 0 {
+            return None;
+        }
+        let mut tip = t!("header.remote_connected", count = connected);
+        if waiting > 0 {
+            tip = format!(
+                "{tip}
+{}",
+                t!("header.remote_waiting", count = waiting)
+            );
+        }
+        let foreground = if waiting > 0 { color::FADE_SOFT } else { color::MUTED_FOREGROUND };
+        Some(
+            crate::widgets::button("remote-badge", foreground, Some(color::HOVER), cx)
+                .min_h(space(7.0))
+                .px(space(1.5))
+                .gap(space(1.5))
+                .rounded(radius::MD)
+                .text(text::XS)
+                .accessibility_label(t!("header.remote_label"))
+                .with_tip(Tip::new(tip).side(Side::Bottom))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let tab = Some(crate::dialogs::settings::SettingsTab::Remote);
+                    this.store.update(cx, |store, cx| store.open_dialog(DialogKind::Settings(tab), cx))
+                }))
+                .child(icon(Icon::DeviceTablet, px(16.0)))
+                .child(connected.to_string())
+                .when(waiting > 0, |this| this.child(format!("+{waiting}"))),
+        )
+    }
+
     /// Row 2: `flex min-h-12.5 flex-wrap items-center gap-4 px-5 pt-1.5 pb-2.5`.
     fn tool_row(&self, view: Option<&View>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
         let row = div().flex().flex_wrap().items_center().gap(space(4.0)).min_h(px(50.0)).px(space(5.0));
@@ -331,6 +370,7 @@ impl Header {
                 .enumerate()
                 .map(|(i, watch)| watch_button(i, watch, &self.store, cx)),
         );
+        let row = row.children(self.remote_badge(cx));
         let keep_alive = &view.keep_alive;
         let (keep_label, keep_tip) = match keep_alive {
             KeepAlive::Failed(error) => {
@@ -551,6 +591,40 @@ mod render_tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         (cx.add_window(|_, cx| Header::new(store, cx)), rx)
+    }
+
+    /// The web remote's badge shows while a device asks to join or is connected, and opens the settings at the web
+    /// remote tab.
+    #[gpui_kit::test]
+    fn the_remote_badge_opens_the_remote_settings(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View::default());
+        let store = window.update(cx, |header, _, _| header.store.clone()).unwrap();
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = opened.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+                if let crate::store::StoreEvent::OpenDialog(DialogKind::Settings(tab)) = event {
+                    seen.borrow_mut().push(*tab);
+                }
+            })
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("remote-badge").is_none(), "no devices");
+        })
+        .unwrap();
+        let registry = jq_backend::remote::Registry::new(Vec::new(), |_| {}, |_| {}, |_| {});
+        registry.join("Tablet", None).unwrap();
+        store.update(cx, |store, cx| {
+            store.remote = registry.status();
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("remote-badge", cx);
+        })
+        .unwrap();
+        assert_eq!(*opened.borrow(), [Some(crate::dialogs::settings::SettingsTab::Remote)]);
     }
 
     /// Edit mode: undo, redo and save are there, undo sends its edit and a disabled redo nothing; the mode switch asks

@@ -1,6 +1,7 @@
 //! Rules of the machine settings as the settings dialog edits them (`lib/settings.ts`): which fields each tab edits,
 //! what is changed, what is sent and which tabs have a problem.
 
+use jq_backend::remote::RemoteStatus;
 use jq_core::LocalSettings;
 use serde_json::{Map, Value};
 
@@ -66,8 +67,13 @@ pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(Se
 }
 
 /// `tabProblems`: tabs with a problem to show in the tab list: a device that failed, channels that do not fit, a
-/// port that could not be opened. The web remote's state is not read yet (its tab is not ported).
-pub fn tab_problems(view: &View, draft: &LocalSettings, setup: &AudioSetup) -> Vec<SettingsTab> {
+/// port that could not be opened, a web remote that does not listen although it should.
+pub fn tab_problems(
+    view: &View,
+    draft: &LocalSettings,
+    setup: &AudioSetup,
+    remote: &RemoteStatus,
+) -> Vec<SettingsTab> {
     let mut problems = Vec::new();
     if view.audio_error.is_some() || setup.too_many_channels(draft, view) {
         problems.push(SettingsTab::Device);
@@ -84,6 +90,9 @@ pub fn tab_problems(view: &View, draft: &LocalSettings, setup: &AudioSetup) -> V
     }
     if view.osc.error.is_some() {
         problems.push(SettingsTab::Osc);
+    }
+    if remote.error.is_some() {
+        problems.push(SettingsTab::Remote);
     }
     problems
 }
@@ -121,9 +130,12 @@ mod tests {
         let mut view = View::default();
         let draft = LocalSettings::default();
         let setup = AudioSetup::default();
-        assert!(tab_problems(&view, &draft, &setup).is_empty());
+        assert!(tab_problems(&view, &draft, &setup, &RemoteStatus::default()).is_empty());
         view.audio_error = Some(Value::String("gone".into()));
         view.midi.out_error = Some(Value::String("busy".into()));
-        assert_eq!(tab_problems(&view, &draft, &setup), [SettingsTab::Device, SettingsTab::Midi]);
+        assert_eq!(
+            tab_problems(&view, &draft, &setup, &RemoteStatus::default()),
+            [SettingsTab::Device, SettingsTab::Midi]
+        );
     }
 }

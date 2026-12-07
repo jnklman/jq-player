@@ -1621,6 +1621,8 @@ const de: Record<MessageKey, string> = {
   'remote_tab.address': 'Adresse',
   'remote_tab.address_keywords': 'URL QR-Code IP address',
   'remote_tab.qr_of': 'QR-Code von {url}',
+  'remote_tab.copy_url': 'Adresse kopieren',
+  'remote_tab.url_copied': 'Kopiert',
   'remote_tab.security': 'Sicherheit',
   'remote_tab.security_keywords': 'Verschlüsselung HTTPS Passwort Cookie encryption',
   'remote_tab.security_hint':

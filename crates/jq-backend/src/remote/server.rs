@@ -59,6 +59,31 @@ pub struct Asset {
 /// `assets/…`).
 pub type Assets = Arc<dyn Fn(&str) -> Option<Asset> + Send + Sync>;
 
+/// Port of the Vite dev server (`devUrl`), which has the current page in a
+/// development build.
+pub const DEV_SERVER_PORT: u16 = 1420;
+
+/// GET `path` from the Vite dev server, as plain HTTP/1.0; `None` if it does
+/// not run or has no such file. For development builds only.
+pub fn dev_server_asset(path: &str) -> Option<Asset> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", DEV_SERVER_PORT)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    write!(stream, "GET /{path} HTTP/1.0\r\nHost: localhost:{DEV_SERVER_PORT}\r\n\r\n").ok()?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).ok()?;
+    let split = response.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&response[..split]);
+    if !head.lines().next()?.contains(" 200") {
+        return None;
+    }
+    let mime = head
+        .lines()
+        .find_map(|line| line.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-type")))
+        .map_or("application/octet-stream".to_owned(), |(_, v)| v.trim().to_owned());
+    Some(Asset { bytes: response[split + 4..].to_vec(), mime })
+}
+
 /// What every connection needs.
 pub struct Shared {
     pub backend: Backend,

@@ -174,6 +174,23 @@ pub fn time_of_day(now: &impl Timelike) -> String {
     format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
 }
 
+/// A moment (milliseconds since 1970) in local time as `Date.toLocaleString` writes it in the language:
+/// "12/7/2026, 2:03:22 PM", "7.12.2026, 14:03:22".
+pub fn date_time(millis: u64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(millis as i64).single() {
+        Some(at) => date_time_in(jq_i18n::language(), &at.naive_local()),
+        None => String::new(),
+    }
+}
+
+fn date_time_in(lang: Lang, at: &chrono::NaiveDateTime) -> String {
+    match lang {
+        Lang::De => at.format("%-d.%-m.%Y, %H:%M:%S").to_string(),
+        Lang::En => at.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string(),
+    }
+}
+
 /// `fmtClock`, a stopwatch's time: "0:07", "12:34", "1:02:03" (whole seconds, rounded down).
 pub fn watch_time(secs: f64) -> String {
     let total = secs.max(0.0).floor() as u64;
@@ -242,6 +259,9 @@ mod tests {
 
     #[test]
     fn numbers_follow_the_language() {
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(14, 3, 22).unwrap();
+        assert_eq!(date_time_in(Lang::En, &at), "12/7/2026, 2:03:22 PM");
+        assert_eq!(date_time_in(Lang::De, &at), "7.12.2026, 14:03:22");
         assert_eq!(number_in(Lang::En, 44.1, None), "44.1");
         assert_eq!(number_in(Lang::De, 44.1, None), "44,1");
         assert_eq!(number_in(Lang::De, 48.0, None), "48");

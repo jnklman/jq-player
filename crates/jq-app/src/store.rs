@@ -7,6 +7,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Task};
 use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
 use jq_backend::error::Error;
+use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_core::{Action, SelectionMode};
 use jq_show::CueId;
@@ -30,6 +31,10 @@ pub struct Store {
     pub layout: Layout,
     /// The notices on screen.
     pub notices: Shelf,
+    /// The web remote's server and devices (`ui.remoteStatus`).
+    pub remote: RemoteStatus,
+    /// Where the web remote's devices are let in, given roles and removed (the Tauri app's `Registry` state).
+    registry: Option<Registry>,
     /// Rejections of commands answered off the UI thread, until [`Store::watch_failures`] shows them.
     failures: (async_channel::Sender<serde_json::Value>, async_channel::Receiver<serde_json::Value>),
     /// The cue list's selection (view state of this window).
@@ -83,10 +88,31 @@ impl Store {
             state: RunState::default(),
             layout,
             notices: Shelf::default(),
+            remote: RemoteStatus::default(),
+            registry: None,
             failures: async_channel::unbounded(),
             selection: Selection::default(),
             after_edit: Vec::new(),
             asked: Vec::new(),
+        }
+    }
+
+    /// With the web remote's devices, as they are now.
+    pub fn with_registry(mut self, registry: Registry) -> Self {
+        self.remote = registry.status();
+        self.registry = Some(registry);
+        self
+    }
+
+    /// Changes the web remote's devices (`setRemoteClient`, `setRemotePreview`,
+    /// `removeRemoteClient`); applied at once, in show mode too. A refusal is an error notice.
+    pub fn change_remote(
+        &mut self,
+        change: impl FnOnce(&Registry) -> Result<(), Error>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(Err(e)) = self.registry.as_ref().map(change) {
+            self.fail(&e, cx);
         }
     }
 
@@ -413,6 +439,9 @@ impl Store {
             if now_following && (playhead != before || !following) {
                 self.selection.select(playhead, SelectionMode::Separate, None);
             }
+        }
+        if let Some(remote) = inbox.remote {
+            self.remote = remote;
         }
         for notice in inbox.notices {
             self.notify(notice, cx);

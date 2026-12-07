@@ -92,7 +92,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bridge::Started { backend, mailbox, wake, peaks } = started;
+        let bridge::Started { backend, mailbox, wake, peaks, registry } = started;
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -101,7 +101,7 @@ impl Root {
             Ok(Ok(json)) => ShowModel::parse(&json.to_string()).ok().flatten(),
             _ => None,
         };
-        let store = cx.new(|_| Store::new(backend, show));
+        let store = cx.new(|_| Store::new(backend, show).with_registry(registry));
         if let Some(error) = failed {
             store.update(cx, |store, cx| store.show_failure(error, cx));
         }

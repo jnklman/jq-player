@@ -14,6 +14,7 @@ use jq_core::{EscapeMode, LocalSettings, OpenLast, WatchMode, WheelMode};
 use super::SettingsDialog;
 use super::keys_tab::KeysFields;
 use super::ports::PortFields;
+use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
 use crate::audio_setup::{AudioSetup, positive_or_none};
@@ -88,6 +89,7 @@ pub struct Fields {
     pub(super) routing: RoutingFields,
     pub(super) ports: PortFields,
     pub(super) keys: KeysFields,
+    pub(super) remote: RemoteFields,
     /// Of the fields made when first shown (one per output or device of the show).
     pub(super) subscriptions: Vec<Subscription>,
 }
@@ -203,6 +205,7 @@ impl Fields {
         let routing = RoutingFields::new(subscriptions, window, cx);
         let ports = PortFields::new(subscriptions, window, cx);
         let keys = KeysFields::new(subscriptions, window, cx);
+        let remote = RemoteFields::new(subscriptions, window, cx);
         Self {
             seconds,
             channels,
@@ -212,6 +215,7 @@ impl Fields {
             routing,
             ports,
             keys,
+            remote,
             subscriptions: Vec::new(),
         }
     }
@@ -273,6 +277,7 @@ pub fn fill(
         SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
         SettingsTab::Osc => super::ports::osc_tab(this, panel, window, cx),
+        SettingsTab::Remote => super::remote_tab::remote_tab(this, panel, window, cx),
         _ => {}
     }
 }

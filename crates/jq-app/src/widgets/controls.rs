@@ -134,6 +134,17 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
         .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
 }
 
+/// The destructive button (`variant="destructive"`): an [`outline`] button with its text in `text-destructive`.
+pub fn destructive(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
+    outline(id, enabled, cx).custom(
+        ButtonCustomVariant::new(cx)
+            .color(rgb(color::INPUT).into())
+            .foreground(rgb(color::DESTRUCTIVE).into())
+            .hover(rgb(color::ACCENT).into())
+            .active(rgb(color::ACCENT).into()),
+    )
+}
+
 /// The ghost button (`variant="ghost"`): no fill or edge, `text-muted-foreground`, on hover `bg-accent
 /// text-foreground`; disabled at 45 %. The caller gives the size (`min-h-8 px-3`, `sm`: `min-h-7 rounded-md px-2.5`,
 /// `icon-sm`: `size-7 rounded-md`) and one child (see [`outline_content`]).

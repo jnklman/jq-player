@@ -24,6 +24,8 @@ pub struct Inbox {
     pub notices: Vec<serde_json::Value>,
     /// The language changed (`jq_i18n::language` has the new one).
     pub language: bool,
+    /// The web remote's server and devices changed (the `remote` event).
+    pub remote: Option<remote::RemoteStatus>,
 }
 
 /// Shared between the show thread (writes) and the UI (takes).
@@ -81,6 +83,8 @@ pub struct Started {
     pub wake: async_channel::Receiver<()>,
     /// The peak cache the show thread uses too (waveforms).
     pub peaks: Arc<PeakCache>,
+    /// The web remote's devices (the Tauri app's `Registry` state).
+    pub registry: remote::Registry,
 }
 
 /// Starts the show thread like the app's setup does (without the startup
@@ -109,10 +113,36 @@ pub fn start() -> Started {
             mailbox.put(|inbox| inbox.notices.push(sent));
         })
     };
+    // The devices let in, kept in the config folder as the Tauri app keeps them; changes go to the UI.
+    let registry = {
+        let file = config.as_deref().unwrap_or(std::path::Path::new(".")).join(remote::CLIENTS_FILE);
+        let stored = remote::clients::load(&file);
+        let changed = {
+            let mailbox = mailbox.clone();
+            move |status: &remote::RemoteStatus| {
+                let status = status.clone();
+                mailbox.put(|inbox| inbox.remote = Some(status));
+            }
+        };
+        let store = {
+            let writer = writer.clone();
+            move |clients: Vec<remote::clients::StoredClient>| {
+                let path = file.clone();
+                writer.submit(Some(jq_backend::writer::Key::new(path.clone(), "remote")), move || {
+                    remote::clients::save(&path, &clients)
+                        .map_err(|e| Notice::RemoteClientsNotSaved { error: e.into() })
+                });
+            }
+        };
+        let joined = {
+            let notify = notify.clone();
+            move |name: &str| notify(Notice::RemoteJoinRequest { name: name.to_owned() })
+        };
+        remote::Registry::new(stored, changed, store, joined)
+    };
     let remote = {
         let hub = hub.clone();
-        let stored = Vec::new();
-        let registry = remote::Registry::new(stored, |_: &remote::RemoteStatus| {}, |_| {}, |_: &str| {});
+        let registry = registry.clone();
         let cache = app_dir(dirs::cache_dir()).unwrap_or_else(std::env::temp_dir);
         let previews = Arc::new(remote::render::Previews::new(cache.join(remote::PREVIEWS_DIR)));
         move |backend| {
@@ -120,7 +150,7 @@ pub fn start() -> Started {
                 backend,
                 hub,
                 registry,
-                assets: Arc::new(|_: &str| None),
+                assets: Arc::new(web_asset),
                 instance: remote::clients::random_hex(8),
                 language: Arc::new(|| serde_json::to_value(language::current()).unwrap_or_default()),
                 previews,
@@ -130,7 +160,41 @@ pub fn start() -> Started {
     };
     let services = Services { settings_file, peaks: peaks.clone(), writer, libraries, hub };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
-    Started { backend: Backend::new(tx), mailbox, wake, peaks }
+    Started { backend: Backend::new(tx), mailbox, wake, peaks, registry }
+}
+
+/// The built web UI (`npm run build` in `app/`), which has the remote page (`remote.html`); the native frontend has
+/// no web files of its own. Not shipped yet: the path is the source tree's.
+const WEB_DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/dist");
+
+/// A file of the web remote's page (`remote.html`, `assets/…`): in a development build from the Vite dev server
+/// first, which has the current page, as the Tauri app does; else from the built web UI.
+fn web_asset(path: &str) -> Option<remote::server::Asset> {
+    #[cfg(debug_assertions)]
+    if let Some(asset) = remote::server::dev_server_asset(path) {
+        return Some(asset);
+    }
+    // Only files inside the folder.
+    if path.split(['/', '\\']).any(|part| part == ".." || part.contains(':')) {
+        return None;
+    }
+    let bytes = std::fs::read(std::path::Path::new(WEB_DIST).join(path)).ok()?;
+    Some(remote::server::Asset { bytes, mime: mime_of(path).to_owned() })
+}
+
+/// The type of a web file by its extension.
+fn mime_of(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or_default() {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        "json" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        _ => "application/octet-stream",
+    }
 }
 
 /// Opens `path` and waits for it (as the app does with a show on the command line).
@@ -142,5 +206,23 @@ pub fn open(backend: &Backend, path: PathBuf) -> Result<(), serde_json::Value> {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) => Err(serde_json::to_value(&e).unwrap_or_default()),
         Err(_) => Err(gone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serves_the_built_remote_page_and_nothing_outside() {
+        // Without the dev server (or a build), the page may be missing; what is there is typed by extension.
+        if let Some(page) = web_asset("remote.html") {
+            assert!(!page.bytes.is_empty());
+        }
+        assert_eq!(mime_of("assets/remote-1a2b.js"), "text/javascript; charset=utf-8");
+        assert_eq!(mime_of("remote.webmanifest"), "application/manifest+json");
+        assert!(web_asset("../Cargo.toml").is_none());
+        assert!(web_asset(r"assets/..\..\Cargo.toml").is_none());
+        assert!(web_asset("C:/Windows/win.ini").is_none());
     }
 }
