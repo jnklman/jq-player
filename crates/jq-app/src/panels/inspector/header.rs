@@ -2,12 +2,12 @@
 //! reference; the link to other cues. With several cues: how many and what they are, and the fields all of them
 //! can share here (colour, script reference).
 
-use crate::widgets::Button;
+use crate::widgets::{Button, Colors};
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Context, FontWeight, PathBuilder, Pixels, Role, TestSupportExt,
-    Window, canvas, div, point, px, rgb,
+    Window, canvas, div, point, px, rgb, transparent_black,
 };
 use jq_backend::session::EditOp;
 use jq_show::{Cue, CueKind};
@@ -34,7 +34,18 @@ impl InspectorBody {
         let locked = self.edit.locked;
         let this = cx.entity().downgrade();
         let setter = Self::setter(cx);
+        // The web UI's swatch keeps its look under the pointer and while pressed: the button's hover and press
+        // fill is the swatch's own (or none over the stripes), its border the swatch's.
+        let still = fill.unwrap_or(transparent_black());
         let trigger: Button = button("swatch", color::FG, None)
+            .custom(
+                Colors::new()
+                    .color(rgb(color::LINE_STRONG).into())
+                    .foreground(rgb(color::FG).into())
+                    .hover(still)
+                    .active(still),
+            )
+            .bg(still)
             .accessibility_label(t!("field.color"))
             .disabled(locked)
             .relative()
@@ -45,7 +56,6 @@ impl InspectorBody {
             .border_1()
             .border_color(rgb(color::LINE_STRONG))
             .p_0()
-            .when_some(fill, |this, fill| this.bg(fill))
             .when(fill.is_none(), |this| {
                 this.child(
                     canvas(|_, _, _| {}, |bounds, _, window, _| stripes(bounds, window)).absolute().inset_0(),
