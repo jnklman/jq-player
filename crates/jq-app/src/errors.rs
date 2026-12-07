@@ -211,14 +211,15 @@ impl Fields<'_> {
     }
 }
 
-/// A JSON value as JavaScript prints it in a template.
+/// A JSON value as JavaScript prints it in a template, a fraction in the current language's decimal sign.
 fn plain(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Null => String::new(),
         Value::Number(number) => match number.as_f64() {
             Some(float) if float.fract() == 0.0 && float.abs() < 1e15 => format!("{float:.0}"),
-            _ => number.to_string(),
+            Some(float) => crate::format::number(float, None),
+            None => number.to_string(),
         },
         other => other.to_string(),
     }

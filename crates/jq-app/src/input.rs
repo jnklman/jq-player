@@ -27,7 +27,9 @@ pub fn parse_number(text: &str) -> Option<f64> {
     raw.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// A number as a field shows it, without floating-point noise ("0.30000000000000004" → "0.3"; `plainNumber`).
+/// A number as a field shows it, without floating-point noise ("0.30000000000000004" → "0.3"; `plainNumber`), in the
+/// current language's decimal sign as a browser's number input shows it ("2,5" in German); [`parse_number`] reads
+/// either back.
 pub fn plain_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
@@ -36,7 +38,7 @@ pub fn plain_number(value: f64) -> String {
     let magnitude = value.abs().log10().floor() as i32;
     let decimals = (11 - magnitude).max(0) as usize;
     let rounded: f64 = format!("{value:.decimals$}").parse().unwrap_or(value);
-    format!("{rounded}")
+    crate::format::number(rounded, None)
 }
 
 /// A time typed as minutes, `m:ss` or `h:mm:ss`, in seconds (`parseClock`): "15" → 900, "1:30" → 90, "1:00:00" →
@@ -87,10 +89,13 @@ mod tests {
 
     #[test]
     fn numbers_as_shown() {
-        assert_eq!(plain_number(0.1 + 0.2), "0.3");
-        assert_eq!(plain_number(-14.0), "-14");
-        assert_eq!(plain_number(2.5), "2.5");
-        assert_eq!(plain_number(0.0), "0");
+        // In either language's decimal sign, and read back.
+        let dot = |value| plain_number(value).replace(',', ".");
+        assert_eq!(dot(0.1 + 0.2), "0.3");
+        assert_eq!(dot(-14.0), "-14");
+        assert_eq!(dot(2.5), "2.5");
+        assert_eq!(dot(0.0), "0");
+        assert_eq!(parse_number(&plain_number(2.5)), Some(2.5));
     }
 
     #[test]
