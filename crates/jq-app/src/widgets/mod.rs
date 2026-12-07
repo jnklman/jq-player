@@ -40,6 +40,9 @@ pub use mark_list::mark_list;
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
 pub use midi::{learning_note, midi_label};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
+/// How long a surface takes to open or close (`duration-100`), for tests to let it run.
+#[cfg(test)]
+pub use reveal::DURATION as MOTION;
 pub use rich_text_field::RichTextField;
 pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};

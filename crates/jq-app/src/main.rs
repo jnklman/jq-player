@@ -477,7 +477,9 @@ mod tests {
         .unwrap();
     }
 
+    /// Whether the dialog is there once a closing one has faded out.
     fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+        cx.executor().advance_clock(widgets::MOTION);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.try_find("stopwatches-dialog").is_some()
@@ -595,6 +597,8 @@ mod tests {
         })
         .unwrap();
         cx.run_until_parked();
+        // The question fades out; until then it takes the clicks.
+        cx.executor().advance_clock(widgets::MOTION);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("question").is_none());

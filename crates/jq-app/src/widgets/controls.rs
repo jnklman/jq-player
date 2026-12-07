@@ -110,12 +110,17 @@ pub fn pill_button(id: impl Into<ElementId>, glyph: Icon, cx: &App) -> Button {
 /// Disabled at 45 % (`disabled:opacity-45`), without hover. Its icons are 1.2 em. Text and icons go into one
 /// [`outline_content`].
 pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
+    outline_in(id, enabled, color::FOREGROUND, cx)
+}
+
+/// [`outline`] with its text and icons in `foreground`.
+fn outline_in(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: &App) -> Button {
     Button::new(id)
         .focus_ring(keyboard_input(cx))
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(rgb(color::INPUT).into())
-                .foreground(rgb(color::FOREGROUND).into())
+                .foreground(rgb(foreground).into())
                 .hover(rgb(color::ACCENT).into())
                 .active(rgb(color::ACCENT).into()),
         )
@@ -131,18 +136,12 @@ pub fn outline(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
         .when(enabled, |this| this.cursor_pointer())
-        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+        .when(!enabled, |this| disabled_text(this, foreground).opacity(0.45).cursor_not_allowed())
 }
 
 /// The destructive button (`variant="destructive"`): an [`outline`] button with its text in `text-destructive`.
 pub fn destructive(id: impl Into<ElementId>, enabled: bool, cx: &App) -> Button {
-    outline(id, enabled, cx).custom(
-        ButtonCustomVariant::new(cx)
-            .color(rgb(color::INPUT).into())
-            .foreground(rgb(color::DESTRUCTIVE).into())
-            .hover(rgb(color::ACCENT).into())
-            .active(rgb(color::ACCENT).into()),
-    )
+    outline_in(id, enabled, color::DESTRUCTIVE, cx)
 }
 
 /// The ghost button (`variant="ghost"`): no fill or edge, `text-muted-foreground`, on hover `bg-accent
@@ -170,7 +169,14 @@ pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32, cx: 
         .font_weight(FontWeight::NORMAL)
         .disabled(!enabled)
         .when(enabled, |this| this.cursor_pointer())
-        .when(!enabled, |this| this.opacity(0.45).cursor_not_allowed())
+        .when(!enabled, |this| disabled_text(this, foreground).opacity(0.45).cursor_not_allowed())
+}
+
+/// A disabled button keeps its own text colour (the web UI only fades it, `disabled:opacity-45`): gpui-component
+/// paints a disabled button's text in `muted_foreground` at 50 % unless the button itself sets a text colour. Only
+/// while disabled, as a text colour of its own would override the variant's `hover_foreground`.
+fn disabled_text(button: Button, foreground: u32) -> Button {
+    button.text_color(rgb(foreground))
 }
 
 /// The primary button (`variant="default"`): `bg-primary font-semibold text-primary-foreground
@@ -191,6 +197,8 @@ pub fn primary(id: impl Into<ElementId>, cx: &App) -> Button {
         .rounded(radius::LG)
         // A custom variant rests at 20 % of its colour: the fill at rest is set here.
         .bg(rgb(color::PRIMARY))
+        // Also while disabled, which gpui-component would paint in `muted_foreground` (see [`disabled_text`]).
+        .text_color(rgb(color::PRIMARY_FOREGROUND))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
 }

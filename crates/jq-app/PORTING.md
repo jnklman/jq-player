@@ -97,7 +97,9 @@ Known differences: the focus ring's look is gpui-component's; the mode toggle's 
 radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
 as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
 where the minimum is 0 and have no unit; with a popover or menu open, a click on another trigger first only closes it. Menus and popovers open
-without shadcn's `zoom-in-95` (GPUI cannot scale an element) and close without a motion. The menus and popovers are
+without shadcn's `zoom-in-95` (GPUI cannot scale an element) and close without a motion. Dialogs fade in coming down the last 8 px into place and fade out rising back, instead of
+shadcn's `zoom-in-95`/`zoom-out-95` (as gpui-component's own dialog does); their opening starts once their first frame
+is drawn (a large one's first frame could otherwise take the whole 100 ms). The menus and popovers are
 checked headlessly against the shadcn classes; on screen only the show menu was seen (opened with a scripted click).
 
 ### Transport (`Transport.svelte`) — done
