@@ -17,6 +17,7 @@ mod rules;
 mod search;
 mod tabs;
 
+use crate::widgets::scroll_scope;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -559,7 +560,8 @@ impl Render for SettingsDialog {
             .min_h_0()
             .overflow_hidden()
             .child(smooth_wheel("settings-wheel", &self.scroll))
-            .child(
+            .child(scroll_scope(
+                &self.scroll,
                 div()
                     .id("settings-scroll")
                     .size_full()
@@ -567,7 +569,7 @@ impl Render for SettingsDialog {
                     .track_scroll(&self.scroll)
                     .children(shown)
                     .children(nothing),
-            )
+            ))
             .child(measure)
             .children(stuck)
             .children(self.bar.scrollbar(&self.scroll, std::time::Instant::now()))

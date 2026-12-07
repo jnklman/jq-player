@@ -22,7 +22,7 @@ use gpui_kit::{
     Rgba, SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
 };
 
-use super::{Button, Colors, icon};
+use super::{Button, Colors, icon, reveal_focus};
 use crate::assets::Icon;
 use crate::theme::{StyleExt, color, radius, space, text};
 
@@ -398,7 +398,7 @@ pub fn switch(
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> BaseSwitch {
+) -> Switch {
     let id: SharedString = id.into();
     let track = match (checked, failed) {
         (true, _) => color::GO,
@@ -413,7 +413,7 @@ pub fn switch(
     let offset = transition((key, "offset"), px(offset), policy(), window, cx);
     let focus = focus_handle(format!("{id}-focus"), window, cx);
     let ring = focus_visible(&focus, window, cx);
-    BaseSwitch::new(id)
+    let switch = BaseSwitch::new(id)
         .checked(checked)
         .accessibility_label(label)
         .track_focus(&focus)
@@ -432,7 +432,28 @@ pub fn switch(
         .rounded(radius::FULL)
         .bg(track.0)
         .child(div().size(space(3.0)).rounded(radius::FULL).bg(thumb.0).ml(offset))
-        .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0)))
+        .when(ring, |this| this.child(focus_outline(radius::FULL, 1.0)));
+    Switch { focus, base: switch }
+}
+
+/// The element of [`switch`]: gpui-base's, scrolled into view when it gets the focus ([`reveal_focus`]).
+#[derive(IntoElement)]
+pub struct Switch {
+    focus: FocusHandle,
+    base: BaseSwitch,
+}
+
+impl Switch {
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.base = self.base.disabled(disabled);
+        self
+    }
+}
+
+impl RenderOnce for Switch {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        reveal_focus(&self.focus, self.base)
+    }
 }
 
 /// A toggle's label: `text-[13px]` on the inherited `text-sm` line height (1.43, Tailwind's ratio for 14/20 px);
@@ -608,7 +629,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             }
         };
         let ring = focus_visible(&focus[i], window, cx);
-        BaseToggle::new(("toggle", i))
+        let toggle = BaseToggle::new(("toggle", i))
             .pressed(on)
             .accessibility_label(item.label.clone())
             .track_focus(&focus[i])
@@ -665,7 +686,8 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
                         .when(i == 0, |this| this.rounded_l(inner))
                         .when(i + 1 == count, |this| this.rounded_r(inner)),
                 )
-            })
+            });
+        reveal_focus(&focus[i], toggle)
     });
     clickable(
         div()

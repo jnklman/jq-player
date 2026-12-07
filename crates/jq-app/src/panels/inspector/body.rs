@@ -7,6 +7,7 @@
 //! tab's rows in a scroll area (hover scrollbar), all disabled in show mode. A notice with a place opens its tab,
 //! scrolls its row into the middle and highlights it.
 
+use crate::widgets::scroll_scope;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -477,12 +478,15 @@ impl Render for InspectorBody {
             .pb(space(4.0))
             .children(content)
             .test_support();
-        let scroller = div()
-            .id("inspector-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(panel);
+        let scroller = scroll_scope(
+            &self.scroll,
+            div()
+                .id("inspector-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(panel),
+        );
         let area = div()
             .id("inspector-area")
             .relative()

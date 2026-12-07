@@ -5,6 +5,7 @@
 
 mod rows;
 
+use crate::widgets::scroll_scope;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
@@ -74,16 +75,19 @@ impl Render for ActiveCues {
             .text(text::XS)
             .text_color(rgb(color::MUTED_FOREGROUND))
             .child(count_line(state));
-        let scroller = div()
-            .id("active-rows")
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(content)
-            .children(idle)
-            .children(alone);
+        let scroller = scroll_scope(
+            &self.scroll,
+            div()
+                .id("active-rows")
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(content)
+                .children(idle)
+                .children(alone),
+        );
         let area = div()
             .id("active-area")
             .relative()

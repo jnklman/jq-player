@@ -5,6 +5,7 @@
 //!
 //! [`rich_text`]: crate::rich_text
 
+use crate::widgets::scroll_scope;
 use std::time::Instant;
 
 use gpui_kit::base::SelectableText;
@@ -179,12 +180,15 @@ impl Render for PlayheadCue {
                     .into_any_element()
             }
         };
-        let scroller = div()
-            .id("playhead-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(content);
+        let scroller = scroll_scope(
+            &self.scroll,
+            div()
+                .id("playhead-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(content),
+        );
         let area = div()
             .id("playhead-area")
             .relative()

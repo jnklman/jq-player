@@ -4,6 +4,7 @@
 //! fire and forget. Without stopwatches it says so and links to the stopwatches dialog. A row wraps the buttons
 //! under the time where both don't fit; the name never widens the row (it is cut off with "…").
 
+use crate::widgets::scroll_scope;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
@@ -179,12 +180,15 @@ impl Render for StopwatchesPanel {
                 .children(rows)
                 .into_any_element()
         };
-        let scroller = div()
-            .id("watches-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(content);
+        let scroller = scroll_scope(
+            &self.scroll,
+            div()
+                .id("watches-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(content),
+        );
         let area = div()
             .id("watches-area")
             .relative()

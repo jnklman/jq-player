@@ -27,7 +27,10 @@ use crate::model::ShowModel;
 use crate::options::output_choices;
 use crate::store::Store;
 use crate::theme::{color, font, radius, space, text};
-use crate::widgets::{Choice, HoverBar, checkbox_with, hint, icon, link, select, smooth_wheel, with_missing};
+use crate::widgets::{
+    Choice, HoverBar, checkbox_with, hint, icon, link, reveal_focus, scroll_scope, select, smooth_wheel,
+    with_missing,
+};
 
 /// Words of `filter` each found in a cue's "number title", ignoring case (`shownCandidates`).
 pub fn matches_filter(cue: &Cue, filter: &str) -> bool {
@@ -291,25 +294,29 @@ fn chosen_row(
     });
     // `border-b border-line`, the icon at `left-2.5` in `text-xs text-dim`, the input `min-h-7 rounded-none border-0
     // bg-transparent pl-7 text-xs`.
+    let filter_focus = gpui_kit::Focusable::focus_handle(&filter, cx);
     let search = div()
         .relative()
         .border_b_1()
         .border_color(rgb(color::LINE))
         // `Input::h` sizes only a multi-line input; the frame's own height is the style's.
-        .child(Styled::h(
-            Input::new(&filter)
-                .aria_label(t!("control_main.filter_cues"))
-                .disabled(rows.locked)
-                .bordered(false)
-                .focus_bordered(false)
-                .w_full()
-                .py_0()
-                .rounded(px(0.0))
-                .pl(space(7.0))
-                .pr(space(2.5))
-                .bg(gpui_kit::transparent_black())
-                .text_size(text::XS.size),
-            space(7.0),
+        .child(reveal_focus(
+            &filter_focus,
+            Styled::h(
+                Input::new(&filter)
+                    .aria_label(t!("control_main.filter_cues"))
+                    .disabled(rows.locked)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .w_full()
+                    .py_0()
+                    .rounded(px(0.0))
+                    .pl(space(7.0))
+                    .pr(space(2.5))
+                    .bg(gpui_kit::transparent_black())
+                    .text_size(text::XS.size),
+                space(7.0),
+            ),
         ))
         .child(
             div()
@@ -324,8 +331,10 @@ fn chosen_row(
         );
     // The padding keeps the checkboxes' focus ring inside the scrolling box, which clips it.
     let list = div().flex().flex_col().gap(space(1.5)).p(space(2.0)).children(items).children(empty);
-    let scroller =
-        div().id("target-list").max_h(space(44.0)).overflow_y_scroll().track_scroll(&scroll).child(list);
+    let scroller = scroll_scope(
+        &scroll,
+        div().id("target-list").max_h(space(44.0)).overflow_y_scroll().track_scroll(&scroll).child(list),
+    );
     let (hover_bar, press_bar, release_bar) = (bar.clone(), bar.clone(), bar.clone());
     let area = div()
         .id("target-area")

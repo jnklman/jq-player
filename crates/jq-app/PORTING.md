@@ -43,7 +43,9 @@ as the web UI's `:focus-visible` outline (2 px `ring`, 1 px outside the border, 
 `controls.rs`, the same on every control) on buttons only after keyboard input and kept while the pointer moves, until a
 press (`track_input`; buttons are `widgets::Button`, gpui-base's `Button` drawn as gpui-component's, whose own ring
 has another look and goes with any mouse move) and on text fields only when the keyboard brought
-the focus (`field_focus_visible`, as WebKit's `:focus-visible` on an input; a click doesn't ring it), shadows as
+the focus (`field_focus_visible`, as WebKit's `:focus-visible` on an input; a click doesn't ring it), a control the
+keyboard focuses scrolled into view (`focus_scroll.rs`: scroll areas in a `scroll_scope`, controls in a `reveal_focus`;
+the browser's `block: 'nearest'`, only for keyboard focus; tabs and the cue list scroll their own), shadows as
 Tailwind's (`theme::shadow`: GPUI takes `blur_radius` as the Gaussian's sigma, half CSS's blur, so it is halved), modal dialogs (`dialog.rs`: the window's
 `DialogHost`, box, header with ×, body, description, footer; see "Dialogs" below), slider field (`slider.rs`:
 `SliderField` on gpui-base's `Slider`, live while dragged and set when let go, double-click resets, the tooltip with

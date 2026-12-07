@@ -11,6 +11,7 @@
 //! its side of the trigger, so it stays anchored there instead of being pushed over the trigger; a long one scrolls
 //! ([`scrolling_panel`]).
 
+use super::scroll_scope;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -57,7 +58,8 @@ pub fn scrolling_panel<V: EventEmitter<DismissEvent>>(
         .flex_shrink(1.0)
         .overflow_hidden()
         .child(smooth_wheel("popover-wheel", scroll))
-        .child(
+        .child(scroll_scope(
+            scroll,
             div()
                 .id("popover-scroll")
                 .flex()
@@ -69,7 +71,7 @@ pub fn scrolling_panel<V: EventEmitter<DismissEvent>>(
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .children(content),
-        )
+        ))
         .child(native_scrollbar(scroll))
 }
 

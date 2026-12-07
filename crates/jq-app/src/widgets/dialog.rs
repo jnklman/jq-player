@@ -35,6 +35,7 @@
 //! content and footer with its own paddings and gaps instead of shadcn's bordered header and footer, sits at a
 //! tenth of the window's height instead of its middle, and names its × "Close" in English.
 
+use super::scroll_scope;
 use std::any::TypeId;
 use std::rc::Rc;
 use std::time::Instant;
@@ -501,7 +502,8 @@ pub fn dialog_body<V: 'static>(
         .flex_shrink(1.0)
         .overflow_hidden()
         .child(smooth_wheel("dialog-wheel", scroll))
-        .child(
+        .child(scroll_scope(
+            scroll,
             div()
                 .id("dialog-scroll")
                 .min_h_0()
@@ -509,7 +511,7 @@ pub fn dialog_body<V: 'static>(
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .child(content),
-        )
+        ))
         .children(shown.scrollbar(scroll, Instant::now()))
         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| bar(this).hover(*hovered, cx)))
         .capture_any_mouse_down(cx.listener(move |this, _, _, cx| bar(this).press(true, cx)))

@@ -6,6 +6,7 @@ mod color_field;
 mod controls;
 mod dialog;
 mod fields;
+mod focus_scroll;
 mod inline_icon;
 mod key_capture;
 mod layer;
@@ -37,6 +38,7 @@ pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, field, hint, select,
     select_or, text_input, with_missing,
 };
+pub use focus_scroll::{reveal_focus, scroll_scope, track_focus_moves};
 pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 pub use layer::{Layered, layered};

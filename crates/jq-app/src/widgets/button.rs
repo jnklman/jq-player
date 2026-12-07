@@ -28,7 +28,7 @@ use gpui_kit::{
 };
 
 use super::controls::{focus_ring, focus_visible};
-use super::layered;
+use super::{layered, reveal_focus};
 
 type HoverHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -237,7 +237,8 @@ impl RenderOnce for Button {
             .gap_2()
             .children(self.children);
         let on_hover = self.on_hover.filter(|_| !disabled);
-        base.track_focus(&focus)
+        let button = base
+            .track_focus(&focus)
             .disabled(disabled)
             .selected(selected)
             .when(!disabled && !selected, |this| {
@@ -260,7 +261,8 @@ impl RenderOnce for Button {
                 this.aria_toggled(if toggled { accesskit::Toggled::True } else { accesskit::Toggled::False })
             })
             .child(content)
-            .when_some(ring, |this, ring| this.child(layered(ring)))
+            .when_some(ring, |this, ring| this.child(layered(ring)));
+        reveal_focus(&focus, button)
     }
 }
 

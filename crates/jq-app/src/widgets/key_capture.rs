@@ -21,7 +21,7 @@ use gpui_kit::{
 use jq_show::Chord;
 
 use super::controls::focus_outline_bordered;
-use super::field_focus_visible;
+use super::{field_focus_visible, reveal_focus};
 use super::{ghost, icon};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -237,6 +237,7 @@ impl Render for KeyCapture {
             .when(!enabled, |this| this.opacity(0.4).cursor_not_allowed())
             .child(content)
             .when(ring, |this| this.child(focus_outline_bordered(radius::MD, 0.0)));
+        let field = reveal_focus(&self.focus, field);
         let field = div()
             .id("key-capture-field")
             .flex()

@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 
 use super::controls::{EASE_IN_OUT, focus_outline, focus_visible, ghost};
-use super::{NumberField, NumberSpec, Tip, TipExt, icon, pinned};
+use super::{NumberField, NumberSpec, Tip, TipExt, icon, pinned, reveal_focus};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::theme::{color, radius, space};
@@ -343,7 +343,7 @@ impl SliderField {
             }))
             .capture_any_mouse_up(cx.listener(|this, _, _, _| this.held = false))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.held = false))
-            .child(slider)
+            .child(reveal_focus(&self.focus, slider))
             .children(tip)
             .test_support()
     }

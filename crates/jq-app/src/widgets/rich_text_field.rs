@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
+use super::reveal_focus;
 use super::{Tip, TipExt, grouped, icon, layered, outline};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -268,7 +269,7 @@ impl Render for RichTextField {
             .child(editor)
             .when(ring, |this| this.child(focus_outline_bordered(radius::LG, 1.0)))
             .test_support();
-        div().flex().flex_col().gap(space(2.0)).child(self.bar(cx)).child(frame)
+        div().flex().flex_col().gap(space(2.0)).child(self.bar(cx)).child(reveal_focus(&focus, frame))
     }
 }
 

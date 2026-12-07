@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use super::controls::clickable;
-use super::{MenuExt, MenuItem, MenuTrigger, icon};
+use super::{MenuExt, MenuItem, MenuTrigger, icon, reveal_focus};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::input::{clamp, parse_number, plain_number};
@@ -55,7 +55,7 @@ pub fn checkbox(
     disabled: bool,
     label: impl Into<SharedString>,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
-) -> BaseCheckbox {
+) -> Check {
     let label: SharedString = label.into();
     checkbox_with(id, checked, disabled, label.clone(), label, on_change)
 }
@@ -68,7 +68,8 @@ pub fn checkbox_with(
     name: impl Into<SharedString>,
     content: impl IntoElement,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
-) -> BaseCheckbox {
+) -> Check {
+    let id: ElementId = id.into();
     let indicator = div()
         .flex()
         .flex_none()
@@ -82,7 +83,7 @@ pub fn checkbox_with(
         .text_color(rgb(color::PRIMARY_FOREGROUND))
         .when(disabled, |this| this.opacity(0.6))
         .when(checked, |this| this.child(icon(Icon::Check, px(12.0))));
-    BaseCheckbox::new(id)
+    let base = BaseCheckbox::new(id.clone())
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(name.into())
@@ -99,7 +100,32 @@ pub fn checkbox_with(
         .text_color(rgb(color::FG_2))
         .when(!disabled, |this| this.cursor_pointer())
         .child(indicator)
-        .child(content)
+        .child(content);
+    Check { id, base }
+}
+
+/// The element of [`checkbox`]: gpui-base's, with a focus handle of its own that scrolls it into view
+/// ([`reveal_focus`]).
+#[derive(IntoElement)]
+pub struct Check {
+    id: ElementId,
+    base: BaseCheckbox,
+}
+
+impl Styled for Check {
+    fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl RenderOnce for Check {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window
+            .use_keyed_state(ElementId::from((self.id, "focus")), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        reveal_focus(&focus, self.base.track_focus(&focus))
+    }
 }
 
 /// An entry of a [`select`] (`Option` of `lib/options.ts`).
@@ -306,10 +332,11 @@ impl RenderOnce for TextBox {
                 Some(label) => input.aria_label(label),
                 None => input,
             };
-            return match self.suffix {
+            let input = match self.suffix {
                 Some(suffix) => input.suffix(suffix).into_any_element(),
                 None => input.into_any_element(),
             };
+            return reveal_focus(&focus, input).into_any_element();
         }
         let state = self.state.read(cx);
         let value = state.value();
