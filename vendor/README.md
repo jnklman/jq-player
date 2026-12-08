@@ -5,6 +5,24 @@ Copies of published crates with a small fix, wired in through `[patch.crates-io]
 `jq-player patch` in the source). When the pinned version changes, copy the new release from
 `~/.cargo/registry/src/*/` and carry the change over, or drop the patch once upstream has it.
 
+## gpui-pre 0.3.16 (Apache-2.0, GPUI itself; used by `crates/jq-app`)
+
+Kept: the manifest, licence, README (the crate's docs include it), `build.rs` with its `resources` and `src`;
+the published examples, benches, tests and test fonts are left out (its own tests need Zed's workspace).
+
+An element can be painted scaled (CSS `scale`, uniform), for shadcn's `zoom-in-95`/`zoom-out-95` on menus, popovers
+and dialogs (`crates/jq-app/src/widgets/reveal.rs`): `Style::scale` and `Style::transform_origin` (fractions of the
+element's size, its middle by default; `Styled::scale`, `Styled::transform_origin`), applied by `Div` around all it
+paints, as its opacity is (`src/elements/div.rs`). `Window::with_element_scale` pushes an `ElementTransform` (in
+`src/scene.rs`: a point `p` in device pixels is painted at `p * scale + offset`) onto the scene, which applies it to
+every primitive `Scene::insert_primitive` takes (bounds, content masks, corner radii, border widths, shadows' blur;
+sprites through their transformation matrix, also each pose of an animated one); a replay inserts primitives as they
+were painted. Paths are binned into tiles before they reach the scene, so `Window::paint_path` scales the outline
+first (`Path::transformed` in `src/path_builder.rs`). A cached view's key holds the transform as it holds the opacity
+(`src/view.rs`). Only painting changes: layout, hitboxes and element bounds stay, so the pointer hits where the
+element would be unscaled; glyphs and images are stretched as rasterized; deferred children (popovers) are not
+scaled with their parent, as a portal is not on the web; native views are not scaled.
+
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen

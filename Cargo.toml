@@ -30,6 +30,8 @@ lto = true
 opt-level = 3
 strip = true
 
-# GPUI's Windows backend, patched so touchscreens scroll (vendor/README.md).
+# GPUI, patched so elements can be painted scaled, and its Windows backend, patched so
+# touchscreens scroll (vendor/README.md).
 [patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

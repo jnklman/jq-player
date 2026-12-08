@@ -15,7 +15,7 @@ read `CLAUDE.md` ("Native frontend") first. Everything here was checked against 
 
 | Path | Crate | What it is |
 | --- | --- | --- |
-| `gpui_kit::*` | gpui-pre 0.3.16 (Zed's GPUI, unmodified snapshot) | runtime, entities, elements, layout, text, windows |
+| `gpui_kit::*` | gpui-pre 0.3.16 (Zed's GPUI snapshot, patched with an element `scale`: `vendor/README.md`) | runtime, entities, elements, layout, text, windows |
 | `gpui_kit::base` | gpui-base | **unstyled** behaviour: Switch, Toggle, ToggleGroup, Tooltip(Overlay), Positioner, Popover, Select, Tabs, Slider, VirtualList, Motion (`transition`, `spring`, `Presence`), `Root`, `TestSupportExt` |
 | `gpui_kit::component` | gpui-component | **styled** shadcn-like components (Button, Kbd, Icon, Input, Select, PopupMenu, Dialog, Notification, Theme, ...) built on base |
 | `gpui_kit::assets` | gpui-kit-assets | gpui-component's icon bundle |
@@ -59,7 +59,8 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
 
 - Pin the new version in `crates/jq-app/Cargo.toml` (`=x.y.z`, both entries), `cargo update -p gpui-kit`. Release notes:
   `gh release view vX.Y.Z -R longbridge/gpui-kit` (breaking changes first); the sources are the ground truth.
-- `vendor/gpui-pre-windows` (touchscreen patch, `vendor/README.md`) must match the new gpui-pre: copy the release
+- `vendor/gpui-pre` (element `scale`) and `vendor/gpui-pre-windows` (touchscreen patch; both in `vendor/README.md`)
+  must match the new gpui-pre: copy the release
   from the registry and carry the `jq-player patch` hunks over, or cargo drops the patch with a warning.
 - `cargo update` reuses versions already in the lock: crates the Tauri app shares with the GPUI stack (`windows-sys`,
   `windows-registry`, `itertools`, `base64`, ...) can move to the older versions GPUI needs. Compare the lock's
