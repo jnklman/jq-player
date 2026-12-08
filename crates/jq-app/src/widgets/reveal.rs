@@ -54,6 +54,12 @@ pub fn reveal<E: Styled>(surface: E, side: Placement, shadows: &[BoxShadow], del
     }
 }
 
+/// The surface `delta` of the way into an opening without a slide, only fading in (a context menu's: `fade-in-0`
+/// without `slide-in-from-*`), with its resting `shadows`.
+pub fn fade_in<E: Styled>(surface: E, shadows: &[BoxShadow], delta: f32) -> E {
+    surface.opacity(delta).shadow(faded(shadows, delta * delta * delta))
+}
+
 /// `shadows` at `share` of their strength.
 fn faded(shadows: &[BoxShadow], share: f32) -> Vec<BoxShadow> {
     shadows

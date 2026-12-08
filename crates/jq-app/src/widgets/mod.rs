@@ -46,7 +46,7 @@ pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 pub use layer::{Layered, layered};
 pub use mark_list::mark_list;
-pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger};
+pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu};
 pub use midi::{learning_note, midi_label};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 /// How long a surface takes to open or close (`duration-100`), for tests to let it run.

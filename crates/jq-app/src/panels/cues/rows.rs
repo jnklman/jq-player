@@ -9,8 +9,8 @@
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, PathBuilder, Role, Stateful,
-    TestSupportExt, Window, canvas, div, point, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent,
+    PathBuilder, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, rgb,
 };
 use jq_show::{Cue, CueId, CueKind};
 
@@ -315,6 +315,22 @@ fn on_click(
                 } else if editing {
                     store.select_scene(id, cx);
                 }
+            }
+        });
+    }
+}
+
+/// A right click on a cue outside the selection selects it first (edit mode, where the context menu opens), so the
+/// menu acts on the cue under the pointer. Not stopped: the list opens the menu after.
+fn select_for_menu(
+    store: &Entity<Store>,
+    id: CueId,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let store = store.clone();
+    move |_, _, cx| {
+        store.update(cx, |store, cx| {
+            if !store.selected().contains(&id) {
+                store.select(Some(id), cx);
             }
         });
     }
@@ -663,6 +679,7 @@ pub fn cue_row(i: usize, look: &CueLook, editing: bool, store: &Entity<Store>) -
         .child(handle(editing))
         .children(chains(look))
         .on_click(on_click(store, look.id, false, editing))
+        .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id)))
         .test_support()
 }
 
@@ -763,6 +780,7 @@ pub fn scene_row(
             this.child(line(cut, SCENE_ROW, chain_colour(waiting)))
         })
         .on_click(on_click(store, look.id, true, editing))
+        .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id)))
         .test_support()
 }
 

@@ -17,6 +17,7 @@
 //! handles are there, the list builds nothing that stands in their way.
 
 pub mod grid;
+pub mod menu;
 pub mod rows;
 pub mod status;
 pub mod toolbar;
@@ -42,7 +43,7 @@ use super::frame::PanelFrame;
 use crate::layout::Mode;
 use crate::selection::Move;
 use crate::store::{Scroll, Store, StoreEvent};
-use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, duration_for};
+use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for};
 
 /// How many rows after the playhead's the list keeps in view (`ROW_OFFSET`).
 const FOLLOW_ROWS: usize = 3;
@@ -399,8 +400,18 @@ impl Render for CueList {
         let empty = store.show.as_ref().is_none_or(|show| show.cues().is_empty());
         let frame = PanelFrame::new(PanelId::Cues.title()).panel(PanelId::Cues).actions(self.toolbar.clone());
         let header = rows::header(window);
+        // The context menu, in edit mode only, over the header, the rows and the empty list.
+        let menu_store = self.store.clone();
+        let area = context_menu("cue-menu", move |menu, _, cx| menu::cue_menu(menu, &menu_store, cx))
+            .enabled(editing)
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(header);
         if empty {
-            return frame.child(header).child(rows::empty(editing)).into_any_element();
+            return frame.child(area.child(rows::empty(editing))).into_any_element();
         }
         let sizes = self.places.as_ref().map(|places| places.sizes.clone()).unwrap_or_default();
         let list = v_virtual_list(cx.entity(), "cues", sizes, |this, range, window, cx| {
@@ -432,7 +443,7 @@ impl Render for CueList {
                     store.update(cx, |store, cx| store.select(None, cx));
                 }
             });
-        frame.child(header).child(rows).into_any_element()
+        frame.child(area.child(rows)).into_any_element()
     }
 }
 
@@ -597,6 +608,123 @@ mod tests {
             })
             .collect();
         assert_eq!(actions, [Action::SetPlayhead(ids[1])]);
+    }
+
+    /// A list in edit mode (`show_mode` off) with the requests it sends.
+    fn editing(
+        cues: Vec<Cue>,
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Store>,
+        gpui_kit::WindowHandle<CueList>,
+        std::sync::mpsc::Receiver<jq_backend::backend::Request>,
+    ) {
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let show = Show { cues, ..Show::default() };
+        let mut view = View { name: "Show".into(), show, ..View::default() };
+        view.settings.show_mode = false;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let window = cx.add_window({
+            let store = store.clone();
+            |window, cx| CueList::new(store, window, cx)
+        });
+        (store, window, rx)
+    }
+
+    /// A right click on a cue outside the selection selects it and opens the menu at the pointer's right; on one
+    /// inside the selection it keeps the selection. A choice runs its command and closes the menu.
+    #[gpui_kit::test]
+    fn a_right_click_opens_the_cue_menu_for_the_cue_under_the_pointer(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, window, rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("cue", 0usize), cx);
+            window.click_with_modifiers(("cue", 1usize), gpui_kit::Modifiers::shift(), cx);
+            window.render_frame(cx);
+            window.right_click(("cue", 1usize), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(store.read_with(cx, |store, _| store.selected()), [ids[0], ids[1]], "kept");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.right_click(("cue", 2usize), cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let row = window.find(("cue", 2usize)).bounds();
+            let menu = window.find("menu").bounds();
+            assert_eq!(menu.left(), row.center().x + px(2.0), "at the pointer's right: {menu:?}");
+            assert_eq!(menu.top(), row.center().y, "level with the pointer: {menu:?}");
+        })
+        .unwrap();
+        assert_eq!(store.read_with(cx, |store, _| store.selected()), [ids[2]], "the cue under the pointer");
+        // Above, below, a separator, then Copy (a wait cue has no entries of its own).
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("menu-item", 3usize), cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_none(), "closed by the choice");
+        })
+        .unwrap();
+        let picked = ids[2];
+        let copied = rx.try_iter().any(|request| match request {
+            jq_backend::backend::Request::Edit(op, _) => {
+                matches!(*op, jq_backend::session::EditOp::Copy { ref ids } if ids == &[picked])
+            }
+            _ => false,
+        });
+        assert!(copied, "Copy copies the cue right-clicked");
+    }
+
+    /// In show mode a right click neither opens a menu nor changes the selection.
+    #[gpui_kit::test]
+    fn no_cue_menu_in_show_mode(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let (store, window, _rx) = editing(cues, cx);
+        store.update(cx, |store, _| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.settings.show_mode = true;
+            }
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 1usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_none());
+        })
+        .unwrap();
+        assert!(store.read_with(cx, |store, _| store.selected()).is_empty());
+    }
+
+    /// The type's own entries come first for one selected cue: a group's "Edit group" opens its dialog.
+    #[gpui_kit::test]
+    fn a_groups_menu_edits_it(cx: &mut TestAppContext) {
+        let group =
+            Cue::new(CueKind::Group(GroupCue { cues: vec![cue("9", "Inner")], ..GroupCue::default() }));
+        let id = group.id;
+        let (store, window, _rx) = editing(vec![group], cx);
+        let opened = Rc::new(Cell::new(None));
+        let _watch = cx.update(|cx| {
+            let opened = opened.clone();
+            cx.subscribe(&store, move |_, event, _| {
+                if let StoreEvent::OpenDialog(kind) = event {
+                    opened.set(Some(*kind));
+                }
+            })
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 0usize), cx);
+            window.render_frame(cx);
+            window.click(("menu-item", 0usize), cx);
+        })
+        .unwrap();
+        assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::Group(id)));
     }
 
     #[test]

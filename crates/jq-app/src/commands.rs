@@ -285,9 +285,13 @@ pub enum Add {
 /// Adds a cue after the selected one (or at the end), selects it and shows it (`addCueAndSelect`). A control cue
 /// acts on the selected cues if several are, else on the entry before it.
 pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
-    let Some(index) = place_after_selection(store) else {
-        return;
-    };
+    if let Some(index) = place_after_selection(store) {
+        add_at(store, what, index, cx);
+    }
+}
+
+/// [`add`] at `index` of the main list (`None`: the end): the cue menu's "Add above" and "Add below".
+pub fn add_at(store: &mut Store, what: Add, index: Option<usize>, cx: &mut Context<Store>) {
     let targets = Some(store.selected()).filter(|marked| marked.len() > 1);
     if let Some(op) = add_op(what, Place { index, group: None }, targets) {
         add_and_select(store, op, cx);
@@ -384,8 +388,13 @@ pub fn add_cue(
 /// Opens the library dialog to add a cue after the selection (`openLibrary`).
 pub fn open_library(store: &mut Store, cx: &mut Context<Store>) {
     if let Some(index) = place_after_selection(store) {
-        store.open_dialog(crate::dialogs::DialogKind::Library(Place { index, group: None }), cx);
+        open_library_at(store, index, cx);
     }
+}
+
+/// Opens the library dialog to add a cue at `index` of the main list.
+pub fn open_library_at(store: &mut Store, index: Option<usize>, cx: &mut Context<Store>) {
+    store.open_dialog(crate::dialogs::DialogKind::Library(Place { index, group: None }), cx);
 }
 
 /// Adds a cue from a library preset with `params` at `place` (`addPreset`), selects it and scrolls it into view;
@@ -447,11 +456,18 @@ fn add_into(
 
 /// Where new cues go in the main list (`placeAfterSelection`): after the selected cue, else at the end; `None`
 /// without a show.
-fn place_after_selection(store: &Store) -> Option<Option<usize>> {
+pub fn place_after_selection(store: &Store) -> Option<Option<usize>> {
     let show = store.show.as_ref()?;
     Some(Some(
         store.selection.selected.and_then(|id| show.position(id)).map_or(show.cues().len(), |at| at + 1),
     ))
+}
+
+/// Where new cues go in the main list (`placeBeforeSelection`): before the selected cue, else at the end; `None`
+/// without a show.
+pub fn place_before_selection(store: &Store) -> Option<Option<usize>> {
+    let show = store.show.as_ref()?;
+    Some(Some(store.selection.selected.and_then(|id| show.position(id)).unwrap_or(show.cues().len())))
 }
 
 /// Sends an edit that adds cues to the main list and selects and shows the first new one.
@@ -482,9 +498,19 @@ pub enum Files {
 /// Picks audio files and adds a sound cue for each, or one playlist, after the selection (`addCueAndSelect` with
 /// `sound` or `playlist`); the first new cue is selected and shown.
 pub fn add_files(store: &Entity<Store>, files: Files, window: &Window, cx: &mut App) {
-    let Some(index) = place_after_selection(store.read(cx)) else {
-        return;
-    };
+    if let Some(index) = place_after_selection(store.read(cx)) {
+        add_files_at(store, files, index, window, cx);
+    }
+}
+
+/// [`add_files`] at `index` of the main list (`None`: the end), taken before the picker opens.
+pub fn add_files_at(
+    store: &Entity<Store>,
+    files: Files,
+    index: Option<usize>,
+    window: &Window,
+    cx: &mut App,
+) {
     let picked = pick_audio(store, true, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {

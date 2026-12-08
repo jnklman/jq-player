@@ -127,8 +127,31 @@ Adding sound and playlist cues (the menu entries and the Sound button) picks fil
 `media::pick_audio` and `import_audio`); "From the library …" opens the library dialog after the selection
 (`commands::open_library`).
 
+The context menu is done (`panels/cues/menu.rs` = `CueMenu.svelte`, on `widgets::context_menu`): in edit mode a
+right click on the header, the rows or the empty list opens it at the pointer (`min-w-56`, at its right 2 px off, on
+the left where the right has no room); a right click on a cue outside the selection selects it first. For one
+selected cue its type's entries come first (group: "Edit group" opening the group dialog; playlist: "Add item …";
+sound: "Edit waveform …" where the waveform dialog can show it, "Replace file …" / "Choose file …"), then "Add above"
+(only with a selected cue of the main list) and "Add below" as submenus of the add menu with its headings (the place
+taken when an entry is chosen; files, library and control cues as the toolbar's), copy, cut, paste with their keys,
+"paste replacing" and "paste swapping" (inset), duplicate, group/ungroup, the link submenu (the toolbar's link menu's
+entries, now shared), select all, renumber, and Delete in red. Esc (when the settings let it close menus), a click
+outside, a choice, a dialog opening or show mode close it; the focus goes back where it was unless something took it.
+Another right click while it is open moves it to the new place, rebuilt for the cue there but shown at once (no fade,
+and on Windows the open menu stays until the release), so it looks as if the menu moved; released outside the list,
+it closes. bits-ui closes and opens it again, fading.
+New shared pieces: `widgets::context_menu` (`ContextMenu`: opens on the right button's release on Windows and its
+press elsewhere, as the browser's `contextmenu` event), `SubMenu` (submenus with headings and separators, scrolling
+where taller than the window), `MenuItem::inset`/`destructive`, a context menu's look for submenus (triggers as items
+with their icon, the entries `min-w-40 border-input shadow-2xl`; menu and submenus only fade in, as shadcn's context
+menu has no `slide-in-from-*`, `reveal::fade_in`), `commands::add_at`/`add_files_at`/`open_library_at`
+and `place_before_selection`. New icons: arrow-line-up, arrow-line-down, checks, pencil-simple.
+Known differences: "Save as preset …" is missing until the save preset dialog is ported; the menu does not open from
+the keyboard (neither does the web UI's, whose list is not focusable); a scrolling submenu shows no scrollbar. Checked
+in tests only (opening, selecting first, a choice, show mode, focus), not on screen next to the web UI.
+
 Open:
-- Context menu (`CueMenu.svelte`).
+- "Save as preset …" in the context menu (with `SavePresetDialog`).
 - Drag and drop of rows (reorder, into groups) and dropping files (`lib/fileDrop.ts`, `lib/sortable.ts`).
 - Cue hotkeys (shown as badges, not taken as keys).
 
@@ -511,7 +534,7 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: save preset (`SavePresetDialog`, from the cue menu, which is not ported), the other file pickers.
+Open: save preset (`SavePresetDialog`, from the cue menu's "Save as preset …"), the other file pickers.
 
 The import dialog is done (`dialogs/library/import.rs` = `LibraryImportDialog.svelte`, `DialogKind::LibraryImport` with
 the file in `Store::library_import`): opened by the settings' "Install library …" and at start with a library file on

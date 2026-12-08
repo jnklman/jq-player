@@ -23,14 +23,14 @@ use gpui_kit::base::{A11yDisabledExt, Align, Placement, Positioner};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, DismissEvent, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Render, Role,
-    ScrollHandle, SharedString, StyleRefinement, Subscription, TestSupportExt, Window, canvas, deferred, div,
-    font, point, px, rgb,
+    Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, DismissEvent, Div, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    Point, Render, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, TestSupportExt, Window,
+    canvas, deferred, div, font, point, px, rgb,
 };
 
 use super::popover::{EDGE, room, window_frame};
-use super::reveal::{progress, reveal};
+use super::reveal::{fade_in, progress, reveal};
 use super::{icon, tracked};
 use crate::assets::Icon;
 use crate::theme::{DISABLED, StyleExt, color, font as fonts, radius, shadow, space, text};
@@ -50,6 +50,8 @@ pub struct MenuItem {
     dimmed: bool,
     disabled: bool,
     checked: Option<bool>,
+    inset: bool,
+    destructive: bool,
     keep_open: bool,
     on_click: Option<Handler>,
 }
@@ -64,6 +66,8 @@ impl MenuItem {
             dimmed: false,
             disabled: false,
             checked: None,
+            inset: false,
+            destructive: false,
             keep_open: false,
             on_click: None,
         }
@@ -106,6 +110,18 @@ impl MenuItem {
         self
     }
 
+    /// Lined up with the labels of items with an icon (`inset`: `pl-8`).
+    pub fn inset(mut self) -> Self {
+        self.inset = true;
+        self
+    }
+
+    /// `variant="destructive"`: label and icon in `text-destructive`, also while highlighted.
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+
     /// The menu stays open after a click (bits-ui's `closeOnSelect={false}`); a menu that [`Menu::follow`]s the
     /// changed state shows it.
     pub fn keep_open(mut self) -> Self {
@@ -126,8 +142,31 @@ enum Entry {
     Label(SharedString),
     Separator,
     Item(MenuItem),
-    /// A submenu: its trigger and its items.
-    Sub(MenuItem, Vec<MenuItem>),
+    /// A submenu: its trigger and its entries (never a submenu).
+    Sub(MenuItem, Vec<Entry>),
+}
+
+/// The entries of a submenu with group headings and separators ([`Menu::submenu_of`]), as the cue list's add
+/// submenus have.
+#[derive(Default)]
+pub struct SubMenu(Vec<Entry>);
+
+impl SubMenu {
+    /// A group's heading (`GroupHeading`).
+    pub fn heading(mut self, label: impl Into<SharedString>) -> Self {
+        self.0.push(Entry::Heading(label.into()));
+        self
+    }
+
+    pub fn separator(mut self) -> Self {
+        self.0.push(Entry::Separator);
+        self
+    }
+
+    pub fn item(mut self, item: MenuItem) -> Self {
+        self.0.push(Entry::Item(item));
+        self
+    }
 }
 
 /// The open submenu: the entry of its trigger, its highlighted item, and whether the keys move in it.
@@ -172,6 +211,9 @@ pub struct Menu {
     revealed_sub: Option<(usize, Instant)>,
     /// Where a menu taller than its room scrolls; also says how tall all of it is.
     scroll: ScrollHandle,
+    /// A context menu ([`ContextMenu`]): its submenus' triggers look like its items (icon, `px-3 py-1.5
+    /// text-[13px]`) and their entries like the menu (`min-w-40 border border-input shadow-2xl`); both only fade in.
+    context: bool,
 }
 
 impl EventEmitter<DismissEvent> for Menu {}
@@ -201,6 +243,7 @@ impl Menu {
             opened: Instant::now(),
             revealed_sub: None,
             scroll: ScrollHandle::new(),
+            context: false,
         }
     }
 
@@ -220,8 +263,21 @@ impl Menu {
     }
 
     fn with_builder(builder: Builder, window: &mut Window, cx: &mut App) -> Entity<Menu> {
+        Self::made(builder, false, window, cx)
+    }
+
+    /// A context menu's ([`ContextMenu`]): `min-w-56`, submenus in its look, opening at the pointer's right.
+    fn with_builder_context(builder: Builder, window: &mut Window, cx: &mut App) -> Entity<Menu> {
+        Self::made(builder, true, window, cx)
+    }
+
+    fn made(builder: Builder, context: bool, window: &mut Window, cx: &mut App) -> Entity<Menu> {
         cx.new(|cx| {
-            let menu = Menu { builder: Some(builder.clone()), ..Menu::empty(cx.focus_handle()) };
+            let mut menu = Menu { builder: Some(builder.clone()), context, ..Menu::empty(cx.focus_handle()) };
+            if context {
+                menu.min_width = space(56.0);
+                menu.side = Rc::new(Cell::new(Placement::Right));
+            }
             let mut menu = builder(menu, window, cx);
             // A dialog opened over it (a question coming in, a shortcut) closes it, as the focus leaving a bits-ui
             // menu does; see `widgets::dialog`.
@@ -252,7 +308,11 @@ impl Menu {
         let Some(builder) = self.builder.clone() else {
             return;
         };
-        let fresh = builder(Menu { refilling: true, ..Menu::empty(self.focus_handle.clone()) }, window, cx);
+        let fresh = builder(
+            Menu { refilling: true, context: self.context, ..Menu::empty(self.focus_handle.clone()) },
+            window,
+            cx,
+        );
         self.entries = fresh.entries;
         cx.notify();
     }
@@ -293,7 +353,13 @@ impl Menu {
 
     /// A submenu (`DropdownMenu.Sub`): `trigger` (its label, hint and dimming) opens `items` at its right.
     pub fn submenu(mut self, trigger: MenuItem, items: Vec<MenuItem>) -> Self {
-        self.entries.push(Entry::Sub(trigger, items));
+        self.entries.push(Entry::Sub(trigger, items.into_iter().map(Entry::Item).collect()));
+        self
+    }
+
+    /// A submenu whose entries have group headings and separators.
+    pub fn submenu_of(mut self, trigger: MenuItem, sub: SubMenu) -> Self {
+        self.entries.push(Entry::Sub(trigger, sub.0));
         self
     }
 
@@ -309,15 +375,18 @@ impl Menu {
         (0..self.entries.len()).map(|ix| self.selectable(ix)).collect()
     }
 
-    fn sub_items(&self, entry: usize) -> &[MenuItem] {
+    fn sub_entries(&self, entry: usize) -> &[Entry] {
         match self.entries.get(entry) {
-            Some(Entry::Sub(_, items)) => items,
+            Some(Entry::Sub(_, entries)) => entries,
             _ => &[],
         }
     }
 
     fn sub_rows(&self, entry: usize) -> Vec<bool> {
-        self.sub_items(entry).iter().map(|item| !item.disabled).collect()
+        self.sub_entries(entry)
+            .iter()
+            .map(|entry| matches!(entry, Entry::Item(item) if !item.disabled))
+            .collect()
     }
 
     fn item_at(&self, target: Target) -> Option<&MenuItem> {
@@ -326,7 +395,10 @@ impl Menu {
                 Some(Entry::Item(item)) => Some(item),
                 _ => None,
             },
-            Target::Sub(ix, j) => self.sub_items(ix).get(j),
+            Target::Sub(ix, j) => match self.sub_entries(ix).get(j) {
+                Some(Entry::Item(item)) => Some(item),
+                _ => None,
+            },
         }
     }
 
@@ -470,6 +542,9 @@ impl Menu {
         let selected = selected && !item.disabled;
         let muted = rgb(color::MUTED_FOREGROUND);
         let check = item.checked.is_some();
+        // A destructive item's icon takes its colour (the web UI's icon has no `text-muted-foreground` there).
+        let text_colour = if item.destructive { color::DESTRUCTIVE } else { color::FOREGROUND };
+        let icon_colour = if item.destructive { rgb(color::DESTRUCTIVE) } else { muted };
         let keys = item.keys.clone().map(|keys| {
             let font = font(fonts::SANS);
             // `tracking-widest`: 0.1 em.
@@ -490,15 +565,15 @@ impl Menu {
             .items_center()
             .gap(space(2.0))
             .rounded(radius::MD)
-            .pl(space(3.0))
+            .pl(space(if item.inset { 8.0 } else { 3.0 }))
             .pr(space(if check { 8.0 } else { 3.0 }))
             .py(space(1.5))
             .text_size(px(13.0))
             // `text-[13px]` inherits the body's `text-sm` line height factor (20/14 = 18.57 px), which the browser
             // lays out as 18 px lines (measured: 30 px items).
             .line_height(px(18.0))
-            .text_color(rgb(color::FOREGROUND))
-            .when(selected, |this| this.bg(rgb(color::ACCENT)).text_color(rgb(color::FOREGROUND)))
+            .text_color(rgb(text_colour))
+            .when(selected, |this| this.bg(rgb(color::ACCENT)))
             .when(item.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
             .when(!item.disabled, |this| {
                 // Also radio and checkbox items, which the web UI leaves at `cursor-default`: every item picks.
@@ -515,8 +590,9 @@ impl Menu {
                     }))
             })
             .children(
-                item.icon
-                    .map(|glyph| div().flex().flex_none().text_color(muted).child(icon(glyph, px(16.0)))),
+                item.icon.map(|glyph| {
+                    div().flex().flex_none().text_color(icon_colour).child(icon(glyph, px(16.0)))
+                }),
             )
             .child(div().min_w_0().when(item.dimmed, |this| this.text_color(muted)).child(item.label.clone()))
             .children(keys)
@@ -536,15 +612,16 @@ impl Menu {
         row.a11y_disabled(item.disabled).test_support()
     }
 
-    /// A submenu's trigger and, while open, its items beside it (`SubTrigger` in the layout menu's
-    /// `justify-between gap-6`: label, hint and caret). Like bits-ui's `SubContent` (`alignOffset={-3}`), the items
-    /// open at the trigger's right, 3 px up, and at its left where the window has no room on the right (the layout
-    /// menu at the window's right edge): beside the menu, never over it.
+    /// A submenu's trigger and, while open, its entries beside it (`SubTrigger` in the layout menu's
+    /// `justify-between gap-6`: label, hint and caret; in a context menu an item's look with its icon). Like
+    /// bits-ui's `SubContent` (`alignOffset={-3}`), the entries open at the trigger's right, 3 px up, and at its left
+    /// where the window has no room on the right (the layout menu at the window's right edge): beside the menu, never
+    /// over it. Taller than the window, they scroll (`max-h-(--bits-context-menu-content-available-height)`).
     fn sub_row(
         &self,
         ix: usize,
         trigger: &MenuItem,
-        items: &[MenuItem],
+        entries: &[Entry],
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -553,13 +630,21 @@ impl Menu {
         let muted = rgb(color::MUTED_FOREGROUND);
         let placed = self.sub_triggers.borrow().get(&ix).copied();
         let content = open.zip(placed).map(|(sub, trigger_bounds)| {
-            let rows: Vec<_> = items
+            let rows: Vec<_> = entries
                 .iter()
                 .enumerate()
-                .map(|(j, item)| {
-                    self.row(Target::Sub(ix, j), item, sub.selected == Some(j), window, cx).into_any_element()
+                .map(|(j, entry)| match entry {
+                    Entry::Item(item) => self
+                        .row(Target::Sub(ix, j), item, sub.selected == Some(j), window, cx)
+                        .into_any_element(),
+                    Entry::Heading(label) => caption(("menu-sub-heading", j).into(), label, 1.5),
+                    Entry::Label(label) => caption(("menu-sub-label", j).into(), label, 3.0),
+                    Entry::Separator => separator(("menu-sub-separator", j).into()),
+                    Entry::Sub(..) => div().into_any_element(),
                 })
                 .collect();
+            let context = self.context;
+            let shadows = if context { shadow_2xl() } else { ring_and_shadow_lg() };
             // Painted over everything and out of the menu's clip, beside the trigger.
             let beside = Bounds { origin: trigger_bounds.origin - point(px(0.0), px(3.0)), ..trigger_bounds };
             // Out of the row's flow, which would otherwise make room for it.
@@ -585,9 +670,12 @@ impl Menu {
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .flex()
                                 .flex_col()
-                                .min_w(space(24.0))
+                                .min_w(space(if context { 40.0 } else { 24.0 }))
+                                .max_h(window.viewport_size().height - px(16.0))
+                                .overflow_y_scroll()
                                 .p(space(1.0))
                                 .rounded(radius::LG)
+                                .when(context, |this| this.border_1().border_color(rgb(color::INPUT)))
                                 .bg(rgb(color::POPOVER))
                                 .text_color(rgb(color::FOREGROUND))
                                 .child(
@@ -596,7 +684,13 @@ impl Menu {
                                         .inset_0(),
                                 )
                                 .children(rows)
-                                .map(|this| reveal(this, side.get(), &ring_and_shadow_lg(), sub_delta))
+                                .map(|this| {
+                                    if context {
+                                        fade_in(this, &shadows, sub_delta)
+                                    } else {
+                                        reveal(this, side.get(), &shadows, sub_delta)
+                                    }
+                                })
                                 .test_support(),
                         ),
                 )
@@ -613,13 +707,25 @@ impl Menu {
             .relative()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(space(6.0))
             .rounded(radius::MD)
-            .px(space(1.5))
-            .py(space(1.0))
-            .text(text::SM)
-            .cursor_default()
+            .map(|this| {
+                if self.context {
+                    // `gap-2 px-3 py-1.5 text-[13px] cursor-pointer`, the item's look.
+                    this.gap(space(2.0))
+                        .px(space(3.0))
+                        .py(space(1.5))
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .when(!trigger.disabled, |this| this.cursor_pointer())
+                } else {
+                    this.justify_between()
+                        .gap(space(6.0))
+                        .px(space(1.5))
+                        .py(space(1.0))
+                        .text(text::SM)
+                        .cursor_default()
+                }
+            })
             .when(highlighted, |this| this.bg(rgb(color::ACCENT)))
             .when(trigger.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
             .when(!trigger.disabled, |this| {
@@ -635,6 +741,11 @@ impl Menu {
                     cx.notify();
                 }))
             })
+            .children(
+                trigger
+                    .icon
+                    .map(|glyph| div().flex().flex_none().text_color(muted).child(icon(glyph, px(16.0)))),
+            )
             .child(div().when(trigger.dimmed, |this| this.text_color(muted)).child(trigger.label.clone()))
             .children(
                 trigger.hint.clone().map(|hint| div().ml_auto().text(text::XS).text_color(muted).child(hint)),
@@ -656,6 +767,27 @@ impl Menu {
             .into_any_element()
     }
 }
+/// A group heading (`px-1.5`) or label (`px-3`): `py-1 text-xs font-medium text-muted-foreground`.
+fn caption(id: ElementId, label: &SharedString, inset: f32) -> AnyElement {
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(label.clone())
+        .px(space(inset))
+        .py(space(1.0))
+        .text(text::XS)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(color::MUTED_FOREGROUND))
+        .child(label.clone())
+        .test_support()
+        .into_any_element()
+}
+
+/// `-mx-1 my-1 h-px bg-border`.
+fn separator(id: ElementId) -> AnyElement {
+    div().id(id).mx(space(-1.0)).my(space(1.0)).h(px(1.0)).bg(rgb(color::BORDER)).into_any_element()
+}
+
 /// The selectable row after `from` (the first one from `None`), wrapping round; `forward` false goes up.
 fn step(selectable: &[bool], from: Option<usize>, forward: bool) -> Option<usize> {
     let count = selectable.len();
@@ -702,38 +834,10 @@ impl Render for Menu {
             .iter()
             .enumerate()
             .map(|(ix, entry)| match entry {
-                Entry::Heading(label) => div()
-                    .id(("menu-heading", ix))
-                    .role(Role::Label)
-                    .aria_value(label.clone())
-                    .px(space(1.5))
-                    .py(space(1.0))
-                    .text(text::XS)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(label.clone())
-                    .test_support()
-                    .into_any_element(),
-                Entry::Label(label) => div()
-                    .id(("menu-label", ix))
-                    .role(Role::Label)
-                    .aria_value(label.clone())
-                    .px(space(3.0))
-                    .py(space(1.0))
-                    .text(text::XS)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(label.clone())
-                    .test_support()
-                    .into_any_element(),
-                Entry::Sub(trigger, items) => self.sub_row(ix, trigger, items, window, cx),
-                Entry::Separator => div()
-                    .id(("menu-separator", ix))
-                    .mx(space(-1.0))
-                    .my(space(1.0))
-                    .h(px(1.0))
-                    .bg(rgb(color::BORDER))
-                    .into_any_element(),
+                Entry::Heading(label) => caption(("menu-heading", ix).into(), label, 1.5),
+                Entry::Label(label) => caption(("menu-label", ix).into(), label, 3.0),
+                Entry::Sub(trigger, entries) => self.sub_row(ix, trigger, entries, window, cx),
+                Entry::Separator => separator(("menu-separator", ix).into()),
                 Entry::Item(item) => {
                     self.row(Target::Main(ix), item, self.selected == Some(ix), window, cx).into_any_element()
                 }
@@ -774,7 +878,13 @@ impl Render for Menu {
             .bg(rgb(color::POPOVER))
             .text_color(rgb(color::FOREGROUND))
             .children(rows)
-            .map(|this| reveal(this, self.side.get(), &shadow_2xl(), delta))
+            .map(|this| {
+                if self.context {
+                    fade_in(this, &shadow_2xl(), delta)
+                } else {
+                    reveal(this, self.side.get(), &shadow_2xl(), delta)
+                }
+            })
             .test_support()
     }
 }
@@ -947,6 +1057,187 @@ impl RenderOnce for MenuTrigger {
             .child(
                 canvas(move |bounds, _, _| measured.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0(),
             )
+    }
+}
+
+/// An area with a context menu (`ContextMenu.Root` and `Trigger`, the menu `ContextMenu.Content`, `min-w-56` unless
+/// [`Menu::min_width`] says otherwise): a right click in it opens the menu `build` fills, at the pointer (bits-ui's
+/// `side="right" sideOffset={2} align="start"`, on the left where the right has no room, kept inside the window).
+/// Children see the click first (bubbling), so a row can select itself before the menu reads the selection. As the
+/// browser's `contextmenu` event, it opens on the button's release on Windows and on its press elsewhere; another right
+/// click moves it there. Esc, a click outside or a choice close it; the focus goes back where it was unless something
+/// else took it meanwhile (a dialog the choice opened, a field clicked). It and its submenus only fade in (as shadcn's
+/// context menu, which has no `slide-in-from-*`), where a dropdown also slides out of its trigger's side.
+#[derive(IntoElement)]
+pub struct ContextMenu {
+    id: ElementId,
+    enabled: bool,
+    build: Builder,
+    base: Div,
+}
+
+/// A [`ContextMenu`] area; style it and give it its children as a `div`.
+pub fn context_menu(
+    id: impl Into<ElementId>,
+    build: impl Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu + 'static,
+) -> ContextMenu {
+    ContextMenu { id: id.into(), enabled: true, build: Rc::new(build), base: div() }
+}
+
+impl ContextMenu {
+    /// Whether a right click opens the menu (`disabled` on the trigger); turned off, an open one closes.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+impl Styled for ContextMenu {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl ParentElement for ContextMenu {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.base.extend(elements);
+    }
+}
+
+#[derive(Default)]
+struct ContextState {
+    /// The open menu and the pointer it opened at.
+    menu: Option<(Entity<Menu>, Point<Pixels>)>,
+    /// What had the focus before the menu opened.
+    restore: Option<FocusHandle>,
+    /// A right press in the area while the menu is open: the menu moves there. Until it does (on the release on
+    /// Windows) the open one stays, so it never vanishes in between, and its closing on the press (a press outside it)
+    /// is ignored.
+    moving: bool,
+}
+
+/// Opens the context menu of `state` at `at`. In place of one already open it is shown at once, without fading in:
+/// it looks as if the menu moved there.
+fn open_context(
+    state: &Entity<ContextState>,
+    build: &Builder,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let menu = Menu::with_builder_context(build.clone(), window, cx);
+    let open = state.read(cx).menu.is_some();
+    if open {
+        menu.update(cx, |menu, _| menu.opened = Instant::now() - super::reveal::DURATION);
+    }
+    // The one before an open menu, not that menu's.
+    let restore = if open { state.read(cx).restore.clone() } else { window.focused(cx) };
+    state.update(cx, |state, _| {
+        *state = ContextState { menu: Some((menu.clone(), at)), restore, moving: false }
+    });
+    menu.focus_handle(cx).focus(window, cx);
+    let state = state.downgrade();
+    let focus = menu.focus_handle(cx);
+    let dismissed = menu.downgrade();
+    window
+        .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+            // A menu replaced by another closes later than the new one opens, and one about to move closes on the
+            // press that moves it: both leave the state alone.
+            let Some(restore) = state
+                .update(cx, |state, _| {
+                    let current = state.menu.as_ref().is_some_and(|(menu, _)| menu.downgrade() == dismissed);
+                    (current && !state.moving).then(|| {
+                        state.menu = None;
+                        state.restore.take()
+                    })
+                })
+                .ok()
+                .flatten()
+            else {
+                return;
+            };
+            give_back(restore, focus.clone(), window, cx);
+        })
+        .detach();
+}
+
+/// Gives the focus back to `restore` once the closing is done, unless something other than the closed menu (`menu`)
+/// took it meanwhile.
+fn give_back(restore: Option<FocusHandle>, menu: FocusHandle, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let focused = window.focused(cx);
+        if (focused.is_none() || focused.as_ref() == Some(&menu))
+            && let Some(restore) = restore
+        {
+            restore.focus(window, cx);
+        }
+    });
+}
+
+impl RenderOnce for ContextMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| ContextState::default());
+        if !self.enabled && state.read(cx).menu.is_some() {
+            state.update(cx, |state, _| {
+                state.menu = None;
+                state.moving = false;
+            });
+        }
+        let open = state.read(cx).menu.clone();
+        let (build, enabled) = (self.build, self.enabled);
+        let opener = {
+            let state = state.clone();
+            move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
+                if enabled {
+                    open_context(&state, &build, position, window, cx);
+                }
+            }
+        };
+        let menu = open.map(|(menu, at)| {
+            let side = menu.read(cx).side.clone();
+            deferred(
+                Positioner::side(Bounds { origin: at, size: gpui_kit::Size::default() })
+                    .placement(Placement::Right)
+                    .align(Align::Start)
+                    .offset(px(2.0))
+                    .margin(EDGE)
+                    .on_position(move |position| side.set(position.placement.unwrap_or(Placement::Right)))
+                    .child(div().flex().flex_col().child(menu)),
+            )
+            .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
+        });
+        // Before the menu hears the press (outside it, a press closes it): the menu is to move. Not over the menu,
+        // which covers the area's hitbox there.
+        let marker = state.clone();
+        let base = self.base.id(self.id).capture_any_mouse_down(move |e: &MouseDownEvent, _, cx| {
+            if enabled && e.button == MouseButton::Right && marker.read(cx).menu.is_some() {
+                marker.update(cx, |state, _| state.moving = true);
+            }
+        });
+        let base = if cfg!(windows) {
+            // Released outside the area, the menu that was to move closes instead.
+            let left = state.clone();
+            base.on_mouse_up(MouseButton::Right, move |e: &MouseUpEvent, window, cx| {
+                opener(e.position, window, cx)
+            })
+            .on_mouse_up_out(MouseButton::Right, move |_, window, cx| {
+                if !left.read(cx).moving {
+                    return;
+                }
+                let (menu, restore) = left.update(cx, |state, _| {
+                    state.moving = false;
+                    (state.menu.take(), state.restore.take())
+                });
+                if let Some((menu, _)) = menu {
+                    give_back(restore, menu.focus_handle(cx), window, cx);
+                }
+            })
+        } else {
+            base.on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
+                opener(e.position, window, cx)
+            })
+        };
+        base.children(menu).test_support()
     }
 }
 
@@ -1185,6 +1476,121 @@ mod tests {
         let (trigger, menu, _) = open_menu(cx, true, 200);
         assert_eq!(menu.bottom(), trigger.top() - px(4.0), "above, no room below: {menu:?} over {trigger:?}");
         assert_eq!(menu.top(), px(8.0), "as tall as the room above: {menu:?}");
+    }
+
+    /// A focused field beside an area with a context menu.
+    struct ContextHost {
+        field: FocusHandle,
+    }
+
+    impl Render for ContextHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(div().id("field").size(px(20.0)).track_focus(&self.field)).child(
+                context_menu("area", |menu, _, _| menu.item(MenuItem::new("One")).item(MenuItem::new("Two")))
+                    .flex_1()
+                    .h_full(),
+            )
+        }
+    }
+
+    /// A context menu only fades in: it rests where it opens from its first frame on.
+    #[gpui_kit::test]
+    fn a_context_menu_fades_in_without_sliding(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| ContextHost { field: cx.focus_handle() });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("area", cx);
+        })
+        .unwrap();
+        let left = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.find("menu").bounds().left()
+            })
+            .unwrap()
+        };
+        let opening = left(cx);
+        let area = cx.update_window(window.into(), |_, window, _| window.find("area").bounds()).unwrap();
+        assert_eq!(opening, area.center().x + px(2.0), "at the pointer's right while it opens");
+        std::thread::sleep(super::super::reveal::DURATION * 2);
+        assert_eq!(left(cx), opening, "and at rest");
+    }
+
+    /// A second right click moves the open menu, already shown, to the new place; the focus it gives back is still
+    /// the one from before the first.
+    #[gpui_kit::test]
+    fn a_second_right_click_moves_the_menu(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| ContextHost { field: cx.focus_handle() });
+        let field = window.update(cx, |host, _, _| host.field.clone()).unwrap();
+        let area = cx
+            .update_window(window.into(), |_, window, cx| {
+                field.focus(window, cx);
+                window.render_frame(cx);
+                window.right_click("area", cx);
+                window.render_frame(cx);
+                window.find("area").bounds()
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click_with_options(
+                "area",
+                gpui_kit::test::ClickOptions::new()
+                    .with_button(MouseButton::Right)
+                    .with_offset(point(px(10.0), px(10.0))),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let menu = window.find("menu").bounds();
+            assert_eq!(menu.origin, area.origin + point(px(12.0), px(10.0)), "moved: {menu:?}");
+            window.dispatch_action(Box::new(Cancel), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_none(), "closed");
+            assert!(field.is_focused(window), "back at the field");
+        })
+        .unwrap();
+    }
+
+    /// A right click opens the menu with the focus; Esc (the window's `Cancel`, `window_base`) closes it and gives the
+    /// focus back to the field that had it.
+    #[gpui_kit::test]
+    fn a_context_menu_takes_the_focus_and_gives_it_back(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let window = cx.add_window(|_, cx| ContextHost { field: cx.focus_handle() });
+        let field = window.update(cx, |host, _, _| host.field.clone()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            field.focus(window, cx);
+            window.render_frame(cx);
+            window.right_click("area", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_some(), "open");
+            assert!(!field.is_focused(window), "the menu has the focus");
+            window.dispatch_action(Box::new(Cancel), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_none(), "closed");
+            assert!(field.is_focused(window), "back at the field");
+        })
+        .unwrap();
     }
 
     #[test]

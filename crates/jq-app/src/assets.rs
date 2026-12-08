@@ -18,6 +18,10 @@ pub enum Icon {
     ArrowElbowLeftUp,
     ArrowLineLeft,
     ArrowLineRight,
+    ArrowLineDown,
+    ArrowLineUp,
+    Checks,
+    PencilSimple,
     ArrowSquareIn,
     ArrowSquareOut,
     ArrowUUpLeft,
@@ -114,7 +118,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 101] = [
+    const ALL: [Icon; 105] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -122,6 +126,10 @@ impl Icon {
         Icon::ArrowElbowLeftUp,
         Icon::ArrowLineLeft,
         Icon::ArrowLineRight,
+        Icon::ArrowLineDown,
+        Icon::ArrowLineUp,
+        Icon::Checks,
+        Icon::PencilSimple,
         Icon::ArrowSquareIn,
         Icon::ArrowSquareOut,
         Icon::ArrowUUpLeft,
@@ -237,6 +245,10 @@ impl Icon {
             Icon::WaveformRegular => ph!("waveform"),
             Icon::ArrowLineLeft => ph!("arrow-line-left-bold"),
             Icon::ArrowLineRight => ph!("arrow-line-right-bold"),
+            Icon::ArrowLineDown => ph!("arrow-line-down-bold"),
+            Icon::ArrowLineUp => ph!("arrow-line-up-bold"),
+            Icon::Checks => ph!("checks-bold"),
+            Icon::PencilSimple => ph!("pencil-simple-bold"),
             Icon::ArrowsOutLineHorizontal => ph!("arrows-out-line-horizontal-bold"),
             Icon::MagnifyingGlassMinus => ph!("magnifying-glass-minus-bold"),
             Icon::MagnifyingGlassPlus => ph!("magnifying-glass-plus-bold"),

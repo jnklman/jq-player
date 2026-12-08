@@ -419,6 +419,13 @@ fn add_menu(menu: Menu, store: &Entity<Store>) -> Menu {
 }
 
 fn link_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
+    let (links, unlink) = link_entries(store, cx);
+    links.into_iter().fold(menu.accessibility_label(t!("cuemenu.link")), Menu::item).separator().item(unlink)
+}
+
+/// The link menu's entries (the toolbar's menu, the cue menu's submenu): linking the selection, duplicating and pasting
+/// linked; then, after a separator, unlinking.
+pub(crate) fn link_entries(store: &Entity<Store>, cx: &App) -> (Vec<MenuItem>, MenuItem) {
     let now = store.read(cx);
     let source = now
         .selection
@@ -434,25 +441,21 @@ fn link_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         move |_: &mut Window, cx: &mut App| store.update(cx, command)
     };
     let paste_keys = format!("{} + {} + V", t!("key.ctrl"), t!("key.shift"));
-    menu.accessibility_label(t!("cuemenu.link"))
-        .item(
+    (
+        vec![
             MenuItem::new(t!("cuemenu.link_selection", cue = source))
                 .disabled(!can_link_selection)
                 .on_click(run(commands::link)),
-        )
-        .item(
             MenuItem::new(t!("cuemenu.duplicate_linked"))
                 .disabled(!can_duplicate)
                 .on_click(run(|store, cx| commands::duplicate(store, true, cx))),
-        )
-        .item(
             MenuItem::new(t!("cuemenu.paste_linked"))
                 .keys(paste_keys)
                 .disabled(!can_paste)
                 .on_click(run(|store, cx| commands::paste(store, true, cx))),
-        )
-        .separator()
-        .item(MenuItem::new(t!("cuemenu.unlink")).disabled(!any_linked).on_click(run(commands::unlink)))
+        ],
+        MenuItem::new(t!("cuemenu.unlink")).disabled(!any_linked).on_click(run(commands::unlink)),
+    )
 }
 
 impl Render for Toolbar {
