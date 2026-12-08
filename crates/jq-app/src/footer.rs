@@ -2,8 +2,7 @@
 //! folder with its menu, and whether all media are found.
 //!
 //! Differences: the folder's name is underlined solid (GPUI has no dotted underline), the menu is the shared
-//! dropdown menu (content-wide, 30 px items) where the web UI has a `w-56` popover of buttons. "Relink …" needs the relink dialog, which is not ported: the link
-//! is there and does nothing.
+//! dropdown menu (content-wide, 30 px items) where the web UI has a `w-56` popover of buttons.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, Render, SharedString, TestSupportExt, Window, div, px, rgb};

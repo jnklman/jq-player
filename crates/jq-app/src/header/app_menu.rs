@@ -2,7 +2,7 @@
 //! order: new show, open, save, save as, about, quit.
 //!
 //! New show, Open, Save as and Quit are [`crate::shows`]' flows (asking first where leaving the show would interrupt
-//! something); About opens its dialog, which is not ported: that entry does nothing yet.
+//! something); About opens its dialog.
 
 use crate::widgets::Button;
 use gpui_kit::prelude::*;
