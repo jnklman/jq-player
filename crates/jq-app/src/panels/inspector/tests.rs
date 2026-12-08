@@ -456,7 +456,7 @@ fn an_osc_cue_without_devices_links_to_the_devices(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_pan_slider_follows_live_and_commits(cx: &mut TestAppContext) {
+fn the_pan_slider_sends_where_it_is_let_go(cx: &mut TestAppContext) {
     let pan = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));
     let id = pan.id;
     let (window, store, rx) = harness(vec![pan], |_| {}, cx);
@@ -464,7 +464,7 @@ fn the_pan_slider_follows_live_and_commits(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
-        // A press in the middle of the slider: pan 0, live while held, committed on release.
+        // A press in the middle of the slider: pan 0, sent on release only (`onValueCommit`), nothing live.
         window.click("slider", cx);
     })
     .unwrap();
@@ -484,8 +484,7 @@ fn the_pan_slider_follows_live_and_commits(cx: &mut TestAppContext) {
             _ => panic!("a pan cue"),
         })
         .collect();
-    assert_eq!(pans.first().map(|(kind, _)| *kind), Some("live"), "{pans:?}");
-    assert_eq!(pans.last(), Some(&("update", 0.0)), "{pans:?}");
+    assert_eq!(pans, [("update", 0.0)]);
     // The button swaps the slider for a number field.
     cx.update_window(window.into(), |_, window, cx| {
         window.click("slider-mode", cx);

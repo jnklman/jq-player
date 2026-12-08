@@ -349,9 +349,10 @@ fn pan_rows(
         Some((pan, _, _)) => {
             let label: SharedString = t!("control.pan").into();
             let slider = pan_slider(label.clone(), window, cx);
-            let (live, commit, typed) = (setter.clone(), setter.clone(), setter.clone());
+            let (commit, typed) = (setter.clone(), setter.clone());
+            // Sent where the drag ends, not while it goes (`onValueCommit` only): the cue's pan is where it goes to
+            // when it runs, nothing that sounds now.
             slider.update(cx, |slider, cx| {
-                slider.on_change(move |pan, _, cx| live.set(write_pan(pan), true, cx));
                 slider.on_commit(move |pan, _, cx| commit.set(write_pan(pan), false, cx));
                 slider.on_number(move |pan, _, cx| typed.set(write_pan(pan), false, cx), cx);
                 slider.format(pan_label);
