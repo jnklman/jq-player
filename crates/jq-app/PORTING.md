@@ -67,7 +67,7 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
   single-instance socket) is less tried or not at all.
 - Packaging, together with the updater: installers (own NSIS, WiX, dpkg-deb, AppImage), updater (and the About
   dialog's update check), embedding the remote page (now served from `remote/dist` or the Vite dev server), file
-  associations, the binary's name (`jq-player`), changelog lines once it ships. The licence list is jq-app's own
+  associations, changelog lines once it ships. The licence list is jq-app's own
   (`scripts/licenses.mjs`).
 - Accessibility beyond names and roles (screen reader check).
 - Re-measure resources with `jq-bench` (procedure in `spike/README.md`) every few regions.

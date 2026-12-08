@@ -8,8 +8,9 @@ publish.workspace = true
 license.workspace = true
 authors.workspace = true
 
+# The installed program keeps the Tauri builds' name, so updates replace it in place.
 [[bin]]
-name = "jq-app"
+name = "jq-player"
 path = "src/main.rs"
 
 [features]

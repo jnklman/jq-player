@@ -94,7 +94,7 @@
   `remote-previews`) and serves it (`/media/<id>.wav`, ranges) while rendering. In a development build the server
   takes the page from the Vite dev server (`cd remote && npm run dev`, port 1420).
 
-- **The program** (`crates/jq-app`, binary `jq-app`; GPUI through `gpui-kit`, which needs Rust 1.100): the port of
+- **The program** (`crates/jq-app`, binary `jq-player`; GPUI through `gpui-kit`, which needs Rust 1.100): the port of
   the former Svelte/Tauri UI, which it must look, read and behave like. That UI was removed after commit `a67968a`;
   paths `app/src/…` in doc comments and `PORTING.md` refer to it there (`git show a67968a:app/src/lib/cue.ts`). It
   starts the show thread in its own process (`bridge.rs`: an `EventSink` that keeps the newest `show`/`state` in a

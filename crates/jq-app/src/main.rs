@@ -2,7 +2,7 @@
 //! (`jq-backend`) in the same process, renders its `show`/`state` events and sends requests; it holds no show state of
 //! its own.
 //!
-//! Usage: `jq-app [show file]`.
+//! Usage: `jq-player [show file]`.
 
 // GPUI's derives (`#[derive(IntoElement)]`) name the crate `gpui`; gpui-kit's documented alias.
 extern crate gpui_kit as gpui;
