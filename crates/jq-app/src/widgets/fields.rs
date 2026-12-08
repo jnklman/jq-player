@@ -21,7 +21,7 @@ use gpui_kit::{
     TextAlign, Window, div, px, rgb,
 };
 
-use super::controls::{clickable, scrim};
+use super::controls::{clickable, focus_outline_bordered, focus_visible, scrim};
 use super::{MenuExt, MenuItem, MenuTrigger, icon, layered, reveal_focus, sends_on_blur};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -99,18 +99,20 @@ pub fn checkbox_with(
         .text_size(px(13.0))
         .line_height(px(13.0 * 20.0 / 14.0))
         .text_color(rgb(color::FG_2))
-        .map(|this| if disabled { this.cursor_not_allowed() } else { this.cursor_pointer() })
-        .child(if disabled { layered(indicator).into_any_element() } else { indicator.into_any_element() })
-        .child(content);
-    Check { id, base }
+        .map(|this| if disabled { this.cursor_not_allowed() } else { this.cursor_pointer() });
+    Check { id, base, indicator, disabled, content: content.into_any_element() }
 }
 
 /// The element of [`checkbox`]: gpui-base's, with a focus handle of its own that scrolls it into view
-/// ([`reveal_focus`]).
+/// ([`reveal_focus`]), and the focus ring around the box (the web UI's focusable element; `:focus-visible`, 1 px
+/// outside its border).
 #[derive(IntoElement)]
 pub struct Check {
     id: ElementId,
     base: BaseCheckbox,
+    indicator: Div,
+    disabled: bool,
+    content: AnyElement,
 }
 
 impl Styled for Check {
@@ -125,7 +127,13 @@ impl RenderOnce for Check {
             .use_keyed_state(ElementId::from((self.id, "focus")), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        reveal_focus(&focus, self.base.track_focus(&focus))
+        let ring = focus_visible(&focus, window, cx);
+        let indicator = self.indicator.when(ring, |this| {
+            this.child(focus_outline_bordered(radius::SM, 1.0).id("focus-ring").test_support())
+        });
+        let indicator =
+            if self.disabled { layered(indicator).into_any_element() } else { indicator.into_any_element() };
+        reveal_focus(&focus, self.base.track_focus(&focus).child(indicator).child(self.content))
     }
 }
 
@@ -823,6 +831,51 @@ mod tests {
         assert_eq!(with_missing(choices.clone(), Some(&"ALSA".to_owned()), "gone").len(), 2);
         let kept = with_missing(choices, Some(&"JACK".to_owned()), "JACK (gone)");
         assert_eq!(kept.last().map(|choice| choice.label.as_ref()), Some("JACK (gone)"));
+    }
+
+    struct Checks;
+
+    impl Render for Checks {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::super::track_input(window, cx);
+            div()
+                .p(px(20.0))
+                .child(checkbox("box", true, false, "Box", |_, _, _| {}))
+                .child(super::super::outline("after", true).child("B"))
+        }
+    }
+
+    /// Tab brings the checkbox's ring round its box (`size-4`, 1 px border, the ring 1 px outside it), and only
+    /// while it has the focus.
+    #[gpui_kit::test]
+    fn a_checkbox_shows_its_ring_round_the_box(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|_| Checks);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ring = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.within("box").try_find("focus-ring").map(|ring| ring.bounds())
+            })
+            .unwrap()
+        };
+        assert_eq!(ring(cx), None);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+        let bounds = ring(cx).expect("Tab rings the checkbox");
+        assert_eq!(bounds.size, gpui_kit::size(px(22.0), px(22.0)));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+        assert_eq!(ring(cx), None, "the focus moved on");
     }
 
     struct Picker;

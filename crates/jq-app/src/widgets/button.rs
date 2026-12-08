@@ -8,9 +8,9 @@
 //! 1 px line), since 0.13 only while GPUI's `last_input_was_keyboard()`, which any mouse move ends; and it puts the
 //! caller's children into a clipping box of its own, so a ring among them is cut off at the padding. So the button is
 //! built here: the root as gpui-component's (`h-8 px-2.5`, the theme's radius, line height 1.25, the colours of each
-//! state), the same content box (`text-sm gap-2`, centred, clipping), and [`focus_ring`] beside it on the root, round
-//! the corners and outside the border the button ends up with, painted in a layer of its own ([`layered`]) so that a
-//! button after it (in a group) does not cover it.
+//! state), the same content box (`text-sm gap-2`, centred, clipping), and the focus ring beside it on the root, round
+//! the corners and outside the border the button ends up with, painted after everything else in the layer it is in
+//! ([`ring`]) so that a button after it (in a group) does not cover it.
 //!
 //! The caller's style refines the root over those defaults, also while selected or disabled; hover and press colours
 //! win over it, as in gpui-component. Only its overflow is dropped: the root never clips (the content box does), or
@@ -32,8 +32,8 @@ use gpui_kit::{
     div, relative, rgb,
 };
 
-use super::controls::{focus_ring, focus_visible};
-use super::{layered, reveal_focus};
+use super::controls::{focus_visible, ring_corners, ring_frame};
+use super::{layered, reveal_focus, ring};
 use crate::theme::DISABLED;
 
 type HoverHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -269,8 +269,10 @@ impl RenderOnce for Button {
                 base = base.opacity(DISABLED);
             }
         }
-        let ring = focus_visible(&focus, window, cx)
-            .then(|| focus_ring(corners, edges, self.ring_offset).id("focus-ring").test_support());
+        let ring = focus_visible(&focus, window, cx).then(|| {
+            let frame = ring_frame(edges, self.ring_offset).id("focus-ring").test_support();
+            ring(frame, ring_corners(corners, self.ring_offset))
+        });
 
         let content = div()
             .id("label")
@@ -312,7 +314,7 @@ impl RenderOnce for Button {
             .when_some(self.option, |this, selected| this.role(Role::ListBoxOption).aria_selected(selected))
             .child(content)
             .children(scrim.then(|| super::controls::scrim(corners, edges)))
-            .when_some(ring, |this, ring| this.child(layered(ring)));
+            .when_some(ring, |this, ring| this.child(ring));
         let button = reveal_focus(&focus, button);
         // Under the scrim in a layer, for the scrim to cover the border.
         if scrim { layered(button).into_any_element() } else { button.into_any_element() }

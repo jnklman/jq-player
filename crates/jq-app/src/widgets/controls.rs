@@ -296,21 +296,38 @@ impl Lerp for Paint {
 /// rounded corner rounds the ring with it, a square one leaves it square, as a browser draws an outline. Every
 /// control draws this one while [`focus_visible`] (buttons: [`super::Button`]).
 pub(super) fn focus_ring(corners: Corners<Pixels>, border: Edges<Pixels>, offset: f32) -> Div {
+    let corners = ring_corners(corners, offset);
+    ring_frame(border, offset)
+        .rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_br(corners.bottom_right)
+        .rounded_bl(corners.bottom_left)
+        .border_2()
+        .border_color(rgb(color::RING))
+}
+
+/// The box [`focus_ring`] covers, without its look: `offset` px outside a border of `border`.
+pub(super) fn ring_frame(border: Edges<Pixels>, offset: f32) -> Div {
     let reach = px(2.0 + offset);
-    let round =
-        |radius: Pixels| if radius > Pixels::ZERO { (radius + reach).max(Pixels::ZERO) } else { radius };
     div()
         .absolute()
         .top(-(reach + border.top))
         .bottom(-(reach + border.bottom))
         .left(-(reach + border.left))
         .right(-(reach + border.right))
-        .rounded_tl(round(corners.top_left))
-        .rounded_tr(round(corners.top_right))
-        .rounded_br(round(corners.bottom_right))
-        .rounded_bl(round(corners.bottom_left))
-        .border_2()
-        .border_color(rgb(color::RING))
+}
+
+/// The corners of [`focus_ring`] around a box with `corners`: a rounded one grows with the ring, a square one stays.
+pub(super) fn ring_corners(corners: Corners<Pixels>, offset: f32) -> Corners<Pixels> {
+    let reach = px(2.0 + offset);
+    let round =
+        |radius: Pixels| if radius > Pixels::ZERO { (radius + reach).max(Pixels::ZERO) } else { radius };
+    Corners {
+        top_left: round(corners.top_left),
+        top_right: round(corners.top_right),
+        bottom_right: round(corners.bottom_right),
+        bottom_left: round(corners.bottom_left),
+    }
 }
 
 /// What a disabled control whose parts are drawn over each other (a thumb on its track, text on a filled button) lays

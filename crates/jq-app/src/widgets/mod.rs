@@ -45,6 +45,7 @@ pub use fields::{
 pub use focus_scroll::{reveal_focus, scroll_scope, track_focus_moves};
 pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
+use layer::ring;
 pub use layer::{Layered, layered};
 pub use mark_list::mark_list;
 pub use menu::{Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu};
