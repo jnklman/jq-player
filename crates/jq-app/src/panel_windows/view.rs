@@ -147,6 +147,7 @@ impl Render for PanelWindow {
             .text(text::SM)
             .track_focus(&self.base.focus)
             .capture_key_down(cx.listener(Self::on_key))
+            .capture_key_up(cx.listener(|this, e, _, cx| this.base.on_key_up(&this.store, e, cx)))
             .child(div().flex().flex_col().size_full().min_h_0().opacity(opacity).child(self.panel.clone()))
             .children(layers)
     }

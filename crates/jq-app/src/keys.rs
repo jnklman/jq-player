@@ -6,7 +6,9 @@
 //! (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the actions on the selected cue, "Go to", …). The main view
 //! takes them before the focused element sees them (capture phase), so a focused control never also acts on them:
 //! a button reached with Tab does not click on Space as well (the web UI's `onKeyup`), and GO does not depend on what
-//! has the focus. Cue hotkeys are not taken yet.
+//! has the focus. Cue hotkeys come last (a key bound to an action is never a hotkey): a press starts every top-level
+//! cue with that key; the cues among them with a release trigger are released when the key goes up (or the window
+//! loses the keys).
 //!
 //! Who keeps a key (`isTyping`): a text field in edit mode keeps everything but Esc; in show mode GO and panic win
 //! even over a text field, which keeps its other keys. Buttons, switches and toggles keep nothing, except a control
@@ -22,7 +24,7 @@
 use gpui_kit::{Keystroke, Window};
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
-use jq_show::{Chord, CueId};
+use jq_show::{Chord, Cue, CueId};
 
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -82,6 +84,8 @@ pub enum Key {
     NewShow,
     /// Ctrl+O.
     OpenShow,
+    /// Starts the cues whose hotkey this is ([`hotkey_cues`]).
+    Hotkey,
     /// Taken and left without effect (Ctrl+N and Ctrl+O behind a dialog, which would stay open on another show).
     Nothing,
 }
@@ -99,6 +103,8 @@ pub struct Situation<'a> {
     pub mode: Mode,
     pub focused: Focused,
     pub keys: &'a [KeyBinding],
+    /// The top-level cues, whose hotkeys the window takes.
+    pub cues: &'a [Cue],
     /// The selected cue (the inspector's).
     pub selected: Option<CueId>,
     /// Some cue is selected (also only a marked one).
@@ -239,7 +245,10 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
             now.selected.map(|cue| Key::Step(Action::StopCue(cue)))
         };
     }
-    let bound = bound?;
+    // Cue hotkeys come last.
+    let Some(bound) = bound else {
+        return hotkey_cues(now.cues, keystroke).next().map(|_| Key::Hotkey);
+    };
     if bound == ControlAction::FocusGoto {
         return (!now.in_dialog).then_some(Key::FocusGoto);
     }
@@ -249,6 +258,11 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     // An action on the selected cue: nothing without one.
     let action = bound.action(Some(now.selected?))?;
     Some(if repeating(bound) { Key::Step(action) } else { Key::Act(action) })
+}
+
+/// The cues `keystroke` is the hotkey of (`sameChord`); a key several cues have starts them all.
+pub fn hotkey_cues<'a>(cues: &'a [Cue], keystroke: &'a Keystroke) -> impl Iterator<Item = &'a Cue> {
+    cues.iter().filter(|cue| cue.hotkey.as_ref().is_some_and(|hotkey| matches(hotkey, keystroke)))
 }
 
 /// GPUI's name of the key a chord's code names; `None` for one matched by its character or not known.
@@ -577,6 +591,7 @@ pub fn bound_keys(keys: &[KeyBinding], actions: &[ControlAction]) -> String {
 #[cfg(test)]
 mod tests {
     use jq_core::keys::default_keys;
+    use jq_show::{CueKind, WaitCue};
 
     use super::*;
 
@@ -585,6 +600,7 @@ mod tests {
             mode,
             focused,
             keys,
+            cues: &[],
             selected: None,
             has_selection: false,
             in_dialog: false,
@@ -773,6 +789,40 @@ mod tests {
         assert_eq!(code_of_name("f13").as_deref(), Some("F13"));
         assert_eq!(code_of_name("scrolllock").as_deref(), Some("ScrollLock"));
         assert_eq!(code_of_name("ü"), None);
+    }
+
+    /// Hotkeys come after everything bound and the list's keys; not from a text field or a dialog's control reached
+    /// with Tab, but behind a dialog; several cues with the same key all start.
+    #[test]
+    fn cue_hotkeys() {
+        let keys = default_keys();
+        let cue = |chord: Option<Chord>| Cue {
+            hotkey: chord,
+            ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+        };
+        let cues = [
+            cue(Some(Chord::new("KeyR", "r"))),
+            cue(Some(Chord::new("F5", "").shift())),
+            cue(Some(Chord::new("KeyR", "r"))),
+            cue(None),
+            // A bound key (FADE ALL) is never a hotkey.
+            cue(Some(Chord::new("KeyF", "f"))),
+        ];
+        let take = |name, mode, focused, in_dialog| {
+            let now = Situation { cues: &cues, in_dialog, ..situation(mode, focused, &keys) };
+            global_key(&Keystroke::parse(name).unwrap(), &now)
+        };
+        assert_eq!(take("r", Mode::Show, Focused::Control, false), Some(Key::Hotkey));
+        assert_eq!(take("r", Mode::Edit, Focused::Control, true), Some(Key::Hotkey));
+        assert_eq!(take("shift-f5", Mode::Show, Focused::Control, false), Some(Key::Hotkey));
+        assert_eq!(take("f5", Mode::Show, Focused::Control, false), None);
+        assert_eq!(take("shift-r", Mode::Show, Focused::Control, false), None);
+        assert_eq!(take("r", Mode::Show, Focused::TextField, false), None);
+        assert_eq!(take("r", Mode::Edit, Focused::Tabbed, true), None);
+        assert_eq!(take("f", Mode::Show, Focused::Control, false), Some(Key::Act(Action::FadeAll)));
+        let r = Keystroke::parse("r").unwrap();
+        let started: Vec<CueId> = hotkey_cues(&cues, &r).map(|cue| cue.id).collect();
+        assert_eq!(started, [cues[0].id, cues[2].id]);
     }
 
     #[test]

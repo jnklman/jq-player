@@ -224,6 +224,7 @@ impl Render for Root {
             .text(text::SM)
             .track_focus(&self.base.focus)
             .capture_key_down(cx.listener(Self::on_key))
+            .capture_key_up(cx.listener(|this, e, _, cx| this.base.on_key_up(&this.store, e, cx)))
             .map(|this| {
                 if self.store.read(cx).show.is_some() {
                     this.child(self.header.clone())
@@ -451,6 +452,47 @@ mod tests {
         })
         .unwrap();
         assert_eq!(requests(&rx), [format!("{:?}", Action::FadeAll)]);
+        cx.run_until_parked();
+    }
+
+    /// A cue hotkey starts every top-level cue that has it, once per press; its release releases those with a release
+    /// trigger, also when Shift was let go first.
+    #[gpui_kit::test]
+    fn cue_hotkeys_start_and_release(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestEventExt;
+        use jq_show::{Chord, Cue, CueKind, WaitCue};
+        let (window, store, rx) = open(cx);
+        let hotkey = |chord: Chord, release| Cue {
+            hotkey: Some(chord),
+            release_trigger: release,
+            ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+        };
+        let cues = [
+            hotkey(Chord::new("KeyR", "r").shift(), true),
+            hotkey(Chord::new("KeyR", "r").shift(), false),
+            hotkey(Chord::new("KeyR", "r"), true),
+        ];
+        let (a, b) = (cues[0].id, cues[1].id);
+        store.update(cx, |store, cx| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.show.cues = cues.to_vec();
+            }
+            cx.notify();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.key_down("shift-r", false, cx);
+            window.key_down("shift-r", true, cx);
+        })
+        .unwrap();
+        let start = |id| format!("{:?}", Action::StartCue(id));
+        assert_eq!(requests(&rx), [start(a), start(b)]);
+        cx.update_window(window, |_, window, cx| {
+            window.key_up("r", cx);
+            window.key_up("r", cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [format!("{:?}", Action::ReleaseCue(a))], "released once");
         cx.run_until_parked();
     }
 

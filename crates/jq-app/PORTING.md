@@ -20,7 +20,7 @@ Status: **done** (ported, reviewed, committed), **partial** (the rest is listed)
 | Foundation (bridge, store, theme, fonts, texts, layout, keys, commands) | done | — |
 | Header and its menus | done | — |
 | Transport | done | — |
-| Cue list | partial | Cue hotkeys; check cue numbering |
+| Cue list | partial | Check cue numbering |
 | Running cues | done | — |
 | Playhead cue | done | — |
 | Footer and notices | partial | Update notice (needs the updater) |
@@ -31,7 +31,7 @@ Status: **done** (ported, reviewed, committed), **partial** (the rest is listed)
 | Other dialogs | partial | Other file pickers; library dialog's keyboard path |
 | Start screen, leaving the show | done | — |
 | Panel windows, moving/resizing panels | done | Main window's size and place; try on screen |
-| Keyboard | partial | Cue hotkeys; keys of later regions |
+| Keyboard | partial | Keys of later regions |
 | Outside the UI | open | See below |
 
 ## Shared pieces
@@ -47,7 +47,6 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 ## Open items by region
 
 **Cue list**
-- Cue hotkeys (shown as badges, not taken as keys).
 - Check numbering (`jq_show::new_numbers`): between 1.9 and 1.10 a new cue gets 18, as "1.10" reads as 1.1.
 
 **Footer and notices**
@@ -68,7 +67,7 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 - The red window edge without keyboard focus.
 
 **Keyboard**
-- Cue hotkeys; keys inside dialogs and fields of later regions.
+- Keys inside dialogs and fields of later regions.
 
 ## Outside the UI — open
 
