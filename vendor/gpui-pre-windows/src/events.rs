@@ -1642,6 +1642,9 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
             VK_F22 => "f22",
             VK_F23 => "f23",
             VK_F24 => "f24",
+            // jq-player patch: Pause and Scroll Lock type no character, so without a name here they were dropped.
+            VK_PAUSE => "pause",
+            VK_SCROLL => "scrolllock",
             _ => return None,
         }
         .to_string(),
@@ -1860,5 +1863,18 @@ fn notify_frame_changed(handle: HWND) {
                 | SWP_NOZORDER,
         )
         .log_err();
+    }
+}
+
+// jq-player patch: see `parse_immutable`.
+#[cfg(test)]
+mod pause_key_tests {
+    use super::parse_immutable;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PAUSE, VK_SCROLL};
+
+    #[test]
+    fn pause_and_scroll_lock_have_names() {
+        assert_eq!(parse_immutable(VK_PAUSE).as_deref(), Some("pause"));
+        assert_eq!(parse_immutable(VK_SCROLL).as_deref(), Some("scrolllock"));
     }
 }

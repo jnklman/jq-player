@@ -270,6 +270,7 @@ fn key_name(code: &str) -> Option<String> {
         "ArrowLeft" => "left",
         "ArrowRight" => "right",
         "Pause" => "pause",
+        "ScrollLock" => "scrolllock",
         _ if is_function_key(code) => return Some(code.to_lowercase()),
         _ => return None,
     };
@@ -359,6 +360,7 @@ fn code_of_name(name: &str) -> Option<String> {
         "left" => "ArrowLeft",
         "right" => "ArrowRight",
         "pause" => "Pause",
+        "scrolllock" => "ScrollLock",
         _ => {
             let upper = name.to_uppercase();
             return is_function_key(&upper).then_some(upper);
@@ -764,11 +766,12 @@ mod tests {
         assert_eq!(chord("up").code, "ArrowUp");
         assert_eq!(chord("k").label, "k");
         assert!(chord("k").code.starts_with("Key"), "a letter has a letter key's code");
-        for name in ["ctrl-shift-f5", "space", "up", "delete", "alt-k", "1", "pause"] {
+        for name in ["ctrl-shift-f5", "space", "up", "delete", "alt-k", "1", "pause", "scrolllock"] {
             assert!(matches(&chord(name), &Keystroke::parse(name).unwrap()), "{name}");
         }
         assert_eq!(key_parts(&f5), [t!("key.ctrl"), t!("key.shift"), "F5".to_owned()]);
         assert_eq!(code_of_name("f13").as_deref(), Some("F13"));
+        assert_eq!(code_of_name("scrolllock").as_deref(), Some("ScrollLock"));
         assert_eq!(code_of_name("ü"), None);
     }
 
