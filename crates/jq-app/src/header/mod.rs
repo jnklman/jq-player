@@ -52,6 +52,8 @@ pub struct Header {
     moving: Moving,
     /// The last save that worked, for "Saved".
     saved: Option<Instant>,
+    /// A save was asked for and has not been answered.
+    saving: bool,
     /// Redraws the clock every second.
     _ticker: Task<()>,
 }
@@ -74,14 +76,16 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn of(view: &View, just_saved: bool) -> Self {
+    /// `saving`: a save is under way. The unsaved mark waits for its answer: the field it sent first is an edit,
+    /// which the show reports as unsaved a moment before the save's answer.
+    pub fn of(view: &View, just_saved: bool, saving: bool) -> Self {
         let show_mode = view.settings.show_mode;
         Self {
             history: !show_mode,
             can_undo: view.can_undo,
             can_redo: view.can_redo,
             save: !show_mode || view.dirty,
-            dirty: view.dirty,
+            dirty: view.dirty && !saving,
             saved: just_saved && !view.dirty,
             locked: view.show.show_mode_locked,
             mode: if show_mode { Mode::Show } else { Mode::Edit },
@@ -103,7 +107,7 @@ impl Header {
                 }
             }
         });
-        Self { store, moving: Moving::default(), saved: None, _ticker: ticker }
+        Self { store, moving: Moving::default(), saved: None, saving: false, _ticker: ticker }
     }
 
     fn just_saved(&self) -> bool {
@@ -113,11 +117,17 @@ impl Header {
     /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first and the
     /// field keeps the focus, so typing goes on (`commitTyping`). "Saved" shows for a moment after.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.saving = true;
         crate::widgets::commit_typing_in_place(window, cx);
         let answer = self.store.read(cx).request(Request::Save, cx);
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
-            match answer.await {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                cx.notify();
+            });
+            match answer {
                 Some(Ok(_)) => {}
                 Some(Err(e)) => {
                     store.update(cx, |store, cx| store.fail(&e, cx));
@@ -142,7 +152,7 @@ impl Header {
     /// Row 1: menus, history and save; the clock; the window's buttons. `grid-cols-[1fr_auto_1fr] gap-4 px-5
     /// pt-2.5 pb-1.5`.
     fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
-        let controls = view.map(|view| Controls::of(view, self.just_saved()));
+        let controls = view.map(|view| Controls::of(view, self.just_saved(), self.saving));
         let ctrl = t!("key.ctrl");
         // A menu's trigger occludes the drag area through a wrapper: occluding the button itself would also hide it
         // from the popover around it, which opens on a press of its own.
@@ -282,7 +292,7 @@ impl Header {
         let Some(view) = view else {
             return row;
         };
-        let controls = Controls::of(view, false);
+        let controls = Controls::of(view, false, false);
         let row = if controls.locked {
             row.child(
                 div()
@@ -481,7 +491,7 @@ mod tests {
     #[test]
     fn edit_mode_offers_history_and_save() {
         let mut view = View { can_undo: true, ..View::default() };
-        let controls = Controls::of(&view, false);
+        let controls = Controls::of(&view, false, false);
         assert_eq!(
             controls,
             Controls {
@@ -496,9 +506,11 @@ mod tests {
             }
         );
         view.dirty = true;
-        assert!(!Controls::of(&view, true).saved, "no \"Saved\" over newer changes");
+        assert!(!Controls::of(&view, true, false).saved, "no \"Saved\" over newer changes");
+        assert!(Controls::of(&view, false, false).dirty);
+        assert!(!Controls::of(&view, false, true).dirty, "not while a save is under way");
         view.dirty = false;
-        assert!(Controls::of(&view, true).saved);
+        assert!(Controls::of(&view, true, false).saved);
     }
 
     #[test]
@@ -506,11 +518,11 @@ mod tests {
         let mut view = View::default();
         view.settings.show_mode = true;
         view.show.show_mode_locked = true;
-        let controls = Controls::of(&view, false);
+        let controls = Controls::of(&view, false, false);
         assert!(!controls.history && !controls.save && controls.locked);
         assert_eq!(controls.mode, Mode::Show);
         view.dirty = true;
-        assert!(Controls::of(&view, false).save);
+        assert!(Controls::of(&view, false, false).save);
     }
 }
 
