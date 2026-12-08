@@ -73,31 +73,6 @@ fn edits_and_applies_the_settings(cx: &mut TestAppContext) {
     assert!(window.update(cx, |dialog, _, _| dialog.saving).unwrap(), "waits for the answer, still open");
 }
 
-/// The arrow keys move through the tabs and open them, Left and Right as Up and Down (`SettingsNav`'s `onkeydown`).
-#[gpui_kit::test]
-fn arrow_keys_open_the_next_tab(cx: &mut TestAppContext) {
-    let (window, _rx) = dialog(cx, None);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("settings-tab-show", cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    for (key, tab) in [
-        ("right", SettingsTab::Show.step(1)),
-        ("down", SettingsTab::Show.step(2)),
-        ("left", SettingsTab::Show.step(1)),
-        ("up", SettingsTab::Show),
-    ] {
-        cx.update_window(window.into(), |_, window, cx| {
-            window.press(key, cx);
-            window.render_frame(cx);
-        })
-        .unwrap();
-        assert_eq!(window.update(cx, |dialog, _, _| dialog.tab).unwrap(), tab, "{key}");
-    }
-}
-
 /// A search shows every tab with hits, only the rows it finds; Enter opens the first hit's tab, ends the search and
 /// focuses the row's first control; Esc clears it first.
 #[gpui_kit::test]

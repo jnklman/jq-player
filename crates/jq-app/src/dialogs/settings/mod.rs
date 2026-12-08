@@ -404,8 +404,8 @@ impl SettingsDialog {
                     return;
                 }
                 let next = match e.keystroke.key.as_str() {
-                    "down" | "right" => tab.step(1),
-                    "up" | "left" => tab.step(-1),
+                    "down" => tab.step(1),
+                    "up" => tab.step(-1),
                     "home" => SettingsTab::Device,
                     "end" => SettingsTab::Media,
                     _ => return,
