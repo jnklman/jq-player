@@ -369,6 +369,7 @@ fn quit_proceed(store: Entity<Store>) -> Proceed {
 async fn exit(store: &Entity<Store>, cx: &mut AsyncApp) {
     // A resize still waiting to be stored goes first, into the writes flushed below.
     store.update(cx, |store, cx| store.flush_layout(cx)).await;
+    cx.update(crate::main_window::flush);
     if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
         cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await;
     }

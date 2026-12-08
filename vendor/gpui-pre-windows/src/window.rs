@@ -378,10 +378,13 @@ impl WindowsWindowInner {
             return Ok(());
         };
         match open_status.state {
+            // jq-player patch: shown maximized at once, its normal place kept for restoring; first placed at its
+            // normal size and then maximized, it showed there for a few frames.
             WindowOpenState::Maximized => unsafe {
-                SetWindowPlacement(self.hwnd, &open_status.placement)
+                let mut placement = open_status.placement;
+                placement.showCmd = SW_SHOWMAXIMIZED.0 as u32;
+                SetWindowPlacement(self.hwnd, &placement)
                     .context("failed to set window placement")?;
-                ShowWindowAsync(self.hwnd, SW_MAXIMIZE).ok()?;
             },
             WindowOpenState::Fullscreen => {
                 unsafe {

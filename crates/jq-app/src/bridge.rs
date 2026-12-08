@@ -96,6 +96,8 @@ pub struct Started {
     pub offer: Option<PathBuf>,
     /// The cue libraries, shared with the show thread.
     pub libraries: Arc<Libraries>,
+    /// The config folder (settings, libraries, the main window's place), if the system has one.
+    pub config: Option<PathBuf>,
 }
 
 /// Starts the show thread like the app's setup does, and opens the show given on the command line (`cli`) or the last
@@ -209,6 +211,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         writer,
         offer: plan.offer,
         libraries,
+        config,
     }
 }
 

@@ -66,6 +66,11 @@ there are named by the character they type, and these type none, so their presse
 key of each key message (gpui-pre's `physical_key`, above), from its scan code and extended-key flag (`lparam`), so
 Numpad Enter (`VK_RETURN`, extended) is told from Enter and the numpad's keys from the top row's, with the modifiers
 held (`current_modifiers`). Input synthesized by virtual key, without a scan code, has none.
+
+`src/window.rs` (`set_window_placement`): a window opened hidden (`show: false`) to be maximized is shown maximized at
+once, its normal place kept for restoring. Upstream placed it at its normal size and then maximized it, so it showed
+there for a few frames; jq-app opens its main window that way when it was maximized last time
+(`crates/jq-app/src/main_window.rs`).
 ## gpui-pre-linux 0.3.16 (Apache-2.0, GPUI's Linux backend; used by `crates/jq-app` on Linux)
 
 Kept as `gpui-pre-windows` is. Not built on Windows: check it with `cargo check -p gpui-pre-linux --target

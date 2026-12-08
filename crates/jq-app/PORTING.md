@@ -25,12 +25,12 @@ Status: **done** (ported, reviewed, committed), **partial** (the rest is listed)
 | Playhead cue | done | — |
 | Footer and notices | partial | Update notice (needs the updater) |
 | Stopwatches panel and dialog | done | — |
-| Inspector | partial | `EditDialog` drafts |
+| Inspector | done | — |
 | Waveform (inspector and dialog) | done | Compare on screen |
 | Settings dialog (all tabs) | done | Narrow layout |
-| Other dialogs | partial | Other file pickers; library dialog's keyboard path |
+| Other dialogs | partial | Library dialog's keyboard path |
 | Start screen, leaving the show | done | — |
-| Panel windows, moving/resizing panels | done | Main window's size and place; try on screen |
+| Panel windows, moving/resizing panels | done | Try on screen |
 | Keyboard | partial | Keys of later regions |
 | Outside the UI | open | See below |
 
@@ -53,16 +53,11 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 - The update notice comes with an updater.
 - Requests sent with `Store::request` directly (not `send`/`edit`) show their refusal themselves.
 
-**Inspector**
-- `EditDialog` drafts (`lib/draftHistory.ts`) for the remaining edit dialogs.
-
 **Dialogs**
-- The remaining file pickers.
 - Library dialog: rework the keyboard path (rows are no Tab stops, Tab stops at every hidden star).
 - A library file opened while the program runs is not taken (no single-instance handling).
 
 **Layout and windows**
-- The main window's size and place.
 - Overlay windows only on Windows (elsewhere they open as normal windows, as the web UI on Wayland).
 - The red window edge without keyboard focus.
 
@@ -100,3 +95,5 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
   only closes it; dropdowns that fit on neither side stay on their side and scroll; the drag-and-drop gap is placed
   from row heights rather than SortableJS's swap rule; panel-window refusals show in the main window; dates follow
   the program's language, not the system locale.
+- **Storage:** the main window's size and place are kept in `main-window.json` in the config folder, not in the Tauri
+  app's `.window-state.json` (another format), so the two programs don't share them.

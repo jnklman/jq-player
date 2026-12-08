@@ -25,6 +25,7 @@ mod input;
 mod keys;
 mod layout;
 mod library;
+mod main_window;
 mod media;
 mod midi;
 mod model;
@@ -53,8 +54,8 @@ mod workspace;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, KeyDownEvent, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, rgb, size,
+    App, Context, Entity, KeyDownEvent, Subscription, TitlebarOptions, Window, WindowDecorations,
+    WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
 
@@ -89,7 +90,9 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer, libraries } = started;
+        let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer, libraries, config } =
+            started;
+        main_window::keep(config.map(|dir| dir.join(main_window::FILE)), writer.clone(), cx);
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -138,6 +141,8 @@ impl Root {
                 dialogs::ask_recovery(&store, &this.base.dialogs, window, cx);
                 panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
             }),
+            // Moved, resized, maximized: kept for the next start.
+            cx.observe_window_bounds(window, |_, window, cx| main_window::moved(window, cx)),
             cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| match *event {
                 // Also asked for in a panel window: this window comes to the front for it (`forwardDialogs`).
                 StoreEvent::OpenDialog(kind) => {
@@ -248,9 +253,15 @@ fn main() {
         keys::bind_overlay_keys(cx);
         theme::load_fonts(cx);
         theme::style_components(cx);
-        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+        let place = started.config.as_ref().map(|dir| dir.join(main_window::FILE));
+        // Where it was last time, else in the middle of the main screen.
+        let bounds = main_window::initial(place.as_deref(), cx);
+        // Shown at once, a maximized window would show at its normal size first and then grow; hidden, it is
+        // shown maximized when activated below (see `main_window::opens_hidden`).
+        let hidden = main_window::opens_hidden(bounds);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds),
+            show: !hidden,
             // As the app's window (tauri.conf.json): no system title bar, the header is one.
             titlebar: Some(TitlebarOptions {
                 title: Some("jQ Player".into()),
@@ -259,11 +270,14 @@ fn main() {
             }),
             window_decorations: Some(WindowDecorations::Client),
             app_owns_titlebar_drag: true,
-            window_min_size: Some(size(px(900.0), px(600.0))),
+            window_min_size: Some(size(px(main_window::MIN_SIZE.0), px(main_window::MIN_SIZE.1))),
             ..Default::default()
         };
         // The window opens on a later turn of the loop; without it there is nothing to show, so the app ends.
-        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            if hidden {
+                window.activate_window();
+            }
             cx.new(|cx| Root::new(started, library, window, cx))
         });
         cx.spawn(async move |cx| {

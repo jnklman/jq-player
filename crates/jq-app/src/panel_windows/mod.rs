@@ -140,7 +140,7 @@ pub fn sync(store: &Entity<Store>, main_display: Option<DisplayId>, cx: &mut App
 
 /// A stored window rectangle if its title row still lies on one of the `screens` (a second screen may be gone);
 /// `None` otherwise. Without any screen known, the rectangle is taken as it is.
-fn placed(rect: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
+pub(crate) fn placed(rect: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
     if screens.is_empty() {
         return Some(rect);
     }

@@ -373,10 +373,26 @@ index 10e9034..f0c23b6 100644
      };
      Some(
 diff --git a/src/window.rs b/src/window.rs
-index 24677fa..2dd19ed 100644
+index 24677fa..af730d4 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -1174,12 +1174,21 @@ impl accesskit::ActionHandler for A11yActionHandler {
+@@ -378,10 +378,13 @@ impl WindowsWindowInner {
+             return Ok(());
+         };
+         match open_status.state {
++            // jq-player patch: shown maximized at once, its normal place kept for restoring; first placed at its
++            // normal size and then maximized, it showed there for a few frames.
+             WindowOpenState::Maximized => unsafe {
+-                SetWindowPlacement(self.hwnd, &open_status.placement)
++                let mut placement = open_status.placement;
++                placement.showCmd = SW_SHOWMAXIMIZED.0 as u32;
++                SetWindowPlacement(self.hwnd, &placement)
+                     .context("failed to set window placement")?;
+-                ShowWindowAsync(self.hwnd, SW_MAXIMIZE).ok()?;
+             },
+             WindowOpenState::Fullscreen => {
+                 unsafe {
+@@ -1174,12 +1177,21 @@ impl accesskit::ActionHandler for A11yActionHandler {
  struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
  
  impl WindowsDragDropHandler {
@@ -400,7 +416,7 @@ index 24677fa..2dd19ed 100644
  }
  
  #[allow(non_snake_case)]
-@@ -1230,7 +1239,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1230,7 +1242,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                      ),
                      paths: ExternalPaths(paths),
                  });
@@ -410,7 +426,7 @@ index 24677fa..2dd19ed 100644
              } else {
                  *pdweffect = DROPEFFECT_NONE;
              }
-@@ -1248,13 +1258,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1248,13 +1261,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pt: &POINTL,
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
@@ -426,7 +442,7 @@ index 24677fa..2dd19ed 100644
              ScreenToClient(self.0.hwnd, &mut cursor_position)
                  .ok()
                  .log_err();
-@@ -1267,7 +1273,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1267,7 +1276,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                  scale_factor,
              ),
          });
@@ -444,7 +460,7 @@ index 24677fa..2dd19ed 100644
  
          Ok(())
      }
-@@ -1290,13 +1305,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1290,13 +1308,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
          let idata_obj = pdataobj.ok()?;
@@ -460,7 +476,7 @@ index 24677fa..2dd19ed 100644
              ScreenToClient(self.0.hwnd, &mut cursor_position)
                  .ok()
                  .log_err();
-@@ -1309,7 +1320,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1309,7 +1323,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                  scale_factor,
              ),
          });
