@@ -54,6 +54,8 @@ jobs:
           node-version: 24
       - name: Version numbers in sync
         run: node scripts/version.mjs --check
+      - name: Vendored crates are their release plus the recorded diff
+        run: node scripts/vendor-patches.mjs --check
       - name: Tag matches app version
         if: github.ref_type == 'tag'
         run: |

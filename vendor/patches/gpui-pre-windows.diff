@@ -1,0 +1,285 @@
+diff --git a/src/direct_manipulation.rs b/src/direct_manipulation.rs
+index 4ad4cc7..a92f3eb 100644
+--- a/src/direct_manipulation.rs
++++ b/src/direct_manipulation.rs
+@@ -26,6 +26,7 @@ pub(crate) struct DirectManipulationHandler {
+     window: HWND,
+     scale_factor: Rc<Cell<f32>>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++    touch_point: Rc<Cell<Option<POINT>>>,
+ }
+ 
+ impl DirectManipulationHandler {
+@@ -65,12 +66,14 @@ impl DirectManipulationHandler {
+ 
+             let scale_factor = Rc::new(Cell::new(scale_factor));
+             let pending_events = Rc::new(RefCell::new(Vec::new()));
++            let touch_point = Rc::new(Cell::new(None));
+ 
+             let event_handler: IDirectManipulationViewportEventHandler =
+                 DirectManipulationEventHandler::new(
+                     window,
+                     Rc::clone(&scale_factor),
+                     Rc::clone(&pending_events),
++                    Rc::clone(&touch_point),
+                 )
+                 .into();
+ 
+@@ -86,6 +89,7 @@ impl DirectManipulationHandler {
+                 window,
+                 scale_factor,
+                 pending_events,
++                touch_point,
+             })
+         }
+     }
+@@ -100,11 +104,33 @@ impl DirectManipulationHandler {
+             let mut pointer_type = POINTER_INPUT_TYPE::default();
+             if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
+             {
++                self.touch_point.set(None);
+                 self.viewport.SetContact(pointer_id).log_err();
+             }
+         }
+     }
+ 
++    /// jq-player patch: touchscreen contacts pan too. Upstream hands only touchpad contacts
++    /// (`DM_POINTERHITTEST`, which Windows sends for those alone) to Direct Manipulation, so a
++    /// finger drag was a mouse drag and scrolled nothing. A finger arrives as `WM_POINTERDOWN`.
++    /// The cursor does not follow a finger Direct Manipulation has taken, so the gesture's
++    /// position is the touch point, kept until the next contact.
++    pub fn on_pointer_down(&self, wparam: WPARAM) {
++        unsafe {
++            let pointer_id = wparam.loword() as u32;
++            let mut pointer_type = POINTER_INPUT_TYPE::default();
++            if GetPointerType(pointer_id, &mut pointer_type).is_err() || pointer_type != PT_TOUCH {
++                return;
++            }
++            let mut info = POINTER_INFO::default();
++            if GetPointerInfo(pointer_id, &mut info).is_err() {
++                return;
++            }
++            self.touch_point.set(Some(info.ptPixelLocation));
++            self.viewport.SetContact(pointer_id).log_err();
++        }
++    }
++
+     pub fn update(&self) {
+         unsafe {
+             self.update_manager.Update(None).log_err();
+@@ -143,6 +169,7 @@ struct DirectManipulationEventHandler {
+     last_y_offset: Cell<f32>,
+     scroll_phase: Cell<TouchPhase>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++    touch_point: Rc<Cell<Option<POINT>>>,
+ }
+ 
+ impl DirectManipulationEventHandler {
+@@ -150,6 +177,7 @@ impl DirectManipulationEventHandler {
+         window: HWND,
+         scale_factor: Rc<Cell<f32>>,
+         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++        touch_point: Rc<Cell<Option<POINT>>>,
+     ) -> Self {
+         Self {
+             window,
+@@ -160,6 +188,7 @@ impl DirectManipulationEventHandler {
+             last_y_offset: Cell::new(0.0),
+             scroll_phase: Cell::new(TouchPhase::Started),
+             pending_events,
++            touch_point,
+         }
+     }
+ 
+@@ -197,7 +226,12 @@ impl DirectManipulationEventHandler {
+         let scale_factor = self.scale_factor.get();
+         unsafe {
+             let mut point: POINT = std::mem::zeroed();
+-            let _ = GetCursorPos(&mut point);
++            match self.touch_point.get() {
++                Some(touch) => point = touch,
++                None => {
++                    let _ = GetCursorPos(&mut point);
++                }
++            }
+             let _ = ScreenToClient(self.window, &mut point);
+             logical_point(point.x as f32, point.y as f32, scale_factor)
+         }
+diff --git a/src/events.rs b/src/events.rs
+index b28715e..9745ed1 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -158,6 +158,7 @@ impl WindowsWindowInner {
+             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
+             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
+             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
++            WM_POINTERDOWN => self.handle_pointer_down(wparam),
+             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
+             WM_GPUI_CURSOR_STYLE_CHANGED | WM_GPUI_FORCE_UPDATE_WINDOW => {
+@@ -1365,6 +1366,12 @@ impl WindowsWindowInner {
+         Some(0)
+     }
+ 
++    // jq-player patch: see `DirectManipulationHandler::on_pointer_down`.
++    fn handle_pointer_down(&self, wparam: WPARAM) -> Option<isize> {
++        self.state.direct_manipulation.on_pointer_down(wparam);
++        None
++    }
++
+     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
+         self.state.direct_manipulation.on_pointer_hit_test(wparam);
+         None
+@@ -1635,6 +1642,9 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
+             VK_F22 => "f22",
+             VK_F23 => "f23",
+             VK_F24 => "f24",
++            // jq-player patch: Pause and Scroll Lock type no character, so without a name here they were dropped.
++            VK_PAUSE => "pause",
++            VK_SCROLL => "scrolllock",
+             _ => return None,
+         }
+         .to_string(),
+@@ -1855,3 +1865,16 @@ fn notify_frame_changed(handle: HWND) {
+         .log_err();
+     }
+ }
++
++// jq-player patch: see `parse_immutable`.
++#[cfg(test)]
++mod pause_key_tests {
++    use super::parse_immutable;
++    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PAUSE, VK_SCROLL};
++
++    #[test]
++    fn pause_and_scroll_lock_have_names() {
++        assert_eq!(parse_immutable(VK_PAUSE).as_deref(), Some("pause"));
++        assert_eq!(parse_immutable(VK_SCROLL).as_deref(), Some("scrolllock"));
++    }
++}
+diff --git a/src/util.rs b/src/util.rs
+index 10e9034..f0c23b6 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -99,6 +99,7 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+     static SIZENWSE: OnceLock<SafeCursor> = OnceLock::new();
+     static SIZENESW: OnceLock<SafeCursor> = OnceLock::new();
+     static NO: OnceLock<SafeCursor> = OnceLock::new();
++    static SIZEALL: OnceLock<SafeCursor> = OnceLock::new();
+     let (lock, name) = match style {
+         CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
+         CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
+@@ -114,6 +115,8 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+         CursorStyle::ResizeUpLeftDownRight => (&SIZENWSE, IDC_SIZENWSE),
+         CursorStyle::ResizeUpRightDownLeft => (&SIZENESW, IDC_SIZENESW),
+         CursorStyle::OperationNotAllowed => (&NO, IDC_NO),
++        // jq-player patch: Windows has no grab cursors (browsers draw their own); the move cursor stands in.
++        CursorStyle::OpenHand | CursorStyle::ClosedHand => (&SIZEALL, IDC_SIZEALL),
+         _ => (&ARROW, IDC_ARROW),
+     };
+     Some(
+diff --git a/src/window.rs b/src/window.rs
+index 24677fa..2dd19ed 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1174,12 +1174,21 @@ impl accesskit::ActionHandler for A11yActionHandler {
+ struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
+ 
+ impl WindowsDragDropHandler {
+-    fn handle_drag_drop(&self, input: PlatformInput) {
++    fn handle_drag_drop(&self, input: PlatformInput) -> DispatchEventResult {
+         if let Some(mut func) = self.0.state.callbacks.input.take() {
+-            func(input);
++            let result = func(input);
+             self.0.state.callbacks.input.set(Some(func));
++            result
++        } else {
++            DispatchEventResult::default()
+         }
+     }
++
++    /// jq-player patch: the files may be dropped where the app took the drag's move or release and prevented its
++    /// default, as a web page does with `dragover`; elsewhere the cursor says no. Upstream offers a copy everywhere.
++    fn effect(result: DispatchEventResult) -> DROPEFFECT {
++        if result.default_prevented { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
++    }
+ }
+ 
+ #[allow(non_snake_case)]
+@@ -1230,7 +1239,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+                     ),
+                     paths: ExternalPaths(paths),
+                 });
+-                self.handle_drag_drop(input);
++                // jq-player patch: see `WindowsDragDropHandler::effect`.
++                *pdweffect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
+             } else {
+                 *pdweffect = DROPEFFECT_NONE;
+             }
+@@ -1248,13 +1258,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         pt: &POINTL,
+         pdweffect: *mut DROPEFFECT,
+     ) -> windows::core::Result<()> {
+-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
++        let screen_position = POINT { x: pt.x, y: pt.y };
++        let mut cursor_position = screen_position;
+         unsafe {
+-            *pdweffect = DROPEFFECT_COPY;
+-            self.0
+-                .drop_target_helper
+-                .DragOver(&cursor_position, *pdweffect)
+-                .log_err();
+             ScreenToClient(self.0.hwnd, &mut cursor_position)
+                 .ok()
+                 .log_err();
+@@ -1267,7 +1273,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+                 scale_factor,
+             ),
+         });
+-        self.handle_drag_drop(input);
++        // jq-player patch: the effect follows the app's answer (`WindowsDragDropHandler::effect`), so the move is
++        // dispatched before the helper hears of it.
++        let effect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
++        unsafe {
++            *pdweffect = effect;
++            self.0
++                .drop_target_helper
++                .DragOver(&screen_position, *pdweffect)
++                .log_err();
++        }
+ 
+         Ok(())
+     }
+@@ -1290,13 +1305,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         pdweffect: *mut DROPEFFECT,
+     ) -> windows::core::Result<()> {
+         let idata_obj = pdataobj.ok()?;
+-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
++        let screen_position = POINT { x: pt.x, y: pt.y };
++        let mut cursor_position = screen_position;
+         unsafe {
+-            *pdweffect = DROPEFFECT_COPY;
+-            self.0
+-                .drop_target_helper
+-                .Drop(idata_obj, &cursor_position, *pdweffect)
+-                .log_err();
+             ScreenToClient(self.0.hwnd, &mut cursor_position)
+                 .ok()
+                 .log_err();
+@@ -1309,7 +1320,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+                 scale_factor,
+             ),
+         });
+-        self.handle_drag_drop(input);
++        // jq-player patch: see `WindowsDragDropHandler::effect`.
++        let effect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
++        unsafe {
++            *pdweffect = effect;
++            self.0
++                .drop_target_helper
++                .Drop(idata_obj, &screen_position, *pdweffect)
++                .log_err();
++        }
+ 
+         Ok(())
+     }

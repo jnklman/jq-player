@@ -1,0 +1,594 @@
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index 217e337..e27fc79 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2498,9 +2498,16 @@ impl Interactivity {
+ 
+                             let scroll_offset =
+                                 self.clamp_scroll_position(bounds, &style, window, cx);
+-                            let result = window.with_element_opacity(style.opacity, |window| {
+-                                f(&style, scroll_offset, hitbox, window, cx)
+-                            });
++                            // jq-player patch: the element's scale (`Style::scale`), as its opacity.
++                            let result = window.with_element_scale(
++                                style.scale,
++                                style.scale_origin(bounds),
++                                |window| {
++                                    window.with_element_opacity(style.opacity, |window| {
++                                        f(&style, scroll_offset, hitbox, window, cx)
++                                    })
++                                },
++                            );
+                             (result, element_state)
+                         },
+                     )
+@@ -2655,6 +2662,9 @@ impl Interactivity {
+                     tab_group = self.tab_index;
+                 }
+ 
++                // jq-player patch: the element's scale (`Style::scale`) around all it paints.
++                let scale_origin = style.scale_origin(bounds);
++                window.with_element_scale(style.scale, scale_origin, |window| {
+                 window.with_element_opacity(style.opacity, |window| {
+                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+                         window.with_text_style(style.text_style().cloned(), |window| {
+@@ -2746,6 +2756,7 @@ impl Interactivity {
+                         });
+                     });
+                 });
++                });
+ 
+                 ((), element_state)
+             },
+diff --git a/src/path_builder.rs b/src/path_builder.rs
+index 0e54d0b..4db40a0 100644
+--- a/src/path_builder.rs
++++ b/src/path_builder.rs
+@@ -402,6 +402,27 @@ impl Path {
+         self.even_odd
+     }
+ 
++    /// jq-player patch: the path scaled by `scale` and then moved by `offset`, in logical
++    /// pixels (an element's [`crate::ElementTransform`]). `scale` must not be negative.
++    pub(crate) fn transformed(&self, scale: f32, offset: Point<f32>) -> Self {
++        let place = |p: Point<f32>| point(p.x * scale + offset.x, p.y * scale + offset.y);
++        let stretch = |p: Point<f32>| point(p.x * scale, p.y * scale);
++        Self {
++            curves: self
++                .curves
++                .iter()
++                .map(|curve| PathCurve {
++                    p0: place(curve.p0),
++                    p1: place(curve.p1),
++                    a: stretch(curve.a),
++                    b: stretch(curve.b),
++                    ..*curve
++                })
++                .collect(),
++            even_odd: self.even_odd,
++        }
++    }
++
+     /// Bin the curves into tiles in device pixels, for painting at the given
+     /// display scale.
+     pub(crate) fn bin(&self, scale: f32) -> PathTiles {
+diff --git a/src/scene.rs b/src/scene.rs
+index b9f2d82..2871e4f 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -65,6 +65,9 @@ pub struct Scene {
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
++    /// jq-player patch: the scale of the element being painted, applied to every primitive
++    /// inserted through [`Self::insert_primitive`] (see [`ElementTransform`]).
++    pub(crate) transform: ElementTransform,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -84,11 +87,24 @@ impl Scene {
+         self.surfaces.clear();
+         self.native_views.clear();
+         self.animations.clear();
++        self.transform = ElementTransform::IDENTITY;
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+     /// sprite's color is taken as its color before the animation's alpha.
+     pub(crate) fn insert_animated_sprite(
++        &mut self,
++        sprite: MonochromeSprite,
++        mut animation: SpriteAnimation,
++    ) {
++        // jq-player patch: the sprite and every pose of its animation are scaled with the element.
++        animation.transform = self.transform;
++        let sprite = self.transform.apply_monochrome_sprite(sprite);
++        self.insert_animated_sprite_untransformed(sprite, animation);
++    }
++
++    /// Inserts an animated sprite whose transform was applied already, as a replay does.
++    fn insert_animated_sprite_untransformed(
+         &mut self,
+         mut sprite: MonochromeSprite,
+         mut animation: SpriteAnimation,
+@@ -123,7 +139,9 @@ impl Scene {
+                 continue;
+             };
+             let pose = animation.transformation.at(elapsed);
+-            sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
++            sprite.transformation = animation
++                .transform
++                .apply_matrix(pose.into_matrix(animation.center, animation.scale_factor));
+             sprite.color = animation.base_color.opacity(pose.alpha_factor());
+         }
+     }
+@@ -218,7 +236,9 @@ impl Scene {
+     }
+ 
+     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+-        self.try_insert_primitive(primitive.into());
++        // jq-player patch: scaled with the element being painted.
++        let primitive = self.transform.apply(primitive.into());
++        self.try_insert_primitive(primitive);
+     }
+ 
+     /// Returns whether the primitive was kept, rather than clipped away.
+@@ -292,9 +312,10 @@ impl Scene {
+                         && let Some(animation) =
+                             prev_scene.animations.get(sprite.animation.0 as usize)
+                     {
+-                        self.insert_animated_sprite(*sprite, *animation);
++                        self.insert_animated_sprite_untransformed(*sprite, *animation);
+                     } else {
+-                        self.insert_primitive(primitive.clone());
++                        // jq-player patch: replayed as painted, its transform applied already.
++                        self.try_insert_primitive(primitive.clone());
+                     }
+                 }
+                 PaintOperation::StartLayer => self.push_layer(),
+@@ -1101,6 +1122,8 @@ pub(crate) struct SpriteAnimation {
+     scale_factor: f32,
+     base_color: Hsla,
+     sprite_index: usize,
++    /// jq-player patch: the element's scale, applied after each pose.
++    transform: ElementTransform,
+ }
+ 
+ impl SpriteAnimation {
+@@ -1115,6 +1138,7 @@ impl SpriteAnimation {
+             scale_factor,
+             base_color: Hsla::default(),
+             sprite_index: usize::MAX,
++            transform: ElementTransform::IDENTITY,
+         }
+     }
+ }
+@@ -1208,6 +1232,200 @@ impl From<PaintNativeView> for Primitive {
+     }
+ }
+ 
++/// jq-player patch: how an element and its children are painted scaled (CSS `scale`, uniform): a
++/// point `p`, in device pixels, is painted at `p * scale + offset`.
++///
++/// It changes only what is painted: layout, hitboxes and the bounds elements are given stay
++/// where they are, as the pointer is tested against them. Shadows, borders, corner radii and
++/// path outlines scale with it; glyphs, icons and images are stretched as rasterized (sampled
++/// linearly), not rasterized again at the new size, as a browser does while a transform animates.
++/// A native view is not scaled.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct ElementTransform {
++    /// The factor everything is scaled by.
++    pub scale: f32,
++    /// Where the origin of the window ends up, in device pixels.
++    pub offset: Point<ScaledPixels>,
++}
++
++impl Default for ElementTransform {
++    fn default() -> Self {
++        Self::IDENTITY
++    }
++}
++
++impl ElementTransform {
++    /// Paints everything where it is.
++    pub const IDENTITY: Self = Self {
++        scale: 1.0,
++        offset: Point {
++            x: ScaledPixels(0.0),
++            y: ScaledPixels(0.0),
++        },
++    };
++
++    /// Scales by `scale` about `origin`, which stays where it is.
++    pub fn about(scale: f32, origin: Point<ScaledPixels>) -> Self {
++        Self {
++            scale,
++            offset: Point {
++                x: ScaledPixels(origin.x.0 * (1.0 - scale)),
++                y: ScaledPixels(origin.y.0 * (1.0 - scale)),
++            },
++        }
++    }
++
++    /// Whether it paints everything where it is.
++    pub fn is_identity(&self) -> bool {
++        *self == Self::IDENTITY
++    }
++
++    /// `inner` applied first, then this transform: an element's scale inside its parent's.
++    pub fn then_inner(&self, inner: Self) -> Self {
++        Self {
++            scale: self.scale * inner.scale,
++            offset: self.apply_point(inner.offset),
++        }
++    }
++
++    /// Where `point` is painted.
++    pub fn apply_point(&self, point: Point<ScaledPixels>) -> Point<ScaledPixels> {
++        Point {
++            x: ScaledPixels(point.x.0 * self.scale + self.offset.x.0),
++            y: ScaledPixels(point.y.0 * self.scale + self.offset.y.0),
++        }
++    }
++
++    /// The same for a point in logical pixels at the window's `scale_factor`.
++    pub fn apply_logical_point(&self, point: Point<Pixels>, scale_factor: f32) -> Point<Pixels> {
++        Point {
++            x: Pixels(point.x.0 * self.scale + self.offset.x.0 / scale_factor),
++            y: Pixels(point.y.0 * self.scale + self.offset.y.0 / scale_factor),
++        }
++    }
++
++    /// Where `bounds` are painted.
++    pub fn apply_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
++        Bounds {
++            origin: self.apply_point(bounds.origin),
++            size: Size {
++                width: self.apply_length(bounds.size.width),
++                height: self.apply_length(bounds.size.height),
++            },
++        }
++    }
++
++    /// The same for bounds in logical pixels at the window's `scale_factor`.
++    pub fn apply_logical_bounds(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
++        Bounds {
++            origin: self.apply_logical_point(bounds.origin, scale_factor),
++            size: Size {
++                width: Pixels(bounds.size.width.0 * self.scale),
++                height: Pixels(bounds.size.height.0 * self.scale),
++            },
++        }
++    }
++
++    /// How long a length (a radius, a width) is painted.
++    pub fn apply_length(&self, length: ScaledPixels) -> ScaledPixels {
++        ScaledPixels(length.0 * self.scale)
++    }
++
++    fn apply_mask(&self, mask: ContentMask<ScaledPixels>) -> ContentMask<ScaledPixels> {
++        ContentMask {
++            bounds: self.apply_bounds(mask.bounds),
++        }
++    }
++
++    fn apply_corners(&self, corners: Corners<ScaledPixels>) -> Corners<ScaledPixels> {
++        corners.map(|radius| self.apply_length(*radius))
++    }
++
++    /// `matrix`, then this transform.
++    pub fn apply_matrix(&self, matrix: TransformationMatrix) -> TransformationMatrix {
++        if self.is_identity() {
++            return matrix;
++        }
++        let [[a, b], [c, d]] = matrix.rotation_scale;
++        let [x, y] = matrix.translation;
++        TransformationMatrix {
++            rotation_scale: [
++                [a * self.scale, b * self.scale],
++                [c * self.scale, d * self.scale],
++            ],
++            translation: [
++                x * self.scale + self.offset.x.0,
++                y * self.scale + self.offset.y.0,
++            ],
++        }
++    }
++
++    fn apply_monochrome_sprite(&self, sprite: MonochromeSprite) -> MonochromeSprite {
++        if self.is_identity() {
++            return sprite;
++        }
++        MonochromeSprite {
++            content_mask: self.apply_mask(sprite.content_mask),
++            transformation: self.apply_matrix(sprite.transformation),
++            ..sprite
++        }
++    }
++
++    /// `primitive` as painted. A path is binned into tiles before it gets here, so the window
++    /// scales its outline beforehand ([`crate::Window::paint_path`]); a native view stays.
++    pub fn apply(&self, primitive: Primitive) -> Primitive {
++        if self.is_identity() {
++            return primitive;
++        }
++        match primitive {
++            Primitive::Shadow(shadow) => Primitive::Shadow(Shadow {
++                blur_radius: self.apply_length(shadow.blur_radius),
++                bounds: self.apply_bounds(shadow.bounds),
++                corner_radii: self.apply_corners(shadow.corner_radii),
++                content_mask: self.apply_mask(shadow.content_mask),
++                shape_bounds: self.apply_bounds(shadow.shape_bounds),
++                shape_corner_radii: self.apply_corners(shadow.shape_corner_radii),
++                ..shadow
++            }),
++            Primitive::Quad(quad) => Primitive::Quad(Quad {
++                bounds: self.apply_bounds(quad.bounds),
++                content_mask: self.apply_mask(quad.content_mask),
++                corner_radii: self.apply_corners(quad.corner_radii),
++                border_widths: quad.border_widths.map(|width| self.apply_length(*width)),
++                ..quad
++            }),
++            Primitive::Underline(underline) => Primitive::Underline(Underline {
++                bounds: self.apply_bounds(underline.bounds),
++                content_mask: self.apply_mask(underline.content_mask),
++                thickness: self.apply_length(underline.thickness),
++                ..underline
++            }),
++            Primitive::MonochromeSprite(sprite) => {
++                Primitive::MonochromeSprite(self.apply_monochrome_sprite(sprite))
++            }
++            Primitive::SubpixelSprite(sprite) => Primitive::SubpixelSprite(SubpixelSprite {
++                content_mask: self.apply_mask(sprite.content_mask),
++                transformation: self.apply_matrix(sprite.transformation),
++                ..sprite
++            }),
++            Primitive::PolychromeSprite(sprite) => {
++                Primitive::PolychromeSprite(PolychromeSprite {
++                    bounds: self.apply_bounds(sprite.bounds),
++                    content_mask: self.apply_mask(sprite.content_mask),
++                    corner_radii: self.apply_corners(sprite.corner_radii),
++                    ..sprite
++                })
++            }
++            Primitive::Surface(surface) => Primitive::Surface(PaintSurface {
++                bounds: self.apply_bounds(surface.bounds),
++                content_mask: self.apply_mask(surface.content_mask),
++                ..surface
++            }),
++            primitive => primitive,
++        }
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+diff --git a/src/style.rs b/src/style.rs
+index 7ec12d3..7fe124a 100644
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -301,6 +301,15 @@ pub struct Style {
+     /// The opacity of this element
+     pub opacity: Option<f32>,
+ 
++    /// jq-player patch: how much larger this element and its children are painted (CSS `scale`,
++    /// uniform), about [`Self::transform_origin`]. Only what is painted changes, not the layout
++    /// or where the pointer hits it; see [`crate::ElementTransform`].
++    pub scale: Option<f32>,
++
++    /// jq-player patch: the point [`Self::scale`] scales about, as fractions of the element's
++    /// width and height from its top left corner (CSS `transform-origin`); its middle if not set.
++    pub transform_origin: Option<Point<f32>>,
++
+     /// The grid columns of this element
+     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
+     pub grid_cols: Option<GridTemplate>,
+@@ -768,6 +777,18 @@ impl Style {
+     }
+ }
+ 
++impl Style {
++    /// jq-player patch: the point in `bounds` that [`Self::scale`] scales about
++    /// ([`Self::transform_origin`], the middle by default).
++    pub fn scale_origin(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
++        let origin = self.transform_origin.unwrap_or(Point { x: 0.5, y: 0.5 });
++        Point {
++            x: bounds.origin.x + bounds.size.width * origin.x,
++            y: bounds.origin.y + bounds.size.height * origin.y,
++        }
++    }
++}
++
+ impl Default for Style {
+     fn default() -> Self {
+         Style {
+@@ -809,6 +830,8 @@ impl Default for Style {
+             text: TextStyleRefinement::default(),
+             mouse_cursor: None,
+             opacity: None,
++            scale: None,
++            transform_origin: None,
+             grid_rows: None,
+             grid_cols: None,
+             grid_location: None,
+diff --git a/src/styled.rs b/src/styled.rs
+index aa77a20..6967ca0 100644
+--- a/src/styled.rs
++++ b/src/styled.rs
+@@ -2,7 +2,7 @@ use crate::{
+     self as gpui, AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle,
+     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
+     FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length,
+-    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
++    Point, SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
+     TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+@@ -748,6 +748,22 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// jq-player patch: paints this element and its children `scale` times as large (CSS `scale`),
++    /// about its middle unless [`Self::transform_origin`] says otherwise. Layout and hit testing
++    /// are not affected; see [`crate::ElementTransform`].
++    fn scale(mut self, scale: f32) -> Self {
++        self.style().scale = Some(scale);
++        self
++    }
++
++    /// jq-player patch: the point [`Self::scale`] scales about, as fractions of the element's
++    /// width and height from its top left corner (CSS `transform-origin`: `point(0.5, 0.5)` is
++    /// its middle, `point(0., 0.)` its top left corner).
++    fn transform_origin(mut self, origin: Point<f32>) -> Self {
++        self.style().transform_origin = Some(origin);
++        self
++    }
++
+     /// Sets the grid columns of this element.
+     fn grid_cols(mut self, cols: u16) -> Self {
+         self.style().grid_cols = Some(GridTemplate {
+diff --git a/src/view.rs b/src/view.rs
+index 8173b28..e6e47ee 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -4,7 +4,7 @@ use crate::{
+     LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+     StyleRefinement, TextStyle, WeakEntity,
+ };
+-use crate::{Empty, Window};
++use crate::{ElementTransform, Empty, Window};
+ use anyhow::Result;
+ use gpui_util::collections::FxHashSet;
+ use refineable::Refineable;
+@@ -326,6 +326,8 @@ struct ViewElementCacheKey {
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     opacity: f32,
++    /// jq-player patch: the scale the view was painted under, as opacity.
++    transform: ElementTransform,
+ }
+ 
+ #[cfg(not(gpui_hot_reload))]
+@@ -538,6 +540,7 @@ fn prepaint_view(
+                 let content_mask = window.content_mask();
+                 let text_style = window.text_style();
+                 let opacity = window.element_opacity();
++                let transform = window.element_transform();
+ 
+                 // Opacity is compared by bits so that a NaN opacity still matches itself
+                 // and the view keeps using its cache.
+@@ -546,6 +549,7 @@ fn prepaint_view(
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
++                    && element_state.cache_key.transform == transform
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
+                 {
+@@ -582,6 +586,7 @@ fn prepaint_view(
+                             content_mask,
+                             text_style,
+                             opacity,
++                            transform,
+                         },
+                     },
+                 )
+@@ -622,6 +627,7 @@ fn paint_view(
+ 
+                     let paint_start = window.paint_index();
+                     let opacity = window.element_opacity();
++                    let transform = window.element_transform();
+ 
+                     // Prepaint can only predict the opacity paint applies: an ancestor's
+                     // hover or drag-over style depends on this frame's hit test, which
+@@ -635,9 +641,12 @@ fn paint_view(
+                         element_state.accessed_entities.extend(accessed_entities);
+                         window.refreshing = refreshing;
+                         element_state.cache_key.opacity = opacity;
++                        element_state.cache_key.transform = transform;
+                     } else {
+                         window.reuse_paint(element_state.paint_range.clone());
+-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
++                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
++                            || element_state.cache_key.transform != transform
++                        {
+                             window.request_animation_frame();
+                         }
+                     }
+diff --git a/src/window.rs b/src/window.rs
+index 929e5bf..99d19e5 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -27,6 +27,7 @@ use crate::{
+     Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
++    ElementTransform,
+ };
+ 
+ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
+@@ -4965,6 +4966,39 @@ impl Window {
+         result
+     }
+ 
++    /// jq-player patch: paints what `f` paints scaled by `scale` about `origin`, inside the scale
++    /// already in place (see [`ElementTransform`]). Layout and hit testing are not affected. A
++    /// negative or non-finite `scale` is ignored. This method should only be called during element
++    /// drawing.
++    pub fn with_element_scale<R>(
++        &mut self,
++        scale: Option<f32>,
++        origin: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.invalidator.debug_assert_paint_or_prepaint();
++
++        let Some(scale) = scale.filter(|scale| scale.is_finite() && *scale >= 0.0 && *scale != 1.0)
++        else {
++            return f(self);
++        };
++
++        let previous = self.next_frame.scene.transform;
++        let origin = origin.scale(self.scale_factor());
++        self.next_frame.scene.transform =
++            previous.then_inner(ElementTransform::about(scale, origin));
++        let result = f(self);
++        self.next_frame.scene.transform = previous;
++        result
++    }
++
++    /// jq-player patch: the scale painting is under ([`Self::with_element_scale`]). This method
++    /// should only be called during element drawing.
++    pub fn element_transform(&self) -> ElementTransform {
++        self.invalidator.debug_assert_paint_or_prepaint();
++        self.next_frame.scene.transform
++    }
++
+     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
+     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
+     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
+@@ -5535,9 +5569,22 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let scale_factor = self.scale_factor();
+-        let content_mask = self.content_mask();
++        let mut content_mask = self.content_mask();
+         let opacity = self.element_opacity();
+         let color: Background = color.into();
++        // jq-player patch: a path is binned into tiles in device pixels here, so the element's
++        // scale goes into its outline first (the scene leaves painted paths as they are).
++        let transform = self.next_frame.scene.transform;
++        let path = if transform.is_identity() {
++            path
++        } else {
++            content_mask.bounds = transform.apply_logical_bounds(content_mask.bounds, scale_factor);
++            let offset = point(
++                transform.offset.x.0 / scale_factor,
++                transform.offset.y.0 / scale_factor,
++            );
++            path.transformed(transform.scale, offset)
++        };
+         self.next_frame.scene.insert_primitive(PaintedPath::new(
+             path,
+             scale_factor,

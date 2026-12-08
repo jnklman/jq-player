@@ -1,9 +1,16 @@
 # Patched crates
 
 Copies of published crates with a small fix, wired in through `[patch.crates-io]` in the root
-`Cargo.toml`. Each is the crate exactly as published plus the change listed here (marked
-`jq-player patch` in the source). When the pinned version changes, copy the new release from
-`~/.cargo/registry/src/*/` and carry the change over, or drop the patch once upstream has it.
+`Cargo.toml`. Each is the crate exactly as published (only the top-level entries it keeps) plus the change listed
+here (marked `jq-player patch` in the source), recorded as a diff in `patches/<crate>.diff`. `scripts/vendor-patches.mjs`
+keeps the two in step (the release comes from cargo's cache or crates.io; line endings are ignored):
+
+- After changing a patch: `node scripts/vendor-patches.mjs` records the diffs again; describe the change below.
+- `node scripts/vendor-patches.mjs --check` fails when a copy is not its release plus its diff (CI runs it).
+- To move to another release: `node scripts/vendor-patches.mjs upgrade <crate> <version>` replaces the copy and
+  applies the diff, leaving `.rej` files for hunks that no longer fit. Carry those over by hand (or drop a patch
+  upstream now has), delete the `.rej` files, record the diff, update the version here and build; the other
+  `gpui-pre-*` crates and `gpui-kit` must agree with the new version in `Cargo.lock`.
 
 ## gpui-pre 0.3.16 (Apache-2.0, GPUI itself; used by `crates/jq-app`)
 
