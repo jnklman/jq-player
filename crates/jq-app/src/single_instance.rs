@@ -156,7 +156,7 @@ mod platform {
     use std::os::windows::io::FromRawHandle;
 
     use windows_sys::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
+        ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
         INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};
@@ -210,8 +210,10 @@ mod platform {
         let Listener { name, mut pipe } = listener;
         loop {
             // SAFETY: `pipe` is a valid pipe instance; no overlapped I/O.
+            // A start may connect before this waits for it (`ERROR_PIPE_CONNECTED`), and may even have written and
+            // gone (`ERROR_NO_DATA`): what it wrote is still there to read.
             let connected = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0
-                || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+                || matches!(unsafe { GetLastError() }, ERROR_PIPE_CONNECTED | ERROR_NO_DATA);
             // The next instance is there before this one goes, so the name is never free for a later start to
             // take as the first.
             let next = create(&name, false);
