@@ -7,7 +7,7 @@
 //! with the range in `bg-primary` up to the thumb, the thumb `size-3 rounded-full bg-fg`, a little larger while dragged
 //! (`active:scale-115`, here the size: GPUI cannot scale), faded when disabled (`theme::DISABLED`). As bits-ui's
 //! `thumbPositioning="contain"`, the thumb stays inside the track: the indicator that maps the pointer is inset by half
-//! a thumb on either side. While the pointer is over the slider or the thumb is dragged (not while disabled), a tooltip
+//! a thumb on either side. While the pointer is over the slider or the thumb is dragged (also while disabled), a tooltip
 //! over the thumb shows the value (`keepOpen`); a double click puts the value back to `reset`. Not gpui-component's
 //! `Slider`: its thumb is a ring in the bar's colour with a halo that grows on hover, hidden when disabled, and it has
 //! no tooltip or reset.
@@ -215,10 +215,11 @@ impl SliderField {
         self.number.update(cx, |field, cx| field.show(Some(number), disabled, window, cx));
     }
 
-    /// Swaps slider and number field; the number field comes with its text selected.
+    /// Swaps slider and number field, also while disabled (to read the exact value); an enabled number field comes
+    /// with its text selected.
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.typing = !self.typing;
-        if self.typing {
+        if self.typing && !self.disabled {
             self.number.update(cx, |field, cx| field.focus(window, cx));
         }
         cx.notify();
@@ -250,7 +251,7 @@ impl SliderField {
         let thumb = if self.dragging { THUMB_PRESSED } else { THUMB };
         let thumb = transition(key, px(thumb), Transition::new(PRESS).easing(EASE_IN_OUT), window, cx);
         let ring = focus_visible(&self.focus, window, cx);
-        let tip = !disabled && (self.hovered || self.dragging) && bounds.size.width > px(0.0);
+        let tip = (self.hovered || self.dragging) && bounds.size.width > px(0.0);
         let tip = tip.then(|| {
             // The thumb's box: its middle at the value along the indicator, which is half a thumb inside the track.
             let middle = point(bounds.left() + bounds.size.width * percentage, bounds.center().y);
@@ -361,7 +362,8 @@ impl Render for SliderField {
         let label = if self.typing { t!("field.use_slider") } else { t!("field.enter_value") };
         let glyph = if self.typing { Icon::SlidersHorizontal } else { Icon::Textbox };
         // `variant="ghost" size="icon-xs"`: `size-6 rounded-md`, the icon 1.2 em of `text-sm`.
-        let button = ghost("slider-mode", !self.disabled)
+        // Never disabled: a locked value can still be read as a number.
+        let button = ghost("slider-mode", true)
             .size(space(6.0))
             .rounded(radius::MD)
             .ml_auto()
