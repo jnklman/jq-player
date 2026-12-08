@@ -3,14 +3,15 @@
 //! choice is stored at once with the machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout"
 //! lets the panels be moved by their titles ([`workspace::set_editing`]).
 //!
-//! Panel windows are not ported: their two choices are disabled (a panel the web UI put in a window shows as such
-//! and can be brought back).
+//! Where overlays are not offered ([`panel_windows::OVERLAYS`]), the overlay choice is left out and an overlay of
+//! the layout shows as the normal window it opens as.
 
 use gpui_kit::{Anchor, App, Entity};
 
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::layout::{Layout, Mode, Placement, default_layout};
+use crate::panel_windows;
 use crate::panels::PanelId;
 use crate::store::Store;
 use crate::widgets::{MenuExt, MenuItem, MenuTrigger, Side, Tip, TipExt, pill_button};
@@ -36,10 +37,22 @@ fn short(placement: Placement) -> String {
     }
 }
 
-/// Whether a choice can be made: not a panel window (not ported), and the main window keeps a panel.
+/// Whether a choice can be made: the main window keeps a panel.
 pub fn choice_enabled(layout: &Layout, id: PanelId, choice: Placement) -> bool {
-    let window = matches!(choice, Placement::Window | Placement::Overlay);
-    !window && (choice == Placement::Main || layout.can_leave(id))
+    choice == Placement::Main || layout.can_leave(id)
+}
+
+/// The choices offered (`placements`): without overlays, none.
+fn choices() -> impl Iterator<Item = Placement> {
+    Placement::ALL.into_iter().filter(|choice| *choice != Placement::Overlay || panel_windows::OVERLAYS)
+}
+
+/// Where the panel shows as being (`shown`): without overlays, an overlay of the layout opens as a normal window.
+fn shown(layout: &Layout, id: PanelId) -> Placement {
+    match layout.placement(id) {
+        Placement::Overlay if !panel_windows::OVERLAYS => Placement::Window,
+        placement => placement,
+    }
 }
 
 /// Stores the current mode's layout changed by `change`, if it changed anything.
@@ -65,9 +78,8 @@ pub fn layout_menu(store: Entity<Store>) -> MenuTrigger {
                 .accessibility_label(t!("layout.view"))
                 .label(format!("{} · {mode_name}", t!("layout.panels")));
             let menu = PanelId::ALL.into_iter().fold(menu, |menu, id| {
-                let placement = layout.placement(id);
-                let choices = Placement::ALL
-                    .into_iter()
+                let placement = shown(&layout, id);
+                let choices = choices()
                     .map(|choice| {
                         let store = store.clone();
                         MenuItem::new(label(choice))
@@ -112,13 +124,23 @@ mod tests {
     use crate::layout::panel;
 
     #[test]
-    fn windows_wait_and_the_last_panel_stays() {
+    fn the_last_panel_stays() {
         let layout = default_layout(Mode::Show);
         assert!(choice_enabled(&layout, PanelId::Cues, Placement::Hidden));
-        assert!(!choice_enabled(&layout, PanelId::Cues, Placement::Window));
-        assert!(!choice_enabled(&layout, PanelId::Cues, Placement::Overlay));
+        assert!(choice_enabled(&layout, PanelId::Cues, Placement::Window));
+        assert!(choice_enabled(&layout, PanelId::Cues, Placement::Overlay));
         let lone = Layout { root: panel(PanelId::Cues), hidden: Vec::new(), windows: Vec::new() };
         assert!(!choice_enabled(&lone, PanelId::Cues, Placement::Hidden));
+        assert!(!choice_enabled(&lone, PanelId::Cues, Placement::Window));
         assert!(choice_enabled(&lone, PanelId::Cues, Placement::Main));
+    }
+
+    #[test]
+    fn an_overlay_is_offered_only_where_there_are_overlays() {
+        let mut layout = default_layout(Mode::Show);
+        layout.place(PanelId::Active, Placement::Overlay);
+        let expected = if panel_windows::OVERLAYS { Placement::Overlay } else { Placement::Window };
+        assert_eq!(shown(&layout, PanelId::Active), expected);
+        assert_eq!(choices().any(|choice| choice == Placement::Overlay), panel_windows::OVERLAYS);
     }
 }

@@ -22,7 +22,7 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 | Theme (`styles.css`, `lib/ui.ts`) | `theme.rs` | All colour tokens, text sizes, radii, spacing; palette mapped onto gpui-component's theme; scrollbar timing. |
 | Fonts | `fonts/`, `fonts/build.py` | jQ Sans (Inter 4.1 with symbols baked in) and JetBrains Mono, unhinted, OFL, built from pinned releases. |
 | Texts (`lib/i18n`) | `build.rs`, `i18n.rs` | The web UI's own catalogs, read at build time; `t!`. |
-| Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panes.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Hiding, moving and resizing panels and resetting from the layout menu; panel windows are open (see "Layout and windows"). |
+| Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panes.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Hiding, moving and resizing panels, panel windows and resetting from the layout menu (see "Layout and windows"). |
 | Keyboard (`lib/shortcuts.ts`, `lib/keys.svelte.ts`) | `keys.rs` | Global keys in the capture phase, bound from the settings; see "Keyboard" for what is left. |
 | Commands (`lib/commands.ts`), selection, cue helpers (`lib/cue.ts`, `lib/control.ts`, `lib/problems.ts`, `lib/format.ts`, `lib/errors.ts`) | `commands.rs`, `selection.rs`, `cue.rs`, `control.rs`, `problems.rs`, `format.rs`, `errors.rs` | Only what the ported regions use; `errors.rs` is the whole of `errors.ts` (every kind, library errors, cue/key/action names, nested details). |
 
@@ -92,7 +92,6 @@ Open:
 - The show menu's setup rows open the outputs, devices and
   stopwatches dialogs, "clean up media folder" asks (below). The settings button and the audio menu's "More settings"
   (at the device tab) open the settings dialog.
-- Panel windows: their two choices in the layout menu are disabled.
 
 The web remote's badge (devices connected or waiting, opening the settings at the web remote tab) is done with the
 settings' remote tab.
@@ -676,8 +675,47 @@ Not tried on Windows yet.
 
 ## Layout and windows — partial
 
-Done: showing/hiding panels and resetting the layout from the layout menu, saved with `setLayout`. Open: panel windows
-and overlay windows (`layout/PanelWindow`, `PanelWindowMenu`, `lib/windows.svelte.ts`), the main window's size and place.
+Done: showing/hiding panels and resetting the layout from the layout menu, saved with `setLayout`. Open: the main
+window's size and place.
+
+Panel windows are done (`panel_windows/`: `mod.rs` = `lib/windows.svelte.ts` with the Tauri app's `panel_windows.rs`,
+`view.rs` = `PanelWindow.svelte`, `menu.rs` = `PanelWindowMenu.svelte`, `platform.rs`; `window_base.rs`, what every
+window has). The layout menu's "In its own window" and "Overlay" put a panel into a window of its own; the main window
+opens and closes the windows to match the current mode's layout (`sync`: create, change the kind in place, close; none
+without a show), where they were if their title row is still on a screen, else 480 × 360 in the middle of the main
+window's screen, at least 200 × 120. Each window makes its own view of the panel and shares the store, so selection,
+show and state are the same everywhere without being sent between windows. The panel's frame fills the window, square
+and without a border; its title row is the title bar (moves the window, double click maximizes) with the window menu
+(the sliders button: window/overlay, the overlay's opacity as a slider with "Opacity · n %", "Back to the main window")
+and the window's buttons (an overlay only ×) at its end (`PanelFrame` reads the window's chrome, `set_chrome`); a
+panel there is not movable by its title and does not report its height. Every key works as in the main window
+(`WindowBase::on_key`, shared with it); save, save as, new and open show run in the main window (`run_in_main`; it comes
+to the front for the pickers). Dialogs open in the main window, which comes to the front; a question or clash choice
+asked while a panel window has the keyboard is asked there (`dialogs::Take`), whether to leave the show always in the
+main window. Notices show in the main window only, where the Tauri app sends the backend's. Moving or resizing a window is kept in the layout (the restore place of a
+maximized one; stored once it stays still, as a resize); closing it (×, Alt+F4, the system) puts the panel back into the
+main window, what its field holds sent first; closing a panel window no longer ends the program, only the main window's.
+An overlay stays above other programs and is not in the taskbar (Windows: `WS_EX_TOPMOST`-style z-order and a tool
+window, set through the window's handle, as GPUI has no such window; the window is transparent, and so is gpui-base's
+`Root`, which gpui-component's root plugin would paint in the theme's background; without the system menu, so the
+system's caption buttons do not show through, and without the system's frame drawing: no shadow, top line or Windows
+11 edge), and lets through what
+lies behind it by its opacity (5–100 %) until the pointer is in the window, fading in 300 ms (the window's own hover,
+which the system reports for the title row, its caption, too); while the window menu is
+open it keeps the opacity, which changes at once. The window's title is "<panel> – jQ Player", following the language.
+New shared pieces: `SliderField::bare` (the slider without its number-field button), `window_controls::controls` (the
+window buttons with any close), `panels::view`, `Store::change_layout_later`, `Layout::window_moved`/`set_opacity`. New
+icon: arrow-square-in.
+Known differences: overlays only on Windows; elsewhere (Linux, X11 too) they are not offered and an overlay of the layout
+opens as a normal window, as the web UI does on Wayland (GPUI keeps no window above others there; the web UI's X11
+overlays would need `_NET_WM_STATE_ABOVE` sent ourselves); the native title bar on Wayland (`native_frame`) is not
+needed, GPUI's client decorations move the window there. GPUI's `opacity` fades each layer on its own, so text over the
+panel's background shows a little of the background where the browser fades the panel as one picture. A short window
+cuts off a panel that keeps its height (the transport) where the web UI's scrolls. The red window edge without the
+keyboard focus is not ported (nor in the main window). A refusal of something done in a panel window shows in the
+main window (the web UI's panel window shows its own requests' refusals). The panel views of the main window's workspace stay alive while
+their panel is in a window (they are not drawn). Checked in tests only (opening, keys, back to the main window, closing,
+questions, without a show); not yet tried on screen, the overlay's transparency and z-order not at all.
 
 Resizing and moving panels is done (`workspace.rs` = `Workspace.svelte` and `LayoutTree.svelte`, `panes.rs` =
 paneforge's sizing with `fit.svelte.ts`, `layout.rs` has `moved`, `docked` and resizing a split by its path). The
@@ -703,8 +741,8 @@ its own (the browser brings its own; `vendor/gpui-pre-windows`, see `vendor/READ
 grab cursors. A drag moves the panes with the pointer (the web UI's by its travel as a share of the whole split,
 dividers included, a little less); no "can't go further" cursors at a pane's limit; the divider's accessible name is
 new (the web UI's has none) and it reports no value. Checked in tests only, not on screen next to the web UI.
-Note: the panel frame paints its corners in the main window's background unless told another (`PanelFrame::on`); a
-panel window needs its own.
+Note: the panel frame paints its corners in the main window's background unless told another (`PanelFrame::on`); in
+a panel window it is square and paints none.
 
 ## Keyboard
 
@@ -740,5 +778,5 @@ browser draws on panels, dialogs and popovers.
 
 Running cues and playhead cue → footer and notices → header menus and stopwatch popover → stopwatches panel and
 dialog (done) → inspector (largest; split
-by tab) → waveform (done) → dialogs (settings first) → layout editing and panel windows → context menu, drag and drop,
-file drop → close check, Windows.
+by tab) → waveform (done) → dialogs (settings first) → layout editing and panel windows (done) → context menu, drag and
+drop, file drop → close check, Windows.

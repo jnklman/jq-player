@@ -76,6 +76,8 @@ pub struct SliderField {
     disabled: bool,
     /// The number field is shown instead of the slider.
     typing: bool,
+    /// Only the slider, without the button to the number field (the web UI's bare `Slider`).
+    bare: bool,
     /// A drag is under way: the value from outside waits for its end.
     dragging: bool,
     /// The mouse button is down on the slider: what it set is not reported yet (the slider's events come later),
@@ -145,6 +147,7 @@ impl SliderField {
             format: Rc::new(|value| value.to_string()),
             disabled: false,
             typing: false,
+            bare: false,
             dragging: false,
             held: false,
             hovered: false,
@@ -188,6 +191,11 @@ impl SliderField {
         cx: &mut Context<Self>,
     ) {
         self.number.update(cx, |field, cx| field.configure(spec, unit, SharedString::default(), window, cx));
+    }
+
+    /// Only the slider, without the button that swaps it for the number field (`slider.svelte` alone).
+    pub fn bare(&mut self) {
+        self.bare = true;
     }
 
     /// How the tooltip words a value (`format`, by default the plain number).
@@ -359,6 +367,9 @@ fn slider_state(spec: &SliderSpec) -> SliderState {
 
 impl Render for SliderField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.bare {
+            return div().flex().min_w_0().child(self.slider(window, cx));
+        }
         let label = if self.typing { t!("field.use_slider") } else { t!("field.enter_value") };
         let glyph = if self.typing { Icon::SlidersHorizontal } else { Icon::Textbox };
         // `variant="ghost" size="icon-xs"`: `size-6 rounded-md`, the icon 1.2 em of `text-sm`.

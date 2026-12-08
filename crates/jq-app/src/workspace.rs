@@ -26,12 +26,6 @@ use gpui_kit::{
 use crate::i18n::t;
 use crate::layout::{DOCK_SIZE, Direction, DropZone, Edge, Node, docked, moved};
 use crate::panels::PanelId;
-use crate::panels::active::ActiveCues;
-use crate::panels::cues::CueList;
-use crate::panels::inspector::Inspector;
-use crate::panels::playhead::PlayheadCue;
-use crate::panels::stopwatches::StopwatchesPanel;
-use crate::panels::transport::Transport;
 use crate::panes::{FitHeights, HANDLE, KEY_STEP, adjusted, min_shares, min_size, room, validated};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
@@ -269,20 +263,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let panels = PanelId::ALL
-            .into_iter()
-            .map(|id| {
-                let view: AnyView = match id {
-                    PanelId::Transport => cx.new(|cx| Transport::new(store.clone(), cx)).into(),
-                    PanelId::Cues => cx.new(|cx| CueList::new(store.clone(), window, cx)).into(),
-                    PanelId::Active => cx.new(|cx| ActiveCues::new(store.clone(), cx)).into(),
-                    PanelId::Playhead => cx.new(|cx| PlayheadCue::new(store.clone(), cx)).into(),
-                    PanelId::Stopwatches => cx.new(|cx| StopwatchesPanel::new(store.clone(), cx)).into(),
-                    PanelId::Inspector => cx.new(|cx| Inspector::new(store.clone(), window, cx)).into(),
-                };
-                (id, view)
-            })
-            .collect();
+        let panels =
+            PanelId::ALL.into_iter().map(|id| (id, crate::panels::view(id, &store, window, cx))).collect();
         let this = cx.entity().downgrade();
         cx.default_global::<Arrange>().start = Some(Rc::new(move |id, at, _, cx| {
             let _ = this.update(cx, |this, cx| this.press_title(id, at, cx));

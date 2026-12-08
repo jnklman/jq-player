@@ -18,6 +18,7 @@ pub enum Icon {
     ArrowElbowLeftUp,
     ArrowLineLeft,
     ArrowLineRight,
+    ArrowSquareIn,
     ArrowSquareOut,
     ArrowUUpLeft,
     ArrowUUpRight,
@@ -113,7 +114,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 100] = [
+    const ALL: [Icon; 101] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -121,6 +122,7 @@ impl Icon {
         Icon::ArrowElbowLeftUp,
         Icon::ArrowLineLeft,
         Icon::ArrowLineRight,
+        Icon::ArrowSquareIn,
         Icon::ArrowSquareOut,
         Icon::ArrowUUpLeft,
         Icon::ArrowUUpRight,
@@ -245,6 +247,7 @@ impl Icon {
             Icon::ArrowClockwise => ph!("arrow-clockwise-bold"),
             Icon::ArrowCounterClockwise => ph!("arrow-counter-clockwise-bold"),
             Icon::ArrowElbowDownRight => ph!("arrow-elbow-down-right-bold"),
+            Icon::ArrowSquareIn => ph!("arrow-square-in-bold"),
             Icon::ArrowSquareOut => ph!("arrow-square-out-bold"),
             Icon::ArrowUUpLeft => ph!("arrow-u-up-left-bold"),
             Icon::ArrowUUpRight => ph!("arrow-u-up-right-bold"),

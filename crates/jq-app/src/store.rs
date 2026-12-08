@@ -35,12 +35,12 @@ pub struct Store {
     pub show: Option<ShowModel>,
     pub state: RunState,
     /// The current mode's layout: the stored one, changed here first and then stored ([`Store::change_layout`],
-    /// [`Store::resize_layout`]).
+    /// [`Store::change_layout_later`]).
     pub layout: Layout,
     /// The mode and stored layouts the layout was last read from: read again only when they change, so a show event
     /// that leaves them alone keeps a layout whose change is still on its way.
     layout_seen: Option<(Mode, Option<serde_json::Value>)>,
-    /// A resize waits [`LAYOUT_SAVE_DELAY`] to be stored, so dragging a divider stores once.
+    /// A resize waits [`LAYOUT_SAVE_DELAY`] to be stored, so dragging a divider (or moving a panel window) stores once.
     layout_save: Option<Task<()>>,
     /// The notices on screen.
     pub notices: Shelf,
@@ -473,7 +473,13 @@ impl Store {
     /// New sizes of the split at `path` (a divider dragged or moved with the keys), stored once they stay still
     /// for a moment.
     pub fn resize_layout(&mut self, path: &[usize], sizes: Vec<f64>, cx: &mut Context<Self>) {
-        if self.show.is_none() || !self.layout.resize(path, sizes) {
+        self.change_layout_later(|layout| layout.resize(path, sizes), cx);
+    }
+
+    /// Changes the current mode's layout and stores it once it stays still for a moment (a divider dragged, a panel
+    /// window moved, an overlay's opacity slid), if `change` changed anything.
+    pub fn change_layout_later(&mut self, change: impl FnOnce(&mut Layout) -> bool, cx: &mut Context<Self>) {
+        if self.show.is_none() || !change(&mut self.layout) {
             return;
         }
         cx.notify();

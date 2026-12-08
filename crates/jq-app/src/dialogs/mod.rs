@@ -64,10 +64,36 @@ pub enum DialogKind {
     LibraryEditor(uuid::Uuid),
 }
 
+/// Which of the waiting questions a window asks: whether to leave the show only the main window, the others the window
+/// the operator works in, a panel window too ([`crate::panel_windows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Take {
+    All,
+    Leave,
+    Questions,
+}
+
 /// Puts the questions waiting in the store on `host` (`ui.question`, `ui.clashQuestion`, `ui.leaving`), each answer
-/// to its asker.
-pub fn ask_waiting(store: &Entity<Store>, host: &Entity<DialogHost>, window: &mut Window, cx: &mut App) {
-    let asked = store.update(cx, |store, _| std::mem::take(&mut store.asked));
+/// to its asker; only those `take` names.
+pub fn ask_waiting(
+    store: &Entity<Store>,
+    host: &Entity<DialogHost>,
+    take: Take,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let asked: Vec<Asked> = store.update(cx, |store, _| {
+        let (taken, left) = std::mem::take(&mut store.asked).into_iter().partition(|asked| {
+            let leave = matches!(asked, Asked::Leave(_));
+            match take {
+                Take::All => true,
+                Take::Leave => leave,
+                Take::Questions => !leave,
+            }
+        });
+        store.asked = left;
+        taken
+    });
     for asked in asked {
         match asked {
             Asked::Question(ask, answer) => question::ask(

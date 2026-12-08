@@ -4,23 +4,54 @@
 //! height to the workspace). A frame that is the workspace's panel ([`PanelFrame::panel`]) is moved by its title
 //! while the layout is edited: the title then has the grip in front and the tooltip.
 //!
+//! In a panel window ([`crate::panel_windows`]) the frame fills the window: square and without a border (the system
+//! draws the window's edge and rounds it), its title row the window's title bar, which moves the window and has the
+//! window's own controls at its end ([`set_chrome`], `setWindowChrome`).
+//!
 //! GPUI clips children to a rectangle, not to rounded corners, so content that reaches a corner (a cue's colour
 //! stripe) would stick out of the curve the web UI's `overflow-hidden` cuts it to. Over the content the frame
 //! paints the outside of each corner in the surface behind it (the window's background, a dialog's card: `on`) and
 //! draws the border's arc again ([`corners`]).
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, CursorStyle, FontWeight, MouseButton, PathBuilder, Pixels, SharedString, Window,
-    canvas, div, point, px, relative, rgb,
+    AnyElement, App, Bounds, CursorStyle, FontWeight, Global, MouseButton, PathBuilder, Pixels, SharedString,
+    Window, WindowId, canvas, div, point, px, relative, rgb,
 };
 
 use crate::assets::Icon;
+use crate::header::drag::{Moving, title_bar};
 use crate::i18n::t;
 use crate::panels::PanelId;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{Side, Tip, TipExt, icon};
 use crate::workspace;
+
+/// What a panel window puts at the end of its panel's title row.
+pub type Chrome = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// The panel windows' chrome, by window.
+#[derive(Default)]
+struct Chromes(HashMap<WindowId, Chrome>);
+
+impl Global for Chromes {}
+
+/// Makes the frames in window `id` the frame of a panel window, with `chrome` at the end of the title row; `None`
+/// when the window goes.
+pub fn set_chrome(id: WindowId, chrome: Option<Chrome>, cx: &mut App) {
+    let chromes = &mut cx.default_global::<Chromes>().0;
+    match chrome {
+        Some(chrome) => chromes.insert(id, chrome),
+        None => chromes.remove(&id),
+    };
+}
+
+fn chrome_of(window: &Window, cx: &App) -> Option<Chrome> {
+    cx.try_global::<Chromes>()?.0.get(&window.window_handle().window_id()).cloned()
+}
 
 #[derive(IntoElement)]
 pub struct PanelFrame {
@@ -78,11 +109,13 @@ impl ParentElement for PanelFrame {
 }
 
 impl RenderOnce for PanelFrame {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let surface = self.surface;
+        let chrome = chrome_of(window, cx);
+        let in_window = chrome.is_some();
         let title =
             div().min_w_0().truncate().text(text::SM).font_weight(FontWeight::SEMIBOLD).child(self.title);
-        let title = match self.panel.filter(|_| workspace::movable(cx)) {
+        let title = match self.panel.filter(|_| !in_window && workspace::movable(cx)) {
             // `-ml-1.5 flex max-w-3/5 min-w-0 shrink-0 cursor-grab items-center gap-1`, the grip in `text-dim`.
             Some(id) => div()
                 .id("panel-grip")
@@ -106,6 +139,7 @@ impl RenderOnce for PanelFrame {
             None => div().max_w(relative(0.6)).flex_none().min_w_0().child(title).into_any_element(),
         };
         let head = div()
+            .id("panel-head")
             .flex()
             .flex_none()
             .items_center()
@@ -116,7 +150,7 @@ impl RenderOnce for PanelFrame {
             .px(space(4.0))
             .py(space(3.0))
             .child(title)
-            .when(!self.actions.is_empty(), |this| {
+            .when(!self.actions.is_empty() || in_window, |this| {
                 this.child(
                     div()
                         .flex()
@@ -125,14 +159,25 @@ impl RenderOnce for PanelFrame {
                         .items_center()
                         .justify_end()
                         .gap(space(3.0))
-                        .children(self.actions),
+                        .children(self.actions)
+                        .children(chrome.as_ref().map(|chrome| chrome(window, cx))),
                 )
             });
+        // The title row moves the window (`data-tauri-drag-region="deep"`).
+        let head = if in_window {
+            let moving =
+                window.use_keyed_state("panel-window-moving", cx, |_, _| Moving::default()).read(cx).clone();
+            title_bar(head, &moving)
+        } else {
+            head
+        };
         let body = div().flex().flex_col().min_h_0().min_w_0().children(self.content);
         // GPUI clips to the border's outer edge, the browser inside the border: the clipping box sits inside it, so
         // content never draws over the border.
         let inside = div().flex().flex_col().size_full().min_h_0().min_w_0().overflow_hidden();
-        let inside = match (self.fit, self.panel) {
+        // A panel window's panel takes the window's height, whatever it reports.
+        let fit_panel = self.panel.filter(|_| !in_window);
+        let inside = match (self.fit, fit_panel) {
             // Title row and content at their natural heights, measured for the layout (plus the border).
             (true, Some(id)) => inside.child(
                 div().relative().flex().flex_col().flex_none().child(head).child(body).child(
@@ -156,15 +201,18 @@ impl RenderOnce for PanelFrame {
             .min_h_0()
             .min_w_0()
             .bg(rgb(color::PANEL))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(rgb(color::LINE))
+            .when(!in_window, |this| this.rounded(radius::XL).border_1().border_color(rgb(color::LINE)))
             .child(inside);
         // A wrapper without a border, so the overlay's box is exactly the frame's.
-        div().relative().flex().flex_col().size_full().min_h_0().min_w_0().child(frame).child(
-            canvas(|_, _, _| {}, move |bounds, _, window, _| corners(bounds, surface, window))
-                .absolute()
-                .inset_0(),
+        div().relative().flex().flex_col().size_full().min_h_0().min_w_0().child(frame).when(
+            !in_window,
+            |this| {
+                this.child(
+                    canvas(|_, _, _| {}, move |bounds, _, window, _| corners(bounds, surface, window))
+                        .absolute()
+                        .inset_0(),
+                )
+            },
         )
     }
 }

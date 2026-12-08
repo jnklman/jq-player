@@ -5,7 +5,9 @@
 //!
 //! Panels can be switched off and on again ([`Layout::place`], the layout menu), moved onto another panel
 //! ([`moved`]) or to an edge of the workspace ([`docked`]), the panes of a split resized ([`Layout::resize`]) and the
-//! layout reset; the result is stored with [`stored_with`]. Panel windows come later.
+//! layout reset; the result is stored with [`stored_with`]. A panel in a window of its own ([`Detached`]) keeps where
+//! the operator put the window ([`Layout::window_moved`]) and an overlay's opacity ([`Layout::set_opacity`]); the
+//! windows themselves are [`crate::panel_windows`]'.
 
 use serde_json::{Value, json};
 
@@ -86,7 +88,8 @@ impl Mode {
     }
 }
 
-const MIN_OPACITY: f64 = 0.05;
+/// The least opacity of an overlay (`MIN_OPACITY`).
+pub const MIN_OPACITY: f64 = 0.05;
 
 /// A side of a panel or of the whole workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -444,6 +447,28 @@ impl Layout {
         true
     }
 
+    /// The panel's window while it is in one.
+    pub fn window(&self, id: PanelId) -> Option<&Detached> {
+        self.windows.iter().find(|window| window.panel == id)
+    }
+
+    /// The operator moved or resized panel `id`'s window to `rect` (`x`, `y`, `width`, `height`, logical pixels;
+    /// `windowMoved`); whether anything changed.
+    pub fn window_moved(&mut self, id: PanelId, rect: [f64; 4]) -> bool {
+        let rect = rect.map(Some);
+        self.update_window(id, |window| std::mem::replace(&mut window.rect, rect) != rect)
+    }
+
+    /// An overlay's opacity, kept between [`MIN_OPACITY`] and 1 (`setOpacity`); whether anything changed.
+    pub fn set_opacity(&mut self, id: PanelId, opacity: f64) -> bool {
+        let opacity = if opacity.is_finite() { opacity.clamp(MIN_OPACITY, 1.0) } else { 1.0 };
+        self.update_window(id, |window| std::mem::replace(&mut window.opacity, opacity) != opacity)
+    }
+
+    fn update_window(&mut self, id: PanelId, change: impl FnOnce(&mut Detached) -> bool) -> bool {
+        self.windows.iter_mut().find(|window| window.panel == id).is_some_and(change)
+    }
+
     /// As stored (`Layout` of `lib/layout.svelte.ts`).
     pub fn to_json(&self) -> Value {
         fn tree(node: &Node) -> Value {
@@ -726,5 +751,22 @@ mod tests {
         assert_eq!(saved["show"]["windows"][0]["x"], 10.0);
         // Read back, the same layout.
         assert_eq!(restore(Some(&saved), Mode::Show), layout);
+    }
+
+    #[test]
+    fn a_window_takes_its_new_place_and_opacity() {
+        let mut layout = default_layout(Mode::Show);
+        assert!(!layout.window_moved(PanelId::Active, [1.0, 2.0, 3.0, 4.0]), "not in a window");
+        assert!(layout.place(PanelId::Active, Placement::Overlay));
+        assert!(layout.window_moved(PanelId::Active, [10.0, 20.0, 300.0, 200.0]));
+        assert!(!layout.window_moved(PanelId::Active, [10.0, 20.0, 300.0, 200.0]), "unchanged");
+        assert!(layout.set_opacity(PanelId::Active, 0.0));
+        let window = layout.window(PanelId::Active).unwrap();
+        assert_eq!(window.rect, [Some(10.0), Some(20.0), Some(300.0), Some(200.0)]);
+        assert_eq!(window.opacity, MIN_OPACITY);
+        // Back to the main window and out again: a new window, where the system puts it.
+        assert!(layout.place(PanelId::Active, Placement::Main));
+        assert!(layout.place(PanelId::Active, Placement::Window));
+        assert_eq!(layout.window(PanelId::Active).unwrap().rect, [None; 4]);
     }
 }

@@ -9,7 +9,10 @@ pub mod playhead;
 pub mod stopwatches;
 pub mod transport;
 
+use gpui_kit::{AnyView, App, AppContext, Entity, Window};
+
 use crate::i18n::t;
+use crate::store::Store;
 
 /// A panel of the main view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -68,6 +71,19 @@ impl PanelId {
             PanelId::Cues => Some(720.0),
             _ => None,
         }
+    }
+}
+
+/// A new view of panel `id`, for the main window's workspace or a panel window.
+pub fn view(id: PanelId, store: &Entity<Store>, window: &mut Window, cx: &mut App) -> AnyView {
+    let store = store.clone();
+    match id {
+        PanelId::Transport => cx.new(|cx| transport::Transport::new(store, cx)).into(),
+        PanelId::Cues => cx.new(|cx| cues::CueList::new(store, window, cx)).into(),
+        PanelId::Active => cx.new(|cx| active::ActiveCues::new(store, cx)).into(),
+        PanelId::Playhead => cx.new(|cx| playhead::PlayheadCue::new(store, cx)).into(),
+        PanelId::Stopwatches => cx.new(|cx| stopwatches::StopwatchesPanel::new(store, cx)).into(),
+        PanelId::Inspector => cx.new(|cx| inspector::Inspector::new(store, window, cx)).into(),
     }
 }
 

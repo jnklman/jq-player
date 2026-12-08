@@ -39,9 +39,11 @@ url = "2"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
 
-# Which key types a character on the keyboard layout (`keys::chord_of`), as the Tauri app's `key_labels.rs`.
+# Which key types a character on the keyboard layout (`keys::chord_of`), as the Tauri app's `key_labels.rs`; overlay
+# panel windows kept above other programs (`panel_windows/platform.rs`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }

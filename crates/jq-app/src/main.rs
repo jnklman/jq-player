@@ -31,6 +31,7 @@ mod model;
 mod notices;
 mod options;
 mod osc;
+mod panel_windows;
 mod panels;
 mod panes;
 mod pick;
@@ -46,46 +47,36 @@ mod theme;
 mod waveform;
 mod welcome;
 mod widgets;
+mod window_base;
 mod workspace;
-
-use std::cell::Cell;
-use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, canvas, div, px, rgb, size,
+    App, Bounds, Context, Entity, KeyDownEvent, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
-use jq_core::EscapeMode;
 
 use footer::Footer;
 use header::Header;
-use keys::{Focused, Key, Situation, global_key};
+use keys::Key;
 use model::ShowModel;
-use notices::Notices;
 use store::{Store, StoreEvent};
 use theme::{StyleExt, color, font, text};
 use welcome::Welcome;
-use widgets::DialogHost;
+use window_base::WindowBase;
 use workspace::Workspace;
 
 /// The main window: header, the panels, footer.
 struct Root {
     store: Entity<Store>,
-    /// The window's own focus, which the global keys go through (see [`keys`]); it comes back whenever the focused
-    /// element is gone, so they never stop working.
-    focus: FocusHandle,
+    /// Focus, keys, dialogs, notices (see [`window_base`]).
+    base: WindowBase,
     header: Entity<Header>,
     workspace: Entity<Workspace>,
     /// Shown in place of header, panels and footer while no show is open.
     welcome: Entity<Welcome>,
     footer: Entity<Footer>,
-    notices: Entity<Notices>,
-    /// The open dialogs, inside this view so the global keys see every key while one is open.
-    dialogs: Entity<DialogHost>,
-    /// The last focus was placed by the pointer, not by Tab (`pointerFocus` of `shortcuts.ts`).
-    pointer: Rc<Cell<bool>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,10 +120,9 @@ impl Root {
     }
 
     fn with_store(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let base = WindowBase::new(&store, true, window, cx);
         Store::watch_failures(&store, cx);
-        let dialogs = cx.new(|_| DialogHost::default());
+        panel_windows::set_main(window.window_handle(), cx);
         // Closing the window (Alt+F4, the system's caption button, the window manager) asks first where it would
         // interrupt something; the program ends from there.
         let closing = store.clone();
@@ -140,182 +130,89 @@ impl Root {
             shows::quit(&closing, window, cx);
             false
         });
-        let pointer = Rc::new(Cell::new(false));
-        let tabbing = pointer.clone();
         let subscriptions = vec![
-            // Back to the window (or to the open dialog, so Tab stays in it) when what had the focus is gone.
-            cx.on_focus_lost(window, |this, window, cx| {
-                let focus = this.dialogs.read(cx).fallback_focus().unwrap_or_else(|| this.focus.clone());
-                window.focus(&focus, cx);
-            }),
-            // The recovery question while the show has an autosave to decide on (`RecoveryDialog`).
+            // The recovery question while the show has an autosave to decide on (`RecoveryDialog`); the panel
+            // windows of the current layout.
             cx.observe_in(&store, window, |this, store, window, cx| {
-                dialogs::ask_recovery(&store, &this.dialogs, window, cx)
+                dialogs::ask_recovery(&store, &this.base.dialogs, window, cx);
+                panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
             }),
             cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| match *event {
-                StoreEvent::OpenDialog(kind) => dialogs::open(kind, store, &this.dialogs, window, cx),
-                StoreEvent::Ask => dialogs::ask_waiting(store, &this.dialogs, window, cx),
+                // Also asked for in a panel window: this window comes to the front for it (`forwardDialogs`).
+                StoreEvent::OpenDialog(kind) => {
+                    dialogs::open(kind, store, &this.base.dialogs, window, cx);
+                    window.activate_window();
+                }
+                // A question asked in the panel window the operator works in is asked there.
+                StoreEvent::Ask => {
+                    let take = if panel_windows::panel_window_active(cx) {
+                        dialogs::Take::Leave
+                    } else {
+                        dialogs::Take::All
+                    };
+                    dialogs::ask_waiting(store, &this.base.dialogs, take, window, cx)
+                }
                 _ => {}
             }),
-            // Tab is bound (gpui-base's Root moves the focus), so no key listener sees it.
-            cx.intercept_keystrokes(move |e, _, _| {
-                if e.keystroke.key == "tab" {
-                    tabbing.set(false);
-                }
-            }),
         ];
-        dialogs::ask_recovery(&store, &dialogs, window, cx);
+        dialogs::ask_recovery(&store, &base.dialogs, window, cx);
         if store.read(cx).library_import.is_some() {
-            dialogs::open(dialogs::DialogKind::LibraryImport, &store, &dialogs, window, cx);
+            dialogs::open(dialogs::DialogKind::LibraryImport, &store, &base.dialogs, window, cx);
         }
+        panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
             welcome: cx.new(|cx| Welcome::new(store.clone(), window, cx)),
             footer: cx.new(|cx| Footer::new(store.clone(), cx)),
-            notices: cx.new(|cx| Notices::new(store.clone(), cx)),
-            dialogs,
-            pointer,
+            base,
             store,
-            focus,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
-    /// turn its release into a click, and kept from everything below.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // A key field records this press.
-        if widgets::capturing(cx) {
-            return;
-        }
-        let store = self.store.read(cx);
-        // Without a show no key acts (`onKeydown`).
-        let Some(show) = store.show.as_ref() else {
-            return;
-        };
-        let settings = &show.view.settings;
-        let in_menu = window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains("PopupMenu") || context.contains("PopoverContent"));
-        let modifiers = &e.keystroke.modifiers;
-        let escape =
-            e.keystroke.key == "escape" && !(modifiers.control || modifiers.platform || modifiers.alt);
-        let closes = escape && settings.escape == EscapeMode::CloseFirst;
-        // Esc closes an open menu or popover instead of panicking if the settings say so (`escapeCloses`).
-        if closes && in_menu {
-            window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-        let dialogs = self.dialogs.read(cx);
-        // So does the topmost dialog (`dialogEscape`), if Esc closes it (a question only with an answer for Esc).
-        if closes && let Some(close) = dialogs.escape(cx) {
-            window.prevent_default();
-            cx.stop_propagation();
-            if !e.is_held {
-                close(window, cx);
-            }
-            return;
-        }
-        let in_dialog = dialogs.is_open();
-        let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
-        // A panel divider reached with Tab keeps its keys as a field does (`isTyping`); a clicked one leaves them.
-        let divider =
-            window.context_stack().iter().any(|context| context.contains(workspace::DIVIDER_CONTEXT));
-        let focused =
-            if divider && !self.pointer.get() { Focused::TextField } else { Focused::of(window, tabbed) };
-        let now = Situation {
-            mode: show.mode(),
-            focused,
-            keys: &settings.keys,
-            selected: store.selection.selected,
-            has_selection: !store.selected().is_empty(),
-            in_dialog,
-            dialog_undo: dialogs.undo().is_some(),
-            player: dialogs.space().is_some(),
-        };
-        let Some(key) = global_key(&e.keystroke, &now) else {
-            return;
-        };
-        window.prevent_default();
-        cx.stop_propagation();
-        // A held key repeats: GO only once per press.
-        if e.is_held && !key.repeats() {
-            return;
-        }
-        // The show's own keys: what the focused field holds is sent first.
-        match key {
-            Key::Save => {
-                self.header.update(cx, |header, cx| header.save(window, cx));
-                return;
-            }
-            Key::SaveAs => return shows::save_show_as(&self.store, window, cx),
-            Key::NewShow => return shows::create_show(&self.store, window, cx),
-            Key::OpenShow => return shows::open_show(&self.store, window, cx),
-            Key::Nothing => return,
-            _ => {}
-        }
-        // The topmost dialog's own keys: its player, its draft's history.
-        let dialogs = self.dialogs.read(cx);
-        match key {
-            Key::Player => {
-                if let Some(space) = dialogs.space() {
-                    space(window, cx);
-                }
-                return;
-            }
-            Key::Undo | Key::Redo if in_dialog => {
-                if let Some(undo) = dialogs.undo() {
-                    undo(key == Key::Redo, window, cx);
-                }
-                return;
-            }
-            _ => {}
-        }
-        self.store.update(cx, |store, cx| match key {
-            Key::Act(action) | Key::Step(action) => store.act(action),
-            Key::Move(to, extend) => store.move_selection(to, extend, cx),
-            Key::Delete => commands::remove(store, false, cx),
-            Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
-            Key::Copy => commands::copy(store, cx),
-            Key::Cut => commands::remove(store, true, cx),
-            Key::Paste(linked) => commands::paste(store, linked, cx),
-            Key::SelectAll => commands::select_every_cue(store, cx),
-            Key::Undo => commands::undo(store, false, cx),
-            Key::Redo => commands::undo(store, true, cx),
-            Key::Player | Key::Save | Key::SaveAs | Key::NewShow | Key::OpenShow | Key::Nothing => {}
-        });
-        // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
-        if key == Key::Act(jq_core::Action::Panic) && focused == Focused::TextField {
-            window.focus(&self.focus, cx);
+        if let Some(key) = self.base.on_key(&self.store, e, window, cx) {
+            self.main_key(key, window, cx);
         }
     }
+
+    /// The keys that belong to the main window (also pressed in a panel window); what the focused field holds is
+    /// sent first.
+    fn main_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            Key::Save => self.header.update(cx, |header, cx| header.save(window, cx)),
+            Key::SaveAs => shows::save_show_as(&self.store, window, cx),
+            Key::NewShow => shows::create_show(&self.store, window, cx),
+            Key::OpenShow => shows::open_show(&self.store, window, cx),
+            _ => {}
+        }
+    }
+}
+
+/// Runs a key that belongs to the main window, pressed in another window (`runInMain`): the main window comes to the
+/// front for the ones that pick a file.
+pub fn run_in_main(key: Key, cx: &mut App) {
+    let Some(main) = panel_windows::main_window(cx).and_then(|main| main.downcast::<gpui_kit::base::Root>())
+    else {
+        return;
+    };
+    let _ = main.update(cx, |root, window, cx| {
+        let Ok(view) = root.view().clone().downcast::<Root>() else {
+            return;
+        };
+        if key != Key::Save {
+            window.activate_window();
+        }
+        view.update(cx, |view, cx| view.main_key(key, window, cx));
+    });
 }
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Before anything inside is built: the buttons' focus rings follow it.
-        widgets::track_input(window, cx);
-        widgets::track_focus_moves(window, cx);
-        let tips = widgets::tip_layer(window, cx);
-        // Every press, wherever it lands (also on a dialog's overlay, which hides this view from the pointer).
-        let pointer = self.pointer.clone();
-        let presses = canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        pointer.set(true);
-                        widgets::pointer_pressed(window, cx);
-                    }
-                })
-            },
-        )
-        .absolute()
-        .size_0();
+        WindowBase::track(window, cx);
+        let layers = self.base.layers(window, cx);
         div()
             .size_full()
             .flex()
@@ -324,7 +221,7 @@ impl Render for Root {
             .text_color(rgb(color::FOREGROUND))
             .font_family(font::SANS)
             .text(text::SM)
-            .track_focus(&self.focus)
+            .track_focus(&self.base.focus)
             .capture_key_down(cx.listener(Self::on_key))
             .map(|this| {
                 if self.store.read(cx).show.is_some() {
@@ -336,10 +233,7 @@ impl Render for Root {
                     this.child(self.welcome.clone())
                 }
             })
-            .child(self.notices.clone())
-            .child(self.dialogs.clone())
-            .child(tips)
-            .child(presses)
+            .children(layers)
     }
 }
 
@@ -377,8 +271,14 @@ fn main() {
             }
         })
         .detach();
-        // The window closes itself on Windows (its close button is the system's caption button): then the app ends.
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        // The main window closes itself on Windows (its close button is the system's caption button): then the app
+        // ends. A panel window closing leaves it running.
+        cx.on_window_closed(|cx, closed| {
+            if panel_windows::main_window(cx).is_none_or(|main| main.window_id() == closed) {
+                cx.quit();
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }
@@ -905,5 +805,142 @@ mod tests {
         cx.run_until_parked();
         let chosen = chosen.borrow().clone().flatten().expect("an answer");
         assert!(chosen.values().all(|choice| *choice == OnClash::Skip) && chosen.len() == 2);
+    }
+
+    /// The panel windows open (another window than the main one).
+    fn panel_windows(cx: &mut TestAppContext, main: AnyWindowHandle) -> Vec<AnyWindowHandle> {
+        cx.update(|cx| cx.windows()).into_iter().filter(|window| *window != main).collect()
+    }
+
+    /// Lets the windows follow a layout stored meanwhile: the requests (storing it) are taken first, so the tasks
+    /// waiting for their replies end.
+    fn settle(cx: &mut TestAppContext, rx: &Receiver<Request>) -> Vec<String> {
+        let sent = requests(rx);
+        cx.run_until_parked();
+        sent
+    }
+
+    fn place(
+        cx: &mut TestAppContext,
+        store: &Entity<Store>,
+        id: crate::panels::PanelId,
+        to: crate::layout::Placement,
+    ) {
+        store.update(cx, |store, cx| store.change_layout(|layout| layout.place(id, to), cx));
+    }
+
+    /// A panel put into a window of its own opens one, with the window menu in its title row; the keys work there as
+    /// in the main window; "Back to the main window" closes it and puts the panel back, and so does closing the window.
+    #[gpui_kit::test]
+    fn a_panel_goes_into_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
+        use crate::layout::Placement;
+        use crate::panels::PanelId;
+
+        let (main, store, rx) = open(cx);
+        place(cx, &store, PanelId::Active, Placement::Window);
+        settle(cx, &rx);
+        let opened = panel_windows(cx, main);
+        assert_eq!(opened.len(), 1, "one panel window");
+        let panel = opened[0];
+        cx.update_window(panel, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("window-menu").is_some(), "the window menu in the title row");
+            window.press("space", cx);
+            window.click("window-menu", cx);
+            window.render_frame(cx);
+            window.click("window-back", cx);
+        })
+        .unwrap();
+        assert_eq!(settle(cx, &rx)[0], format!("{:?}", Action::Go));
+        assert!(panel_windows(cx, main).is_empty(), "the window closed");
+        assert_eq!(store.read_with(cx, |store, _| store.layout.placement(PanelId::Active)), Placement::Main);
+
+        place(cx, &store, PanelId::Active, Placement::Window);
+        settle(cx, &rx);
+        let panel = panel_windows(cx, main)[0];
+        cx.update_window(panel, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("window-Close", cx);
+        })
+        .unwrap();
+        settle(cx, &rx);
+        assert!(panel_windows(cx, main).is_empty());
+        assert_eq!(store.read_with(cx, |store, _| store.layout.placement(PanelId::Active)), Placement::Main);
+    }
+
+    /// Without a show no panel window stays open.
+    #[gpui_kit::test]
+    fn panel_windows_close_with_the_show(cx: &mut TestAppContext) {
+        use crate::layout::Placement;
+        use crate::panels::PanelId;
+
+        let (main, store, rx) = open(cx);
+        place(cx, &store, PanelId::Stopwatches, Placement::Window);
+        settle(cx, &rx);
+        assert_eq!(panel_windows(cx, main).len(), 1);
+        store.update(cx, |store, cx| {
+            store.set_show(None, cx);
+            cx.notify();
+        });
+        settle(cx, &rx);
+        assert!(panel_windows(cx, main).is_empty(), "closed with the show");
+    }
+
+    /// A question asked while a panel window has the keyboard is asked there; the main window asks the others.
+    #[gpui_kit::test]
+    fn a_question_is_asked_in_the_active_panel_window(cx: &mut TestAppContext) {
+        use crate::dialogs::question::{Answer, Ask};
+        use crate::layout::Placement;
+        use crate::panels::PanelId;
+
+        let (main, store, rx) = open(cx);
+        place(cx, &store, PanelId::Cues, Placement::Window);
+        settle(cx, &rx);
+        let panel = panel_windows(cx, main)[0];
+        cx.update_window(panel, |_, window, _| window.activate_window()).unwrap();
+        cx.run_until_parked();
+        let question = Ask {
+            title: "Delete?".into(),
+            text: "Text".into(),
+            answers: vec![Answer::focused("OK".into())],
+            escape: None,
+        };
+        let _answer = store.update(cx, |store, cx| store.ask(question, cx));
+        cx.run_until_parked();
+        let asked_in = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("question").is_some()
+            })
+            .unwrap()
+        };
+        assert!(asked_in(cx, panel), "asked in the panel window");
+        assert!(!asked_in(cx, main));
+    }
+
+    /// An overlay's window lets through what lies behind it: gpui-component's root background is taken away (and put
+    /// back for a normal window).
+    #[gpui_kit::test]
+    fn an_overlay_has_no_root_background(cx: &mut TestAppContext) {
+        use crate::layout::Placement;
+        use crate::panels::PanelId;
+
+        if !panel_windows::OVERLAYS {
+            return;
+        }
+        let (main, store, rx) = open(cx);
+        let background = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+            cx.update_window(window, |_, window, cx| {
+                gpui_kit::base::Root::update(window, cx, |root, _, _| root.style().background.clone())
+            })
+            .unwrap()
+        };
+        place(cx, &store, PanelId::Active, Placement::Overlay);
+        settle(cx, &rx);
+        let panel = panel_windows(cx, main)[0];
+        assert_eq!(background(cx, panel), Some(gpui_kit::transparent_black().into()));
+        place(cx, &store, PanelId::Active, Placement::Window);
+        settle(cx, &rx);
+        assert_eq!(background(cx, panel), Some(rgb(color::BACKGROUND).into()));
     }
 }
