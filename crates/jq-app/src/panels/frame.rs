@@ -1,7 +1,8 @@
 //! The frame of a panel (`app/src/components/layout/PanelFrame.svelte`): title row, optionally with actions on the
 //! right, over the content, which handles its own scrolling. The title keeps its width (up to 3/5 of the row).
 //! With `fit`, the content keeps its natural height and the layout gives the panel that much room (it reports the
-//! height to the workspace). A frame that is the workspace's panel ([`PanelFrame::panel`]) is moved by its title
+//! height to the workspace); where even that is not there (a low panel window, a very small main window), it scrolls
+//! in a scroll area the frame brings along. A frame that is the workspace's panel ([`PanelFrame::panel`]) is moved by its title
 //! while the layout is edited: the title then has the grip in front and the tooltip.
 //!
 //! In a panel window ([`crate::panel_windows`]) the frame fills the window: square and without a border (the system
@@ -13,13 +14,15 @@
 //! paints the outside of each corner in the surface behind it (the window's background, a dialog's card: `on`) and
 //! draws the border's arc again ([`corners`]).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, CursorStyle, FontWeight, Global, MouseButton, PathBuilder, Pixels, SharedString,
-    Window, WindowId, canvas, div, point, px, relative, rgb,
+    AnyElement, App, Bounds, CursorStyle, FontWeight, Global, MouseButton, PathBuilder, Pixels, ScrollHandle,
+    SharedString, Window, WindowId, canvas, div, point, px, relative, rgb,
 };
 
 use crate::assets::Icon;
@@ -27,7 +30,7 @@ use crate::header::drag::{Moving, title_bar};
 use crate::i18n::t;
 use crate::panels::PanelId;
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{Side, Tip, TipExt, icon};
+use crate::widgets::{HoverBar, Side, Tip, TipExt, icon, scroll_scope, smooth_wheel};
 use crate::workspace;
 
 /// What a panel window puts at the end of its panel's title row.
@@ -57,6 +60,15 @@ fn chrome_of(window: &Window, cx: &App) -> Option<Chrome> {
 pub fn in_panel_window(window: &Window, cx: &App) -> bool {
     cx.try_global::<Chromes>()
         .is_some_and(|chromes| chromes.0.contains_key(&window.window_handle().window_id()))
+}
+
+/// The scroll area of a frame with `fit`, kept between frames.
+#[derive(Default)]
+struct FitScroll {
+    handle: ScrollHandle,
+    bar: HoverBar,
+    /// The title row's height, as last laid out.
+    head: Rc<Cell<f32>>,
 }
 
 #[derive(IntoElement)]
@@ -183,22 +195,64 @@ impl RenderOnce for PanelFrame {
         let inside = div().flex().flex_col().size_full().min_h_0().min_w_0().overflow_hidden();
         // A panel window's panel takes the window's height, whatever it reports.
         let fit_panel = self.panel.filter(|_| !in_window);
-        let inside = match (self.fit, fit_panel) {
-            // Title row and content at their natural heights, measured for the layout (plus the border).
-            (true, Some(id)) => inside.child(
-                div().relative().flex().flex_col().flex_none().child(head).child(body).child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            workspace::report_fit(id, f32::from(bounds.size.height) + 2.0, cx)
-                        },
-                        |_, _, _, _| {},
-                    )
+        let inside = if self.fit {
+            // Title row and content at their natural heights, measured for the layout (plus the border); the content
+            // scrolls where the panel gets less.
+            let area = window.use_keyed_state("panel-fit-scroll", cx, |_, _| FitScroll::default());
+            let (handle, head_height) = {
+                let area = area.read(cx);
+                (area.handle.clone(), area.head.clone())
+            };
+            let bar = area.read(cx).bar.scrollbar(&handle, Instant::now());
+            let measured_head = head_height.clone();
+            let head = div().relative().flex_none().child(head).child(
+                canvas(move |bounds, _, _| measured_head.set(f32::from(bounds.size.height)), |_, _, _, _| {})
                     .absolute()
                     .inset_0(),
-                ),
-            ),
-            (true, None) => inside.child(head).child(body),
-            (false, _) => inside.child(head).child(body.flex_1()),
+            );
+            let content = div().relative().flex().flex_col().child(body).children(fit_panel.map(|id| {
+                canvas(
+                    move |bounds, _, cx| {
+                        workspace::report_fit(id, head_height.get() + f32::from(bounds.size.height) + 2.0, cx)
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            }));
+            let scroller = scroll_scope(
+                &handle,
+                div()
+                    .id("panel-fit-rows")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&handle)
+                    .child(content),
+            );
+            let (hover, press, release, release_out) = (area.clone(), area.clone(), area.clone(), area);
+            let scrolling = div()
+                .id("panel-fit-area")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(smooth_wheel("panel-fit-wheel", &handle))
+                .child(scroller)
+                .children(bar)
+                .on_hover(move |hovered: &bool, _, cx| {
+                    hover.update(cx, |area, cx| area.bar.hover(*hovered, cx))
+                })
+                // In the capture phase: the controls and the scrollbar take their own presses.
+                .capture_any_mouse_down(move |_, _, cx| press.update(cx, |area, cx| area.bar.press(true, cx)))
+                .capture_any_mouse_up(move |_, _, cx| {
+                    release.update(cx, |area, cx| area.bar.press(false, cx))
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    release_out.update(cx, |area, cx| area.bar.press(false, cx))
+                });
+            inside.child(head).child(scrolling)
+        } else {
+            inside.child(head).child(body.flex_1())
         };
         let frame = div()
             .flex()
@@ -259,5 +313,59 @@ fn corners(bounds: Bounds<Pixels>, surface: u32, window: &mut Window) {
         if let Ok(path) = arc.build() {
             window.paint_path(path, rgb(color::LINE));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{Context, ScrollDelta, ScrollEvent, TestAppContext, TestSupportExt};
+
+    use super::*;
+
+    /// A fit panel given less room than its content needs.
+    struct Short;
+
+    impl Render for Short {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let content = div().id("content").test_support().h(px(200.0));
+            div()
+                .w(px(300.0))
+                .h(px(120.0))
+                .flex()
+                .flex_col()
+                .child(PanelFrame::new("Transport").panel(PanelId::Transport).fit().child(content))
+        }
+    }
+
+    /// Where the room is short, the content scrolls instead of being cut off, and the layout still learns its
+    /// natural height (the title row's, the content's and the border).
+    #[gpui_kit::test]
+    fn a_short_fit_panel_scrolls_and_reports_its_natural_height(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let (_, window) = cx.add_window_view(|_, _| Short);
+        let top = window.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("content").bounds().origin.y
+        });
+        // The content starts under the frame's 1 px border and the title row.
+        let head = f32::from(top) - 1.0;
+        assert!(head > 0.0);
+        let reported = window.update(|_, cx| workspace::reported_fit(PanelId::Transport, cx));
+        assert_eq!(reported, Some(head + 200.0 + 2.0));
+
+        let at =
+            window.update(|window, _| window.find("content").bounds().origin + point(px(10.0), px(10.0)));
+        window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+        window.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-40.0))),
+            ..Default::default()
+        });
+        let moved = window.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("content").bounds().origin.y
+        });
+        assert_eq!(top - moved, px(40.0));
     }
 }

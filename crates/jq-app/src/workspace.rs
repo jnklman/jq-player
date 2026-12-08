@@ -85,6 +85,12 @@ pub fn report_fit(id: PanelId, height: f32, cx: &mut App) {
     }
 }
 
+/// The natural height panel `id` last reported.
+#[cfg(test)]
+pub fn reported_fit(id: PanelId, cx: &App) -> Option<f32> {
+    cx.try_global::<Arrange>()?.fit.get(&id).copied()
+}
+
 /// Where a dragged panel would land, and the box it is shown over.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drop {
