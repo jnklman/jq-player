@@ -12,10 +12,13 @@
 //! - The mouse wheel scrolls, or moves the selection or the playhead one cue per notch (`settings.wheel`);
 //!   Ctrl + wheel always scrolls.
 //!
+//! - In edit mode rows are moved by their handle and audio files dropped onto the list become sound cues where they
+//!   are dropped ([`drag`]).
+//!
 //! The header stays above the scrolling rows instead of sticking inside them; the list does not scroll sideways
-//! (the layout gives the panel the rows' least width). Context menu and drag and drop are later steps: the rows'
-//! handles are there, the list builds nothing that stands in their way.
+//! (the layout gives the panel the rows' least width).
 
+pub mod drag;
 pub mod grid;
 pub mod menu;
 pub mod rows;
@@ -23,28 +26,38 @@ pub mod status;
 pub mod toolbar;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, DispatchPhase, ElementId, Entity, HitboxBehavior, MouseButton, Pixels, ScrollDelta,
-    ScrollEvent, Size, Subscription, TestSupportExt, Window, canvas, div, point, px, size,
+    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity, HitboxBehavior,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Size, Subscription,
+    TestSupportExt, Window, anchored, canvas, deferred, div, point, px, size,
 };
+use jq_backend::session::EditOp;
 use jq_core::{Action, SelectionMode, WheelMode};
-use jq_show::CueId;
+use jq_show::{Cue, CueId};
 
-use self::grid::{BOTTOM, CUE_ROW, SCENE_ROW};
-use self::rows::{CueLook, Relations, SceneLook, is_scene};
+use self::drag::{FileDrag, FileDrop, FilesLook};
+use self::grid::{BOTTOM, CUE_ROW, HEADER, SCENE_ROW};
+use self::rows::{CueLook, Hooks, Phase, Relations, SceneLook, is_scene};
 use self::toolbar::Toolbar;
 use super::PanelId;
-use super::frame::PanelFrame;
+use super::frame::{PanelFrame, in_panel_window};
+use crate::commands;
+use crate::commands::Place;
+use crate::i18n::t;
 use crate::layout::Mode;
+use crate::model::ShowModel;
 use crate::selection::Move;
 use crate::store::{Scroll, Store, StoreEvent};
 use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for};
 
+/// The dragged row and the cover over the window: above menus, tooltips and notices.
+const DRAG_PRIORITY: usize = 400;
 /// How many rows after the playhead's the list keeps in view (`ROW_OFFSET`).
 const FOLLOW_ROWS: usize = 3;
 /// Wheel travel per step in the wheel's selection and playhead modes (`WHEEL_STEP_PX`).
@@ -53,25 +66,48 @@ const WHEEL_STEP: f32 = 40.0;
 const REVEAL_BELOW: f32 = 12.0;
 const REVEAL_AIR: f32 = 4.0;
 
-/// The rows' places, from the list alone; built again with each new view.
+/// A row's height.
+fn row_height(cue: &Cue) -> f32 {
+    if is_scene(cue) { SCENE_ROW } else { CUE_ROW }
+}
+
+/// In [`Places::order`], the row that is no cue of the list: where audio files dragged over the list would go.
+const FILES: usize = usize::MAX;
+
+/// The rows' places, from the list alone; built again with each new view, and while rows are shown in another
+/// order (a drag, a drop waiting for the show's answer). Rows are counted as shown (`order`), the end row last.
 struct Places {
     revision: u64,
+    /// The list's length.
+    len: usize,
+    /// Shown in another order than the list's.
+    reordered: bool,
+    /// The list index of each row shown, in order.
+    order: Vec<usize>,
+    /// Where each cue of the list is shown (`None`: hidden, a dragged group's other cues).
+    shown: Vec<Option<usize>>,
+    /// The rows shown.
     count: usize,
     sizes: Rc<Vec<Size<Pixels>>>,
     /// Where each row starts, the end row's included.
     tops: Vec<f32>,
     /// The rows of scene markers.
     scenes: Vec<usize>,
+    /// By list index.
     relations: Rc<Relations>,
 }
 
 impl Places {
-    fn of(list: &[jq_show::Cue], revision: u64) -> Self {
-        let heights: Vec<f32> = list
-            .iter()
-            .map(|cue| if is_scene(cue) { SCENE_ROW } else { CUE_ROW })
-            .chain(std::iter::once(CUE_ROW + BOTTOM))
-            .collect();
+    fn of(list: &[Cue], order: Option<Vec<usize>>, revision: u64) -> Self {
+        let reordered = order.is_some();
+        let order = order.unwrap_or_else(|| (0..list.len()).collect());
+        let mut shown = vec![None; list.len()];
+        for (at, &i) in order.iter().enumerate().filter(|&(_, &i)| i != FILES) {
+            shown[i] = Some(at);
+        }
+        let height = |i: usize| if i == FILES { CUE_ROW } else { row_height(&list[i]) };
+        let heights: Vec<f32> =
+            order.iter().map(|&i| height(i)).chain(std::iter::once(CUE_ROW + BOTTOM)).collect();
         let mut tops = Vec::with_capacity(heights.len());
         let mut top = 0.0;
         for height in &heights {
@@ -80,10 +116,19 @@ impl Places {
         }
         Self {
             revision,
-            count: list.len(),
+            len: list.len(),
+            reordered,
+            count: order.len(),
             sizes: Rc::new(heights.iter().map(|&height| size(px(0.0), px(height))).collect()),
             tops,
-            scenes: list.iter().enumerate().filter(|(_, cue)| is_scene(cue)).map(|(i, _)| i).collect(),
+            scenes: order
+                .iter()
+                .enumerate()
+                .filter(|&(_, &i)| i != FILES && is_scene(&list[i]))
+                .map(|(at, _)| at)
+                .collect(),
+            shown,
+            order,
             relations: Rc::new(Relations::of(list)),
         }
     }
@@ -134,6 +179,41 @@ pub fn scroll_delta(top: f32, height: f32, viewport: f32, cover: f32, below: f32
     }
 }
 
+/// Rows being moved by a handle (see [`drag`]).
+struct RowDrag {
+    /// The cue whose handle was pressed; its row is the gap.
+    pressed: CueId,
+    /// The cues that move, in list order.
+    moving: Vec<CueId>,
+    /// The pointer at the press and now (window).
+    from: Point<Pixels>,
+    at: Point<Pixels>,
+    /// The pressed row's top left at the press (window), and its width.
+    origin: Point<Pixels>,
+    width: Pixels,
+    /// Past the tolerance: the rows move.
+    started: bool,
+    /// Where among the cues that stay the moving ones go, and where they were.
+    slot: usize,
+    start: usize,
+}
+
+impl RowDrag {
+    /// The count of a group (`data-drag-count`).
+    fn label(&self) -> Option<String> {
+        (self.moving.len() > 1).then(|| t!("status.cues", count = self.moving.len()))
+    }
+
+    /// The list's indices in the order shown: the cues that stay with the gap at its slot; the others moving hidden.
+    fn order(&self, show: &ShowModel) -> Option<Vec<usize>> {
+        let pressed = show.position(self.pressed)?;
+        let mut order: Vec<usize> =
+            (0..show.cues().len()).filter(|&i| !self.moving.contains(&show.cues()[i].id)).collect();
+        order.insert(self.slot.min(order.len()), pressed);
+        Some(order)
+    }
+}
+
 pub struct CueList {
     store: Entity<Store>,
     toolbar: Entity<Toolbar>,
@@ -151,6 +231,25 @@ pub struct CueList {
     wheel: Rc<Cell<f32>>,
     /// When the scrollbar shows.
     bar: HoverBar,
+    /// Rows being moved.
+    drag: Option<RowDrag>,
+    /// The order shown after a move until the show's answer arrives (its revision then).
+    moved: Option<(u64, Vec<CueId>)>,
+    /// Rows sliding to their new places.
+    shifts: drag::Shifts,
+    /// The last frame a row drag scrolled the list.
+    scrolled_at: Option<Instant>,
+    /// Audio files dragged over the window (edit mode).
+    files: FileDrop,
+    /// Where the row standing for the files over the list is: its slot among the rows (as a row drag's gap's).
+    files_at: Option<usize>,
+    /// Files let go over the list: where they go and what their row shows, until their cues are shown (or nothing is
+    /// added), and which drop it was.
+    dropped: Option<(usize, FilesLook, u64)>,
+    drops: u64,
+    /// Where the rows were drawn (window).
+    rows_bounds: Rc<Cell<Bounds<Pixels>>>,
+    hooks: Hooks,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -165,9 +264,19 @@ impl CueList {
                     cx.notify();
                 }
             }),
+            // The window lost the focus (Alt+Tab): no release comes, so the drag ends here, moving nothing.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() && this.drag.is_some() {
+                    this.cancel_drag(cx);
+                }
+            }),
         ];
+        let this = cx.entity().downgrade();
+        let grab: rows::Grab = Rc::new(move |id, at, _, cx| {
+            let _ = this.update(cx, |this, cx| this.press_handle(id, at, cx));
+        });
         Self {
-            store,
+            store: store.clone(),
             toolbar,
             list: VirtualListScrollHandle::new(),
             places: None,
@@ -177,22 +286,353 @@ impl CueList {
             most: Rc::default(),
             wheel: Rc::default(),
             bar: HoverBar::default(),
+            drag: None,
+            moved: None,
+            shifts: drag::Shifts::default(),
+            scrolled_at: None,
+            files: FileDrop::default(),
+            files_at: None,
+            dropped: None,
+            drops: 0,
+            rows_bounds: Rc::default(),
+            hooks: Hooks { store, grab, suppress_click: Rc::default() },
             _subscriptions: subscriptions,
         }
     }
 
     fn update_places(&mut self, cx: &Context<Self>) {
+        self.place_files(Instant::now(), cx);
         let store = self.store.read(cx);
         let Some(show) = store.show.as_ref() else {
             self.places = None;
+            self.drag = None;
+            self.moved = None;
+            self.files.drag = None;
+            self.dropped = None;
+            self.files_at = None;
             return;
         };
+        // Any new view replaces the order shown after a move.
+        if self.moved.as_ref().is_some_and(|(revision, _)| *revision != show.revision) {
+            self.moved = None;
+        }
+        // Show mode, or a moving cue gone: the drag ends.
+        let editing = show.mode() == Mode::Edit;
         if self
-            .places
+            .drag
             .as_ref()
-            .is_none_or(|places| places.revision != show.revision || places.count != show.cues().len())
+            .is_some_and(|drag| !editing || drag.moving.iter().any(|&id| show.position(id).is_none()))
         {
-            self.places = Some(Places::of(show.cues(), show.revision));
+            self.drag = None;
+            self.shifts.clear();
+        }
+        if !editing {
+            self.files.drag = None;
+        }
+        let order = match (&self.drag, &self.moved) {
+            (Some(drag), _) if drag.started => drag.order(show),
+            (_, Some((_, ids))) => ids.iter().map(|&id| show.position(id)).collect(),
+            _ => None,
+        };
+        let order = match self.files_at {
+            Some(slot) => {
+                let mut order = order.unwrap_or_else(|| (0..show.cues().len()).collect());
+                order.insert(slot.min(order.len()), FILES);
+                Some(order)
+            }
+            None => order,
+        };
+        if order.is_some()
+            || self.places.as_ref().is_none_or(|places| {
+                places.reordered || places.revision != show.revision || places.len != show.cues().len()
+            })
+        {
+            self.places = Some(Places::of(show.cues(), order, show.revision));
+        }
+    }
+
+    /// How far the list is scrolled down.
+    fn scrolled(&self) -> f32 {
+        -f32::from(self.list.offset().y)
+    }
+
+    /// Scrolls to `to` (clamped), ending a glide.
+    fn scroll_to(&mut self, to: f32) {
+        let most = self.places.as_ref().map_or(0.0, |places| places.total())
+            - f32::from(self.rows_bounds.get().size.height);
+        self.glider.borrow_mut().cancel();
+        self.list.set_offset(point(self.list.offset().x, px(-to.clamp(0.0, most.max(0.0)))));
+    }
+
+    /// A press on the handle of `id`'s row: a drag once the pointer travels (edit mode).
+    fn press_handle(&mut self, id: CueId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let (Some(show), Some(places)) = (store.show.as_ref(), self.places.as_ref()) else {
+            return;
+        };
+        let Some(i) = show.position(id).filter(|_| show.mode() == Mode::Edit) else {
+            return;
+        };
+        let Some(shown) = places.shown[i] else {
+            return;
+        };
+        let list = show.cues();
+        let moving = drag::dragged(list, &store.selection, id);
+        let rows = self.rows_bounds.get();
+        let scrolled = self.scrolled();
+        // The scene marker stuck over the top is drawn there, not in its place.
+        let top = match places.stuck(scrolled) {
+            Some((stuck, at, _)) if stuck == shown => at,
+            _ => places.tops[shown] - scrolled,
+        };
+        let slot = list[..i].iter().filter(|cue| !moving.contains(&cue.id)).count();
+        self.drag = Some(RowDrag {
+            pressed: id,
+            moving,
+            from: at,
+            at,
+            origin: point(rows.origin.x, rows.origin.y + px(top)),
+            width: rows.size.width,
+            started: false,
+            slot,
+            start: slot,
+        });
+        cx.notify();
+    }
+
+    /// The pointer moved while a handle is pressed (`pressed`: the left button still is).
+    fn pointer_moved(&mut self, at: Point<Pixels>, pressed: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        // Let go where the window did not hear it: nothing moves.
+        if !pressed {
+            self.cancel_drag(cx);
+            return;
+        }
+        if !drag.started {
+            if ((at - drag.from).magnitude() as f32) < drag::TOLERANCE {
+                return;
+            }
+            drag.started = true;
+            self.hooks.suppress_click.set(true);
+            crate::widgets::hide_tips(window, cx);
+        }
+        drag.at = at;
+        self.place_gap(Instant::now(), cx);
+        cx.notify();
+    }
+
+    /// Moves the gap to where the pointer is, the rows between sliding.
+    fn place_gap(&mut self, now: Instant, cx: &App) {
+        let store = self.store.read(cx);
+        let (Some(show), Some(drag)) = (store.show.as_ref(), self.drag.as_mut()) else {
+            return;
+        };
+        let list = show.cues();
+        let Some(pressed) = show.position(drag.pressed) else {
+            return;
+        };
+        let rows = self.rows_bounds.get();
+        let y = f32::from(drag.at.y - rows.origin.y) - f32::from(self.list.offset().y);
+        let stay = list.iter().filter(|cue| !drag.moving.contains(&cue.id)).map(row_height);
+        let slot = drag::slot_at(stay, row_height(&list[pressed]), y);
+        if slot == drag.slot {
+            return;
+        }
+        if !cx.reduce_motion() {
+            let tops = |drag: &RowDrag| -> HashMap<CueId, f32> {
+                let mut top = 0.0;
+                let mut tops = HashMap::new();
+                for i in drag.order(show).unwrap_or_default() {
+                    tops.insert(list[i].id, top);
+                    top += row_height(&list[i]);
+                }
+                tops
+            };
+            let before = tops(drag);
+            drag.slot = slot;
+            self.shifts.start(&before, &tops(drag), now);
+        }
+        drag.slot = slot;
+    }
+
+    /// The handle let go: the cues go to the gap (a single cue only if it moved, a group always) as one move, shown
+    /// in their new order until the show's answer arrives.
+    fn released(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        self.shifts.clear();
+        cx.notify();
+        if !drag.started || (drag.moving.len() == 1 && drag.slot == drag.start) {
+            return;
+        }
+        let Some(show) = self.store.read(cx).show.as_ref() else {
+            return;
+        };
+        let ids: Vec<CueId> = show.cues().iter().map(|cue| cue.id).collect();
+        self.moved = Some((show.revision, drag::moved_order(&ids, &drag.moving, drag.slot)));
+        let this = cx.entity().downgrade();
+        let op = EditOp::Move { ids: drag.moving, to: drag.slot };
+        self.store.update(cx, |store, cx| {
+            store.edit_or(
+                op,
+                |_, _| {},
+                move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.moved = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
+    }
+
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        self.drag = None;
+        self.shifts.clear();
+        cx.notify();
+    }
+
+    /// The list's indices in the order shown without a drag: the list's, or after a move until the show's answer.
+    fn base_order(&self, show: &ShowModel) -> Vec<usize> {
+        self.moved
+            .as_ref()
+            .and_then(|(_, ids)| ids.iter().map(|&id| show.position(id)).collect())
+            .unwrap_or_else(|| (0..show.cues().len()).collect())
+    }
+
+    /// Where files over the list go: their slot among the rows shown (the index they get), found as a row drag's
+    /// gap's is ([`drag::slot_at`]), so the row standing for them stays put while the pointer is over it.
+    fn files_slot(&self, cx: &App) -> Option<usize> {
+        if let Some((slot, _, _)) = &self.dropped {
+            return Some(*slot);
+        }
+        if self.drag.is_some() {
+            return None;
+        }
+        let at = self.files.over()?;
+        let list = self.store.read(cx).show.as_ref()?.cues();
+        let order = self.base_order(self.store.read(cx).show.as_ref()?);
+        let y = f32::from(at.y - self.rows_bounds.get().origin.y) + self.scrolled();
+        Some(drag::slot_at(order.iter().map(|&i| row_height(&list[i])), CUE_ROW, y))
+    }
+
+    /// Moves the row standing for the files to where the pointer is (or takes it away), the rows between sliding.
+    fn place_files(&mut self, now: Instant, cx: &App) {
+        let slot = self.files_slot(cx);
+        if slot == self.files_at {
+            return;
+        }
+        if !cx.reduce_motion()
+            && let Some(show) = self.store.read(cx).show.as_ref()
+        {
+            let (list, order) = (show.cues(), self.base_order(show));
+            let tops = |files: Option<usize>| -> HashMap<CueId, f32> {
+                let mut top = 0.0;
+                let mut tops = HashMap::new();
+                for (at, &i) in order.iter().enumerate() {
+                    if files == Some(at) {
+                        top += CUE_ROW;
+                    }
+                    tops.insert(list[i].id, top);
+                    top += row_height(&list[i]);
+                }
+                tops
+            };
+            let (before, after) = (tops(self.files_at), tops(slot));
+            self.shifts.start(&before, &after, now);
+        }
+        self.files_at = slot;
+    }
+
+    /// Files let go over the list become sound cues where they are, the first selected and shown; the row standing
+    /// for them stays until they are shown (in the same update, so both never show), or goes when nothing is added.
+    fn files_dropped(&mut self, files: FileDrag, _: &mut Window, cx: &mut Context<Self>) {
+        self.files.drag = Some(files);
+        let slot = self.files_slot(cx);
+        let (Some(slot), Some(files)) = (slot, self.files.drag.take()) else {
+            return;
+        };
+        self.drops += 1;
+        let drop = self.drops;
+        self.dropped = Some((slot, files.look(), drop));
+        let this = cx.entity().downgrade();
+        let shown = {
+            let this = this.clone();
+            move |cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
+            }
+        };
+        let place = Place { index: Some(slot), group: None };
+        let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
+        cx.spawn(async move |_, cx| {
+            added.await;
+            let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
+        })
+        .detach();
+    }
+
+    /// The cues of drop `drop` are shown, or nothing was added: its row goes (the rows below stay where they are).
+    fn files_landed(&mut self, drop: u64, cx: &mut Context<Self>) {
+        if self.dropped.as_ref().is_some_and(|(_, _, each)| *each == drop) {
+            self.dropped = None;
+            self.files_at = None;
+            self.shifts.clear();
+            cx.notify();
+        }
+    }
+
+    /// Scrolls while a drag is near the list's top or bottom edge (rows: SortableJS's auto-scroll; files: faster
+    /// closer to the edge), every frame, also while the pointer holds still; rows sliding ask for frames too.
+    fn drag_frame(&mut self, now: Instant, window: &mut Window, cx: &Context<Self>) {
+        if self.shifts.settle(now) {
+            window.request_animation_frame();
+        }
+        let Some(places) = self.places.as_ref() else {
+            return;
+        };
+        let rows = self.rows_bounds.get();
+        let (top, bottom) = (f32::from(rows.top()) - HEADER, f32::from(rows.bottom()));
+        let scrolled = self.scrolled();
+        let most = (places.total() - f32::from(rows.size.height)).max(0.0);
+        let step = match (&self.drag, self.files.over()) {
+            (Some(drag), _) if drag.started => {
+                let beside = drag.at.x >= rows.left() && drag.at.x <= rows.right();
+                let direction = if beside {
+                    drag::auto_scroll(top, bottom, f32::from(drag.at.y), scrolled, most)
+                } else {
+                    0.0
+                };
+                if direction == 0.0 {
+                    self.scrolled_at = None;
+                    0.0
+                } else {
+                    let elapsed =
+                        self.scrolled_at.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+                    self.scrolled_at = Some(now);
+                    window.request_animation_frame();
+                    drag::auto_step(direction, elapsed)
+                }
+            }
+            (_, Some(at)) => {
+                let speed = drag::edge_speed(top, bottom, f32::from(at.y), HEADER);
+                if speed != 0.0 {
+                    window.request_animation_frame();
+                }
+                speed
+            }
+            _ => 0.0,
+        };
+        let to = (scrolled + step).clamp(0.0, most);
+        if to != scrolled {
+            self.scroll_to(to);
+            if self.drag.as_ref().is_some_and(|drag| drag.started) {
+                self.place_gap(now, cx);
+            }
+            self.update_places(cx);
         }
     }
 
@@ -216,9 +656,9 @@ impl CueList {
         if playhead.is_none() {
             self.followed = None;
         }
-        let follow =
-            playhead.filter(|&id| Some(id) != self.followed).and_then(|id| Some((id, show.position(id)?)));
-        let reveal = self.reveal.and_then(|(id, how)| Some((show.position(id)?, how)));
+        let shown = |id: CueId| places.shown.get(show.position(id)?).copied().flatten();
+        let follow = playhead.filter(|&id| Some(id) != self.followed).and_then(|id| Some((id, shown(id)?)));
+        let reveal = self.reveal.and_then(|(id, how)| Some((shown(id)?, how)));
         if follow.is_none() && reveal.is_none() {
             self.reveal = None;
             return;
@@ -267,7 +707,16 @@ impl CueList {
         }
     }
 
-    fn row(&self, i: usize, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+    /// How the row of `id` is drawn while rows are dragged.
+    fn phase(&self, id: CueId) -> Phase {
+        match &self.drag {
+            Some(drag) if drag.started && drag.pressed == id => Phase::Gap(drag.label()),
+            _ => Phase::Normal,
+        }
+    }
+
+    /// The row shown at `at`.
+    fn row(&self, at: usize, now: Instant, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let (Some(show), Some(places)) = (store.show.as_ref(), self.places.as_ref()) else {
             return div().into_any_element();
@@ -275,10 +724,11 @@ impl CueList {
         let editing = show.mode() == Mode::Edit;
         let list = show.cues();
         let head = store.state.playhead.and_then(|id| show.position(id)).unwrap_or(list.len());
-        if i >= list.len() {
+        let Some(&i) = places.order.get(at) else {
             return div().w_full().pb(px(BOTTOM)).child(rows::end_row(head >= list.len())).into_any_element();
-        }
-        let now = rows::Context {
+        };
+        let above = at.checked_sub(1).and_then(|at| places.order.get(at).copied()).filter(|&i| i != FILES);
+        let context = rows::Context {
             show,
             state: &store.state,
             editing,
@@ -286,20 +736,52 @@ impl CueList {
             selection: &store.selection,
             relations: &places.relations,
         };
-        if is_scene(&list[i]) {
-            let look = SceneLook::of(i, &now);
-            rows::scene_row(ElementId::named_usize("cue", i), &look, editing, 0.0, &self.store, window)
-                .into_any_element()
-        } else {
-            rows::cue_row(i, &CueLook::of(i, &now), editing, &self.store).into_any_element()
+        if i == FILES {
+            let mut look = match (&self.dropped, &self.files.drag) {
+                (Some((_, look, _)), _) => look.clone(),
+                (None, Some(files)) => files.look(),
+                (None, None) => FilesLook::default(),
+            };
+            if look.count.is_none() {
+                look.number = commands::new_number(show, None, self.files_at.unwrap_or(at));
+            }
+            let incoming = above.and_then(|above| {
+                Some((rows::arrow_below(above, &context)?, self.shifts.offset(list[above].id, now)))
+            });
+            return rows::files_row(&look, incoming).into_any_element();
         }
+        let id = ElementId::named_usize("cue", i);
+        let phase = self.phase(list[i].id);
+        let row = if is_scene(&list[i]) {
+            let look = SceneLook::of(i, &context);
+            rows::scene_row(id, &look, editing, 0.0, &phase, &self.hooks, window).into_any_element()
+        } else {
+            let mut look = CueLook::of(i, &context);
+            // The arrow from above goes with the row it starts from: in the order shown, the one of the row shown
+            // above now, faded and sliding as that row is.
+            if places.reordered {
+                look.incoming = above.and_then(|above| rows::arrow_below(above, &context));
+                look.incoming_content = above.map_or(1.0, |above| self.phase(list[above].id).content());
+            }
+            look.incoming_shift = above.map_or(0.0, |above| {
+                self.shifts.offset(list[above].id, now) - self.shifts.offset(list[i].id, now)
+            });
+            rows::cue_row(id, &look, editing, &phase, &self.hooks).into_any_element()
+        };
+        // Sliding to its place.
+        let offset = self.shifts.offset(list[i].id, now);
+        if offset == 0.0 {
+            return row;
+        }
+        div().w_full().child(div().relative().top(px(offset)).w_full().child(row)).into_any_element()
     }
 
     /// The scene marker stuck over the top, if one is.
     fn stuck_scene(&self, window: &mut Window, cx: &Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let (show, places) = (store.show.as_ref()?, self.places.as_ref()?);
-        let (scene, at, cut) = places.stuck(-f32::from(self.list.offset().y))?;
+        let (shown, at, cut) = places.stuck(self.scrolled())?;
+        let scene = places.order[shown];
         let list = show.cues();
         let now = rows::Context {
             show,
@@ -310,8 +792,91 @@ impl CueList {
             relations: &places.relations,
         };
         let look = SceneLook::of(scene, &now);
-        let row = rows::scene_row("stuck-scene".into(), &look, now.editing, cut, &self.store, window);
+        let phase = self.phase(look.id);
+        let row = rows::scene_row("stuck-scene".into(), &look, now.editing, cut, &phase, &self.hooks, window);
         Some(div().absolute().left_0().right_0().top(px(at)).child(row).into_any_element())
+    }
+
+    /// The copy of the pressed row following the pointer, and a cover with the grabbing cursor over the whole window
+    /// (no hover beneath), over everything.
+    fn floating(&self, window: &mut Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let drag = self.drag.as_ref().filter(|drag| drag.started)?;
+        let store = self.store.read(cx);
+        let (show, places) = (store.show.as_ref()?, self.places.as_ref()?);
+        let i = show.position(drag.pressed)?;
+        let list = show.cues();
+        let now = rows::Context {
+            show,
+            state: &store.state,
+            editing: true,
+            head: store.state.playhead.and_then(|id| show.position(id)).unwrap_or(list.len()),
+            selection: &store.selection,
+            relations: &places.relations,
+        };
+        let phase = Phase::Float(drag.label());
+        let (row, chains) = if is_scene(&list[i]) {
+            let look = SceneLook::of(i, &now);
+            let row = rows::scene_row("floating".into(), &look, true, 0.0, &phase, &self.hooks, window);
+            (row.into_any_element(), None)
+        } else {
+            let look = CueLook::of(i, &now);
+            let chains = rows::floating_chains(i, &look, &phase, &now);
+            (
+                rows::cue_row("floating".into(), &look, true, &phase, &self.hooks).into_any_element(),
+                Some(chains),
+            )
+        };
+        let at = drag.origin + (drag.at - drag.from);
+        let viewport = window.viewport_size();
+        let layer = div()
+            .id("drag-cover")
+            .w(viewport.width)
+            .h(viewport.height)
+            .occlude()
+            .cursor(CursorStyle::ClosedHand)
+            .child(
+                div()
+                    .absolute()
+                    .left(at.x)
+                    .top(at.y)
+                    .w(drag.width)
+                    .h(px(row_height(&list[i])))
+                    .opacity(0.8)
+                    .child(row)
+                    .children(chains),
+            );
+        Some(
+            deferred(anchored().position(point(px(0.0), px(0.0))).child(layer))
+                .with_priority(DRAG_PRIORITY)
+                .into_any_element(),
+        )
+    }
+
+    /// Follows the pointer while a handle is pressed, anywhere in the window (capture phase: a row's click stops its
+    /// release from bubbling).
+    fn drag_listeners(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moving = this.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let pressed = e.pressed_button == Some(MouseButton::Left);
+                        let _ =
+                            moving.update(cx, |this, cx| this.pointer_moved(e.position, pressed, window, cx));
+                    }
+                });
+                let releasing = this.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        let _ = releasing.update(cx, |this, cx| this.released(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the
@@ -388,12 +953,24 @@ impl CueList {
         .left_0()
         .size_full()
     }
+
+    /// While audio files are over the window, the outline and the hint (not under a dialog of the window), the
+    /// outline's bottom corners rounded (`rounded-b-[11px]`) but in a panel window.
+    fn drop_zone(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        // Not under a dialog of the window (the group dialog takes the files there).
+        let shown =
+            self.files.drag.is_some() && (in_panel_window(window, cx) || !crate::widgets::dialog_open(cx));
+        let bottom = (!in_panel_window(window, cx)).then_some(px(11.0));
+        drag::drop_zone("cue-list", shown, self.files.over().is_some(), bottom, None, window, cx)
+    }
 }
 
 impl Render for CueList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_places(cx);
         self.scroll(window, cx);
+        let now = Instant::now();
+        self.drag_frame(now, window, cx);
         let store = self.store.read(cx);
         let editing = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit);
         let linked = store.selection_mode() == SelectionMode::Linked;
@@ -408,19 +985,33 @@ impl Render for CueList {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
-            .child(header);
+            .min_h_0();
+        // What files are dropped onto: the header and the rows (or the empty list).
+        let drop_area = div().id("cue-drop").relative().flex().flex_col().flex_1().min_h_0().child(header);
+        let drop_area = if editing {
+            FileDrop::watch(drop_area, |this: &mut Self| &mut this.files, cx)
+        } else {
+            drop_area
+        };
+        let file_listeners =
+            editing.then(|| self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx));
+        let zone = self.drop_zone(window, cx);
         if empty {
-            return frame.child(area.child(rows::empty(editing))).into_any_element();
+            let drop_area = drop_area.child(rows::empty(editing)).children(file_listeners).children(zone);
+            return frame.child(area.child(drop_area)).into_any_element();
         }
         let sizes = self.places.as_ref().map(|places| places.sizes.clone()).unwrap_or_default();
-        let list = v_virtual_list(cx.entity(), "cues", sizes, |this, range, window, cx| {
-            range.map(|i| this.row(i, window, cx)).collect::<Vec<_>>()
+        let list = v_virtual_list(cx.entity(), "cues", sizes, move |this, range, window, cx| {
+            range.map(|at| this.row(at, now, window, cx)).collect::<Vec<_>>()
         })
         .track_scroll(&self.list)
         .size_full();
         let stuck = self.stuck_scene(window, cx);
+        let floating = self.floating(window, cx);
+        let listeners = self.drag.is_some().then(|| self.drag_listeners(cx));
+        let measured = self.rows_bounds.clone();
         let store = self.store.clone();
+        let suppress = self.hooks.suppress_click.clone();
         let rows = div()
             .id("cue-rows")
             .test_support()
@@ -431,10 +1022,17 @@ impl Render for CueList {
             .child(list)
             .children(stuck)
             .child(self.wheel_modes())
-            .children(self.bar.scrollbar(&self.list, Instant::now()))
+            .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0())
+            .children(self.bar.scrollbar(&self.list, now))
+            .children(listeners)
+            .children(floating)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            // In the capture phase: the rows and the scrollbar take their own presses.
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
+            // In the capture phase: the rows and the scrollbar take their own presses. A new press is a click again
+            // after a drag whose release was no click.
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                suppress.set(false);
+                this.bar.press(true, cx);
+            }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
             // Beside the rows (they stop their clicks): the selection is cleared.
@@ -443,14 +1041,19 @@ impl Render for CueList {
                     store.update(cx, |store, cx| store.select(None, cx));
                 }
             });
-        frame.child(area.child(rows)).into_any_element()
+        frame
+            .child(area.child(drop_area.child(rows).children(file_listeners).children(zone)))
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::test::TestWindowExt;
+    use std::path::PathBuf;
+
+    use gpui_kit::test::{TestEventExt, TestWindowExt};
     use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::{ExternalPaths, FileDropEvent};
     use jq_backend::channel::Backend;
     use jq_show::{Cue, CueKind, GroupCue, SceneCue, Show, WaitCue};
 
@@ -486,7 +1089,7 @@ mod tests {
     #[test]
     fn the_scene_marker_above_sticks_until_the_next_pushes_it_out() {
         let list = vec![scene("A"), cue("1", "One"), cue("2", "Two"), scene("B"), cue("3", "Three")];
-        let places = Places::of(&list, 0);
+        let places = Places::of(&list, None, 0);
         assert_eq!(places.tops, [0.0, 32.0, 80.0, 128.0, 160.0, 208.0]);
         // At the top: in its place.
         assert_eq!(places.stuck(0.0), None);
@@ -725,6 +1328,195 @@ mod tests {
         })
         .unwrap();
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::Group(id)));
+    }
+
+    /// The edits sent.
+    fn edits(rx: &std::sync::mpsc::Receiver<jq_backend::backend::Request>) -> Vec<EditOp> {
+        rx.try_iter()
+            .filter_map(|request| match request {
+                jq_backend::backend::Request::Edit(op, _) => Some(*op),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The middle of row `i`'s handle.
+    fn handle_of(window: &mut Window, i: usize) -> Point<Pixels> {
+        window.within(("cue", i)).find(("col", Col::Handle.index())).bounds().center()
+    }
+
+    /// A row dragged by its handle: the gap moves among the others and a copy follows the pointer; let go, the cue
+    /// moves there and the list shows the new order until the show's answer. The release is no click.
+    #[gpui_kit::test]
+    fn a_row_dragged_by_its_handle_moves_where_the_gap_is(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, window, rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let from = handle_of(window, 0);
+            let top = window.find(("cue", 0usize)).bounds().top();
+            window.pointer_down(from, MouseButton::Left, cx);
+            // Within the tolerance: no drag yet.
+            window.pointer_move(from + point(px(0.0), px(2.0)), Some(MouseButton::Left), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("floating").is_none());
+            // Past the middle of the second row.
+            let to = from + point(px(0.0), px(60.0));
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(("cue", 0usize)).bounds().top(), top + px(CUE_ROW), "the gap is second");
+            assert_eq!(window.find(("cue", 1usize)).bounds().top(), top, "the second row made room");
+            let floating = window.find("floating").bounds();
+            assert_eq!(floating.top(), top + px(60.0), "the copy follows the pointer");
+            window.pointer_up(to, MouseButton::Left, cx);
+            window.render_frame(cx);
+            assert!(window.try_find("floating").is_none());
+            // Shown in the new order until the show answers.
+            assert_eq!(window.find(("cue", 1usize)).bounds().top(), top);
+        })
+        .unwrap();
+        assert!(matches!(&edits(&rx)[..], [EditOp::Move { ids: moved, to: 1 }] if moved == &ids[..1]));
+        assert!(store.read_with(cx, |store, _| store.selected()).is_empty(), "no click");
+    }
+
+    /// A chain arrow goes with the row it starts from, as the web UI's rows draw their own: dragged by its start,
+    /// it points into the row shown below the gap; dragged by its end, it stays and points into the row now below
+    /// its start.
+    #[gpui_kit::test]
+    fn a_chain_arrow_goes_with_the_row_it_starts_from(cx: &mut TestAppContext) {
+        let mut cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        cues[0].advance.start_next = true;
+        // The row pressed, and the row whose top the arrow's label is on while it is dragged one row down.
+        for (pressed, below) in [(0usize, 2usize), (1, 2)] {
+            let (_store, window, _rx) = editing(cues.clone(), cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let label = |window: &mut Window| window.find("chain-label").bounds().center().y;
+                let at = |window: &mut Window, i: usize| window.find(("cue", i)).bounds().top();
+                assert!((label(window) - at(window, 1)).abs() <= px(2.0), "on the line between 1 and 2");
+                // Past the middle of the next row: the pressed row's gap moves one down.
+                let from = handle_of(window, pressed);
+                window.pointer_down(from, MouseButton::Left, cx);
+                window.pointer_move(from + point(px(0.0), px(60.0)), Some(MouseButton::Left), cx);
+                window.render_frame(cx);
+                let line = at(window, below);
+                assert!(
+                    (label(window) - line).abs() <= px(2.0),
+                    "pressed {pressed}: {:?} {line:?}",
+                    label(window)
+                );
+                // The copy of the arrow's start has it too, its label on the copy's bottom line.
+                let copy = window.find("floating").bounds();
+                let copied = window.try_find("floating-chain-label").map(|label| label.bounds().center().y);
+                if pressed == 0 {
+                    assert!(
+                        copied.is_some_and(|y| (y - copy.bottom()).abs() <= px(2.0)),
+                        "{copied:?} {copy:?}"
+                    );
+                } else {
+                    assert_eq!(copied, None);
+                }
+                window.pointer_up(from + point(px(0.0), px(60.0)), MouseButton::Left, cx);
+            })
+            .unwrap();
+        }
+    }
+
+    /// The selected cues move together, the others hidden while they do, the gap showing their count; a group is
+    /// moved even where it was.
+    #[gpui_kit::test]
+    fn the_selected_cues_move_together(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (_store, window, rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("cue", 0usize), cx);
+            window.click_with_modifiers(("cue", 2usize), gpui_kit::Modifiers::control(), cx);
+            window.render_frame(cx);
+            let from = handle_of(window, 2);
+            window.pointer_down(from, MouseButton::Left, cx);
+            let to = point(from.x, window.find(("cue", 0usize)).bounds().top() + px(4.0));
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("cue", 0usize)).is_none(), "the other selected cue is hidden");
+            window.pointer_up(to, MouseButton::Left, cx);
+        })
+        .unwrap();
+        let moved = [ids[0], ids[2]];
+        assert!(matches!(&edits(&rx)[..], [EditOp::Move { ids, to: 0 }] if ids == &moved));
+    }
+
+    /// A press on the handle without a move is a click on the row; a drag let go where the window did not hear it
+    /// moves nothing.
+    #[gpui_kit::test]
+    fn a_handle_without_a_drag_is_a_click(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, window, rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let at = handle_of(window, 1);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+            let from = handle_of(window, 0);
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(from + point(px(0.0), px(60.0)), Some(MouseButton::Left), cx);
+            // The button came up outside the window.
+            window.pointer_move(from + point(px(0.0), px(70.0)), None, cx);
+            window.render_frame(cx);
+            assert!(window.try_find("floating").is_none());
+        })
+        .unwrap();
+        assert!(edits(&rx).is_empty());
+        assert_eq!(store.read_with(cx, |store, _| store.selected()), [ids[1]]);
+    }
+
+    /// Audio files over the window show the hint; over the list a row stands where they would go, with the number the
+    /// cue gets, the rows below making room, and stays put while the pointer is over it; let go there, it stays until
+    /// the cue is shown, and the other files are left out with a warning. Without audio files nothing shows.
+    #[gpui_kit::test]
+    fn audio_files_dragged_over_the_list_show_where_they_go(cx: &mut TestAppContext) {
+        use gpui_kit::PlatformInput;
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let (store, window, _rx) = editing(cues, cx);
+        let paths = |names: &[&str]| ExternalPaths(names.iter().map(PathBuf::from).collect());
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let row = window.find(("cue", 1usize)).bounds();
+            let at = point(row.center().x, row.top() + px(4.0));
+            let enter = |paths| PlatformInput::FileDrop(FileDropEvent::Entered { position: at, paths });
+            window.dispatch_event(enter(paths(&["notes.txt"])), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("drop-zone").is_none(), "no audio file");
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Exited), cx);
+            let entered = window.dispatch_event(enter(paths(&["/elsewhere/Thunder.wav", "notes.txt"])), cx);
+            assert!(entered.default_prevented, "welcome over the list: the platform's cursor shows a copy");
+            window.render_frame(cx);
+            assert!(window.try_find("drop-zone").is_some());
+            // Over the panel's title row: not welcome there.
+            let title = PlatformInput::FileDrop(FileDropEvent::Pending { position: point(px(5.0), px(5.0)) });
+            assert!(!window.dispatch_event(title, cx).default_prevented);
+            window.render_frame(cx);
+            assert!(window.try_find("files-row").is_none());
+            for _ in 0..2 {
+                window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Pending { position: at }), cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("files-row").bounds().top(), row.top(), "between the two rows");
+                assert_eq!(window.find(("cue", 1usize)).bounds().top(), row.top() + px(CUE_ROW), "made room");
+            }
+            // The number the new cue gets, and its title.
+            assert_eq!(window.find("files-row").label(), Some("1.5 Thunder"));
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position: at }), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("drop-zone").is_none(), "gone once dropped");
+            // The row stays until the cue is shown: here the file waits for the copy question.
+            assert_eq!(window.find("files-row").bounds().top(), row.top());
+        })
+        .unwrap();
+        let notices = store.read_with(cx, |store, _| store.notices.shown().len());
+        assert_eq!(notices, 1, "the text file is left out");
     }
 
     #[test]

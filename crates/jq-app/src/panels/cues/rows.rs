@@ -6,14 +6,18 @@
 //! Rows paint in order, so a row would cover the arrow coming down into it from the row above: the row an arrow
 //! points to draws it (reaching up into the row above, which has been painted already).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    PathBuilder, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, rgb,
+    PathBuilder, Pixels, Point, Role, Stateful, TestSupportExt, Window, canvas, div, point, px, rgb,
 };
 use jq_show::{Cue, CueId, CueKind};
 
+use super::drag::FilesLook;
 use super::grid::{CUE_ROW, Col, LEFT, SCENE_ROW, cell, grid, span};
 use super::status::{
     Status, chain_arrow, chain_waiting, cue_status, cue_warnings, is_running, repeat_badge, row_running,
@@ -27,7 +31,7 @@ use crate::keys::key_text;
 use crate::model::{RunState, ShowModel};
 use crate::selection::Selection;
 use crate::store::Store;
-use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
+use crate::theme::{StyleExt, alpha, color, font, radius, shadow, space, text};
 use crate::widgets::{Part, Tip, TipExt, fill_bar, icon, tracked};
 
 /// The rows' relations, from the list alone (not the runtime state), so they are not searched again per row.
@@ -68,6 +72,86 @@ impl Relations {
         }
         Self { before, after, next_scene }
     }
+}
+
+/// A press on a row's handle: the row's cue and where the pointer is (window).
+pub type Grab = Rc<dyn Fn(CueId, Point<Pixels>, &mut Window, &mut App)>;
+
+/// What the list gives every row: the store its clicks go to, the handle's press, and whether the click that ends
+/// a drag is left alone (set when a drag starts, cleared by the next press on the list).
+#[derive(Clone)]
+pub struct Hooks {
+    pub store: Entity<Store>,
+    pub grab: Grab,
+    pub suppress_click: Rc<Cell<bool>>,
+}
+
+/// How a row is drawn while rows are dragged (`grid.ts`'s `dragRow`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Phase {
+    #[default]
+    Normal,
+    /// The gap in the list where the dragged cues would go (`sortable-ghost`): tinted, its content faded to 30 %;
+    /// for several cues only their count (`data-drag-count`).
+    Gap(Option<String>),
+    /// The copy following the pointer (`sortable-drag`): on `panel-2`, rounded, ringed and shadowed; for several cues
+    /// a stack of cards showing only their count.
+    Float(Option<String>),
+}
+
+impl Phase {
+    /// How visible the row's content is.
+    pub fn content(&self) -> f32 {
+        match self {
+            Phase::Normal | Phase::Float(None) => 1.0,
+            Phase::Gap(None) => 0.3,
+            Phase::Gap(Some(_)) | Phase::Float(Some(_)) => 0.0,
+        }
+    }
+
+    fn label(&self) -> Option<&String> {
+        match self {
+            Phase::Gap(label) | Phase::Float(label) => label.as_ref(),
+            Phase::Normal => None,
+        }
+    }
+}
+
+/// Fades a row's content (cells, chain arrows) for its [`Phase`].
+fn faded<E: Styled>(element: E, content: f32) -> E {
+    if content < 1.0 { element.opacity(content) } else { element }
+}
+
+/// The count of a group being dragged, over its gap or floating copy: `text-[13px] font-semibold text-primary`.
+fn drag_count(label: &str) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(13.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(color::PRIMARY))
+        .child(label.to_owned())
+}
+
+/// The floating copy's frame: `rounded-md shadow-2xl ring-1 ring-primary/60`; for several cues two cards stacked
+/// behind it (`shadow-[5px_5px_0_-1px_panel-2,5px_5px_0_0_primary,10px_10px_0_-1px_panel-2,…]`). GPUI paints the
+/// shadows in order, CSS the first on top, so they go in backwards.
+fn float_frame<E: Styled>(element: E, group: bool) -> E {
+    let mut shadows = shadow::xxl();
+    if group {
+        let card = |offset: f32, spread: f32, colour: Hsla| shadow::css(offset, offset, 0.0, spread, colour);
+        shadows.extend([
+            card(10.0, 0.0, rgb(color::PRIMARY).into()),
+            card(10.0, -1.0, rgb(color::PANEL_2).into()),
+            card(5.0, 0.0, rgb(color::PRIMARY).into()),
+            card(5.0, -1.0, rgb(color::PANEL_2).into()),
+        ]);
+    }
+    shadows.push(shadow::css(0.0, 0.0, 0.0, 1.0, alpha(color::PRIMARY, 0.6)));
+    element.rounded(radius::MD).overflow_hidden().shadow(shadows)
 }
 
 /// What the rows share: the show, the state, the mode, the playhead's row, the selection.
@@ -127,6 +211,18 @@ pub struct Arrow {
     pub waiting: bool,
 }
 
+/// The arrow the row of list index `i` draws down into the row below it in the list (`CueRow`'s `arrow` when the next
+/// row is no scene marker, which carries a chain on itself): none from a scene marker.
+pub fn arrow_below(i: usize, now: &Context) -> Option<Arrow> {
+    let cues = now.cues();
+    let (from, to) = (cues.get(i)?, cues.get(i + 1)?);
+    if is_scene(from) || is_scene(to) {
+        return None;
+    }
+    chain_arrow(from, Some(to))
+        .map(|label| Arrow { label, waiting: chain_waiting(now.state, Some(from.id), Some(to.id)) })
+}
+
 /// What a cue's row shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CueLook {
@@ -148,8 +244,15 @@ pub struct CueLook {
     /// Above the playhead and over.
     pub done: bool,
     pub selected: bool,
-    /// The chain arrow from the row above into this one.
+    /// The chain arrow from the row above into this one: the web UI's row above draws it (its own `arrow`), this row
+    /// draws it so the rows below never paint over it. While rows are dragged, the arrow of the row shown above now
+    /// ([`arrow_below`]): an arrow goes with the row it starts from.
     pub incoming: Option<Arrow>,
+    /// How visible `incoming` is: the content of the row it starts from (faded in the gap).
+    pub incoming_content: f32,
+    /// How far `incoming` is drawn down from its place: the row it starts from slides by that much more than this
+    /// one (an arrow moves with its start, never with the row it points into).
+    pub incoming_shift: f32,
     /// A chain through the scene marker above runs into this row (lit while this cue waits).
     pub through: Option<bool>,
     /// The chain from this row stops at its bottom: the next row is a scene marker.
@@ -195,12 +298,7 @@ impl CueLook {
                 waiting: chain_waiting(state, Some(from.id), to.map(|to| to.id)),
             })
         };
-        // The arrow from the row above, unless that is a scene marker (which carries a chain on itself).
-        let incoming = i
-            .checked_sub(1)
-            .map(|above| &cues[above])
-            .filter(|above| !is_scene(above))
-            .and_then(|above| arrow(above, Some(cue)));
+        let incoming = i.checked_sub(1).and_then(|above| arrow_below(above, now));
         let through = i
             .checked_sub(1)
             .filter(|&above| is_scene(&cues[above]))
@@ -255,6 +353,8 @@ impl CueLook {
             done: i < now.head && !running,
             selected,
             incoming,
+            incoming_content: 1.0,
+            incoming_shift: 0.0,
             through,
             outgoing_to_scene: if before_scene { arrow(cue, next) } else { None },
         }
@@ -296,10 +396,15 @@ fn on_click(
     id: CueId,
     scene: bool,
     editing: bool,
+    suppress: Rc<Cell<bool>>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
     let store = store.clone();
     move |e, _, cx| {
         cx.stop_propagation();
+        // The release that ended a drag is no click.
+        if suppress.replace(false) {
+            return;
+        }
         let modifiers = e.modifiers();
         store.update(cx, |store, cx| {
             if editing && (modifiers.control || modifiers.platform) {
@@ -447,15 +552,6 @@ const MIDDLE: f32 = 6.0 + (CUE_ROW - 13.0) / 2.0;
 /// The chain arrows a cue row draws (see the module documentation).
 fn chains(look: &CueLook) -> Vec<AnyElement> {
     let mut drawn = Vec::new();
-    if let Some(arrow) = &look.incoming {
-        // From the row above's middle: dot, line, head, the label on the row line.
-        let colour = chain_colour(arrow.waiting);
-        let start = MIDDLE - CUE_ROW;
-        drawn.push(dot(start, colour).into_any_element());
-        drawn.push(line(start, start + 45.0, colour));
-        drawn.push(head(start + 46.0, colour));
-        drawn.push(arrow_label(arrow, start + 24.0).into_any_element());
-    }
     if let Some(waiting) = look.through {
         // From a scene marker above: a line from the top with the head.
         let colour = chain_colour(waiting);
@@ -470,6 +566,37 @@ fn chains(look: &CueLook) -> Vec<AnyElement> {
         drawn.push(arrow_label(arrow, MIDDLE + 12.0).into_any_element());
     }
     drawn
+}
+
+/// The chain arrow from the row above (see [`CueLook::incoming`]): from its middle, dot, line, head, the label on the
+/// row line.
+fn incoming(look: &CueLook) -> Vec<AnyElement> {
+    look.incoming.as_ref().map(|arrow| full_arrow(arrow, MIDDLE - CUE_ROW, "chain-label")).unwrap_or_default()
+}
+
+/// A chain arrow from a cue row's middle at `start` into the middle of the next row; its label found by `id` in tests.
+fn full_arrow(arrow: &Arrow, start: f32, id: &'static str) -> Vec<AnyElement> {
+    let colour = chain_colour(arrow.waiting);
+    vec![
+        dot(start, colour).into_any_element(),
+        line(start, start + 45.0, colour),
+        head(start + 46.0, colour),
+        arrow_label(arrow, start + 24.0).id(id).test_support().into_any_element(),
+    ]
+}
+
+/// The chain arrows of the floating copy of the cue row `look` (list index `i`), over it and not cut off by its
+/// rounded frame: its own arrow down into the row below (the full one, or the short one into a scene marker) and the
+/// one coming in through a scene marker above, as the web UI's clone of the row has them. None for several cues.
+pub fn floating_chains(i: usize, look: &CueLook, phase: &Phase, now: &Context) -> Div {
+    let layer = div().absolute().inset_0();
+    if phase.content() < 1.0 {
+        return layer;
+    }
+    let own = arrow_below(i, now)
+        .map(|arrow| full_arrow(&arrow, MIDDLE, "floating-chain-label"))
+        .unwrap_or_default();
+    layer.children(own).children(chains(look))
 }
 
 /// A key as `kbd.svelte` draws it (`py-0 text-fg-2` in a row).
@@ -515,19 +642,21 @@ fn badge(i: usize, badge: &Badge) -> AnyElement {
     }
 }
 
-/// The drag handle (edit mode; drag and drop is not ported yet).
-fn handle(editing: bool) -> Stateful<Div> {
+/// The drag handle (edit mode): a press may become a drag of the row ([`super::drag`]); without one it is a click
+/// on the row. Its tooltip is gone while the row is dragged (the gap and the copy have none).
+fn handle(editing: bool, id: CueId, phase: &Phase, hooks: &Hooks) -> Stateful<Div> {
+    let grab = hooks.grab.clone();
+    let tip = *phase == Phase::Normal;
     cell(Col::Handle).when(editing, |this| {
-        this.child(
-            div()
-                .id("handle")
-                .flex()
-                .text_color(rgb(color::DIM))
-                .cursor_grab()
-                .hover(|style| style.text_color(rgb(color::FG_2)))
-                .child(icon(Icon::DotsSixVertical, px(16.8)))
-                .with_tip(Tip::new(t!("cuerow.drag"))),
-        )
+        let handle = div()
+            .id("handle")
+            .flex()
+            .text_color(rgb(color::DIM))
+            .cursor_grab()
+            .hover(|style| style.text_color(rgb(color::FG_2)))
+            .child(icon(Icon::DotsSixVertical, px(16.8)))
+            .on_mouse_down(MouseButton::Left, move |e, window, cx| grab(id, e.position, window, cx));
+        this.child(if tip { handle.with_tip(Tip::new(t!("cuerow.drag"))) } else { handle })
     })
 }
 
@@ -607,14 +736,25 @@ fn status_cell(look: &CueLook) -> Stateful<Div> {
 }
 
 /// A cue's row.
-pub fn cue_row(i: usize, look: &CueLook, editing: bool, store: &Entity<Store>) -> impl IntoElement + use<> {
-    let background = match look.background {
-        Background::Head => Some(color::ROW_NEXT),
-        Background::Vamp => Some(color::ROW_VAMP),
-        Background::Running => Some(color::ROW_RUNNING),
-        Background::Selected => Some(color::SELECTED),
-        Background::None => None,
+pub fn cue_row(
+    id: ElementId,
+    look: &CueLook,
+    editing: bool,
+    phase: &Phase,
+    hooks: &Hooks,
+) -> impl IntoElement + use<> {
+    let store = &hooks.store;
+    let background: Option<Hsla> = match (phase, look.background) {
+        // `[&.sortable-ghost]:bg-primary/10`, `[&.sortable-drag]:bg-panel-2` over the row's own.
+        (Phase::Gap(_), _) => Some(alpha(color::PRIMARY, 0.1)),
+        (Phase::Float(_), _) => Some(rgb(color::PANEL_2).into()),
+        (_, Background::Head) => Some(rgb(color::ROW_NEXT).into()),
+        (_, Background::Vamp) => Some(rgb(color::ROW_VAMP).into()),
+        (_, Background::Running) => Some(rgb(color::ROW_RUNNING).into()),
+        (_, Background::Selected) => Some(rgb(color::SELECTED).into()),
+        (_, Background::None) => None,
     };
+    let content = phase.content();
     let title = div()
         .flex()
         .h(px(20.0))
@@ -630,56 +770,123 @@ pub fn cue_row(i: usize, look: &CueLook, editing: bool, store: &Entity<Store>) -
                 .child(look.title.clone()),
         )
         .children(look.badges.iter().enumerate().map(|(i, each)| badge(i, each)));
-    row_box(ElementId::named_usize("cue", i), CUE_ROW)
+    let row = row_box(id, CUE_ROW)
         .role(Role::Row)
         .aria_label(look.title.clone())
         .aria_selected(look.selected)
-        .when_some(background, |this, background| this.bg(rgb(background)))
+        .when_some(background, |this, background| this.bg(background))
         .children(stripe(look.color))
         .children(row_lines(false))
         .when(look.head, |this| this.child(head_frame()))
-        .child(cell(Col::Chain))
-        .child(
+        .child(faded(cell(Col::Chain), content))
+        .child(faded(
             cell(Col::Mark)
                 .flex()
                 .text_color(rgb(color::PRIMARY))
                 .when(look.head, |this| this.child(icon(Icon::PlayFill, px(15.6)))),
-        )
-        .child(
+            content,
+        ))
+        .child(faded(
             cell(Col::Number)
                 .mono()
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
                 .when(look.done, |this| this.text_color(rgb(color::DIM)))
                 .child(look.number.clone()),
-        )
-        .child(cell(Col::Title).flex().flex_col().child(title).when_some(
-            look.notes.clone(),
-            |this, notes| {
+            content,
+        ))
+        .child(faded(
+            cell(Col::Title).flex().flex_col().child(title).when_some(look.notes.clone(), |this, notes| {
                 this.child(
                     div().truncate().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(notes),
                 )
-            },
+            }),
+            content,
         ))
-        .child(
+        .child(faded(
             cell(Col::Script)
                 .truncate()
                 .text_size(px(13.0))
                 .text_color(rgb(color::FG_2))
                 .child(look.script_ref.clone()),
-        )
-        .child(
+            content,
+        ))
+        .child(faded(
             cell(Col::Type)
                 .text(text::XS)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(look.type_color))
                 .child(look.type_label.clone()),
-        )
-        .child(status_cell(look))
-        .child(handle(editing))
-        .children(chains(look))
-        .on_click(on_click(store, look.id, false, editing))
-        .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id)))
+            content,
+        ))
+        .child(faded(status_cell(look), content))
+        .child(faded(handle(editing, look.id, phase, hooks), content))
+        // The floating copy's are drawn over its frame, which would cut them off (`floating_chains`).
+        .when(!matches!(phase, Phase::Float(_)), |this| {
+            this.child(faded(div().absolute().inset_0().children(chains(look)), content)).child(faded(
+                div().absolute().inset_0().top(px(look.incoming_shift)).children(incoming(look)),
+                look.incoming_content,
+            ))
+        })
+        .children(phase.label().map(|label| drag_count(label)));
+    let row = match phase {
+        Phase::Float(label) => float_frame(row, label.is_some()),
+        Phase::Gap(_) | Phase::Normal => row
+            .on_click(on_click(store, look.id, false, editing, hooks.suppress_click.clone()))
+            .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id))),
+    };
+    row.test_support()
+}
+
+/// The row standing for audio files dragged over the list where they would go (not in the web UI, which draws a line
+/// between rows): the gap's look (`bg-primary/10`, the content at 30 %) with the sound cue a file becomes, or only the
+/// count of several (the number the cue gets in `look`, filled in by the list); the chain arrow of the row above into
+/// it (`incoming`, drawn that much lower: it slides with the row it starts from).
+pub fn files_row(look: &FilesLook, incoming: Option<(Arrow, f32)>) -> impl IntoElement + use<> {
+    let content = if look.count.is_some() { 0.0 } else { 0.3 };
+    let arrow = incoming.map(|(arrow, shift)| {
+        div().absolute().inset_0().top(px(shift)).children(full_arrow(
+            &arrow,
+            MIDDLE - CUE_ROW,
+            "chain-label",
+        ))
+    });
+    row_box("files-row".into(), CUE_ROW)
+        .role(Role::Row)
+        .aria_label(look.label())
+        .bg(alpha(color::PRIMARY, 0.1))
+        .children(row_lines(false))
+        .child(cell(Col::Chain))
+        .child(cell(Col::Mark))
+        .child(faded(
+            cell(Col::Number)
+                .mono()
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .children(look.number.clone()),
+            content,
+        ))
+        .child(faded(
+            cell(Col::Title)
+                .flex()
+                .items_center()
+                .h(px(20.0))
+                .child(div().truncate().min_w_0().font_weight(FontWeight::MEDIUM).child(look.title.clone())),
+            content,
+        ))
+        .child(cell(Col::Script))
+        .child(faded(
+            cell(Col::Type)
+                .text(text::XS)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(color::PRIMARY))
+                .child(t!("type.sound")),
+            content,
+        ))
+        .child(cell(Col::Status))
+        .child(cell(Col::Handle))
+        .children(arrow)
+        .children(look.count.as_deref().map(drag_count))
         .test_support()
 }
 
@@ -728,15 +935,18 @@ pub fn scene_row(
     look: &SceneLook,
     editing: bool,
     cut: f32,
-    store: &Entity<Store>,
+    phase: &Phase,
+    hooks: &Hooks,
     window: &Window,
 ) -> impl IntoElement + use<> {
+    let store = &hooks.store;
+    let content = phase.content();
     let base = if look.selected { color::SELECTED } else { color::PANEL_2 };
     let tinted = look.color.map_or(base, |colour| tint(colour, base));
     let title_font = gpui_kit::Font { weight: FontWeight::BOLD, ..gpui_kit::font(font::SANS) };
     // `tracking-wide`: 0.025 em.
     let title = tracked(&look.title, title_font, px(15.0), px(20.0), px(15.0 * 0.025), window);
-    row_box(id, SCENE_ROW)
+    let row = row_box(id, SCENE_ROW)
         .role(Role::Row)
         .aria_label(look.title.clone())
         .aria_selected(look.selected)
@@ -744,14 +954,15 @@ pub fn scene_row(
         .child(div().absolute().top_0().bottom_0().left(px(8.0)).right_0().bg(rgb(tinted)))
         .children(stripe(look.color))
         .children(row_lines(true))
-        .child(cell(Col::Chain))
-        .child(
+        .child(faded(cell(Col::Chain), content))
+        .child(faded(
             cell(Col::Mark)
                 .flex()
                 .text_color(rgb(if look.done { color::DIM } else { color::FG_2 }))
                 .child(icon(Icon::FilmSlate, px(18.0))),
-        )
-        .child(
+            content,
+        ))
+        .child(faded(
             span(Col::Number, Col::Status)
                 .flex()
                 .items_baseline()
@@ -773,15 +984,27 @@ pub fn scene_row(
                             .child(notes),
                     )
                 }),
-        )
-        .child(handle(editing))
+            content,
+        ))
+        .child(faded(handle(editing, look.id, phase, hooks), content))
         // From the row's top (or where the stuck copy draws it back to) to its bottom, over both lines.
-        .when_some(look.through.filter(|_| cut < SCENE_ROW), |this, waiting| {
-            this.child(line(cut, SCENE_ROW, chain_colour(waiting)))
-        })
-        .on_click(on_click(store, look.id, true, editing))
-        .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id)))
-        .test_support()
+        .when_some(
+            look.through.filter(|_| cut < SCENE_ROW && content > 0.0 && !matches!(phase, Phase::Float(_))),
+            |this, waiting| {
+                this.child(faded(
+                    div().absolute().inset_0().child(line(cut, SCENE_ROW, chain_colour(waiting))),
+                    content,
+                ))
+            },
+        )
+        .children(phase.label().map(|label| drag_count(label)));
+    let row = match phase {
+        Phase::Float(label) => float_frame(row, label.is_some()),
+        Phase::Gap(_) | Phase::Normal => row
+            .on_click(on_click(store, look.id, true, editing, hooks.suppress_click.clone()))
+            .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id))),
+    };
+    row.test_support()
 }
 
 /// The end row: "End", with the playhead mark when the playhead is past the last cue.

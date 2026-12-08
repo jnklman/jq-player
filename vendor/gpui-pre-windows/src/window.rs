@@ -1174,11 +1174,20 @@ impl accesskit::ActionHandler for A11yActionHandler {
 struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
 
 impl WindowsDragDropHandler {
-    fn handle_drag_drop(&self, input: PlatformInput) {
+    fn handle_drag_drop(&self, input: PlatformInput) -> DispatchEventResult {
         if let Some(mut func) = self.0.state.callbacks.input.take() {
-            func(input);
+            let result = func(input);
             self.0.state.callbacks.input.set(Some(func));
+            result
+        } else {
+            DispatchEventResult::default()
         }
+    }
+
+    /// jq-player patch: the files may be dropped where the app took the drag's move or release and prevented its
+    /// default, as a web page does with `dragover`; elsewhere the cursor says no. Upstream offers a copy everywhere.
+    fn effect(result: DispatchEventResult) -> DROPEFFECT {
+        if result.default_prevented { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
     }
 }
 
@@ -1230,7 +1239,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     ),
                     paths: ExternalPaths(paths),
                 });
-                self.handle_drag_drop(input);
+                // jq-player patch: see `WindowsDragDropHandler::effect`.
+                *pdweffect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
@@ -1248,13 +1258,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let screen_position = POINT { x: pt.x, y: pt.y };
+        let mut cursor_position = screen_position;
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .DragOver(&cursor_position, *pdweffect)
-                .log_err();
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
@@ -1267,7 +1273,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 scale_factor,
             ),
         });
-        self.handle_drag_drop(input);
+        // jq-player patch: the effect follows the app's answer (`WindowsDragDropHandler::effect`), so the move is
+        // dispatched before the helper hears of it.
+        let effect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
+        unsafe {
+            *pdweffect = effect;
+            self.0
+                .drop_target_helper
+                .DragOver(&screen_position, *pdweffect)
+                .log_err();
+        }
 
         Ok(())
     }
@@ -1290,13 +1305,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let idata_obj = pdataobj.ok()?;
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let screen_position = POINT { x: pt.x, y: pt.y };
+        let mut cursor_position = screen_position;
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .Drop(idata_obj, &cursor_position, *pdweffect)
-                .log_err();
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
@@ -1309,7 +1320,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 scale_factor,
             ),
         });
-        self.handle_drag_drop(input);
+        // jq-player patch: see `WindowsDragDropHandler::effect`.
+        let effect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
+        unsafe {
+            *pdweffect = effect;
+            self.0
+                .drop_target_helper
+                .Drop(idata_obj, &screen_position, *pdweffect)
+                .log_err();
+        }
 
         Ok(())
     }

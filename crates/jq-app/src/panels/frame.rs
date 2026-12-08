@@ -53,6 +53,12 @@ fn chrome_of(window: &Window, cx: &App) -> Option<Chrome> {
     cx.try_global::<Chromes>()?.0.get(&window.window_handle().window_id()).cloned()
 }
 
+/// Whether frames in `window` are a panel window's: square, without a border.
+pub fn in_panel_window(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Chromes>()
+        .is_some_and(|chromes| chromes.0.contains_key(&window.window_handle().window_id()))
+}
+
 #[derive(IntoElement)]
 pub struct PanelFrame {
     title: SharedString,

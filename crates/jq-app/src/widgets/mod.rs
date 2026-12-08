@@ -34,8 +34,8 @@ pub use controls::{
     toggle_group_with, track_input,
 };
 pub use dialog::{
-    DialogHost, DialogView, WIDTH as DIALOG_WIDTH, close_button, dialog_body, dialog_box, dialog_description,
-    dialog_footer, dialog_header, dialog_header_with, fit_buttons,
+    DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, close_button, dialog_body,
+    dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with, fit_buttons,
 };
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, field, hint, select,
@@ -57,7 +57,7 @@ pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use textarea::{text_area, text_area_state};
-pub use tooltip::{Side, Tip, TipExt, layer as tip_layer, pinned};
+pub use tooltip::{Side, Tip, TipExt, hide as hide_tips, layer as tip_layer, pinned};
 pub use transport::{Look, ledge_button, transport_button, transport_hint};
 pub use typing::{commit_typing, sends_on_blur};
 

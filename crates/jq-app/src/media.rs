@@ -199,6 +199,13 @@ pub const AUDIO: &[&str] = &[
     "mov",
 ];
 
+/// Whether `path` is an audio file by its extension, in any case (`isAudioFile`).
+pub fn is_audio_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| AUDIO.iter().any(|audio| audio.eq_ignore_ascii_case(ext)))
+}
+
 /// Lets the operator pick audio files (`pickAudio`; with `multiple` false at most one), starting in the folder last
 /// picked from (else the media folder), and prepares adding them ([`import_audio`]). The folder picked from is stored
 /// (none for the media folder, so it follows another show). `None`: cancelled or every file skipped.
@@ -367,6 +374,14 @@ mod tests {
 
     fn missing() -> CueInfo {
         CueInfo { missing: true, ..CueInfo::default() }
+    }
+
+    #[test]
+    fn audio_files_are_told_by_their_extension() {
+        assert!(is_audio_file(Path::new("/show/Thunder.WAV")));
+        assert!(is_audio_file(Path::new("music.flac")));
+        assert!(!is_audio_file(Path::new("notes.txt")));
+        assert!(!is_audio_file(Path::new("wav")));
     }
 
     #[test]

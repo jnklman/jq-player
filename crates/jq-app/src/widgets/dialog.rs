@@ -181,6 +181,11 @@ pub fn observe_opened<T: 'static>(
     cx.observe_global::<DialogLayers>(f)
 }
 
+/// Whether a dialog is open (they open in the main window).
+pub fn any_open(cx: &App) -> bool {
+    cx.try_global::<DialogLayers>().is_some_and(|layers| layers.top.is_some())
+}
+
 /// Whether an open dialog lies over the popup or other content `focus` tracks: the topmost dialog does not contain it.
 pub fn covers(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     cx.try_global::<DialogLayers>()

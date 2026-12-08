@@ -390,6 +390,15 @@ struct Layers(HashMap<WindowId, Entity<TipLayer>>);
 
 impl Global for Layers {}
 
+/// Closes the open tooltip of `window` and drops one about to open (a drag starts: the trigger's tooltip would
+/// follow it around).
+pub fn hide(window: &Window, cx: &mut App) {
+    layer(window, cx).update(cx, |layer, cx| {
+        layer.pending = None;
+        layer.close(cx);
+    });
+}
+
 /// The tooltip layer of `window`; its root draws it (`.child(layer(window, cx))`).
 pub fn layer(window: &Window, cx: &mut App) -> Entity<TipLayer> {
     let id = window.window_handle().window_id();

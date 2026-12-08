@@ -6,15 +6,21 @@
 //!
 //! "Edit group" of a nested group in its inspector switches the dialog to that group (the web UI keeps one group dialog).
 //!
+//! Audio files dragged from the file manager onto the list become sound cues of the group where they are dropped
+//! (not in the web UI; as the cue list takes them: `panels::cues::drag::FileDrop`), the first one picked.
+//!
 //! The dialog edits the show directly: undo and redo stay the show's (`claimUndo` with `SHOW_HISTORY`), Delete
 //! removes the picked cue (not while typing or in show mode), and a group deleted meanwhile closes it. Show mode
 //! locks the buttons; the inspector locks itself.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Render,
-    Role, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px, relative,
-    rgb,
+    Anchor, App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
+    Pixels, Render, Role, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity, Window,
+    canvas, div, point, px, relative, rgb,
 };
 use jq_backend::session::EditOp;
 use jq_show::{ControlKind, Cue, CueId, CueKind, GroupMode};
@@ -24,10 +30,11 @@ use crate::commands::{self, Add, Adding, Place};
 use crate::control::type_label;
 use crate::i18n::t;
 use crate::layout::Mode;
+use crate::panels::cues::drag::{self, FileDrag, FileDrop, FilesLook};
 use crate::panels::cues::toolbar::{Adds, add_groups};
 use crate::panels::inspector::Inspector;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, KEY_CAPTURE, Menu, MenuExt, MenuItem, Tip, TipExt, button, close_button,
     destructive, dialog_body, dialog_box, dialog_footer, dialog_header_with, ghost, hint, icon, outline,
@@ -51,6 +58,17 @@ pub struct GroupDialog {
     close: FocusHandle,
     scroll: ScrollHandle,
     bar: HoverBar,
+    /// Audio files dragged over the window.
+    files: FileDrop,
+    /// Where the row standing for the files over the list was drawn last: its index among the rows.
+    files_at: Option<usize>,
+    /// Files let go over the list: where they go and what their row shows, until their cues are shown (or nothing is
+    /// added), and which drop it was.
+    dropped: Option<(usize, FilesLook, u64)>,
+    drops: u64,
+    /// Where the list (inside its border) and each row were drawn (window).
+    list_bounds: Rc<Cell<Bounds<Pixels>>>,
+    row_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     _observe: Subscription,
 }
 
@@ -99,6 +117,12 @@ impl GroupDialog {
             close: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
+            files: FileDrop::default(),
+            files_at: None,
+            dropped: None,
+            drops: 0,
+            list_bounds: Rc::default(),
+            row_bounds: Rc::default(),
             _observe: observe,
         }
     }
@@ -254,6 +278,83 @@ impl GroupDialog {
         self.select(next.map(|cue| cue.id), cx);
     }
 
+    /// Where files over the list go: their index among the group's cues, found as the cue list finds it
+    /// (`drag::slot_at`, the row standing for them as high as a cue's), from where the rows were drawn with that row
+    /// among them, so it stays put while the pointer is over it.
+    fn files_index(&self) -> Option<usize> {
+        if let Some((index, _, _)) = &self.dropped {
+            return Some(*index);
+        }
+        let at = self.files.over()?;
+        let rows = self.row_bounds.borrow();
+        let Some(first) = rows.first() else {
+            return Some(0);
+        };
+        let height = first.size.height;
+        let top = if self.files_at == Some(0) { first.top() - height } else { first.top() };
+        let heights = rows.iter().map(|row| f32::from(row.size.height));
+        Some(drag::slot_at(heights, f32::from(height), f32::from(at.y - top)))
+    }
+
+    /// Files let go over the list become sound cues of the group there, the first one picked; the row standing for
+    /// them stays until they are shown (in the same update), or goes when nothing is added.
+    fn files_dropped(&mut self, files: FileDrag, _: &mut Window, cx: &mut Context<Self>) {
+        self.files.drag = Some(files);
+        let target = self.files_index();
+        let files = self.files.drag.take();
+        let (Some(index), Some(files)) = (target.filter(|_| !self.locked(cx)), files) else {
+            return;
+        };
+        self.drops += 1;
+        let drop = self.drops;
+        self.dropped = Some((index, files.look(), drop));
+        let this = cx.entity().downgrade();
+        let shown = {
+            let this = this.clone();
+            move |cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
+            }
+        };
+        let place = Place { index: Some(index), group: Some(self.group) };
+        let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
+        cx.spawn(async move |_, cx| {
+            let added = added.await;
+            let _ = this.update(cx, |this, cx| {
+                this.files_landed(drop, cx);
+                if let Some(id) = added {
+                    this.select(Some(id), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The cues of drop `drop` are shown, or nothing was added: its row goes.
+    fn files_landed(&mut self, drop: u64, cx: &mut Context<Self>) {
+        if self.dropped.as_ref().is_some_and(|(_, _, each)| *each == drop) {
+            self.dropped = None;
+            self.files_at = None;
+            cx.notify();
+        }
+    }
+
+    /// Scrolls the list while files are near its top or bottom edge, faster closer to it.
+    fn files_scroll(&mut self, window: &mut Window) {
+        let Some(at) = self.files.over() else {
+            return;
+        };
+        let list = self.list_bounds.get();
+        let speed = drag::edge_speed(f32::from(list.top()), f32::from(list.bottom()), f32::from(at.y), 0.0);
+        if speed == 0.0 {
+            return;
+        }
+        window.request_animation_frame();
+        let offset = self.scroll.offset();
+        let most = self.scroll.max_offset().y;
+        let y = (offset.y - px(speed)).clamp(-most, px(0.0));
+        self.scroll.set_offset(point(offset.x, y));
+    }
+
     fn edit(&self, op: EditOp, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
     }
@@ -344,7 +445,25 @@ impl GroupDialog {
                 .child(div().min_w_0().flex_grow(1.0).truncate().child(title))
                 .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(type_label(cue))),
         );
-        div().when(!last, |this| this.border_b_1().border_color(rgb(color::ROW_LINE))).child(row)
+        let measured = self.row_bounds.clone();
+        div()
+            .relative()
+            .when(!last, |this| this.border_b_1().border_color(rgb(color::ROW_LINE)))
+            .child(row)
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        let mut rows = measured.borrow_mut();
+                        if rows.len() <= i {
+                            rows.resize(i + 1, Bounds::default());
+                        }
+                        rows[i] = bounds;
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
     }
 
     /// The buttons below the list (`<fieldset disabled={locked}>`).
@@ -440,6 +559,59 @@ fn add_menu(menu: Menu, dialog: WeakEntity<GroupDialog>) -> Menu {
     menu
 }
 
+/// The row standing for audio files dragged over the list, where they would go (as in the cue list,
+/// `rows::files_row`): tinted `bg-primary/10`, with the sound cue a file becomes at 30 %, or only the count of several.
+fn files_row(look: &FilesLook, first: bool, last: bool) -> impl IntoElement + use<> {
+    let corner = radius::LG - px(1.0);
+    let content = if look.count.is_some() { 0.0 } else { 0.3 };
+    div()
+        .id("files-row")
+        .role(Role::ListBoxOption)
+        .aria_label(look.label())
+        .relative()
+        .when(!last, |this| this.border_b_1().border_color(rgb(color::ROW_LINE)))
+        .when(first, |this| this.rounded_t(corner))
+        .when(last, |this| this.rounded_b(corner))
+        .bg(alpha(color::PRIMARY, 0.1))
+        .px(space(3.0))
+        .py(space(2.0))
+        .child(
+            div()
+                .flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(space(2.0))
+                .text(text::arbitrary(13.0))
+                .opacity(content)
+                .child(
+                    div()
+                        .min_w(space(10.0))
+                        .max_w(relative(0.4))
+                        .flex_none()
+                        .truncate()
+                        .font_family(font::MONO)
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .children(look.number.clone()),
+                )
+                .child(div().min_w_0().flex_grow(1.0).truncate().child(look.title.clone()))
+                .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(t!("type.sound"))),
+        )
+        .children(look.count.clone().map(|count| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text(text::arbitrary(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(color::PRIMARY))
+                .child(count)
+        }))
+        .test_support()
+}
+
 impl DialogView for GroupDialog {
     fn label(&self, cx: &App) -> SharedString {
         group_name(self.store.read(cx).show.as_ref().and_then(|show| show.cue(self.group))).into()
@@ -471,6 +643,10 @@ impl Render for GroupDialog {
         let all = matches!(group.as_ref().map(|cue| &cue.kind), Some(CueKind::Group(inner)) if inner.mode == GroupMode::All);
         let shown = self.index(&children).and(self.selected);
         self.sync_inspector(shown, window, cx);
+        self.files_scroll(window);
+        self.row_bounds.borrow_mut().truncate(children.len());
+        self.files_at = if locked { None } else { self.files_index() };
+        let files_at = self.files_at;
 
         let title = div().flex().items_baseline().child(self.label(cx).to_string()).child(
             div()
@@ -481,14 +657,29 @@ impl Render for GroupDialog {
         );
         // The rows fill the list (it scrolls): the last one lies on its bottom edge.
         let fills = self.scroll.max_offset().y > px(0.0);
-        let rows: Vec<_> = children
+        let mut rows: Vec<_> = children
             .iter()
             .enumerate()
             .map(|(i, cue)| {
-                let last = fills && i + 1 == children.len();
-                self.row(i, cue, i == 0, last, cx).into_any_element()
+                let first = i == 0 && files_at != Some(0);
+                let last = fills && i + 1 == children.len() && files_at != Some(children.len());
+                self.row(i, cue, first, last, cx).into_any_element()
             })
             .collect();
+        let look = match (&self.dropped, &self.files.drag) {
+            (Some((_, look, _)), _) => Some(look.clone()),
+            (None, Some(files)) => Some(files.look()),
+            (None, None) => None,
+        };
+        if let (Some(at), Some(mut look)) = (files_at, look) {
+            let at = at.min(rows.len());
+            if look.count.is_none() {
+                let show = self.store.read(cx).show.as_ref();
+                look.number = show.and_then(|show| commands::new_number(show, Some(self.group), at));
+            }
+            let row = files_row(&look, at == 0, fills && at == rows.len());
+            rows.insert(at, row.into_any_element());
+        }
         let list_content = div().id("group-cues").role(Role::ListBox).flex().flex_col().map(|this| {
             if rows.is_empty() {
                 this.child(
@@ -504,7 +695,10 @@ impl Render for GroupDialog {
                 this.children(rows)
             }
         });
+        let measured = self.list_bounds.clone();
         let list = div()
+            .id("group-list")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -513,7 +707,18 @@ impl Render for GroupDialog {
             .border_1()
             .border_color(rgb(color::LINE))
             .overflow_hidden()
-            .child(dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, list_content, cx));
+            .child(dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, list_content, cx))
+            .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0());
+        // Dropped audio files (not while locked): the outline and the hint while they are over the window.
+        let list = if locked {
+            list
+        } else {
+            let (shown, over) = (self.files.drag.is_some(), self.files.over().is_some());
+            let zone =
+                drag::drop_zone("group-list", shown, over, None, Some(radius::LG - px(1.0)), window, cx);
+            let listeners = self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx);
+            FileDrop::watch(list, |this: &mut Self| &mut this.files, cx).child(listeners).children(zone)
+        };
         let left = div()
             .id("group-left")
             .role(Role::Group)
@@ -620,6 +825,77 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Audio files dropped onto the list become sound cues of the group where they are let go, a row standing where
+    /// they would go; the drop is welcome only over the list.
+    #[gpui_kit::test]
+    fn audio_files_dropped_onto_the_list_join_the_group(cx: &mut TestAppContext) {
+        use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
+        let media = std::env::temp_dir().join(format!("jq-group-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&media).unwrap();
+        let file = media.join("Rain.wav");
+        std::fs::write(&file, b"RIFF").unwrap();
+        crate::theme::init_test(cx);
+        let (tx, requests) = std::sync::mpsc::channel();
+        // The edit is sent while the test waits (after the import), and the store waits for its answer on the test
+        // thread: a thread of its own takes the requests and drops their replies, which answers them at once.
+        let (edited, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for request in requests {
+                if let Request::Edit(op, _) = request {
+                    let _ = edited.send(*op);
+                }
+            }
+        });
+        let group = Cue::new(CueKind::Group(GroupCue {
+            cues: vec![wait("1.1"), wait("1.2")],
+            ..GroupCue::default()
+        }));
+        let id = group.id;
+        let mut view = View { show: Show { cues: vec![group], ..Show::default() }, ..View::default() };
+        view.settings.show_mode = false;
+        view.media_dir = media.to_string_lossy().into_owned();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let window = cx.add_window({
+            let store = store.clone();
+            move |_, cx| GroupDialog::new(store, id, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let row = window.find(("group-cue", 1usize)).bounds();
+            let at = point(row.center().x, row.top() + px(2.0));
+            let paths = ExternalPaths([file.clone()].into_iter().collect());
+            let entered = window
+                .dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position: at, paths }), cx);
+            assert!(entered.default_prevented);
+            window.render_frame(cx);
+            assert!(window.try_find("drop-zone").is_some());
+            // The row standing for the file takes the second row's place, which makes room; it stays put.
+            for _ in 0..2 {
+                window.render_frame(cx);
+                assert_eq!(window.find("files-row").bounds().top(), row.top());
+                assert!(window.find(("group-cue", 1usize)).bounds().top() > row.top());
+            }
+            // The number the new cue gets between 1.1 and 1.2, and its title.
+            assert_eq!(window.find("files-row").label(), Some("1.15 Rain"));
+            let elsewhere =
+                PlatformInput::FileDrop(FileDropEvent::Pending { position: point(px(900.0), px(300.0)) });
+            assert!(!window.dispatch_event(elsewhere, cx).default_prevented, "not over the inspector");
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Pending { position: at }), cx);
+            window.render_frame(cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position: at }), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("drop-zone").is_none());
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let ops: Vec<EditOp> = rx.recv_timeout(std::time::Duration::from_secs(5)).into_iter().collect();
+        assert!(
+            matches!(&ops[..], [EditOp::AddSounds { paths, index: Some(1), group: Some(group), .. }] if paths == std::slice::from_ref(&file) && *group == id),
+            "{ops:?}"
+        );
+        let _ = std::fs::remove_dir_all(&media);
     }
 
     /// The first cue is picked and in the inspector; up is disabled for it, down moves it one place on.

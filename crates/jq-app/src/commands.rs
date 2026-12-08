@@ -4,6 +4,7 @@
 //! Sound and playlist cues (adding, another file, more items) pick their files first ([`crate::media::pick_audio`]).
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use gpui_kit::{App, Context, Entity, Task, Window};
 use jq_backend::session::EditOp;
@@ -13,7 +14,8 @@ use jq_show::{ControlKind, Cue, CueId, CueKind};
 use crate::cue::is_placeholder;
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::{t, translate_in};
-use crate::media::pick_audio;
+use crate::media::{import_audio, is_audio_file, pick_audio};
+use crate::model::ShowModel;
 use crate::store::{Scroll, Store, StoreEvent};
 
 /// The cues of `list` whose ids are not in `before`.
@@ -440,13 +442,25 @@ fn add_into(
     group: Option<CueId>,
     cx: &mut Context<Store>,
 ) -> impl Future<Output = Option<CueId>> + use<> {
+    add_into_then(store, op, group, |_| {}, cx)
+}
+
+/// [`add_into`] that runs `shown` in the update that shows the new cues (not if the edit is refused).
+fn add_into_then<F: FnOnce(&mut App) + 'static>(
+    store: &mut Store,
+    op: EditOp,
+    group: Option<CueId>,
+    shown: F,
+    cx: &mut Context<Store>,
+) -> impl Future<Output = Option<CueId>> + use<F> {
     let (sender, added) = async_channel::bounded(1);
     // Taken now (after the file picker, which can take long): the show may have changed meanwhile.
     let before = ids_of(store, group);
     store.edit(
         op,
-        move |store, _| {
+        move |store, cx| {
             let new = ids_of(store, group).into_iter().find(|id| !before.contains(id));
+            shown(cx);
             let _ = sender.try_send(new);
         },
         cx,
@@ -525,6 +539,59 @@ pub fn add_files_at(
         store.update(cx, |store, cx| add_and_select(store, op, cx));
     })
     .detach();
+}
+
+/// Adds a sound cue for each audio file dropped onto a list at `place` (`addDroppedAudio`): the others are left out
+/// with a warning; files outside the media folder are offered to be copied in, as picked ones are. Dropped onto the
+/// main list, the first new cue is selected and shown; the task ends with its id (`None`: nothing added).
+pub fn add_dropped_audio(
+    store: &Entity<Store>,
+    paths: Vec<PathBuf>,
+    place: Place,
+    shown: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) -> Task<Option<CueId>> {
+    let (audio, skipped): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|path| is_audio_file(path));
+    if !skipped.is_empty() {
+        let count = skipped.len().to_string();
+        store.update(cx, |store, cx| store.warn_with("media.drop_skipped", vec![("count", count)], cx));
+    }
+    if audio.is_empty() {
+        return Task::ready(None);
+    }
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let picked = import_audio(&store, audio, cx).await?;
+        let Place { index, group } = place;
+        let op = EditOp::AddSounds { paths: picked.paths, index, import: picked.import, group };
+        let added = store.update(cx, |store, cx| add_into_then(store, op, group, shown, cx)).await?;
+        if group.is_none() {
+            store.update(cx, |store, cx| {
+                store.select(Some(added), cx);
+                cx.emit(StoreEvent::Reveal(added, Scroll::Smooth));
+            });
+        }
+        Some(added)
+    })
+}
+
+/// The number a cue added at `at` to the main list or `group` gets (`place`: [`jq_show::new_numbers`], with the
+/// numbers in use taken).
+pub fn new_number(show: &ShowModel, group: Option<CueId>, at: usize) -> Option<String> {
+    let (list, prefix) = match group {
+        None => (show.cues(), String::new()),
+        Some(group) => match show.cue(group)? {
+            Cue { kind: CueKind::Group(inner), number, .. } => {
+                (inner.cues.as_slice(), if number.is_empty() { String::new() } else { format!("{number}.") })
+            }
+            _ => return None,
+        },
+    };
+    let all = show.all_cues();
+    let mut taken: HashSet<&str> = all.iter().map(|cue| cue.number.as_str()).collect();
+    taken.insert("");
+    jq_show::new_numbers(list, &prefix, at, 1, &taken).pop()
 }
 
 /// Picks files and appends them to a playlist cue (`addToPlaylist`).

@@ -153,10 +153,51 @@ Known differences: "Save as preset …" is missing until the save preset dialog 
 the keyboard (neither does the web UI's, whose list is not focusable); a scrolling submenu shows no scrollbar. Checked
 in tests only (opening, selecting first, a choice, show mode, focus), not on screen next to the web UI.
 
+Drag and drop is done (`panels/cues/drag.rs` = `lib/sortable.ts` with SortableJS's behaviour and `lib/fileDrop.ts`;
+the list in `panels/cues/mod.rs`). In edit mode a press on a row's handle becomes a drag after 3 px (shorter, it is a
+click on the row); the selected cues move when the pressed one is among them, else that cue alone, the others hidden
+meanwhile. The pressed row stays as the gap (`bg-primary/10`, its content at 30 %, for several cues only their count)
+and moves to where the pointer is, the rows between sliding there in 150 ms (CSS's `ease`; not with reduced motion); a
+copy follows the pointer anywhere in the window (`bg-panel-2`, `rounded-md`, `ring-1 ring-primary/60`, `shadow-2xl`, at
+80 %; for several cues the two cards behind it and the count; without chain arrows), with the grabbing cursor over the
+whole window; the handle's tooltip closes as the drag starts (the gap and the copy have none). Near the
+list's top or bottom (within 30 px either side of the edge) it scrolls 10 px every 24 ms, the gap following. Let go, the
+cues go there as one `move` (a single cue only if it moved, a group always) and the list shows the new order until the
+show's answer (a refusal puts it back); the release is no click. The window losing the focus, a release it did not
+hear, show mode or a moving cue deleted meanwhile drop nothing. Audio files dragged onto the window from the file
+manager (GPUI's `ExternalPaths` drag) outline the list (`ring-2 ring-primary/70`, the bottom corners rounded but in a
+panel window; not tinted as the web UI's `bg-primary/5` is) with "Drop audio files here" at the bottom (sliding up and
+fading in, the other way out; the web UI's pill just appears), dimmed over the list, where a row stands in the place they
+would go (not in the web UI, which draws a 2 px line between rows): the gap's look with the sound cue a file becomes,
+titled by the file's name and with the number it will get (`jq_show::new_numbers`, as the backend numbers it), or the
+count of several (audio files only), staying after the drop until the new cues are shown (in the same update) or
+nothing is added, placed among the rows as a dragged row's gap
+is, the rows making room by sliding, the chain arrow of the row above pointing into it; near the top or bottom the list scrolls, faster closer to the
+edge (`edgeSpeed`). The drop is welcome only over the list: there the drag's move and release have their default
+prevented, which our patched Windows backend turns into the copy cursor, "no" elsewhere (`vendor/README.md`; the web
+UI's webview shows a copy over the whole window; Linux unpatched, not checked). Under a dialog the list is not
+outlined. Dropped, they become sound cues there (`commands::add_dropped_audio` = `addDroppedAudio`: the copy
+question as for picked files, other files left out with a warning, the first new cue selected and shown). Files
+without an audio file show nothing. Not in the web UI: the group dialog's list takes dropped audio files the same
+way (`dialogs/group.rs`; outlined round its rounded corners, the row standing for the files among its rows (which make room without sliding), scrolling near its edges),
+adding them to the group there (`add_sounds` with the group), the first one picked. New shared pieces:
+`drag::FileDrop` (following files over the window for a list), `drag::FileDrag::look`, `rows::files_row`, `drag::drop_zone`,
+`widgets::hide_tips`, `widgets::dialog_open`, `media::is_audio_file`, `frame::in_panel_window`, the rows'
+`Phase` (normal, gap, floating) and `Hooks` (the handle's press, the click after a drag).
+Known differences: where the gap goes is worked out from the pointer and the rows' heights (past the middle of the row
+and the gap together), where SortableJS swaps with the row the pointer enters and keeps a row of another height from
+swapping back by its "last target" rule: the same for rows of one height, a few px apart next to scene markers; the
+rows sliding do not shorten an interrupted slide as SortableJS does (`calculateRealTime`); the floating copy is drawn
+from the cue as it is (SortableJS clones the row once) and has its own chain arrows, drawn over its rounded frame so they reach out of it uncut, as the clone's do; while rows are dragged a chain arrow goes with the row it starts from, pointing into whatever row is shown below it now, as the web UI's rows draw their own (a row here draws the arrow from the row shown above, faded and sliding as that row is, so rows below never paint over it; an arrow pointing into a scene marker or the end row is not drawn, the web UI's would reach over it); a scene marker's gap keeps its tint (as the web UI's gradient does) under the faded content. Checked in
+tests only (moving one and several cues, a click on the handle, a lost release, files over and onto the list), not
+on screen next to the web UI; dropping files not tried on Windows yet.
+
 Open:
 - "Save as preset …" in the context menu (with `SavePresetDialog`).
-- Drag and drop of rows (reorder, into groups) and dropping files (`lib/fileDrop.ts`, `lib/sortable.ts`).
 - Cue hotkeys (shown as badges, not taken as keys).
+- Check the cue numbering (`jq_show::new_numbers`, which the backend uses and the row standing for dropped files
+  shows): between 1.9 and 1.10 a new cue gets 18. "1.10" reads as the value 1.1, below 1.9, so nothing fits between
+  them and the largest whole number in the list + 1 is taken.
 
 Known differences: the last visible row can be partly cut off at the bottom; no sideways scrolling below ~700 px
 (the layout never makes the panel that narrow); the header row sits outside the scroller.

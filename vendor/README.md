@@ -31,6 +31,12 @@ contacts are handed to Direct Manipulation like touchpad ones, so a finger drag 
 hook, for touchpad contacts alone; a finger arrives as `WM_POINTERDOWN`. The gesture's position is
 the touch point, since the cursor does not follow such a finger.
 
+`src/window.rs` (`WindowsDragDropHandler`): files dragged over a window from outside may be dropped only where the
+app prevented the default of the drag's move or release (`DispatchEventResult::default_prevented`), as a web page
+accepts a drop in `dragover`; the cursor shows a copy there and "no" elsewhere. Upstream reports a copy over the whole
+window. The move is dispatched before the drop target helper hears of it, so the helper gets the app's answer. jq-app's
+cue list and group dialog prevent it over their lists (`panels/cues/drag.rs`, `FileDrop`). Linux is not patched.
+
 `src/util.rs` (`load_cursor`): `CursorStyle::OpenHand` and `ClosedHand` show the move cursor (`IDC_SIZEALL`)
 instead of the arrow. Windows has no grab cursors of its own (browsers bring theirs); jq-app shows them while the
 layout is edited (a panel's title, dragging a panel). Linux and macOS have them already.
