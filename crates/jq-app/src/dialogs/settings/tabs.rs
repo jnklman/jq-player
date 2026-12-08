@@ -19,7 +19,7 @@ use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
 use crate::audio_setup::{AudioSetup, positive_or_none};
 use crate::errors::detail_text;
-use crate::format::{db, default_config, megabytes};
+use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
 use crate::model::View;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
@@ -480,7 +480,11 @@ fn device_tab(
             .max_w(space(SELECT_WIDTH))
             .items_center()
             .gap(space(1.0))
-            .child(div().flex_1().min_w_0().child(device))
+            // The selected device's full description (`tip` of the web UI's select).
+            .child(div().id("settings-device-tip").flex_1().min_w_0().child(device).when_some(
+                this.setup.selected_device(&draft).map(|device| device_detail(&device.description)),
+                |this, detail| this.with_tip(Tip::new(detail)),
+            ))
             .child(reload)
             .into_any_element()
     });
