@@ -420,6 +420,40 @@ impl RenderOnce for TextBox {
     }
 }
 
+/// A field for a whole number written as it is typed (`<Input type="number">` with `liveNumber`): only digits can be
+/// typed into `state`. With [`stepping`] round its box, Up and Down step it.
+pub fn digits_only(state: InputState) -> InputState {
+    state.validate(|text_, _| text_.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// `field`, the box of a [`digits_only`] `state`, stepped by one with Up and Down within `min..=max` as a browser's
+/// number input is (an empty one from 0). A step is announced as the input's own change, so what writes the typed
+/// text writes it too.
+pub fn stepping(state: &Entity<InputState>, min: u32, max: Option<u32>, field: impl IntoElement) -> Div {
+    let state = state.clone();
+    div().key_context(NUMBER_FIELD).w_full().child(field).on_key_down(
+        move |e: &gpui_kit::KeyDownEvent, window, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let direction = match e.keystroke.key.as_str() {
+                "up" => 1,
+                "down" => -1,
+                _ => return,
+            };
+            window.prevent_default();
+            cx.stop_propagation();
+            let typed = state.read(cx).value().parse::<i64>().unwrap_or(0);
+            let next = (typed + direction)
+                .clamp(i64::from(min), max.map_or(i64::MAX, i64::from).max(i64::from(min)));
+            state.update(cx, |input, cx| {
+                input.set_value(next.to_string(), window, cx);
+                cx.emit(InputEvent::Change);
+            });
+        },
+    )
+}
+
 /// `style` parted into where the box goes in the layout (size, flex, margin) and the rest.
 fn split_layout(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement) {
     let outer = StyleRefinement {
@@ -1146,6 +1180,57 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert_eq!(*sent.borrow(), ["Intro", "Outro"]);
+    }
+
+    /// A whole-number field takes digits only; Up and Down step it within its limits, announced as changes.
+    #[gpui_kit::test]
+    fn a_whole_number_field_takes_digits_and_steps(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+
+        struct Port {
+            input: Entity<InputState>,
+            seen: Rc<RefCell<Vec<String>>>,
+            _changes: Subscription,
+        }
+        impl gpui_kit::Render for Port {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                stepping(&self.input, 1, Some(3), text_input(&self.input, false))
+            }
+        }
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let input = cx.new(|cx| digits_only(InputState::new(window, cx)));
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let record = seen.clone();
+            let _changes = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    record.borrow_mut().push(input.read(cx).value().to_string());
+                }
+            });
+            input.update(cx, |input, cx| input.focus(window, cx));
+            Port { input, seen, _changes }
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        for key in ["2", "x", "up", "up", "up", "down"] {
+            cx.update_window(window.into(), |_, window, cx| {
+                let mut stroke = gpui_kit::Keystroke::parse(key).unwrap();
+                if key.len() == 1 {
+                    stroke.key_char = Some(key.to_owned());
+                }
+                window.dispatch_keystroke(stroke, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        let seen = window.update(cx, |port, _, _| port.seen.borrow().clone()).unwrap();
+        assert_eq!(seen, ["2", "3", "3", "3", "2"], "no letter; up to 3 at most");
     }
 
     /// A right click opens our menu in the program's language (not the input's own); its items act on the field.

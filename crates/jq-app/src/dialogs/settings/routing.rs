@@ -16,7 +16,7 @@ use crate::audio_setup::{AudioSetup, PreviewMode, fits, positive_or_none, previe
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Choice, text_input, with_missing};
+use crate::widgets::{Choice, digits_only, stepping, text_input, with_missing};
 
 /// The routing tab's fields: the preview's first channel, and one per output of the show (made when first shown).
 pub struct RoutingFields {
@@ -44,7 +44,7 @@ fn pair_input(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Entity<InputState> {
-    let input = cx.new(|cx| InputState::new(window, cx));
+    let input = cx.new(|cx| digits_only(InputState::new(window, cx)));
     subscriptions.push(cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
         if let InputEvent::Change = event
             && let Some(first) = positive_or_none(&input.read(cx).value())
@@ -78,7 +78,12 @@ fn pair(
         .flex_wrap()
         .items_center()
         .gap(space(2.5))
-        .child(div().w(space(24.0)).child(text_input(input, false).aria_label(SharedString::from(label))))
+        .child(div().w(space(24.0)).child(stepping(
+            input,
+            1,
+            limit.map(|limit| u32::from(limit).saturating_sub(1)),
+            text_input(input, false).aria_label(SharedString::from(label)),
+        )))
         .child(
             div()
                 .text(text::XS)

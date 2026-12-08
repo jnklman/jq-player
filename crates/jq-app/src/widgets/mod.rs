@@ -40,8 +40,8 @@ pub use dialog::{
     dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with, fit_buttons,
 };
 pub use fields::{
-    Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, field, hint, select,
-    select_or, text_input, with_missing,
+    Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, digits_only, field,
+    hint, select, select_or, stepping, text_input, with_missing,
 };
 pub use focus_scroll::{reveal_focus, scroll_scope, track_focus_moves};
 pub use inline_icon::text_with_icon;

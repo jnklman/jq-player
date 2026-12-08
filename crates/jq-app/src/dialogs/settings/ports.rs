@@ -16,7 +16,7 @@ use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
-use crate::widgets::{Choice, hint, kbd, link, text_input, with_missing};
+use crate::widgets::{Choice, hint, kbd, link, stepping, text_input, with_missing};
 
 /// The addresses OSC takes (`commands`), shown as they are typed.
 const OSC_COMMANDS: [&str; 7] = [
@@ -111,11 +111,16 @@ fn port_choices(ports: &[String], none: String, current: Option<&String>) -> Vec
     with_missing(choices, current.filter(|port| !port.is_empty()), label)
 }
 
-/// A text field `w-24`.
-fn short_field(input: &Entity<InputState>, label: String) -> AnyElement {
+/// A number field `w-24` over `min..=max`.
+fn short_field(input: &Entity<InputState>, label: String, (min, max): (u32, u32)) -> AnyElement {
     div()
         .w(space(24.0))
-        .child(text_input(input, false).aria_label(SharedString::from(label)))
+        .child(stepping(
+            input,
+            min,
+            Some(max),
+            text_input(input, false).aria_label(SharedString::from(label)),
+        ))
         .into_any_element()
 }
 
@@ -206,7 +211,7 @@ pub fn midi_tab(
         let input = &this.fields.ports.msc;
         show_live(input, number_text(draft.msc_device), window, cx);
         with_hints(
-            short_field(input, t!("midi_tab.msc_id")),
+            short_field(input, t!("midi_tab.msc_id"), (0, 126)),
             [hint(t!("midi_tab.msc_hint")).into_any_element()],
         )
     });
@@ -253,7 +258,7 @@ pub fn osc_tab(
     panel.row(t!("midi_tab.port"), t!("osc_tab.port_keywords"), || {
         let input = &this.fields.ports.osc_listen;
         show_live(input, number_text(draft.osc_listen), window, cx);
-        short_field(input, t!("osc_tab.port_label"))
+        short_field(input, t!("osc_tab.port_label"), (1, 65535))
     });
     panel.row(t!("osc_tab.commands"), t!("osc_tab.commands_keywords"), || {
         div()

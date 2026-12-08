@@ -27,7 +27,7 @@ use crate::problems::action_name;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, Tip, TipExt, checkbox, checkbox_with, destructive, hint, icon_button, outline_content, primary,
-    select, text_input,
+    select, stepping, text_input,
 };
 
 /// What the tab keeps between frames: the port field and where the server is found.
@@ -216,7 +216,12 @@ pub fn remote_tab(
         show_live(input, draft.port.to_string(), window, cx);
         div()
             .w(space(24.0))
-            .child(text_input(input, false).aria_label(SharedString::from(t!("remote_tab.port_label"))))
+            .child(stepping(
+                input,
+                1,
+                Some(65535),
+                text_input(input, false).aria_label(SharedString::from(t!("remote_tab.port_label"))),
+            ))
             .into_any_element()
     });
     if !this.fields.remote.addresses.is_empty() {

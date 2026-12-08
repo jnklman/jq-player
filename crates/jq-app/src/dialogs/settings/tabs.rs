@@ -26,7 +26,7 @@ use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
     Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Tip, TipExt, checkbox,
-    fill_bar, ghost, hint, icon, link, outline, outline_content, select, text_input,
+    digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select, stepping, text_input,
 };
 
 /// Levels offered for the keep-alive noise in dBFS, as the backend checks them (`KEEP_ALIVE_RANGE`).
@@ -108,7 +108,7 @@ pub(super) fn live_input(
     cx: &mut Context<SettingsDialog>,
 ) -> Entity<InputState> {
     let input = cx.new(|cx| {
-        let input = InputState::new(window, cx);
+        let input = digits_only(InputState::new(window, cx));
         match placeholder {
             Some(placeholder) => input.placeholder(placeholder),
             None => input,
@@ -517,7 +517,12 @@ fn device_tab(
             .flex_wrap()
             .items_center()
             .gap(space(2.5))
-            .child(div().w(space(24.0)).child(text_input(input, false).aria_label(SharedString::from(label))))
+            .child(div().w(space(24.0)).child(stepping(
+                input,
+                2,
+                this.setup.main_max(&draft, &view).map(u32::from),
+                text_input(input, false).aria_label(SharedString::from(label)),
+            )))
             .child(note)
             .into_any_element()
     });
