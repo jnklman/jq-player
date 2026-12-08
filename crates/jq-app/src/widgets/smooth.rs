@@ -6,7 +6,9 @@
 //! it, so GO and keys never depend on it.
 //!
 //! [`Glider`] is the animation; [`smooth_wheel`] puts it under a scroll area's wheel. GPUI applies a wheel's lines at
-//! once; a touchpad (or a free-spinning wheel) sends pixels, which are smooth already and go straight through.
+//! once; a touchpad (or a free-spinning wheel) sends pixels, which are smooth already and go straight through. Either
+//! goes to the innermost area under the pointer that can still move that way (scroll chaining), not to all of them
+//! as GPUI's own handlers would.
 //!
 //! Positions are how far an area is scrolled down, in pixels (0 at the top).
 
@@ -220,7 +222,29 @@ impl RenderOnce for SmoothWheel {
                             cx.notify(view);
                         }
                         ScrollDelta::Lines(_) => {}
-                        ScrollDelta::Pixels(_) => glider.update(cx, |glider, _| glider.cancel()),
+                        ScrollDelta::Pixels(pixels) => {
+                            glider.update(cx, |glider, _| glider.cancel());
+                            // Mostly sideways: not this area's.
+                            if pixels.y == px(0.0) || pixels.y.abs() < pixels.x.abs() {
+                                return;
+                            }
+                            // GPUI's own handlers would move every area under the pointer: the innermost one that
+                            // can move this way takes them, as for a notch, and the rest are left alone.
+                            let down = pixels.y < px(0.0);
+                            if !can_move(&handle, down)
+                                || cx
+                                    .try_global::<Areas>()
+                                    .is_some_and(|areas| areas.inner_takes(number, down, window))
+                            {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let most = f32::from(handle.max_offset().y);
+                            let current = -f32::from(handle.offset().y);
+                            let next = (current - f32::from(pixels.y)).clamp(0.0, most);
+                            handle.set_offset(point(handle.offset().x, px(-next)));
+                            cx.notify(view);
+                        }
                     }
                 });
             },
@@ -308,5 +332,84 @@ mod tests {
         assert!(duration_for(48.0) < duration_for(2000.0));
         assert_eq!(duration_for(1.0e9), Duration::from_millis(400));
         assert_eq!(duration_for(-2000.0), duration_for(2000.0));
+    }
+
+    use gpui_kit::div;
+
+    /// An area in an area (the inspector's target list in the inspector).
+    struct Nested {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+    }
+
+    impl gpui_kit::Render for Nested {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            let inner = div()
+                .id("inner-area")
+                .relative()
+                .h(px(100.0))
+                .child(smooth_wheel("inner-wheel", &self.inner))
+                .child(
+                    div()
+                        .id("inner")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.inner)
+                        .child(gpui_kit::div().h(px(300.0))),
+                );
+            div()
+                .id("outer-area")
+                .relative()
+                .w(px(200.0))
+                .h(px(200.0))
+                .child(smooth_wheel("outer-wheel", &self.outer))
+                .child(
+                    div()
+                        .id("outer")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.outer)
+                        .child(div().h(px(20.0)))
+                        .child(inner)
+                        .child(div().h(px(600.0))),
+                )
+        }
+    }
+
+    /// Scrolled over the inner area, only it moves while it can, by a wheel's notch or a touchpad's pixels; at its
+    /// end the outer one takes over (`overscroll-behavior: auto`).
+    #[gpui_kit::test]
+    fn the_innermost_area_that_can_move_takes_the_wheel(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{Modifiers, point};
+        crate::theme::init_test(cx);
+        let (view, window) =
+            cx.add_window_view(|_, _| Nested { outer: ScrollHandle::new(), inner: ScrollHandle::new() });
+        let at = point(px(50.0), px(60.0));
+        let offsets = |window: &mut gpui_kit::VisualTestContext| {
+            window.run_until_parked();
+            window.update(|window, cx| window.render_frame(cx));
+            window.read_entity(&view, |view, _| (-view.outer.offset().y, -view.inner.offset().y))
+        };
+        let wheel = |window: &mut gpui_kit::VisualTestContext, delta| {
+            window.simulate_event(ScrollEvent { position: at, delta, ..Default::default() });
+        };
+        offsets(window);
+        window.simulate_mouse_move(at, None, Modifiers::default());
+
+        wheel(window, ScrollDelta::Pixels(point(px(0.0), px(-30.0))));
+        assert_eq!(offsets(window), (px(0.0), px(30.0)), "pixels: the inner one only");
+
+        wheel(window, ScrollDelta::Lines(point(0.0, -1.0)));
+        window.executor().advance_clock(WHEEL_GLIDE * 2);
+        let (outer, inner) = offsets(window);
+        assert_eq!(outer, px(0.0), "a notch: the inner one only");
+        assert!(inner > px(30.0), "{inner:?}");
+
+        // At the inner one's end: the outer one moves.
+        wheel(window, ScrollDelta::Pixels(point(px(0.0), px(-500.0))));
+        assert_eq!(offsets(window).1, px(200.0));
+        wheel(window, ScrollDelta::Pixels(point(px(0.0), px(-30.0))));
+        assert_eq!(offsets(window), (px(30.0), px(200.0)), "chained to the outer one");
     }
 }
