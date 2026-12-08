@@ -216,8 +216,6 @@ impl Render for KeyCapture {
             .min_w_0()
             .h(space(7.0))
             .justify_start()
-            .gap(space(1.0))
-            .overflow_hidden()
             .rounded(radius::MD)
             .border_1()
             .px(space(2.0))
@@ -235,7 +233,8 @@ impl Render for KeyCapture {
                 }
             })
             .map(|this| if enabled { this.cursor_pointer() } else { this.cursor_not_allowed() })
-            .child(content)
+            // The content is cut off inside the box, not the box itself: the focus ring reaches out of it.
+            .child(div().flex().items_center().gap(space(1.0)).min_w_0().overflow_hidden().child(content))
             // Its keys are boxes with text on them.
             .when(!enabled, |this| this.child(scrim(Corners::all(radius::MD), Edges::all(px(1.0)))))
             .when(ring, |this| this.child(focus_outline_bordered(radius::MD, 0.0)));
