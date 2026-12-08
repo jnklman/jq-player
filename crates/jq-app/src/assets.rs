@@ -101,11 +101,16 @@ pub enum Icon {
     Play,
     SpeakerHifi,
     WaveformRegular,
+    ArrowCircleUp,
+    ClockCounterClockwise,
+    SquaresFour,
+    Star,
+    StarFill,
     X,
 }
 
 impl Icon {
-    const ALL: [Icon; 92] = [
+    const ALL: [Icon; 97] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -197,6 +202,11 @@ impl Icon {
         Icon::Play,
         Icon::SpeakerHifi,
         Icon::WaveformRegular,
+        Icon::ArrowCircleUp,
+        Icon::ClockCounterClockwise,
+        Icon::SquaresFour,
+        Icon::Star,
+        Icon::StarFill,
         Icon::X,
     ];
 
@@ -298,6 +308,11 @@ impl Icon {
             Icon::Trash => ph!("trash-bold"),
             Icon::Warning => ph!("warning-bold"),
             Icon::Waveform => ph!("waveform-bold"),
+            Icon::ArrowCircleUp => ph!("arrow-circle-up-bold"),
+            Icon::ClockCounterClockwise => ph!("clock-counter-clockwise-bold"),
+            Icon::SquaresFour => ph!("squares-four-bold"),
+            Icon::Star => ph!("star-bold"),
+            Icon::StarFill => ph!("star-fill"),
             Icon::X => ph!("x-bold"),
         }
     }

@@ -2,8 +2,7 @@
 //! in show mode the count of cues and scenes; in edit mode adding, the clipboard, links, grouping and renumbering.
 //! Both end with the "Go to" field and the selection mode. Every button goes through [`crate::commands`], so it
 //! does what its shortcut does. Sound and playlist cues are added from the system's file picker
-//! ([`commands::add_files`]); adding from a cue library needs the library dialog, not ported yet: its entry is there,
-//! as in the web UI, and does nothing so far.
+//! ([`commands::add_files`]), cues from a cue library in the library dialog ([`commands::open_library`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -67,7 +66,7 @@ pub(crate) enum Adds {
     Cue(Add),
     /// Picks files first (sound, playlist).
     Files(Files),
-    /// The library dialog; not built yet.
+    /// Opens the library dialog.
     Library,
 }
 
@@ -412,8 +411,7 @@ fn add_menu(menu: Menu, store: &Entity<Store>) -> Menu {
             menu = menu.item(MenuItem::new(label).icon(glyph).on_click(move |window, cx| match adds {
                 Adds::Cue(add) => store.update(cx, |store, cx| commands::add(store, add, cx)),
                 Adds::Files(files) => commands::add_files(&store, files, window, cx),
-                // TODO: the library dialog; nothing happens yet.
-                Adds::Library => {}
+                Adds::Library => store.update(cx, commands::open_library),
             }));
         }
     }

@@ -7,6 +7,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Task};
 use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
 use jq_backend::error::Error;
+use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
@@ -55,6 +56,10 @@ pub struct Store {
     pub startup_offer: Option<std::path::PathBuf>,
     /// Where the settings and autosave writes go, flushed before the program ends.
     writer: Option<Writer>,
+    /// The cue libraries (the Tauri app's `Libraries` state), read and changed in place: they live in memory.
+    libraries: Option<std::sync::Arc<Libraries>>,
+    /// The libraries as last listed (`libraries.view`), kept current by their changes.
+    pub library_view: Option<LibrariesView>,
 }
 
 /// A question a region asks the operator, with where its answer goes; a dialog closed without an answer drops the
@@ -113,6 +118,39 @@ impl Store {
             quitting: false,
             startup_offer: None,
             writer: None,
+            libraries: None,
+            library_view: None,
+        }
+    }
+
+    /// With the cue libraries, as they are now.
+    pub fn with_libraries(mut self, libraries: std::sync::Arc<Libraries>) -> Self {
+        self.library_view = Some(libraries.view());
+        self.libraries = Some(libraries);
+        self
+    }
+
+    /// The cue libraries; `None` in tests that have none.
+    pub fn libraries(&self) -> Option<&std::sync::Arc<Libraries>> {
+        self.libraries.as_ref()
+    }
+
+    /// Changes the cue libraries or their preferences (a favorite, …) and shows them as they are then; a refusal is
+    /// an error notice. Their change event brings the same view again.
+    pub fn change_libraries(
+        &mut self,
+        change: impl FnOnce(&Libraries) -> Result<(), Error>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(libraries) = self.libraries.clone() else {
+            return;
+        };
+        match change(&libraries) {
+            Ok(()) => {
+                self.library_view = Some(libraries.view());
+                cx.notify();
+            }
+            Err(e) => self.fail(&e, cx),
         }
     }
 
@@ -482,6 +520,9 @@ impl Store {
         }
         if let Some(remote) = inbox.remote {
             self.remote = remote;
+        }
+        if let Some(view) = inbox.libraries {
+            self.library_view = Some(view);
         }
         if let Some(offer) = inbox.offer {
             // If the start screen has not asked yet.

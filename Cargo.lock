@@ -5391,6 +5391,7 @@ dependencies = [
  "jq-backend",
  "jq-core",
  "jq-i18n",
+ "jq-library",
  "jq-midi",
  "jq-show",
  "raw-window-handle",
@@ -5398,6 +5399,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

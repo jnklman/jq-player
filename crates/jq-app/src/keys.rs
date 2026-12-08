@@ -123,6 +123,7 @@ fn repeating(action: ControlAction) -> bool {
 /// only when the settings say so (`EscapeMode::CloseFirst`, done by the window); Enter still opens a trigger. After
 /// `gpui_kit::init`, whose bindings these outrank.
 pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
+    const LIBRARY_SEARCH: &str = "LibrarySearch > Input";
     fn free(key: &'static str, context: &'static str) -> gpui_kit::KeyBinding {
         gpui_kit::KeyBinding::new(key, gpui_kit::NoAction, Some(context))
     }
@@ -136,6 +137,9 @@ pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
         free("shift-tab", crate::widgets::KEY_CAPTURE),
         free("ctrl-c", crate::widgets::KEY_CAPTURE),
         free("cmd-c", crate::widgets::KEY_CAPTURE),
+        // The library dialog's search field leaves Up and Down to the dialog, which moves through its list.
+        free("up", LIBRARY_SEARCH),
+        free("down", LIBRARY_SEARCH),
     ]);
 }
 

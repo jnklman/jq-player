@@ -73,6 +73,8 @@ pub struct InspectorBody {
     glider: Glider,
     /// The cue a MIDI control is learned for while its trigger tab shows.
     learning_for: Option<CueId>,
+    /// Where a cue made from a library preset came from (`PresetBox`), made once one is shown.
+    preset_box: Option<Entity<super::preset_box::PresetBox>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,6 +138,7 @@ impl InspectorBody {
             serial: 0,
             glider: Glider::default(),
             learning_for: None,
+            preset_box: None,
             _subscriptions: subscriptions,
         };
         body.sync_texts(window, cx);
@@ -287,6 +290,24 @@ impl InspectorBody {
     }
 
     /// What the backend found out about the one cue edited.
+    /// The preset box of a single cue made from a library preset (`{#if single?.preset}`).
+    fn preset_box(&mut self, cx: &mut Context<Self>) -> Option<Entity<super::preset_box::PresetBox>> {
+        use super::preset_box::{PresetBox, Shown};
+        let cue = self.edit.single()?;
+        let reference = cue.preset.clone()?;
+        let shown = Shown {
+            cue: cue.id,
+            reference,
+            state: self.info(cx).and_then(|info| info.preset),
+            locked: self.edit.locked,
+        };
+        let store = self.store.clone();
+        let preset_box =
+            self.preset_box.get_or_insert_with(|| cx.new(|cx| PresetBox::new(store, cx))).clone();
+        preset_box.update(cx, |preset_box, cx| preset_box.set(shown, cx));
+        Some(preset_box)
+    }
+
     fn info(&self, cx: &App) -> Option<CueInfo> {
         let cue = self.edit.single()?;
         self.store.read(cx).show.as_ref()?.info(cue.id).cloned()
@@ -516,6 +537,7 @@ impl Render for InspectorBody {
             .child(self.header(&linked, window, cx))
             .children(self.preview_bar(cx))
             .children(notices::notices(self, &notices, &tabs, cx))
+            .children(self.preset_box(cx))
             .child(bar)
             .child(area)
     }

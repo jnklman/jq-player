@@ -29,6 +29,7 @@ mod notices;
 mod osc_fields;
 mod others_group;
 mod playlist_main;
+mod preset_box;
 mod rows;
 mod sound_main;
 mod sound_tab;

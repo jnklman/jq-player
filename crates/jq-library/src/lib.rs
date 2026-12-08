@@ -261,6 +261,12 @@ fn full_match(pattern: &str) -> Option<Regex> {
     Regex::new(&format!("^(?:{pattern})$")).ok()
 }
 
+/// What is wrong with `value` for the parameter `kind`, as inserting checks it; `None` if it can be used (the UI's
+/// check of a preset's form).
+pub fn value_problem(kind: &ParamKind, value: &ParamValue) -> Option<ParamProblem> {
+    check_value(kind, value, false).err()
+}
+
 /// Checks a value against its parameter; `lenient` lets an empty required
 /// text pass (a default the operator has to fill in).
 fn check_value(kind: &ParamKind, value: &ParamValue, lenient: bool) -> Result<(), ParamProblem> {

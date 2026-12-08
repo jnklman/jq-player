@@ -123,10 +123,11 @@ Home/End), playhead by double click, following the playhead and revealing cues w
 cut, paste and its menu, duplicate, delete, link menu, group/ungroup, renumber, add menus with every entry),
 edit-mode shortcuts (Ctrl+Z/Y/C/X/V/A, Delete), the actions on the selected cue.
 
+Adding sound and playlist cues (the menu entries and the Sound button) picks files (`commands::add_files`,
+`media::pick_audio` and `import_audio`); "From the library …" opens the library dialog after the selection
+(`commands::open_library`).
+
 Open:
-- Adding "from the library": the entries are there but do nothing (they need the library dialog). Adding sound and
-  playlist cues (the menu entries and the Sound button) picks files (`commands::add_files`, `media::pick_audio` and
-  `import_audio`).
 - Context menu (`CueMenu.svelte`).
 - Drag and drop of rows (reorder, into groups) and dropping files (`lib/fileDrop.ts`, `lib/sortable.ts`).
 - Cue hotkeys (shown as badges, not taken as keys).
@@ -298,7 +299,17 @@ undo step (`toggle_format` = `toggleFormat`); the text is sent when the field is
 read-only in `text-fg-2` with the not-allowed cursor in show mode; the focus ring only where the keyboard brought
 the focus. Compared on screen with the web UI (a playlist cue of the demo show): within 1–3 px.
 
-Open: `PresetBox` (needs the library, `lib/library.svelte.ts`, and `PresetParams`), `EditDialog` drafts
+The preset box is done (`preset_box.rs` = `PresetBox.svelte`, its own view under the notices, made once a single cue
+from a library preset is shown): closed at first; the summary with the books icon, "From preset:", the title and how
+the cue compares (as in the preset, n fields changed, revision n available with its icon, no longer fits, library not
+installed), the caret; open: library and revision, the preset's problem in red, the parameters (`PresetParams`, the
+cue's values again whenever the cue, its values or the installed preset change) with "Apply parameters" (enabled once
+changed and valid), the changed fields each with its reset (ghost icon button, tooltip), "Update to revision n" or
+"Reset all", "Detach" with its tooltip, the update text; show mode locks it. `CueInfo.preset` is mirrored in
+`model.rs` (`PresetState`). Known differences: the caret swaps up/down instead of rotating (as the notices'); checked in
+tests only, not on screen.
+
+Open: `EditDialog` drafts
 (`lib/draftHistory.ts`). The `cueId` prop is `Inspector::pinned` (the group dialog's; its frame's corners are painted
 in the dialog's card colour, `PanelFrame::on`). Step 3b is checked in tests only, not yet on screen next to the web UI.
 
@@ -487,15 +498,45 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: `library/` (library, editor, import, save preset), the other file pickers.
+Open: `library/` editor, import and save preset (and the settings' libraries tab), the other file pickers.
+
+The library dialog is done (`dialogs/library/` = `LibraryDialog.svelte` and `PresetParams.svelte`, `library.rs` =
+`lib/library.svelte.ts`, `DialogKind::Library(Place)`, opened by "From the library …" of the cue list's add menu and
+the group dialog's, the cue going after the selection or the group's picked cue): `max-w-264`,
+`h-[min(42rem,100%-2rem)]`; the scopes (all, recently used, favorites, each library under a line with its
+categories indented, each with its icon and count, the scope `bg-selected` while nothing is searched for; recently
+used is the scope at first once there are some); the search field with its icon, focused on opening (titles filled
+in, descriptions, keywords, category and library names in the language and English, the cue type, every word, case
+and accents ignored); the presets as a list box (the type's icon, the title with the default values, library and
+category, the library left out in its own scope; picked `bg-selected`, else the hover colour; the star shown under
+the pointer, while a favorite (primary, filled) or focused with the keyboard, its tooltip, applied at once); the
+first shown picked whenever the picked one is not; Up/Down from the search field (anywhere in the dialog that leaves
+them) move the pick and scroll to it, Enter in the search field or a usable text parameter inserts, as does a double
+click; the empty list says why (none enabled, nothing found, no recent, no favorites, empty); on the right the title
+with the parameters, library and category, the description, the parameters (two to a row, a text a row of its own;
+numbers with their range, step and unit, texts typed live, choices; each problem in red under its field), the device
+an OSC preset sends to (used, or added with its port), "Insert" (disabled with its tooltip in show mode or with
+parameters that cannot be used; the dialog closes once the cue is in, which is selected and scrolled to; a refusal is
+an error notice). The libraries are read in this process (`Store::libraries`, the bridge's `Libraries` with its
+change callback), so nothing is loaded first ("Loading libraries …" never shows); favorites go through
+`Store::change_libraries`. The parameter check is the backend's (`jq_library::value_problem`). New icons: star (bold
+and fill), clock-counter-clockwise, squares-four, arrow-circle-up.
+Known differences: the narrow layout (`max-md`, one column) is not there; accents are folded for Latin letters only
+(the web UI decomposes every letter); a wrong-type value says "Enter a number" for any parameter (the web UI says
+"Pick one of the choices" for a choice), an integer with a fraction says the range; Enter on a focused star toggles
+it, where the web UI inserts; a text parameter's `max_len` does not stop typing (its problem says so). Checked in tests
+only, not on screen next to the web UI.
+To revise: the keyboard path through the dialog. With Tab a preset cannot be picked to insert (the rows are no Tab
+stops; only Up/Down from the search field move the pick), and Tab stops at every row's star, hidden until focused,
+which feels unintuitive.
 
 The group dialog is done (`dialogs/group.rs` = `GroupDialog.svelte`, `DialogKind::Group`, opened by the inspector's
 "Edit group (n) …"): the title with the group's number and title and "simultaneous"/"sequential", `max-w-6xl`,
 `h-[min(760px,100%-2rem)]`; the group's cues as a list box (number in mono, title, type; picked `bg-selected`, else
 the hover colour), the first picked at first, "No cues yet …" while empty; up, down, duplicate (the copy picked),
 delete (the next cue picked, else the one before; also the Delete key, not while typing, in a menu or recording a
-key), "+ Sound" (picks files), "+ Volume", "+ More" (the add menu without groups and scene markers, no icons; the
-library entry does nothing yet), each new cue after the picked one and picked (`commands::add_cue`, `Place`, the web
+key), "+ Sound" (picks files), "+ Volume", "+ More" (the add menu without groups and scene markers, no icons;
+"From the library …" opens the library dialog for the place, as the web UI's `addCue`), each new cue after the picked one and picked (`commands::add_cue`, `Place`, the web
 UI's `addCue` with a group); the hint for the group's mode; on the right an inspector pinned to the picked cue
 (`Inspector::pinned`, the web UI's `cueId`; the tab chosen last is shared by every inspector, as `inspectorView`) or
 "Select a cue on the left."; Done. Undo and redo stay the show's while it is open (`claimUndo` with `SHOW_HISTORY`); "Edit group"

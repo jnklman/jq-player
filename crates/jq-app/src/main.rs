@@ -24,6 +24,7 @@ mod i18n;
 mod input;
 mod keys;
 mod layout;
+mod library;
 mod media;
 mod midi;
 mod model;
@@ -89,7 +90,7 @@ struct Root {
 
 impl Root {
     fn new(started: bridge::Started, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer } = started;
+        let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer, libraries } = started;
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
@@ -99,7 +100,10 @@ impl Root {
             _ => None,
         };
         let store = cx.new(|_| {
-            let mut store = Store::new(backend, show).with_registry(registry).with_writer(writer);
+            let mut store = Store::new(backend, show)
+                .with_registry(registry)
+                .with_writer(writer)
+                .with_libraries(libraries);
             store.startup_offer = offer;
             store
         });

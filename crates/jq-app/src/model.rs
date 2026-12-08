@@ -145,6 +145,26 @@ pub enum KeepAlive {
     Failed(String),
 }
 
+/// `PresetState`: how a cue made from a library preset compares with the preset installed now.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PresetState {
+    /// The library or the preset is not installed here.
+    Missing,
+    /// The preset does not take the cue's parameters any more; `error` is a `LibraryError`, worded by
+    /// [`crate::errors::library_error_text`].
+    Broken { library: jq_library::Text, title: jq_library::Text, error: serde_json::Value },
+    Linked {
+        library: jq_library::Text,
+        /// The preset's title with the cue's parameters, by language.
+        title: jq_library::Text,
+        /// Fields that differ from what the preset makes.
+        modified: Vec<String>,
+        /// The installed preset's revision, when newer than the cue's.
+        update: Option<u32>,
+    },
+}
+
 /// `CueInfo`: what the backend found out about a cue (its file, its problems). Only what the cue list and the
 /// inspector read.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -178,6 +198,8 @@ pub struct CueInfo {
     pub normalize_stale: bool,
     /// Repeat never takes effect: the cue does not end by itself and ignores GO.
     pub repeat_blocked: bool,
+    /// For a cue made from a library preset: how it compares with the preset installed now.
+    pub preset: Option<PresetState>,
     /// Per file (a playlist's in order); `None` until measured.
     pub loudness: Vec<Option<FileLoudness>>,
     /// Some file is still being measured.

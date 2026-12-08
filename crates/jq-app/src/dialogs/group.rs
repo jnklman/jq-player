@@ -202,6 +202,17 @@ impl GroupDialog {
         .detach();
     }
 
+    /// The library dialog, to add a cue from a preset after the picked one (`addCue` of a `library` item).
+    fn add_from_library(&mut self, cx: &mut Context<Self>) {
+        if self.locked(cx) {
+            return;
+        }
+        let children = self.children(cx);
+        let index = self.index(&children).map_or(children.len(), |at| at + 1);
+        let place = Place { index: Some(index), group: Some(self.group) };
+        self.store.update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::Library(place), cx));
+    }
+
     /// The copy goes right after the original and becomes picked (`duplicate`).
     fn duplicate(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.selected.filter(|_| !self.locked(cx)) else {
@@ -417,8 +428,10 @@ fn add_menu(menu: Menu, dialog: WeakEntity<GroupDialog>) -> Menu {
                 let what = match adds {
                     Adds::Cue(add) => Adding::Cue(add),
                     Adds::Files(files) => Adding::Files(files),
-                    // TODO: the library dialog; nothing happens yet.
-                    Adds::Library => return,
+                    Adds::Library => {
+                        let _ = dialog.update(cx, |dialog, cx| dialog.add_from_library(cx));
+                        return;
+                    }
                 };
                 let _ = dialog.update(cx, |dialog, cx| dialog.add(what, window, cx));
             }));

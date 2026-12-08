@@ -8,6 +8,7 @@ pub mod devices;
 pub mod edit;
 pub mod group;
 pub mod leave;
+pub mod library;
 pub mod outputs;
 pub mod question;
 pub mod recovery;
@@ -26,6 +27,7 @@ use clash::ClashDialog;
 use devices::DevicesDialog;
 use group::GroupDialog;
 use leave::LeaveDialog;
+use library::LibraryDialog;
 use outputs::OutputsDialog;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
@@ -52,6 +54,8 @@ pub enum DialogKind {
     Group(CueId),
     /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
     Waveform(CueId),
+    /// `LibraryDialog` (`ui.libraryOpen`, `openLibrary`), to add a cue at this place.
+    Library(crate::commands::Place),
 }
 
 /// Puts the questions waiting in the store on `host` (`ui.question`, `ui.clashQuestion`, `ui.leaving`), each answer
@@ -179,6 +183,14 @@ pub fn open(
             }
             let store = store.clone();
             let view = cx.new(|cx| GroupDialog::new(store, group, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::Library(place) => {
+            if host.read(cx).shows::<LibraryDialog>() {
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| LibraryDialog::new(store, place, window, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Waveform(cue) => {

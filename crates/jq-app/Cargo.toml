@@ -19,6 +19,7 @@ jq-audio = { path = "../jq-audio" }
 jq-backend = { path = "../jq-backend" }
 jq-core = { path = "../jq-core" }
 jq-i18n = { path = "../jq-i18n" }
+jq-library = { path = "../jq-library" }
 jq-midi = { path = "../jq-midi" }
 jq-show = { path = "../jq-show" }
 serde = { version = "1", features = ["derive"] }
@@ -26,6 +27,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
+uuid = "1.29.3"
 
 # The system's file pickers with file types and a start folder (`pick.rs`; GPUI's cannot). On Linux the desktop
 # portal through ashpd (with the features GPUI already takes), elsewhere rfd. Each is already in the tree.

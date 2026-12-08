@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use jq_backend::backend::{self, EventSink, Services};
 use jq_backend::channel::Backend;
 use jq_backend::language::{self, LanguageInfo};
-use jq_backend::library::Libraries;
+use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
@@ -29,6 +29,8 @@ pub struct Inbox {
     pub remote: Option<remote::RemoteStatus>,
     /// The show opened at start that could not be opened, for the start screen to offer.
     pub offer: Option<PathBuf>,
+    /// The cue libraries or their preferences changed (the `libraries` event).
+    pub libraries: Option<LibrariesView>,
 }
 
 /// Shared between the show thread (writes) and the UI (takes).
@@ -92,6 +94,8 @@ pub struct Started {
     pub writer: Writer,
     /// The last show, for the start screen to offer (`startup_show`).
     pub offer: Option<PathBuf>,
+    /// The cue libraries, shared with the show thread.
+    pub libraries: Arc<Libraries>,
 }
 
 /// Starts the show thread like the app's setup does, and opens the show given on the command line (`cli`) or the last
@@ -106,14 +110,19 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         None => PeakCache::disabled(),
     });
     let (writer, writes) = Writer::spawn();
-    let libraries = Arc::new(Libraries::load(
-        config.as_ref().map(|dir| dir.join("libraries")),
-        Some(writer.clone()),
-        None,
-    ));
     let hub = Hub::default();
     let (wake_tx, wake) = async_channel::bounded(1);
     let mailbox = Arc::new(Mailbox { inbox: Mutex::default(), wake: wake_tx });
+    // Before the show thread, whose sessions insert cues from them; changes go to the UI.
+    let changed: jq_backend::library::OnChange = {
+        let mailbox = mailbox.clone();
+        Box::new(move |view| mailbox.put(|inbox| inbox.libraries = Some(view)))
+    };
+    let libraries = Arc::new(Libraries::load(
+        config.as_ref().map(|dir| dir.join("libraries")),
+        Some(writer.clone()),
+        Some(changed),
+    ));
     let notify: remote::Notify = {
         let mailbox = mailbox.clone();
         Arc::new(move |notice: Notice| {
@@ -170,7 +179,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         settings_file: settings_file.clone(),
         peaks: peaks.clone(),
         writer: writer.clone(),
-        libraries,
+        libraries: libraries.clone(),
         hub,
     };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
@@ -191,7 +200,16 @@ pub fn start(cli: Option<PathBuf>) -> Started {
             eprintln!("start-up: {e}");
         }
     }
-    Started { backend: Backend::new(tx), mailbox, wake, peaks, registry, writer, offer: plan.offer }
+    Started {
+        backend: Backend::new(tx),
+        mailbox,
+        wake,
+        peaks,
+        registry,
+        writer,
+        offer: plan.offer,
+        libraries,
+    }
 }
 
 /// The built web UI (`npm run build` in `app/`), which has the remote page (`remote.html`); the native frontend has

@@ -381,6 +381,49 @@ pub fn add_cue(
     })
 }
 
+/// Opens the library dialog to add a cue after the selection (`openLibrary`).
+pub fn open_library(store: &mut Store, cx: &mut Context<Store>) {
+    if let Some(index) = place_after_selection(store) {
+        store.open_dialog(crate::dialogs::DialogKind::Library(Place { index, group: None }), cx);
+    }
+}
+
+/// Adds a cue from a library preset with `params` at `place` (`addPreset`), selects it and scrolls it into view;
+/// `done` runs once the show has it (`true`) or the edit was refused (`false`, shown as an error notice).
+pub fn add_preset(
+    store: &mut Store,
+    key: jq_backend::library::PresetKey,
+    params: crate::library::Values,
+    place: Place,
+    done: impl FnOnce(bool, &mut App) + 'static,
+    cx: &mut Context<Store>,
+) {
+    let Place { index, group } = place;
+    let before = ids_of(store, group);
+    let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
+    let refused = done.clone();
+    let op = EditOp::AddPreset { library: key.library, preset: key.preset, params, index, group };
+    store.edit_or(
+        op,
+        move |store, cx| {
+            let new = ids_of(store, group).into_iter().find(|id| !before.contains(id));
+            if let Some(id) = new {
+                store.select(Some(id), cx);
+                cx.emit(StoreEvent::Reveal(id, Scroll::Smooth));
+            }
+            if let Some(done) = done.borrow_mut().take() {
+                done(true, cx);
+            }
+        },
+        move |_, cx| {
+            if let Some(done) = refused.borrow_mut().take() {
+                done(false, cx);
+            }
+        },
+        cx,
+    );
+}
+
 /// Sends `op`, which adds cues to the main list or `group`; the first new cue's id once the show has it.
 fn add_into(
     store: &mut Store,
