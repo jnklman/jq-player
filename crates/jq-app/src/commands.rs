@@ -399,6 +399,15 @@ pub fn open_library_at(store: &mut Store, index: Option<usize>, cx: &mut Context
     store.open_dialog(crate::dialogs::DialogKind::Library(Place { index, group: None }), cx);
 }
 
+/// Opens the dialog to save cue `id` as a preset of one of the operator's own libraries (`savePresetFrom`), where
+/// the cue can become one ([`crate::preset_draft::can_save_as_preset`]).
+pub fn save_preset_from(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
+    let can = store.show.as_ref().is_some_and(|show| crate::preset_draft::can_save_as_preset(show.cue(id)));
+    if can {
+        store.open_dialog(crate::dialogs::DialogKind::SavePreset(id), cx);
+    }
+}
+
 /// Adds a cue from a library preset with `params` at `place` (`addPreset`), selects it and scrolls it into view;
 /// `done` runs once the show has it (`true`) or the edit was refused (`false`, shown as an error notice).
 pub fn add_preset(

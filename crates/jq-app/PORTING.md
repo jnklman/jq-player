@@ -88,10 +88,8 @@ text input box, `NumberField` with step arrows; `input.rs` = `lib/input.ts`), `m
 hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimum width; `controls.rs` has the ghost
 and primary buttons.
 
-Open:
-- The show menu's setup rows open the outputs, devices and
-  stopwatches dialogs, "clean up media folder" asks (below). The settings button and the audio menu's "More settings"
-  (at the device tab) open the settings dialog.
+The show menu's setup rows open the outputs, devices and stopwatches dialogs, "clean up media folder" asks (below);
+the settings button and the audio menu's "More settings" (at the device tab) open the settings dialog.
 
 The web remote's badge (devices connected or waiting, opening the settings at the web remote tab) is done with the
 settings' remote tab.
@@ -138,7 +136,7 @@ sound: "Edit waveform …" where the waveform dialog can show it, "Replace file 
 (only with a selected cue of the main list) and "Add below" as submenus of the add menu with its headings (the place
 taken when an entry is chosen; files, library and control cues as the toolbar's), copy, cut, paste with their keys,
 "paste replacing" and "paste swapping" (inset), duplicate, group/ungroup, the link submenu (the toolbar's link menu's
-entries, now shared), select all, renumber, and Delete in red. Esc (when the settings let it close menus), a click
+entries, now shared), "Save as preset …" (one cue that can become a preset; "Other dialogs"), select all, renumber, and Delete in red. Esc (when the settings let it close menus), a click
 outside, a choice, a dialog opening or show mode close it; the focus goes back where it was unless something took it.
 Another right click while it is open moves it to the new place, rebuilt for the cue there but shown at once (no fade,
 and on Windows the open menu stays until the release), so it looks as if the menu moved; released outside the list,
@@ -149,7 +147,7 @@ where taller than the window), `MenuItem::inset`/`destructive`, a context menu's
 with their icon, the entries `min-w-40 border-input shadow-2xl`; menu and submenus only fade in, as shadcn's context
 menu has no `slide-in-from-*`, `reveal::fade_in`), `commands::add_at`/`add_files_at`/`open_library_at`
 and `place_before_selection`. New icons: arrow-line-up, arrow-line-down, checks, pencil-simple.
-Known differences: "Save as preset …" is missing until the save preset dialog is ported; the menu does not open from
+Known differences: the menu does not open from
 the keyboard (neither does the web UI's, whose list is not focusable); a scrolling submenu shows no scrollbar. Checked
 in tests only (opening, selecting first, a choice, show mode, focus), not on screen next to the web UI.
 
@@ -193,7 +191,6 @@ tests only (moving one and several cues, a click on the handle, a lost release, 
 on screen next to the web UI; dropping files not tried on Windows yet.
 
 Open:
-- "Save as preset …" in the context menu (with `SavePresetDialog`).
 - Cue hotkeys (shown as badges, not taken as keys).
 - Check the cue numbering (`jq_show::new_numbers`, which the backend uses and the row standing for dropped files
   shows): between 1.9 and 1.10 a new cue gets 18. "1.10" reads as the value 1.1, below 1.9, so nothing fits between
@@ -578,7 +575,31 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: save preset (`SavePresetDialog`, from the cue menu's "Save as preset …"), the other file pickers.
+Open: the other file pickers.
+
+Saving a cue as a preset is done (`dialogs/library/save_preset.rs` = `SavePresetDialog.svelte`, `preset_draft.rs` =
+`lib/presetDraft.ts`, `DialogKind::SavePreset(cue)`, one at a time): opened by the cue menu's "Save as preset …" for one
+selected cue that can become a preset (`can_save_as_preset`: no sound cue with a file, playlist or stopwatch cue, a
+group only of such), the cue taken as it was then. `max-w-180`, `h-[min(46rem,100%-2rem)]`, titled with the cue's
+label; the library (the operator's own ones in use, the first chosen, or "New library …" with its name, "My presets"
+to start), beside it "Save as" (a new preset or "Replace …" one of the library's, which takes its title, description,
+search words and category); the language tabs (the chosen library's languages joining), the title with its
+placeholder buttons (`{id}` put at its end) and "Inserted as: …" filled with the defaults, description, search words,
+category (none, the library's, or "New category …" with its name); "Parameters": every value that can become one
+(`candidates`: OSC address parts and arguments, MIDI numbers with the channel shown 1–16, MSC cue and list, durations,
+a volume cue's level, inside a group by its cue) with its place and value, chosen ones `bg-panel-2` with their
+placeholder (mono, `border-destructive` while not letters, digits and "_"), label and, for numbers without a map,
+minimum and maximum; "Link this cue to the preset", and the hint when a library is made for it. "Save preset" is
+disabled with the reason as its tooltip (a library name, a title, a category name, placeholders used once, labels,
+the value within its range) and in show mode; it makes the new library first (kept as the target if the save is then
+refused), sends `save_preset` and, done, says "Preset … saved to …" and closes; closing otherwise asks (always
+changed, as the web UI's `dirty`). New shared pieces: `dialogs/library/languages.rs` (`LanguageTabs.svelte` as
+`language_tabs` over the `Languages` trait, `library_languages`, `set_text`; the library editor uses it now),
+`preset_draft::parse_keywords`/`keyword_text`.
+Known differences: the two-column rows stay two columns in a narrow window (the web UI's `max-sm:grid-cols-1`), the
+grids are flex rows of the same widths; the placeholder buttons have accessible names of their own text. Checked in
+tests only (making a library and saving into it, the checks, replacing a preset, the menu entry), not on screen next
+to the web UI.
 
 The import dialog is done (`dialogs/library/import.rs` = `LibraryImportDialog.svelte`, `DialogKind::LibraryImport` with
 the file in `Store::library_import`): opened by the settings' "Install library …" and at start with a library file on

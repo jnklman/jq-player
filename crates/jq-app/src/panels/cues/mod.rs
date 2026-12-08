@@ -1330,6 +1330,32 @@ mod tests {
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::Group(id)));
     }
 
+    /// "Save as preset …" opens its dialog for the one cue right-clicked (a wait cue can become a preset).
+    #[gpui_kit::test]
+    fn the_cue_menu_saves_a_cue_as_a_preset(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let id = cues[1].id;
+        let (store, window, _rx) = editing(cues, cx);
+        let opened = Rc::new(Cell::new(None));
+        let _watch = cx.update(|cx| {
+            let opened = opened.clone();
+            cx.subscribe(&store, move |_, event, _| {
+                if let StoreEvent::OpenDialog(kind) = event {
+                    opened.set(Some(*kind));
+                }
+            })
+        });
+        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 1usize), cx);
+            window.render_frame(cx);
+            window.click(("menu-item", 11usize), cx);
+        })
+        .unwrap();
+        assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::SavePreset(id)));
+    }
+
     /// The edits sent.
     fn edits(rx: &std::sync::mpsc::Receiver<jq_backend::backend::Request>) -> Vec<EditOp> {
         rx.try_iter()

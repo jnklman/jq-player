@@ -16,42 +16,30 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, FontWeight, MouseButton,
-    Render, Role, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px,
-    radians, rgb,
+    Render, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px, radians,
+    rgb,
 };
 use jq_library::{Library, ParamKind, Text};
 use uuid::Uuid;
 
 use super::super::edit::{Draft, edit_footer_status, leave};
+use super::languages::{Languages, language_tabs, library_languages, set_text};
 use crate::assets::Icon;
-use crate::i18n::{t, translate};
+use crate::i18n::t;
 use crate::library::{export_library, lang, localized, preset_title_in};
+use crate::preset_draft::{keyword_text, parse_keywords};
 use crate::store::Store;
-use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
+use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, Tip, TipExt, button,
+    Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, Tip, TipExt,
     close_button, dialog_body, dialog_box, dialog_header, field, ghost, hint, icon, outline_content, select,
-    select_or, text_area, text_area_state, text_input,
+    text_area, text_area_state, text_input,
 };
 
 /// `max-w-200`.
 const WIDTH: f32 = 800.0;
 /// `h-[min(48rem,calc(100%-2rem))]`.
 const HEIGHT: f32 = 768.0;
-
-/// Languages offered for the texts of a library (`OFFERED_LANGUAGES`): any can be written in, the program shows
-/// English and German.
-pub const OFFERED_LANGUAGES: [&str; 15] =
-    ["en", "de", "fr", "es", "it", "nl", "pl", "cs", "da", "sv", "nb", "fi", "pt", "ja", "zh"];
-
-/// A language by its name in the program's language (`languageName`); its code in capitals if it is not offered.
-pub fn language_name(code: &str) -> String {
-    if OFFERED_LANGUAGES.contains(&code) {
-        translate(&format!("library_edit.lang.{code}"), &[])
-    } else {
-        code.to_uppercase()
-    }
-}
 
 /// What a text field edits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -117,7 +105,7 @@ type Keywords = BTreeMap<String, BTreeMap<String, String>>;
 impl EventEmitter<DismissEvent> for LibraryEditorDialog {}
 
 /// `keywordText`: a preset's search words by language as one text each.
-fn keyword_text(library: &Library) -> Keywords {
+fn preset_keywords(library: &Library) -> Keywords {
     library
         .presets
         .iter()
@@ -127,38 +115,6 @@ fn keyword_text(library: &Library) -> Keywords {
             (preset.id.clone(), texts)
         })
         .collect()
-}
-
-/// `parseKeywords`: the words of each language, split at commas, trimmed; languages without words left out.
-fn parse_keywords(texts: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
-    texts
-        .iter()
-        .map(|(lang, text)| {
-            let words: Vec<String> =
-                text.split(',').map(str::trim).filter(|word| !word.is_empty()).map(str::to_owned).collect();
-            (lang.clone(), words)
-        })
-        .filter(|(_, words)| !words.is_empty())
-        .collect()
-}
-
-/// The languages a library's texts are in (`libraryLanguages`), in the order first met.
-fn library_languages(library: &Library) -> Vec<String> {
-    let mut texts: Vec<&Text> = vec![&library.name, &library.description];
-    texts.extend(library.categories.iter().map(|category| &category.name));
-    for preset in &library.presets {
-        texts.push(&preset.title);
-        texts.push(&preset.description);
-    }
-    let mut codes: Vec<String> = Vec::new();
-    for text in texts {
-        for code in text.0.keys() {
-            if !codes.contains(code) {
-                codes.push(code.clone());
-            }
-        }
-    }
-    codes
 }
 
 /// Why the draft cannot be stored (`problem`); `None` if it can.
@@ -202,15 +158,6 @@ fn used_devices(library: &Library) -> Vec<String> {
     let mut used = Vec::new();
     library.presets.iter().for_each(|preset| walk(&preset.cue, &mut used));
     used
-}
-
-/// A localized text with `typed` in `lang`; emptied, that language is left out (`LocalizedField`'s `set`).
-fn set_text(text: &mut Text, lang: &str, typed: String) {
-    if typed.trim().is_empty() {
-        text.0.remove(lang);
-    } else {
-        text.0.insert(lang.to_owned(), typed);
-    }
 }
 
 /// A section's heading (`h3`: `m-0 border-b border-line pb-1.5 text-xs font-semibold text-fg-2`).
@@ -300,7 +247,7 @@ impl LibraryEditorDialog {
             return;
         };
         let library = (*stored).clone();
-        let keywords = keyword_text(&library);
+        let keywords = preset_keywords(&library);
         self.keywords = keywords.clone();
         self.draft = Some(library.clone());
         self.initial = Some((library, keywords));
@@ -320,7 +267,7 @@ impl LibraryEditorDialog {
             (Some(result), Some((initial, _))) => {
                 let mut initial = initial.clone();
                 for preset in &mut initial.presets {
-                    preset.keywords = parse_keywords(&keyword_text_of(&preset.keywords));
+                    preset.keywords = parse_keywords(&keyword_text(&preset.keywords));
                 }
                 *result != initial
             }
@@ -494,7 +441,7 @@ impl LibraryEditorDialog {
     }
 
     /// Writes in another language: every field shows its text in it (`lang = code`).
-    fn set_lang(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn write_in(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         if code == self.lang {
             return;
         }
@@ -704,81 +651,9 @@ impl LibraryEditorDialog {
             self.load(cx);
             // The fields show the stored texts (the same as typed, but a text of blanks is gone).
             let lang = std::mem::take(&mut self.lang);
-            self.set_lang(lang, window, cx);
+            self.write_in(lang, window, cx);
         }
         cx.notify();
-    }
-
-    fn language_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.entity().downgrade();
-        let tabs = self.languages.iter().map(|code| {
-            let chosen = *code == self.lang;
-            let name = language_name(code);
-            let code = code.clone();
-            let (foreground, hover) =
-                if chosen { (color::FG, None) } else { (color::FG_2, Some(color::HOVER)) };
-            button(gpui_kit::ElementId::Name(format!("library-lang-{code}").into()), foreground, hover)
-                .toggled(chosen)
-                .accessibility_label(name.clone())
-                .rounded(radius::SM)
-                .border_1()
-                .border_color(rgb(if chosen { color::PRIMARY } else { color::LINE }))
-                .when(chosen, |this| this.bg(alpha(color::PRIMARY, 0.15)))
-                .px(space(2.0))
-                .py(space(0.5))
-                .on_click(cx.listener(move |this, _, window, cx| this.set_lang(code.clone(), window, cx)))
-                .child(div().text(text::XS).child(name))
-        });
-        let more: Vec<Choice<String>> = OFFERED_LANGUAGES
-            .iter()
-            .filter(|code| !self.languages.iter().any(|known| known == *code))
-            .map(|code| Choice::new((*code).to_owned(), language_name(code)))
-            .collect();
-        let add = (!more.is_empty()).then(|| {
-            let label = t!("library_edit.add_language");
-            div().w(space(40.0)).child(select_or(
-                "library-add-language",
-                more,
-                None,
-                label.clone().into(),
-                false,
-                label,
-                move |code: String, window, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.languages.push(code.clone());
-                        this.set_lang(code, window, cx);
-                    });
-                },
-            ))
-        });
-        let english_hint =
-            self.languages.len() > 1 && !self.languages.iter().any(|code| code == "en") && lang() != "en";
-        div()
-            .id("library-languages")
-            .role(Role::Group)
-            .aria_label(SharedString::from(t!("library_edit.languages")))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(space(1.5))
-            .child(
-                div()
-                    .mr(space(1.0))
-                    .text(text::XS)
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(t!("library_edit.languages")),
-            )
-            .children(tabs)
-            .children(add)
-            .when(english_hint, |this| {
-                this.child(
-                    div()
-                        .text(text::XS)
-                        .text_color(rgb(color::MUTED_FOREGROUND))
-                        .child(t!("library_edit.english_hint")),
-                )
-            })
-            .into_any_element()
     }
 
     fn details(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1116,8 +991,22 @@ impl LibraryEditorDialog {
 }
 
 /// Search words by language as typed, from the stored ones (`keywordText` of one preset).
-fn keyword_text_of(keywords: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, String> {
-    keywords.iter().map(|(lang, words)| (lang.clone(), words.join(", "))).collect()
+impl Languages for LibraryEditorDialog {
+    fn languages(&self) -> &[String] {
+        &self.languages
+    }
+
+    fn lang(&self) -> &str {
+        &self.lang
+    }
+
+    fn set_lang(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.write_in(code, window, cx);
+    }
+
+    fn add_language(&mut self, code: String) {
+        self.languages.push(code);
+    }
 }
 
 impl DialogView for LibraryEditorDialog {
@@ -1140,7 +1029,7 @@ impl Render for LibraryEditorDialog {
         let draft = self.draft_state();
         let problem = self.draft.as_ref().and_then(problem).unwrap_or_default();
         let content = if self.draft.is_some() {
-            let languages = self.language_tabs(cx);
+            let languages = language_tabs(self, cx);
             let details = self.details(window, cx);
             let categories = self.categories(window, cx);
             let devices = self.devices(window, cx);
@@ -1289,9 +1178,9 @@ mod tests {
         window
             .update(cx, |dialog, window, cx| {
                 dialog.languages.push("fr".into());
-                dialog.set_lang("fr".into(), window, cx);
+                dialog.write_in("fr".into(), window, cx);
                 dialog.write(&Target::Name, "La mienne".into(), cx);
-                dialog.set_lang("en".into(), window, cx);
+                dialog.write_in("en".into(), window, cx);
                 let name = &dialog.draft.as_ref().unwrap().name;
                 assert_eq!(name.0.get("fr").map(String::as_str), Some("La mienne"));
                 assert_eq!(name.0.get("en").map(String::as_str), Some("Mine"));
@@ -1299,19 +1188,5 @@ mod tests {
                 assert_eq!(line.read(cx).value().as_ref(), "Mine");
             })
             .unwrap();
-    }
-
-    #[test]
-    fn keywords_are_split_at_commas() {
-        let typed: BTreeMap<String, String> =
-            [("de".to_owned(), " aus, stumm ,, ".to_owned()), ("en".to_owned(), " ".to_owned())].into();
-        let parsed = parse_keywords(&typed);
-        assert_eq!(parsed, [("de".to_owned(), vec!["aus".to_owned(), "stumm".to_owned()])].into());
-    }
-
-    #[test]
-    fn languages_are_named() {
-        assert_eq!(language_name("xx"), "XX");
-        assert!(!language_name("fr").is_empty());
     }
 }

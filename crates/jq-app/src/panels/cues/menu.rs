@@ -45,7 +45,7 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     };
 
     let mut menu = menu.accessibility_label(t!("cuelist.title"));
-    if let Some(cue) = single {
+    if let Some(cue) = single.clone() {
         menu = type_actions(menu, store, cue, cx);
     }
     menu = menu
@@ -111,6 +111,17 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             .disabled(now.selection.selected.is_none() && !can_paste),
         links,
     )
+    .item({
+        let can_save = crate::preset_draft::can_save_as_preset(single.as_ref());
+        let (store, id) = (store.clone(), single.as_ref().map(|cue| cue.id));
+        MenuItem::new(t!("cuemenu.save_preset")).icon(Icon::Books).disabled(!can_save).on_click(
+            move |_: &mut Window, cx: &mut App| {
+                if let Some(id) = id {
+                    store.update(cx, |store, cx| commands::save_preset_from(store, id, cx));
+                }
+            },
+        )
+    })
     .separator()
     .item(
         MenuItem::new(t!("cuemenu.select_all"))

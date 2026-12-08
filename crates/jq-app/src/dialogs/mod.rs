@@ -30,6 +30,7 @@ use leave::LeaveDialog;
 use library::LibraryDialog;
 use library::editor::LibraryEditorDialog;
 use library::import::LibraryImportDialog;
+use library::save_preset::SavePresetDialog;
 use outputs::OutputsDialog;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
@@ -62,6 +63,8 @@ pub enum DialogKind {
     LibraryImport,
     /// `LibraryEditorDialog` of one of the operator's own libraries (`ui.libraryEditor`).
     LibraryEditor(uuid::Uuid),
+    /// `SavePresetDialog` of a cue (`ui.savePreset`, `savePresetFrom`).
+    SavePreset(CueId),
 }
 
 /// Which of the waiting questions a window asks: whether to leave the show only the main window, the others the window
@@ -246,6 +249,18 @@ pub fn open(
             }
             let (store, weak) = (store.clone(), host.downgrade());
             let view = cx.new(|cx| LibraryEditorDialog::new(store, weak, id, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::SavePreset(cue) => {
+            // One at a time: the open one keeps the cue it was opened for.
+            if host.read(cx).shows::<SavePresetDialog>() {
+                return;
+            }
+            let Some(cue) = store.read(cx).show.as_ref().and_then(|show| show.cue(cue)).cloned() else {
+                return;
+            };
+            let (store, weak) = (store.clone(), host.downgrade());
+            let view = cx.new(|cx| SavePresetDialog::new(store, weak, cue, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Waveform(cue) => {

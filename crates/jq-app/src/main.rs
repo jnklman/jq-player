@@ -35,6 +35,7 @@ mod panel_windows;
 mod panels;
 mod panes;
 mod pick;
+mod preset_draft;
 mod problems;
 mod rich_text;
 mod running;
