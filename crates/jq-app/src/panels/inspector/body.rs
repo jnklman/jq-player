@@ -344,9 +344,11 @@ impl InspectorBody {
     /// Moves a glide on, and scrolls to a field to reveal once its row has been drawn.
     fn scroll_frame(&mut self, window: &mut Window, cx: &App) {
         let now = Instant::now();
-        let current = -f32::from(self.scroll.offset().y);
+        let mut current = -f32::from(self.scroll.offset().y);
         if let Some(position) = self.glider.frame(current, now) {
             self.scroll.set_offset(point(self.scroll.offset().x, px(-position)));
+            // A new glide starts from here (see `CueList::scroll`).
+            current = position;
         }
         if self.glider.active() {
             window.request_animation_frame();

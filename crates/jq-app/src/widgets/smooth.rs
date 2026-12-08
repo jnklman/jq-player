@@ -268,6 +268,20 @@ mod tests {
     }
 
     #[test]
+    fn retargeting_in_the_frame_that_moved_the_list_keeps_gliding() {
+        // Home, then End before the list got there: the new glide starts in the frame that just moved the list,
+        // from where that frame put it (not from where the list was before), or the next frame ends it.
+        let start = Instant::now();
+        let mut glider = Glider::default();
+        glider.glide_to(1000.0, 0.0, start, Duration::from_millis(300));
+        let shown = glider.frame(1000.0, at(start, 50)).unwrap();
+        glider.glide_to(shown, 2000.0, at(start, 50), Duration::from_millis(300));
+        let next = glider.frame(shown, at(start, 66)).unwrap();
+        assert!(next > shown, "heads for the new target: {shown} -> {next}");
+        assert_eq!(glider.target(), Some(2000.0));
+    }
+
+    #[test]
     fn something_else_moving_the_list_ends_the_glide() {
         let start = Instant::now();
         let mut glider = Glider::default();

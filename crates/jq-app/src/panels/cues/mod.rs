@@ -639,11 +639,14 @@ impl CueList {
     /// Follows the playhead and shows the row asked for, once the list knows its height; moves a glide in progress.
     fn scroll(&mut self, window: &mut Window, cx: &Context<Self>) {
         let now = Instant::now();
-        let current = -f32::from(self.list.offset().y);
+        let mut current = -f32::from(self.list.offset().y);
         let moved = self.glider.borrow_mut().frame(current, now);
         if let Some(position) = moved {
             let x = self.list.offset().x;
             self.list.set_offset(point(x, px(-position)));
+            // A new glide starts from here: from where the list was, the glider would take this frame's move for
+            // the user's and end it.
+            current = position;
         }
         if self.glider.borrow().active() {
             window.request_animation_frame();
