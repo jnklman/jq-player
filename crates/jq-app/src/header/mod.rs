@@ -110,10 +110,10 @@ impl Header {
         self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
     }
 
-    /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first, as the web
-    /// UI's field is left before the click (and `commitTyping` before Ctrl+S). "Saved" shows for a moment after.
+    /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first and the
+    /// field keeps the focus, so typing goes on (`commitTyping`). "Saved" shows for a moment after.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::widgets::commit_typing(window, cx);
+        crate::widgets::commit_typing_in_place(window, cx);
         let answer = self.store.read(cx).request(Request::Save, cx);
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {

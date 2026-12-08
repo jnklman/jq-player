@@ -61,7 +61,7 @@ pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use textarea::{text_area, text_area_state};
 pub use tooltip::{Side, Tip, TipExt, hide as hide_tips, layer as tip_layer, pinned};
 pub use transport::{Look, ledge_button, transport_button, transport_hint};
-pub use typing::{commit_typing, sends_on_blur};
+pub use typing::{commit_typing, commit_typing_in_place, sends_on_blur};
 
 use gpui_kit::component::Icon as IconElement;
 use gpui_kit::prelude::*;

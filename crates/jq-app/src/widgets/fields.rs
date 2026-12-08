@@ -1123,4 +1123,61 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(*sent.borrow(), ["Intro", "Outro"]);
     }
+
+    /// A save sends what the focused field holds and leaves the focus in it (`commitTyping`): its blur sends nothing
+    /// more, unless more was typed after the save.
+    #[gpui_kit::test]
+    fn a_save_sends_the_field_and_leaves_the_focus_in_it(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let window = cx.add_window(|window, cx| {
+            let mut field = TextField::new("Title", window, cx);
+            field.on_change(move |text_, _, _| seen.borrow_mut().push(text_));
+            field.show("", false, window, cx);
+            field
+        });
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        window.update(cx, |field, window, cx| field.input.focus_handle(cx).focus(window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        let save_then_leave = |typed: &'static str, cx: &mut gpui_kit::TestAppContext| {
+            // Typed, then saved with a later key: the input's events of the typing come first.
+            cx.update_window(window.into(), |_, window, cx| window.input(typed, cx)).unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                crate::widgets::commit_typing_in_place(window, cx);
+                window.render_frame(cx);
+                assert!(window.focused(cx).is_some(), "the field keeps the focus");
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        save_then_leave("Intro", cx);
+        assert_eq!(*sent.borrow(), ["Intro"]);
+        // Typed on after the save: the blur sends it.
+        cx.update_window(window.into(), |_, window, cx| window.input(" 2", cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro", "Intro 2"]);
+        // Saved and left without typing: nothing more.
+        window.update(cx, |field, window, cx| field.input.focus_handle(cx).focus(window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        save_then_leave("!", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro", "Intro 2", "Intro 2!"]);
+    }
 }

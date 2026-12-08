@@ -4,7 +4,9 @@
 //! and asks the backend for something at once (the switch to show mode) would send its request before the field
 //! sends its text, and the backend would refuse that text (the web UI's input blurs on the button's `mousedown`,
 //! before the click). So the focused field registers here how it sends what was typed, and such a click calls
-//! [`commit_typing`] first: it sends the text now and leaves the field, whose blur then sends nothing more.
+//! [`commit_typing`] first: it sends the text now and leaves the field, whose blur then sends nothing more. A save
+//! ([`commit_typing_in_place`], `commitTyping`) sends it and leaves the focus where it is: the blur sends nothing more
+//! unless more is typed first.
 
 use std::rc::Rc;
 
@@ -17,7 +19,7 @@ type Commit = Rc<dyn Fn(&mut Window, &mut App)>;
 struct Typing {
     /// The focused input (the entity that emits its events) and how its field sends what was typed.
     field: Option<(EntityId, Commit)>,
-    /// The input whose text [`commit_typing`] sent: its coming blur sends nothing.
+    /// The input whose text [`commit_typing`] sent: its coming blur sends nothing, unless more was typed since.
     sent: Option<EntityId>,
 }
 
@@ -53,6 +55,13 @@ pub fn sends_on_blur<T: 'static>(
             }
             typing.sent.take_if(|sent| *sent == input).is_none()
         }
+        // Typed after the text was sent: the blur sends again.
+        InputEvent::Change => {
+            if cx.try_global::<Typing>().is_some_and(|typing| typing.sent == Some(input)) {
+                cx.global_mut::<Typing>().sent = None;
+            }
+            false
+        }
         _ => false,
     }
 }
@@ -60,12 +69,26 @@ pub fn sends_on_blur<T: 'static>(
 /// Sends what the focused field typed and leaves it; nothing without one. For a control whose request would make
 /// that text arrive too late.
 pub fn commit_typing(window: &mut Window, cx: &mut App) {
+    if commit_field(window, cx) {
+        cx.global_mut::<Typing>().field = None;
+        window.blur(cx);
+    }
+}
+
+/// Sends what the focused field typed and leaves the focus in it, so typing goes on (`commitTyping` before a save);
+/// nothing without one.
+pub fn commit_typing_in_place(window: &mut Window, cx: &mut App) {
+    commit_field(window, cx);
+}
+
+/// Sends what the focused field typed and marks it sent, so its blur sends nothing unless more is typed first; whether
+/// a field had the focus.
+fn commit_field(window: &mut Window, cx: &mut App) -> bool {
     let Some((input, commit)) = cx.try_global::<Typing>().and_then(|typing| typing.field.clone()) else {
-        return;
+        return false;
     };
-    let typing = cx.global_mut::<Typing>();
-    typing.field = None;
-    typing.sent = Some(input);
+    // Its own changes to the text (a number put into its shape) come before the mark.
     commit(window, cx);
-    window.blur(cx);
+    cx.global_mut::<Typing>().sent = Some(input);
+    true
 }
