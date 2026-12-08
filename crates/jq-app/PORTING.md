@@ -97,11 +97,14 @@ The web remote's badge (devices connected or waiting, opening the settings at th
 settings' remote tab.
 
 Known differences: the mode toggle's items are announced as toggle buttons, not
-radio items; Windows (drag, caption buttons) is untested. A select's menu is at least `min-w-40` wide, not as wide
-as its trigger; the device select has no tooltip with the device's description; number fields take a minus sign also
+radio items; Windows (drag, caption buttons) is untested. A select's menu (`min-w-36`, its viewport as wide as the
+trigger at least) is centred under it, as bits-ui's `align="center"` puts it; the device select has no tooltip with the device's description; number fields take a minus sign also
 where the minimum is 0 and have no unit; with a popover or menu open, a click on another trigger first only closes it. Menus and popovers open
-without shadcn's `zoom-in-95` (GPUI cannot scale an element) and close without a motion. Dialogs fade in coming down the last 8 px into place and fade out rising back, instead of
-shadcn's `zoom-in-95`/`zoom-out-95` (as gpui-component's own dialog does); their opening starts once their first frame
+and close as shadcn's (`fade-in-0 zoom-in-95` with the slide from the trigger's side, context menus without it;
+`fade-out-0 zoom-out-95` without a slide; about bits-ui's transform origin: the trigger's side and the
+call site's `align`, a select's centre; with the vendored GPUI's `scale`,
+`vendor/README.md`); a closed one is drawn by its owner, taking no input, until its 100 ms are over. Dialogs fade in growing from 95 % about
+their middle and play it backwards closing (`zoom-in-95`/`zoom-out-95`); their opening starts once their first frame
 is drawn (a large one's first frame could otherwise take the whole 100 ms). The menus and popovers are
 checked headlessly against the shadcn classes; on screen only the show menu was seen (opened with a scripted click).
 
@@ -426,8 +429,8 @@ stay inside (gpui-base's focus trap), role dialog/alert dialog with the title as
 `dialogEscape()` (closes with "close first", a question only with an Esc answer; otherwise panic); GO, panic and the
 transport keys work while one is open (the host is inside the main view); behind a dialog the cue list's keys,
 clipboard, undo/redo and "Go to" do nothing (`inDialog`); a dialog's control reached with Tab keeps Space in edit
-mode (`isTabbedControl`). Known differences: no zoom (95 %) in the fade in and no fade out; GPUI's `opacity` fades
-the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`): a dialog claims it with `DialogView::claims_undo` (the waveform
+mode (`isTabbedControl`). Known differences: GPUI's `opacity` fades the box's shadow on its own; while it grows
+the pointer hits it where it will rest (the scale only changes what is painted). Draft undo (`claimUndo`, `DraftHistory`): a dialog claims it with `DialogView::claims_undo` (the waveform
 dialog). An edit dialog can stay open on applying (`Draft::stays`, `closeOnApply={false}`) and show a status
 in its footer (`edit_footer_status`); a dialog can take Esc itself before closing (`DialogView::escape`).
 

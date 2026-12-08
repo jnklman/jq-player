@@ -3,10 +3,9 @@
 //! border border-border bg-card text-sm shadow-2xl`, at most the window less 2 rem) with a header (title and the ×
 //! button, `border-b`), its content and a footer of buttons (`border-t`).
 //!
-//! Opening, the overlay fades in and the box fades in coming down the last 8 px into place, its shadow after it
-//! (`widgets::reveal`, 100 ms on `ease`); closing plays the same backwards, the dialog no longer taking input. The
-//! web UI zooms the box from 95 % instead of sliding it (`zoom-in-95`, `zoom-out-95`): GPUI has no transform for
-//! elements, only for images and SVGs, so the slide stands in for it, as in gpui-component's own dialog.
+//! Opening, the overlay fades in and the box fades in growing from 95 % about its middle, its shadow after it
+//! (`zoom-in-95`, `widgets::reveal`, 100 ms on `ease`); closing plays the same backwards (`zoom-out-95`), the dialog
+//! no longer taking input.
 //!
 //! The opening's clock starts once the dialog's first frame is drawn, not with GPUI's `with_animation`: that one
 //! starts before the dialog's view renders, and a large dialog's first frame (the settings) can take the whole
@@ -53,7 +52,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::Button;
-use gpui_kit::base::{FocusTrapElement, POPUP_PRIORITY, Placement};
+use gpui_kit::base::{FocusTrapElement, POPUP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter,
@@ -448,7 +447,7 @@ impl Render for DialogHost {
                         }
                     })
                     .child(shown.view.clone());
-                let popup = reveal::reveal(popup, Placement::Bottom, &shadow_2xl(), delta);
+                let popup = reveal::zoom_in(popup, reveal::MIDDLE, &shadow_2xl(), delta);
                 if shown.closing.is_some() {
                     // On its way out: drawn over what is below it, but no longer a dialog, and taking no input.
                     let shield = div().absolute().inset_0().occlude();

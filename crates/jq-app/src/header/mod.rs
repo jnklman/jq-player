@@ -684,6 +684,8 @@ mod render_tests {
             })
             .unwrap();
             cx.run_until_parked();
+            // Past its way out.
+            cx.executor().advance_clock(crate::widgets::MOTION);
         }
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);

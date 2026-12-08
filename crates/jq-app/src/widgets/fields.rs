@@ -160,6 +160,8 @@ pub fn with_missing<T: PartialEq + Clone>(
 /// A select (`SimpleSelect`): the chosen entry's label in a trigger `min-h-8 w-full justify-between gap-1.5
 /// rounded-lg border border-input bg-background pr-2 pl-2.5 text-sm` with a `size-3.5` caret, disabled in `text-fg-2`;
 /// a click opens the choices, the chosen one checked; picking one calls `on_change`. `name` is its accessible name.
+/// The choices (`min-w-36`, and as wide as the trigger at least) open below the trigger, centred on it and growing
+/// from the middle of their top edge, as bits-ui's `Select.Content` does with its default `align="center"`.
 pub fn select<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<Choice<T>>,
@@ -240,19 +242,23 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
     let value = value.cloned();
     let on_change = Rc::new(on_change);
     trigger
-        .menu(Anchor::TopLeft, move |menu, _, _| {
-            choices.iter().fold(menu.accessibility_label(name.clone()), |menu, choice| {
-                let on_change = on_change.clone();
-                let picked = choice.value.clone();
-                menu.item(
-                    MenuItem::new(choice.label.clone())
-                        .checked(Some(&choice.value) == value.as_ref())
-                        .disabled(choice.disabled)
-                        .on_click(move |window, cx| on_change(picked.clone(), window, cx)),
-                )
-            })
+        .menu(Anchor::TopCenter, move |menu, _, _| {
+            choices.iter().fold(
+                menu.accessibility_label(name.clone()).min_width(space(36.0)),
+                |menu, choice| {
+                    let on_change = on_change.clone();
+                    let picked = choice.value.clone();
+                    menu.item(
+                        MenuItem::new(choice.label.clone())
+                            .checked(Some(&choice.value) == value.as_ref())
+                            .disabled(choice.disabled)
+                            .on_click(move |window, cx| on_change(picked.clone(), window, cx)),
+                    )
+                },
+            )
         })
         .stretch()
+        .fit_trigger()
 }
 
 /// The box of a text input (`input.svelte`): `min-h-8 w-full rounded-lg border border-input bg-background px-2.5
@@ -817,6 +823,51 @@ mod tests {
         assert_eq!(with_missing(choices.clone(), Some(&"ALSA".to_owned()), "gone").len(), 2);
         let kept = with_missing(choices, Some(&"JACK".to_owned()), "JACK (gone)");
         assert_eq!(kept.last().map(|choice| choice.label.as_ref()), Some("JACK (gone)"));
+    }
+
+    struct Picker;
+
+    impl Render for Picker {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let choices = vec![Choice::new(1, "One"), Choice::new(2, "Two")];
+            div().size_full().p(px(40.0)).child(
+                div()
+                    .w(px(320.0))
+                    .child(select("picker", choices, &1, false, "Picker", |_, _, _| {}).stretch()),
+            )
+        }
+    }
+
+    /// A select's choices open below it centred on it (bits-ui's `align="center"`), so they grow from the middle of
+    /// their top edge, and at least as wide as it: the trigger's width inside their `p-1` and `border`.
+    #[gpui_kit::test]
+    fn a_selects_choices_open_centred_below_it(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let window = cx.add_window(|_, _| Picker);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("picker", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let (trigger, menu) = (window.find("picker").bounds(), window.find("menu").bounds());
+            assert_eq!(
+                menu.size.width,
+                trigger.size.width + px(10.0),
+                "as wide as the trigger inside: {menu:?}"
+            );
+            assert!(
+                (menu.center().x - trigger.center().x).abs() < px(1.0),
+                "centred: {menu:?} under {trigger:?}"
+            );
+            assert!(menu.top() > trigger.bottom(), "below it");
+        })
+        .unwrap();
     }
 
     struct Boxes {

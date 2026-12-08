@@ -30,7 +30,7 @@ use gpui_kit::{
 };
 
 use super::popover::{EDGE, room, window_frame};
-use super::reveal::{fade_in, progress, reveal};
+use super::reveal::{leaving, origin, progress, reveal, zoom_in};
 use super::{icon, tracked};
 use crate::assets::Icon;
 use crate::theme::{DISABLED, StyleExt, color, font as fonts, radius, shadow, space, text};
@@ -206,8 +206,13 @@ pub struct Menu {
     /// from ([`reveal`]).
     side: Rc<Cell<Placement>>,
     sub_side: Rc<Cell<Placement>>,
+    /// How the menu lines up with its trigger: with `side`, where it grows from ([`reveal`]). Submenus and a context
+    /// menu line up with their start.
+    align: Align,
     /// When the menu opened, and which submenu was opened when, for their [`reveal`].
     opened: Instant,
+    /// When it closed (the executor's time): on its way out ([`leaving`]), drawn by its owner and taking no input.
+    closing: Option<Instant>,
     revealed_sub: Option<(usize, Instant)>,
     /// Where a menu taller than its room scrolls; also says how tall all of it is.
     scroll: ScrollHandle,
@@ -240,7 +245,9 @@ impl Menu {
             sub_bounds: Rc::default(),
             side: Rc::new(Cell::new(Placement::Bottom)),
             sub_side: Rc::new(Cell::new(Placement::Right)),
+            align: Align::Start,
             opened: Instant::now(),
+            closing: None,
             revealed_sub: None,
             scroll: ScrollHandle::new(),
             context: false,
@@ -470,14 +477,29 @@ impl Menu {
         self.close(cx);
     }
 
+    /// Closes it: its owner draws it on its way out ([`Menu::leave`]) as it was, highlight and open submenu included.
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.selected = None;
-        self.sub = None;
-        cx.emit(DismissEvent);
+        if self.closing.is_none() {
+            cx.emit(DismissEvent);
+        }
+    }
+
+    /// Starts its way out (`zoom-out-95`), from now on taking no input; its owner keeps it while [`Menu::shown`].
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.closing = Some(cx.background_executor().now());
+        cx.notify();
+    }
+
+    /// Whether a closed menu is still on its way out.
+    fn shown(&self, cx: &App) -> bool {
+        self.closing.is_none_or(|closing| leaving(closing, cx.background_executor().now(), cx).is_some())
     }
 
     /// Runs the item's action, then closes the menu unless the item keeps it open; a submenu's trigger opens it.
     fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing.is_some() {
+            return;
+        }
         if let Target::Main(ix) = target
             && matches!(self.entries.get(ix), Some(Entry::Sub(..)))
         {
@@ -496,12 +518,13 @@ impl Menu {
             cx.notify();
             return;
         }
-        self.selected = None;
-        self.sub = None;
-        cx.emit(DismissEvent);
+        self.close(cx);
     }
 
     fn on_row_hover(&mut self, target: Target, hovered: bool, window: &Window) {
+        if self.closing.is_some() {
+            return;
+        }
         let keyboard = window.last_input_was_keyboard();
         match target {
             Target::Main(ix) if hovered => {
@@ -649,6 +672,7 @@ impl Menu {
             let beside = Bounds { origin: trigger_bounds.origin - point(px(0.0), px(3.0)), ..trigger_bounds };
             // Out of the row's flow, which would otherwise make room for it.
             let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, Instant::now(), cx));
+            let closing = self.closing.map(|closing| leaving(closing, cx.background_executor().now(), cx));
             let side = self.sub_side.clone();
             let placed = side.clone();
             let drawn = self.sub_bounds.clone();
@@ -684,12 +708,17 @@ impl Menu {
                                         .inset_0(),
                                 )
                                 .children(rows)
-                                .map(|this| {
-                                    if context {
-                                        fade_in(this, &shadows, sub_delta)
-                                    } else {
-                                        reveal(this, side.get(), &shadows, sub_delta)
+                                .map(|this| match closing {
+                                    Some(delta) => zoom_in(
+                                        this,
+                                        origin(side.get(), Align::Start),
+                                        &shadows,
+                                        delta.unwrap_or(0.0),
+                                    ),
+                                    None if context => {
+                                        zoom_in(this, origin(side.get(), Align::Start), &shadows, sub_delta)
                                     }
+                                    None => reveal(this, side.get(), Align::Start, &shadows, sub_delta),
                                 })
                                 .test_support(),
                         ),
@@ -823,10 +852,16 @@ impl Render for Menu {
         }
         let delta = progress(self.opened, now, cx);
         let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, now, cx));
+        // On its way out (`zoom-out-95`, no slide), the submenu with it; gone, it draws nothing that takes input.
+        let closing =
+            self.closing.map(|closing| leaving(closing, cx.background_executor().now(), cx).unwrap_or(0.0));
+        if closing == Some(0.0) {
+            return div().into_any_element();
+        }
         if self.sub.is_none() {
             self.sub_bounds.set(None);
         }
-        if delta < 1.0 || sub_delta < 1.0 {
+        if delta < 1.0 || sub_delta < 1.0 || closing.is_some() {
             window.request_animation_frame();
         }
         let rows: Vec<_> = self
@@ -878,14 +913,15 @@ impl Render for Menu {
             .bg(rgb(color::POPOVER))
             .text_color(rgb(color::FOREGROUND))
             .children(rows)
-            .map(|this| {
-                if self.context {
-                    fade_in(this, &shadow_2xl(), delta)
-                } else {
-                    reveal(this, self.side.get(), &shadow_2xl(), delta)
+            .map(|this| match closing {
+                Some(delta) => zoom_in(this, origin(self.side.get(), self.align), &shadow_2xl(), delta),
+                None if self.context => {
+                    zoom_in(this, origin(self.side.get(), self.align), &shadow_2xl(), delta)
                 }
+                None => reveal(this, self.side.get(), self.align, &shadow_2xl(), delta),
             })
             .test_support()
+            .into_any_element()
     }
 }
 
@@ -946,6 +982,7 @@ impl MenuExt for Button {
             trigger: self,
             build: Rc::new(build),
             stretch: false,
+            fit: false,
         }
     }
 }
@@ -953,6 +990,8 @@ impl MenuExt for Button {
 #[derive(Default)]
 struct MenuState {
     menu: Option<Entity<Menu>>,
+    /// The menu closed last, while it is on its way out (`zoom-out-95`): drawn where it was, outside the popover.
+    leaving: Option<Entity<Menu>>,
     /// The trigger's bounds in the last frame.
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -964,9 +1003,17 @@ pub struct MenuTrigger {
     trigger: Button,
     build: Builder,
     stretch: bool,
+    fit: bool,
 }
 
 impl MenuTrigger {
+    /// The menu is at least as wide as the trigger, its own padding and border around that (a select: its viewport is
+    /// `min-w-(--bits-select-anchor-width)` inside the content's `p-1` and `border`).
+    pub fn fit_trigger(mut self) -> Self {
+        self.fit = true;
+        self
+    }
+
     /// The trigger fills its place (`w-full`, a select in a form).
     pub fn stretch(mut self) -> Self {
         self.stretch = true;
@@ -985,7 +1032,10 @@ impl RenderOnce for MenuTrigger {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| MenuState::default());
         let build = self.build;
         let (placement, align) = side_of(self.anchor);
+        let fit = self.fit;
         let trigger = state.read(cx).trigger.clone();
+        let placed_trigger = trigger.clone();
+        let kept = state.clone();
         let measured = trigger.clone();
         let popover = Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .appearance(false)
@@ -1001,52 +1051,50 @@ impl RenderOnce for MenuTrigger {
                     Some(menu) => menu,
                     None => {
                         let menu = Menu::with_builder(build.clone(), window, cx);
-                        menu.read(cx).side.set(placement);
+                        menu.update(cx, |menu, _| {
+                            menu.side.set(placement);
+                            menu.align = align;
+                        });
                         state.update(cx, |state, _| state.menu = Some(menu.clone()));
                         menu.focus_handle(cx).focus(window, cx);
                         // Held weakly: the subscription lives as long as the menu, which the state owns.
                         let popover = cx.entity().downgrade();
                         let state = state.downgrade();
                         window
-                            .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                            .subscribe(&menu, cx, move |menu, _: &DismissEvent, window, cx| {
                                 if let Some(popover) = popover.upgrade() {
                                     popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                                 }
-                                let _ = state.update(cx, |state, _| state.menu = None);
+                                let still = !cx.reduce_motion();
+                                let _ = state.update(cx, |state, cx| {
+                                    if state.menu.as_ref() == Some(&menu) {
+                                        state.menu = None;
+                                        state.leaving = still.then(|| menu.clone());
+                                        cx.notify();
+                                    }
+                                });
+                                menu.update(cx, |menu, cx| menu.leave(cx));
                             })
                             .detach();
                         menu
                     }
                 };
-                // The popover only clamps its content into the window, over the trigger where there is no room on
-                // its side. The menu stays on its side and is never taller than the room there, scrolling, unless
-                // all of it fits on the other side and not on its own, or its side has next to no room: then it
-                // opens there (bits-ui's `avoidCollisions`), as a select low in the window does.
-                let Some(bounds) = trigger.get() else {
-                    return div();
-                };
-                let full = menu.read(cx).full_height();
-                let room = fitted(placement, bounds, full, window);
-                let side = menu.read(cx).side.clone();
-                div().child(
-                    deferred(
-                        Positioner::side(bounds)
-                            .placement(placement)
-                            .align(align)
-                            .offset(GAP)
-                            .margin(EDGE)
-                            .on_position(move |position| side.set(position.placement.unwrap_or(placement)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .when_some(room, |this, room| this.max_h(room))
-                                    .child(menu),
-                            ),
-                    )
-                    .with_priority(gpui_kit::base::POPUP_PRIORITY + 1),
-                )
+                div().children(placed(menu, trigger.get(), placement, align, fit, window, cx))
             });
+        // A closed menu on its way out, where it was; gone, it is dropped.
+        let leaving = kept.read(cx).leaving.clone();
+        let leaving = leaving.filter(|menu| {
+            let shown = menu.read(cx).shown(cx);
+            if !shown {
+                kept.update(cx, |state, _| state.leaving = None);
+            }
+            shown
+        });
+        if leaving.is_some() {
+            window.request_animation_frame();
+        }
+        let leaving =
+            leaving.and_then(|menu| placed(menu, placed_trigger.get(), placement, align, fit, window, cx));
         // The content is drawn deferred, so this wrapper has the trigger's bounds.
         div()
             .relative()
@@ -1054,10 +1102,54 @@ impl RenderOnce for MenuTrigger {
             .min_w_0()
             .when(self.stretch, |this| this.w_full().flex_1())
             .child(popover)
+            .children(leaving)
             .child(
                 canvas(move |bounds, _, _| measured.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0(),
             )
     }
+}
+
+/// A dropdown's `menu` placed beside its `trigger` (`None` before the trigger was drawn): open, or on its way out; with
+/// `fit`, at least as wide as the trigger plus the menu's padding and border ([`MenuTrigger::fit_trigger`]).
+///
+/// The popover only clamps its content into the window, over the trigger where there is no room on its side. The menu
+/// stays on its side and is never taller than the room there, scrolling, unless all of it fits on the other side and
+/// not on its own, or its side has next to no room: then it opens there (bits-ui's `avoidCollisions`), as a select low
+/// in the window does.
+fn placed(
+    menu: Entity<Menu>,
+    trigger: Option<Bounds<Pixels>>,
+    placement: Placement,
+    align: Align,
+    fit: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let bounds = trigger?;
+    let full = menu.read(cx).full_height();
+    let room = fitted(placement, bounds, full, window);
+    let side = menu.read(cx).side.clone();
+    Some(
+        deferred(
+            Positioner::side(bounds)
+                .placement(placement)
+                .align(align)
+                .offset(GAP)
+                .margin(EDGE)
+                .on_position(move |position| side.set(position.placement.unwrap_or(placement)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when_some(room, |this, room| this.max_h(room))
+                        // `p-1` and `border` on both sides.
+                        .when(fit, |this| this.min_w(bounds.size.width + space(2.0) + px(2.0)))
+                        .child(menu),
+                ),
+        )
+        .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
+        .into_any_element(),
+    )
 }
 
 /// An area with a context menu (`ContextMenu.Root` and `Trigger`, the menu `ContextMenu.Content`, `min-w-56` unless
@@ -1066,8 +1158,9 @@ impl RenderOnce for MenuTrigger {
 /// Children see the click first (bubbling), so a row can select itself before the menu reads the selection. As the
 /// browser's `contextmenu` event, it opens on the button's release on Windows and on its press elsewhere; another right
 /// click moves it there. Esc, a click outside or a choice close it; the focus goes back where it was unless something
-/// else took it meanwhile (a dialog the choice opened, a field clicked). It and its submenus only fade in (as shadcn's
-/// context menu, which has no `slide-in-from-*`), where a dropdown also slides out of its trigger's side.
+/// else took it meanwhile (a dialog the choice opened, a field clicked). It and its submenus fade in growing from 95 %
+/// without a slide (shadcn's context menu has no `slide-in-from-*`), where a dropdown also slides out of its trigger's
+/// side; both close fading out shrinking to 95 % (`widgets::reveal`).
 #[derive(IntoElement)]
 pub struct ContextMenu {
     id: ElementId,
@@ -1108,6 +1201,8 @@ impl ParentElement for ContextMenu {
 struct ContextState {
     /// The open menu and the pointer it opened at.
     menu: Option<(Entity<Menu>, Point<Pixels>)>,
+    /// The menu closed last, while it is on its way out (`zoom-out-95`), and where it was.
+    leaving: Option<(Entity<Menu>, Point<Pixels>)>,
     /// What had the focus before the menu opened.
     restore: Option<FocusHandle>,
     /// A right press in the area while the menu is open: the menu moves there. Until it does (on the release on
@@ -1133,7 +1228,12 @@ fn open_context(
     // The one before an open menu, not that menu's.
     let restore = if open { state.read(cx).restore.clone() } else { window.focused(cx) };
     state.update(cx, |state, _| {
-        *state = ContextState { menu: Some((menu.clone(), at)), restore, moving: false }
+        *state = ContextState {
+            menu: Some((menu.clone(), at)),
+            restore,
+            moving: false,
+            leaving: state.leaving.take(),
+        }
     });
     menu.focus_handle(cx).focus(window, cx);
     let state = state.downgrade();
@@ -1144,10 +1244,10 @@ fn open_context(
             // A menu replaced by another closes later than the new one opens, and one about to move closes on the
             // press that moves it: both leave the state alone.
             let Some(restore) = state
-                .update(cx, |state, _| {
+                .update(cx, |state, cx| {
                     let current = state.menu.as_ref().is_some_and(|(menu, _)| menu.downgrade() == dismissed);
                     (current && !state.moving).then(|| {
-                        state.menu = None;
+                        leave(state, cx);
                         state.restore.take()
                     })
                 })
@@ -1159,6 +1259,16 @@ fn open_context(
             give_back(restore, focus.clone(), window, cx);
         })
         .detach();
+}
+
+/// Closes the open context menu of `state`: it is drawn on its way out until it is gone.
+fn leave(state: &mut ContextState, cx: &mut Context<ContextState>) {
+    let Some((menu, at)) = state.menu.take() else {
+        return;
+    };
+    menu.update(cx, |menu, cx| menu.leave(cx));
+    state.leaving = (!cx.reduce_motion()).then_some((menu, at));
+    cx.notify();
 }
 
 /// Gives the focus back to `restore` once the closing is done, unless something other than the closed menu (`menu`)
@@ -1193,7 +1303,7 @@ impl RenderOnce for ContextMenu {
                 }
             }
         };
-        let menu = open.map(|(menu, at)| {
+        let at_pointer = |(menu, at): (Entity<Menu>, Point<Pixels>), cx: &mut App| {
             let side = menu.read(cx).side.clone();
             deferred(
                 Positioner::side(Bounds { origin: at, size: gpui_kit::Size::default() })
@@ -1205,7 +1315,20 @@ impl RenderOnce for ContextMenu {
                     .child(div().flex().flex_col().child(menu)),
             )
             .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
+        };
+        let menu = open.map(|open| at_pointer(open, cx));
+        // A closed menu on its way out, where it was; gone, it is dropped.
+        let leaving = state.read(cx).leaving.clone().filter(|(menu, _)| {
+            let shown = menu.read(cx).shown(cx);
+            if !shown {
+                state.update(cx, |state, _| state.leaving = None);
+            }
+            shown
         });
+        if leaving.is_some() {
+            window.request_animation_frame();
+        }
+        let leaving = leaving.map(|leaving| at_pointer(leaving, cx));
         // Before the menu hears the press (outside it, a press closes it): the menu is to move. Not over the menu,
         // which covers the area's hitbox there.
         let marker = state.clone();
@@ -1224,12 +1347,14 @@ impl RenderOnce for ContextMenu {
                 if !left.read(cx).moving {
                     return;
                 }
-                let (menu, restore) = left.update(cx, |state, _| {
+                let (menu, restore) = left.update(cx, |state, cx| {
                     state.moving = false;
-                    (state.menu.take(), state.restore.take())
+                    let menu = state.menu.as_ref().map(|(menu, _)| menu.focus_handle(cx));
+                    leave(state, cx);
+                    (menu, state.restore.take())
                 });
-                if let Some((menu, _)) = menu {
-                    give_back(restore, menu.focus_handle(cx), window, cx);
+                if let Some(menu) = menu {
+                    give_back(restore, menu, window, cx);
                 }
             })
         } else {
@@ -1237,13 +1362,13 @@ impl RenderOnce for ContextMenu {
                 opener(e.position, window, cx)
             })
         };
-        base.children(menu).test_support()
+        base.children(menu).children(leaving).test_support()
     }
 }
 
-/// The side of the trigger a menu opens on and how it lines up with it, from the popover's `anchor` (the menu's own
+/// The side of the trigger a menu or popover opens on and how it lines up with it, from the popover's `anchor` (the menu's own
 /// corner: `TopLeft` opens below, left-aligned).
-fn side_of(anchor: Anchor) -> (Placement, Align) {
+pub(super) fn side_of(anchor: Anchor) -> (Placement, Align) {
     match anchor {
         Anchor::TopLeft => (Placement::Bottom, Align::Start),
         Anchor::TopCenter => (Placement::Bottom, Align::Center),
@@ -1311,6 +1436,35 @@ mod tests {
             });
             Host { menu, at_right: false }
         })
+    }
+
+    /// A closed menu stays drawn on its way out (`zoom-out-95`) but takes no input, and is gone after its 100 ms.
+    #[gpui_kit::test]
+    fn a_closed_menu_takes_no_input_on_its_way_out(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let picked = Rc::new(std::cell::Cell::new(0));
+        let window = host(cx, picked.clone());
+        let menu = window.update(cx, |host, _, _| host.menu.clone()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            menu.update(cx, |menu, cx| {
+                menu.leave(cx);
+                menu.activate(Target::Sub(1, 1), window, cx);
+                menu.on_row_hover(Target::Main(3), true, window);
+                assert_eq!(menu.selected, None, "no highlight follows the pointer");
+            });
+            assert_eq!(picked.get(), 0, "no item runs");
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_some(), "drawn on its way out");
+        })
+        .unwrap();
+        cx.executor().advance_clock(super::super::reveal::DURATION);
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(!menu.read(cx).shown(cx));
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_none(), "gone");
+        })
+        .unwrap();
     }
 
     /// Opens the submenu and gives the bounds of its trigger and its items.
@@ -1556,8 +1710,15 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("menu").is_none(), "closed");
+            assert!(window.try_find("menu").is_some(), "on its way out");
             assert!(field.is_focused(window), "back at the field");
+        })
+        .unwrap();
+        cx.executor().advance_clock(super::super::reveal::DURATION);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_none(), "closed");
         })
         .unwrap();
     }

@@ -138,6 +138,11 @@ to opt out) and never take focus from a click. Mouse-down on a tracked element f
   `animate-in/out` 150 ms CSS `ease` (`Easing::Ease`).
 - Exit animations: `base::Presence::new(id, present).transition(..).sample(window, cx)`; render while
   `should_render()`.
+- Scale (`zoom-in-95`): `.scale(f32)` and `.transform_origin(point(x, y))` (fractions of the element's size, middle by
+  default) exist only through our patched gpui-pre (`vendor/README.md`); only painting is scaled, not layout or hit
+  testing, and a `deferred` child is not scaled with its parent. Menus, popovers and dialogs use it via
+  `widgets/reveal.rs` (`reveal`, `zoom_in`, `origin`; `leaving` for the exit, while the owner keeps drawing the
+  closed surface, input-free, on the executor's clock: tests `advance_clock(widgets::MOTION)` past it).
 
 ## Tooltips, popups, overlays
 

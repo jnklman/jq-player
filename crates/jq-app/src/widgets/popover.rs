@@ -15,20 +15,22 @@
 use super::scroll_scope;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use super::Button;
-use gpui_kit::base::Placement;
 use gpui_kit::base::actions::Cancel;
+use gpui_kit::base::{POPUP_PRIORITY, Placement};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, Context, Decorations, DismissEvent, Div, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Window, canvas, div, px, rgb,
+    StyleRefinement, Window, anchored, canvas, deferred, div, px, rgb,
 };
 
 use super::menu::shadow_2xl;
-use super::reveal::{animation, reveal};
+use super::menu::side_of;
+use super::reveal::{animation, leaving, origin, reveal, zoom_in};
 use super::{native_scrollbar, smooth_wheel};
 use crate::theme::{StyleExt, color, radius, space, text};
 
@@ -148,6 +150,11 @@ struct Open<V> {
     view: Option<Entity<V>>,
     /// Where the trigger was last drawn, for the room the content has.
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the open content was last drawn.
+    drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The content closed last, while it is on its way out (`zoom-out-95`): when it closed (the executor's time) and
+    /// where it was.
+    leaving: Option<(Entity<V>, Instant, Bounds<Pixels>)>,
 }
 
 /// The gap between trigger and content: the popover's offset and the content's own `top-1`.
@@ -198,11 +205,14 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::<V> {
             view: None,
             trigger: Rc::new(Cell::new(None)),
+            drawn: Rc::new(Cell::new(None)),
+            leaving: None,
         });
         let build = self.build;
         let anchor = self.anchor;
         let trigger = state.read(cx).trigger.clone();
         let measured = trigger.clone();
+        let kept = state.clone();
         let popover = Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .appearance(false)
             .overlay_closable(false)
@@ -222,18 +232,32 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                     Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Placement::Top,
                     _ => Placement::Bottom,
                 };
+                // Lined up with the trigger's start, middle or end: where it grows from (`reveal`).
+                let (_, align) = side_of(anchor);
                 let room = trigger
                     .get()
                     .map_or(height - px(64.0), |trigger| room(side, trigger, GAP, height, frame));
                 // As large as the panel: it carries the panel's shadow, so the opening can fade it in after the panel
                 // (`reveal`).
+                let drawn = state.read(cx).drawn.clone();
                 let fitted = move |view: Entity<V>| {
                     let key = ElementId::NamedInteger("popover-reveal".into(), view.entity_id().as_u64());
-                    div().flex().flex_col().max_h(room).rounded(radius::XL).child(view).with_animation(
-                        key,
-                        animation(),
-                        move |this, delta| reveal(this, side, &shadow_2xl(), delta),
-                    )
+                    let drawn = drawn.clone();
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .max_h(room)
+                        .rounded(radius::XL)
+                        .child(view)
+                        .child(
+                            canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                                .absolute()
+                                .inset_0(),
+                        )
+                        .with_animation(key, animation(), move |this, delta| {
+                            reveal(this, side, align, &shadow_2xl(), delta)
+                        })
                 };
                 if let Some(view) = state.read(cx).view.clone() {
                     return fitted(view);
@@ -244,17 +268,64 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                 let popover = cx.entity().downgrade();
                 let state = state.downgrade();
                 window
-                    .subscribe(&view, cx, move |_, _: &DismissEvent, window, cx| {
+                    .subscribe(&view, cx, move |view, _: &DismissEvent, window, cx| {
+                        // Once: a closed one on its way out still hears presses outside it.
+                        let Some(open) =
+                            state.upgrade().filter(|state| state.read(cx).view.as_ref() == Some(&view))
+                        else {
+                            return;
+                        };
                         if let Some(popover) = popover.upgrade() {
                             popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                         }
-                        let _ = state.update(cx, |state, _| state.view = None);
+                        let now = cx.background_executor().now();
+                        let still = !cx.reduce_motion();
+                        open.update(cx, |state, cx| {
+                            state.view = None;
+                            state.leaving =
+                                state.drawn.get().filter(|_| still).map(|bounds| (view, now, bounds));
+                            cx.notify();
+                        });
                     })
                     .detach();
                 fitted(view)
             });
+        // The content closed last on its way out, where it was, taking no input; gone, it is dropped.
+        let leaving = kept.read(cx).leaving.clone().and_then(|(view, closing, bounds)| {
+            let delta = leaving(closing, cx.background_executor().now(), cx);
+            if delta.is_none() {
+                kept.update(cx, |state, _| state.leaving = None);
+            }
+            Some((view, delta?, bounds))
+        });
+        if leaving.is_some() {
+            window.request_animation_frame();
+        }
+        let (_, align) = side_of(anchor);
+        let leaving = leaving.map(|(view, delta, bounds)| {
+            let side = match anchor {
+                Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Placement::Top,
+                _ => Placement::Bottom,
+            };
+            let content = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .rounded(radius::XL)
+                .child(view)
+                .child(div().absolute().inset_0().occlude());
+            deferred(anchored().position(bounds.origin).child(zoom_in(
+                content,
+                origin(side, align),
+                &shadow_2xl(),
+                delta,
+            )))
+            .with_priority(POPUP_PRIORITY)
+        });
         // The content is drawn deferred, so this wrapper has the trigger's bounds.
-        div().relative().flex().min_w_0().child(popover).child(
+        div().relative().flex().min_w_0().child(popover).children(leaving).child(
             canvas(move |bounds, _, _| measured.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0(),
         )
     }
