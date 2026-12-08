@@ -15,8 +15,8 @@
 //! - In edit mode rows are moved by their handle and audio files dropped onto the list become sound cues where they
 //!   are dropped ([`drag`]).
 //!
-//! The header stays above the scrolling rows instead of sticking inside them; the list does not scroll sideways
-//! (the layout gives the panel the rows' least width).
+//! The header stays above the scrolling rows instead of sticking inside them. Narrower than the rows' least width
+//! (a panel window), header and rows scroll sideways together, under a scrollbar of their own.
 
 pub mod drag;
 pub mod grid;
@@ -34,15 +34,15 @@ use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity, HitboxBehavior,
-    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Size, Subscription,
-    TestSupportExt, Window, anchored, canvas, deferred, div, point, px, size,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Size,
+    Subscription, TestSupportExt, Window, anchored, canvas, deferred, div, point, px, size,
 };
 use jq_backend::session::EditOp;
 use jq_core::{Action, SelectionMode, WheelMode};
 use jq_show::{Cue, CueId};
 
 use self::drag::{FileDrag, FileDrop, FilesLook};
-use self::grid::{BOTTOM, CUE_ROW, HEADER, SCENE_ROW};
+use self::grid::{BOTTOM, CUE_ROW, HEADER, MIN_WIDTH, SCENE_ROW};
 use self::rows::{CueLook, Hooks, Phase, Relations, SceneLook, is_scene};
 use self::toolbar::Toolbar;
 use super::PanelId;
@@ -232,8 +232,10 @@ pub struct CueList {
     most: Rc<Cell<f32>>,
     /// Wheel travel not yet a step.
     wheel: Rc<Cell<f32>>,
-    /// When the scrollbar shows.
+    /// When the scrollbars show.
     bar: HoverBar,
+    /// Header and rows, sideways.
+    sideways: ScrollHandle,
     /// Rows being moved.
     drag: Option<RowDrag>,
     /// The order shown after a move until the show's answer arrives (its revision then).
@@ -300,6 +302,7 @@ impl CueList {
             most: Rc::default(),
             wheel: Rc::default(),
             bar: HoverBar::default(),
+            sideways: ScrollHandle::new(),
             drag: None,
             moved: None,
             shifts: drag::Shifts::default(),
@@ -383,7 +386,8 @@ impl CueList {
     /// without one shown, at the top of the list.
     fn menu_point(&self, cx: &Context<Self>) -> Point<Pixels> {
         let rows = self.rows_bounds.get();
-        let x = rows.origin.x + MENU_INSET;
+        // The rows' start, or the area's when they are scrolled sideways past it.
+        let x = rows.origin.x.max(self.sideways.bounds().origin.x) + MENU_INSET;
         let store = self.store.read(cx);
         let row = store.show.as_ref().zip(self.places.as_ref()).and_then(|(show, places)| {
             let shown = places.shown.get(show.position(store.selection.selected?)?).copied().flatten()?;
@@ -939,8 +943,10 @@ impl CueList {
                         .show
                         .as_ref()
                         .map_or(WheelMode::Scroll, |show| show.view.settings.wheel);
+                    // Sideways (nothing up or down) is left to the area that scrolls sideways; `signum` of 0 is 1.
                     let delta = match e.delta {
                         ScrollDelta::Pixels(delta) => -f32::from(delta.y),
+                        ScrollDelta::Lines(delta) if delta.y == 0.0 => 0.0,
                         ScrollDelta::Lines(delta) => -delta.y.signum() * WHEEL_STEP,
                     };
                     if delta == 0.0 {
@@ -1020,8 +1026,24 @@ impl Render for CueList {
             .flex_col()
             .flex_1()
             .min_h_0();
-        // What files are dropped onto: the header and the rows (or the empty list).
-        let drop_area = div().id("cue-drop").relative().flex().flex_col().flex_1().min_h_0().child(header);
+        // What files are dropped onto: the header and the rows (or the empty list). The pointer over it shows the
+        // scrollbars; a new press is a click again after a drag whose release was no click (in the capture phase: the
+        // rows and the scrollbars take their own presses).
+        let suppress = self.hooks.suppress_click.clone();
+        let drop_area = div()
+            .id("cue-drop")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                suppress.set(false);
+                this.bar.press(true, cx);
+            }))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
         let drop_area = if editing {
             FileDrop::watch(drop_area, |this: &mut Self| &mut this.files, cx)
         } else {
@@ -1030,10 +1052,46 @@ impl Render for CueList {
         let file_listeners =
             editing.then(|| self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx));
         let zone = self.drop_zone(window, cx);
-        if empty {
-            let drop_area = drop_area.child(rows::empty(editing)).children(file_listeners).children(zone);
-            return frame.child(area.child(drop_area)).into_any_element();
-        }
+        let (body, vertical) = if empty {
+            (rows::empty(editing).into_any_element(), None)
+        } else {
+            (self.rows(now, linked, window, cx).into_any_element(), self.bar.scrollbar(&self.list, now))
+        };
+        // Only sideways: the rows scroll up and down in their own list.
+        let sideways = div()
+            .id("cue-sideways")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.sideways)
+            .child(div().flex().flex_col().flex_1().min_h_0().min_w(px(MIN_WIDTH)).child(header).child(body));
+        // Over the area, not in what scrolls sideways: the rows' scrollbar at the right edge in view.
+        let bars = div()
+            .absolute()
+            .top(px(HEADER))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .children(vertical)
+            .children(self.bar.sideways_scrollbar(&self.sideways, now));
+        frame
+            .child(area.child(drop_area.child(sideways).child(bars).children(file_listeners).children(zone)))
+            .into_any_element()
+    }
+}
+
+impl CueList {
+    /// The rows in their virtual list, with what is drawn over them.
+    fn rows(
+        &mut self,
+        now: Instant,
+        linked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let sizes = self.places.as_ref().map(|places| places.sizes.clone()).unwrap_or_default();
         let list = v_virtual_list(cx.entity(), "cues", sizes, move |this, range, window, cx| {
             range.map(|at| this.row(at, now, window, cx)).collect::<Vec<_>>()
@@ -1045,8 +1103,7 @@ impl Render for CueList {
         let listeners = self.drag.is_some().then(|| self.drag_listeners(cx));
         let measured = self.rows_bounds.clone();
         let store = self.store.clone();
-        let suppress = self.hooks.suppress_click.clone();
-        let rows = div()
+        div()
             .id("cue-rows")
             .test_support()
             .relative()
@@ -1057,27 +1114,14 @@ impl Render for CueList {
             .children(stuck)
             .child(self.wheel_modes())
             .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0())
-            .children(self.bar.scrollbar(&self.list, now))
             .children(listeners)
             .children(floating)
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            // In the capture phase: the rows and the scrollbar take their own presses. A new press is a click again
-            // after a drag whose release was no click.
-            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                suppress.set(false);
-                this.bar.press(true, cx);
-            }))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
             // Beside the rows (they stop their clicks): the selection is cleared.
             .on_click(move |_, _, cx| {
                 if !linked {
                     store.update(cx, |store, cx| store.select(None, cx));
                 }
-            });
-        frame
-            .child(area.child(drop_area.child(rows).children(file_listeners).children(zone)))
-            .into_any_element()
+            })
     }
 }
 
@@ -1144,6 +1188,56 @@ mod tests {
         // The show thread's end of the channel stays open for the test.
         std::mem::forget(rx);
         cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))))
+    }
+
+    struct Narrow(Entity<CueList>);
+
+    impl gpui_kit::Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(400.0)).h(px(300.0)).flex().flex_col().child(self.0.clone())
+        }
+    }
+
+    /// Narrower than the rows: a sideways notch moves header and rows together; one up or down moves neither
+    /// sideways (and is not taken for a sideways one).
+    #[gpui_kit::test]
+    fn a_narrow_list_scrolls_sideways_with_its_header(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let store = store_with(vec![cue("1", "One"), cue("2", "Two")], cx);
+        let (view, window) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| CueList::new(store, window, cx))));
+        let lefts = |window: &mut gpui_kit::VisualTestContext| {
+            window.update(|window, cx| {
+                window.render_frame(cx);
+                let row = window.find(("cue", 0usize)).bounds().origin.x;
+                (row, window.within("header").find(("col", 0usize)).bounds().origin.x)
+            })
+        };
+        let wheel = |window: &mut gpui_kit::VisualTestContext, at, lines| {
+            window.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Lines(lines),
+                ..Default::default()
+            });
+        };
+        let (row, col) = lefts(window);
+        let at = window.update(|window, _| window.find(("cue", 0usize)).bounds().center());
+        window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+
+        wheel(window, at, point(0.0, -1.0));
+        window.run_until_parked();
+        assert_eq!(lefts(window), (row, col), "up and down is not sideways");
+
+        wheel(window, at, point(-3.0, 0.0));
+        let (row_after, col_after) = lefts(window);
+        assert!(row_after < row, "the rows moved left: {row:?} → {row_after:?}");
+        assert_eq!(row - row_after, col - col_after, "the header with them");
+        let most = window.read_entity(&view, |view, cx| view.0.read(cx).sideways.max_offset().x);
+        assert_eq!(
+            most,
+            px(MIN_WIDTH)
+                - window.read_entity(&view, |view, cx| view.0.read(cx).sideways.bounds().size.width)
+        );
     }
 
     /// Every column starts and ends where the header's does, also in the playhead's row, a running cue's, a group's

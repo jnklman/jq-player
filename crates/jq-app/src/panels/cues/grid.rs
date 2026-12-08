@@ -12,6 +12,8 @@ use crate::theme::space;
 pub const CUE_ROW: f32 = 48.0;
 pub const SCENE_ROW: f32 = 32.0;
 pub const HEADER: f32 = 32.0;
+/// The rows' least width (`min-w-[700px]`): narrower, the list scrolls sideways.
+pub const MIN_WIDTH: f32 = 700.0;
 /// Room under the last row (`pb-3`).
 pub const BOTTOM: f32 = 12.0;
 
@@ -57,7 +59,7 @@ impl Col {
 
 /// A row of the grid: its cells go in with [`cell`] (or [`span`]).
 pub fn grid(row: Div) -> Div {
-    row.flex().items_center().gap(space(3.0)).pl(space(2.0)).pr(space(4.0)).min_w(px(700.0))
+    row.flex().items_center().gap(space(3.0)).pl(space(2.0)).pr(space(4.0)).min_w(px(MIN_WIDTH))
 }
 
 /// The cell of `col`, found by `("col", index)` in tests (a mark that fills it: `test_support` changes an

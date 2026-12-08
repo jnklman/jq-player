@@ -186,6 +186,15 @@ impl HoverBar {
     pub fn scrollbar<H: ScrollbarHandle + Clone>(&self, handle: &H, now: Instant) -> Option<Scrollbar> {
         Some(thumb(Scrollbar::vertical(handle).mode(self.mode(now)?)))
     }
+
+    /// The horizontal scrollbar of `handle` as it shows at `now`.
+    pub fn sideways_scrollbar<H: ScrollbarHandle + Clone>(
+        &self,
+        handle: &H,
+        now: Instant,
+    ) -> Option<Scrollbar> {
+        Some(thumb(Scrollbar::horizontal(handle).mode(self.mode(now)?)))
+    }
 }
 
 /// The browser's own scrollbar of an `overflow-y-auto` box (a long popover), as `styles.css` styles it
