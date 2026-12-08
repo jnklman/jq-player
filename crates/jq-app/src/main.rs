@@ -1,6 +1,6 @@
-//! jQ Player's native frontend (GPUI through gpui-kit), meant to replace the Tauri app (`app/`) once it does all
-//! the web UI does; not shipped yet. It runs the show thread (`jq-backend`) in the same process, renders its
-//! `show`/`state` events and sends requests; it holds no show state of its own.
+//! jQ Player (GPUI through gpui-kit): the port of the former Svelte/Tauri UI (see PORTING.md). It runs the show thread
+//! (`jq-backend`) in the same process, renders its `show`/`state` events and sends requests; it holds no show state of
+//! its own.
 //!
 //! Usage: `jq-app [show file]`.
 

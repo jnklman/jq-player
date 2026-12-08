@@ -1,8 +1,8 @@
 //! What the UI words: a message of a kind with its data (`{ "kind": …, … }`),
 //! or a text from the system (a device, file or network error) that is shown
 //! as it is. The backend's layers build these instead of texts; the UI has the
-//! wording (`app/src/lib/errors.ts`) and the types (`Detail` in
-//! `app/src/lib/api.ts`).
+//! wording (`detail_text` in `crates/jq-app/src/errors.rs`; the remote page's
+//! `remote/src/lib/errors.ts`, with `Detail` in its `lib/api.ts`).
 
 use std::fmt;
 

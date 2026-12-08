@@ -124,11 +124,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: System libraries (ALSA, JACK, PipeWire, WebKitGTK)
+      - name: System libraries (ALSA, JACK, PipeWire, xkbcommon)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libxkbcommon-x11-dev
       # bindgen in asio-sys needs LLVM, which the Windows runner has.
       - name: ASIO SDK
         if: runner.os == 'Windows'
@@ -143,57 +143,13 @@ jobs:
           ASIO_SDK_SHA256: d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - run: npm ci
-        working-directory: app
-      # Calls the Tauri CLI directly: the npm script's snap-environment
-      # wrapper is only needed on developer machines.
-      # The release config also signs the updater files (*.sig) with the key
-      # from the secrets; local builds do without it.
+      # The installers were made by the Tauri CLI, which is gone; the program's own packaging (NSIS, WiX,
+      # dpkg-deb, AppImage, signed updater files) takes its place here.
       - name: Build installers
         shell: bash
-        working-directory: app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          bundles="${{ matrix.bundles }}"
-          # MSI versions allow only numeric pre-release identifiers.
-          if [[ "$(node ../scripts/version.mjs --print)" == *-* ]]; then
-            bundles="${bundles/,msi/}"
-          fi
-          npx tauri build --bundles "$bundles" --config src-tauri/tauri.release.conf.json ${{ matrix.features && format('--features {0}', matrix.features) || '' }}
-      # Second Windows installer with the WebView2 runtime embedded, for
-      # machines without internet. Uncompressed: NSIS compresses solid, so
-      # with LZMA every install would have to unpack the ~180 MB runtime
-      # even when it is skipped. Re-bundles the existing build.
-      - name: Offline installer (with WebView2)
-        if: runner.os == 'Windows'
-        shell: bash
-        working-directory: app
-        run: |
-          dir=../target/release/bundle/nsis
-          mv "$dir"/*-setup.exe "$RUNNER_TEMP"/
-          npx tauri bundle --bundles nsis --config src-tauri/tauri.offline.conf.json
-          for f in "$dir"/*-setup.exe; do mv "$f" "${f%-setup.exe}-offline-setup.exe"; done
-          mv "$RUNNER_TEMP"/*-setup.exe "$dir"/
-      # The portable program file (feature `portable`, see src/paths.rs). Needs
-      # WebView2 on the machine, which Windows 10 and 11 have. Last, since it
-      # replaces target/release/jq-player.exe the installers were made from;
-      # only the app crate is compiled again. Not signed: it cannot update itself.
-      - name: Portable program file
-        if: runner.os == 'Windows'
-        shell: bash
-        working-directory: app
-        run: |
-          npx tauri build --no-bundle --features asio,portable
-          version=$(node ../scripts/version.mjs --print)
-          mkdir -p ../target/release/bundle/portable
-          cp ../target/release/jq-player.exe "../target/release/bundle/portable/jQ Player_${version}_x64-portable.exe"
+          echo "::error::The installers are not built yet: the program's own packaging replaces Tauri's bundler."
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: jq-player-${{ runner.os }}

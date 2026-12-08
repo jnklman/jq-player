@@ -1,6 +1,7 @@
 //! Why a command failed, as the UI gets it: `{ kind, …data }`, worded by the
-//! UI (`app/src/lib/errors.ts`). Keep `CommandError` in `app/src/lib/api.ts`
-//! in step. What comes from the layers below is a [`Detail`]: a message of
+//! UI (`crates/jq-app/src/errors.rs`, and the remote page's
+//! `remote/src/lib/errors.ts` with `CommandError` in its `lib/api.ts`); keep
+//! them in step. What comes from the layers below is a [`Detail`]: a message of
 //! theirs, or a system's text as it is.
 
 use jq_core::CueName;

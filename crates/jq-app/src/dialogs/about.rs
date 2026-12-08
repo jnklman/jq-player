@@ -2,9 +2,8 @@
 //! show as well): the icon, name, version, tagline and copyright, the licence paragraph with the source's address,
 //! and two tabs: the GNU GPL v3's text and the libraries used, grouped by section, each unfolding its licence texts.
 //!
-//! The licence data is the web UI's (`app/src/lib/licenses.json`, made by `npm run licenses`), embedded and read off
-//! the UI thread the first time the dialog opens, as the web UI loads it only then. It lists the Tauri app's
-//! libraries: jq-app's own list comes with its packaging (PORTING.md, "Outside the UI").
+//! The licence data is `licenses.json` (made by `node scripts/licenses.mjs`), embedded and read off the UI thread the
+//! first time the dialog opens, as the web UI loaded it only then.
 //!
 //! Not here: the update check and its status line (jq-app has no updater yet).
 
@@ -34,7 +33,7 @@ const SOURCE: &str = "https://github.com/jnklman/jq-player";
 const WIDTH: f32 = 640.0;
 const HEIGHT: f32 = 672.0;
 
-const LICENSES_JSON: &str = include_str!("../../../../app/src/lib/licenses.json");
+const LICENSES_JSON: &str = include_str!("../../licenses.json");
 
 /// `licenses.json`: the GPL's text, the sections of packages and every licence text once.
 #[derive(Deserialize)]

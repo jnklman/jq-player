@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "app/src-tauri"]
+members = ["crates/*"]
 # Patched copies of published crates (see vendor/README.md), not ours to lint or test.
 exclude = ["vendor"]
 
@@ -13,7 +13,6 @@ authors = ["Julius Henkelmann"]
 # gpui-kit (the native frontend, crates/jq-app) needs std::mem::DropGuard.
 rust-version = "1.100"
 
-# See https://tauri.app/concept/size/#cargo-configuration
 # Dependencies and the decoding are optimized in development builds too:
 # unoptimized, decoding and resampling a 30 s file takes seconds instead of
 # milliseconds (a GO on a cue not loaded yet waits that long), and the

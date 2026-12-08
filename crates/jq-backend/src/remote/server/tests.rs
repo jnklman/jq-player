@@ -68,8 +68,8 @@ fn fixture() -> Fixture {
     });
     let (hub, registry) = (Hub::default(), Registry::detached());
     let assets: Assets = Arc::new(|path: &str| match path {
-        "remote.html" => Some(Asset { bytes: b"<!doctype html>remote".to_vec(), mime: "text/html".into() }),
-        "index.html" => Some(Asset { bytes: b"main window".to_vec(), mime: "text/html".into() }),
+        "index.html" => Some(Asset { bytes: b"<!doctype html>remote".to_vec(), mime: "text/html".into() }),
+        "secret.txt" => Some(Asset { bytes: b"secret".to_vec(), mime: "text/plain".into() }),
         _ => None,
     });
     let shared = Shared {
@@ -301,14 +301,13 @@ async fn only_the_remote_page_with_a_token_may_connect() {
 }
 
 #[tokio::test]
-async fn the_page_is_served_but_not_the_main_window() {
+async fn the_page_is_served_but_nothing_outside_its_folder() {
     let f = fixture();
     let port = f.server.port();
     let page = http(port, "GET", "/", &[], "").await;
     assert_eq!((page.status, page.body.as_str()), (200, "<!doctype html>remote"));
     assert!(page.head.to_lowercase().contains("cache-control: no-cache"));
-    assert_eq!(http(port, "GET", "/index.html", &[], "").await.status, 404);
-    assert_eq!(http(port, "GET", "/assets/../index.html", &[], "").await.status, 404);
+    assert_eq!(http(port, "GET", "/assets/../secret.txt", &[], "").await.status, 404);
     assert_eq!(http(port, "GET", "/assets/missing.js", &[], "").await.status, 404);
     let me = http(port, "GET", "/api/me", &[], "").await;
     assert_eq!(me.body, "null", "unknown without a cookie");

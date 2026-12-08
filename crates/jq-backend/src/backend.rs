@@ -22,7 +22,8 @@ use crate::remote::{Hub, Remote};
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView};
 use crate::writer::{Key, Writer};
 
-/// UI events; see `app/src/lib/api.ts` for the TypeScript side.
+/// UI events; the native UI reads them in `crates/jq-app/src/model.rs`, the remote page in
+/// `remote/src/lib/api.ts`.
 pub const EVENT_STATE: &str = "state";
 pub const EVENT_SHOW: &str = "show";
 pub const EVENT_NOTICE: &str = "notice";

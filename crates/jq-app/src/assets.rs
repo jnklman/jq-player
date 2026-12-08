@@ -1,5 +1,5 @@
 //! The app's own assets, embedded: the Phosphor icons the web UI uses (`~icons/ph/<name>`; the SVGs in `icons/`,
-//! MIT, see `icons/Phosphor-LICENSE.txt`) and the app icon (`app/assets/app-icon.svg`). Every other path goes to
+//! MIT, see `icons/Phosphor-LICENSE.txt`) and the app icon (`icons/app-icon.svg`). Every other path goes to
 //! gpui-kit's bundle, so gpui-component keeps its icons.
 
 use std::borrow::Cow;
@@ -354,7 +354,7 @@ impl IconNamed for Icon {
 
 /// The app icon, in its colours (`img(APP_ICON)`).
 pub const APP_ICON: &str = "jq/app-icon.svg";
-const APP_ICON_SVG: &[u8] = include_bytes!("../../../app/assets/app-icon.svg");
+const APP_ICON_SVG: &[u8] = include_bytes!("../icons/app-icon.svg");
 
 /// The app's assets in front of gpui-kit's.
 pub struct Assets;

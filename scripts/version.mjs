@@ -7,9 +7,9 @@
 //   node scripts/version.mjs --print      print the current version
 //
 // Source of truth: [workspace.package] version in Cargo.toml (all crates
-// inherit it). Synchronised copies: app/package.json, app/package-lock.json,
-// app/src-tauri/tauri.conf.json and the workspace entries in Cargo.lock (not the
-// patched upstream crates in vendor/, which keep their own versions).
+// inherit it). Synchronised copies: remote/package.json, remote/package-lock.json
+// and the workspace entries in Cargo.lock (not the patched upstream crates in
+// vendor/, which keep their own versions).
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -50,13 +50,12 @@ function readVersions() {
   const cargoToml = read(p("Cargo.toml"));
   const m = workspaceRe.exec(cargoToml);
   if (!m) throw new Error("[workspace.package] version not found in Cargo.toml");
-  const lock = JSON.parse(read(p("app/package-lock.json")));
+  const lock = JSON.parse(read(p("remote/package-lock.json")));
   const versions = {
     "Cargo.toml": m[2],
-    "app/package.json": JSON.parse(read(p("app/package.json"))).version,
-    "app/package-lock.json": lock.version,
-    "app/package-lock.json (packages[''])": lock.packages?.[""]?.version,
-    "app/src-tauri/tauri.conf.json": JSON.parse(read(p("app/src-tauri/tauri.conf.json"))).version,
+    "remote/package.json": JSON.parse(read(p("remote/package.json"))).version,
+    "remote/package-lock.json": lock.version,
+    "remote/package-lock.json (packages[''])": lock.packages?.[""]?.version,
   };
   // Workspace crates in Cargo.lock are the packages without a registry source, apart from the vendored ones.
   const vendored = vendoredCrates();
@@ -102,9 +101,8 @@ if (arg === "--print") {
     process.exit(2);
   }
   write(p("Cargo.toml"), read(p("Cargo.toml")).replace(workspaceRe, `$1${next}$3`));
-  jsonVersion(p("app/package.json"), next);
-  jsonVersion(p("app/package-lock.json"), next, 2); // root and packages[""]
-  jsonVersion(p("app/src-tauri/tauri.conf.json"), next);
+  jsonVersion(p("remote/package.json"), next);
+  jsonVersion(p("remote/package-lock.json"), next, 2); // root and packages[""]
   // Rewrites only the workspace crates' versions in Cargo.lock.
   // Offline first (fast, local); on a fresh checkout (CI) the registry index is missing, so retry online.
   try {

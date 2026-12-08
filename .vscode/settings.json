@@ -14,8 +14,8 @@
     },
     "eslint.validate": ["javascript", "typescript", "svelte"],
     "prettier.documentSelectors": ["**/*.svelte"],
-    "eslint.workingDirectories": ["app"],
-    "tailwindCSS.experimental.configFile": "app/src/styles.css",
+    "eslint.workingDirectories": ["remote"],
+    "tailwindCSS.experimental.configFile": "remote/src/styles.css",
     "cSpell.words": [
         "Cascadia",
         "color",

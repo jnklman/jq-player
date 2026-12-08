@@ -1,5 +1,5 @@
 //! What the remote page and the server say to each other: JSON text frames
-//! over the WebSocket (see `app/src/remote/socket.ts` for the other side).
+//! over the WebSocket (see `remote/src/socket.ts` for the other side).
 //!
 //! Server → client: `hello {instance, client, name, role, keys, preview}`
 //! once, `role {role}` when the host changes it, `options {keys, preview}`
@@ -55,7 +55,7 @@ pub enum Call {
 
 /// The global actions a device's keys may trigger: those of the whole show,
 /// none on a selection, of the editor or of the host's preview (mirrors
-/// `REMOTE_ACTIONS` in `app/src/remote/keys.ts`).
+/// `REMOTE_ACTIONS` in `remote/src/keys.ts`).
 pub const REMOTE_ACTIONS: [ControlAction; 9] = [
     ControlAction::Go,
     ControlAction::StopAll,

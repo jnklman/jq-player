@@ -1,4 +1,4 @@
-# Formatting, lints, type checks and tests of the backend and the UI.
+# Formatting, lints, type checks and tests of the program and the remote page.
 #
 # Runs on every pull request and as the first stage of the Build workflow.
 # A successful run leaves a small artifact named after the git tree it tested
@@ -31,11 +31,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      # libxkbcommon-x11-dev: the native frontend (crates/jq-app, GPUI).
-      - name: System libraries (ALSA, JACK, PipeWire, WebKitGTK, xkbcommon)
+      # libxkbcommon-x11-dev: the UI (crates/jq-app, GPUI).
+      - name: System libraries (ALSA, JACK, PipeWire, xkbcommon)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libxkbcommon-x11-dev
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libxkbcommon-x11-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -44,24 +44,23 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: remote/package-lock.json
       - name: Version numbers in sync
         run: node scripts/version.mjs --check
       - name: CHANGELOG.md well-formed
         run: node scripts/changelog.mjs --check
       - run: npm ci
-        working-directory: app
+        working-directory: remote
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: npm run check && npm run lint && npm run format && npm test
-        working-directory: app
+        working-directory: remote
       - name: License files up to date
-        run: npm run licenses -- --check
-        working-directory: app
+        run: node scripts/licenses.mjs --check
 
-  # The native frontend (crates/jq-app, not shipped yet) is built on Windows
-  # too, where nothing else compiles it: GPUI uses DirectX and DirectWrite there.
+  # The UI (crates/jq-app) is built on Windows too: GPUI uses DirectX and
+  # DirectWrite there.
   native-windows:
     runs-on: windows-latest
     steps:

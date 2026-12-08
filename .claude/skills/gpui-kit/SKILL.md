@@ -5,8 +5,9 @@ description: How to work with GPUI through gpui-kit 0.13.0 (gpui-pre 0.3.16, gpu
 
 # gpui-kit in jq-app
 
-`crates/jq-app` is the native port of the Svelte/shadcn UI (`app/src`). It must look and behave like the web UI;
-read `CLAUDE.md` ("Native frontend") first. Everything here was checked against the 0.13.0 sources in
+`crates/jq-app` is the native port of the former Svelte/shadcn UI (`app/src`, removed after commit `a67968a`: read it
+with `git show a67968a:app/src/…`). It must look and behave like that UI;
+read `CLAUDE.md` ("The program") first. Everything here was checked against the 0.13.0 sources in
 `~/.cargo/registry/src/*/{gpui-kit-0.13.0,gpui-component-0.13.0,gpui-base-0.13.0,gpui-pre-0.3.16}`; the website
 (https://gpui-kit.com/docs, `/component`, `/base`; all of it as one file: https://gpui-kit.com/llms-full.txt) documents
 0.13.0 too. When in doubt, grep the sources: they are the ground truth, the docs are sometimes ahead or vaguer.
@@ -62,10 +63,7 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
 - `vendor/gpui-pre`, `vendor/gpui-pre-windows` and `vendor/gpui-pre-linux` (all in `vendor/README.md`) must match the
   new gpui-pre: `node scripts/vendor-patches.mjs upgrade <crate> <version>` carries the `jq-player patch` hunks over,
   or cargo drops the patch with a warning.
-- `cargo update` reuses versions already in the lock: crates the Tauri app shares with the GPUI stack (`windows-sys`,
-  `windows-registry`, `itertools`, `base64`, ...) can move to the older versions GPUI needs. Compare the lock's
-  dependency references with the old one and point non-GPUI crates back; `cd app && npm run licenses` must leave
-  the licence files of the Tauri app unchanged.
+- Then run `node scripts/licenses.mjs` and commit the changed licence files with the update.
 - Then update the versions in these skill files and re-check "Known gaps" in `components.md` against the release.
 
 ## Files

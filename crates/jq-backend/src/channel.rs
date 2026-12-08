@@ -1,4 +1,4 @@
-//! The way into the show thread's queue, for the Tauri commands and the
+//! The way into the show thread's queue, for the native UI and the
 //! remote server alike: both send the same [`Request`]s, so a GO from a
 //! tablet takes the same path as one from the keyboard.
 
@@ -38,7 +38,7 @@ impl Backend {
     }
 
     /// Sends a request and waits for its reply off the async runtime's own
-    /// threads; call it inside a tokio runtime (Tauri's commands run in one).
+    /// threads; call it inside a tokio runtime (the remote server's handlers run in one).
     pub async fn ask<T: Send + 'static>(
         &self,
         make: impl FnOnce(backend::Reply<T>) -> Request,

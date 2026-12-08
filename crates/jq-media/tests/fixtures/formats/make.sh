@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes the fixtures of `tests/formats.rs` with ffmpeg: one file per format
-# the app offers (see `app/src/lib/media.ts`) and per variant met in practice.
+# the app offers (see `AUDIO` in `crates/jq-app/src/media.rs`) and per variant met in practice.
 # Every file holds the same signal, so the test knows what it must decode to:
 # left a 441 Hz sine at 0.5, right an 882 Hz sine at 0.25 (a swap, a wrong
 # gain or a wrong pitch shows). Run from this folder; ffmpeg 6 or later.

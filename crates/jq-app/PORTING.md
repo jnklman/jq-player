@@ -1,15 +1,17 @@
 # Porting status of the native frontend
 
-What of the web UI (`app/src`) the native frontend (`crates/jq-app`) does, what is left and where it knowingly
-differs. Update this file in the commit that ports or changes a region; keep it an overview (no file-by-file
-detail, no pixel notes). How the port is done is in `CLAUDE.md` ("Native frontend") and `.claude/skills/gpui-kit`.
+What of the former web UI (`app/src`) the native frontend (`crates/jq-app`) does, what is left and where it knowingly
+differs. The web UI and its Tauri shell were removed after commit `a67968a`; `app/…` paths here and in doc comments
+refer to it there (`git show a67968a:app/src/…`). Only the web remote's page lives on, in `remote/`. Update this file
+in the commit that ports or changes a region; keep it an overview (no file-by-file detail, no pixel notes). How the
+port is done is in `CLAUDE.md` ("The program") and `.claude/skills/gpui-kit`.
 
 Status: **done** (ported, reviewed, committed), **partial** (the rest is listed), **open** (nothing yet).
 
 ## Process per region
 
-1. A subagent ports the region from its Svelte files, following the skill, and checks it with screenshots against
-   the Tauri app (`spike/shots.sh`, not committed; see `spike/NEXT-SESSION.md`).
+1. A subagent ports the region from its Svelte files (at `a67968a`), following the skill, and checked it with
+   screenshots against the Tauri app while that existed (`spike/shots.sh`, not committed).
 2. The user tries the build and reviews; findings are fixed before the commit.
 3. One commit per region; this file is updated in it.
 
@@ -63,9 +65,10 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 
 - Linux: most of the port was built and tried on Windows; Linux (file drop, pickers, keys, overlays, the
   single-instance socket) is less tried or not at all.
-- Packaging, together with the updater: installer, updater (and the About dialog's update check), licence list for
-  jq-app's dependencies (`app/scripts/licenses.mjs`; About lists the Tauri app's for now), embedding the remote page
-  (now served from `app/dist` or the Vite dev server), file associations, changelog lines once it ships.
+- Packaging, together with the updater: installers (own NSIS, WiX, dpkg-deb, AppImage), updater (and the About
+  dialog's update check), embedding the remote page (now served from `remote/dist` or the Vite dev server), file
+  associations, the binary's name (`jq-player`), changelog lines once it ships. The licence list is jq-app's own
+  (`scripts/licenses.mjs`).
 - Accessibility beyond names and roles (screen reader check).
 - Re-measure resources with `jq-bench` (procedure in `spike/README.md`) every few regions.
 - Compare on screen with the web UI: most regions since the waveform were checked in tests only.

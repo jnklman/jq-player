@@ -1,6 +1,6 @@
 [package]
 name = "jq-app"
-description = "jQ Player's native frontend (GPUI), to replace the Tauri app; not shipped yet"
+description = "jQ Player: the program (GPUI frontend over the show thread)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,10 @@ authors.workspace = true
 [[bin]]
 name = "jq-app"
 path = "src/main.rs"
+
+[features]
+# The ASIO host (Windows; ASIO SDK in CPAL_ASIO_DIR).
+asio = ["jq-audio/asio"]
 
 [dependencies]
 # Pins a matching set of published GPUI crates and brings gpui-component.

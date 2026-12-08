@@ -10,7 +10,7 @@ use std::{env, fs};
 const LANGUAGES: [&str; 2] = ["en", "de"];
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/src/lib/i18n");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../remote/src/lib/i18n");
     let mut out = String::new();
     let mut english: Vec<String> = Vec::new();
     for code in LANGUAGES {

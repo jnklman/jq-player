@@ -1,4 +1,4 @@
-//! Localised texts of the backend, for what never reaches the web UI (native dialogs, the system) or is
+//! Localised texts of the backend, for what never reaches the UI's own wording (native dialogs, the system) or is
 //! stored (default cue titles). Everything the UI shows is a [`Detail`] it words itself.
 //!
 //! Texts live in `locales/<code>.txt`, one `key = text` per line (`#` starts a comment, `\n` in a text is a line
@@ -7,7 +7,7 @@
 //! translation (and for a language the program does not offer); a key missing everywhere shows as the key itself.
 //!
 //! The language is global ([`set_language`]): the backend produces its messages in the language chosen in the
-//! settings at the time they arise. The UI has its own catalog for its texts (`app/src/lib/i18n`).
+//! settings at the time they arise. The UI has its own catalog for its texts (`crates/jq-app`, `src/i18n.rs`).
 //!
 //! Never call this on the audio thread (it allocates).
 
@@ -124,7 +124,7 @@ pub fn translate_in(lang: Lang, key: &str, args: &[(&str, &dyn Display)]) -> Str
 }
 
 /// The text of `key` as `lookup` finds it, with the arguments filled in and the plural form chosen by `count`, as
-/// described in the module documentation; for a catalog of another frontend (the native UI has the web UI's).
+/// described in the module documentation; for a catalog of another frontend (the native UI's own).
 pub fn render<'a>(
     lookup: impl Fn(&str) -> Option<&'a str>,
     key: &str,
@@ -246,12 +246,10 @@ mod tests {
     fn every_key_used_in_the_sources_exists() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut files = Vec::new();
-        for dir in ["crates", "app/src-tauri/src"] {
-            collect(&root.join(dir), &mut files);
-        }
+        collect(&root.join("crates"), &mut files);
         let en = catalog(Lang::En);
         let mut used = 0;
-        // The native UI's `t!` takes the web UI's keys; it checks them itself.
+        // The native UI's `t!` takes the keys of its own catalog; it checks them itself.
         let own = |file: &&PathBuf| {
             file.ends_with("jq-i18n/src/lib.rs") || file.components().any(|c| c.as_os_str() == "jq-app")
         };

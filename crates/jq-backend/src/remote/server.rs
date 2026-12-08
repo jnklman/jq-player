@@ -1,9 +1,9 @@
-//! The remote server: the remote page (`remote.html` from the app's own
-//! files), a join request over HTTP, a WebSocket per open page and the
-//! devices' previews (`/media/…`, see `render.rs`). It runs
-//! on a thread with a runtime of its own, apart from Tauri's and from the
-//! show thread, which it only reaches through the request queue; whatever
-//! goes wrong in here ends at most the server.
+//! The remote server: the remote page (the built `remote/` web project), a
+//! join request over HTTP, a WebSocket per open page and the devices'
+//! previews (`/media/…`, see `render.rs`). It runs on a thread with a runtime
+//! of its own, apart from the UI and the show thread, which it only reaches
+//! through the request queue; whatever goes wrong in here ends at most the
+//! server.
 
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -55,8 +55,7 @@ pub struct Asset {
     pub mime: String,
 }
 
-/// Looks up a file of the app's web files by its path (`remote.html`,
-/// `assets/…`).
+/// Looks up a file of the remote page by its path (`index.html`, `assets/…`).
 pub type Assets = Arc<dyn Fn(&str) -> Option<Asset> + Send + Sync>;
 
 /// Port of the Vite dev server (`devUrl`), which has the current page in a
@@ -191,16 +190,16 @@ fn router(shared: Arc<Shared>) -> Router {
 
 /// The page itself; whoever opens it is asked for a name first.
 async fn page(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    file(&shared, "remote.html", &headers).await
+    file(&shared, "index.html", &headers).await
 }
 
 async fn asset(State(shared): State<Arc<Shared>>, uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
-    // Only the remote page's own files: never the app's main window. A
-    // development build takes them from the Vite dev server, which serves the
-    // sources under their own paths (`src/…`, `@vite/client`, `node_modules/…`)
-    // and needs the query (`?v=…`, `?import`).
-    let dev = cfg!(debug_assertions) && path != "index.html";
+    // Only the page's built files. A development build takes them from the
+    // Vite dev server, which serves the sources under their own paths
+    // (`src/…`, `@vite/client`, `node_modules/…`) and needs the query
+    // (`?v=…`, `?import`).
+    let dev = cfg!(debug_assertions);
     let allowed = dev || path.starts_with("assets/") || REMOTE_ROOT_FILES.contains(&path);
     if !allowed || path.contains("..") {
         return StatusCode::NOT_FOUND.into_response();

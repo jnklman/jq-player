@@ -215,12 +215,12 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     }
 }
 
-/// The built web UI (`npm run build` in `app/`), which has the remote page (`remote.html`); the native frontend has
-/// no web files of its own. Not shipped yet: the path is the source tree's.
-const WEB_DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/dist");
+/// The built remote page (`npm run build` in `remote/`). The path is the source tree's until the packaging embeds the
+/// page.
+const WEB_DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../remote/dist");
 
-/// A file of the web remote's page (`remote.html`, `assets/…`): in a development build from the Vite dev server
-/// first, which has the current page, as the Tauri app does; else from the built web UI.
+/// A file of the web remote's page (`index.html`, `assets/…`): in a development build from the Vite dev server
+/// first, which has the current page; else from the built page.
 fn web_asset(path: &str) -> Option<remote::server::Asset> {
     #[cfg(debug_assertions)]
     if let Some(asset) = remote::server::dev_server_asset(path) {
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn serves_the_built_remote_page_and_nothing_outside() {
         // Without the dev server (or a build), the page may be missing; what is there is typed by extension.
-        if let Some(page) = web_asset("remote.html") {
+        if let Some(page) = web_asset("index.html") {
             assert!(!page.bytes.is_empty());
         }
         assert_eq!(mime_of("assets/remote-1a2b.js"), "text/javascript; charset=utf-8");
