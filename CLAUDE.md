@@ -123,7 +123,8 @@
 
 ## Commands
 
-- `cargo test`, `cargo clippy --all-targets`, `cargo fmt`, `cargo coverage` (alias in `.cargo/config.toml`
+- `cargo run` (the program), `cargo test --workspace`, `cargo clippy --workspace --all-targets` (without
+  `--workspace` they leave out `xtask`), `cargo fmt`, `cargo coverage` (alias in `.cargo/config.toml`
   for `cargo llvm-cov`; once: `cargo install cargo-llvm-cov`, `rustup component add llvm-tools-preview`;
   report in `target/llvm-cov/html/`)
 - Remote page: `cd remote && npm run lint` (ESLint; `lint:fix` fixes), `npm run format` (Prettier, check only;

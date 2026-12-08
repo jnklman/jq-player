@@ -52,8 +52,8 @@ jobs:
       - run: npm ci
         working-directory: remote
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       - run: npm run check && npm run lint && npm run format && npm test
         working-directory: remote
       - name: License files up to date

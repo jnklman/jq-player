@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
+# Without `--workspace` or `-p`, cargo works on the crates: `cargo run` starts the program (jq-player), and the
+# packaging (`cargo xtask`) is left out.
+default-members = ["crates/*"]
 # Patched copies of published crates (see vendor/README.md), not ours to lint or test.
 exclude = ["vendor"]
 
