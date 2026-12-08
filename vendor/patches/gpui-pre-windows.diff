@@ -106,7 +106,7 @@ index 4ad4cc7..a92f3eb 100644
              logical_point(point.x as f32, point.y as f32, scale_factor)
          }
 diff --git a/src/events.rs b/src/events.rs
-index b28715e..9745ed1 100644
+index b28715e..1c787df 100644
 --- a/src/events.rs
 +++ b/src/events.rs
 @@ -158,6 +158,7 @@ impl WindowsWindowInner {
@@ -130,17 +130,35 @@ index b28715e..9745ed1 100644
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
          None
-@@ -1635,6 +1642,9 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
+@@ -1635,6 +1642,27 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
              VK_F22 => "f22",
              VK_F23 => "f23",
              VK_F24 => "f24",
 +            // jq-player patch: Pause and Scroll Lock type no character, so without a name here they were dropped.
 +            VK_PAUSE => "pause",
 +            VK_SCROLL => "scrolllock",
++            // jq-player patch: the numpad's keys are named apart from the top row's ("numpad1", as the web's
++            // `KeyboardEvent.code` "Numpad1"), so a key binding can tell them apart. They still type their character
++            // (`key_char`, WM_CHAR). Numpad Enter stays "enter", which bindings everywhere rely on.
++            VK_NUMPAD0 => "numpad0",
++            VK_NUMPAD1 => "numpad1",
++            VK_NUMPAD2 => "numpad2",
++            VK_NUMPAD3 => "numpad3",
++            VK_NUMPAD4 => "numpad4",
++            VK_NUMPAD5 => "numpad5",
++            VK_NUMPAD6 => "numpad6",
++            VK_NUMPAD7 => "numpad7",
++            VK_NUMPAD8 => "numpad8",
++            VK_NUMPAD9 => "numpad9",
++            VK_MULTIPLY => "numpadmultiply",
++            VK_ADD => "numpadadd",
++            VK_SUBTRACT => "numpadsubtract",
++            VK_DECIMAL => "numpaddecimal",
++            VK_DIVIDE => "numpaddivide",
              _ => return None,
          }
          .to_string(),
-@@ -1855,3 +1865,16 @@ fn notify_frame_changed(handle: HWND) {
+@@ -1855,3 +1883,18 @@ fn notify_frame_changed(handle: HWND) {
          .log_err();
      }
  }
@@ -149,12 +167,14 @@ index b28715e..9745ed1 100644
 +#[cfg(test)]
 +mod pause_key_tests {
 +    use super::parse_immutable;
-+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PAUSE, VK_SCROLL};
++    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DECIMAL, VK_NUMPAD1, VK_PAUSE, VK_SCROLL};
 +
 +    #[test]
 +    fn pause_and_scroll_lock_have_names() {
 +        assert_eq!(parse_immutable(VK_PAUSE).as_deref(), Some("pause"));
 +        assert_eq!(parse_immutable(VK_SCROLL).as_deref(), Some("scrolllock"));
++        assert_eq!(parse_immutable(VK_NUMPAD1).as_deref(), Some("numpad1"));
++        assert_eq!(parse_immutable(VK_DECIMAL).as_deref(), Some("numpaddecimal"));
 +    }
 +}
 diff --git a/src/util.rs b/src/util.rs

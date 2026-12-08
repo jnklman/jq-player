@@ -1645,6 +1645,24 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
             // jq-player patch: Pause and Scroll Lock type no character, so without a name here they were dropped.
             VK_PAUSE => "pause",
             VK_SCROLL => "scrolllock",
+            // jq-player patch: the numpad's keys are named apart from the top row's ("numpad1", as the web's
+            // `KeyboardEvent.code` "Numpad1"), so a key binding can tell them apart. They still type their character
+            // (`key_char`, WM_CHAR). Numpad Enter stays "enter", which bindings everywhere rely on.
+            VK_NUMPAD0 => "numpad0",
+            VK_NUMPAD1 => "numpad1",
+            VK_NUMPAD2 => "numpad2",
+            VK_NUMPAD3 => "numpad3",
+            VK_NUMPAD4 => "numpad4",
+            VK_NUMPAD5 => "numpad5",
+            VK_NUMPAD6 => "numpad6",
+            VK_NUMPAD7 => "numpad7",
+            VK_NUMPAD8 => "numpad8",
+            VK_NUMPAD9 => "numpad9",
+            VK_MULTIPLY => "numpadmultiply",
+            VK_ADD => "numpadadd",
+            VK_SUBTRACT => "numpadsubtract",
+            VK_DECIMAL => "numpaddecimal",
+            VK_DIVIDE => "numpaddivide",
             _ => return None,
         }
         .to_string(),
@@ -1870,11 +1888,13 @@ fn notify_frame_changed(handle: HWND) {
 #[cfg(test)]
 mod pause_key_tests {
     use super::parse_immutable;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PAUSE, VK_SCROLL};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DECIMAL, VK_NUMPAD1, VK_PAUSE, VK_SCROLL};
 
     #[test]
     fn pause_and_scroll_lock_have_names() {
         assert_eq!(parse_immutable(VK_PAUSE).as_deref(), Some("pause"));
         assert_eq!(parse_immutable(VK_SCROLL).as_deref(), Some("scrolllock"));
+        assert_eq!(parse_immutable(VK_NUMPAD1).as_deref(), Some("numpad1"));
+        assert_eq!(parse_immutable(VK_DECIMAL).as_deref(), Some("numpaddecimal"));
     }
 }

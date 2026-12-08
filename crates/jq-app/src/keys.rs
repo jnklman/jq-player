@@ -285,10 +285,22 @@ fn key_name(code: &str) -> Option<String> {
         "ArrowRight" => "right",
         "Pause" => "pause",
         "ScrollLock" => "scrolllock",
-        _ if is_function_key(code) => return Some(code.to_lowercase()),
+        _ if is_function_key(code) || (cfg!(windows) && is_numpad_key(code)) => {
+            return Some(code.to_lowercase());
+        }
         _ => return None,
     };
     Some(name.to_owned())
+}
+
+/// The numpad's keys GPUI names apart from the top row's on Windows (vendored `gpui-pre-windows`, `parse_immutable`):
+/// "Numpad1" is "numpad1". Numpad Enter is "enter" there, as everywhere else; other systems name them by the character
+/// they type, so there a numpad chord matches by its label as a character key does.
+fn is_numpad_key(code: &str) -> bool {
+    const KEYS: [&str; 5] = ["Multiply", "Add", "Subtract", "Decimal", "Divide"];
+    code.strip_prefix("Numpad").is_some_and(|rest| {
+        (rest.len() == 1 && rest.chars().all(|c| c.is_ascii_digit())) || KEYS.contains(&rest)
+    })
 }
 
 /// F1 … F24.
@@ -333,7 +345,12 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
     let key = keystroke.key.as_str();
     let (code, label) = match code_of_name(key) {
         Some(code) => {
-            let label = if code == "Space" { " ".to_owned() } else { code.clone() };
+            let label = match keystroke.key_char.as_deref() {
+                _ if code == "Space" => " ".to_owned(),
+                // A numpad key's label is the character it types (`KeyboardEvent.key`), "1" or ",".
+                Some(typed) if is_numpad_key(&code) => typed.to_owned(),
+                _ => code.clone(),
+            };
             (code, label)
         }
         None => {
@@ -377,7 +394,15 @@ fn code_of_name(name: &str) -> Option<String> {
         "scrolllock" => "ScrollLock",
         _ => {
             let upper = name.to_uppercase();
-            return is_function_key(&upper).then_some(upper);
+            if is_function_key(&upper) {
+                return Some(upper);
+            }
+            let numpad = name.strip_prefix("numpad").map(|rest| {
+                let mut chars = rest.chars();
+                let first = chars.next().map(|c| c.to_ascii_uppercase());
+                format!("Numpad{}{}", first.map(String::from).unwrap_or_default(), chars.as_str())
+            });
+            return numpad.filter(|code| is_numpad_key(code));
         }
     };
     Some(code.to_owned())
@@ -773,24 +798,6 @@ mod tests {
         assert_eq!(take("f", Mode::Edit, Focused::Control), Some(Key::Act(Action::FadeAll)));
     }
 
-    #[test]
-    fn a_press_becomes_a_chord_that_matches_it() {
-        let chord = |name| chord_of(&Keystroke::parse(name).unwrap()).unwrap();
-        let f5 = chord("ctrl-shift-f5");
-        assert_eq!((f5.code.as_str(), f5.ctrl, f5.shift, f5.alt), ("F5", true, true, false));
-        assert_eq!((chord("space").code.as_str(), chord("space").label.as_str()), ("Space", " "));
-        assert_eq!(chord("up").code, "ArrowUp");
-        assert_eq!(chord("k").label, "k");
-        assert!(chord("k").code.starts_with("Key"), "a letter has a letter key's code");
-        for name in ["ctrl-shift-f5", "space", "up", "delete", "alt-k", "1", "pause", "scrolllock"] {
-            assert!(matches(&chord(name), &Keystroke::parse(name).unwrap()), "{name}");
-        }
-        assert_eq!(key_parts(&f5), [t!("key.ctrl"), t!("key.shift"), "F5".to_owned()]);
-        assert_eq!(code_of_name("f13").as_deref(), Some("F13"));
-        assert_eq!(code_of_name("scrolllock").as_deref(), Some("ScrollLock"));
-        assert_eq!(code_of_name("ü"), None);
-    }
-
     /// Hotkeys come after everything bound and the list's keys; not from a text field or a dialog's control reached
     /// with Tab, but behind a dialog; several cues with the same key all start.
     #[test]
@@ -823,6 +830,34 @@ mod tests {
         let r = Keystroke::parse("r").unwrap();
         let started: Vec<CueId> = hotkey_cues(&cues, &r).map(|cue| cue.id).collect();
         assert_eq!(started, [cues[0].id, cues[2].id]);
+    }
+
+    #[test]
+    fn a_press_becomes_a_chord_that_matches_it() {
+        let chord = |name| chord_of(&Keystroke::parse(name).unwrap()).unwrap();
+        let f5 = chord("ctrl-shift-f5");
+        assert_eq!((f5.code.as_str(), f5.ctrl, f5.shift, f5.alt), ("F5", true, true, false));
+        assert_eq!((chord("space").code.as_str(), chord("space").label.as_str()), ("Space", " "));
+        assert_eq!(chord("up").code, "ArrowUp");
+        assert_eq!(chord("k").label, "k");
+        assert!(chord("k").code.starts_with("Key"), "a letter has a letter key's code");
+        for name in ["ctrl-shift-f5", "space", "up", "delete", "alt-k", "1", "pause", "scrolllock"] {
+            assert!(matches(&chord(name), &Keystroke::parse(name).unwrap()), "{name}");
+        }
+        assert_eq!(key_parts(&f5), [t!("key.ctrl"), t!("key.shift"), "F5".to_owned()]);
+        assert_eq!(code_of_name("f13").as_deref(), Some("F13"));
+        assert_eq!(code_of_name("scrolllock").as_deref(), Some("ScrollLock"));
+        assert_eq!(code_of_name("ü"), None);
+        // The numpad's keys are told apart from the top row's (on Windows, where GPUI names them).
+        let one = chord("numpad1");
+        assert_eq!((one.code.as_str(), key_label(&one).as_str()), ("Numpad1", "Num 1"));
+        assert_eq!(chord("ctrl-numpaddecimal").code, "NumpadDecimal");
+        assert_eq!(code_of_name("numpadenter"), None);
+        assert!(!matches(&chord("1"), &Keystroke::parse("numpad1").unwrap()));
+        if cfg!(windows) {
+            assert!(matches(&one, &Keystroke::parse("numpad1").unwrap()));
+            assert!(!matches(&one, &Keystroke::parse("1").unwrap()));
+        }
     }
 
     #[test]

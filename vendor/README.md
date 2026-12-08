@@ -50,4 +50,7 @@ layout is edited (a panel's title, dragging a panel). Linux and macOS have them 
 
 `src/events.rs` (`parse_immutable`): `VK_PAUSE` is named `pause` and `VK_SCROLL` `scrolllock`. Keys without a name
 there are named by the character they type, and these type none, so their presses were dropped; jq-app binds them
-(`crates/jq-app/src/keys.rs`).
+(`crates/jq-app/src/keys.rs`). The numpad's digits and operators are named `numpad0` … `numpad9`, `numpadmultiply`,
+`numpadadd`, `numpadsubtract`, `numpaddecimal` and `numpaddivide` (the web's `KeyboardEvent.code`, lower case) instead
+of by their character, so a key binding tells Num 1 from 1 as the Tauri app does; they still type their character
+(`key_char`). Numpad Enter stays `enter`.
