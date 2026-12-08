@@ -1,5 +1,5 @@
-//! The UI's texts: the web UI's catalogs (`app/src/lib/i18n/{en,de}.ts`, read by `build.rs`), so both word
-//! everything alike. The language is the backend's (`jq_i18n::language`, set from the settings in this process);
+//! The UI's texts: the catalogs `locales/{en,de}.txt`, read by `build.rs` (the web remote's page takes the texts it
+//! uses from them too). The language is the backend's (`jq_i18n::language`, set from the settings in this process);
 //! the window is drawn again when it changes. English is the fallback for a missing text; a key missing everywhere
 //! shows as the key.
 //!
@@ -62,7 +62,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn texts_come_from_the_web_ui_catalogs() {
+    fn texts_come_from_the_catalogs() {
         assert_eq!(translate_in(Lang::En, "common.cancel", &[]), "Cancel");
         assert_eq!(translate_in(Lang::De, "common.cancel", &[]), "Abbrechen");
     }
@@ -79,7 +79,7 @@ mod tests {
         let text = translate_in(Lang::En, "shows.media_text", &[]);
         assert!(text.contains("\n\n") && !text.contains("\\n"), "{text:?}");
         let narrow = entries(Lang::De).iter().any(|(_, text)| text.contains('\u{202f}'));
-        assert!(narrow, "the narrow no-break spaces of de.ts arrive as characters");
+        assert!(narrow, "the narrow no-break spaces of de.txt arrive as characters");
     }
 
     #[test]
@@ -89,7 +89,7 @@ mod tests {
         }
     }
 
-    /// Every `t!("key", …)` in the sources names a text of `en.ts` (a plural one by its base).
+    /// Every `t!("key", …)` in the sources names a text of `en.txt` (a plural one by its base).
     #[test]
     fn every_key_used_in_the_sources_exists() {
         fn collect(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
@@ -116,7 +116,7 @@ mod tests {
                 let key = source[at + 4..].split('"').next().unwrap();
                 used += 1;
                 let known = en.contains_key(key) || en.contains_key(format!("{key}.other").as_str());
-                assert!(known, "`{key}` ({}) is missing in en.ts", file.display());
+                assert!(known, "`{key}` ({}) is missing in en.txt", file.display());
             }
         }
         assert!(used > 0);

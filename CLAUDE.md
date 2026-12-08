@@ -12,13 +12,14 @@
   new engine features need a test there.
 - **Localisation (German/English):** No text is hard-coded. Backend: `t!("key", name = value)`
   from `crates/jq-i18n`, texts in `crates/jq-i18n/locales/{en,de}.txt` (`key = text`, plurals via `key.one`/`key.other`
-  and `count`); the language is global (`set_language`), never call it on the audio thread. UI (`crates/jq-app`):
-  `t!("key", name = value)` from `src/i18n.rs`, texts in the UI catalogs `remote/src/lib/i18n/{en,de}.ts` (read by
-  jq-app's `build.rs`; `en.ts` is authoritative and defines the keys, `de.ts` must have all of them). The remote page:
-  `t('key', {…})` from `remote/src/lib/i18n` (reactive); constants outside components hold keys or getters, never
-  finished texts.
-  Multi-word abbreviations ("z. B.") take a narrow no-break space (U+202F: `\u202f` in `.ts`, the
-  character itself in `.txt`).
+  and `count`); the language is global (`set_language`), never call it on the audio thread. UI: the catalogs
+  `crates/jq-app/locales/{en,de}.txt` (same format; `en.txt` is authoritative and defines the keys, `de.txt` must
+  have all of them with the same placeholders; checked by jq-app's `build.rs`). The program: `t!("key", name = value)`
+  from `crates/jq-app/src/i18n.rs`. The remote page: `t('key', {…})` from `remote/src/lib/i18n` (reactive), over
+  catalogs generated from the same files with only the texts the page uses (`remote/scripts/catalogs.mjs`, not in
+  git; a key counts as used when it is a string literal in the page's sources, or starts with the fixed part of a
+  template literal); constants outside components hold keys or getters, never finished texts.
+  Multi-word abbreviations ("z. B.") take a narrow no-break space (U+202F, the character itself).
   What the backend tells the operator is typed (a kind with data) and worded by the UI, never by `t!`: notices
   (`jq_core::Notice` → `crates/jq-app/src/notices/text.rs`, which also gives the key by which a newer notice replaces
   a shown one), command errors (`crates/jq-backend/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError`

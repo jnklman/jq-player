@@ -1,8 +1,11 @@
-//! Reads the UI's text catalogs (`app/src/lib/i18n/{en,de}.ts`) into Rust, so the native UI words everything as the
-//! web UI does and follows every change of them. The catalogs are object literals of string literals (`const
-//! en = { 'key': 'text', … }`, comments allowed); anything else in them fails the build. Writes `$OUT_DIR/catalogs.rs` with one
-//! `&[(&str, &str)]` per language.
+//! Reads the UI's text catalogs (`locales/{en,de}.txt`) into Rust. One `key = text` per line; `#` starts a comment
+//! line; `\n` in a text is a line break; `{name}` is filled in from an argument, and a text with plural forms has the
+//! keys `key.one` and `key.other`. English is authoritative: German must have every key of it, with the same
+//! placeholders, and no other; no key may come twice, and a `.one` form needs its `.other`. Writes `$OUT_DIR/catalogs.rs` with one `&[(&str, &str)]` per language.
+//!
+//! The web remote's page takes the texts it uses from the same files (`remote/scripts/catalogs.mjs`).
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::{env, fs};
@@ -10,18 +13,35 @@ use std::{env, fs};
 const LANGUAGES: [&str; 2] = ["en", "de"];
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../remote/src/lib/i18n");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
     let mut out = String::new();
-    let mut english: Vec<String> = Vec::new();
+    let mut english: Vec<(String, String)> = Vec::new();
     for code in LANGUAGES {
-        let path = dir.join(format!("{code}.ts"));
+        let path = dir.join(format!("{code}.txt"));
         println!("cargo::rerun-if-changed={}", path.display());
         let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let pairs = parse(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if let Some((key, _)) = pairs.iter().find(|(key, _)| {
+            key.strip_suffix(".one")
+                .is_some_and(|base| !pairs.iter().any(|(other, _)| *other == format!("{base}.other")))
+        }) {
+            panic!("{}: {key:?} has no `.other` form", path.display());
+        }
         if code == "en" {
-            english = pairs.iter().map(|(key, _)| key.clone()).collect();
-        } else if let Some(key) = english.iter().find(|key| !pairs.iter().any(|(other, _)| other == *key)) {
-            panic!("{}: the key {key:?} of en.ts is missing", path.display());
+            english = pairs.clone();
+        } else {
+            for (key, text) in &english {
+                let Some((_, own)) = pairs.iter().find(|(other, _)| other == key) else {
+                    panic!("{}: the key {key:?} of en.txt is missing", path.display());
+                };
+                if placeholders(own) != placeholders(text) {
+                    panic!("{}: {key:?} has other placeholders than in en.txt", path.display());
+                }
+            }
+            let known: HashSet<&str> = english.iter().map(|(key, _)| key.as_str()).collect();
+            if let Some((key, _)) = pairs.iter().find(|(key, _)| !known.contains(key.as_str())) {
+                panic!("{}: the key {key:?} is not in en.txt", path.display());
+            }
         }
         writeln!(out, "pub static {}: &[(&str, &str)] = &[", code.to_uppercase()).unwrap();
         for (key, text) in &pairs {
@@ -33,100 +53,35 @@ fn main() {
     fs::write(target, out).expect("write the catalogs");
 }
 
-/// The key/text pairs of the object literal after the first `= {`.
+/// The names of a text's `{name}` placeholders, sorted.
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = text
+        .split('{')
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+        .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// The key/text pairs of a catalog, in order.
 fn parse(source: &str) -> Result<Vec<(String, String)>, String> {
-    let start = source.find("= {").ok_or("no object literal")? + 2;
-    let mut chars = source[start + 1..].chars().peekable();
     let mut pairs = Vec::new();
-    loop {
-        skip_blank(&mut chars)?;
-        match chars.peek() {
-            Some('}') => return Ok(pairs),
-            Some('\'' | '"') => {}
-            other => return Err(format!("expected a key, found {other:?}")),
+    let mut seen = HashSet::new();
+    for (number, line) in source.lines().enumerate() {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
         }
-        let key = string(&mut chars)?;
-        skip_blank(&mut chars)?;
-        if chars.next() != Some(':') {
-            return Err(format!("expected ':' after {key:?}"));
+        let (key, text) = line.split_once(" = ").ok_or_else(|| format!("line {}: no ` = `", number + 1))?;
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return Err(format!("line {}: bad key {key:?}", number + 1));
         }
-        skip_blank(&mut chars)?;
-        let text = string(&mut chars)?;
-        skip_blank(&mut chars)?;
-        if chars.peek() == Some(&',') {
-            chars.next();
+        if !seen.insert(key.to_owned()) {
+            return Err(format!("line {}: the key {key:?} comes twice", number + 1));
         }
-        pairs.push((key, text));
+        pairs.push((key.to_owned(), text.replace("\\n", "\n")));
     }
-}
-
-type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
-
-/// Skips white space and comments.
-fn skip_blank(chars: &mut Chars) -> Result<(), String> {
-    loop {
-        match chars.peek() {
-            Some(c) if c.is_whitespace() => {
-                chars.next();
-            }
-            Some('/') => {
-                chars.next();
-                match chars.next() {
-                    Some('/') => {
-                        for c in chars.by_ref() {
-                            if c == '\n' {
-                                break;
-                            }
-                        }
-                    }
-                    Some('*') => {
-                        let mut star = false;
-                        loop {
-                            match chars.next() {
-                                Some('/') if star => break,
-                                Some(c) => star = c == '*',
-                                None => return Err("unterminated comment".into()),
-                            }
-                        }
-                    }
-                    other => return Err(format!("unexpected '/' before {other:?}")),
-                }
-            }
-            _ => return Ok(()),
-        }
-    }
-}
-
-/// A single- or double-quoted string literal with its escapes resolved.
-fn string(chars: &mut Chars) -> Result<String, String> {
-    let quote = chars.next().ok_or("expected a string")?;
-    let mut text = String::new();
-    loop {
-        match chars.next().ok_or("unterminated string")? {
-            c if c == quote => return Ok(text),
-            '\\' => match chars.next().ok_or("unterminated escape")? {
-                'n' => text.push('\n'),
-                't' => text.push('\t'),
-                'u' => text.push(unicode(chars)?),
-                c @ ('\\' | '\'' | '"') => text.push(c),
-                c => return Err(format!("unsupported escape \\{c}")),
-            },
-            '\n' => return Err(format!("line break in {text:?}")),
-            c => text.push(c),
-        }
-    }
-}
-
-/// The character of `\uXXXX` or `\u{X…}` (after the `u`).
-fn unicode(chars: &mut Chars) -> Result<char, String> {
-    let digits: String = if chars.peek() == Some(&'{') {
-        chars.next();
-        chars.by_ref().take_while(|&c| c != '}').collect()
-    } else {
-        chars.by_ref().take(4).collect()
-    };
-    u32::from_str_radix(&digits, 16)
-        .ok()
-        .and_then(char::from_u32)
-        .ok_or_else(|| format!("bad escape \\u{digits}"))
+    Ok(pairs)
 }
