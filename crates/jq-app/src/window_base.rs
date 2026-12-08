@@ -16,7 +16,7 @@ use jq_core::{Action, EscapeMode};
 use jq_show::CueId;
 
 use crate::commands;
-use crate::keys::{Focused, Key, Situation, global_key, hotkey_cues};
+use crate::keys::{Focused, Key, Press, Situation, global_key, hotkey_cues};
 use crate::notices::Notices;
 use crate::store::{Store, StoreEvent};
 use crate::widgets::{self, DialogHost};
@@ -31,7 +31,8 @@ pub struct WindowBase {
     pub notices: Option<Entity<Notices>>,
     /// The last focus was placed by the pointer, not by Tab (`pointerFocus` of `shortcuts.ts`).
     pub pointer: Rc<Cell<bool>>,
-    /// Cues started by a held hotkey with a release trigger, by key: its release releases them (`held`).
+    /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them
+    /// (`held`).
     held: Rc<RefCell<HashMap<String, Vec<CueId>>>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -142,7 +143,8 @@ impl WindowBase {
             dialog_undo: dialogs.undo().is_some(),
             player: dialogs.space().is_some(),
         };
-        let key = global_key(&e.keystroke, &now)?;
+        let press = Press::of(&e.keystroke);
+        let key = global_key(&press, &now)?;
         window.prevent_default();
         cx.stop_propagation();
         // A held key repeats: GO only once per press.
@@ -156,7 +158,7 @@ impl WindowBase {
         }
         // The topmost dialog's own keys: its player, its draft's history.
         if key == Key::Hotkey {
-            self.start_hotkey(store, e, cx);
+            self.start_hotkey(store, &press, cx);
             return None;
         }
         let dialogs = self.dialogs.read(cx);
@@ -202,27 +204,27 @@ impl WindowBase {
     }
 
     /// Starts the cues whose hotkey was pressed; those with a release trigger are released when the key goes up.
-    fn start_hotkey(&self, store: &Entity<Store>, e: &KeyDownEvent, cx: &gpui_kit::App) {
+    fn start_hotkey(&self, store: &Entity<Store>, press: &Press, cx: &gpui_kit::App) {
         let store = store.read(cx);
         let Some(show) = store.show.as_ref() else {
             return;
         };
         let mut releasing = Vec::new();
-        for cue in hotkey_cues(&show.view.show.cues, &e.keystroke) {
+        for cue in hotkey_cues(&show.view.show.cues, press) {
             store.act(Action::StartCue(cue.id));
             if cue.release_trigger {
                 releasing.push(cue.id);
             }
         }
         if !releasing.is_empty() {
-            self.held.borrow_mut().insert(e.keystroke.key.clone(), releasing);
+            self.held.borrow_mut().insert(press.id(), releasing);
         }
     }
 
     /// A key went up: the cues its press started with a release trigger are released (`releaseKey`), whatever
     /// happened to the modifiers meanwhile. Capture phase, so nothing focused keeps it.
     pub fn on_key_up(&self, store: &Entity<Store>, e: &KeyUpEvent, cx: &gpui_kit::App) {
-        let cues = self.held.borrow_mut().remove(&e.keystroke.key);
+        let cues = self.held.borrow_mut().remove(&Press::of(&e.keystroke).id());
         if let Some(cues) = cues {
             release(store, cues, cx);
         }

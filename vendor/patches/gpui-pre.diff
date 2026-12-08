@@ -40,6 +40,27 @@ index 217e337..e27fc79 100644
  
                  ((), element_state)
              },
+diff --git a/src/gpui.rs b/src/gpui.rs
+index 6fe0a39..54aa130 100644
+--- a/src/gpui.rs
++++ b/src/gpui.rs
+@@ -41,6 +41,8 @@ mod global;
+ mod input;
+ mod inspector;
+ mod interactive;
++// jq-player patch: the physical key of the key event being dispatched.
++mod physical_key;
+ mod key_dispatch;
+ mod keymap;
+ mod path_builder;
+@@ -133,6 +135,7 @@ pub use gpui_util::arc_cow::ArcCow;
+ pub use input::*;
+ pub use inspector::*;
+ pub use interactive::*;
++pub use physical_key::*; // jq-player patch
+ pub use keymap::*;
+ pub use path_builder::*;
+ pub(crate) use path_winding::*;
 diff --git a/src/path_builder.rs b/src/path_builder.rs
 index 0e54d0b..4db40a0 100644
 --- a/src/path_builder.rs
@@ -72,6 +93,80 @@ index 0e54d0b..4db40a0 100644
      /// Bin the curves into tiles in device pixels, for painting at the given
      /// display scale.
      pub(crate) fn bin(&self, scale: f32) -> PathTiles {
+diff --git b/src/physical_key.rs b/src/physical_key.rs
+new file mode 100644
+index 0000000..3b64c7b
+--- /dev/null
++++ b/src/physical_key.rs
+@@ -0,0 +1,68 @@
++//! jq-player patch: the physical key of the key event being dispatched.
++//!
++//! [`Keystroke::key`] names a key by what it means (and, for character keys, by the character the layout gives it),
++//! so the platform backends drop which key was pressed; and its modifiers leave out Shift where Shift made the
++//! character ("!" for Shift+1). The backends put both here, the key as the web's `KeyboardEvent.code` ("KeyZ",
++//! "Digit1", "Numpad1", "NumpadEnter"), around the dispatch of each key press and release, so a key listener can
++//! ask for them with [`physical_key`]. `Keystroke`, the key events and GPUI's key binding matching are unchanged.
++
++use std::cell::RefCell;
++
++use crate::{Keystroke, Modifiers, PlatformInput};
++
++/// A key press or release as the web tells it (`KeyboardEvent`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PhysicalKey {
++    /// The key's place on the keyboard, as `KeyboardEvent.code` names it: "KeyZ" is the key right of left Shift on a
++    /// US keyboard, whatever the layout types with it.
++    pub code: &'static str,
++    /// Every modifier held, Shift included where the keystroke leaves it out.
++    pub modifiers: Modifiers,
++}
++
++thread_local! {
++    static CURRENT: RefCell<Option<(Keystroke, PhysicalKey)>> = const { RefCell::new(None) };
++}
++
++/// The physical key of the key press or release being dispatched with `keystroke`; `None` when the backend does not
++/// know it, or for a keystroke that is not the one the platform is dispatching (one replayed by GPUI after a pending
++/// multi-key binding).
++pub fn physical_key(keystroke: &Keystroke) -> Option<PhysicalKey> {
++    CURRENT.with_borrow(|current| {
++        current
++            .as_ref()
++            .filter(|(current, _)| current == keystroke)
++            .map(|(_, key)| *key)
++    })
++}
++
++/// Makes `code` (with `modifiers`) the physical key of `input`, a key press or release, until it is dropped: a backend
++/// holds it while it dispatches `input`; tests can do the same. What was there before is restored on drop, so scopes
++/// may nest.
++#[must_use = "the key is only known while the scope is held"]
++pub struct PhysicalKeyScope {
++    previous: Option<(Keystroke, PhysicalKey)>,
++}
++
++impl PhysicalKeyScope {
++    /// Sets the physical key of `input`'s keystroke; other input, or no code, clears it.
++    pub fn new(input: &PlatformInput, code: Option<&'static str>, modifiers: Modifiers) -> Self {
++        let keystroke = match input {
++            PlatformInput::KeyDown(event) => Some(&event.keystroke),
++            PlatformInput::KeyUp(event) => Some(&event.keystroke),
++            _ => None,
++        };
++        let entry = keystroke
++            .zip(code)
++            .map(|(keystroke, code)| (keystroke.clone(), PhysicalKey { code, modifiers }));
++        Self {
++            previous: CURRENT.replace(entry),
++        }
++    }
++}
++
++impl Drop for PhysicalKeyScope {
++    fn drop(&mut self) {
++        CURRENT.set(self.previous.take());
++    }
++}
 diff --git a/src/scene.rs b/src/scene.rs
 index b9f2d82..2871e4f 100644
 --- a/src/scene.rs

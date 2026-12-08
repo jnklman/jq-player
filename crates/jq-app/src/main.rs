@@ -496,6 +496,71 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Dispatches a key press (`down`) or release as a platform backend does, with its physical key
+    /// (`gpui_kit::PhysicalKeyScope`): `key` is GPUI's keystroke, `modifiers` every modifier held.
+    fn physical_key(
+        window: &mut Window,
+        key: &'static str,
+        code: &'static str,
+        modifiers: gpui_kit::Modifiers,
+        down: bool,
+        cx: &mut App,
+    ) {
+        use gpui_kit::{InputEvent, KeyUpEvent, Keystroke, PhysicalKeyScope};
+        let keystroke = Keystroke::parse(key).unwrap();
+        let input = if down {
+            KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }.to_platform_input()
+        } else {
+            KeyUpEvent { keystroke }.to_platform_input()
+        };
+        window.render_frame(cx);
+        let _physical = PhysicalKeyScope::new(&input, Some(code), modifiers);
+        window.dispatch_event(input, cx);
+        window.render_frame(cx);
+    }
+
+    /// Hotkeys go by the physical key: Num 1 is not 1, and Shift+1 (which GPUI names "!" without Shift) is the chord
+    /// "Shift+1"; its release is told by the key, also when Shift was let go first.
+    #[gpui_kit::test]
+    fn cue_hotkeys_by_the_physical_key(cx: &mut TestAppContext) {
+        use gpui_kit::Modifiers;
+        use jq_show::{Chord, Cue, CueKind, WaitCue};
+        let (window, store, rx) = open(cx);
+        let hotkey = |chord: Chord| Cue {
+            hotkey: Some(chord),
+            release_trigger: true,
+            ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+        };
+        let cues = [hotkey(Chord::new("Numpad1", "1")), hotkey(Chord::new("Digit1", "!").shift())];
+        let (numpad, shifted) = (cues[0].id, cues[1].id);
+        store.update(cx, |store, cx| {
+            if let Some(show) = store.show.as_mut() {
+                show.view.show.cues = cues.to_vec();
+            }
+            cx.notify();
+        });
+        let start = |id| format!("{:?}", Action::StartCue(id));
+        let release = |id| format!("{:?}", Action::ReleaseCue(id));
+        cx.update_window(window, |_, window, cx| {
+            physical_key(window, "1", "Numpad1", Modifiers::none(), true, cx);
+            physical_key(window, "1", "Numpad1", Modifiers::none(), false, cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [start(numpad), release(numpad)]);
+        cx.update_window(window, |_, window, cx| {
+            physical_key(window, "1", "Digit1", Modifiers::none(), true, cx);
+        })
+        .unwrap();
+        assert!(requests(&rx).is_empty(), "the top row's 1 is not Num 1");
+        cx.update_window(window, |_, window, cx| {
+            physical_key(window, "!", "Digit1", Modifiers::shift(), true, cx);
+            physical_key(window, "1", "Digit1", Modifiers::none(), false, cx);
+        })
+        .unwrap();
+        assert_eq!(requests(&rx), [start(shifted), release(shifted)]);
+        cx.run_until_parked();
+    }
+
     /// The focused button disappears (show mode hides save): Space is still GO, the window takes the focus back.
     #[gpui_kit::test]
     fn go_survives_the_focused_element(cx: &mut TestAppContext) {

@@ -419,6 +419,8 @@ impl WindowsWindowInner {
         })?;
         let mut func = self.state.callbacks.input.take()?;
 
+        // jq-player patch: the physical key (`gpui::physical_key`).
+        let _code = gpui::PhysicalKeyScope::new(&input, physical_key_code(lparam), current_modifiers());
         func(input);
         self.state.callbacks.input.set(Some(func));
 
@@ -448,7 +450,10 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
+        // jq-player patch: the physical key (`gpui::physical_key`).
+        let code = gpui::PhysicalKeyScope::new(&input, physical_key_code(lparam), current_modifiers());
         let handled = !func(input).propagate;
+        drop(code);
 
         self.state.callbacks.input.set(Some(func));
 
@@ -466,7 +471,10 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
+        // jq-player patch: the physical key (`gpui::physical_key`).
+        let code = gpui::PhysicalKeyScope::new(&input, physical_key_code(lparam), current_modifiers());
         let handled = !func(input).propagate;
+        drop(code);
         self.state.callbacks.input.set(Some(func));
 
         if handled { Some(0) } else { Some(1) }
@@ -1645,28 +1653,147 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
             // jq-player patch: Pause and Scroll Lock type no character, so without a name here they were dropped.
             VK_PAUSE => "pause",
             VK_SCROLL => "scrolllock",
-            // jq-player patch: the numpad's keys are named apart from the top row's ("numpad1", as the web's
-            // `KeyboardEvent.code` "Numpad1"), so a key binding can tell them apart. They still type their character
-            // (`key_char`, WM_CHAR). Numpad Enter stays "enter", which bindings everywhere rely on.
-            VK_NUMPAD0 => "numpad0",
-            VK_NUMPAD1 => "numpad1",
-            VK_NUMPAD2 => "numpad2",
-            VK_NUMPAD3 => "numpad3",
-            VK_NUMPAD4 => "numpad4",
-            VK_NUMPAD5 => "numpad5",
-            VK_NUMPAD6 => "numpad6",
-            VK_NUMPAD7 => "numpad7",
-            VK_NUMPAD8 => "numpad8",
-            VK_NUMPAD9 => "numpad9",
-            VK_MULTIPLY => "numpadmultiply",
-            VK_ADD => "numpadadd",
-            VK_SUBTRACT => "numpadsubtract",
-            VK_DECIMAL => "numpaddecimal",
-            VK_DIVIDE => "numpaddivide",
             _ => return None,
         }
         .to_string(),
     )
+}
+
+// jq-player patch: the physical key of a key message, as the web's `KeyboardEvent.code` (`gpui::physical_key`), from
+// its scan code (bits 16-23 of `lparam`) and extended-key flag (bit 24), named as Chromium names them (the Windows
+// column of its `dom_code_data.inc`), so key bindings recorded by WebView2 match. `None` for a key without a scan
+// code (input synthesized by virtual key) or one not listed. Ctrl+Pause sends Scroll Lock's code, extended.
+fn physical_key_code(lparam: LPARAM) -> Option<&'static str> {
+    let scan = (lparam.0 >> 16) & 0xff;
+    let extended = (lparam.0 >> 24) & 1 == 1;
+    Some(match (extended, scan) {
+        (false, 0x01) => "Escape",
+        (false, 0x02) => "Digit1",
+        (false, 0x03) => "Digit2",
+        (false, 0x04) => "Digit3",
+        (false, 0x05) => "Digit4",
+        (false, 0x06) => "Digit5",
+        (false, 0x07) => "Digit6",
+        (false, 0x08) => "Digit7",
+        (false, 0x09) => "Digit8",
+        (false, 0x0a) => "Digit9",
+        (false, 0x0b) => "Digit0",
+        (false, 0x0c) => "Minus",
+        (false, 0x0d) => "Equal",
+        (false, 0x0e) => "Backspace",
+        (false, 0x0f) => "Tab",
+        (false, 0x10) => "KeyQ",
+        (false, 0x11) => "KeyW",
+        (false, 0x12) => "KeyE",
+        (false, 0x13) => "KeyR",
+        (false, 0x14) => "KeyT",
+        (false, 0x15) => "KeyY",
+        (false, 0x16) => "KeyU",
+        (false, 0x17) => "KeyI",
+        (false, 0x18) => "KeyO",
+        (false, 0x19) => "KeyP",
+        (false, 0x1a) => "BracketLeft",
+        (false, 0x1b) => "BracketRight",
+        (false, 0x1c) => "Enter",
+        (true, 0x1c) => "NumpadEnter",
+        (false, 0x1d) => "ControlLeft",
+        (true, 0x1d) => "ControlRight",
+        (false, 0x1e) => "KeyA",
+        (false, 0x1f) => "KeyS",
+        (false, 0x20) => "KeyD",
+        (false, 0x21) => "KeyF",
+        (false, 0x22) => "KeyG",
+        (false, 0x23) => "KeyH",
+        (false, 0x24) => "KeyJ",
+        (false, 0x25) => "KeyK",
+        (false, 0x26) => "KeyL",
+        (false, 0x27) => "Semicolon",
+        (false, 0x28) => "Quote",
+        (false, 0x29) => "Backquote",
+        (false, 0x2a) => "ShiftLeft",
+        (false, 0x2b) => "Backslash",
+        (false, 0x2c) => "KeyZ",
+        (false, 0x2d) => "KeyX",
+        (false, 0x2e) => "KeyC",
+        (false, 0x2f) => "KeyV",
+        (false, 0x30) => "KeyB",
+        (false, 0x31) => "KeyN",
+        (false, 0x32) => "KeyM",
+        (false, 0x33) => "Comma",
+        (false, 0x34) => "Period",
+        (false, 0x35) => "Slash",
+        (true, 0x35) => "NumpadDivide",
+        (false, 0x36) => "ShiftRight",
+        (false, 0x37) => "NumpadMultiply",
+        (true, 0x37) => "PrintScreen",
+        (false, 0x38) => "AltLeft",
+        (true, 0x38) => "AltRight",
+        (false, 0x39) => "Space",
+        (false, 0x3a) => "CapsLock",
+        (false, 0x3b) => "F1",
+        (false, 0x3c) => "F2",
+        (false, 0x3d) => "F3",
+        (false, 0x3e) => "F4",
+        (false, 0x3f) => "F5",
+        (false, 0x40) => "F6",
+        (false, 0x41) => "F7",
+        (false, 0x42) => "F8",
+        (false, 0x43) => "F9",
+        (false, 0x44) => "F10",
+        (false, 0x45) => "Pause",
+        (true, 0x45) => "NumLock",
+        (false, 0x46) => "ScrollLock",
+        (true, 0x46) => "Pause",
+        (false, 0x47) => "Numpad7",
+        (true, 0x47) => "Home",
+        (false, 0x48) => "Numpad8",
+        (true, 0x48) => "ArrowUp",
+        (false, 0x49) => "Numpad9",
+        (true, 0x49) => "PageUp",
+        (false, 0x4a) => "NumpadSubtract",
+        (false, 0x4b) => "Numpad4",
+        (true, 0x4b) => "ArrowLeft",
+        (false, 0x4c) => "Numpad5",
+        (false, 0x4d) => "Numpad6",
+        (true, 0x4d) => "ArrowRight",
+        (false, 0x4e) => "NumpadAdd",
+        (false, 0x4f) => "Numpad1",
+        (true, 0x4f) => "End",
+        (false, 0x50) => "Numpad2",
+        (true, 0x50) => "ArrowDown",
+        (false, 0x51) => "Numpad3",
+        (true, 0x51) => "PageDown",
+        (false, 0x52) => "Numpad0",
+        (true, 0x52) => "Insert",
+        (false, 0x53) => "NumpadDecimal",
+        (true, 0x53) => "Delete",
+        (false, 0x56) => "IntlBackslash",
+        (false, 0x57) => "F11",
+        (false, 0x58) => "F12",
+        (false, 0x59) => "NumpadEqual",
+        (true, 0x5b) => "MetaLeft",
+        (true, 0x5c) => "MetaRight",
+        (true, 0x5d) => "ContextMenu",
+        (false, 0x64) => "F13",
+        (false, 0x65) => "F14",
+        (false, 0x66) => "F15",
+        (false, 0x67) => "F16",
+        (false, 0x68) => "F17",
+        (false, 0x69) => "F18",
+        (false, 0x6a) => "F19",
+        (false, 0x6b) => "F20",
+        (false, 0x6c) => "F21",
+        (false, 0x6d) => "F22",
+        (false, 0x6e) => "F23",
+        (false, 0x70) => "KanaMode",
+        (false, 0x73) => "IntlRo",
+        (false, 0x76) => "F24",
+        (false, 0x79) => "Convert",
+        (false, 0x7b) => "NonConvert",
+        (false, 0x7d) => "IntlYen",
+        (false, 0x7e) => "NumpadComma",
+        _ => return None,
+    })
 }
 
 fn parse_normal_key(
@@ -1887,14 +2014,32 @@ fn notify_frame_changed(handle: HWND) {
 // jq-player patch: see `parse_immutable`.
 #[cfg(test)]
 mod pause_key_tests {
-    use super::parse_immutable;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DECIMAL, VK_NUMPAD1, VK_PAUSE, VK_SCROLL};
+    use super::{parse_immutable, physical_key_code};
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PAUSE, VK_SCROLL};
 
     #[test]
     fn pause_and_scroll_lock_have_names() {
         assert_eq!(parse_immutable(VK_PAUSE).as_deref(), Some("pause"));
         assert_eq!(parse_immutable(VK_SCROLL).as_deref(), Some("scrolllock"));
-        assert_eq!(parse_immutable(VK_NUMPAD1).as_deref(), Some("numpad1"));
-        assert_eq!(parse_immutable(VK_DECIMAL).as_deref(), Some("numpaddecimal"));
+    }
+
+    /// The `lparam` of a key message with this scan code and extended-key flag (and a repeat count of 1).
+    fn lparam(scan: isize, extended: bool) -> LPARAM {
+        LPARAM(1 | (scan << 16) | (isize::from(extended) << 24))
+    }
+
+    #[test]
+    fn keys_have_their_web_codes() {
+        assert_eq!(physical_key_code(lparam(0x1c, false)), Some("Enter"));
+        assert_eq!(physical_key_code(lparam(0x1c, true)), Some("NumpadEnter"));
+        assert_eq!(physical_key_code(lparam(0x02, false)), Some("Digit1"));
+        assert_eq!(physical_key_code(lparam(0x4f, false)), Some("Numpad1"));
+        assert_eq!(physical_key_code(lparam(0x4f, true)), Some("End"));
+        assert_eq!(physical_key_code(lparam(0x15, false)), Some("KeyY"));
+        assert_eq!(physical_key_code(lparam(0x45, false)), Some("Pause"));
+        assert_eq!(physical_key_code(lparam(0x45, true)), Some("NumLock"));
+        assert_eq!(physical_key_code(lparam(0x76, false)), Some("F24"));
+        assert_eq!(physical_key_code(lparam(0, false)), None, "synthesized by virtual key");
     }
 }

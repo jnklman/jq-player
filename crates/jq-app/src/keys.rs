@@ -16,12 +16,14 @@
 //! Behind an open dialog the cue list keeps still (`inDialog`): its keys (arrows, Home, End, Delete), the clipboard,
 //! undo and redo and "Go to" are left alone; GO, panic and the other transport keys still act.
 //!
-//! A binding names the physical key (`KeyboardEvent.code`) as the web UI records it; GPUI tells the key by name and,
-//! for character keys, by the character of the current layout. Named keys are matched by name; a character key by
-//! the character it had when it was recorded (its `label`), which is the same key unless the layout changed since.
-//! The key's name as shown (`keyText`) follows `lib/keys.svelte.ts`, with the recorded character for character keys.
+//! A binding names the physical key (`KeyboardEvent.code`) as the web UI records it, and is matched by it and the
+//! modifiers held, as `sameChord` does: the platform backends tell both (`gpui_kit::physical_key`, a patch of the
+//! vendored GPUI), so the numpad's keys are not the top row's, Numpad Enter is not Enter and a German Z is `KeyY`.
+//! Where the key is not known (input synthesized without one, tests) a chord matches by GPUI's name of the key, or a
+//! character key by the character it had when it was recorded. The key's name as shown (`keyText`) follows
+//! `lib/keys.svelte.ts`.
 
-use gpui_kit::{Keystroke, Window};
+use gpui_kit::{Keystroke, Modifiers, PhysicalKey, Window};
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
 use jq_show::{Chord, Cue, CueId};
@@ -29,6 +31,32 @@ use jq_show::{Chord, Cue, CueId};
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::selection::Move;
+
+/// A key press or release as the keys see it: GPUI's keystroke and, where the platform tells it, the physical key
+/// with every modifier held.
+#[derive(Clone, Debug)]
+pub struct Press {
+    pub keystroke: Keystroke,
+    pub physical: Option<PhysicalKey>,
+}
+
+impl Press {
+    /// The key event being dispatched with `keystroke`.
+    pub fn of(keystroke: &Keystroke) -> Self {
+        Self { keystroke: keystroke.clone(), physical: gpui_kit::physical_key(keystroke) }
+    }
+
+    /// Ctrl (or Cmd), Shift and Alt as the web tells them: with Shift also where it made the key's character, which
+    /// GPUI's keystroke leaves out ("!" for Shift+1).
+    fn modifiers(&self) -> Modifiers {
+        self.physical.map_or(self.keystroke.modifiers, |physical| physical.modifiers)
+    }
+
+    /// The key, so its release can be told from others: its code, else GPUI's name.
+    pub fn id(&self) -> String {
+        self.physical.map_or_else(|| self.keystroke.key.clone(), |physical| physical.code.to_owned())
+    }
+}
 
 /// What has the keyboard focus, as far as the global keys go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,8 +177,10 @@ pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
     ]);
 }
 
-/// What the window does with `keystroke`, if it takes the key; `None` leaves it to the focused element.
-pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
+/// What the window does with `press`, if it takes the key; `None` leaves it to the focused element. The fixed keys
+/// go by GPUI's name of the key (the letter typed for the Ctrl shortcuts), the bound ones and hotkeys by their chord.
+pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
+    let keystroke = &press.keystroke;
     let modifiers = &keystroke.modifiers;
     let ctrl = modifiers.control || modifiers.platform;
     // Esc always panics, also with Shift, and no field keeps it.
@@ -200,8 +230,7 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
             return key;
         }
     }
-    let bound =
-        now.keys.iter().find(|binding| matches(&binding.chord, keystroke)).map(|binding| binding.action);
+    let bound = now.keys.iter().find(|binding| matches(&binding.chord, press)).map(|binding| binding.action);
     // In show mode GO and panic win even over a focused field.
     let wins = !editing && matches!(bound, Some(ControlAction::Go | ControlAction::Panic));
     if typing && !wins {
@@ -247,7 +276,7 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     }
     // Cue hotkeys come last.
     let Some(bound) = bound else {
-        return hotkey_cues(now.cues, keystroke).next().map(|_| Key::Hotkey);
+        return hotkey_cues(now.cues, press).next().map(|_| Key::Hotkey);
     };
     if bound == ControlAction::FocusGoto {
         return (!now.in_dialog).then_some(Key::FocusGoto);
@@ -260,12 +289,31 @@ pub fn global_key(keystroke: &Keystroke, now: &Situation) -> Option<Key> {
     Some(if repeating(bound) { Key::Step(action) } else { Key::Act(action) })
 }
 
-/// The cues `keystroke` is the hotkey of (`sameChord`); a key several cues have starts them all.
-pub fn hotkey_cues<'a>(cues: &'a [Cue], keystroke: &'a Keystroke) -> impl Iterator<Item = &'a Cue> {
-    cues.iter().filter(|cue| cue.hotkey.as_ref().is_some_and(|hotkey| matches(hotkey, keystroke)))
+/// The cues `press` is the hotkey of (`sameChord`); a key several cues have starts them all.
+pub fn hotkey_cues<'a>(cues: &'a [Cue], press: &'a Press) -> impl Iterator<Item = &'a Cue> {
+    cues.iter().filter(|cue| cue.hotkey.as_ref().is_some_and(|hotkey| matches(hotkey, press)))
 }
 
-/// GPUI's name of the key a chord's code names; `None` for one matched by its character or not known.
+/// Whether `press` is the chord (`sameChord`): the same key, Ctrl (or Cmd), Shift and Alt alike.
+fn matches(chord: &Chord, press: &Press) -> bool {
+    let modifiers = press.modifiers();
+    if chord.ctrl != (modifiers.control || modifiers.platform)
+        || chord.shift != modifiers.shift
+        || chord.alt != modifiers.alt
+    {
+        return false;
+    }
+    if let Some(physical) = press.physical {
+        return chord.code == physical.code;
+    }
+    match key_name(&chord.code) {
+        Some(name) => press.keystroke.key == name,
+        None => character(chord).is_some_and(|character| press.keystroke.key == character.to_lowercase()),
+    }
+}
+
+/// Without the physical key: GPUI's name of the key a chord's code names; `None` for one matched by its character
+/// or not known.
 fn key_name(code: &str) -> Option<String> {
     let name = match code {
         "Space" => "space",
@@ -285,22 +333,10 @@ fn key_name(code: &str) -> Option<String> {
         "ArrowRight" => "right",
         "Pause" => "pause",
         "ScrollLock" => "scrolllock",
-        _ if is_function_key(code) || (cfg!(windows) && is_numpad_key(code)) => {
-            return Some(code.to_lowercase());
-        }
+        _ if is_function_key(code) => return Some(code.to_lowercase()),
         _ => return None,
     };
     Some(name.to_owned())
-}
-
-/// The numpad's keys GPUI names apart from the top row's on Windows (vendored `gpui-pre-windows`, `parse_immutable`):
-/// "Numpad1" is "numpad1". Numpad Enter is "enter" there, as everywhere else; other systems name them by the character
-/// they type, so there a numpad chord matches by its label as a character key does.
-fn is_numpad_key(code: &str) -> bool {
-    const KEYS: [&str; 5] = ["Multiply", "Add", "Subtract", "Decimal", "Divide"];
-    code.strip_prefix("Numpad").is_some_and(|rest| {
-        (rest.len() == 1 && rest.chars().all(|c| c.is_ascii_digit())) || KEYS.contains(&rest)
-    })
 }
 
 /// F1 … F24.
@@ -309,23 +345,8 @@ fn is_function_key(code: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Whether `keystroke` is the chord (`sameChord`): the same key, Ctrl (or Cmd), Shift and Alt alike.
-fn matches(chord: &Chord, keystroke: &Keystroke) -> bool {
-    let modifiers = &keystroke.modifiers;
-    if chord.ctrl != (modifiers.control || modifiers.platform)
-        || chord.shift != modifiers.shift
-        || chord.alt != modifiers.alt
-    {
-        return false;
-    }
-    match key_name(&chord.code) {
-        Some(name) => keystroke.key == name,
-        None => character(chord).is_some_and(|character| keystroke.key == character.to_lowercase()),
-    }
-}
-
-/// The character a character key had when it was recorded; else the one its code names on a US layout ("KeyF",
-/// "Digit1").
+/// Without the physical key: the character a character key had when it was recorded; else the one its code names on
+/// a US layout ("KeyF", "Digit1").
 fn character(chord: &Chord) -> Option<String> {
     let label = chord.label.trim();
     if label.chars().count() == 1 {
@@ -338,31 +359,24 @@ fn character(chord: &Chord) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The chord of a key press (`chordOf`): the key with Ctrl (or Cmd), Shift and Alt; `None` for a key it cannot name.
-/// A named key gets its `KeyboardEvent.code`; a character key the code of the key that has the character on the
-/// current layout ([`code_of_character`]) and the character as its label.
-pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
-    let key = keystroke.key.as_str();
-    let (code, label) = match code_of_name(key) {
-        Some(code) => {
-            let label = match keystroke.key_char.as_deref() {
-                _ if code == "Space" => " ".to_owned(),
-                // A numpad key's label is the character it types (`KeyboardEvent.key`), "1" or ",".
-                Some(typed) if is_numpad_key(&code) => typed.to_owned(),
-                _ => code.clone(),
-            };
-            (code, label)
-        }
-        None => {
-            let mut chars = key.chars();
-            let character = chars.next()?;
-            if chars.next().is_some() {
-                return None;
-            }
-            (code_of_character(character), key.to_owned())
-        }
+/// The chord of a key press (`chordOf`): the key's code with Ctrl (or Cmd), Shift and Alt, and what it types (or, for
+/// a key that types nothing, its code) as the label; `None` for a key it cannot name.
+pub fn chord_of(press: &Press) -> Option<Chord> {
+    let keystroke = &press.keystroke;
+    let code = match press.physical {
+        Some(physical) => physical.code.to_owned(),
+        None => code_of_name(&keystroke.key).or_else(|| single(&keystroke.key).map(code_of_character))?,
     };
-    let modifiers = &keystroke.modifiers;
+    let label = if code == "Space" {
+        " ".to_owned()
+    } else if let Some(typed) = keystroke.key_char.as_deref().filter(|typed| single(typed).is_some()) {
+        typed.to_owned()
+    } else if single(&keystroke.key).is_some() {
+        keystroke.key.clone()
+    } else {
+        code.clone()
+    };
+    let modifiers = press.modifiers();
     Some(Chord {
         code,
         ctrl: modifiers.control || modifiers.platform,
@@ -372,7 +386,13 @@ pub fn chord_of(keystroke: &Keystroke) -> Option<Chord> {
     })
 }
 
-/// The code of a key GPUI names (the inverse of [`key_name`]); `None` for a character key.
+/// The one character of `text`, if it is one that can be seen.
+fn single(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    chars.next().filter(|c| chars.next().is_none() && !c.is_control())
+}
+
+/// Without the physical key: the code of a key GPUI names (the inverse of [`key_name`]); `None` for a character key.
 fn code_of_name(name: &str) -> Option<String> {
     let code = match name {
         "space" => "Space",
@@ -394,28 +414,15 @@ fn code_of_name(name: &str) -> Option<String> {
         "scrolllock" => "ScrollLock",
         _ => {
             let upper = name.to_uppercase();
-            if is_function_key(&upper) {
-                return Some(upper);
-            }
-            let numpad = name.strip_prefix("numpad").map(|rest| {
-                let mut chars = rest.chars();
-                let first = chars.next().map(|c| c.to_ascii_uppercase());
-                format!("Numpad{}{}", first.map(String::from).unwrap_or_default(), chars.as_str())
-            });
-            return numpad.filter(|code| is_numpad_key(code));
+            return is_function_key(&upper).then_some(upper);
         }
     };
     Some(code.to_owned())
 }
 
-/// The code (`KeyboardEvent.code`, the key's place) of the key that types `character` on the current layout. On
-/// Windows the layout is asked, so a key gets the code the web UI records (the Z of a German keyboard is `KeyY`);
-/// elsewhere it is the place on a US keyboard, and a character that has none there (`ü`) is its own code, which no
-/// other key has (GPUI does not tell the key's place).
+/// Without the physical key: the code of the key that types `character` on a US keyboard; a character that has none
+/// there (`ü`) is its own code, which no other key has.
 fn code_of_character(character: char) -> String {
-    if let Some(code) = platform::code_of(character) {
-        return code.to_owned();
-    }
     let lower = character.to_ascii_lowercase();
     if lower.is_ascii_lowercase() {
         return format!("Key{}", lower.to_ascii_uppercase());
@@ -438,91 +445,6 @@ fn code_of_character(character: char) -> String {
         _ => return character.to_uppercase().collect(),
     };
     code.to_owned()
-}
-
-/// `KeyboardEvent.code` of the character keys and their PC scan code (set 1), as `app/src-tauri/src/key_labels.rs`.
-#[cfg(windows)]
-const SCAN_CODES: [(&str, u32); 48] = [
-    ("Backquote", 41),
-    ("Digit1", 2),
-    ("Digit2", 3),
-    ("Digit3", 4),
-    ("Digit4", 5),
-    ("Digit5", 6),
-    ("Digit6", 7),
-    ("Digit7", 8),
-    ("Digit8", 9),
-    ("Digit9", 10),
-    ("Digit0", 11),
-    ("Minus", 12),
-    ("Equal", 13),
-    ("KeyQ", 16),
-    ("KeyW", 17),
-    ("KeyE", 18),
-    ("KeyR", 19),
-    ("KeyT", 20),
-    ("KeyY", 21),
-    ("KeyU", 22),
-    ("KeyI", 23),
-    ("KeyO", 24),
-    ("KeyP", 25),
-    ("BracketLeft", 26),
-    ("BracketRight", 27),
-    ("KeyA", 30),
-    ("KeyS", 31),
-    ("KeyD", 32),
-    ("KeyF", 33),
-    ("KeyG", 34),
-    ("KeyH", 35),
-    ("KeyJ", 36),
-    ("KeyK", 37),
-    ("KeyL", 38),
-    ("Semicolon", 39),
-    ("Quote", 40),
-    ("Backslash", 43),
-    ("KeyZ", 44),
-    ("KeyX", 45),
-    ("KeyC", 46),
-    ("KeyV", 47),
-    ("KeyB", 48),
-    ("KeyN", 49),
-    ("KeyM", 50),
-    ("Comma", 51),
-    ("Period", 52),
-    ("Slash", 53),
-    ("IntlBackslash", 86),
-];
-
-#[cfg(windows)]
-mod platform {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, VkKeyScanExW,
-    };
-
-    /// The code of the key that types `character` (unshifted or shifted) on the thread's layout.
-    pub fn code_of(character: char) -> Option<&'static str> {
-        let mut units = [0u16; 2];
-        let [unit] = character.encode_utf16(&mut units) else {
-            return None;
-        };
-        // SAFETY: plain Win32 calls without pointers.
-        let scan = unsafe {
-            let layout = GetKeyboardLayout(0);
-            let found = VkKeyScanExW(*unit, layout);
-            if found == -1 {
-                return None;
-            }
-            MapVirtualKeyExW(u32::from(found as u16 & 0xff), MAPVK_VK_TO_VSC, layout)
-        };
-        super::SCAN_CODES.iter().find(|(_, code)| *code == scan).map(|(name, _)| *name)
-    }
-}
-
-#[cfg(not(windows))]
-mod platform {
-    pub fn code_of(_: char) -> Option<&'static str> {
-        None
-    }
 }
 
 /// The keys of the chord (`keyParts`): "Strg", "Umschalt", "F5".
@@ -635,7 +557,7 @@ mod tests {
     }
 
     fn key(key: &'static str, mode: Mode, focused: Focused) -> Option<Key> {
-        global_key(&Keystroke::parse(key).unwrap(), &situation(mode, focused, &default_keys()))
+        global_key(&press(key), &situation(mode, focused, &default_keys()))
     }
 
     fn action(name: &'static str, mode: Mode, focused: Focused) -> Option<Action> {
@@ -643,6 +565,11 @@ mod tests {
             Some(Key::Act(action)) => Some(action),
             _ => None,
         }
+    }
+
+    /// A press whose physical key is not known: matched by GPUI's name.
+    fn press(name: &'static str) -> Press {
+        Press { keystroke: Keystroke::parse(name).unwrap(), physical: None }
     }
 
     fn bind(chord: Chord, action: ControlAction) -> KeyBinding {
@@ -659,7 +586,7 @@ mod tests {
         assert_eq!(key("ctrl-alt-s", Mode::Edit, Focused::TextField), None, "AltGr types");
         let mut in_dialog = situation(Mode::Edit, Focused::Control, &[]);
         in_dialog.in_dialog = true;
-        let take = |name| global_key(&Keystroke::parse(name).unwrap(), &in_dialog);
+        let take = |name| global_key(&press(name), &in_dialog);
         assert_eq!(take("ctrl-o"), Some(Key::Nothing));
         assert_eq!(take("ctrl-n"), Some(Key::Nothing));
         assert_eq!(take("ctrl-s"), Some(Key::Save));
@@ -689,9 +616,7 @@ mod tests {
             bind(Chord::new("KeyP", "p").ctrl().shift(), ControlAction::PauseAll),
             bind(Chord::new("Digit1", "1"), ControlAction::ResumeAll),
         ];
-        let take = |name| {
-            global_key(&Keystroke::parse(name).unwrap(), &situation(Mode::Show, Focused::Control, &keys))
-        };
+        let take = |name| global_key(&press(name), &situation(Mode::Show, Focused::Control, &keys));
         assert_eq!(take("f12"), Some(Key::Act(Action::StopAll)));
         assert_eq!(take("ctrl-shift-p"), Some(Key::Act(Action::PauseAll)));
         assert_eq!(take("1"), Some(Key::Act(Action::ResumeAll)));
@@ -709,7 +634,7 @@ mod tests {
                 has_selection: selected.is_some(),
                 ..situation(Mode::Show, Focused::Control, &keys)
             };
-            global_key(&Keystroke::parse(name).unwrap(), &now)
+            global_key(&press(name), &now)
         };
         assert_eq!(take("k", None), None, "nothing to act on");
         assert_eq!(take("k", Some(cue)), Some(Key::Act(Action::TogglePauseCue(cue))));
@@ -724,7 +649,7 @@ mod tests {
         let keys = default_keys();
         let take = |name, has_selection| {
             let now = Situation { has_selection, ..situation(Mode::Edit, Focused::Control, &keys) };
-            global_key(&Keystroke::parse(name).unwrap(), &now)
+            global_key(&press(name), &now)
         };
         assert_eq!(take("ctrl-z", false), Some(Key::Undo));
         assert_eq!(take("ctrl-shift-z", false), Some(Key::Redo));
@@ -737,7 +662,7 @@ mod tests {
         assert_eq!(take("delete", false), None);
         assert_eq!(take("delete", true), Some(Key::Delete));
         let show = situation(Mode::Show, Focused::Control, &keys);
-        assert_eq!(global_key(&Keystroke::parse("ctrl-z").unwrap(), &show), None, "not in show mode");
+        assert_eq!(global_key(&press("ctrl-z"), &show), None, "not in show mode");
     }
 
     #[test]
@@ -759,7 +684,7 @@ mod tests {
         keys.push(bind(Chord::new("KeyG", "g").ctrl(), ControlAction::FocusGoto));
         let take = |name, mode, focused| {
             let now = Situation { in_dialog: true, has_selection: true, ..situation(mode, focused, &keys) };
-            global_key(&Keystroke::parse(name).unwrap(), &now)
+            global_key(&press(name), &now)
         };
         for name in ["down", "home", "ctrl-up", "delete", "ctrl-c", "ctrl-v", "ctrl-z", "ctrl-g"] {
             assert_eq!(take(name, Mode::Edit, Focused::Control), None, "{name}");
@@ -784,7 +709,7 @@ mod tests {
                 player: true,
                 ..situation(mode, focused, &keys)
             };
-            global_key(&Keystroke::parse(name).unwrap(), &now)
+            global_key(&press(name), &now)
         };
         assert_eq!(take("space", Mode::Edit, Focused::Control), Some(Key::Player));
         assert_eq!(take("shift-space", Mode::Edit, Focused::Control), Some(Key::Player));
@@ -817,7 +742,7 @@ mod tests {
         ];
         let take = |name, mode, focused, in_dialog| {
             let now = Situation { cues: &cues, in_dialog, ..situation(mode, focused, &keys) };
-            global_key(&Keystroke::parse(name).unwrap(), &now)
+            global_key(&press(name), &now)
         };
         assert_eq!(take("r", Mode::Show, Focused::Control, false), Some(Key::Hotkey));
         assert_eq!(take("r", Mode::Edit, Focused::Control, true), Some(Key::Hotkey));
@@ -827,37 +752,96 @@ mod tests {
         assert_eq!(take("r", Mode::Show, Focused::TextField, false), None);
         assert_eq!(take("r", Mode::Edit, Focused::Tabbed, true), None);
         assert_eq!(take("f", Mode::Show, Focused::Control, false), Some(Key::Act(Action::FadeAll)));
-        let r = Keystroke::parse("r").unwrap();
+        let r = press("r");
         let started: Vec<CueId> = hotkey_cues(&cues, &r).map(|cue| cue.id).collect();
         assert_eq!(started, [cues[0].id, cues[2].id]);
     }
 
     #[test]
     fn a_press_becomes_a_chord_that_matches_it() {
-        let chord = |name| chord_of(&Keystroke::parse(name).unwrap()).unwrap();
+        let chord = |name| chord_of(&press(name)).unwrap();
         let f5 = chord("ctrl-shift-f5");
         assert_eq!((f5.code.as_str(), f5.ctrl, f5.shift, f5.alt), ("F5", true, true, false));
         assert_eq!((chord("space").code.as_str(), chord("space").label.as_str()), ("Space", " "));
         assert_eq!(chord("up").code, "ArrowUp");
-        assert_eq!(chord("k").label, "k");
-        assert!(chord("k").code.starts_with("Key"), "a letter has a letter key's code");
+        assert_eq!((chord("k").code.as_str(), chord("k").label.as_str()), ("KeyK", "k"));
         for name in ["ctrl-shift-f5", "space", "up", "delete", "alt-k", "1", "pause", "scrolllock"] {
-            assert!(matches(&chord(name), &Keystroke::parse(name).unwrap()), "{name}");
+            assert!(matches(&chord(name), &press(name)), "{name}");
         }
         assert_eq!(key_parts(&f5), [t!("key.ctrl"), t!("key.shift"), "F5".to_owned()]);
         assert_eq!(code_of_name("f13").as_deref(), Some("F13"));
         assert_eq!(code_of_name("scrolllock").as_deref(), Some("ScrollLock"));
         assert_eq!(code_of_name("ü"), None);
-        // The numpad's keys are told apart from the top row's (on Windows, where GPUI names them).
-        let one = chord("numpad1");
-        assert_eq!((one.code.as_str(), key_label(&one).as_str()), ("Numpad1", "Num 1"));
-        assert_eq!(chord("ctrl-numpaddecimal").code, "NumpadDecimal");
-        assert_eq!(code_of_name("numpadenter"), None);
-        assert!(!matches(&chord("1"), &Keystroke::parse("numpad1").unwrap()));
-        if cfg!(windows) {
-            assert!(matches(&one, &Keystroke::parse("numpad1").unwrap()));
-            assert!(!matches(&one, &Keystroke::parse("1").unwrap()));
-        }
+    }
+
+    /// A press with its physical key, as the platform tells it.
+    fn physical(name: &'static str, key_char: Option<&str>, code: &'static str) -> Press {
+        let mut keystroke = Keystroke::parse(name).unwrap();
+        keystroke.key_char = key_char.map(str::to_owned);
+        let modifiers = keystroke.modifiers;
+        Press { keystroke, physical: Some(PhysicalKey { code, modifiers }) }
+    }
+
+    /// With the physical key a chord is recorded and matched by its code (`sameChord`): the numpad's keys are not the
+    /// top row's, Numpad Enter is not Enter, a German Z is `KeyY` with "z" as its label.
+    #[test]
+    fn chords_by_the_physical_key() {
+        let num_1 = physical("1", Some("1"), "Numpad1");
+        let one = chord_of(&num_1).unwrap();
+        assert_eq!(
+            (one.code.as_str(), one.label.as_str(), key_label(&one).as_str()),
+            ("Numpad1", "1", "Num 1")
+        );
+        assert!(matches(&one, &num_1));
+        assert!(!matches(&one, &physical("1", Some("1"), "Digit1")));
+        assert!(!matches(&Chord::new("Digit1", "1"), &num_1));
+        let numpad_enter = chord_of(&physical("enter", None, "NumpadEnter")).unwrap();
+        assert_eq!(
+            (numpad_enter.code.as_str(), key_label(&numpad_enter)),
+            ("NumpadEnter", t!("key.numpad_enter"))
+        );
+        assert!(!matches(&numpad_enter, &physical("enter", None, "Enter")));
+        assert!(!matches(&Chord::new("Enter", "Enter"), &physical("enter", None, "NumpadEnter")));
+        let german_z = physical("z", Some("z"), "KeyY");
+        let z = chord_of(&german_z).unwrap();
+        assert_eq!((z.code.as_str(), z.label.as_str(), key_label(&z).as_str()), ("KeyY", "z", "Z"));
+        assert!(matches(&Chord::new("KeyY", "z"), &german_z));
+        assert!(!matches(&Chord::new("KeyZ", "z"), &german_z), "the place, not the letter");
+        // Shift+1 types "!": GPUI's keystroke leaves Shift out, the physical key keeps it, as the web does.
+        let mut bang = physical("!", Some("!"), "Digit1");
+        bang.physical = bang.physical.map(|key| PhysicalKey { modifiers: Modifiers::shift(), ..key });
+        let shift_1 = chord_of(&bang).unwrap();
+        assert_eq!((shift_1.code.as_str(), shift_1.shift, shift_1.label.as_str()), ("Digit1", true, "!"));
+        assert!(matches(&Chord::new("Digit1", "!").shift(), &bang));
+        assert!(!matches(&Chord::new("Digit1", "1"), &bang));
+        // A key held is told by its code, whatever it typed at the time.
+        assert_eq!(bang.id(), "Digit1");
+        assert_eq!(press("r").id(), "r");
+    }
+
+    /// Bound keys and hotkeys go by the physical key; the fixed keys by GPUI's name.
+    #[test]
+    fn bound_keys_by_the_physical_key() {
+        let keys = [
+            bind(Chord::new("Numpad1", "1"), ControlAction::Go),
+            bind(Chord::new("NumpadEnter", "Enter"), ControlAction::StopAll),
+        ];
+        let now = situation(Mode::Show, Focused::Control, &keys);
+        assert_eq!(global_key(&physical("1", Some("1"), "Numpad1"), &now), Some(Key::Act(Action::Go)));
+        assert_eq!(global_key(&physical("1", Some("1"), "Digit1"), &now), None);
+        assert_eq!(
+            global_key(&physical("enter", None, "NumpadEnter"), &now),
+            Some(Key::Act(Action::StopAll))
+        );
+        assert_eq!(global_key(&physical("enter", None, "Enter"), &now), None);
+        assert_eq!(global_key(&physical("down", None, "Numpad2"), &now), Some(Key::Move(Move::By(1), false)));
+        let cues = [Cue {
+            hotkey: Some(Chord::new("KeyY", "z")),
+            ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+        }];
+        let now = Situation { cues: &cues, ..situation(Mode::Show, Focused::Control, &[]) };
+        assert_eq!(global_key(&physical("z", Some("z"), "KeyY"), &now), Some(Key::Hotkey));
+        assert_eq!(global_key(&physical("y", Some("y"), "KeyZ"), &now), None);
     }
 
     #[test]

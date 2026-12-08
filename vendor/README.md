@@ -30,6 +30,16 @@ first (`Path::transformed` in `src/path_builder.rs`). A cached view's key holds 
 element would be unscaled; glyphs and images are stretched as rasterized; deferred children (popovers) are not
 scaled with their parent, as a portal is not on the web; native views are not scaled.
 
+Key events tell the physical key (`src/physical_key.rs`, exported from `src/gpui.rs`): `Keystroke::key` names a key by
+what it means or by the character the layout gives it, and its modifiers leave out Shift where Shift made the character
+(Shift+1 is `!`), so which key was pressed is lost. The backends (below) hold a `PhysicalKeyScope` while they dispatch
+a key press or release: the key as the web's `KeyboardEvent.code` (`KeyY`, `Numpad1`, `NumpadEnter`, as Chromium names
+them) with every modifier held. A key listener asks `physical_key(&keystroke)`; it answers only for the keystroke being
+dispatched, so a keystroke GPUI replays later (after a pending multi-key binding) has none. jq-app matches key bindings
+and cue hotkeys by it, as the web UI's `sameChord` does (`crates/jq-app/src/keys.rs`). A thread-local, not a field:
+a field of `Keystroke` or the key events would break their struct literals in gpui-component, gpui-base and gpui-kit,
+which would then have to be vendored too. `Keystroke`, the key events and GPUI's binding matching are unchanged.
+
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
@@ -42,7 +52,7 @@ the touch point, since the cursor does not follow such a finger.
 app prevented the default of the drag's move or release (`DispatchEventResult::default_prevented`), as a web page
 accepts a drop in `dragover`; the cursor shows a copy there and "no" elsewhere. Upstream reports a copy over the whole
 window. The move is dispatched before the drop target helper hears of it, so the helper gets the app's answer. jq-app's
-cue list and group dialog prevent it over their lists (`panels/cues/drag.rs`, `FileDrop`). Linux is not patched.
+cue list and group dialog prevent it over their lists (`panels/cues/drag.rs`, `FileDrop`). Linux: below.
 
 `src/util.rs` (`load_cursor`): `CursorStyle::OpenHand` and `ClosedHand` show the move cursor (`IDC_SIZEALL`)
 instead of the arrow. Windows has no grab cursors of its own (browsers bring theirs); jq-app shows them while the
@@ -50,7 +60,27 @@ layout is edited (a panel's title, dragging a panel). Linux and macOS have them 
 
 `src/events.rs` (`parse_immutable`): `VK_PAUSE` is named `pause` and `VK_SCROLL` `scrolllock`. Keys without a name
 there are named by the character they type, and these type none, so their presses were dropped; jq-app binds them
-(`crates/jq-app/src/keys.rs`). The numpad's digits and operators are named `numpad0` … `numpad9`, `numpadmultiply`,
-`numpadadd`, `numpadsubtract`, `numpaddecimal` and `numpaddivide` (the web's `KeyboardEvent.code`, lower case) instead
-of by their character, so a key binding tells Num 1 from 1 as the Tauri app does; they still type their character
-(`key_char`). Numpad Enter stays `enter`.
+(`crates/jq-app/src/keys.rs`).
+
+`src/events.rs` (`physical_key_code`, `handle_keydown_msg`, `handle_keyup_msg`, `handle_syskeyup_msg`): the physical
+key of each key message (gpui-pre's `physical_key`, above), from its scan code and extended-key flag (`lparam`), so
+Numpad Enter (`VK_RETURN`, extended) is told from Enter and the numpad's keys from the top row's, with the modifiers
+held (`current_modifiers`). Input synthesized by virtual key, without a scan code, has none.
+## gpui-pre-linux 0.3.16 (Apache-2.0, GPUI's Linux backend; used by `crates/jq-app` on Linux)
+
+Kept as `gpui-pre-windows` is. Not built on Windows: check it with `cargo check -p gpui-pre-linux --target
+x86_64-unknown-linux-gnu` (the C of its dependencies' build scripts needs a compiler for that target, but nothing is
+linked; on Windows msys2's gcc does: `CC_x86_64_unknown_linux_gnu`, `CXX_…`, `AR_…`, plus `RUST_FONTCONFIG_DLOPEN=1`
+and `FREETYPE2_NO_PKG_CONFIG=1`).
+
+`src/linux/platform.rs` (`physical_key_code`), `src/linux/x11/client.rs` (`KeyPress`, `KeyRelease`) and
+`src/linux/wayland/client.rs` (`wl_keyboard` key, and its repeat timer): the physical key of each key press and release
+(gpui-pre's `physical_key`, above), from the XKB keycode (the evdev code + 8, on X11 and Wayland alike), with the
+modifiers held, which `keystroke_from_xkb` reduces.
+
+`src/linux/x11/client.rs` (`xdnd_send_status`, `XdndPosition`, `SelectionNotify`), `src/linux/wayland/client.rs`
+(`answer_drag`, `wl_data_device` enter and motion) and both `window.rs` (`handle_drag_input`): files dragged over a
+window from outside may be dropped (as a copy) only where the app prevented the default of the drag's move, as on
+Windows above; elsewhere X11's `XdndStatus` refuses them and Wayland's offer is not accepted, so the drop is
+cancelled there. Upstream accepts them everywhere. The answer is given again when the files arrive (X11's
+`SelectionNotify`, Wayland's read of the file list), since the app sees the drag only from then on.

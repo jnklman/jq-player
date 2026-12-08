@@ -121,6 +121,13 @@ Key names: `space`, `escape`, `enter`, `up`, `down`, `tab`; modifiers `ctrl-`, `
 `"Main > Editor"`, `"!Input"`. Components' contexts that matter: `Input` (text fields), `PopupMenu`, `Popover`
 (space/enter), `List`, `Table`, `Dialog`.
 
+The physical key (our GPUI patch, `vendor/README.md`): `Keystroke::key` is a name or the layout's character and its
+modifiers drop Shift where Shift made the character (Shift+1 is `!`). Inside a key listener,
+`gpui_kit::physical_key(&e.keystroke)` gives the web's `KeyboardEvent.code` ("Numpad1", "NumpadEnter", "KeyY") with
+every modifier held, on Windows and Linux; `None` elsewhere and in tests. jq-app wraps it as `keys::Press`; chords
+(bindings, hotkeys, the key field) go through that, never through `keystroke.key`. A test supplies one by
+dispatching inside `gpui_kit::PhysicalKeyScope::new(&input, Some(code), modifiers)` (`main.rs`, `physical_key`).
+
 Focus: a `FocusHandle` lives in an entity (`cx.focus_handle().tab_stop(true)` to be a Tab stop), `.track_focus(&h)` in
 render; Tab/Shift-Tab are handled by base `Root`. gpui-component `Button`s are Tab stops by default (`.tab_stop(false)`
 to opt out) and never take focus from a click. Mouse-down on a tracked element focuses it unless a handler called

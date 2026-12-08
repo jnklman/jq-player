@@ -91,9 +91,9 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
   editor's resize grip; no "Use host keys" in the remote tab (on purpose); no native fallback question when the UI
   hangs on quitting, no "wait longer" for slow writes; no error boundary (a panic ends the process — native code
   must not panic).
-- **Platform/GPUI limits:** Numpad Enter is not told apart from Enter, nor (outside Windows) the other numpad keys
-  from the top row's; on Linux a recorded character key
-  carries the US code; GPUI's `opacity` fades layers separately (follow rows,
+- **Platform/GPUI limits:** keys are matched by their physical key only where the backend tells it (Windows and
+  Linux, through the vendored GPUI; not on macOS, nor for input synthesized without a scan code), else by name or
+  character as before; GPUI's `opacity` fades layers separately (follow rows,
   overlays, dialog shadows); GPUI text is not selectable outside `SelectableText` (notices, error texts);
   Windows shows the move cursor for grab cursors.
 - **Behaviour:** the disabled look is more uniform than the web UI's; with a menu open, a click on another trigger

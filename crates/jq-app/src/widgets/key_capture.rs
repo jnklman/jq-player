@@ -26,7 +26,7 @@ use super::{field_focus_visible, layered, reveal_focus};
 use super::{ghost, icon};
 use crate::assets::Icon;
 use crate::i18n::t;
-use crate::keys::{chord_of, key_parts};
+use crate::keys::{Press, chord_of, key_parts};
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 
 /// The key context of a recording field.
@@ -149,7 +149,7 @@ impl KeyCapture {
         }
         let modifiers = &e.keystroke.modifiers;
         let remove = e.keystroke.key == "delete" && !(modifiers.control || modifiers.alt || modifiers.shift);
-        let chord = if remove { None } else { chord_of(&e.keystroke) };
+        let chord = if remove { None } else { chord_of(&Press::of(&e.keystroke)) };
         if !remove && chord.is_none() {
             return;
         }

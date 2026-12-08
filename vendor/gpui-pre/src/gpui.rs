@@ -41,6 +41,8 @@ mod global;
 mod input;
 mod inspector;
 mod interactive;
+// jq-player patch: the physical key of the key event being dispatched.
+mod physical_key;
 mod key_dispatch;
 mod keymap;
 mod path_builder;
@@ -133,6 +135,7 @@ pub use gpui_util::arc_cow::ArcCow;
 pub use input::*;
 pub use inspector::*;
 pub use interactive::*;
+pub use physical_key::*; // jq-player patch
 pub use keymap::*;
 pub use path_builder::*;
 pub(crate) use path_winding::*;
