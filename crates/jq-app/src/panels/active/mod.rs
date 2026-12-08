@@ -103,7 +103,7 @@ impl Render for ActiveCues {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
-        PanelFrame::new(PanelId::Active.title()).actions(count).child(area)
+        PanelFrame::new(PanelId::Active.title()).panel(PanelId::Active).actions(count).child(area)
     }
 }
 

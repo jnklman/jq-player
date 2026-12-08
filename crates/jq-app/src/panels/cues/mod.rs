@@ -397,7 +397,7 @@ impl Render for CueList {
         let editing = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit);
         let linked = store.selection_mode() == SelectionMode::Linked;
         let empty = store.show.as_ref().is_none_or(|show| show.cues().is_empty());
-        let frame = PanelFrame::new(PanelId::Cues.title()).actions(self.toolbar.clone());
+        let frame = PanelFrame::new(PanelId::Cues.title()).panel(PanelId::Cues).actions(self.toolbar.clone());
         let header = rows::header(window);
         if empty {
             return frame.child(header).child(rows::empty(editing)).into_any_element();

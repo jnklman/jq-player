@@ -1,19 +1,20 @@
 //! The layout menu (`layout/LayoutMenu.svelte`): per panel a submenu of where it is (in the main window, in a window
 //! of its own, as an overlay, switched off), "edit layout" and "reset layout", for the current mode's layout. A
-//! choice is stored at once with the machine settings (`SetLayout`); the menu stays open and follows it.
+//! choice is stored at once with the machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout"
+//! lets the panels be moved by their titles ([`workspace::set_editing`]).
 //!
 //! Panel windows are not ported: their two choices are disabled (a panel the web UI put in a window shows as such
-//! and can be brought back). Moving panels is not ported either: "edit layout" does nothing yet.
+//! and can be brought back).
 
 use gpui_kit::{Anchor, App, Entity};
-use jq_backend::backend::Request;
 
 use crate::assets::Icon;
 use crate::i18n::t;
-use crate::layout::{Layout, Mode, Placement, default_layout, stored_with};
+use crate::layout::{Layout, Mode, Placement, default_layout};
 use crate::panels::PanelId;
 use crate::store::Store;
 use crate::widgets::{MenuExt, MenuItem, MenuTrigger, Side, Tip, TipExt, pill_button};
+use crate::workspace;
 
 /// A placement's name in the submenu.
 fn label(placement: Placement) -> String {
@@ -43,15 +44,7 @@ pub fn choice_enabled(layout: &Layout, id: PanelId, choice: Placement) -> bool {
 
 /// Stores the current mode's layout changed by `change`, if it changed anything.
 fn change_layout(store: &Entity<Store>, change: impl FnOnce(&mut Layout) -> bool, cx: &mut App) {
-    let store = store.read(cx);
-    let Some(show) = store.show.as_ref() else {
-        return;
-    };
-    let mut layout = store.layout.clone();
-    if change(&mut layout) {
-        let stored = stored_with(show.view.settings.layout.as_ref(), show.mode(), &layout);
-        store.send(|reply| Request::SetLayout(Some(stored), reply), cx);
-    }
+    store.update(cx, |store, cx| store.change_layout(change, cx));
 }
 
 /// The round button and its menu (`align="end"`).
@@ -93,8 +86,11 @@ pub fn layout_menu(store: Entity<Store>) -> MenuTrigger {
             });
             let reset = store.clone();
             menu.separator()
-                // Moving panels is not ported.
-                .item(MenuItem::new(t!("layout.edit")).checked(false).keep_open())
+                .item(
+                    MenuItem::new(t!("layout.edit"))
+                        .checked(workspace::editing(cx))
+                        .on_click(|_, cx| workspace::set_editing(!workspace::editing(cx), cx)),
+                )
                 .item(MenuItem::new(t!("layout.reset")).on_click(move |_, cx| {
                     change_layout(
                         &reset,

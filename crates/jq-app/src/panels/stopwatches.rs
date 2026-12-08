@@ -202,7 +202,7 @@ impl Render for StopwatchesPanel {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
-        PanelFrame::new(PanelId::Stopwatches.title()).child(area)
+        PanelFrame::new(PanelId::Stopwatches.title()).panel(PanelId::Stopwatches).child(area)
     }
 }
 

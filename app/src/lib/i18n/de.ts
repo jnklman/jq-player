@@ -734,6 +734,7 @@ const de: Record<MessageKey, string> = {
   'layout.edit_hint': 'Panels an der Titelzeile ziehen – auf ein Panel oder an den Rand der Ansicht',
   'layout.swap': 'tauschen',
   'layout.to_edge': 'an den Rand',
+  'layout.divider': 'Trennlinie zwischen Panels',
   'inspector.title': 'Inspektor',
   // Inspector: header, control cues, exit loop
   'field.action': 'Aktion',

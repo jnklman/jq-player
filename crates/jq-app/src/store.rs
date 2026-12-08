@@ -24,6 +24,9 @@ use crate::notices::{Shelf, WARNING_TIME};
 use crate::selection::{Move, Selection, selection_follows};
 use crate::shows::Leaving;
 
+/// Wait after the last resize before storing the layout (`SAVE_DELAY_MS`).
+const LAYOUT_SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// What runs once the view showing an edit has arrived: given the store with that view.
 type AfterEdit = Box<dyn FnOnce(&mut Store, &mut Context<Store>)>;
 
@@ -31,7 +34,14 @@ pub struct Store {
     backend: Backend,
     pub show: Option<ShowModel>,
     pub state: RunState,
+    /// The current mode's layout: the stored one, changed here first and then stored ([`Store::change_layout`],
+    /// [`Store::resize_layout`]).
     pub layout: Layout,
+    /// The mode and stored layouts the layout was last read from: read again only when they change, so a show event
+    /// that leaves them alone keeps a layout whose change is still on its way.
+    layout_seen: Option<(Mode, Option<serde_json::Value>)>,
+    /// A resize waits [`LAYOUT_SAVE_DELAY`] to be stored, so dragging a divider stores once.
+    layout_save: Option<Task<()>>,
     /// The notices on screen.
     pub notices: Shelf,
     /// The web remote's server and devices (`ui.remoteStatus`).
@@ -104,11 +114,14 @@ impl EventEmitter<StoreEvent> for Store {}
 impl Store {
     pub fn new(backend: Backend, show: Option<ShowModel>) -> Self {
         let layout = Self::layout_of(show.as_ref());
+        let layout_seen = Self::layout_key(show.as_ref());
         Self {
             backend,
             show,
             state: RunState::default(),
             layout,
+            layout_seen,
+            layout_save: None,
             notices: Shelf::default(),
             remote: RemoteStatus::default(),
             registry: None,
@@ -412,7 +425,17 @@ impl Store {
     /// Takes a new view: forgets selected cues that are gone and runs what waited for it.
     pub fn set_show(&mut self, model: Option<ShowModel>, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
-        self.layout = Self::layout_of(model.as_ref());
+        let seen = Self::layout_key(model.as_ref());
+        if seen != self.layout_seen {
+            // A resize waiting to be stored belongs to the layout it was made in.
+            if self.layout_seen.as_ref().map(|(mode, _)| *mode) != seen.as_ref().map(|(mode, _)| *mode) {
+                self.flush_layout(cx).detach();
+            }
+            if self.layout_save.is_none() {
+                self.layout = Self::layout_of(model.as_ref());
+            }
+            self.layout_seen = seen;
+        }
         self.show = model;
         let Some(show) = self.show.as_ref() else {
             self.selection = Selection::default();
@@ -430,6 +453,57 @@ impl Store {
         for (_, then) in due {
             then(self, cx);
         }
+    }
+
+    fn layout_key(show: Option<&ShowModel>) -> Option<(Mode, Option<serde_json::Value>)> {
+        show.map(|show| (show.mode(), show.view.settings.layout.clone()))
+    }
+
+    /// Changes the current mode's layout and stores it at once (a choice in the layout menu, a moved panel), if
+    /// `change` changed anything.
+    pub fn change_layout(&mut self, change: impl FnOnce(&mut Layout) -> bool, cx: &mut Context<Self>) {
+        if self.show.is_none() || !change(&mut self.layout) {
+            return;
+        }
+        cx.notify();
+        self.layout_save = None;
+        self.store_layout(cx).detach();
+    }
+
+    /// New sizes of the split at `path` (a divider dragged or moved with the keys), stored once they stay still
+    /// for a moment.
+    pub fn resize_layout(&mut self, path: &[usize], sizes: Vec<f64>, cx: &mut Context<Self>) {
+        if self.show.is_none() || !self.layout.resize(path, sizes) {
+            return;
+        }
+        cx.notify();
+        self.layout_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LAYOUT_SAVE_DELAY).await;
+            let _ = this.update(cx, |store, cx| store.flush_layout(cx).detach());
+        }));
+    }
+
+    /// Stores a resize still waiting to be stored right away; done once the show thread has it.
+    pub fn flush_layout(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        if self.layout_save.take().is_none() {
+            return Task::ready(());
+        }
+        self.store_layout(cx)
+    }
+
+    /// Sends the current mode's layout to be stored with the machine settings (`setLayout`).
+    fn store_layout(&self, cx: &App) -> Task<()> {
+        let Some(show) = self.show.as_ref() else {
+            return Task::ready(());
+        };
+        let stored = layout::stored_with(show.view.settings.layout.as_ref(), show.mode(), &self.layout);
+        let answer = self.request(|reply| Request::SetLayout(Some(stored), reply), cx);
+        let failures = self.failures.0.clone();
+        cx.background_executor().spawn(async move {
+            if let Some(Err(e)) = answer.await {
+                let _ = failures.try_send(serde_json::to_value(&e).unwrap_or_default());
+            }
+        })
     }
 
     fn layout_of(show: Option<&ShowModel>) -> Layout {

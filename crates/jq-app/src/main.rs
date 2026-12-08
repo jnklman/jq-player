@@ -32,6 +32,7 @@ mod notices;
 mod options;
 mod osc;
 mod panels;
+mod panes;
 mod pick;
 mod problems;
 mod rich_text;
@@ -221,7 +222,11 @@ impl Root {
         }
         let in_dialog = dialogs.is_open();
         let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
-        let focused = Focused::of(window, tabbed);
+        // A panel divider reached with Tab keeps its keys as a field does (`isTyping`); a clicked one leaves them.
+        let divider =
+            window.context_stack().iter().any(|context| context.contains(workspace::DIVIDER_CONTEXT));
+        let focused =
+            if divider && !self.pointer.get() { Focused::TextField } else { Focused::of(window, tabbed) };
         let now = Situation {
             mode: show.mode(),
             focused,
@@ -323,7 +328,10 @@ impl Render for Root {
             .capture_key_down(cx.listener(Self::on_key))
             .map(|this| {
                 if self.store.read(cx).show.is_some() {
-                    this.child(self.header.clone()).child(self.workspace.clone()).child(self.footer.clone())
+                    this.child(self.header.clone())
+                        .child(self.workspace.clone())
+                        .child(self.footer.clone())
+                        .child(Workspace::overlay(&self.workspace, window, cx))
                 } else {
                     this.child(self.welcome.clone())
                 }

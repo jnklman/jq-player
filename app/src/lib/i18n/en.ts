@@ -733,6 +733,7 @@ const en = {
   'layout.edit_hint': 'Drag panels by their title – onto a panel or to the edge of the view',
   'layout.swap': 'swap',
   'layout.to_edge': 'to the edge',
+  'layout.divider': 'Panel divider',
   'inspector.title': 'Inspector',
   // Inspector: header, control cues, exit loop
   'field.action': 'Action',

@@ -264,6 +264,16 @@ pub fn grouped(button: Button, at: usize, count: usize) -> Button {
         .when(at + 1 < count, |this| this.rounded_r(square))
 }
 
+/// Tailwind's `transition` timing for `duration` (its default easing).
+pub fn eased(duration: Duration) -> Transition {
+    Transition::new(duration).easing(EASE_IN_OUT)
+}
+
+/// `transition-colors` (150 ms, Tailwind's default easing): the colour shown on the way to `target`, kept by `id`.
+pub fn colour_transition(id: ElementId, target: Rgba, window: &mut Window, cx: &mut App) -> Rgba {
+    transition((id, "colour"), Paint(target), eased(Duration::from_millis(150)), window, cx).0
+}
+
 /// A colour that transitions in sRGB, as CSS mixes them.
 #[derive(Clone, PartialEq)]
 struct Paint(Rgba);

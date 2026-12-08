@@ -367,6 +367,8 @@ fn quit_proceed(store: Entity<Store>) -> Proceed {
 
 /// Ends the program once the settings and autosave writes still queued are on disk (at most [`FLUSH_TIMEOUT`]).
 async fn exit(store: &Entity<Store>, cx: &mut AsyncApp) {
+    // A resize still waiting to be stored goes first, into the writes flushed below.
+    store.update(cx, |store, cx| store.flush_layout(cx)).await;
     if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
         cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await;
     }

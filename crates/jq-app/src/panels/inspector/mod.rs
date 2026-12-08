@@ -234,7 +234,11 @@ impl Render for Inspector {
         };
         // A pinned inspector is the group dialog's, on its card.
         let surface = if self.pinned.is_some() { color::CARD } else { color::BACKGROUND };
-        PanelFrame::new(PanelId::Inspector.title()).on(surface).actions(self.head_actions(cx)).child(content)
+        PanelFrame::new(PanelId::Inspector.title())
+            .when(self.pinned.is_none(), |frame| frame.panel(PanelId::Inspector))
+            .on(surface)
+            .actions(self.head_actions(cx))
+            .child(content)
     }
 }
 

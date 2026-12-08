@@ -3,14 +3,15 @@
 //! }`) in the same form, so both frontends read each other's. Each panel is in exactly one place: the tree,
 //! `hidden` or `windows`. Which panels exist is [`PanelId`].
 //!
-//! Panels can be switched off and on again ([`Layout::place`], the layout menu) and the layout reset; the result is
-//! stored with [`stored_with`]. Moving, resizing and panel windows come later.
+//! Panels can be switched off and on again ([`Layout::place`], the layout menu), moved onto another panel
+//! ([`moved`]) or to an edge of the workspace ([`docked`]), the panes of a split resized ([`Layout::resize`]) and the
+//! layout reset; the result is stored with [`stored_with`]. Panel windows come later.
 
 use serde_json::{Value, json};
 
 use crate::panels::PanelId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Direction {
     /// Children side by side.
     Horizontal,
@@ -86,6 +87,40 @@ impl Mode {
 }
 
 const MIN_OPACITY: f64 = 0.05;
+
+/// A side of a panel or of the whole workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Edge {
+    /// The split a panel placed at this edge goes into.
+    pub fn direction(self) -> Direction {
+        match self {
+            Edge::Left | Edge::Right => Direction::Horizontal,
+            Edge::Top | Edge::Bottom => Direction::Vertical,
+        }
+    }
+
+    /// Whether a panel placed at this edge goes before the other part.
+    fn before(self) -> bool {
+        matches!(self, Edge::Left | Edge::Top)
+    }
+}
+
+/// Where a dragged panel lands on another one: beside it, or in its place (swap).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropZone {
+    Edge(Edge),
+    Center,
+}
+
+/// Share (percent) a panel docked at an edge of the workspace gets.
+pub const DOCK_SIZE: f64 = 30.0;
 
 pub fn panel(id: PanelId) -> Node {
     Node::Panel(id)
@@ -250,7 +285,115 @@ pub fn without(node: &Node, id: PanelId) -> Option<Node> {
     drop(node, id).and_then(tidy)
 }
 
+/// Moves panel `id` onto `target`: next to it on the given side, or for [`DropZone::Center`] into its place, swapping
+/// the two (`moved`).
+pub fn moved(root: &Node, id: PanelId, target: PanelId, zone: DropZone) -> Node {
+    if id == target {
+        return root.clone();
+    }
+    let DropZone::Edge(edge) = zone else {
+        fn swap(node: &Node, id: PanelId, target: PanelId) -> Node {
+            match node {
+                Node::Panel(panel) if *panel == id => Node::Panel(target),
+                Node::Panel(panel) if *panel == target => Node::Panel(id),
+                Node::Panel(_) => node.clone(),
+                Node::Split { direction, children, sizes } => Node::Split {
+                    direction: *direction,
+                    children: children.iter().map(|child| swap(child, id, target)).collect(),
+                    sizes: sizes.clone(),
+                },
+            }
+        }
+        return swap(root, id, target);
+    };
+    let Some(rest) = without(root, id) else {
+        return root.clone();
+    };
+    let direction = edge.direction();
+    let before = edge.before();
+    fn place(node: Node, id: PanelId, target: PanelId, direction: Direction, before: bool) -> Node {
+        match node {
+            Node::Panel(panel) if panel == target => {
+                let (leaf, node) = ((panel_node(id), 50.0), (node, 50.0));
+                split(direction, if before { [leaf, node] } else { [node, leaf] })
+            }
+            Node::Panel(_) => node,
+            Node::Split { direction: own, mut children, mut sizes } => {
+                // Beside a panel in a split running the same way: share its space.
+                let at = children.iter().position(|child| *child == Node::Panel(target));
+                if let Some(at) = at
+                    && own == direction
+                {
+                    let half = sizes[at] / 2.0;
+                    sizes[at] = half;
+                    let to = if before { at } else { at + 1 };
+                    children.insert(to, panel_node(id));
+                    sizes.insert(to, half);
+                    return Node::Split { direction: own, children, sizes };
+                }
+                Node::Split {
+                    direction: own,
+                    children: children
+                        .into_iter()
+                        .map(|child| place(child, id, target, direction, before))
+                        .collect(),
+                    sizes,
+                }
+            }
+        }
+    }
+    tidy(place(rest, id, target, direction, before)).unwrap_or_else(|| root.clone())
+}
+
+/// [`panel`] under a name the nested functions of [`moved`] do not shadow.
+fn panel_node(id: PanelId) -> Node {
+    Node::Panel(id)
+}
+
+/// Moves panel `id` to an edge of the workspace, spanning its full width or height (`docked`).
+pub fn docked(root: &Node, id: PanelId, edge: Edge) -> Node {
+    let Some(rest) = without(root, id) else {
+        return root.clone();
+    };
+    let leaf = (panel(id), DOCK_SIZE);
+    let others = (rest, 100.0 - DOCK_SIZE);
+    let parts = if edge.before() { [leaf, others] } else { [others, leaf] };
+    tidy(split(edge.direction(), parts)).unwrap_or_else(|| root.clone())
+}
+
+impl Node {
+    /// The split at `path` (child indices from here), if there is one.
+    pub fn split_at(&self, path: &[usize]) -> Option<&Node> {
+        match (path.split_first(), self) {
+            (None, Node::Split { .. }) => Some(self),
+            (Some((&first, rest)), Node::Split { children, .. }) => children.get(first)?.split_at(rest),
+            _ => None,
+        }
+    }
+
+    fn split_at_mut(&mut self, path: &[usize]) -> Option<&mut Node> {
+        match path.split_first() {
+            None => matches!(self, Node::Split { .. }).then_some(self),
+            Some((&first, rest)) => match self {
+                Node::Split { children, .. } => children.get_mut(first)?.split_at_mut(rest),
+                Node::Panel(_) => None,
+            },
+        }
+    }
+}
+
 impl Layout {
+    /// New sizes of the split at `path` after dragging a divider (`resize`); whether anything changed.
+    pub fn resize(&mut self, path: &[usize], new: Vec<f64>) -> bool {
+        match self.root.split_at_mut(path) {
+            Some(Node::Split { children, sizes, .. }) if new.len() == children.len() && *sizes != new => {
+                *sizes = new;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Where the panel is (`placement`).
     pub fn placement(&self, id: PanelId) -> Placement {
         if self.hidden.contains(&id) {
@@ -489,6 +632,82 @@ mod tests {
         let mut lone = Layout { root: panel(PanelId::Cues), hidden: Vec::new(), windows: Vec::new() };
         assert!(!lone.can_leave(PanelId::Cues));
         assert!(!lone.place(PanelId::Cues, Placement::Hidden));
+    }
+
+    fn edit_root() -> Node {
+        default_layout(Mode::Edit).root
+    }
+
+    #[test]
+    fn a_panel_dropped_beside_another_shares_its_space() {
+        // The inspector below the transport's split sibling: onto the cue list's right.
+        let root = moved(&edit_root(), PanelId::Inspector, PanelId::Cues, DropZone::Edge(Edge::Right));
+        let expected = split(
+            Direction::Vertical,
+            [
+                (panel(PanelId::Transport), 0.0),
+                (
+                    split(
+                        Direction::Horizontal,
+                        [
+                            (panel(PanelId::Cues), 35.0),
+                            (panel(PanelId::Inspector), 35.0),
+                            (panel(PanelId::Active), 30.0),
+                        ],
+                    ),
+                    100.0,
+                ),
+            ],
+        );
+        assert_eq!(root, expected);
+        // Below the cue list: a new split in its place.
+        let root = moved(&edit_root(), PanelId::Active, PanelId::Cues, DropZone::Edge(Edge::Bottom));
+        let Some(Node::Split { children, .. }) = root.split_at(&[1]) else { panic!("{root:?}") };
+        assert_eq!(
+            children[0],
+            split(Direction::Vertical, [(panel(PanelId::Cues), 50.0), (panel(PanelId::Active), 50.0)])
+        );
+        assert_eq!(children[1], panel(PanelId::Inspector));
+    }
+
+    #[test]
+    fn a_panel_dropped_in_the_middle_swaps_places() {
+        let root = moved(&edit_root(), PanelId::Transport, PanelId::Inspector, DropZone::Center);
+        let text = format!("{root:?}");
+        assert!(text.find("Inspector") < text.find("Cues"), "{text}");
+        assert_eq!(moved(&root, PanelId::Transport, PanelId::Inspector, DropZone::Center), edit_root());
+        assert_eq!(moved(&edit_root(), PanelId::Cues, PanelId::Cues, DropZone::Center), edit_root());
+    }
+
+    #[test]
+    fn a_docked_panel_spans_the_whole_edge() {
+        let root = docked(&edit_root(), PanelId::Inspector, Edge::Left);
+        let Node::Split { direction: Direction::Horizontal, children, sizes } = &root else {
+            panic!("{root:?}")
+        };
+        assert_eq!(children[0], panel(PanelId::Inspector));
+        assert_eq!(*sizes, [DOCK_SIZE, 100.0 - DOCK_SIZE]);
+        // At the bottom of a vertical root: merged into it (the panels left beside the cue list too).
+        let root = docked(&edit_root(), PanelId::Cues, Edge::Bottom);
+        let Node::Split { direction: Direction::Vertical, children, sizes } = &root else {
+            panic!("{root:?}")
+        };
+        assert_eq!(children.len(), 4);
+        assert_eq!(children[3], panel(PanelId::Cues));
+        assert_eq!(sizes[3], DOCK_SIZE);
+        // The last panel stays where it is.
+        assert_eq!(docked(&panel(PanelId::Cues), PanelId::Cues, Edge::Top), panel(PanelId::Cues));
+    }
+
+    #[test]
+    fn a_split_is_resized_by_its_path() {
+        let mut layout = default_layout(Mode::Edit);
+        assert!(layout.resize(&[1, 1], vec![30.0, 70.0]));
+        let Some(Node::Split { sizes, .. }) = layout.root.split_at(&[1, 1]) else { panic!() };
+        assert_eq!(*sizes, [30.0, 70.0]);
+        assert!(!layout.resize(&[1, 1], vec![30.0, 70.0]), "unchanged");
+        assert!(!layout.resize(&[1, 1], vec![100.0]), "one size per pane");
+        assert!(!layout.resize(&[0], vec![50.0, 50.0]), "a panel, not a split");
     }
 
     #[test]

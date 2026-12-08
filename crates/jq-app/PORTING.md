@@ -22,7 +22,7 @@ Status words: **done** (ported, reviewed and committed), **partial** (some of it
 | Theme (`styles.css`, `lib/ui.ts`) | `theme.rs` | All colour tokens, text sizes, radii, spacing; palette mapped onto gpui-component's theme; scrollbar timing. |
 | Fonts | `fonts/`, `fonts/build.py` | jQ Sans (Inter 4.1 with symbols baked in) and JetBrains Mono, unhinted, OFL, built from pinned releases. |
 | Texts (`lib/i18n`) | `build.rs`, `i18n.rs` | The web UI's own catalogs, read at build time; `t!`. |
-| Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Hiding panels and resetting from the layout menu; moving/resizing panels and panel windows are open (see "Layout and windows"). |
+| Layout (`lib/layout.svelte.ts`, `layout/Workspace`, `PanelHost`, `LayoutTree`, `PanelFrame`) | `layout.rs`, `workspace.rs`, `panes.rs`, `panels/frame.rs`, `panels/mod.rs` | Reads the stored layout of both modes and draws the split tree. Panel frames clip inside the border and keep content out of the rounded corners. Hiding, moving and resizing panels and resetting from the layout menu; panel windows are open (see "Layout and windows"). |
 | Keyboard (`lib/shortcuts.ts`, `lib/keys.svelte.ts`) | `keys.rs` | Global keys in the capture phase, bound from the settings; see "Keyboard" for what is left. |
 | Commands (`lib/commands.ts`), selection, cue helpers (`lib/cue.ts`, `lib/control.ts`, `lib/problems.ts`, `lib/format.ts`, `lib/errors.ts`) | `commands.rs`, `selection.rs`, `cue.rs`, `control.rs`, `problems.rs`, `format.rs`, `errors.rs` | Only what the ported regions use; `errors.rs` is the whole of `errors.ts` (every kind, library errors, cue/key/action names, nested details). |
 
@@ -89,7 +89,7 @@ hints, dimmed labels, items that keep the menu open, `Menu::follow` and a minimu
 and primary buttons.
 
 Open:
-- "Edit layout" (moving panels) does nothing yet. The show menu's setup rows open the outputs, devices and
+- The show menu's setup rows open the outputs, devices and
   stopwatches dialogs, "clean up media folder" asks (below). The settings button and the audio menu's "More settings"
   (at the device tab) open the settings dialog.
 - Panel windows: their two choices in the layout menu are disabled.
@@ -676,8 +676,33 @@ Not tried on Windows yet.
 
 ## Layout and windows — partial
 
-Done: showing/hiding panels and resetting the layout from the layout menu, saved with `setLayout`. Open: moving and
-resizing panels, panel windows and overlay windows (`layout/PanelWindow`, `PanelWindowMenu`, `lib/windows.svelte.ts`), the main window's size and place.
+Done: showing/hiding panels and resetting the layout from the layout menu, saved with `setLayout`. Open: panel windows
+and overlay windows (`layout/PanelWindow`, `PanelWindowMenu`, `lib/windows.svelte.ts`), the main window's size and place.
+
+Resizing and moving panels is done (`workspace.rs` = `Workspace.svelte` and `LayoutTree.svelte`, `panes.rs` =
+paneforge's sizing with `fit.svelte.ts`, `layout.rs` has `moved`, `docked` and resizing a split by its path). The
+panes take their stored shares, each held at its least share (high enough for the transport, which reports its
+natural height from its frame, `PanelFrame::panel(id).fit()`; wide enough for the cue list; 8 % otherwise; shared out
+in proportion where the window is too small), as paneforge's `validatePaneGroupLayout` does, so a pane stored at 0 %
+is as large as it needs. The dividers (`w-4`/`h-4`, the 2 px line `bg-line-strong` while hovered, the ring colour
+focused from the keyboard, primary while dragged; column/row resize cursor, kept over the whole window while dragged)
+move the panes beside them as paneforge's `adjustLayoutByDelta` does (the panes beyond give way at their least
+shares); reached with Tab they take the arrow keys (10 %, with Shift all the way), Home and End and keep them from
+the global keys as a field does (a clicked one leaves them; role splitter, named by the new key `layout.divider`). A
+resize is stored once it stays still for 400 ms, and before the program ends. "Edit layout" in the layout menu
+(not saved, independent of the mode): a panel's title gets the grip and the tooltip and moves it once the pointer
+travels 6 px: onto another panel near an edge (its outer third) beside it, its middle swaps the two, within 12 px of the
+workspace's margin docked along that edge (30 %); the box it would take in `border-2 border-primary bg-primary/15`,
+its name at the pointer with "· swap" / "· to the edge", the grabbing cursor everywhere; the window losing the
+focus or a release the window did not hear drops nothing. The hint at the bottom with "Done". The group dialog's
+inspector is not movable.
+The drop box slides from place to place (`transition-all duration-100`) and the divider's line fades between its
+colours (`transition-colors`), both with Tailwind's default easing (gpui-base's value transitions).
+Known differences: on Windows the grab cursors are the move cursor (four arrows), as Windows has no grab cursors of
+its own (the browser brings its own; `vendor/gpui-pre-windows`, see `vendor/README.md`); Linux and macOS show the
+grab cursors. A drag moves the panes with the pointer (the web UI's by its travel as a share of the whole split,
+dividers included, a little less); no "can't go further" cursors at a pane's limit; the divider's accessible name is
+new (the web UI's has none) and it reports no value. Checked in tests only, not on screen next to the web UI.
 Note: the panel frame paints its corners in the main window's background unless told another (`PanelFrame::on`); a
 panel window needs its own.
 

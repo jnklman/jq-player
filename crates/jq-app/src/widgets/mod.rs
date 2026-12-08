@@ -28,9 +28,10 @@ pub use bar::{Part, fill_bar};
 pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
-    Toggle, ToggleLook, button, clear_outline, clear_outline_content, destructive, field_focus_visible,
-    ghost, ghost_with, grouped, icon_button, keyboard_input, link, outline, outline_content, outline_icon,
-    pill, pill_button, pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
+    Toggle, ToggleLook, button, clear_outline, clear_outline_content, colour_transition, destructive, eased,
+    field_focus_visible, ghost, ghost_with, grouped, icon_button, keyboard_input, link, outline,
+    outline_content, outline_icon, pill, pill_button, pointer_pressed, primary, switch, toggle_group,
+    toggle_group_with, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, close_button, dialog_body, dialog_box, dialog_description,

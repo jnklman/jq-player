@@ -496,7 +496,10 @@ impl Render for Transport {
         .top_0()
         .left_0()
         .size_full();
-        PanelFrame::new(PanelId::Transport.title()).fit().child(div().relative().child(measure).child(grid))
+        PanelFrame::new(PanelId::Transport.title())
+            .panel(PanelId::Transport)
+            .fit()
+            .child(div().relative().child(measure).child(grid))
     }
 }
 

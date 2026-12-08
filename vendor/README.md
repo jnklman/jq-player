@@ -12,3 +12,7 @@ contacts are handed to Direct Manipulation like touchpad ones, so a finger drag 
 (with inertia) instead of acting as a mouse drag. Windows sends `DM_POINTERHITTEST`, upstream's only
 hook, for touchpad contacts alone; a finger arrives as `WM_POINTERDOWN`. The gesture's position is
 the touch point, since the cursor does not follow such a finger.
+
+`src/util.rs` (`load_cursor`): `CursorStyle::OpenHand` and `ClosedHand` show the move cursor (`IDC_SIZEALL`)
+instead of the arrow. Windows has no grab cursors of its own (browsers bring theirs); jq-app shows them while the
+layout is edited (a panel's title, dragging a panel). Linux and macOS have them already.
