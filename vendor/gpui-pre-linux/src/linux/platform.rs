@@ -1469,6 +1469,27 @@ fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
     Some(c)
 }
 
+// jq-player patch: tells GPUI the character each key with a physical key code types on `state`'s effective layout,
+// unshifted (`gpui::layout_labels`): what is printed on the key. Called whenever the layout may have changed, before
+// the layout change observers.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn publish_layout_labels(state: &State) {
+    let keymap = state.get_keymap();
+    let labels = (keymap.min_keycode().raw()..=keymap.max_keycode().raw())
+        .filter_map(|raw| {
+            let keycode = Keycode::new(raw);
+            let code = physical_key_code(keycode)?;
+            let layout = state.key_get_layout(keycode);
+            let keysym = *keymap.key_get_syms_by_level(keycode, layout, 0).first()?;
+            let text = xkb::keysym_to_utf8(keysym);
+            let mut chars = text.trim_end_matches(' ').chars();
+            let character = chars.next().filter(|c| chars.next().is_none() && !c.is_control())?;
+            Some((code, character.to_string()))
+        })
+        .collect();
+    gpui::set_layout_labels(labels);
+}
+
 // jq-player patch: the physical key of an XKB keycode (the evdev code + 8, on X11 and Wayland alike), as the web's
 // `KeyboardEvent.code` (`gpui::physical_key`), named as Chromium names them (the evdev column of its
 // `dom_code_data.inc`), so key bindings recorded by a browser (WebKitGTK) match. `None` for a key not listed.

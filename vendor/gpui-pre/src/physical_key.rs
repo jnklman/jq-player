@@ -7,6 +7,7 @@
 //! ask for them with [`physical_key`]. `Keystroke`, the key events and GPUI's key binding matching are unchanged.
 
 use std::cell::RefCell;
+use std::sync::Mutex;
 
 use crate::{Keystroke, Modifiers, PlatformInput};
 
@@ -66,3 +67,20 @@ impl Drop for PhysicalKeyScope {
         CURRENT.set(self.previous.take());
     }
 }
+
+/// The character each character key types on the keyboard layout in use, unshifted, by its physical key
+/// ([`PhysicalKey::code`]): what is printed on the key ("z" for "KeyY" on a German layout). A backend that knows the
+/// layout ([`set_layout_labels`]: Linux, on X11 and Wayland) keeps it current as the layout changes, before it calls
+/// the `on_keyboard_layout_change` observers; empty where none does (Windows asks the system itself).
+pub fn layout_labels() -> Vec<(&'static str, String)> {
+    LAYOUT_LABELS.lock().map(|labels| labels.clone()).unwrap_or_default()
+}
+
+/// Sets what [`layout_labels`] answers; for the platform backends.
+pub fn set_layout_labels(labels: Vec<(&'static str, String)>) {
+    if let Ok(mut current) = LAYOUT_LABELS.lock() {
+        *current = labels;
+    }
+}
+
+static LAYOUT_LABELS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());

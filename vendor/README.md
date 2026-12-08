@@ -40,6 +40,11 @@ and cue hotkeys by it, as the web UI's `sameChord` does (`crates/jq-app/src/keys
 a field of `Keystroke` or the key events would break their struct literals in gpui-component, gpui-base and gpui-kit,
 which would then have to be vendored too. `Keystroke`, the key events and GPUI's binding matching are unchanged.
 
+The keyboard layout's characters (`layout_labels`, in `src/physical_key.rs`): what each key types unshifted on the
+layout in use, by the same codes, so jq-app names a key by what is printed on it (`crates/jq-app/src/key_labels.rs`).
+A backend that reads the layout itself sets it (`set_layout_labels`); Linux does (below); Windows leaves it empty, as
+jq-app asks the system there.
+
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
@@ -82,6 +87,11 @@ and `FREETYPE2_NO_PKG_CONFIG=1`).
 `src/linux/wayland/client.rs` (`wl_keyboard` key, and its repeat timer): the physical key of each key press and release
 (gpui-pre's `physical_key`, above), from the XKB keycode (the evdev code + 8, on X11 and Wayland alike), with the
 modifiers held, which `keystroke_from_xkb` reduces.
+
+`src/linux/platform.rs` (`publish_layout_labels`), `src/linux/x11/client.rs` (start-up and
+`handle_keyboard_layout_change`) and `src/linux/wayland/client.rs` (`handle_keyboard_layout_change`, which also runs
+when the keymap arrives): gpui-pre's `layout_labels`, the unshifted character of every key with a physical key code on
+the effective layout group, from the XKB state, set before the layout change observers run.
 
 `src/linux/x11/client.rs` (`xdnd_send_status`, `XdndPosition`, `SelectionNotify`), `src/linux/wayland/client.rs`
 (`answer_drag`, `wl_data_device` enter and motion) and both `window.rs` (`handle_drag_input`): files dragged over a

@@ -42,7 +42,7 @@ x11rb = "0.13"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
 
-# Which key types a character on the keyboard layout (`keys::chord_of`), as the Tauri app's `key_labels.rs`; overlay
+# What the keys type on the keyboard layout (`key_labels.rs`, as the Tauri app's); overlay
 # panel windows kept above other programs (`panel_windows/platform.rs`); the named pipe of `single_instance.rs`.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
@@ -52,6 +52,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

@@ -102,6 +102,7 @@ impl WindowBase {
         window: &mut Window,
         cx: &mut gpui_kit::App,
     ) -> Option<Key> {
+        crate::key_labels::learn(&Press::of(&e.keystroke), cx);
         // A key field records this press.
         if widgets::capturing(cx) {
             return None;

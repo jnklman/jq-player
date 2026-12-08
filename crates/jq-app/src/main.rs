@@ -22,6 +22,7 @@ mod format;
 mod header;
 mod i18n;
 mod input;
+mod key_labels;
 mod keys;
 mod layout;
 mod library;
@@ -142,6 +143,12 @@ impl Root {
             cx.observe_in(&store, window, |this, store, window, cx| {
                 dialogs::ask_recovery(&store, &this.base.dialogs, window, cx);
                 panel_windows::sync(&store, window.display(cx).map(|display| display.id()), cx);
+            }),
+            // The keyboard layout may have been switched while another program had the keys.
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    key_labels::load(cx);
+                }
             }),
             // Moved, resized, maximized: kept for the next start.
             cx.observe_window_bounds(window, |_, window, cx| main_window::moved(window, cx)),
@@ -303,6 +310,7 @@ fn main() {
         gpui_kit::init(cx);
         panel_windows::find_overlays(cx);
         keys::bind_overlay_keys(cx);
+        key_labels::init(cx);
         theme::load_fonts(cx);
         theme::style_components(cx);
         let place = started.config.as_ref().map(|dir| dir.join(main_window::FILE));

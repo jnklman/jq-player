@@ -476,6 +476,8 @@ impl X11Connection {
             .layout_get_name(layout_idx)
             .to_string();
         let keyboard_layout = LinuxKeyboardLayout::new(layout_name.into());
+        // jq-player patch: what the keys type (`gpui::layout_labels`).
+        crate::linux::platform::publish_layout_labels(&xkb_state);
 
         let resource_database = x11rb::resource_manager::new_from_default(&xcb_connection)
             .context("Failed to create resource database")?;
@@ -1635,6 +1637,8 @@ impl X11Client {
 
     fn handle_keyboard_layout_change(&self) {
         let mut state = self.0.borrow_mut();
+        // jq-player patch: what the keys type now (`gpui::layout_labels`).
+        crate::linux::platform::publish_layout_labels(&state.xkb);
         let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
         let keymap = state.xkb.get_keymap();
         let layout_name = keymap.layout_get_name(layout_idx);

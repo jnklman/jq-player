@@ -516,6 +516,10 @@ pub fn key_label(chord: &Chord) -> String {
     if let Some(digit) = code.strip_prefix("Numpad").filter(|rest| rest.len() == 1) {
         return format!("Num {digit}");
     }
+    // What the key types on the layout in use, else what it typed when it was recorded.
+    if let Some(typed) = crate::key_labels::label(code) {
+        return typed.to_uppercase();
+    }
     let label = &chord.label;
     if !label.trim().is_empty() && label.chars().count() == 1 {
         return label.to_uppercase();
