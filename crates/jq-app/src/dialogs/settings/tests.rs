@@ -73,8 +73,8 @@ fn edits_and_applies_the_settings(cx: &mut TestAppContext) {
     assert!(window.update(cx, |dialog, _, _| dialog.saving).unwrap(), "waits for the answer, still open");
 }
 
-/// A search shows every tab with hits, only the rows it finds; Enter opens the first hit's tab and ends it, Esc
-/// clears it first.
+/// A search shows every tab with hits, only the rows it finds; Enter opens the first hit's tab, ends the search and
+/// focuses the row's first control; Esc clears it first.
 #[gpui_kit::test]
 fn the_search_finds_rows_in_every_tab(cx: &mut TestAppContext) {
     let (window, _rx) = dialog(cx, Some(SettingsTab::Device));
@@ -100,9 +100,19 @@ fn the_search_finds_rows_in_every_tab(cx: &mut TestAppContext) {
             assert!(dialog.query(cx).is_empty());
         })
         .unwrap();
+    // The frame that draws the tab marks the row; after it, the row is in the middle (as far as the tab scrolls) and
+    // its first control has the focus.
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, &watch), "the whole tab again");
+    })
+    .unwrap();
+    let view = window.update(cx, |dialog, _, _| dialog.scroll.bounds()).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-clear-peaks").focused(), Some(true), "the found row's button");
+        let shown = window.find(gpui_kit::SharedString::from(peak_cache.clone())).bounds();
+        assert!(shown.top() >= view.top() && shown.bottom() <= view.bottom(), "{shown:?} in {view:?}");
     })
     .unwrap();
     window

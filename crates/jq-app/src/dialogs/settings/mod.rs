@@ -69,6 +69,9 @@ pub struct SettingsDialog {
     nav_scroll: ScrollHandle,
     /// Where the scroll area was drawn (for the keys table's head that sticks to its top).
     viewport: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
+    /// The row the search's Enter opened, by its tab and place there, until it is centred and focused.
+    revealing: Option<(SettingsTab, usize)>,
+    reveal: search::Reveal,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -119,6 +122,8 @@ impl SettingsDialog {
             bar: HoverBar::default(),
             nav_scroll: ScrollHandle::new(),
             viewport: std::rc::Rc::default(),
+            revealing: None,
+            reveal: search::Reveal { focus: cx.focus_handle(), bounds: std::rc::Rc::default() },
             _subscriptions: subscriptions,
         };
         dialog.load(cx);
@@ -196,20 +201,38 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Enter in the search field: opens the tab of the first hit (`openFirstHit`).
+    /// Enter in the search field: opens the tab of the first hit (`openFirstHit`); drawn there, its row is scrolled
+    /// to the middle and its first control focused ([`Self::reveal_row`]).
     fn open_first_hit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = Search::new(&self.query(cx));
         if !search.active() {
             return;
         }
-        let hit = SettingsTab::all().find(|tab| {
-            let mut panel = Panel::new(*tab, false, &search);
+        let hit = SettingsTab::all().find_map(|tab| {
+            let mut panel = Panel::new(tab, false, &search);
             self.panel(&mut panel, window, cx);
-            panel.first_hit().is_some()
+            Some((tab, panel.first_hit()?))
         });
-        if let Some(tab) = hit {
+        if let Some((tab, at)) = hit {
             self.open_tab(tab, window, cx);
+            self.revealing = Some((tab, at));
+            self.reveal.bounds.set(None);
         }
+    }
+
+    /// After the frame that drew the row to reveal: scrolls it to the middle (`scrollIntoView({ block: 'center' })`)
+    /// and focuses the first control in it.
+    fn reveal_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealing = None;
+        cx.notify();
+        let Some(row) = self.reveal.bounds.take() else { return };
+        let view = self.scroll.bounds();
+        let scrolled = -f32::from(self.scroll.offset().y);
+        let most = f32::from(self.scroll.max_offset().y).max(0.0);
+        let middle = f32::from(row.center().y - view.top()) + scrolled - f32::from(view.size.height) / 2.0;
+        self.scroll.set_offset(point(self.scroll.offset().x, px(-middle.clamp(0.0, most))));
+        window.focus(&self.reveal.focus, cx);
+        window.focus_next(cx);
     }
 
     /// Fills `panel` with its tab's settings.
@@ -532,11 +555,18 @@ impl Render for SettingsDialog {
         let mut hits = Vec::new();
         for tab in SettingsTab::all() {
             let mut panel = Panel::new(tab, tab == self.tab, &search);
+            if let Some((_, at)) = self.revealing.filter(|(revealing, _)| *revealing == tab) {
+                panel.reveal(at, self.reveal.clone());
+            }
             self.panel(&mut panel, window, cx);
             hits.push((tab, panel.hits()));
             if panel.shown() {
                 shown.push(panel.render());
             }
+        }
+        if self.revealing.is_some() {
+            // Once this frame has drawn the row.
+            cx.defer_in(window, Self::reveal_row);
         }
         let nothing = (search.active() && shown.is_empty()).then(|| {
             div()

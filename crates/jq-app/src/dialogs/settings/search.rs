@@ -7,7 +7,13 @@
 //! their hits each frame.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, FontWeight, Role, SharedString, TestSupportExt, div, px, rgb};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::{
+    AnyElement, Bounds, FocusHandle, FontWeight, Pixels, Role, SharedString, TestSupportExt, canvas, div, px,
+    rgb,
+};
 
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -126,6 +132,14 @@ pub enum Badge {
     Own,
 }
 
+/// The row the search's Enter opened (`openFirstHit`): it is the area of `focus` (not a Tab stop itself, so the next
+/// one is its first control) and tells where it was drawn.
+#[derive(Clone)]
+pub struct Reveal {
+    pub focus: FocusHandle,
+    pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
 /// A shown row: a setting with its label, badge and control, or a row that draws itself (a line of a table).
 enum Row {
     /// `key` tells rows with the same label apart (two libraries named alike): the element id.
@@ -136,6 +150,8 @@ enum Row {
         content: AnyElement,
     },
     Plain(AnyElement),
+    /// A row to be revealed ([`Panel::reveal`]).
+    Marked(Box<Row>, Reveal),
 }
 
 /// A group of rows with its title (`SettingGroup`), the title's badge, what it acts on (`scope`) and what sits at
@@ -167,8 +183,12 @@ pub struct Panel<'a> {
     below: Vec<AnyElement>,
     groups: Vec<Group>,
     hits: usize,
-    /// The first row the search finds, by its label.
-    first_hit: Option<SharedString>,
+    /// The first row the search finds, by its place among the tab's rows.
+    first_hit: Option<usize>,
+    /// How many rows the tab added so far, shown or not.
+    rows: usize,
+    /// The row to mark for revealing it, by its place.
+    reveal: Option<(usize, Reveal)>,
     /// How many setting rows of each label were built, so a repeated label gets an id of its own.
     labels: std::collections::HashMap<SharedString, usize>,
 }
@@ -188,6 +208,8 @@ impl<'a> Panel<'a> {
             groups: Vec::new(),
             hits: 0,
             first_hit: None,
+            rows: 0,
+            reveal: None,
             labels: std::collections::HashMap::new(),
         }
     }
@@ -215,8 +237,14 @@ impl<'a> Panel<'a> {
         self.hits
     }
 
-    pub fn first_hit(&self) -> Option<&SharedString> {
-        self.first_hit.as_ref()
+    /// The place among the tab's rows of the first one the search finds.
+    pub fn first_hit(&self) -> Option<usize> {
+        self.first_hit
+    }
+
+    /// Marks the row at place `at` (as [`Panel::first_hit`] counts) with `reveal`.
+    pub fn reveal(&mut self, at: usize, reveal: Reveal) {
+        self.reveal = Some((at, reveal));
     }
 
     /// The text below the title, left out while searching.
@@ -345,14 +373,19 @@ impl<'a> Panel<'a> {
         let group = self.groups.last().and_then(|group| group.title.clone()).unwrap_or_default();
         let found = !self.search.active()
             || self.search.matches(&[self.tab.title(), group, label.clone(), keywords].join(" "));
+        let at = self.rows;
+        self.rows += 1;
         if self.search.active() && found {
             self.hits += 1;
-            self.first_hit.get_or_insert_with(|| label.into());
+            self.first_hit.get_or_insert(at);
         }
         if !found || !self.builds() {
             return;
         }
-        let row = build();
+        let row = match &self.reveal {
+            Some((marked, reveal)) if *marked == at => Row::Marked(Box::new(build()), reveal.clone()),
+            _ => build(),
+        };
         if let Some(group) = self.groups.last_mut() {
             group.rows.push(row);
         }
@@ -493,6 +526,17 @@ fn shown_row(row: Row, last: bool) -> AnyElement {
             .when(!last, |this| this.border_b_1().border_color(rgb(color::ROW_LINE)))
             .child(content)
             .into_any_element(),
+        Row::Marked(row, reveal) => {
+            let bounds = reveal.bounds;
+            div()
+                .relative()
+                .track_focus(&reveal.focus)
+                .child(shown_row(*row, last))
+                .child(
+                    canvas(move |drawn, _, _| bounds.set(Some(drawn)), |_, _, _, _| {}).absolute().inset_0(),
+                )
+                .into_any_element()
+        }
     }
 }
 
@@ -615,7 +659,7 @@ mod tests {
         });
         assert_eq!((panel.hits(), built), (1, 1));
         assert!(panel.shown(), "a tab with hits shows while searching");
-        assert_eq!(panel.first_hit().map(SharedString::as_ref), Some(t!("media_tab.peak_cache").as_str()));
+        assert_eq!(panel.first_hit(), Some(1), "the second row");
 
         // Not searching: only the open tab builds its rows.
         let search = Search::default();
