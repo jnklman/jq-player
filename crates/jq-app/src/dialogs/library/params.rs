@@ -114,8 +114,13 @@ impl PresetParams {
                         };
                         Control::Number(self.number(name, spec, unit, id, &mut subscriptions, window, cx))
                     }
-                    ParamKind::Text { .. } => {
-                        let input = cx.new(|cx| InputState::new(window, cx));
+                    ParamKind::Text { max_len, .. } => {
+                        // `maxlength`: typing stops at the most characters the parameter takes.
+                        let most = *max_len;
+                        let input = cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .validate(move |text, _| most.is_none_or(|most| text.chars().count() <= most))
+                        });
                         let typed = id.clone();
                         subscriptions.push(cx.subscribe_in(
                             &input,
@@ -339,5 +344,43 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
         cx.run_until_parked();
         assert_eq!(changes.get(), 0, "showing values is no change");
+    }
+
+    /// A text takes no more characters than the parameter allows (`maxlength`): typing stops there.
+    #[gpui_kit::test]
+    fn typing_stops_at_a_texts_most_characters(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let library = sample();
+        let window = cx.add_window(|_, _| PresetParams::new("test-param"));
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        window
+            .update(cx, |params, window, cx| {
+                let preset = &library.presets[1];
+                params.show(preset, param_values(preset, &Values::new()), false, window, cx);
+                let Control::Text(input) = &params.controls[0] else { panic!("a text") };
+                input.update(cx, |input, cx| input.focus(window, cx));
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        // Key by key, each in an update of its own: `TestWindowExt::input` draws before the input's events arrive,
+        // and the drawn field would show the value they have not yet stored.
+        for typed in ["a", "b", "c", "d", "e", "f", "g"] {
+            cx.update_window(window.into(), |_, window, cx| {
+                let mut key = gpui_kit::Keystroke::parse(typed).unwrap();
+                key.key_char = Some(typed.to_owned());
+                window.dispatch_keystroke(key, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        cx.run_until_parked();
+        let typed = window
+            .update(cx, |params, _, cx| {
+                let Control::Text(input) = &params.controls[0] else { panic!("a text") };
+                input.read(cx).value().to_string()
+            })
+            .unwrap();
+        assert_eq!(typed, "abcde");
     }
 }
