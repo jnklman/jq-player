@@ -228,12 +228,12 @@ pub enum AppError {
     PreviewNotSound,
     PreviewPlaceholder,
 
-    // Updates
+    // Updates (the program's own updater, `jq-app/src/update`)
     UpdateCheckFailed {
-        error: String,
+        error: Detail,
     },
     UpdateInstallFailed {
-        error: String,
+        error: Detail,
     },
     UpdateBusy,
     UpdateLocked,

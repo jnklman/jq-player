@@ -159,7 +159,7 @@ pub fn open(
             if host.read(cx).shows::<AboutDialog>() {
                 return;
             }
-            let view = cx.new(|cx| AboutDialog::new(window, cx));
+            let view = cx.new(|cx| AboutDialog::new(store.clone(), window, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Settings(tab) => {

@@ -76,12 +76,6 @@ impl EventSink for Sink {
     }
 }
 
-/// The app's folders as the WebView app has them (Tauri: `<base>/jq-player`),
-/// so both use the same settings and peak cache.
-fn app_dir(base: Option<PathBuf>) -> Option<PathBuf> {
-    base.map(|dir| dir.join("jq-player"))
-}
-
 pub struct Started {
     pub backend: Backend,
     pub mailbox: Arc<Mailbox>,
@@ -98,19 +92,31 @@ pub struct Started {
     pub libraries: Arc<Libraries>,
     /// The config folder (settings, libraries, the main window's place), if the system has one.
     pub config: Option<PathBuf>,
+    /// The setting to look for an update a while after the start.
+    pub check_updates: bool,
+    /// The remote devices' rendered previews, deleted when the program ends.
+    pub previews: Arc<remote::render::Previews>,
 }
 
 /// Starts the show thread like the app's setup does, and opens the show given on the command line (`cli`) or the last
 /// one as the settings say ([`startup::plan`]); a show that cannot be opened is an error notice and offered on the
 /// start screen. The show is open before anything sent after this is answered.
 pub fn start(cli: Option<PathBuf>) -> Started {
-    let config = app_dir(dirs::config_dir());
+    let config = crate::paths::config_dir();
     let settings_file = backend::settings_file(config.as_deref());
-    language::apply(&LocalSettings::load_general(&settings_file).unwrap_or_default().language);
-    let peaks = Arc::new(match app_dir(dirs::cache_dir()) {
+    let general = LocalSettings::load_general(&settings_file).unwrap_or_default();
+    language::apply(&general.language);
+    let cache = crate::paths::cache_dir();
+    let peaks = Arc::new(match &cache {
         Some(dir) => PeakCache::new(dir.join("peaks")),
         None => PeakCache::disabled(),
     });
+    // What a crash left behind and peaks of files long gone; off the start's path.
+    let cleaning = peaks.clone();
+    let _ = std::thread::Builder::new().name("jq-peaks-clean".into()).spawn(move || cleaning.clean_up());
+    let previews = Arc::new(remote::render::Previews::new(
+        cache.unwrap_or_else(std::env::temp_dir).join(remote::PREVIEWS_DIR),
+    ));
     let (writer, writes) = Writer::spawn();
     let hub = Hub::default();
     let (wake_tx, wake) = async_channel::bounded(1);
@@ -162,8 +168,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     let remote = {
         let hub = hub.clone();
         let registry = registry.clone();
-        let cache = app_dir(dirs::cache_dir()).unwrap_or_else(std::env::temp_dir);
-        let previews = Arc::new(remote::render::Previews::new(cache.join(remote::PREVIEWS_DIR)));
+        let previews = previews.clone();
         move |backend| {
             let shared = remote::server::Shared {
                 backend,
@@ -212,12 +217,17 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         offer: plan.offer,
         libraries,
         config,
+        check_updates: general.check_updates,
+        previews,
     }
 }
 
-/// The built remote page (`npm run build` in `remote/`). The path is the source tree's until the packaging embeds the
-/// page.
-const WEB_DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../remote/dist");
+/// The built remote page (`npm run build` in `remote/`): in a release build inside the program file (the packaging
+/// builds the page first; without it the remote serves nothing), in a development build read from the folder.
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../../remote/dist"]
+#[allow_missing = true]
+struct WebDist;
 
 /// A file of the web remote's page (`index.html`, `assets/…`): in a development build from the Vite dev server
 /// first, which has the current page; else from the built page.
@@ -230,8 +240,8 @@ fn web_asset(path: &str) -> Option<remote::server::Asset> {
     if path.split(['/', '\\']).any(|part| part == ".." || part.contains(':')) {
         return None;
     }
-    let bytes = std::fs::read(std::path::Path::new(WEB_DIST).join(path)).ok()?;
-    Some(remote::server::Asset { bytes, mime: mime_of(path).to_owned() })
+    let file = WebDist::get(path)?;
+    Some(remote::server::Asset { bytes: file.data.into_owned(), mime: mime_of(path).to_owned() })
 }
 
 /// The type of a web file by its extension.

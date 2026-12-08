@@ -1017,8 +1017,8 @@ export type CommandError =
   | { kind: 'preview_not_sound' }
   | { kind: 'preview_placeholder' }
   // Updates
-  | { kind: 'update_check_failed'; error: string }
-  | { kind: 'update_install_failed'; error: string }
+  | { kind: 'update_check_failed'; error: Detail }
+  | { kind: 'update_install_failed'; error: Detail }
   | { kind: 'update_busy' }
   | { kind: 'update_locked' }
   | { kind: 'update_installing' }

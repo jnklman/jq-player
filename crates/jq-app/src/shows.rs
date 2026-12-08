@@ -62,7 +62,7 @@ const UNANSWERED: CloseCheck =
 
 /// What leaving the show would interrupt, asked of the show thread behind what was sent before; `None` without a show
 /// (or a show thread that has ended: nothing is left to lose).
-fn close_check(store: &Entity<Store>, cx: &App) -> Task<Option<CloseCheck>> {
+pub fn close_check(store: &Entity<Store>, cx: &App) -> Task<Option<CloseCheck>> {
     let (reply, answer) = mpsc::channel();
     store.read(cx).post(Request::CloseCheck(reply));
     cx.background_executor().spawn(async move {

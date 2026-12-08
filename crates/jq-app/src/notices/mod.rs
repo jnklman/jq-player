@@ -2,6 +2,9 @@
 //! what the backend tells the operator, and the failures of commands, shown at the bottom right until dismissed (a
 //! warning goes after [`WARNING_TIME`]). A notice is kept as the backend sent it and worded when it is drawn, so it
 //! follows the language.
+//!
+//! Beyond the web UI: an info notice of the UI's own ([`Shelf::inform`], the update found at start), which stays until
+//! dismissed and carries a link ([`Link`]) to where its matter is dealt with.
 
 mod layer;
 mod text;
@@ -23,8 +26,16 @@ const SHOWN: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    Info,
     Warning,
     Error,
+}
+
+/// Where an info notice's link leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// The About dialog, which checks for and installs updates.
+    About,
 }
 
 /// What a shown notice says.
@@ -47,6 +58,8 @@ pub struct Shown {
     /// A newer notice with the same key takes its place.
     pub key: String,
     pub message: Message,
+    /// A link under the text: its label's key and where it leads.
+    pub link: Option<(&'static str, Link)>,
 }
 
 impl Shown {
@@ -97,6 +110,21 @@ impl Shelf {
         self.show(Level::Warning, format!("text:{key}:{id}"), Message::Text(key, args))
     }
 
+    /// Shows an info notice of the UI's own, the text of `key` with `args` and a link labelled by the text of
+    /// `label` (the same key again takes its place, whatever it says).
+    pub fn inform(
+        &mut self,
+        key: &'static str,
+        args: Vec<(&'static str, String)>,
+        link: Option<(&'static str, Link)>,
+    ) -> u64 {
+        let id = self.show(Level::Info, format!("info:{key}"), Message::Text(key, args));
+        if let Some(shown) = self.shown.last_mut() {
+            shown.link = link;
+        }
+        id
+    }
+
     /// Shows an error of the UI's own, the text of `key` (the same one again takes its place).
     pub fn fail_key(&mut self, key: &'static str) -> u64 {
         self.show(Level::Error, format!("text:{key}:"), Message::Text(key, Vec::new()))
@@ -118,7 +146,7 @@ impl Shelf {
         self.shown.retain(|other| other.key != key);
         let skip = (self.shown.len() + 1).saturating_sub(SHOWN);
         self.shown.drain(..skip);
-        self.shown.push(Shown { id, level, key, message });
+        self.shown.push(Shown { id, level, key, message, link: None });
         id
     }
 

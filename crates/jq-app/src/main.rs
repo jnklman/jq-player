@@ -4,6 +4,9 @@
 //!
 //! Usage: `jq-player [show file]`.
 
+// A release build is a window program on Windows: no console window opens with it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // GPUI's derives (`#[derive(IntoElement)]`) name the crate `gpui`; gpui-kit's documented alias.
 extern crate gpui_kit as gpui;
 
@@ -37,6 +40,7 @@ mod osc;
 mod panel_windows;
 mod panels;
 mod panes;
+mod paths;
 mod pick;
 mod preset_draft;
 mod problems;
@@ -49,6 +53,7 @@ mod sound_times;
 mod stopwatches;
 mod store;
 mod theme;
+mod update;
 mod waveform;
 mod welcome;
 mod widgets;
@@ -93,8 +98,19 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer, libraries, config } =
-            started;
+        let bridge::Started {
+            backend,
+            mailbox,
+            wake,
+            peaks,
+            registry,
+            writer,
+            offer,
+            libraries,
+            config,
+            check_updates,
+            ..
+        } = started;
         main_window::keep(config.map(|dir| dir.join(main_window::FILE)), writer.clone(), cx);
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
@@ -113,6 +129,7 @@ impl Root {
             store.library_import = library;
             store
         });
+        update::check_at_startup(check_updates, store.clone(), cx);
         let receiver = store.downgrade();
         cx.spawn(async move |_, cx| {
             while wake.recv().await.is_ok() {
@@ -289,7 +306,14 @@ impl Render for Root {
     }
 }
 
+/// The program's identity for the system: the Linux desktop entry's name (`jq-player.desktop`, the window's app id) and
+/// the Windows AppUserModelID; the Tauri builds' identifier.
+pub const APP_ID: &str = "jq-player";
+
 fn main() {
+    // A program the updater started again waits until the one it replaces has ended.
+    update::wait_for_previous();
+    paths::prepare();
     // A program already running takes this start's files and comes to the front; this start ends.
     let forwards = match single_instance::claim(&single_instance::Forwarded::this_start()) {
         single_instance::Claim::First(forwards) => Some(forwards),
@@ -307,7 +331,16 @@ fn main() {
     let started = bridge::start(jq_backend::startup::show_arg(std::env::args().skip(1), &cwd));
     let library = jq_backend::startup::library_arg(std::env::args().skip(1), &cwd);
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+        // Windows: the AppUserModelID the installers give the shortcuts, so the taskbar groups them with the window.
+        cx.set_app_identity(APP_ID, "jQ Player");
         gpui_kit::init(cx);
+        // Rendered previews of remote devices are only for this run.
+        let previews = started.previews.clone();
+        cx.on_app_quit(move |_| {
+            previews.clear();
+            async {}
+        })
+        .detach();
         panel_windows::find_overlays(cx);
         keys::bind_overlay_keys(cx);
         key_labels::init(cx);
@@ -331,6 +364,7 @@ fn main() {
             window_decorations: Some(WindowDecorations::Client),
             app_owns_titlebar_drag: true,
             window_min_size: Some(size(px(main_window::MIN_SIZE.0), px(main_window::MIN_SIZE.1))),
+            app_id: Some(APP_ID.into()),
             ..Default::default()
         };
         // The window opens on a later turn of the loop; without it there is nothing to show, so the app ends.

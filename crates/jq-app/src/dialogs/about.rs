@@ -5,26 +5,31 @@
 //! The licence data is `licenses.json` (made by `node scripts/licenses.mjs`), embedded and read off the UI thread the
 //! first time the dialog opens, as the web UI loaded it only then.
 //!
-//! Not here: the update check and its status line (jq-app has no updater yet).
+//! The update check is its button and status line (`update` module): checking, up to date, a newer version with
+//! "Install and restart", the download's progress, or why it failed.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DismissEvent, EventEmitter, Font, FontWeight, InteractiveText, MouseButton,
-    Pixels, Render, ScrollHandle, SharedString, StyledText, Subscription, TestSupportExt, TextRun,
-    UnderlineStyle, Window, div, img, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, Font, FontWeight,
+    InteractiveText, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, StyledText, Subscription,
+    TestSupportExt, TextRun, UnderlineStyle, Window, div, img, px, radians, rgb,
 };
 use serde::Deserialize;
 
-use crate::assets::APP_ICON;
+use crate::assets::{APP_ICON, Icon};
+use crate::errors::detail_text;
 use crate::i18n::t;
+use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, space, text};
+use crate::update::{UpdateState, Updater};
 use crate::widgets::{
     DialogView, HoverBar, baseline, close_button, dialog_body, dialog_box, dialog_footer, dialog_header,
-    ghost, hint, outline_content, primary, tracked,
+    ghost, hint, icon, outline, outline_content, primary, tracked,
 };
 
 /// Where the source code is (`SOURCE`).
@@ -79,6 +84,8 @@ enum Tab {
 }
 
 pub struct AboutDialog {
+    store: Entity<Store>,
+    updater: Entity<Updater>,
     tab: Tab,
     /// The package whose licence texts are unfolded (section, index).
     unfolded: Option<(usize, usize)>,
@@ -88,12 +95,14 @@ pub struct AboutDialog {
     scroll: ScrollHandle,
     bar: HoverBar,
     _activation: Subscription,
+    _updates: Subscription,
 }
 
 impl EventEmitter<DismissEvent> for AboutDialog {}
 
 impl AboutDialog {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let updater = Updater::global(cx);
         if LICENSES.get().is_none() {
             // About 1 MB of JSON: off the UI thread, once.
             let parse = cx.background_spawn(async {
@@ -106,6 +115,9 @@ impl AboutDialog {
             .detach();
         }
         Self {
+            _updates: cx.observe(&updater, |_, _, cx| cx.notify()),
+            store,
+            updater,
             tab: Tab::Gpl,
             unfolded: None,
             source_hovered: false,
@@ -120,6 +132,103 @@ impl AboutDialog {
                 }
             }),
         }
+    }
+
+    /// "Check for updates" (`variant="outline"`, `ml-auto shrink-0 self-start`), disabled while checking or
+    /// installing.
+    fn check_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = &self.updater.read(cx).state;
+        let busy = matches!(state, UpdateState::Checking | UpdateState::Installing(_));
+        let label = if *state == UpdateState::Checking { t!("update.checking") } else { t!("update.check") };
+        outline("about-update-check", !busy)
+            .flex_none()
+            .min_h(space(8.0))
+            .px(space(3.0))
+            .accessibility_label(label.clone())
+            .on_click(cx.listener(|_, _, _, cx| crate::update::check(cx).detach()))
+            .child(outline_content().child(label))
+    }
+
+    /// The update's status line above the head (`role="status"`), while there is something to say.
+    fn update_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.updater.read(cx).state.clone();
+        let spinner = |cx: &App| {
+            let spinner = icon(Icon::CircleNotch, px(16.0)).text_color(rgb(color::PRIMARY));
+            if cx.reduce_motion() {
+                spinner.into_any_element()
+            } else {
+                spinner
+                    .with_animation(
+                        "about-update-spin",
+                        Animation::new(Duration::from_secs(1)).repeat(),
+                        |icon, progress| icon.rotate(radians(progress * std::f32::consts::TAU)),
+                    )
+                    .into_any_element()
+            }
+        };
+        let (symbol, message, failed) = match &state {
+            UpdateState::Idle => return None,
+            UpdateState::Checking => (spinner(cx), t!("update.checking"), false),
+            UpdateState::Current => (
+                icon(Icon::CheckCircle, px(16.0)).text_color(rgb(color::GO)).into_any_element(),
+                t!("update.current"),
+                false,
+            ),
+            UpdateState::Available(version) => (
+                icon(Icon::ArrowCircleUp, px(16.0)).text_color(rgb(color::PRIMARY)).into_any_element(),
+                t!("update.available", version = version),
+                false,
+            ),
+            UpdateState::Installing(percent) => (
+                spinner(cx),
+                match percent {
+                    Some(percent) => t!("update.downloading", percent = percent),
+                    None => t!("update.installing"),
+                },
+                false,
+            ),
+            UpdateState::Failed(error) => {
+                (icon(Icon::Warning, px(16.0)).into_any_element(), detail_text(error), true)
+            }
+        };
+        let (foreground, border) =
+            if failed { (color::STOP_SOFT, color::STOP_LINE) } else { (color::FG_2, color::BORDER) };
+        let install = matches!(state, UpdateState::Available(_)).then(|| {
+            let store = self.store.clone();
+            primary("about-update-install")
+                .flex_none()
+                .min_h(space(8.0))
+                .px(space(3.0))
+                .accessibility_label(t!("update.install"))
+                .on_click(move |_, _, cx| crate::update::install(&store, cx))
+                .child(outline_content().child(t!("update.install")))
+        });
+        Some(
+            div()
+                .id("about-update")
+                .role(Role::Status)
+                .aria_value(message.clone())
+                .m(space(2.0))
+                .mb_0()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(space(3.0))
+                .rounded(crate::theme::radius::SM)
+                .border_1()
+                .border_color(rgb(border))
+                .bg(rgb(color::PANEL_2))
+                .px(space(4.0))
+                .py(space(2.0))
+                .text_size(px(13.0))
+                .line_height(px(13.0 * 1.5))
+                .text_color(rgb(foreground))
+                .child(div().flex_none().flex().child(symbol))
+                .child(div().min_w_0().flex_grow(1.0).child(message))
+                .children(install)
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     fn unhover_source(&mut self, cx: &mut Context<Self>) {
@@ -397,7 +506,14 @@ impl Render for AboutDialog {
             .border_b_1()
             .border_color(rgb(color::BORDER))
             .p(space(4.0))
-            .child(Self::title(window))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(space(4.0))
+                    .child(div().flex_1().min_w_0().child(Self::title(window)))
+                    .child(self.check_button(cx)),
+            )
             .child(self.license_text(cx))
             .child(
                 div()
@@ -438,6 +554,7 @@ impl Render for AboutDialog {
                         .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
                 ),
             )
+            .children(self.update_line(cx))
             .child(head)
             .child(body)
             .child(
@@ -473,11 +590,42 @@ mod tests {
         );
     }
 
+    fn open(cx: &mut TestAppContext) -> gpui_kit::WindowHandle<AboutDialog> {
+        crate::theme::init_test(cx);
+        let (tx, _) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        cx.add_window(|window, cx| AboutDialog::new(store, window, cx))
+    }
+
+    /// No status line until there is something to say; a newer version offers to install it, which a copy not
+    /// installed from a release refuses, saying why.
+    #[gpui_kit::test]
+    fn the_update_line_offers_and_refuses(cx: &mut TestAppContext) {
+        let window = open(cx);
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("about-update").is_none());
+            assert!(window.try_find("about-update-check").is_some());
+            let updater = Updater::global(cx);
+            updater.update(cx, |this, cx| {
+                this.state = UpdateState::Available("9.9.9".into());
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("about-update").is_some());
+            window.click("about-update-install", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("about-update-install").is_none());
+            assert!(matches!(Updater::global(cx).read(cx).state, UpdateState::Failed(_)));
+        })
+        .unwrap();
+    }
+
     /// The GPL first; the libraries tab lists the packages, a press unfolds one's licence texts and another folds it.
     #[gpui_kit::test]
     fn shows_the_gpl_and_unfolds_a_library(cx: &mut TestAppContext) {
-        crate::theme::init_test(cx);
-        let window = cx.add_window(AboutDialog::new);
+        let window = open(cx);
         cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);

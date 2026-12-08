@@ -1158,7 +1158,8 @@ ui_tab.updates = Updates
 ui_tab.updates_keywords = update version release github start internet aktualisierung
 ui_tab.check_updates = Beim Start nach Updates suchen
 ui_tab.updates_hint = Fragt wenige Sekunden nach dem Start bei GitHub nach dem neuesten Release. Es wird nichts ohne dein Zutun installiert (Über-Dialog).
-update.available_notice = jQ Player {version} ist verfügbar. Die Installation steht im Über-Dialog bereit.
+update.notice = jQ Player {version} ist verfügbar.
+update.notice_action = Details und Installation
 ui_tab.focus_hint = Tasten wirken nur, solange jQ Player den Fokus hat.
 
 # Waveform
@@ -1394,6 +1395,11 @@ error.update_writes_pending = Jetzt nicht: Einstellungen oder das Autosave werde
 error.update_portable = Dies ist die portable Version: Bitte die neue von der Release-Seite herunterladen und die Programmdatei damit ersetzen. Die Einstellungen bleiben im Ordner „jQ Player Data“ daneben.
 error.update_rpm = Diese Kopie wurde aus einem rpm-Paket installiert, das sich nicht selbst aktualisieren kann: Bitte die neue Version von Hand installieren oder das AppImage bzw. das deb-Paket von der Release-Seite verwenden, die sich selbst aktualisieren.
 error.update_not_bundled = Diese Kopie wurde nicht aus einem Release installiert (Entwicklungs-Build) und kann sich nicht selbst aktualisieren.
+error.update_no_download = Für dieses System gibt es keinen Download der neuen Version.
+error.update_bad_signature = Der Download ist nicht mit dem Release-Schlüssel signiert und wurde nicht installiert.
+error.update_wrong_format = Der Download ist kein Installationsprogramm der erwarteten Art.
+error.update_package_failed = Das Paket konnte nicht installiert werden (die Passwortabfrage wurde abgebrochen oder die Paketverwaltung ist gescheitert).
+error.update_too_large = Der Download ist größer, als ein Installationsprogramm sein kann.
 error.media_dir_not_found = Medienordner nicht gefunden: {path}
 error.file_manager_failed = Dateimanager konnte nicht geöffnet werden: {error}
 error.library_file = {path} kann nicht als Cue-Bibliothek verwendet werden: {error}

@@ -25,7 +25,7 @@ Status: **done** (ported, reviewed, committed), **partial** (the rest is listed)
 | Cue list | done | — |
 | Running cues | done | — |
 | Playhead cue | done | — |
-| Footer and notices | partial | Update notice (needs the updater) |
+| Footer and notices | done | — |
 | Stopwatches panel and dialog | done | — |
 | Inspector | done | — |
 | Waveform (inspector and dialog) | done | Compare on screen |
@@ -48,9 +48,6 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 
 ## Open items by region
 
-**Footer and notices**
-- The update notice comes with the updater.
-
 **Layout and windows**
 - Overlay windows on Linux (X11, `_NET_WM_STATE` above and skip-taskbar) are written but untried; on Wayland and
   macOS panel windows open as normal ones, as the web UI's do on Wayland.
@@ -65,9 +62,9 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 
 - Linux: most of the port was built and tried on Windows; Linux (file drop, pickers, keys, overlays, the
   single-instance socket) is less tried or not at all.
-- Packaging, together with the updater: installers (own NSIS, WiX, dpkg-deb, AppImage), updater (and the About
-  dialog's update check), embedding the remote page (now served from `remote/dist` or the Vite dev server), file
-  associations, changelog lines once it ships. The licence list is jq-app's own
+- Packaging: installers (own NSIS, WiX, dpkg-deb, AppImage), file associations, changelog lines once it ships. The
+  updater (`src/update/`), the portable build (`src/paths.rs`) and the remote page in the release program file are
+  done; installing an update is untried until there are packaged releases. The licence list is jq-app's own
   (`scripts/licenses.mjs`).
 - Accessibility beyond names and roles (screen reader check).
 - Re-measure resources with `jq-bench` (procedure in `spike/README.md`) every few regions.
@@ -98,6 +95,9 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
   character as before; GPUI's `opacity` fades layers separately (follow rows,
   overlays, dialog shadows); GPUI text is not selectable outside `SelectableText` (notices, error texts);
   Windows shows the move cursor for grab cursors.
+- **Updates:** the update found at start is an info notice (stays until dismissed) with a link to the About dialog,
+  not a warning that tells to go there; a development build does not look at start. The program finds out which
+  installer it came from by a marker the packaging writes into the program file (as Tauri's bundler did).
 - **Behaviour:** the disabled look is more uniform than the web UI's; with a menu open, a click on another trigger
   only closes it; dropdowns that fit on neither side stay on their side and scroll; the drag-and-drop gap is placed
   from row heights rather than SortableJS's swap rule; notices (also a panel window's refusals) show in the main

@@ -1160,7 +1160,8 @@ ui_tab.updates = Updates
 ui_tab.updates_keywords = update version release github start internet
 ui_tab.check_updates = Check for updates at startup
 ui_tab.updates_hint = Asks GitHub for the latest release a few seconds after the start. Nothing is installed without your say-so (About dialog).
-update.available_notice = jQ Player {version} is available. Install it from the About dialog.
+update.notice = jQ Player {version} is available.
+update.notice_action = Details and install
 ui_tab.focus_hint = Keys only work while jQ Player has the focus.
 
 # Waveform
@@ -1396,6 +1397,11 @@ error.update_writes_pending = Not now: settings or the autosave are still being 
 error.update_portable = This is the portable version: download the new one from the release page and replace the program file with it. The settings stay in the “jQ Player Data” folder next to it.
 error.update_rpm = This copy was installed from an rpm package, which cannot update itself: install the new version by hand, or use the AppImage or the deb package from the release page, which update themselves.
 error.update_not_bundled = This copy was not installed from a release (development build) and cannot update itself.
+error.update_no_download = The new version has no download for this system.
+error.update_bad_signature = The download is not signed with the release key and was not installed.
+error.update_wrong_format = The download is not an installer of the expected kind.
+error.update_package_failed = The package could not be installed (the password prompt was cancelled or the package manager failed).
+error.update_too_large = The download is larger than an installer can be.
 error.media_dir_not_found = Media folder not found: {path}
 error.file_manager_failed = The file manager could not be opened: {error}
 error.library_file = {path} cannot be used as a cue library: {error}

@@ -317,6 +317,18 @@ impl Store {
         cx.notify();
     }
 
+    /// Shows an info notice of the UI's own with a link (the update found at start); it stays until dismissed.
+    pub fn inform(
+        &mut self,
+        key: &'static str,
+        args: Vec<(&'static str, String)>,
+        link: (&'static str, crate::notices::Link),
+        cx: &mut Context<Self>,
+    ) {
+        self.notices.inform(key, args, Some(link));
+        cx.notify();
+    }
+
     /// Shows an error of the UI's own: the text of `key`, worded when drawn.
     pub fn fail_key(&mut self, key: &'static str, cx: &mut Context<Self>) {
         self.notices.fail_key(key);

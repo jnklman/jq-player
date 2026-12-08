@@ -16,6 +16,9 @@ path = "src/main.rs"
 [features]
 # The ASIO host (Windows; ASIO SDK in CPAL_ASIO_DIR).
 asio = ["jq-audio/asio"]
+# The portable program file: settings and caches in a "jQ Player Data" folder next to it, no self-update
+# (`src/paths.rs`).
+portable = []
 
 [dependencies]
 # Pins a matching set of published GPUI crates and brings gpui-component.
@@ -33,6 +36,16 @@ async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 uuid = "1.29.3"
+# The remote page inside the release program file (`bridge.rs`; a development build reads the folder). Already in the
+# tree through gpui-kit's assets.
+rust-embed = "8"
+# The updater (`src/update/`): HTTPS with rustls over ring and the system's certificates, the minisign signature of
+# what it downloads, the versions it compares.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+minisign-verify = "0.3.0"
+base64 = "0.22"
+semver = "1.0.28"
 
 # The system's file pickers with file types and a start folder (`pick.rs`; GPUI's cannot). On Linux the desktop
 # portal through ashpd (with the features GPUI already takes), elsewhere rfd. Each is already in the tree.
@@ -48,7 +61,8 @@ x11rb = "0.13"
 rfd = { version = "0.18", default-features = false }
 
 # What the keys type on the keyboard layout (`key_labels.rs`, as the Tauri app's); overlay
-# panel windows kept above other programs (`panel_windows/platform.rs`); the named pipe of `single_instance.rs`.
+# panel windows kept above other programs (`panel_windows/platform.rs`); the named pipe of `single_instance.rs`; the
+# installer the updater runs (`update/install.rs`).
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
@@ -58,8 +72,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
+# Signs the updater's test files with a key of their own.
+minisign = "0.10.0"

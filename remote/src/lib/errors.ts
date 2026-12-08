@@ -219,9 +219,9 @@ function commandErrorText(e: CommandError): string {
     case 'preview_placeholder':
       return t('notice.preview_placeholder');
     case 'update_check_failed':
-      return t('error.update_check_failed', { error: e.error });
+      return t('error.update_check_failed', { error: errorText(e.error) });
     case 'update_install_failed':
-      return t('error.update_install_failed', { error: e.error });
+      return t('error.update_install_failed', { error: errorText(e.error) });
     case 'update_busy':
       return t('error.update_busy');
     case 'update_locked':

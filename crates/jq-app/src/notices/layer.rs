@@ -7,12 +7,14 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, FontWeight, Render, Role, TestSupportExt, Window, deferred, div, px, rgb};
 
-use super::{Level, Shown};
+use super::{Level, Link, Shown};
 use crate::assets::Icon;
-use crate::i18n::t;
+use crate::dialogs::DialogKind;
+use crate::i18n::{t, translate};
 use crate::store::Store;
+use crate::theme::text;
 use crate::theme::{color, space};
-use crate::widgets::{button, icon};
+use crate::widgets::{button, icon, link};
 
 /// Above tooltips (200), menus and dialogs.
 const PRIORITY: usize = 300;
@@ -34,6 +36,7 @@ impl Notices {
 
     fn card(store: &Entity<Store>, notice: &Shown) -> impl IntoElement {
         let (foreground, border) = match notice.level {
+            Level::Info => (color::FG, color::BORDER),
             Level::Warning => (color::FADE_SOFT, color::FADE_LINE),
             Level::Error => (color::STOP_SOFT, color::STOP_LINE),
         };
@@ -41,6 +44,20 @@ impl Notices {
         let store = store.clone();
         let message = notice.text();
         let dismiss = t!("notices.dismiss");
+        // Follows the link and takes the notice away: what it says is dealt with there.
+        let follow = notice.link.map(|(label, to)| {
+            let store = store.clone();
+            link(format!("notice-link-{id}"), translate(label, &[]), text::arbitrary(13.0), true).on_click(
+                move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.dismiss(id, cx);
+                        match to {
+                            Link::About => store.open_dialog(DialogKind::About, cx),
+                        }
+                    })
+                },
+            )
+        });
         div()
             .id(("notice", id))
             .role(Role::Alert)
@@ -58,7 +75,17 @@ impl Notices {
             .text_size(px(13.0))
             .line_height(px(13.0 * 20.0 / 14.0))
             .text_color(rgb(foreground))
-            .child(div().min_w_0().flex_grow(1.0).child(message))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_grow(1.0)
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(space(1.0))
+                    .child(message)
+                    .children(follow),
+            )
             .child(
                 button(("dismiss", id), foreground, Some(color::ACCENT))
                     .size(space(6.0))
@@ -158,6 +185,44 @@ mod tests {
         })
         .unwrap();
         assert!(!shown(cx, window, error), "the close button dismisses");
+    }
+
+    /// An info notice (the update found at start) stays past a warning's time; its link opens the About dialog and
+    /// takes the notice away.
+    #[gpui_kit::test]
+    fn an_info_notice_stays_and_its_link_leads_on(cx: &mut TestAppContext) {
+        let (window, store, _rx) = layer(cx);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _watch = cx.update({
+            let opened = opened.clone();
+            |cx| {
+                cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+                    if matches!(event, crate::store::StoreEvent::OpenDialog(DialogKind::About)) {
+                        opened.set(true);
+                    }
+                })
+            }
+        });
+        store.update(cx, |store, cx| {
+            store.inform(
+                "update.notice",
+                vec![("version", "9.9.9".into())],
+                ("update.notice_action", Link::About),
+                cx,
+            )
+        });
+        let notice = store.read_with(cx, |store, _| store.notices.shown()[0].clone());
+        assert_eq!(notice.level, Level::Info);
+        assert_eq!(notice.text(), t!("update.notice", version = "9.9.9"));
+        cx.executor().advance_clock(WARNING_TIME + Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(shown(cx, window, notice.id), "an info notice stays");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(ElementId::Name(format!("notice-link-{}", notice.id).into()), cx);
+        })
+        .unwrap();
+        assert!(opened.get(), "the link opens the About dialog");
+        assert!(!shown(cx, window, notice.id), "following the link dismisses");
     }
 
     /// A refused request is shown as an error notice, however it was sent.

@@ -211,6 +211,7 @@ fn create(
         } else {
             WindowBackgroundAppearance::Opaque
         },
+        app_id: Some(crate::APP_ID.into()),
         ..Default::default()
     };
     let store = store.clone();
