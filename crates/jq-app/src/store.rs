@@ -103,6 +103,8 @@ pub enum StoreEvent {
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
+    /// The Menu key: the cue list opens its context menu at the selected cue.
+    CueMenu,
     /// Open this dialog (the main view does, on the window's dialog host).
     OpenDialog(DialogKind),
     /// A question waits in [`Store::asked`] (the main view puts it on its dialog host).

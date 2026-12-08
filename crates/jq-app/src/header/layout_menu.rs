@@ -3,7 +3,7 @@
 //! choice is stored at once with the machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout"
 //! lets the panels be moved by their titles ([`workspace::set_editing`]).
 //!
-//! Where overlays are not offered ([`panel_windows::OVERLAYS`]), the overlay choice is left out and an overlay of
+//! Where overlays are not offered ([`panel_windows::overlays`]), the overlay choice is left out and an overlay of
 //! the layout shows as the normal window it opens as.
 
 use gpui_kit::{Anchor, App, Entity};
@@ -44,13 +44,13 @@ pub fn choice_enabled(layout: &Layout, id: PanelId, choice: Placement) -> bool {
 
 /// The choices offered (`placements`): without overlays, none.
 fn choices() -> impl Iterator<Item = Placement> {
-    Placement::ALL.into_iter().filter(|choice| *choice != Placement::Overlay || panel_windows::OVERLAYS)
+    Placement::ALL.into_iter().filter(|choice| *choice != Placement::Overlay || panel_windows::overlays())
 }
 
 /// Where the panel shows as being (`shown`): without overlays, an overlay of the layout opens as a normal window.
 fn shown(layout: &Layout, id: PanelId) -> Placement {
     match layout.placement(id) {
-        Placement::Overlay if !panel_windows::OVERLAYS => Placement::Window,
+        Placement::Overlay if !panel_windows::overlays() => Placement::Window,
         placement => placement,
     }
 }
@@ -139,8 +139,8 @@ mod tests {
     fn an_overlay_is_offered_only_where_there_are_overlays() {
         let mut layout = default_layout(Mode::Show);
         layout.place(PanelId::Active, Placement::Overlay);
-        let expected = if panel_windows::OVERLAYS { Placement::Overlay } else { Placement::Window };
+        let expected = if panel_windows::overlays() { Placement::Overlay } else { Placement::Window };
         assert_eq!(shown(&layout, PanelId::Active), expected);
-        assert_eq!(choices().any(|choice| choice == Placement::Overlay), panel_windows::OVERLAYS);
+        assert_eq!(choices().any(|choice| choice == Placement::Overlay), panel_windows::overlays());
     }
 }

@@ -35,15 +35,25 @@ uuid = "1.29.3"
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
 raw-window-handle = "0.6"
 url = "2"
+# Overlay panel windows on X11 (`panel_windows/platform.rs`): the window manager's "above" and "skip taskbar" states.
+# Already in the tree through GPUI's X11 backend.
+x11rb = "0.13"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
 
 # Which key types a character on the keyboard layout (`keys::chord_of`), as the Tauri app's `key_labels.rs`; overlay
-# panel windows kept above other programs (`panel_windows/platform.rs`).
+# panel windows kept above other programs (`panel_windows/platform.rs`); the named pipe of `single_instance.rs`.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }

@@ -6,6 +6,10 @@
 //! device an OSC preset sends to and "Insert". Up and Down move through the list from the search field, Enter
 //! inserts, as does a double click.
 //!
+//! The keyboard path differs from the web UI's, where Tab stops at the (hidden) star of every row and never at the
+//! list: here the list is one Tab stop (Up, Down, Home, End move the pick in it, Enter inserts; the picked row shows
+//! the ring), and only the picked row's star follows it.
+//!
 //! Recently used is the scope at first once there are some; the first preset shown is picked whenever the picked
 //! one is not shown. Show mode locks inserting (with its tooltip), as do parameters that cannot be used.
 
@@ -41,8 +45,8 @@ use crate::library::{
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, Tip, TipExt, button, close_button, dialog_box, dialog_header, ghost, hint, icon,
-    keyboard_input, outline_content, primary, scroll_scope, smooth_wheel, text_input,
+    DialogView, HoverBar, Tip, TipExt, button, close_button, dialog_box, dialog_header, focus_outline, ghost,
+    hint, icon, keyboard_input, outline_content, primary, scroll_scope, smooth_wheel, text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
 
@@ -80,6 +84,8 @@ pub struct LibraryDialog {
     hovered: Option<PresetKey>,
     /// The stars' focus handles, so a star reached with Tab shows.
     stars: HashMap<(Uuid, String), FocusHandle>,
+    /// The list of presets: one Tab stop.
+    list_focus: FocusHandle,
     close: FocusHandle,
     nav: (ScrollHandle, HoverBar),
     list: (ScrollHandle, HoverBar),
@@ -163,6 +169,7 @@ impl LibraryDialog {
             inserting: false,
             hovered: None,
             stars: HashMap::new(),
+            list_focus: cx.focus_handle().tab_stop(true),
             close: cx.focus_handle(),
             nav: Default::default(),
             list: Default::default(),
@@ -257,25 +264,36 @@ impl LibraryDialog {
         });
     }
 
-    /// Up and Down move through the list (from the search field, or anywhere in the dialog that leaves them).
+    /// Up and Down move through the list (from the search field, or anywhere in the dialog that leaves them); in the
+    /// list, Home and End go to its ends and Enter inserts.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &e.keystroke;
-        let by: isize = match keys.key.as_str() {
-            "down" => 1,
-            "up" => -1,
-            _ => return,
-        };
         if keys.modifiers.modified() {
+            return;
+        }
+        let in_list = self.list_focus.is_focused(window);
+        if in_list && keys.key == "enter" {
+            cx.stop_propagation();
+            window.prevent_default();
+            self.insert(window, cx);
             return;
         }
         let shown = Shown::of(self.store.read(cx));
         let list = self.shown(&shown, cx);
+        let last = list.len() as isize - 1;
+        let at = self.picked_in(&list).map_or(-1, |(at, _)| at as isize);
+        let next = match keys.key.as_str() {
+            "down" => at + 1,
+            "up" => at - 1,
+            "home" if in_list => 0,
+            "end" if in_list => last,
+            _ => return,
+        };
         if list.is_empty() {
             return;
         }
         cx.stop_propagation();
-        let at = self.picked_in(&list).map_or(-1, |(at, _)| at as isize);
-        let next = (at + by).clamp(0, list.len() as isize - 1) as usize;
+        let next = next.clamp(0, last) as usize;
         self.pick(list.get(next), window, cx);
         self.list.0.scroll_to_item(next);
     }
@@ -458,8 +476,10 @@ impl LibraryDialog {
                 .collect::<Vec<_>>()
                 .join(" · ");
         let muted = rgb(color::MUTED_FOREGROUND);
+        // Only the picked row's star is a Tab stop: it follows the list.
         let star = ghost(("library-star", at), true)
             .track_focus(&star_focus)
+            .tab_stop(picked)
             .toggled(favorite)
             .accessibility_label(star_label.clone())
             .flex_none()
@@ -483,8 +503,10 @@ impl LibraryDialog {
             .with_tip(Tip::new(star_label));
         let glyph = type_icon(entry.cue_type()).unwrap_or(Icon::Books);
         let hovered_key = key.clone();
+        let ring = picked && self.list_focus.is_focused(window) && keyboard_input(cx);
         div()
             .id(("library-preset", at))
+            .relative()
             .role(Role::ListBoxOption)
             .aria_selected(picked)
             .aria_label(preset_title(entry.preset(), &Values::new()))
@@ -533,6 +555,7 @@ impl LibraryDialog {
                     .child(div().truncate().text(text::arbitrary(11.0)).text_color(muted).child(origin)),
             )
             .child(star)
+            .children(ring.then(|| focus_outline(radius::SM, -2.0).id("library-preset-ring").test_support()))
             .test_support()
             .into_any_element()
     }
@@ -806,6 +829,8 @@ impl Render for LibraryDialog {
             .id("library-presets")
             .role(Role::ListBox)
             .aria_label(t!("library.presets"))
+            .test_support()
+            .track_focus(&self.list_focus)
             .flex()
             .flex_col()
             .p(space(1.0))
@@ -955,6 +980,48 @@ mod tests {
             assert!(window.try_find("library-pick").is_some(), "nothing picked");
         })
         .unwrap();
+    }
+
+    /// Tab goes from the search field to the list (one stop, whatever its length), then to the picked row's star
+    /// only; in the list Up, Down, End move the pick, with the ring on the picked row, and Enter inserts.
+    #[gpui_kit::test]
+    fn the_list_is_one_tab_stop(cx: &mut TestAppContext) {
+        let (window, requests) = dialog(cx, false);
+        let (search, list) = window
+            .update(cx, |dialog, _, cx| (dialog.query.read(cx).focus_handle(cx), dialog.list_focus.clone()))
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.focus(&search, cx);
+            window.render_frame(cx);
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert!(list.is_focused(window), "the list follows the search field");
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(("library-star", 0usize)).focused(), Some(true), "the picked row's star");
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_ne!(window.find(("library-star", 1usize)).focused(), Some(true), "no other row's star");
+            window.focus(&list, cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let second = picked(window, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.press("end", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let last = picked(window, cx);
+        assert_ne!(second, last, "End goes to the last preset");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert!(requests.try_iter().any(|request| matches!(request, Request::Edit(..))), "Enter inserts");
+        cx.run_until_parked();
     }
 
     /// Show mode: nothing can be inserted.

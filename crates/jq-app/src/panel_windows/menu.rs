@@ -11,7 +11,7 @@ use gpui_kit::{
     Subscription, TestSupportExt, Window, div, px, rgb,
 };
 
-use super::OVERLAYS;
+use super::overlays;
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::layout::{MIN_OPACITY, Placement};
@@ -112,9 +112,9 @@ impl Render for WindowMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, store) = (self.id, self.store.clone());
         let detached = self.store.read(cx).layout.window(id).cloned();
-        let overlay = OVERLAYS && detached.as_ref().is_some_and(|window| window.overlay);
+        let overlay = overlays() && detached.as_ref().is_some_and(|window| window.overlay);
         let opacity = detached.map_or(1.0, |window| window.opacity);
-        let kinds = OVERLAYS.then(|| {
+        let kinds = overlays().then(|| {
             let store = store.clone();
             toggle_group_with(
                 "window-kind",

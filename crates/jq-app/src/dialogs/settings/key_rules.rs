@@ -88,13 +88,13 @@ pub fn keys_of(keys: &[KeyBinding], action: ControlAction) -> Vec<Chord> {
 }
 
 /// `isFixed`: the app keeps `chord` for itself. A fixed key with Ctrl is a letter (as on the key, whatever its
-/// place); one without is a place on the keyboard.
+/// place); one without is a place on the keyboard, with or without Shift unless it is fixed only with Shift.
 pub fn is_fixed(chord: &Chord, fixed: &[Chord]) -> bool {
     fixed.iter().any(|key| {
         if key.ctrl {
             chord.ctrl && !chord.alt && key_label(chord).to_lowercase() == key.label
         } else {
-            !chord.ctrl && !chord.alt && chord.code == key.code
+            !chord.ctrl && !chord.alt && chord.code == key.code && (!key.shift || chord.shift)
         }
     })
 }
@@ -244,6 +244,9 @@ mod tests {
         assert_eq!((bound.keys, bound.fixed), (keys.clone(), Some(ctrl_s)));
         assert!(is_fixed(&key("Escape"), &fixed_keys()));
         assert!(!is_fixed(&Chord { alt: true, ..key("Escape") }, &fixed_keys()));
+        assert!(is_fixed(&key("ContextMenu"), &fixed_keys()));
+        assert!(is_fixed(&Chord { shift: true, ..key("F10") }, &fixed_keys()));
+        assert!(!is_fixed(&key("F10"), &fixed_keys()), "plain F10 is free");
     }
 
     #[test]

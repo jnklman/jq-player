@@ -42,6 +42,11 @@ const de: Record<MessageKey, string> = {
   'leave.running.other': 'Es laufen noch {count} Cues.',
   'leave.imports.one': 'Eine Datei wird noch in den Medienordner kopiert; ihr Cue hätte dann keine Datei.',
   'leave.imports.other': '{count} Dateien werden noch in den Medienordner kopiert; ihre Cues hätten dann keine Datei.',
+  'leave.writes_pending_title': 'Wird noch geschrieben',
+  'leave.writes_pending':
+    'Einstellungen oder das Autosave werden noch geschrieben, aber der Datenträger antwortet nicht. Wird jetzt beendet, gehen diese Änderungen womöglich verloren.',
+  'leave.keep_waiting': 'Weiter warten',
+  'leave.quit_now': 'Jetzt beenden',
   'leave.dirty': 'Die Show hat ungespeicherte Änderungen.',
   // Unsaved changes in a dialog
   'unsaved.title': 'Ungespeicherte Änderungen übernehmen?',

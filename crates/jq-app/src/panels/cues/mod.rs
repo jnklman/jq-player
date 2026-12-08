@@ -214,6 +214,9 @@ impl RowDrag {
     }
 }
 
+/// How far right of the rows' left edge the Menu key's context menu opens: past the colour stripe and the handle.
+const MENU_INSET: Pixels = px(32.0);
+
 pub struct CueList {
     store: Entity<Store>,
     toolbar: Entity<Toolbar>,
@@ -249,6 +252,8 @@ pub struct CueList {
     drops: u64,
     /// Where the rows were drawn (window).
     rows_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The Menu key was pressed: the context menu opens at the selected cue with the next frame.
+    menu_key: bool,
     hooks: Hooks,
     _subscriptions: Vec<Subscription>,
 }
@@ -258,11 +263,20 @@ impl CueList {
         let toolbar = cx.new(|cx| Toolbar::new(store.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.subscribe(&store, |this, _, event, cx| {
-                if let StoreEvent::Reveal(id, how) = event {
+            cx.subscribe(&store, |this, store, event, cx| match event {
+                StoreEvent::Reveal(id, how) => {
                     this.reveal = Some((*id, *how));
                     cx.notify();
                 }
+                // The selected cue's row is shown first, so the menu opens beside it.
+                StoreEvent::CueMenu => {
+                    if let Some(id) = store.read(cx).selection.selected {
+                        this.reveal = Some((id, Scroll::Instant));
+                    }
+                    this.menu_key = true;
+                    cx.notify();
+                }
+                _ => {}
             }),
             // The window lost the focus (Alt+Tab): no release comes, so the drag ends here, moving nothing.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -295,6 +309,7 @@ impl CueList {
             dropped: None,
             drops: 0,
             rows_bounds: Rc::default(),
+            menu_key: false,
             hooks: Hooks { store, grab, suppress_click: Rc::default() },
             _subscriptions: subscriptions,
         }
@@ -362,6 +377,20 @@ impl CueList {
             - f32::from(self.rows_bounds.get().size.height);
         self.glider.borrow_mut().cancel();
         self.list.set_offset(point(self.list.offset().x, px(-to.clamp(0.0, most.max(0.0)))));
+    }
+
+    /// Where the Menu key opens the context menu: under the selected cue's row, past its colour stripe and handle;
+    /// without one shown, at the top of the list.
+    fn menu_point(&self, cx: &Context<Self>) -> Point<Pixels> {
+        let rows = self.rows_bounds.get();
+        let x = rows.origin.x + MENU_INSET;
+        let store = self.store.read(cx);
+        let row = store.show.as_ref().zip(self.places.as_ref()).and_then(|(show, places)| {
+            let shown = places.shown.get(show.position(store.selection.selected?)?).copied().flatten()?;
+            Some(places.tops[shown] + places.height(shown) - self.scrolled())
+        });
+        let y = row.map_or(Pixels::ZERO, |bottom| px(bottom).clamp(Pixels::ZERO, rows.size.height));
+        point(x, rows.origin.y + y)
     }
 
     /// A press on the handle of `id`'s row: a drag once the pointer travels (edit mode).
@@ -982,8 +1011,10 @@ impl Render for CueList {
         let header = rows::header(window);
         // The context menu, in edit mode only, over the header, the rows and the empty list.
         let menu_store = self.store.clone();
+        let open_at = std::mem::take(&mut self.menu_key).then(|| self.menu_point(cx));
         let area = context_menu("cue-menu", move |menu, _, cx| menu::cue_menu(menu, &menu_store, cx))
             .enabled(editing)
+            .open_at(open_at)
             .relative()
             .flex()
             .flex_col()
@@ -1285,6 +1316,29 @@ mod tests {
             _ => false,
         });
         assert!(copied, "Copy copies the cue right-clicked");
+    }
+
+    /// The Menu key opens the menu under the selected cue's row, past its stripe and handle, with the focus in it.
+    #[gpui_kit::test]
+    fn the_menu_key_opens_the_cue_menu_at_the_selected_cue(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        let (store, window, _rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("cue", 1usize), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        store.update(cx, |_, cx| cx.emit(StoreEvent::CueMenu));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let row = window.find(("cue", 1usize)).bounds();
+            let menu = window.find("menu").bounds();
+            assert_eq!(menu.left(), row.left() + MENU_INSET + px(2.0), "{menu:?}");
+            assert_eq!(menu.top(), row.bottom(), "under the row: {menu:?}");
+        })
+        .unwrap();
     }
 
     /// In show mode a right click neither opens a menu nor changes the selection.

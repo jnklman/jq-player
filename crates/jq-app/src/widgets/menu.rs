@@ -1167,6 +1167,8 @@ pub struct ContextMenu {
     enabled: bool,
     build: Builder,
     base: Div,
+    /// Open at this point this frame ([`ContextMenu::open_at`]).
+    open_at: Option<Point<Pixels>>,
 }
 
 /// A [`ContextMenu`] area; style it and give it its children as a `div`.
@@ -1174,10 +1176,17 @@ pub fn context_menu(
     id: impl Into<ElementId>,
     build: impl Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu + 'static,
 ) -> ContextMenu {
-    ContextMenu { id: id.into(), enabled: true, build: Rc::new(build), base: div() }
+    ContextMenu { id: id.into(), enabled: true, build: Rc::new(build), base: div(), open_at: None }
 }
 
 impl ContextMenu {
+    /// Opens the menu at `at` (window coordinates) as if right-clicked there: the Menu key's way in. Given for one
+    /// frame only.
+    pub fn open_at(mut self, at: Option<Point<Pixels>>) -> Self {
+        self.open_at = at;
+        self
+    }
+
     /// Whether a right click opens the menu (`disabled` on the trigger); turned off, an open one closes.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -1292,6 +1301,11 @@ impl RenderOnce for ContextMenu {
                 state.menu = None;
                 state.moving = false;
             });
+        }
+        if let Some(at) = self.open_at.filter(|_| self.enabled) {
+            let (state, build) = (state.clone(), self.build.clone());
+            // Not while the frame is being built: opening focuses the menu and listens for its closing.
+            window.defer(cx, move |window, cx| open_context(&state, &build, at, window, cx));
         }
         let open = state.read(cx).menu.clone();
         let (build, enabled) = (self.build, self.enabled);

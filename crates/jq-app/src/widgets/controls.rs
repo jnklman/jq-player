@@ -341,7 +341,7 @@ pub(crate) fn scrim(corners: Corners<Pixels>, border: Edges<Pixels>) -> super::L
 }
 
 /// [`focus_ring`] around a box with `radius` corners and no border.
-pub(super) fn focus_outline(radius: Pixels, offset: f32) -> Div {
+pub fn focus_outline(radius: Pixels, offset: f32) -> Div {
     focus_ring(Corners::all(radius), Edges::default(), offset)
 }
 

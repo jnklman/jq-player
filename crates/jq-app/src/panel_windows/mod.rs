@@ -37,8 +37,20 @@ pub const MIN_SIZE: (f32, f32) = (200.0, 120.0);
 /// The part of a window at its top left (its title row) that must lie on a screen for a stored position to be used.
 const GRIP: (f32, f32) = (120.0, 32.0);
 
-/// Whether overlays can be offered here (`WindowSupport::overlay`).
-pub const OVERLAYS: bool = cfg!(windows);
+/// Whether overlays can be offered here (`WindowSupport::overlay`): on Windows, and on Linux where the windows are
+/// X11's (also under XWayland), decided at start ([`find_overlays`]).
+static OVERLAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Whether overlays can be offered here ([`OVERLAYS`]); before the start decided, as on Windows.
+pub fn overlays() -> bool {
+    *OVERLAYS.get().unwrap_or(&cfg!(windows))
+}
+
+/// Decides at start whether overlays can be offered: GPUI's windows on Linux are X11's or Wayland's.
+pub fn find_overlays(cx: &App) {
+    let x11 = cfg!(target_os = "linux") && cx.compositor_name() == "X11";
+    let _ = OVERLAYS.set(cfg!(windows) || x11);
+}
 
 /// The app's windows: the main window and the open panel windows.
 #[derive(Default)]
@@ -105,7 +117,7 @@ fn wanted(store: &Store) -> Vec<(PanelId, bool)> {
     if store.show.is_none() {
         return Vec::new();
     }
-    store.layout.windows.iter().map(|window| (window.panel, window.overlay && OVERLAYS)).collect()
+    store.layout.windows.iter().map(|window| (window.panel, window.overlay && overlays())).collect()
 }
 
 /// Makes the panel windows match the store's layout: opens missing ones where they were (`main_display`: where a

@@ -43,6 +43,7 @@ mod rich_text;
 mod running;
 mod selection;
 mod shows;
+mod single_instance;
 mod sound_times;
 mod stopwatches;
 mod store;
@@ -197,6 +198,42 @@ impl Root {
     }
 }
 
+impl Root {
+    /// What a second start handed over (`second_instance`): a library file is shown to be installed, the window comes
+    /// to the front, a show file is opened in place of the open show (asking first as opening does).
+    fn forwarded(
+        &mut self,
+        forwarded: single_instance::Forwarded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = forwarded.library() {
+            self.store.update(cx, |store, cx| {
+                store.library_import = Some(path);
+                cx.notify();
+            });
+            dialogs::open(dialogs::DialogKind::LibraryImport, &self.store, &self.base.dialogs, window, cx);
+        }
+        window.activate_window();
+        if let Some(path) = forwarded.show() {
+            shows::open_show_file(&self.store, path, window, cx);
+        }
+    }
+}
+
+/// Hands what a second start handed over to the main window ([`Root::forwarded`]).
+fn forward_to_main(forwarded: single_instance::Forwarded, cx: &mut App) {
+    let Some(main) = panel_windows::main_window(cx).and_then(|main| main.downcast::<gpui_kit::base::Root>())
+    else {
+        return;
+    };
+    let _ = main.update(cx, |root, window, cx| {
+        if let Ok(view) = root.view().clone().downcast::<Root>() {
+            view.update(cx, |view, cx| view.forwarded(forwarded, window, cx));
+        }
+    });
+}
+
 /// Runs a key that belongs to the main window, pressed in another window (`runInMain`): the main window comes to the
 /// front for the ones that pick a file.
 pub fn run_in_main(key: Key, cx: &mut App) {
@@ -246,11 +283,25 @@ impl Render for Root {
 }
 
 fn main() {
+    // A program already running takes this start's files and comes to the front; this start ends.
+    let forwards = match single_instance::claim(&single_instance::Forwarded::this_start()) {
+        single_instance::Claim::First(forwards) => Some(forwards),
+        single_instance::Claim::Forwarded => return,
+        single_instance::Claim::Unreachable(error) => {
+            eprintln!("jQ Player is already running but does not answer: {error}");
+            std::process::exit(1);
+        }
+        single_instance::Claim::Alone(error) => {
+            eprintln!("could not check for another running jQ Player: {error}");
+            None
+        }
+    };
     let cwd = std::env::current_dir().unwrap_or_default();
     let started = bridge::start(jq_backend::startup::show_arg(std::env::args().skip(1), &cwd));
     let library = jq_backend::startup::library_arg(std::env::args().skip(1), &cwd);
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        panel_windows::find_overlays(cx);
         keys::bind_overlay_keys(cx);
         theme::load_fonts(cx);
         theme::style_components(cx);
@@ -285,6 +336,13 @@ fn main() {
             if let Err(error) = opened.await {
                 eprintln!("could not open the window: {error:#}");
                 cx.update(|cx| cx.quit());
+                return;
+            }
+            // Later starts, once the window is there to take them.
+            if let Some(forwards) = forwards {
+                while let Ok(forwarded) = forwards.recv().await {
+                    cx.update(|cx| forward_to_main(forwarded, cx));
+                }
             }
         })
         .detach();
@@ -1048,7 +1106,7 @@ mod tests {
         use crate::layout::Placement;
         use crate::panels::PanelId;
 
-        if !panel_windows::OVERLAYS {
+        if !panel_windows::overlays() {
             return;
         }
         let (main, store, rx) = open(cx);

@@ -95,6 +95,8 @@ pub enum Key {
     /// Deletes the selected cues (edit mode).
     Delete,
     FocusGoto,
+    /// The Menu key or Shift+F10 (edit mode): the cue list's context menu, at the selected cue.
+    CueMenu,
     Copy,
     Cut,
     /// `linked` with Shift.
@@ -175,6 +177,8 @@ pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
         free("up", LIBRARY_SEARCH),
         free("down", LIBRARY_SEARCH),
     ]);
+    // Tab leaves the rich-text editor rather than typing a tab.
+    crate::widgets::rich_text_keys(cx);
 }
 
 /// What the window does with `press`, if it takes the key; `None` leaves it to the focused element. The fixed keys
@@ -273,6 +277,10 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         } else {
             now.selected.map(|cue| Key::Step(Action::StopCue(cue)))
         };
+    }
+    // The context menu's fixed keys (`jq_core::keys::fixed_keys`): the Menu key, also with Shift, and Shift+F10.
+    if plain && (keystroke.key == "menu" || (modifiers.shift && keystroke.key == "f10")) {
+        return (editing && !now.in_dialog).then_some(Key::CueMenu);
     }
     // Cue hotkeys come last.
     let Some(bound) = bound else {
@@ -641,7 +649,24 @@ mod tests {
         assert_eq!(take("v", Some(cue)), Some(Key::Step(Action::VolumeUp(cue))));
         assert_eq!(take("delete", Some(cue)), Some(Key::Step(Action::StopCue(cue))));
         assert_eq!(take("ctrl-g", None), Some(Key::FocusGoto));
+        assert_eq!(take("menu", Some(cue)), None, "no context menu in show mode");
         assert!(Key::Step(Action::VolumeUp(cue)).repeats() && !Key::Act(Action::Go).repeats());
+    }
+
+    /// The Menu key and Shift+F10 open the cue list's context menu in edit mode, not behind a dialog; plain F10 does
+    /// not.
+    #[test]
+    fn the_context_menu_keys() {
+        let keys = default_keys();
+        let take = |name, in_dialog| {
+            let now = Situation { in_dialog, ..situation(Mode::Edit, Focused::Control, &keys) };
+            global_key(&press(name), &now)
+        };
+        assert_eq!(take("menu", false), Some(Key::CueMenu));
+        assert_eq!(take("shift-menu", false), Some(Key::CueMenu));
+        assert_eq!(take("shift-f10", false), Some(Key::CueMenu));
+        assert_eq!(take("f10", false), None);
+        assert_eq!(take("menu", true), None);
     }
 
     #[test]

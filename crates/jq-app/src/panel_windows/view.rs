@@ -18,7 +18,7 @@ use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, KeyDownEvent, Subscription, Window, div, rgb};
 
-use super::{OVERLAYS, menu, title};
+use super::{menu, overlays, title};
 use crate::dialogs::{self, Take};
 use crate::header::window_controls::{Close, WindowButton, controls};
 use crate::layout::Placement;
@@ -51,7 +51,7 @@ fn back_to_main(store: &Entity<Store>, id: PanelId, window: &mut Window, cx: &mu
 
 /// Whether panel `id`'s window is an overlay now.
 fn overlay(store: &Store, id: PanelId) -> bool {
-    OVERLAYS && store.layout.window(id).is_some_and(|window| window.overlay)
+    overlays() && store.layout.window(id).is_some_and(|window| window.overlay)
 }
 
 impl PanelWindow {

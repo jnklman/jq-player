@@ -192,6 +192,7 @@ impl WindowBase {
             Key::Move(to, extend) => store.move_selection(to, extend, cx),
             Key::Delete => commands::remove(store, false, cx),
             Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
+            Key::CueMenu => cx.emit(StoreEvent::CueMenu),
             Key::Copy => commands::copy(store, cx),
             Key::Cut => commands::remove(store, true, cx),
             Key::Paste(linked) => commands::paste(store, linked, cx),

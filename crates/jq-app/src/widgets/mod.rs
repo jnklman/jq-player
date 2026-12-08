@@ -14,6 +14,7 @@ mod mark_list;
 mod menu;
 mod midi;
 mod popover;
+mod resize_grip;
 mod reveal;
 mod rich_text_field;
 mod scroll;
@@ -29,9 +30,9 @@ pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, clear_outline, clear_outline_content, colour_transition, destructive, eased,
-    field_focus_visible, ghost, ghost_with, grouped, icon_button, keyboard_input, link, outline,
-    outline_content, outline_icon, pill, pill_button, pointer_pressed, primary, switch, toggle_group,
-    toggle_group_with, track_input,
+    field_focus_visible, focus_outline, ghost, ghost_with, grouped, icon_button, keyboard_input, link,
+    outline, outline_content, outline_icon, pill, pill_button, pointer_pressed, primary, switch,
+    toggle_group, toggle_group_with, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, close_button, dialog_body,
@@ -52,7 +53,7 @@ pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 /// How long a surface takes to open or close (`duration-100`), for tests to let it run.
 #[cfg(test)]
 pub use reveal::DURATION as MOTION;
-pub use rich_text_field::RichTextField;
+pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
 pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};

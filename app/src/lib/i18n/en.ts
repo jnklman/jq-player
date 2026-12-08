@@ -42,6 +42,11 @@ const en = {
   'leave.imports.one': 'A file is still being copied to the media folder; its cue would then have no file.',
   'leave.imports.other':
     '{count} files are still being copied to the media folder; their cues would then have no file.',
+  'leave.writes_pending_title': 'Still writing',
+  'leave.writes_pending':
+    'Settings or the autosave are still being written, but the disk does not respond. Quitting now may lose these changes.',
+  'leave.keep_waiting': 'Keep waiting',
+  'leave.quit_now': 'Quit now',
   'leave.dirty': 'The show has unsaved changes.',
   // Unsaved changes in a dialog
   'unsaved.title': 'Apply unsaved changes?',

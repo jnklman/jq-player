@@ -7,7 +7,14 @@
 //! are drawn. Its own frame is off (`appearance(false)`): gpui-component's input draws its focus border on every
 //! focus and cannot be told otherwise, so the box around it draws the web UI's (`rounded-lg border border-input
 //! bg-background`) and its ring only where the keyboard brought the focus, as on the other text fields. The padding
-//! (`px-2.5 py-2`) is the editor's own at its default size, inside its scroll area.
+//! (`px-2.5 py-2`) is the editor's own at its default size, inside its scroll area. The grip in its corner makes the
+//! box taller (`resize-y`, [`super::resize_grip`]), never shorter than it starts (the web UI's can shrink it); the
+//! height lasts as long as the field.
+//!
+//! Tab and Shift+Tab move the focus on, as in every other field, instead of typing a tab: gpui-component binds Tab to
+//! `IndentInline` in its inputs, which a multi-line one takes; the editor's own key context binds them to
+//! [`NextControl`]/[`PreviousControl`] ([`bind_keys`]), which hand on to gpui-base Root's Tab, keeping a dialog's
+//! focus trap.
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -21,12 +28,34 @@ use gpui_kit::{
 };
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
+use super::resize_grip::{Resizable, resize_grip};
 use super::reveal_focus;
 use super::{HoverBar, Tip, TipExt, grouped, icon, layered, outline, sends_on_blur, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::rich_text::{Format, editor_highlights, toggle_format};
 use crate::theme::{color, radius, space, text};
+
+gpui_kit::actions!(rich_text, [NextControl, PreviousControl]);
+
+/// The key context around the editor.
+const CONTEXT: &str = "RichTextField";
+
+/// Binds Tab and Shift+Tab in the editor to moving the focus (after `gpui_kit::init`, whose bindings these outrank).
+pub fn bind_keys(cx: &mut App) {
+    let input = format!("{CONTEXT} > Input");
+    cx.bind_keys([
+        gpui_kit::KeyBinding::new("tab", NextControl, Some(&input)),
+        gpui_kit::KeyBinding::new("shift-tab", PreviousControl, Some(&input)),
+    ]);
+}
+
+/// Runs gpui-base Root's action `name` (its Tab or Shift+Tab), which moves the focus within an open dialog's trap.
+fn move_focus(name: &str, window: &mut Window, cx: &mut App) {
+    if let Ok(action) = cx.build_action(name, None) {
+        window.dispatch_action(action, cx);
+    }
+}
 
 /// What a [`RichTextField`] calls with a changed text.
 type TextHandler = dyn Fn(String, &mut Window, &mut App);
@@ -92,6 +121,8 @@ pub struct RichTextField {
     /// The disabled paragraph's scroll position and scrollbar.
     scroll: ScrollHandle,
     bar: HoverBar,
+    /// The box's height, as the grip leaves it.
+    size: Resizable,
     _subscription: Subscription,
 }
 
@@ -113,6 +144,7 @@ impl RichTextField {
             on_change: None,
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
+            size: Resizable::new(HEIGHT, HEIGHT),
             _subscription: subscription,
         }
     }
@@ -245,7 +277,7 @@ impl Focusable for RichTextField {
     }
 }
 
-/// The editor's height (`h-72`).
+/// The editor's height (`h-72`), also the least the grip leaves it: it only makes the box taller.
 const HEIGHT: Pixels = px(288.0);
 
 impl RichTextField {
@@ -320,11 +352,14 @@ impl Render for RichTextField {
             .relative()
             .w_full()
             .min_w_0()
-            .h(HEIGHT)
+            .h(self.size.height)
             .rounded(radius::LG)
             .border_1()
             .border_color(rgb(color::INPUT))
             .bg(rgb(color::BACKGROUND))
+            .key_context(CONTEXT)
+            .on_action(|_: &NextControl, window, cx| move_focus("root::Tab", window, cx))
+            .on_action(|_: &PreviousControl, window, cx| move_focus("root::TabPrev", window, cx))
             // The formatting keys, before the editor sees them.
             .capture_key_down(move |event, window, cx| {
                 let Some(format) = format_shortcut(event) else { return };
@@ -333,6 +368,12 @@ impl Render for RichTextField {
             })
             .child(content)
             .when(ring, |this| this.child(focus_outline_bordered(radius::LG, 1.0)))
+            .child(resize_grip(
+                "rich-text-grip",
+                &cx.entity(),
+                |this: &mut Self| &mut this.size,
+                self.size.dragging(),
+            ))
             .test_support();
         div().flex().flex_col().gap(space(2.0)).child(self.bar(cx)).child(reveal_focus(&focus, frame))
     }
@@ -362,6 +403,68 @@ mod tests {
         assert_eq!(press("ctrl-shift-b"), None);
         assert_eq!(press("ctrl-alt-b"), None);
         assert_eq!(press("b"), None);
+    }
+
+    /// The field with a control after it.
+    struct Host {
+        field: Entity<RichTextField>,
+        after: FocusHandle,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(self.field.clone())
+                .child(div().id("after").test_support().track_focus(&self.after).w(px(10.0)).h(px(10.0)))
+        }
+    }
+
+    /// Tab leaves the editor for the next control and types nothing; Shift+Tab comes back.
+    #[gpui_kit::test]
+    fn tab_moves_the_focus_on(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let host = cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                let field = cx.new(|cx| RichTextField::new("Notes", window, cx));
+                field.update(cx, |field, cx| field.show("Text", "", false, window, cx));
+                cx.new(|cx| Host { field, after: cx.focus_handle().tab_stop(true) })
+            })
+        });
+        cx.run_until_parked();
+        use std::future::Future as _;
+        let mut host = std::pin::pin!(host);
+        let std::task::Poll::Ready(Ok((window, view))) =
+            host.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        else {
+            panic!("the window did not open");
+        };
+        let (editor, after) = cx.update(|cx| {
+            let host = view.read(cx);
+            (host.field.read(cx).editor.clone(), host.after.clone())
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            editor.focus_handle(cx).focus(window, cx);
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+        // Root's Tab runs on a later turn (`dispatch_action`).
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(after.is_focused(window), "the next control has the focus");
+            window.press("shift-tab", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(editor.focus_handle(cx).is_focused(window), "back in the editor");
+        })
+        .unwrap();
+        assert_eq!(cx.update(|cx| editor.read(cx).value().to_string()), "Text", "no tab typed");
     }
 
     /// A disabled field shows its text as a paragraph, announced as a disabled text input, and gives up the focus
