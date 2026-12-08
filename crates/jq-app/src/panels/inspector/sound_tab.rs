@@ -278,7 +278,8 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
 }
 
 /// The level slider: dB on the fader's taper between the show's limits, the bottom silence, back to 0 dB on a
-/// double click (`faderSteps`: every tenth of a dB). Made anew when the limits change.
+/// double click (`faderSteps`: every tenth of a dB). Made anew when the limits change; the choice of the number field
+/// is remembered whatever the limits.
 fn volume_slider(
     label: SharedString,
     limits: LevelLimits,
@@ -295,11 +296,12 @@ fn volume_slider(
         );
         let number =
             NumberSpec { min: None, max: Some(limits.max_db), step: 0.5, integer: false, optional: false };
-        SliderField::mapped(label, spec, Some(mapping), number, window, cx)
+        SliderField::mapped(label, spec, Some(mapping), number, window, cx).remembered("volume-slider", cx)
     })
 }
 
-/// A slider over `(min, max, step, reset)`, kept with the element tree under `key`.
+/// A slider over `(min, max, step, reset)`, kept with the element tree under `key`, its choice of the number field
+/// remembered under it.
 fn keyed_slider(
     key: &'static str,
     label: SharedString,
@@ -310,6 +312,6 @@ fn keyed_slider(
     window.use_keyed_state(key, cx, |window, cx| {
         let spec = SliderSpec { min, max, step, reset: Some(reset) };
         let number = NumberSpec { min: Some(min), max: Some(max), step, integer: false, optional: false };
-        SliderField::new(label, spec, number, window, cx)
+        SliderField::new(label, spec, number, window, cx).remembered(key, cx)
     })
 }

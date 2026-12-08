@@ -97,7 +97,9 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
   Windows shows the move cursor for grab cursors.
 - **Behaviour:** the disabled look is more uniform than the web UI's; with a menu open, a click on another trigger
   only closes it; dropdowns that fit on neither side stay on their side and scroll; the drag-and-drop gap is placed
-  from row heights rather than SortableJS's swap rule; panel-window refusals show in the main window; dates follow
+  from row heights rather than SortableJS's swap rule; notices (also a panel window's refusals) show in the main
+  window only; questions asked while one is open wait their turn instead of replacing it; a slider swapped for its
+  number field in the inspector stays a number field on the next cue (per field: volume, pan, rate, …); dates follow
   the program's language, not the system locale.
 - **Single instance:** a second start hands its command line to the running program over a named pipe (Windows) or a
   Unix socket, not through `tauri-plugin-single-instance`; the native program and the Tauri app don't hand over to

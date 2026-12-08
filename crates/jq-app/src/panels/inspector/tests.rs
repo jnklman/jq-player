@@ -455,6 +455,40 @@ fn an_osc_cue_without_devices_links_to_the_devices(cx: &mut TestAppContext) {
     assert!(opened.get());
 }
 
+/// The number field chosen instead of a slider is chosen on the next cue as well.
+#[gpui_kit::test]
+fn the_number_field_chosen_holds_for_the_next_cue(cx: &mut TestAppContext) {
+    let first = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));
+    let second = cue_of("2", serde_json::json!({ "type": "pan", "targets": "previous", "pan": 0.5 }));
+    let ids = [first.id, second.id];
+    let (window, store, _rx) = harness(vec![first, second], |_| {}, cx);
+    select(&store, &[ids[0]], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("slider-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_none());
+    })
+    .unwrap();
+    select(&store, &[ids[1]], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_none(), "still the number field");
+        assert_eq!(window.find("slider-mode").label(), Some(t!("field.use_slider").as_str()));
+        // Back to the slider: so on the next.
+        window.click("slider-mode", cx);
+    })
+    .unwrap();
+    select(&store, &[ids[0]], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_some());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn the_pan_slider_sends_where_it_is_let_go(cx: &mut TestAppContext) {
     let pan = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));

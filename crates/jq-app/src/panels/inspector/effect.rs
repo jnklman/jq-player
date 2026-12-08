@@ -417,7 +417,7 @@ fn pan_slider(label: SharedString, window: &mut Window, cx: &mut App) -> Entity<
         let spec = SliderSpec { min: -1.0, max: 1.0, step: 0.01, reset: Some(0.0) };
         let number =
             NumberSpec { min: Some(-1.0), max: Some(1.0), step: 0.01, integer: false, optional: false };
-        SliderField::new(label, spec, number, window, cx)
+        SliderField::new(label, spec, number, window, cx).remembered("pan-slider", cx)
     })
 }
 

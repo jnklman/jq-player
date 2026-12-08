@@ -1,6 +1,8 @@
 //! The slider with a button that swaps it for a number field (`components/fields/SliderField.svelte` over
-//! `slider.svelte`): to enter an exact value. The choice holds for this field only. The number field works in the units
-//! it shows, which need not be the slider's (a fader position against dB).
+//! `slider.svelte`): to enter an exact value. The choice holds for this field only, or, for a field
+//! [remembered](SliderField::remembered) under a name, for every field of that name from then on (the inspector's: a
+//! volume set by number on one cue is set by number on the next). The number field works in the units it shows, which
+//! need not be the slider's (a fader position against dB).
 //!
 //! The slider is gpui-base's unstyled `Slider` with its track, indicator and thumb (role, value, keyboard: the arrows
 //! step, Page Up/Down ten steps, Home/End to the ends; Space stays GO), drawn as shadcn's: a `h-1` track in `bg-muted`
@@ -15,6 +17,7 @@
 //! A drag reports each value as it goes ([`SliderField::on_change`], the inspector's live set) and the value it
 //! ends on ([`SliderField::on_commit`]); a step from the keyboard is both at once.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -24,7 +27,7 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, ElementId, Entity, FocusHandle, MouseButton, MouseDownEvent, SharedString,
+    App, Bounds, Context, ElementId, Entity, FocusHandle, Global, MouseButton, MouseDownEvent, SharedString,
     Subscription, TestSupportExt, Window, div, point, px, relative, rgb, size,
 };
 use gpui_kit::{Corners, Edges};
@@ -63,6 +66,12 @@ pub fn snapped(value: f64, spec: &SliderSpec) -> f64 {
     (on_grid.clamp(spec.min, spec.max) * 1e9).round() / 1e9
 }
 
+/// The names of the remembered fields that show the number field ([`SliderField::remembered`]).
+#[derive(Default)]
+struct Typed(HashSet<&'static str>);
+
+impl Global for Typed {}
+
 /// A slider or, after its button, a number field (`SliderField`); see the module documentation. Kept by its owner
 /// (a keyed state), told the value each frame ([`SliderField::show`]).
 pub struct SliderField {
@@ -76,6 +85,8 @@ pub struct SliderField {
     disabled: bool,
     /// The number field is shown instead of the slider.
     typing: bool,
+    /// The name its choice is remembered under.
+    remembered: Option<&'static str>,
     /// Only the slider, without the button to the number field (the web UI's bare `Slider`).
     bare: bool,
     /// A drag is under way: the value from outside waits for its end.
@@ -147,6 +158,7 @@ impl SliderField {
             format: Rc::new(|value| value.to_string()),
             disabled: false,
             typing: false,
+            remembered: None,
             bare: false,
             dragging: false,
             held: false,
@@ -223,10 +235,26 @@ impl SliderField {
         self.number.update(cx, |field, cx| field.show(Some(number), disabled, window, cx));
     }
 
+    /// Keeps the choice between slider and number field under `name`: the field starts with the one last chosen in
+    /// a field of that name, and a choice here holds for those made later.
+    pub fn remembered(mut self, name: &'static str, cx: &App) -> Self {
+        self.remembered = Some(name);
+        self.typing = cx.try_global::<Typed>().is_some_and(|typed| typed.0.contains(name));
+        self
+    }
+
     /// Swaps slider and number field, also while disabled (to read the exact value); an enabled number field comes
     /// with its text selected.
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.typing = !self.typing;
+        if let Some(name) = self.remembered {
+            let typed = &mut cx.default_global::<Typed>().0;
+            if self.typing {
+                typed.insert(name);
+            } else {
+                typed.remove(name);
+            }
+        }
         if self.typing && !self.disabled {
             self.number.update(cx, |field, cx| field.focus(window, cx));
         }
