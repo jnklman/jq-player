@@ -134,7 +134,7 @@ impl Render for PanelWindow {
         // The slider's changes show at once.
         let fade = if menu { Transition::new(Duration::ZERO) } else { eased(FADE) };
         let opacity = transition("overlay-opacity", target, fade, window, cx);
-        let layers = self.base.layers(window, cx);
+        let layers = self.base.layers(&self.store, overlay, window, cx);
         div()
             .id("panel-window")
             .relative()

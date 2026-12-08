@@ -27,7 +27,7 @@ pub fn set_overlay(window: &mut Window, overlay: bool, cx: &mut App) {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(super) mod windows {
     use gpui_kit::Window;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::HWND;
@@ -47,7 +47,8 @@ mod windows {
         if on { style | bits as isize } else { style & !(bits as isize) }
     }
 
-    fn hwnd(window: &Window) -> Option<HWND> {
+    /// The window's handle.
+    pub fn hwnd(window: &Window) -> Option<HWND> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             return None;

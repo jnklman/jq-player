@@ -28,6 +28,9 @@ use crate::panels::PanelId;
 use crate::store::Store;
 use view::PanelWindow;
 
+#[cfg(windows)]
+pub use platform::windows::hwnd;
+
 /// Size of a panel window without a stored one, logical pixels.
 pub const DEFAULT_SIZE: (f32, f32) = (480.0, 360.0);
 pub const MIN_SIZE: (f32, f32) = (200.0, 120.0);

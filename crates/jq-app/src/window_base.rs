@@ -1,7 +1,8 @@
 //! What every window of the app has, the main window and each panel window ([`crate::panel_windows`]) alike: the
 //! window's own focus, which the global keys go through and which comes back whenever the focused element is gone, so
 //! they never stop working; the keys themselves (GO, the transport, the edit shortcuts: `shortcuts.ts`, which every
-//! window of the web UI runs as well); the dialog host, the notices and the tooltips' layer.
+//! window of the web UI runs as well); the dialog host, the notices, the tooltips' layer and the warning that the keys
+//! don't reach the program ([`crate::no_focus`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,6 +18,7 @@ use jq_show::CueId;
 
 use crate::commands;
 use crate::keys::{Focused, Key, Press, Situation, global_key, hotkey_cues};
+use crate::no_focus;
 use crate::notices::Notices;
 use crate::store::{Store, StoreEvent};
 use crate::widgets::{self, DialogHost};
@@ -34,6 +36,8 @@ pub struct WindowBase {
     /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them
     /// (`held`).
     held: Rc<RefCell<HashMap<String, Vec<CueId>>>>,
+    /// The window's edge as last set on the system's side: alert, overlay ([`no_focus::set_border`]).
+    border: Cell<Option<(bool, bool)>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -53,6 +57,8 @@ impl WindowBase {
         let (fallback, host) = (focus.clone(), dialogs.clone());
         let held = Rc::<RefCell<HashMap<String, Vec<CueId>>>>::default();
         let (holding, releasing) = (held.clone(), store.clone());
+        let id = window.window_handle().window_id();
+        no_focus::changed(id, window.is_window_active(), cx);
         let subscriptions = vec![
             // Back to the window (or to the open dialog, so Tab stays in it) when what had the focus is gone.
             cx.on_focus_lost(window, move |_, window, cx| {
@@ -67,10 +73,13 @@ impl WindowBase {
             }),
             // The window lost the keys: nothing will tell when a held key is let go (`releaseAllKeys`).
             cx.observe_window_activation(window, move |_, window, cx| {
+                no_focus::changed(id, window.is_window_active(), cx);
+                window.refresh();
                 if !window.is_window_active() {
                     release(&releasing, holding.borrow_mut().drain().flat_map(|(_, cues)| cues), cx);
                 }
             }),
+            cx.on_release(move |_, cx| no_focus::changed(id, false, cx)),
         ];
         Self {
             focus,
@@ -78,6 +87,7 @@ impl WindowBase {
             notices: notices.then(|| cx.new(|cx| Notices::new(store.clone(), cx))),
             pointer,
             held,
+            border: Cell::new(None),
             _subscriptions: subscriptions,
         }
     }
@@ -236,9 +246,21 @@ impl WindowBase {
         widgets::track_focus_moves(window, cx);
     }
 
-    /// What goes over the window's content: the notices, the dialogs, the tooltips and a listener for every press,
-    /// wherever it lands (also on a dialog's overlay, which hides the view from the pointer).
-    pub fn layers(&self, window: &mut Window, cx: &mut gpui_kit::App) -> Vec<AnyElement> {
+    /// What goes over the window's content: the notices, the dialogs, the tooltips, a listener for every press,
+    /// wherever it lands (also on a dialog's overlay, which hides the view from the pointer), and while the keys don't
+    /// reach the program its warning. `overlay`: the window is a panel's overlay.
+    pub fn layers(
+        &self,
+        store: &Entity<Store>,
+        overlay: bool,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) -> Vec<AnyElement> {
+        let lost = no_focus::lost(store.read(cx), window, cx);
+        if self.border.get() != Some((lost, overlay)) {
+            self.border.set(Some((lost, overlay)));
+            no_focus::set_border(window, lost, overlay);
+        }
         let tips = widgets::tip_layer(window, cx);
         let pointer = self.pointer.clone();
         let presses = canvas(
@@ -262,6 +284,7 @@ impl WindowBase {
                 tips.into_any_element(),
                 presses.into_any_element(),
             ])
+            .chain(lost.then(|| no_focus::layer(self.notices.is_some(), window)))
             .collect()
     }
 }

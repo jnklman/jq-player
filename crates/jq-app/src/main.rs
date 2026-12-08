@@ -29,6 +29,7 @@ mod main_window;
 mod media;
 mod midi;
 mod model;
+mod no_focus;
 mod notices;
 mod options;
 mod osc;
@@ -218,7 +219,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Before anything inside is built: the buttons' focus rings follow it.
         WindowBase::track(window, cx);
-        let layers = self.base.layers(window, cx);
+        let layers = self.base.layers(&self.store, false, window, cx);
         div()
             .size_full()
             .flex()
@@ -1064,5 +1065,54 @@ mod tests {
         place(cx, &store, PanelId::Active, Placement::Window);
         settle(cx, &rx);
         assert_eq!(background(cx, panel), Some(rgb(color::BACKGROUND).into()));
+    }
+
+    /// While no window of the program has the keyboard focus, every window gets the red edge and the main window the
+    /// warning (`focusLost`), once the loss has settled; not when the setting is off, and not once a window has it again.
+    #[gpui_kit::test]
+    fn without_keyboard_focus_the_windows_warn(cx: &mut TestAppContext) {
+        use crate::layout::Placement;
+        use crate::panels::PanelId;
+
+        let (main, store, rx) = open(cx);
+        place(cx, &store, PanelId::Stopwatches, Placement::Window);
+        settle(cx, &rx);
+        let panel = panel_windows(cx, main)[0];
+        cx.update_window(main, |_, window, _| window.activate_window()).unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(no_focus::SETTLE);
+        let shown = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                (window.try_find("no-focus").is_some(), window.try_find("no-focus-warning").is_some())
+            })
+            .unwrap()
+        };
+        assert_eq!(shown(cx, main), (false, false));
+        assert_eq!(shown(cx, panel), (false, false));
+        // Another program takes the focus.
+        gpui_kit::VisualTestContext::from_window(main, cx).deactivate_window();
+        assert_eq!(shown(cx, main), (false, false), "not before the loss has settled");
+        cx.executor().advance_clock(no_focus::SETTLE);
+        cx.run_until_parked();
+        assert_eq!(shown(cx, main), (true, true));
+        assert_eq!(shown(cx, panel), (true, false), "the edge only");
+        // The setting is off.
+        store.update(cx, |store, cx| {
+            store.show.as_mut().unwrap().view.settings.focus_warning = false;
+            cx.notify();
+        });
+        assert_eq!(shown(cx, main), (false, false));
+        store.update(cx, |store, cx| {
+            store.show.as_mut().unwrap().view.settings.focus_warning = true;
+            cx.notify();
+        });
+        // The panel window gets the focus: at once there, settled in the main window.
+        cx.update_window(panel, |_, window, _| window.activate_window()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(shown(cx, panel), (false, false));
+        cx.executor().advance_clock(no_focus::SETTLE);
+        cx.run_until_parked();
+        assert_eq!(shown(cx, main), (false, false));
     }
 }

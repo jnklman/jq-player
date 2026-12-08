@@ -99,6 +99,7 @@ pub enum Icon {
     Timer,
     Trash,
     Warning,
+    WarningFill,
     Waveform,
     ArrowsSplit,
     BooksRegular,
@@ -118,7 +119,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 105] = [
+    const ALL: [Icon; 106] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -208,6 +209,7 @@ impl Icon {
         Icon::Timer,
         Icon::Trash,
         Icon::Warning,
+        Icon::WarningFill,
         Icon::Waveform,
         Icon::ArrowsSplit,
         Icon::BooksRegular,
@@ -331,6 +333,7 @@ impl Icon {
             Icon::Timer => ph!("timer-bold"),
             Icon::Trash => ph!("trash-bold"),
             Icon::Warning => ph!("warning-bold"),
+            Icon::WarningFill => ph!("warning-fill"),
             Icon::Waveform => ph!("waveform-bold"),
             Icon::ArrowCircleUp => ph!("arrow-circle-up-bold"),
             Icon::ClockCounterClockwise => ph!("clock-counter-clockwise-bold"),
