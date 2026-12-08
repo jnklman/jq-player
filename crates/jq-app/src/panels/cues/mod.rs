@@ -12,6 +12,7 @@
 //! - The mouse wheel scrolls, or moves the selection or the playhead one cue per notch (`settings.wheel`);
 //!   Ctrl + wheel always scrolls.
 //!
+//! - Built again (moved into a panel window or back, hidden and shown), the list comes back where it was left.
 //! - In edit mode rows are moved by their handle and audio files dropped onto the list become sound cues where they
 //!   are dropped ([`drag`]).
 //!
@@ -33,7 +34,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{VirtualListScrollHandle, v_virtual_list};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity, HitboxBehavior,
+    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity, Global, HitboxBehavior,
     MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Size,
     Subscription, TestSupportExt, Window, anchored, canvas, deferred, div, point, px, size,
 };
@@ -217,6 +218,16 @@ impl RowDrag {
 /// How far right of the rows' left edge the Menu key's context menu opens: past the colour stripe and the handle.
 const MENU_INSET: Pixels = px(32.0);
 
+/// Where the list was scrolled to, up and down and sideways: a new list starts there (`scrolled`, kept across
+/// remounts in the web UI).
+#[derive(Clone, Copy, Default)]
+struct Scrolled {
+    rows: Point<Pixels>,
+    sideways: Point<Pixels>,
+}
+
+impl Global for Scrolled {}
+
 pub struct CueList {
     store: Entity<Store>,
     toolbar: Entity<Toolbar>,
@@ -291,10 +302,15 @@ impl CueList {
         let grab: rows::Grab = Rc::new(move |id, at, _, cx| {
             let _ = this.update(cx, |this, cx| this.press_handle(id, at, cx));
         });
+        let scrolled = cx.try_global::<Scrolled>().copied().unwrap_or_default();
+        let list = VirtualListScrollHandle::new();
+        list.set_offset(scrolled.rows);
+        let sideways = ScrollHandle::new();
+        sideways.set_offset(scrolled.sideways);
         Self {
             store: store.clone(),
             toolbar,
-            list: VirtualListScrollHandle::new(),
+            list,
             places: None,
             followed: None,
             reveal: None,
@@ -302,7 +318,7 @@ impl CueList {
             most: Rc::default(),
             wheel: Rc::default(),
             bar: HoverBar::default(),
-            sideways: ScrollHandle::new(),
+            sideways,
             drag: None,
             moved: None,
             shifts: drag::Shifts::default(),
@@ -1003,10 +1019,22 @@ impl CueList {
     }
 }
 
+impl CueList {
+    /// Keeps where the list is scrolled to for the next list built ([`Scrolled`]).
+    fn remember_scroll(&self, cx: &mut App) {
+        let now = Scrolled { rows: self.list.offset(), sideways: self.sideways.offset() };
+        let kept = cx.try_global::<Scrolled>().copied().unwrap_or_default();
+        if (now.rows, now.sideways) != (kept.rows, kept.sideways) {
+            cx.set_global(now);
+        }
+    }
+}
+
 impl Render for CueList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_places(cx);
         self.scroll(window, cx);
+        self.remember_scroll(cx);
         let now = Instant::now();
         self.drag_frame(now, window, cx);
         let store = self.store.read(cx);
@@ -1238,6 +1266,35 @@ mod tests {
             px(MIN_WIDTH)
                 - window.read_entity(&view, |view, cx| view.0.read(cx).sideways.bounds().size.width)
         );
+    }
+
+    /// Moved into a panel window (a new list there), the list comes back where it was scrolled to.
+    #[gpui_kit::test]
+    fn a_list_built_again_keeps_its_scroll(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let cues = (1..=30).map(|n| cue(&n.to_string(), "Cue")).collect();
+        let store = store_with(cues, cx);
+        let first = store.clone();
+        let (view, window) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| CueList::new(first, window, cx))));
+        window.update(|window, cx| window.render_frame(cx));
+        let list = window.read_entity(&view, |view, _| view.0.clone());
+        window.update(|window, cx| {
+            list.update(cx, |list, cx| {
+                list.list.set_offset(point(px(0.0), px(-200.0)));
+                list.sideways.set_offset(point(px(-50.0), px(0.0)));
+                cx.notify();
+            });
+            window.render_frame(cx);
+        });
+        let (again, window) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| CueList::new(store, window, cx))));
+        window.update(|window, cx| window.render_frame(cx));
+        let offsets = window.read_entity(&again, |view, cx| {
+            let list = view.0.read(cx);
+            (list.list.offset(), list.sideways.offset())
+        });
+        assert_eq!(offsets, (point(px(0.0), px(-200.0)), point(px(-50.0), px(0.0))));
     }
 
     /// Every column starts and ends where the header's does, also in the playhead's row, a running cue's, a group's
