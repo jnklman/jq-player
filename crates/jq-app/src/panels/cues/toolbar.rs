@@ -134,7 +134,9 @@ pub struct Toolbar {
 
 impl Toolbar {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let goto = cx.new(|cx| InputState::new(window, cx).placeholder(t!("goto.placeholder")));
+        // No context menu: the input's own speaks only its catalogue's languages, and a cue number needs none.
+        let goto =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("goto.placeholder")).context_menu(false));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&goto, window, Self::on_input),

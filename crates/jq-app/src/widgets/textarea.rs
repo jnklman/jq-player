@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Focusable, SharedString, Window, div, rgb};
 
 use super::controls::field_focus_visible;
-use super::reveal_focus;
+use super::{reveal_focus, text_menu};
 use crate::theme::{color, radius, space, text};
 
 /// The rows it grows through: two lines (`min-h-16` with its padding) to twelve, then it scrolls.
@@ -39,13 +39,19 @@ pub fn text_area(
         .px(space(2.5))
         .py(space(2.0))
         .child(
-            Textarea::new(state)
-                .appearance(false)
-                .aria_label(label)
-                .w_full()
-                .text_size(text::SM.size)
-                .line_height(text::SM.line)
-                .text_color(rgb(color::FOREGROUND)),
+            text_menu(
+                ("text-area-menu", state.entity_id().as_u64()),
+                state,
+                Textarea::new(state)
+                    .appearance(false)
+                    .aria_label(label)
+                    .w_full()
+                    .text_size(text::SM.size)
+                    .line_height(text::SM.line)
+                    .text_color(rgb(color::FOREGROUND)),
+                cx,
+            )
+            .w_full(),
         );
     reveal_focus(&focus, field)
 }

@@ -29,8 +29,8 @@ use gpui_kit::{
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
 use super::resize_grip::{Resizable, resize_grip};
-use super::reveal_focus;
 use super::{HoverBar, Tip, TipExt, grouped, icon, layered, outline, sends_on_blur, smooth_wheel};
+use super::{reveal_focus, text_menu};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::rich_text::{Format, editor_highlights, toggle_format};
@@ -338,13 +338,15 @@ impl Render for RichTextField {
         let content = if self.disabled {
             self.paragraph(cx).into_any_element()
         } else {
-            Textarea::new(&self.editor)
+            let editor = Textarea::new(&self.editor)
                 .appearance(false)
                 .aria_label(self.name.clone())
                 .size_full()
                 .text_size(text::SM.size)
                 .line_height(text::SM.line)
-                .text_color(rgb(color::FOREGROUND))
+                .text_color(rgb(color::FOREGROUND));
+            text_menu(("rich-text-menu", self.editor.entity_id().as_u64()), &self.editor, editor, cx)
+                .size_full()
                 .into_any_element()
         };
         let frame = div()

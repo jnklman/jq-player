@@ -681,6 +681,11 @@ const en = {
   'cuemenu.unlink': 'Unlink',
   'cuemenu.select_all': 'Select all',
   'cuemenu.renumber': 'Renumber',
+  // A text field's context menu (the native frontend's)
+  'text_menu.cut': 'Cut',
+  'text_menu.copy': 'Copy',
+  'text_menu.paste': 'Paste',
+  'text_menu.select_all': 'Select all',
   'cuerow.placeholder_tip': 'Placeholder: no file yet, plays nothing',
   'cuerow.linked_with': 'Linked with {cues}',
   'cuerow.second_trigger': 'Second trigger: {action}',

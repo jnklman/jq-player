@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use super::controls::{clickable, focus_outline_bordered, focus_visible, scrim};
-use super::{MenuExt, MenuItem, MenuTrigger, icon, layered, reveal_focus, sends_on_blur};
+use super::{MenuExt, MenuItem, MenuTrigger, icon, layered, reveal_focus, sends_on_blur, text_menu};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::input::{clamp, parse_number, plain_number};
@@ -349,17 +349,20 @@ impl RenderOnce for TextBox {
             let focus = self.state.focus_handle(cx);
             let key = ("text-box-focus", self.state.entity_id().as_u64());
             let ring = super::controls::field_focus_visible(key.into(), &focus, window, cx);
+            // The box's place in the layout goes to the menu round it, the rest to the input, which fills it.
+            let (outer, inner) = split_layout(self.style);
+            let tall = outer.size.height.is_some();
             let mut input = Input::new(&self.state)
                 .readonly(self.readonly)
                 .bordered(self.bordered)
                 .focus_bordered(ring && self.bordered)
-                .h(space(8.0))
+                .map(|this| if tall { this.h_full() } else { this.h(space(8.0)) })
                 .w_full()
                 .rounded(radius::LG)
                 .px(space(2.5))
                 .bg(rgb(color::BACKGROUND))
                 .text_size(text::SM.size);
-            input.style().refine(&self.style);
+            input.style().refine(&inner);
             let input = match self.label {
                 Some(label) => input.aria_label(label),
                 None => input,
@@ -368,7 +371,12 @@ impl RenderOnce for TextBox {
                 Some(suffix) => input.suffix(suffix).into_any_element(),
                 None => input.into_any_element(),
             };
-            return reveal_focus(&focus, input).into_any_element();
+            let mut menu = text_menu(("text-menu", self.state.entity_id().as_u64()), &self.state, input, cx)
+                .flex()
+                .flex_col()
+                .w_full();
+            menu.style().refine(&outer);
+            return reveal_focus(&focus, menu).into_any_element();
         }
         let state = self.state.read(cx);
         let value = state.value();
@@ -410,6 +418,22 @@ impl RenderOnce for TextBox {
             .test_support()
             .into_any_element()
     }
+}
+
+/// `style` parted into where the box goes in the layout (size, flex, margin) and the rest.
+fn split_layout(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement) {
+    let outer = StyleRefinement {
+        size: std::mem::take(&mut style.size),
+        min_size: std::mem::take(&mut style.min_size),
+        max_size: std::mem::take(&mut style.max_size),
+        margin: std::mem::take(&mut style.margin),
+        flex_grow: style.flex_grow.take(),
+        flex_shrink: style.flex_shrink.take(),
+        flex_basis: style.flex_basis.take(),
+        align_self: style.align_self.take(),
+        ..StyleRefinement::default()
+    };
+    (outer, style)
 }
 
 /// A text input whose entry is sent when it is left or Enter is pressed (an `<Input onchange>`: only a changed
@@ -1122,6 +1146,33 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert_eq!(*sent.borrow(), ["Intro", "Outro"]);
+    }
+
+    /// A right click opens our menu in the program's language (not the input's own); its items act on the field.
+    #[gpui_kit::test]
+    fn a_text_field_has_our_context_menu(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let mut field = TextField::new("Title", window, cx);
+            field.show("Intro", false, window, cx);
+            field
+        });
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        let id = window.update(cx, |field, _, _| ("text-menu", field.input.entity_id().as_u64())).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(id, cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(("menu-item", 1usize)).label(), Some(t!("text_menu.copy").as_str()));
+            assert_eq!(window.find(("menu-item", 1usize)).disabled(), Some(true), "nothing selected to copy");
+            window.click(("menu-item", 4usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let selected = window.update(cx, |field, _, cx| field.input.read(cx).selected_value()).unwrap();
+        assert_eq!(selected.as_ref(), "Intro", "Select all");
     }
 
     /// A save sends what the focused field holds and leaves the focus in it (`commitTyping`): its blur sends nothing
