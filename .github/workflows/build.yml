@@ -1,9 +1,11 @@
-# Installers for Windows and Linux. Windows gets three installers:
-# the regular NSIS one downloads WebView2 if it is missing, "-offline-setup"
-# includes it, and an MSI (German, for managed deployment; skipped for
-# pre-release versions, which MSI cannot express), plus a portable program
-# file ("-portable.exe") that keeps its settings and caches in a "jQ Player
-# Data" folder next to itself. The Windows build includes the ASIO host, built against
+# Installers for Windows and Linux, made by the program's own packaging
+# (`cargo xtask bundle`, xtask/src/main.rs; the sources are in
+# crates/jq-app/packaging/). Windows gets the NSIS installer ("-setup.exe"),
+# MSIs in English and German (for managed deployment; skipped for pre-release
+# versions, which MSI cannot express) and a portable program file
+# ("-portable.exe") that keeps its settings and caches in a "jQ Player Data"
+# folder next to itself; Linux a deb package and an AppImage. The Windows build
+# includes the ASIO host, built against
 # Steinberg's ASIO SDK (pinned version, downloaded per build, not in the repo;
 # GPLv3 or Steinberg's own license, which matters once builds are passed on).
 #
@@ -117,10 +119,10 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            bundles: nsis,msi
+            bundles: nsis msi portable
             features: asio
           - os: ubuntu-24.04
-            bundles: deb,appimage
+            bundles: deb appimage
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -143,13 +145,22 @@ jobs:
           ASIO_SDK_SHA256: d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # The installers were made by the Tauri CLI, which is gone; the program's own packaging (NSIS, WiX,
-      # dpkg-deb, AppImage, signed updater files) takes its place here.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: remote/package-lock.json
+      - name: Remote page's packages
+        working-directory: remote
+        run: npm ci
+      # The page, the release program, the installers and the signed updater files
+      # (NSIS, WiX and the AppImage tools are downloaded at pinned versions).
       - name: Build installers
         shell: bash
-        run: |
-          echo "::error::The installers are not built yet: the program's own packaging replaces Tauri's bundler."
-          exit 1
+        run: cargo xtask bundle ${{ matrix.bundles }} --features "${{ matrix.features }}"
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: jq-player-${{ runner.os }}

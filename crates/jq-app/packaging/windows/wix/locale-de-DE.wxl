@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The German MSI's own texts (WiX's dialogs bring theirs). The ids are those of Tauri's template. -->
+<WixLocalization Culture="de-de" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+    <String Id="TauriLanguage">1031</String>
+    <String Id="TauriCodepage">1252</String>
+    <String Id="LaunchApp">jQ Player starten</String>
+    <String Id="PathEnvVarFeature">Fügt den Installationsordner von jQ Player der Umgebungsvariablen PATH hinzu, sodass das Programm von überall aufgerufen werden kann.</String>
+    <String Id="InstallAppFeature">Installiert jQ Player.</String>
+    <String Id="UninstallShortcut">jQ Player deinstallieren</String>
+</WixLocalization>

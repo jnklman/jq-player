@@ -156,7 +156,8 @@ changed in the settings.
 | `crates/jq-midi` | MIDI in/out via midir. |
 | `crates/jq-i18n` | Backend texts (`t!`) and language setting. |
 | `crates/jq-backend` | The show thread, independent of the frontend: session (open show, devices, settings), request queue, background writes and jobs, cue libraries (bundled ones in `libraries`), web remote server (`src/remote`). A frontend receives its events through `EventSink`. |
-| `crates/jq-app` | The program (GPUI): runs the show thread in its own process and draws the windows. Packaging and self-update are being rebuilt without Tauri. |
+| `crates/jq-app` | The program (GPUI): runs the show thread in its own process and draws the windows; its self-update (`src/update`) and the installers' sources (`packaging/`). |
+| `xtask` | The packaging (`cargo xtask bundle`): installers, the portable program file, signed updater files. |
 | `remote/` | The web remote's page (Svelte 5), which the remote server serves to browsers on other devices. What it exchanges with the server is [remote/src/lib/api.ts](remote/src/lib/api.ts). |
 
 ## Building
@@ -178,6 +179,11 @@ cd remote && npm install
 npm run build                  # the web remote's page (served from remote/dist)
 npm run dev                    # or live: a development build of the program takes the page from here
 ```
+
+A release build embeds the built page, and the installers come from `cargo xtask bundle`: on Windows the NSIS
+installer, the MSIs and the portable program file (`--features asio` for ASIO), on Linux the deb package (needs
+`dpkg-dev`) and the AppImage, in `target/release/bundle/`. The tools (NSIS, WiX, linuxdeploy, appimagetool) are
+downloaded at pinned versions. With the release key in `TAURI_SIGNING_PRIVATE_KEY` it also signs the updater files.
 
 Checks of the remote page (in `remote/`): `npm run lint`, `npm run format`, `npm run check`, `npm test`.
 

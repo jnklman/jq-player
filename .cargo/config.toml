@@ -3,3 +3,5 @@
 # the report is `target/llvm-cov/html/index.html`.
 [alias]
 coverage = "llvm-cov --workspace --html"
+# `cargo xtask bundle`: installers and signed updater files (xtask/src/main.rs).
+xtask = "run --package xtask --"

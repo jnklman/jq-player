@@ -257,7 +257,7 @@ async fn install_steps(
     };
     let (bytes, ()) = futures_join(download, shown).await;
     let bytes = bytes.unwrap_or_else(|| Err(Detail::text(""))).map_err(failed)?;
-    release::verify(&bytes, &release.signature).map_err(failed)?;
+    release::verify(&bytes, &release.signature, &release.version).map_err(failed)?;
     Updater::set(updater, UpdateState::Installing(None), cx);
     // Meanwhile a cue may have started or show mode been locked.
     allows(cx.update(|cx| crate::shows::close_check(store, cx)).await)?;

@@ -54,19 +54,23 @@ pub fn newer(json: &str, current: &str, targets: &[String]) -> Result<Option<Rel
     }))
 }
 
-/// Whether `bytes` are signed with the release key: `signature` is the `.sig` file's text in base64, as the
-/// manifest has it.
-pub fn verify(bytes: &[u8], signature: &str) -> Result<(), Detail> {
-    verify_with(PUBLIC_KEY, bytes, signature)
+/// Whether `bytes` are the release `version`'s file, signed with the release key: `signature` is the `.sig` file's
+/// text in base64, as the manifest has it, and its trusted comment (which the signature covers) names the version
+/// (`version:<v>`, as `cargo xtask bundle` signs). The manifest itself is not signed: without the version, it could
+/// pass an older release's file off as a newer one.
+pub fn verify(bytes: &[u8], signature: &str, version: &str) -> Result<(), Detail> {
+    verify_with(PUBLIC_KEY, bytes, signature, version)
 }
 
-fn verify_with(public_key: &str, bytes: &[u8], signature: &str) -> Result<(), Detail> {
+fn verify_with(public_key: &str, bytes: &[u8], signature: &str, version: &str) -> Result<(), Detail> {
     let bad = || detail!("update_bad_signature");
     let key = PublicKey::decode(public_key.trim()).map_err(|_| bad())?;
     let text = base64::engine::general_purpose::STANDARD.decode(signature.trim()).map_err(|_| bad())?;
     let text = String::from_utf8(text).map_err(|_| bad())?;
     let signature = Signature::decode(&text).map_err(|_| bad())?;
-    key.verify(bytes, &signature, true).map_err(|_| bad())
+    key.verify(bytes, &signature, true).map_err(|_| bad())?;
+    let named = format!("version:{version}");
+    if signature.trusted_comment().split('\t').any(|field| field == named) { Ok(()) } else { Err(bad()) }
 }
 
 #[cfg(test)]
@@ -118,23 +122,27 @@ mod tests {
     }
 
     /// Signs as the packaging does (Tauri's key format): the `.sig` file's text in base64.
-    fn signed(bytes: &[u8]) -> (String, String) {
+    fn signed(bytes: &[u8], trusted: &str) -> (String, String) {
         let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
         let signature =
-            minisign::sign(Some(&pair.pk), &pair.sk, Cursor::new(bytes), Some("timestamp:0\tfile:x"), None)
-                .unwrap();
+            minisign::sign(Some(&pair.pk), &pair.sk, Cursor::new(bytes), Some(trusted), None).unwrap();
         let encode = |text: String| base64::engine::general_purpose::STANDARD.encode(text);
         (pair.pk.to_box().unwrap().to_string(), encode(signature.to_string()))
     }
 
     #[test]
     fn installs_only_what_the_key_signed() {
-        let (key, signature) = signed(b"installer");
-        assert_eq!(verify_with(&key, b"installer", &signature), Ok(()));
-        assert_eq!(verify_with(&key, b"tampered", &signature), Err(detail!("update_bad_signature")));
-        assert_eq!(verify_with(&key, b"installer", "not base64"), Err(detail!("update_bad_signature")));
+        let (key, signature) = signed(b"installer", "timestamp:0\tfile:x\tversion:1.2.0");
+        assert_eq!(verify_with(&key, b"installer", &signature, "1.2.0"), Ok(()));
+        let bad = Err(detail!("update_bad_signature"));
+        assert_eq!(verify_with(&key, b"tampered", &signature, "1.2.0"), bad);
+        assert_eq!(verify_with(&key, b"installer", "not base64", "1.2.0"), bad);
+        // An older release's file offered as a newer one, or one signed without its version (the Tauri builds').
+        assert_eq!(verify_with(&key, b"installer", &signature, "1.3.0"), bad);
+        let (key, unversioned) = signed(b"installer", "timestamp:0\tfile:x");
+        assert_eq!(verify_with(&key, b"installer", &unversioned, "1.2.0"), bad);
         // Signed with another key: the release key refuses it.
-        assert_eq!(verify(b"installer", &signature), Err(detail!("update_bad_signature")));
+        assert_eq!(verify(b"installer", &signature, "1.2.0"), bad);
     }
 
     #[test]

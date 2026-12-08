@@ -70,14 +70,18 @@
   and turns it into the version's section, which becomes the GitHub release text
   (`scripts/changelog.mjs`; a pre-release uses "Unreleased" as it is). CI checks the structure.
 
-- **Packaging and self-update** are being rebuilt without Tauri (installers of our own: NSIS, WiX, dpkg-deb,
-  AppImage; an updater of our own), compatible with installed copies of the Tauri builds: product "jQ Player",
-  identifier `jq-player`, the same install folder and registry keys, the MSI's UpgradeCode, the binary `jq-player`,
-  `latest.json` in the latest GitHub release (`scripts/updater-manifest.mjs`) and the minisign key (public key in
-  `crates/jq-app/packaging/updater.pub`, private key the repository secret `TAURI_SIGNING_PRIVATE_KEY` + `_PASSWORD`;
-  if it is lost, installed copies can never update again). Until then the Build workflow's bundle job fails on purpose.
-  `crates/jq-app/packaging/` holds the icons, the Linux desktop entry and MIME types and the installer's German
-  strings carried over from the Tauri app.
+- **Packaging and self-update** are our own, compatible with installed copies of the Tauri builds: product
+  "jQ Player", identifier `jq-player` (also the AppUserModelID and the Linux app id), the same install folder and
+  registry keys, the MSI's UpgradeCode and component GUID, the binary `jq-player`, `latest.json` in the latest GitHub
+  release (`scripts/updater-manifest.mjs`) and the minisign key (public key in `crates/jq-app/packaging/updater.pub`,
+  private key the repository secret `TAURI_SIGNING_PRIVATE_KEY` + `_PASSWORD`; if it is lost, installed copies can
+  never update again). `cargo xtask bundle` (`xtask/`) builds the page and the release program, writes the installer's
+  name into each copy (the marker in `crates/jq-app/src/update/bundle.rs`, which the updater reads) and makes the
+  NSIS installer, the MSIs (WiX 3), the portable program file (feature `portable`, `src/paths.rs`), the deb package and
+  the AppImage, signing the updater files (the trusted comment names the version, which the updater requires). Their
+  sources are in `crates/jq-app/packaging/` (the NSIS script and WiX source are Tauri's templates, filled in; no
+  `nsis_tauri_utils` plugin, which Defender flags). The updater (`crates/jq-app/src/update/`) installs as Tauri's
+  plugin did and refuses while the show could be disturbed.
 
 - **Web remote** (`crates/jq-backend/src/remote/`; the page is `remote/`): a server on a thread and tokio runtime of
   its own (`server.rs`, axum) serves the built page (`remote/dist`, `index.html`) and a WebSocket. The show thread

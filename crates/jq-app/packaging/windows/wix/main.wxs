@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The MSI of jQ Player ("jQ Player_<version>_x64_<culture>.msi", for managed deployment), built by
+  `cargo xtask bundle msi` with WiX 3.14 in English (en-US) and German (de-DE).
+
+  It is Tauri's WiX template (tauri-bundler 2.13, MIT or Apache-2.0, https://github.com/tauri-apps/tauri) with the
+  values the Tauri builds had filled in and what does not apply left out (WebView2, resources, sidecars, the elevated
+  update task), so it upgrades a copy the Tauri builds installed: the same UpgradeCode, the same GUID for the
+  program's component, the same registry keys, shortcuts (AppUserModelID `jq-player`) and file associations, and the
+  updater's AUTOLAUNCHAPP and LAUNCHAPPARGS. The texts are in `locale-<culture>.wxl`.
+
+  Defined on candle's command line by the xtask: Version (x.y.z), BinaryPath, IconPath, LicenseRtf.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Product
+            Id="*"
+            Name="jQ Player"
+            UpgradeCode="77DA7FC3-78EE-534D-9FF5-CB4E22CF948B"
+            Language="!(loc.TauriLanguage)"
+            Manufacturer="Julius Henkelmann"
+            Version="$(var.Version)">
+
+        <Package Id="*"
+                 Keywords="Installer"
+                 InstallerVersion="450"
+                 Languages="0"
+                 Compressed="yes"
+                 InstallScope="perMachine"
+                 SummaryCodepage="!(loc.TauriCodepage)"/>
+
+        <!-- Reinstall all files, rewrite all registry entries, reinstall all shortcuts -->
+        <Property Id="REINSTALLMODE" Value="amus" />
+
+        <!-- Starts the program after installing (the updater's passive install) -->
+        <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+        <!-- The command line of the program before the update, for the one started after it -->
+        <Property Id="LAUNCHAPPARGS" Secure="yes" />
+
+        <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" />
+
+        <InstallExecuteSequence>
+            <RemoveShortcuts>Installed AND NOT UPGRADINGPRODUCTCODE</RemoveShortcuts>
+        </InstallExecuteSequence>
+
+        <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+
+        <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+
+        <Icon Id="ProductIcon" SourceFile="$(var.IconPath)"/>
+        <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+        <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />
+        <SetProperty Id="ARPNOMODIFY" Value="1" After="InstallValidate" Sequence="execute"/>
+
+        <!-- The previous install folder: the NSIS installer's key first, the MSI's own (which wins) second -->
+        <Property Id="INSTALLDIR">
+          <RegistrySearch Id="PrevInstallDirNoName" Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Type="raw" />
+          <RegistrySearch Id="PrevInstallDirWithName" Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Name="InstallDir" Type="raw" />
+        </Property>
+
+        <!-- A major upgrade only puts the desktop shortcut back if the user still has it -->
+        <Property Id="DESKTOPSHORTCUTEXISTS" Secure="yes">
+            <DirectorySearch Id="DesktopShortcutSearch" Path="[DesktopFolder]" Depth="0">
+                <FileSearch Id="DesktopShortcutFile" Name="jQ Player.lnk" />
+            </DirectorySearch>
+        </Property>
+
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
+        <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
+
+        <UI>
+            <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed</Publish>
+            <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+        </UI>
+
+        <UIRef Id="WixUI_InstallDir" />
+
+        <Directory Id="TARGETDIR" Name="SourceDir">
+            <Directory Id="DesktopFolder" Name="Desktop">
+                <Component Id="ApplicationShortcutDesktop" Guid="*">
+                    <Condition>NOT WIX_UPGRADE_DETECTED OR DESKTOPSHORTCUTEXISTS</Condition>
+                    <Shortcut Id="ApplicationDesktopShortcut" Name="jQ Player" Description="Runs jQ Player" Target="[!Path]" WorkingDirectory="INSTALLDIR" />
+                    <RemoveFolder Id="DesktopFolder" On="uninstall" />
+                    <RegistryValue Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Name="Desktop Shortcut" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+            </Directory>
+            <Directory Id="ProgramFiles64Folder" Name="PFiles">
+                <Directory Id="INSTALLDIR" Name="jQ Player"/>
+            </Directory>
+            <Directory Id="ProgramMenuFolder">
+                <Directory Id="ApplicationProgramsFolder" Name="jQ Player"/>
+            </Directory>
+        </Directory>
+
+        <DirectoryRef Id="INSTALLDIR">
+            <Component Id="RegistryEntries" Guid="*">
+                <RegistryKey Root="HKCU" Key="Software\Julius Henkelmann\jQ Player">
+                    <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+                </RegistryKey>
+            </Component>
+            <Component Id="Path" Guid="C5B6BB0E-7F73-5D19-B855-A2254F1FE327" Win64="yes">
+                <File Id="Path" Name="jq-player.exe" Source="$(var.BinaryPath)" KeyPath="yes" Checksum="yes"/>
+                <ProgId Id="jQ Player.jqshow" Advertise="yes" Description="jQ-Player-Show">
+                    <Extension Id="jqshow" Advertise="yes">
+                        <Verb Id="open" Command="Open with jQ Player" Argument="&quot;%1&quot;" />
+                    </Extension>
+                </ProgId>
+                <ProgId Id="jQ Player.jqlibrary" Advertise="yes" Description="jQ-Player-Cue-Library">
+                    <Extension Id="jqlibrary" Advertise="yes">
+                        <Verb Id="open" Command="Open with jQ Player" Argument="&quot;%1&quot;" />
+                    </Extension>
+                </ProgId>
+            </Component>
+            <Component Id="CMP_UninstallShortcut" Guid="*">
+                <Shortcut Id="UninstallShortcut"
+                          Name="!(loc.UninstallShortcut)"
+                          Description="!(loc.UninstallShortcut)"
+                          Target="[System64Folder]msiexec.exe"
+                          Arguments="/x [ProductCode]" />
+                <RemoveFolder Id="INSTALLDIR" On="uninstall" />
+                <RegistryValue Root="HKCU"
+                               Key="Software\Julius Henkelmann\jQ Player"
+                               Name="Uninstaller Shortcut"
+                               Type="integer"
+                               Value="1"
+                               KeyPath="yes" />
+            </Component>
+        </DirectoryRef>
+
+        <DirectoryRef Id="ApplicationProgramsFolder">
+            <Component Id="ApplicationShortcut" Guid="*">
+                <Shortcut Id="ApplicationStartMenuShortcut"
+                    Name="jQ Player"
+                    Description="Runs jQ Player"
+                    Target="[!Path]"
+                    Icon="ProductIcon"
+                    WorkingDirectory="INSTALLDIR">
+                    <ShortcutProperty Key="System.AppUserModel.ID" Value="jq-player"/>
+                </Shortcut>
+                <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall"/>
+                <RegistryValue Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Name="Start Menu Shortcut" Type="integer" Value="1" KeyPath="yes"/>
+           </Component>
+        </DirectoryRef>
+
+        <Feature
+                Id="MainProgram"
+                Title="Application"
+                Description="!(loc.InstallAppFeature)"
+                Level="1"
+                ConfigurableDirectory="INSTALLDIR"
+                AllowAdvertise="no"
+                Display="expand"
+                Absent="disallow">
+
+            <ComponentRef Id="RegistryEntries"/>
+
+            <Feature Id="ShortcutsFeature"
+                Title="Shortcuts"
+                Level="1">
+                <ComponentRef Id="Path"/>
+                <ComponentRef Id="CMP_UninstallShortcut" />
+                <ComponentRef Id="ApplicationShortcut" />
+                <ComponentRef Id="ApplicationShortcutDesktop" />
+            </Feature>
+
+            <Feature
+                Id="Environment"
+                Title="PATH Environment Variable"
+                Description="!(loc.PathEnvVarFeature)"
+                Level="1"
+                Absent="allow">
+            <ComponentRef Id="Path"/>
+            </Feature>
+        </Feature>
+
+        <InstallExecuteSequence>
+          <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+        </InstallExecuteSequence>
+
+        <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize"/>
+    </Product>
+</Wix>

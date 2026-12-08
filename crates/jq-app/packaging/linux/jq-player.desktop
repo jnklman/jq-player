@@ -1,10 +1,10 @@
 [Desktop Entry]
-Categories={{categories}}
+Categories=AudioVideo;Audio;Music;
 Comment=Cue player for theatre operation
 Comment[de]=Cue-Player für den Theaterbetrieb
-Exec={{exec}} %f
-StartupWMClass={{exec}}
-Icon={{icon}}
+Exec=jq-player %f
+StartupWMClass=jq-player
+Icon=jq-player
 Name=jQ Player
 GenericName=Cue Player
 GenericName[de]=Cue-Player
@@ -13,6 +13,4 @@ Keywords[de]=Cue;Sound;Theater;Show
 Terminal=false
 SingleMainWindow=true
 Type=Application
-{{#if mime_type}}
-MimeType={{mime_type}}
-{{/if}}
+MimeType=application/x-jqplayer-show;application/x-jqplayer-library;

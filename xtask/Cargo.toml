@@ -1,0 +1,16 @@
+[package]
+name = "xtask"
+description = "jQ Player's packaging: installers, the portable program file and signed updater files (`cargo xtask`)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Signs the updater files with the release key (Tauri's key format).
+minisign = "0.10.0"
+base64 = "0.22"
+# Checks the pinned tools it downloads.
+sha2 = "0.10"

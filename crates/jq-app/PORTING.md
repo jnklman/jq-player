@@ -62,10 +62,10 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 
 - Linux: most of the port was built and tried on Windows; Linux (file drop, pickers, keys, overlays, the
   single-instance socket) is less tried or not at all.
-- Packaging: installers (own NSIS, WiX, dpkg-deb, AppImage), file associations, changelog lines once it ships. The
-  updater (`src/update/`), the portable build (`src/paths.rs`) and the remote page in the release program file are
-  done; installing an update is untried until there are packaged releases. The licence list is jq-app's own
-  (`scripts/licenses.mjs`).
+- Packaging (`cargo xtask bundle`), the updater (`src/update/`), the portable build (`src/paths.rs`) and the remote
+  page in the release program file are done; untried: installing the packages over a Tauri install, an update end to
+  end (needs two packaged releases), the deb and AppImage (built only on Linux). Changelog lines once it ships. The
+  licence list is jq-app's own (`scripts/licenses.mjs`).
 - Accessibility beyond names and roles (screen reader check).
 - Re-measure resources with `jq-bench` (procedure in `spike/README.md`) every few regions.
 - Compare on screen with the web UI: most regions since the waveform were checked in tests only.
