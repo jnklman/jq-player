@@ -409,7 +409,7 @@ the box's shadow on its own. Draft undo (`claimUndo`, `DraftHistory`): a dialog 
 dialog). An edit dialog can stay open on applying (`Draft::stays`, `closeOnApply={false}`) and show a status
 in its footer (`edit_footer_status`); a dialog can take Esc itself before closing (`DialogView::escape`).
 
-### Settings (`settings/`) — partial
+### Settings (`settings/`) — done
 
 `dialogs/settings/`: `mod.rs` (`Settings.svelte`, `SettingsNav.svelte`), `search.rs` (`SETTINGS_GROUPS`,
 `settingsView.svelte.ts`, `SettingsPanel`, `SettingGroup`, `SettingRow`, `SettingsBadge`), `rules.rs`
@@ -480,7 +480,20 @@ like the Tauri app, in a development build from the Vite dev server first (`remo
 with it), else from the built `app/dist` of the source tree (`cd app && npm run build` refreshes it). Packaging must
 embed those files instead.
 
-Open: the libraries tab shows its title only.
+The libraries tab is done (`library_tab.rs` = `LibraryTab.svelte`; the operations in `library.rs` =
+`lib/library.svelte.ts`): the description; "Libraries" with the "now" badge, a row per bundled or installed library
+(named by its name, or its file when it cannot be read; found by its file and author too), the outline badges "Built in"
+and "Own" (`Badge::Bundled`, `Badge::Own`), why it cannot be used (warning icon, `text-stop-soft`) or its description,
+facts (author, revision, presets, languages) and "not in use" when a newer revision is installed; "Offer when adding
+cues" (a switch, its text a label that switches too), "Edit …" (own) or "Copy to edit" (the others, with its tooltip;
+the copy named "… (own copy)" in English and German, "… (2)" in other languages) opening the editor, "Export …" (the
+system's save dialog with the English name as file name, written off the UI thread), "Remove" (installed ones; asks,
+Cancel focused, Delete destructive). "Add": "New library" ("My presets", opened in the editor), "Install library …"
+(picks a `.jqlibrary` and opens the import dialog), "Open folder" (made first), "Read again", the libraries folder in
+mono. Everything applies at once, also in show mode. When the list changes length while the "Add" rows are in view,
+the area scrolls by as much, so they stay under the pointer (the browser's scroll anchoring; `ListAnchor`, corrected
+one frame later). Rows with the same label (two libraries named alike) get ids of their own (`Panel`), which an
+accessibility client needs. Not compared on screen with the web UI yet.
 
 Known differences: Enter on a hit opens its tab but does not put the focus on its first control or scroll it into
 view; Left/Right do not move between the tabs (the vertical tab list takes Up/Down, Home/End also open the tab);
@@ -499,7 +512,40 @@ locale. Not compared on screen with the web UI yet.
 
 ### Other dialogs — partial
 
-Open: `library/` editor, import and save preset (and the settings' libraries tab), the other file pickers.
+Open: save preset (`SavePresetDialog`, from the cue menu, which is not ported), the other file pickers.
+
+The import dialog is done (`dialogs/library/import.rs` = `LibraryImportDialog.svelte`, `DialogKind::LibraryImport` with
+the file in `Store::library_import`): opened by the settings' "Install library …" and at start with a library file on
+the command line (`startup::library_arg`), also without a show; a second file while it is open takes its place.
+`max-w-160`, `h-[min(38rem,100%-2rem)]`; "Reading the library …" with its turning circle (not with reduced motion)
+while the file is read off the UI thread; why it cannot be installed (`role="alert"` box), or the books icon, name,
+facts with the devices and ports, description, website in mono and how it compares with what is installed (older in
+`text-stop-soft`), then the presets by category (the type's icon, the title with the default values, description;
+"Other" for those without a known category); the file name in the footer, Cancel and "Install"/"Replace" (disabled
+while reading or installing; done, the notice "Cue library … installed" and the dialog closes, a refusal is an error
+notice). A notice of the UI's own can now carry values (`Store::warn_with`). New icon: circle-notch.
+Known differences: a library file opened while the program runs (the Tauri app's single instance passes it on) is not
+taken: jq-app has no single-instance handling yet; the website and the error text cannot be selected.
+
+The library editor is done (`dialogs/library/editor.rs` = `LibraryEditorDialog.svelte` with `LanguageTabs.svelte` and
+`LocalizedField.svelte`, `DialogKind::LibraryEditor(id)`, one at a time): `max-w-200`, `h-[min(48rem,100%-2rem)]`, the
+title with the library's name; the language buttons (pressed state, the one written in `border-primary bg-primary/15`),
+"Add language" (a select of the 15 offered languages not there yet), the hint to add English; "Library" (name and
+author side by side, description, website in mono, revision), "Categories" ("+ Category" as "category-n" named "New
+category"; each with its remove button, its presets then without one), "Network devices" (name, port 1–65535,
+remove disabled with its tooltip while a preset sends to it), the presets (caret, title in the language written in,
+id in mono, up, down, remove; unfolded on `bg-panel-2`: title and category, description, search words, a row per
+parameter with its label and for a number minimum, maximum (disabled for a mapped one) and default, the revision
+with the hint). Every text is written in the language chosen (an emptied one left out), an empty field shows another
+language's text as its placeholder; Apply stores it and stays (the stored library the new baseline), with the problem
+as the tooltip of the disabled button; "Export …" in the footer while nothing is changed; closing with changes asks.
+Language names are new catalog keys (`library_edit.lang.<code>`, the names `Intl.DisplayNames` gives in English and
+German), as there is no `Intl` here. New shared widget: `widgets/textarea.rs` (`textarea.svelte`, growing from two to
+twelve lines). New icons: arrow-up, arrow-down.
+Known differences: the narrow layout (`max-sm`, one column) is not there; the caret turns at once, without the
+transition; a text field shows the stored text after Apply (the same as typed, unless it was only blanks). Checked in
+tests only, not on screen next to the web UI.
+
 
 The library dialog is done (`dialogs/library/` = `LibraryDialog.svelte` and `PresetParams.svelte`, `library.rs` =
 `lib/library.svelte.ts`, `DialogKind::Library(Place)`, opened by "From the library …" of the cue list's add menu and

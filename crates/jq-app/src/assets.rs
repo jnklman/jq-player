@@ -13,6 +13,7 @@ pub enum Icon {
     ArrowClockwise,
     ArrowCounterClockwise,
     ArrowCounterClockwiseRegular,
+    ArrowDown,
     ArrowElbowDownRight,
     ArrowElbowLeftUp,
     ArrowLineLeft,
@@ -20,6 +21,7 @@ pub enum Icon {
     ArrowSquareOut,
     ArrowUUpLeft,
     ArrowUUpRight,
+    ArrowUp,
     ArrowsInSimple,
     ArrowsLeftRight,
     ArrowsOutLineHorizontal,
@@ -30,6 +32,7 @@ pub enum Icon {
     CaretDown,
     CaretRight,
     CaretUp,
+    CircleNotch,
     Check,
     Clipboard,
     ClockCountdown,
@@ -110,7 +113,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 97] = [
+    const ALL: [Icon; 100] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -131,6 +134,9 @@ impl Icon {
         Icon::CaretDown,
         Icon::CaretRight,
         Icon::CaretUp,
+        Icon::ArrowDown,
+        Icon::ArrowUp,
+        Icon::CircleNotch,
         Icon::Check,
         Icon::Clipboard,
         Icon::ClockCountdown,
@@ -251,6 +257,9 @@ impl Icon {
             Icon::CaretDown => ph!("caret-down-bold"),
             Icon::CaretRight => ph!("caret-right-bold"),
             Icon::CaretUp => ph!("caret-up-bold"),
+            Icon::ArrowDown => ph!("arrow-down-bold"),
+            Icon::ArrowUp => ph!("arrow-up-bold"),
+            Icon::CircleNotch => ph!("circle-notch-bold"),
             Icon::ArrowElbowLeftUp => ph!("arrow-elbow-left-up-bold"),
             Icon::Check => ph!("check-bold"),
             Icon::Clipboard => ph!("clipboard-bold"),

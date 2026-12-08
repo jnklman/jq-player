@@ -54,6 +54,9 @@ pub struct Store {
     pub quitting: bool,
     /// The show the start screen offers to open (`startup_show`); taken when it asks.
     pub startup_offer: Option<std::path::PathBuf>,
+    /// A cue library file to show to be installed (`ui.libraryImport`), taken by its dialog
+    /// ([`DialogKind::LibraryImport`]).
+    pub library_import: Option<std::path::PathBuf>,
     /// Where the settings and autosave writes go, flushed before the program ends.
     writer: Option<Writer>,
     /// The cue libraries (the Tauri app's `Libraries` state), read and changed in place: they live in memory.
@@ -117,6 +120,7 @@ impl Store {
             saving_as: false,
             quitting: false,
             startup_offer: None,
+            library_import: None,
             writer: None,
             libraries: None,
             library_view: None,
@@ -286,6 +290,18 @@ impl Store {
         cx.notify();
     }
 
+    /// [`Store::warn`] with values filled into the text (`library.installed` with the name).
+    pub fn warn_with(
+        &mut self,
+        key: &'static str,
+        args: Vec<(&'static str, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.notices.warn_with(key, args);
+        self.expire(id, cx);
+        cx.notify();
+    }
+
     /// Shows an error of the UI's own: the text of `key`, worded when drawn.
     pub fn fail_key(&mut self, key: &'static str, cx: &mut Context<Self>) {
         self.notices.fail_key(key);
@@ -421,6 +437,12 @@ impl Store {
             Some(show) => layout::restore(show.view.settings.layout.as_ref(), show.mode()),
             None => layout::default_layout(Mode::Show),
         }
+    }
+
+    /// Shows a cue library file to be installed (`ui.libraryImport = path`).
+    pub fn import_library(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.library_import = Some(path);
+        self.open_dialog(DialogKind::LibraryImport, cx);
     }
 
     /// Opens a dialog (`ui.*Open = true`).

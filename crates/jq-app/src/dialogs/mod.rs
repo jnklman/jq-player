@@ -28,6 +28,8 @@ use devices::DevicesDialog;
 use group::GroupDialog;
 use leave::LeaveDialog;
 use library::LibraryDialog;
+use library::editor::LibraryEditorDialog;
+use library::import::LibraryImportDialog;
 use outputs::OutputsDialog;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
@@ -56,6 +58,10 @@ pub enum DialogKind {
     Waveform(CueId),
     /// `LibraryDialog` (`ui.libraryOpen`, `openLibrary`), to add a cue at this place.
     Library(crate::commands::Place),
+    /// `LibraryImportDialog` (`ui.libraryImport`) of the file in [`Store::library_import`], also without a show.
+    LibraryImport,
+    /// `LibraryEditorDialog` of one of the operator's own libraries (`ui.libraryEditor`).
+    LibraryEditor(uuid::Uuid),
 }
 
 /// Puts the questions waiting in the store on `host` (`ui.question`, `ui.clashQuestion`, `ui.leaving`), each answer
@@ -107,7 +113,7 @@ pub fn ask_recovery(store: &Entity<Store>, host: &Entity<DialogHost>, window: &m
     host.update(cx, |host, cx| host.open(view, window, cx));
 }
 
-/// Opens the dialog `kind` on `host`, unless it is open already or (but About) no show is.
+/// Opens the dialog `kind` on `host`, unless it is open already or (but About and a library to install) no show is.
 pub fn open(
     kind: DialogKind,
     store: &Entity<Store>,
@@ -115,7 +121,8 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if kind != DialogKind::About && store.read(cx).show.is_none() {
+    let without_show = matches!(kind, DialogKind::About | DialogKind::LibraryImport);
+    if !without_show && store.read(cx).show.is_none() {
         return;
     }
     match kind {
@@ -191,6 +198,28 @@ pub fn open(
             }
             let store = store.clone();
             let view = cx.new(|cx| LibraryDialog::new(store, place, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::LibraryImport => {
+            // One at a time, the newest file in place of the one shown (`ui.libraryImport = path`).
+            let Some(path) = store.update(cx, |store, _| store.library_import.take()) else {
+                return;
+            };
+            if let Some(open) = host.read(cx).find::<LibraryImportDialog>() {
+                open.update(cx, |dialog, cx| dialog.show_file(path, cx));
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| LibraryImportDialog::new(store, path, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::LibraryEditor(id) => {
+            // One at a time: another library's "Edit" while one is open leaves the open one as it is.
+            if host.read(cx).shows::<LibraryEditorDialog>() {
+                return;
+            }
+            let (store, weak) = (store.clone(), host.downgrade());
+            let view = cx.new(|cx| LibraryEditorDialog::new(store, weak, id, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Waveform(cue) => {

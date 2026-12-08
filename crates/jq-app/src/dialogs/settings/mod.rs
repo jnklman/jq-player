@@ -6,10 +6,11 @@
 //! The footer counts the changes.
 //!
 //! Ported tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`),
-//! MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`). The libraries tab shows its title only.
+//! MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries (`library_tab.rs`).
 
 mod key_rules;
 mod keys_tab;
+mod library_tab;
 mod ports;
 mod remote_tab;
 mod routing;

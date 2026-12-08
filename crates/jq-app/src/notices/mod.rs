@@ -34,8 +34,9 @@ pub enum Message {
     Notice(Value),
     /// A command's rejection (`CommandError`), as sent.
     Error(Value),
-    /// A warning or error of the UI's own (`notify({ level, message })`), by the key of its text.
-    Text(&'static str),
+    /// A warning or error of the UI's own (`notify({ level, message })`), by the key of its text and the values
+    /// filled into it.
+    Text(&'static str, Vec<(&'static str, String)>),
 }
 
 /// A notice on screen (`ShownNotice`).
@@ -54,7 +55,11 @@ impl Shown {
         match &self.message {
             Message::Notice(notice) => notice_text(notice),
             Message::Error(error) => detail_text(error),
-            Message::Text(key) => crate::i18n::translate(key, &[]),
+            Message::Text(key, args) => {
+                let args: Vec<(&str, &dyn std::fmt::Display)> =
+                    args.iter().map(|(name, value)| (*name, value as &dyn std::fmt::Display)).collect();
+                crate::i18n::translate(key, &args)
+            }
         }
     }
 }
@@ -83,12 +88,18 @@ impl Shelf {
 
     /// Shows a warning of the UI's own, the text of `key` (the same one again takes its place).
     pub fn warn(&mut self, key: &'static str) -> u64 {
-        self.show(Level::Warning, format!("text:{key}"), Message::Text(key))
+        self.warn_with(key, Vec::new())
+    }
+
+    /// [`Shelf::warn`] with values filled into the text; the same text again takes its place.
+    pub fn warn_with(&mut self, key: &'static str, args: Vec<(&'static str, String)>) -> u64 {
+        let id = args.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join(",");
+        self.show(Level::Warning, format!("text:{key}:{id}"), Message::Text(key, args))
     }
 
     /// Shows an error of the UI's own, the text of `key` (the same one again takes its place).
     pub fn fail_key(&mut self, key: &'static str) -> u64 {
-        self.show(Level::Error, format!("text:{key}"), Message::Text(key))
+        self.show(Level::Error, format!("text:{key}:"), Message::Text(key, Vec::new()))
     }
 
     /// Shows the rejection of a command (`attempt`'s `show`).

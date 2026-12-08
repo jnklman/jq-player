@@ -89,7 +89,13 @@ struct Root {
 }
 
 impl Root {
-    fn new(started: bridge::Started, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `library`: a cue library file given on the command line, shown to be installed.
+    fn new(
+        started: bridge::Started,
+        library: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let bridge::Started { backend, mailbox, wake, peaks, registry, writer, offer, libraries } = started;
         cx.set_global(waveform::peaks::Peaks::new(peaks));
         // As the web UI asks on start: the show now, the state with the next event.
@@ -105,6 +111,7 @@ impl Root {
                 .with_writer(writer)
                 .with_libraries(libraries);
             store.startup_offer = offer;
+            store.library_import = library;
             store
         });
         let receiver = store.downgrade();
@@ -157,6 +164,9 @@ impl Root {
             }),
         ];
         dialogs::ask_recovery(&store, &dialogs, window, cx);
+        if store.read(cx).library_import.is_some() {
+            dialogs::open(dialogs::DialogKind::LibraryImport, &store, &dialogs, window, cx);
+        }
         Self {
             header: cx.new(|cx| Header::new(store.clone(), cx)),
             workspace: cx.new(|cx| Workspace::new(store.clone(), window, cx)),
@@ -328,6 +338,7 @@ impl Render for Root {
 fn main() {
     let cwd = std::env::current_dir().unwrap_or_default();
     let started = bridge::start(jq_backend::startup::show_arg(std::env::args().skip(1), &cwd));
+    let library = jq_backend::startup::library_arg(std::env::args().skip(1), &cwd);
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         keys::bind_overlay_keys(cx);
@@ -348,8 +359,9 @@ fn main() {
             ..Default::default()
         };
         // The window opens on a later turn of the loop; without it there is nothing to show, so the app ends.
-        let opened =
-            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(started, window, cx)));
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Root::new(started, library, window, cx))
+        });
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
                 eprintln!("could not open the window: {error:#}");

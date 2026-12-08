@@ -120,11 +120,21 @@ pub enum Badge {
     Show,
     /// Applied at once, not with "Apply".
     Now,
+    /// A library that comes with the program (outline, without a tooltip).
+    Bundled,
+    /// One of the operator's own libraries (outline, without a tooltip).
+    Own,
 }
 
 /// A shown row: a setting with its label, badge and control, or a row that draws itself (a line of a table).
 enum Row {
-    Setting { label: SharedString, badge: Option<Badge>, content: AnyElement },
+    /// `key` tells rows with the same label apart (two libraries named alike): the element id.
+    Setting {
+        label: SharedString,
+        key: SharedString,
+        badge: Option<Badge>,
+        content: AnyElement,
+    },
     Plain(AnyElement),
 }
 
@@ -159,6 +169,8 @@ pub struct Panel<'a> {
     hits: usize,
     /// The first row the search finds, by its label.
     first_hit: Option<SharedString>,
+    /// How many setting rows of each label were built, so a repeated label gets an id of its own.
+    labels: std::collections::HashMap<SharedString, usize>,
 }
 
 impl<'a> Panel<'a> {
@@ -176,6 +188,7 @@ impl<'a> Panel<'a> {
             groups: Vec::new(),
             hits: 0,
             first_hit: None,
+            labels: std::collections::HashMap::new(),
         }
     }
 
@@ -310,7 +323,14 @@ impl<'a> Panel<'a> {
         build: impl FnOnce() -> AnyElement,
     ) {
         let label_: SharedString = label.clone().into();
-        self.add(label, keywords, || Row::Setting { label: label_, badge, content: build() });
+        let mut labels = std::mem::take(&mut self.labels);
+        self.add(label, keywords, || {
+            let seen = labels.entry(label_.clone()).or_default();
+            *seen += 1;
+            let key = if *seen == 1 { label_.clone() } else { format!("{label_}-{seen}").into() };
+            Row::Setting { label: label_, key, badge, content: build() }
+        });
+        self.labels = labels;
     }
 
     /// A row that draws itself (a line of a [`Panel::table`]), found by `label` and `keywords` as a setting is.
@@ -466,7 +486,9 @@ fn group(group: Group) -> impl IntoElement {
 /// A row of a group; every row but the last has a `border-b border-row-line` (`last:border-b-0`).
 fn shown_row(row: Row, last: bool) -> AnyElement {
     match row {
-        Row::Setting { label, badge, content } => setting_row(label, badge, content, last).into_any_element(),
+        Row::Setting { label, key, badge, content } => {
+            setting_row(label, key, badge, content, last).into_any_element()
+        }
         Row::Plain(content) => div()
             .when(!last, |this| this.border_b_1().border_color(rgb(color::ROW_LINE)))
             .child(content)
@@ -476,6 +498,7 @@ fn shown_row(row: Row, last: bool) -> AnyElement {
 
 fn setting_row(
     label_: SharedString,
+    key: SharedString,
     badge_: Option<Badge>,
     content: AnyElement,
     last: bool,
@@ -495,7 +518,7 @@ fn setting_row(
         .child(div().max_w_full().min_w_0().child(label_.clone()))
         .children(badge_.map(badge));
     div()
-        .id(gpui_kit::ElementId::Name(format!("setting-{label_}").into()))
+        .id(gpui_kit::ElementId::Name(format!("setting-{key}").into()))
         .role(Role::Group)
         .aria_label(label_)
         .flex()
@@ -514,18 +537,24 @@ pub fn badge(kind: Badge) -> impl IntoElement {
     let (label, tip, foreground, line, fill) = match kind {
         Badge::Show => (
             t!("settings.badge_show"),
-            t!("settings.badge_show_tip"),
+            Some(t!("settings.badge_show_tip")),
             color::PRIMARY,
             alpha(color::PRIMARY, 0.4),
             alpha(color::PRIMARY, 0.1),
         ),
         Badge::Now => (
             t!("settings.badge_now"),
-            t!("settings.badge_now_tip"),
+            Some(t!("settings.badge_now_tip")),
             color::FADE_SOFT,
             rgb(color::FADE_LINE).into(),
             alpha(color::FADE, 0.1),
         ),
+        // `variant="outline"`: `border-current` in the label's `text-fg-2`.
+        Badge::Bundled | Badge::Own => {
+            let label =
+                if kind == Badge::Bundled { t!("library_tab.bundled") } else { t!("library_tab.own") };
+            (label, None, color::FG_2, rgb(color::FG_2).into(), gpui_kit::transparent_black())
+        }
     };
     let label = label.to_uppercase();
     div()
@@ -544,7 +573,7 @@ pub fn badge(kind: Badge) -> impl IntoElement {
         .line_height(px(11.0 * 20.0 / 14.0))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
-        .with_tip(Tip::new(tip))
+        .when_some(tip, |this, tip| this.with_tip(Tip::new(tip)))
         .child(label)
 }
 

@@ -474,3 +474,108 @@ fn lets_remote_devices_in_and_removes_them(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// The libraries tab lists the bundled libraries with their badge; switching one off applies at once (not with
+/// "Apply"); "New library" makes one of the operator's own, listed as such, and opens it to edit.
+#[gpui_kit::test]
+fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("jq-app-library-tab-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
+    });
+    let opened = store.clone();
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(opened, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
+    });
+    let editor = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = editor.clone();
+    cx.update(|cx| {
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            if let crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::LibraryEditor(id)) = event
+            {
+                seen.set(Some(*id));
+            }
+        })
+        .detach()
+    });
+    let first = libraries.view().libraries[0].id.unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "library-offer-0"));
+        window.click("library-offer-label-0", cx);
+        window.click("library-new", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let view = libraries.view();
+    assert!(!view.libraries.iter().find(|library| library.id == Some(first)).unwrap().enabled);
+    let own = view.libraries.iter().find(|library| library.own).expect("an own library");
+    assert_eq!(editor.get(), own.id, "opened to edit");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two libraries named alike are two rows with ids of their own: with an accessibility client connected (the system's
+/// file picker connects one on Windows), equal ids are a duplicate node, which ends a debug build.
+#[gpui_kit::test]
+fn libraries_named_alike_have_rows_of_their_own(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("jq-app-alike-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    for _ in 0..2 {
+        let name = jq_library::Text([("en".to_owned(), "My presets".to_owned())].into());
+        libraries.create(name, String::new()).unwrap();
+    }
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
+    });
+    let (_view, vcx) = cx.add_window_view(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
+    });
+    vcx.simulate_accessibility_activation();
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, _| window.is_a11y_active()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// "New library" adds a row above the "Add" rows; the area scrolls by as much, so the button stays under the pointer.
+#[gpui_kit::test]
+fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("jq-app-anchor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
+    });
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    window.update(cx, |dialog, _, _| dialog.scroll.set_offset(point(px(0.0), px(-10_000.0)))).unwrap();
+    let at = |window: &mut Window| window.find("library-new").bounds().origin.y;
+    let before = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let before = at(window);
+            window.click("library-new", cx);
+            before
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert_eq!(at(window), before);
+    })
+    .unwrap();
+    assert_eq!(libraries.view().libraries.iter().filter(|library| library.own).count(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

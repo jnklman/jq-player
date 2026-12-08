@@ -90,6 +90,8 @@ pub struct Fields {
     pub(super) ports: PortFields,
     pub(super) keys: KeysFields,
     pub(super) remote: RemoteFields,
+    /// Where the libraries tab's "Add" rows were last drawn ([`super::library_tab::ListAnchor`]).
+    pub(super) library_anchor: super::library_tab::ListAnchor,
     /// Of the fields made when first shown (one per output or device of the show).
     pub(super) subscriptions: Vec<Subscription>,
 }
@@ -216,6 +218,7 @@ impl Fields {
             ports,
             keys,
             remote,
+            library_anchor: Default::default(),
             subscriptions: Vec::new(),
         }
     }
@@ -261,7 +264,7 @@ fn clear_peak_cache(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>)
     .detach();
 }
 
-/// Fills `panel` with its tab; the tabs not ported yet show their title only.
+/// Fills `panel` with its tab.
 pub fn fill(
     this: &mut SettingsDialog,
     panel: &mut Panel,
@@ -278,7 +281,7 @@ pub fn fill(
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
         SettingsTab::Osc => super::ports::osc_tab(this, panel, window, cx),
         SettingsTab::Remote => super::remote_tab::remote_tab(this, panel, window, cx),
-        _ => {}
+        SettingsTab::Library => super::library_tab::library_tab(this, panel, window, cx),
     }
 }
 

@@ -6,12 +6,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use jq_backend::library::{Libraries, LibrariesView, PresetKey};
+use gpui_kit::{App, Entity, Window};
+use jq_backend::error::AppError;
+use jq_backend::library::{Libraries, LibrariesView, LibrarySummary, PresetKey};
 use jq_library::{Library, Param, ParamKind, ParamProblem, Preset, Text};
 use jq_show::ParamValue;
 use uuid::Uuid;
 
+use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
+use crate::pick::{self, Filter, Pick};
+use crate::store::Store;
 
 /// A preset's parameters by id.
 pub type Values = BTreeMap<String, ParamValue>;
@@ -59,6 +64,13 @@ pub fn param_values(preset: &Preset, given: &Values) -> Values {
 pub fn preset_title(preset: &Preset, values: &Values) -> String {
     let filled = jq_library::title_text(preset, values);
     if filled.0.is_empty() { localized(&preset.title) } else { filled.get(lang()).to_owned() }
+}
+
+/// A preset's title with its default values filled in, in `lang` (`presetTitle(preset, undefined, lang)`); the
+/// title as written in `lang` where it cannot be filled in.
+pub fn preset_title_in(preset: &Preset, lang: &str) -> String {
+    let filled = jq_library::title_text(preset, &param_values(preset, &Values::new()));
+    if filled.0.is_empty() { preset.title.get(lang).to_owned() } else { filled.get(lang).to_owned() }
 }
 
 /// Why a parameter's value cannot be used, as inserting checks it; `None` if it can (`paramProblem`).
@@ -227,6 +239,151 @@ pub fn choices(param: &Param) -> Vec<(ParamValue, String)> {
         }
         _ => Vec::new(),
     }
+}
+
+/// A file name for a library: its name in letters, digits and "-", lower case (`libraryFileName`).
+pub fn library_file_name(name: &str) -> String {
+    let mut base = String::new();
+    for c in normalize(name).chars() {
+        if c.is_ascii_alphanumeric() {
+            base.push(c);
+        } else if !base.ends_with('-') {
+            base.push('-');
+        }
+    }
+    let base = base.trim_matches('-');
+    format!("{}.{}", if base.is_empty() { "library" } else { base }, jq_library::EXTENSION)
+}
+
+/// A copy's name in `lang` (`translateCopy`): "<name> (own copy)" in the languages the program has, else "<name> (2)".
+fn copy_name(name: &str, lang: &str) -> String {
+    let known = jq_i18n::Lang::from_code(lang).filter(|known| known.code() == lang);
+    match known {
+        Some(known) => crate::i18n::translate_in(known, "library.copy_name", &[("name", &name)]),
+        None => format!("{name} (2)"),
+    }
+}
+
+/// The file type a library file picker offers.
+fn library_filter() -> Filter {
+    Filter { name: t!("library.file_type"), extensions: &[jq_library::EXTENSION] }
+}
+
+/// Picks a library file and shows it to be installed (`pickLibraryFile`).
+pub fn pick_library_file(store: &Entity<Store>, window: &Window, cx: &mut App) {
+    let pick = Pick { title: None, filter: Some(library_filter()), start: None };
+    let picked = pick::files(store, pick, false, window, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        if let Some(path) = picked.await.into_iter().next() {
+            store.update(cx, |store, cx| store.import_library(path, cx));
+        }
+    })
+    .detach();
+}
+
+/// Picks where to export library `id` (named `name`, in English) and writes it there, off the UI thread
+/// (`exportLibrary`); a failure is an error notice.
+pub fn export_library(store: &Entity<Store>, id: Uuid, name: &str, window: &Window, cx: &mut App) {
+    let Some(libraries) = store.read(cx).libraries().cloned() else {
+        return;
+    };
+    let pick = Pick { title: None, filter: Some(library_filter()), start: None };
+    let chosen = pick::save(store, pick, library_file_name(name), window, cx);
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let Some(path) = chosen.await else {
+            return;
+        };
+        let written = cx.background_executor().spawn(async move { libraries.export(id, &path) }).await;
+        if let Err(e) = written {
+            store.update(cx, |store, cx| store.fail(&e, cx));
+        }
+    })
+    .detach();
+}
+
+/// Makes a new library of the operator's own named "My presets" (`newLibrary`); its id, `None` if refused (an error
+/// notice).
+pub fn new_library(store: &Entity<Store>, cx: &mut App) -> Option<Uuid> {
+    let name = Text([(lang().to_owned(), t!("library.my_presets"))].into());
+    let mut made = None;
+    store.update(cx, |store, cx| {
+        store.change_libraries(
+            |libraries| {
+                made = Some(libraries.create(name, String::new())?);
+                Ok(())
+            },
+            cx,
+        )
+    });
+    made
+}
+
+/// Copies library `id` as one of the operator's own, its name marked as a copy in each language (`copyLibrary`);
+/// the copy's id, `None` if refused (an error notice).
+pub fn copy_library(store: &Entity<Store>, id: Uuid, name: &Text, cx: &mut App) -> Option<Uuid> {
+    let copied = Text(name.0.iter().map(|(lang, text)| (lang.clone(), copy_name(text, lang))).collect());
+    let mut made = None;
+    store.update(cx, |store, cx| {
+        store.change_libraries(
+            |libraries| {
+                made = Some(libraries.duplicate(id, copied)?);
+                Ok(())
+            },
+            cx,
+        )
+    });
+    made
+}
+
+/// Opens the libraries folder in the file manager, made first if it is not there (`openLibraryFolder`); a failure
+/// is an error notice.
+pub fn open_library_folder(store: &Entity<Store>, cx: &mut App) {
+    let dir =
+        store.read(cx).libraries().and_then(|libraries| libraries.dir().map(std::path::Path::to_path_buf));
+    let opened = match dir {
+        None => Err(AppError::NoLibraryFolder),
+        Some(dir) => match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                cx.open_with_system(&dir);
+                Ok(())
+            }
+            Err(e) => Err(AppError::LibraryIo { path: dir.display().to_string(), error: e.to_string() }),
+        },
+    };
+    if let Err(e) = opened {
+        store.update(cx, |store, cx| store.fail(&e.into(), cx));
+    }
+}
+
+/// Asks whether to remove an installed library (by id, or a file that cannot be read by its name) and removes it
+/// (`remove` of `LibraryTab.svelte`); a refusal is an error notice.
+pub fn remove_library(store: &Entity<Store>, summary: &LibrarySummary, cx: &mut App) {
+    let name = if summary.id.is_some() { localized(&summary.name) } else { summary.file.clone() };
+    let question = Ask {
+        title: t!("library_tab.remove_title"),
+        text: t!("library_tab.remove_text", name = name),
+        answers: vec![Answer::focused(t!("common.cancel")), Answer::danger(t!("common.delete"))],
+        escape: Some(0),
+    };
+    let (id, file) = (summary.id, summary.file.clone());
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        if store.update(cx, |store, cx| store.ask(question, cx)).await != Some(1) {
+            return;
+        }
+        store.update(cx, |store, cx| {
+            store.change_libraries(
+                |libraries| match id {
+                    Some(id) => libraries.remove(id),
+                    None => libraries.remove_file(&file),
+                },
+                cx,
+            )
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]

@@ -9,6 +9,8 @@
 //! Recently used is the scope at first once there are some; the first preset shown is picked whenever the picked
 //! one is not shown. Show mode locks inserting (with its tooltip), as do parameters that cannot be used.
 
+pub mod editor;
+pub mod import;
 pub mod params;
 
 use std::collections::HashMap;
@@ -667,7 +669,7 @@ impl LibraryDialog {
 }
 
 /// The icon of a cue type, as written in a show file (`cueIcons`).
-fn type_icon(kind: &str) -> Option<Icon> {
+pub(crate) fn type_icon(kind: &str) -> Option<Icon> {
     Some(match kind {
         "sound" => Icon::Waveform,
         "playlist" => Icon::Playlist,
