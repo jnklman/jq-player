@@ -160,6 +160,7 @@ fn repeating(action: ControlAction) -> bool {
 /// `gpui_kit::init`, whose bindings these outrank.
 pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
     const LIBRARY_SEARCH: &str = "LibrarySearch > Input";
+    const NUMBER_FIELD: &str = "NumberField > Input";
     fn free(key: &'static str, context: &'static str) -> gpui_kit::KeyBinding {
         gpui_kit::KeyBinding::new(key, gpui_kit::NoAction, Some(context))
     }
@@ -176,6 +177,9 @@ pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
         // The library dialog's search field leaves Up and Down to the dialog, which moves through its list.
         free("up", LIBRARY_SEARCH),
         free("down", LIBRARY_SEARCH),
+        // A number field steps with them (`widgets::NumberField`).
+        free("up", NUMBER_FIELD),
+        free("down", NUMBER_FIELD),
     ]);
     // Tab leaves the rich-text editor rather than typing a tab.
     crate::widgets::rich_text_keys(cx);

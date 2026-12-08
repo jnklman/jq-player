@@ -256,11 +256,18 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
                 |menu, choice| {
                     let on_change = on_change.clone();
                     let picked = choice.value.clone();
+                    // The chosen one again changes nothing (bits-ui's `Select` ignores it): a handler that builds the
+                    // value anew (a control cue's targets, a jump's mark) would otherwise reset what goes with it.
+                    let current = Some(&choice.value) == value.as_ref();
                     menu.item(
                         MenuItem::new(choice.label.clone())
-                            .checked(Some(&choice.value) == value.as_ref())
+                            .checked(current)
                             .disabled(choice.disabled)
-                            .on_click(move |window, cx| on_change(picked.clone(), window, cx)),
+                            .on_click(move |window, cx| {
+                                if !current {
+                                    on_change(picked.clone(), window, cx);
+                                }
+                            }),
                     )
                 },
             )
@@ -561,10 +568,15 @@ pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Opti
     }
 }
 
+/// The key context round a [`NumberField`]'s input: Up and Down are freed from the input there
+/// (`keys::bind_overlay_keys`), so the field steps with them.
+pub const NUMBER_FIELD: &str = "NumberField";
+
 /// A number field (`NumberField.svelte` with `input.svelte`'s `type="number"`): an input whose entry is sent when
 /// it is left or Enter is pressed (clamped to `min`/`max`, rounded with `integer`; anything not a number puts the
-/// value back), and the step arrows at its right while it is hovered or focused. The value shown follows
-/// [`NumberField::show`] while the field is not being typed in.
+/// value back), and the step arrows at its right while it is hovered or focused; Up and Down step it as the arrows
+/// do (a number input sends its `change` at once then). The value shown follows [`NumberField::show`] while the
+/// field is not being typed in.
 pub struct NumberField {
     input: Entity<InputState>,
     spec: NumberSpec,
@@ -781,7 +793,21 @@ impl Render for NumberField {
             div().flex().flex_none().items_center().justify_center().min_w(space(4.0)).ml(space(1.0));
         div()
             .id("number-field")
+            .key_context(NUMBER_FIELD)
             .w_full()
+            .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
+                let direction = match e.keystroke.key.as_str() {
+                    "up" => 1.0,
+                    "down" => -1.0,
+                    _ => return,
+                };
+                if this.disabled || e.keystroke.modifiers.modified() {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                this.step_by(direction, window, cx);
+            }))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.hovered = *hovered;
                 cx.notify();
@@ -921,6 +947,93 @@ mod tests {
             assert!(menu.top() > trigger.bottom(), "below it");
         })
         .unwrap();
+    }
+
+    struct Recorder(Rc<std::cell::RefCell<Vec<i32>>>);
+
+    impl Render for Recorder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picked = self.0.clone();
+            let choices = vec![Choice::new(1, "One"), Choice::new(2, "Two")];
+            div().size_full().p(px(40.0)).child(div().w(px(320.0)).child(select(
+                "picker",
+                choices,
+                &1,
+                false,
+                "Picker",
+                move |value, _, _| picked.borrow_mut().push(value),
+            )))
+        }
+    }
+
+    /// Picking the chosen one again changes nothing (bits-ui ignores it); another one is passed on.
+    #[gpui_kit::test]
+    fn picking_the_chosen_one_again_changes_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let picked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let picked = picked.clone();
+            move |window, cx| {
+                let view = cx.new(|_| Recorder(picked));
+                gpui_kit::base::Root::new(view, window, cx)
+            }
+        });
+        for item in [0usize, 1] {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("picker", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                window.click(("menu-item", item), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(*picked.borrow(), vec![2]);
+    }
+
+    struct Stepper(Entity<NumberField>);
+
+    impl Render for Stepper {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(200.0)).child(self.0.clone())
+        }
+    }
+
+    /// Up and Down step a focused number field and send it at once, within its bounds; with a modifier they don't.
+    #[gpui_kit::test]
+    fn up_and_down_step_a_number_field(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let seen = sent.clone();
+        let spec = NumberSpec { min: Some(0.0), max: Some(2.0), step: 1.0, integer: true, optional: false };
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut field = NumberField::new("Channels", spec, window, cx);
+                field.on_change(move |value, _, _| seen.borrow_mut().push(value));
+                field.show(Some(1.0), false, window, cx);
+                field
+            });
+            Stepper(field)
+        });
+        let field = window.read_entity(&view, |view, _| view.0.clone());
+        window.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+        for key in ["up", "up", "down", "ctrl-down"] {
+            window.update(|window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+            });
+        }
+        assert_eq!(*sent.borrow(), vec![Some(2.0), Some(1.0)], "the second Up stops at the maximum");
     }
 
     struct Boxes {
