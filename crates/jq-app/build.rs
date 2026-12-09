@@ -4,6 +4,9 @@
 //! placeholders, and no other; no key may come twice, and a `.one` form needs its `.other`. Writes `$OUT_DIR/catalogs.rs` with one `&[(&str, &str)]` per language.
 //!
 //! The web remote's page takes the texts it uses from the same files (`remote/scripts/catalogs.mjs`).
+//!
+//! On Windows it also gives the program file its icon and version information, as the Tauri builds had them
+//! (`windows_resources`).
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -13,6 +16,64 @@ use std::{env, fs};
 const LANGUAGES: [&str; 2] = ["en", "de"];
 
 fn main() {
+    catalogs();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows_resources();
+    }
+}
+
+/// The icon (resource 1, which GPUI loads for the windows and the taskbar; Explorer, shortcuts and "Installed apps"
+/// show the file's first icon) and the version information (`0.6.0-beta.1` → `0.6.0.0`, as the installers number
+/// it). GPUI's own resource file holds the manifest.
+fn windows_resources() {
+    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/icons/icon.ico");
+    println!("cargo::rerun-if-changed={}", icon.display());
+    let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+    let release = version.split(['-', '+']).next().unwrap_or(&version);
+    let mut numbers: Vec<u16> = release.split('.').map(|n| n.parse().expect("a numeric version")).collect();
+    numbers.resize(4, 0);
+    let numeric = numbers.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    let authors = env::var("CARGO_PKG_AUTHORS").expect("CARGO_PKG_AUTHORS").replace(':', ", ");
+    let quoted = |text: &str| text.replace('"', "\"\"");
+    let rc = format!(
+        r#"#pragma code_page(65001)
+1 ICON "{icon}"
+1 VERSIONINFO
+FILEVERSION {numeric}
+PRODUCTVERSION {numeric}
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "{company}"
+      VALUE "FileDescription", "jQ Player"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "jq-player"
+      VALUE "LegalCopyright", "Copyright © 2026 {company}"
+      VALUE "OriginalFilename", "jq-player.exe"
+      VALUE "ProductName", "jQ Player"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#,
+        icon = quoted(&icon.display().to_string().replace('\\', "/")),
+        company = quoted(&authors),
+        version = quoted(&version),
+    );
+    let file = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("jq-player.rc");
+    fs::write(&file, rc).expect("write the resource file");
+    embed_resource::compile(&file, embed_resource::NONE).manifest_optional().expect("compile the resources");
+}
+
+fn catalogs() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
     let mut out = String::new();
     let mut english: Vec<(String, String)> = Vec::new();

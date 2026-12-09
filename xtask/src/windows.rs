@@ -70,7 +70,8 @@ pub fn msi(ctx: &Context, program: &Path) -> Result {
             if culture == "en-US" { "en-us".to_owned() } else { format!("{};en-us", culture.to_lowercase()) };
         run(Command::new(wix.join("light.exe"))
             .current_dir(&work)
-            .args(["-nologo", "-ext", "WixUIExtension"])
+            // `-spdb`: no `.wixpdb` next to the MSI (the bundle folder is uploaded as it is)
+            .args(["-nologo", "-spdb", "-ext", "WixUIExtension"])
             .arg(format!("-cultures:{cultures}"))
             .arg("-loc")
             .arg(sources.join(format!("locale-{culture}.wxl")))

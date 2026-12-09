@@ -51,10 +51,12 @@
         <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />
         <SetProperty Id="ARPNOMODIFY" Value="1" After="InstallValidate" Sequence="execute"/>
 
-        <!-- The previous install folder: the NSIS installer's key first, the MSI's own (which wins) second -->
+        <!-- The previous install folder: the NSIS installer's key first, the MSI's own (which wins) second; each only
+             while the folder exists (unlike Tauri's template), since the NSIS uninstaller leaves its key behind and a
+             per-machine install would otherwise follow a removed per-user copy into AppData -->
         <Property Id="INSTALLDIR">
-          <RegistrySearch Id="PrevInstallDirNoName" Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Type="raw" />
-          <RegistrySearch Id="PrevInstallDirWithName" Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Name="InstallDir" Type="raw" />
+          <RegistrySearch Id="PrevInstallDirNoName" Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Type="directory" />
+          <RegistrySearch Id="PrevInstallDirWithName" Root="HKCU" Key="Software\Julius Henkelmann\jQ Player" Name="InstallDir" Type="directory" />
         </Property>
 
         <!-- A major upgrade only puts the desktop shortcut back if the user still has it -->
