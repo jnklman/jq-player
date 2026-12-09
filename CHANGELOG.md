@@ -22,6 +22,7 @@ different in the app, not how the code changed). The Release workflow turns
 - After installing an update, the old version no longer crashes on its way out (seen on Linux with NVIDIA
   graphics; the update itself was not affected).
 - Screen readers name the Edit/Show switch in the header again.
+- The transport panel no longer scrolls by a pixel at some display scales (such as 175 %).
 
 ## 0.6.0 – 2026-12-09
 

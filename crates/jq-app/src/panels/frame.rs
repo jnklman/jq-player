@@ -211,8 +211,11 @@ impl RenderOnce for PanelFrame {
             );
             let content = div().relative().flex().flex_col().child(body).children(fit_panel.map(|id| {
                 canvas(
-                    move |bounds, _, cx| {
-                        workspace::report_fit(id, head_height.get() + f32::from(bounds.size.height) + 2.0, cx)
+                    move |bounds, window, cx| {
+                        // The border as it is laid out: whole device pixels, at 175 % wider than 1 px.
+                        let borders = 2.0 * f32::from(window.pixel_snap(px(1.0)));
+                        let height = head_height.get() + f32::from(bounds.size.height) + borders;
+                        workspace::report_fit(id, height, cx)
                     },
                     |_, _, _, _| {},
                 )
@@ -366,5 +369,52 @@ mod tests {
             window.find("content").bounds().origin.y
         });
         assert_eq!(top - moved, px(40.0));
+    }
+
+    /// A fit panel as high as it reported to need.
+    struct Fitting;
+
+    impl Render for Fitting {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let height = workspace::reported_fit(PanelId::Transport, cx).unwrap_or(400.0);
+            let content = div().id("content").test_support().h(px(200.0));
+            div()
+                .w(px(300.0))
+                .h(px(height))
+                .flex()
+                .flex_col()
+                .child(PanelFrame::new("Transport").panel(PanelId::Transport).fit().child(content))
+        }
+    }
+
+    /// At the height it reports nothing is left to scroll, also where the display scale makes the border wider or
+    /// narrower than 1 px.
+    #[gpui_kit::test]
+    fn a_fit_panel_at_its_natural_height_does_not_scroll(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let (_, window) = cx.add_window_view(|_, _| Fitting);
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0] {
+            window.simulate_scale_factor_change(scale);
+            let before = window.update(|window, cx| {
+                assert_eq!(window.scale_factor(), scale);
+                // The first frame reports the height, the second has it.
+                window.render_frame(cx);
+                window.refresh();
+                window.render_frame(cx);
+                window.find("content").bounds()
+            });
+            let at = before.origin + point(px(10.0), px(10.0));
+            window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+            window.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-40.0))),
+                ..Default::default()
+            });
+            let after = window.update(|window, cx| {
+                window.render_frame(cx);
+                window.find("content").bounds()
+            });
+            assert_eq!(before.origin.y, after.origin.y, "at scale {scale}");
+        }
     }
 }

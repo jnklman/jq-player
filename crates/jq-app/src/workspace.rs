@@ -76,8 +76,9 @@ pub fn start_move(id: PanelId, at: Point<Pixels>, window: &mut Window, cx: &mut 
 /// A panel that keeps its content's height reports it (title row and border included); the layout gives it that much.
 pub fn report_fit(id: PanelId, height: f32, cx: &mut App) {
     let known = cx.try_global::<Arrange>().and_then(|arrange| arrange.fit.get(&id).copied());
-    // Changing the global draws the workspace again (it observes it); reading it does not.
-    if known.is_none_or(|known| (known - height).abs() > 0.5) {
+    // Changing the global draws the workspace again (it observes it); reading it does not. The tolerance is for
+    // rounding errors only, less than a device pixel at any display scale: one too few and the panel scrolls.
+    if known.is_none_or(|known| (known - height).abs() > 0.1) {
         cx.default_global::<Arrange>().fit.insert(id, height);
     }
 }
