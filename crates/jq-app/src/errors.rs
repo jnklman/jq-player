@@ -117,10 +117,6 @@ const PLAIN: &[&str] = &[
     "runner_no_osc_device",
     "runner_osc_unavailable",
     "runner_no_midi_output",
-    "panels_locked",
-    "keylabels_no_display",
-    "keylabels_no_layout",
-    "keylabels_unavailable",
 ];
 
 /// Kinds worded by the text `error.<kind>` with some of their fields, under their own names.

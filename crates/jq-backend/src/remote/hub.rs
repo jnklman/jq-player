@@ -11,6 +11,8 @@ use serde_json::value::RawValue;
 use tokio::sync::watch;
 
 use super::protocol;
+use crate::backend::{EVENT_SHOW, EVENT_STATE};
+use crate::language::EVENT_LANGUAGE_CHANGED;
 
 /// The latest frame of one event kind; `None` until one came while a client
 /// listened.
@@ -34,18 +36,18 @@ impl Default for Hub {
 }
 
 impl Hub {
-    /// The runtime state, as sent to the windows (up to 20 times a second).
+    /// The runtime state, as the program gets it (up to 20 times a second).
     pub fn state(&self, state: &impl Serialize) {
-        feed(&self.0.state, "state", || serde_json::to_string(state).ok());
+        feed(&self.0.state, EVENT_STATE, || serde_json::to_string(state).ok());
     }
 
-    /// A show event, serialized once already for the windows.
+    /// A show event, serialized once already for the program.
     pub fn show(&self, event: &RawValue) {
-        feed(&self.0.show, "show", || Some(event.get().to_owned()));
+        feed(&self.0.show, EVENT_SHOW, || Some(event.get().to_owned()));
     }
 
     pub fn language(&self, info: &impl Serialize) {
-        feed(&self.0.language, "language_changed", || serde_json::to_string(info).ok());
+        feed(&self.0.language, EVENT_LANGUAGE_CHANGED, || serde_json::to_string(info).ok());
     }
 
     /// Receivers for a new client; they see the latest frames as unchanged.

@@ -22,14 +22,13 @@ use crate::remote::{Hub, Remote};
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView};
 use crate::writer::{Key, Writer};
 
-/// UI events; the native UI reads them in `crates/jq-app/src/model.rs`, the remote page in
-/// `remote/src/lib/api.ts`.
+/// The web remote's events (`remote::Hub`); the page reads them in `remote/src/lib/api.ts`, the program gets the same
+/// data through its [`EventSink`] and reads it in `crates/jq-app/src/model.rs`.
 pub const EVENT_STATE: &str = "state";
 pub const EVENT_SHOW: &str = "show";
-pub const EVENT_NOTICE: &str = "notice";
 
 /// 20 times a second: smooth enough for times (to a tenth) and bars, and
-/// every changed state costs the webview a whole rendered frame.
+/// every changed state costs the UI and the remote pages a rendered frame.
 const STATE_INTERVAL: Duration = Duration::from_millis(50);
 /// Longest wait for a request between ticks while cues run or wait: engine
 /// events and timers (follow-ons, pre-waits) are handled this precisely.
@@ -63,7 +62,7 @@ pub trait EventSink: Send + 'static {
     fn show(&self, event: &RawValue);
     /// The runtime state ([`EVENT_STATE`]): playhead, running cues, imports.
     fn state(&self, state: &serde_json::Value);
-    /// A notice for the main window ([`EVENT_NOTICE`]).
+    /// A notice for the main window.
     fn notice(&self, notice: &Notice);
     /// The language changed ([`language::EVENT_LANGUAGE_CHANGED`]).
     fn language(&self, info: &LanguageInfo);

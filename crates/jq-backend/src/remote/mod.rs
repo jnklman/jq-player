@@ -23,10 +23,6 @@ pub use clients::{Registry, RemoteStatus};
 pub use hub::Hub;
 use server::{Server, Shared};
 
-/// Sent to the main window whenever a device asks, connects, leaves or gets
-/// another role, and when the server starts or stops; a [`RemoteStatus`].
-pub const EVENT_REMOTE: &str = "remote";
-
 /// File of the let-in devices, in the app's config folder.
 pub const CLIENTS_FILE: &str = "remote-clients.json";
 

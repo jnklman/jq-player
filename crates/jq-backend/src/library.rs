@@ -18,10 +18,6 @@ use uuid::Uuid;
 use crate::error::{AppError, Error};
 use crate::writer::{Key, Writer};
 
-/// Sent to all windows when the libraries or their preferences change; the
-/// payload is a [`LibrariesView`] (see [`OnChange`]).
-pub const EVENT_LIBRARIES: &str = "libraries";
-
 /// What the operator chose, in the libraries folder.
 const PREFS_FILE: &str = "libraries.json";
 /// Recently used presets kept.
@@ -93,13 +89,6 @@ pub struct LibrarySummary {
     pub own: bool,
 }
 
-/// A library or preset just made, and the libraries as they are now.
-#[derive(Clone, Debug, Serialize)]
-pub struct Made {
-    pub id: String,
-    pub view: LibrariesView,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct LibrariesView {
     pub libraries: Vec<LibrarySummary>,
@@ -140,8 +129,7 @@ pub struct Libraries {
     on_change: Option<OnChange>,
 }
 
-/// Told the new view whenever the libraries or their preferences change (the
-/// app sends it to its windows as [`EVENT_LIBRARIES`]).
+/// Told the new view whenever the libraries or their preferences change.
 pub type OnChange = Box<dyn Fn(LibrariesView) + Send + Sync>;
 
 impl Libraries {

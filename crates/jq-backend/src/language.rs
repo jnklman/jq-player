@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-/// Sent to all windows when the language changes; the payload is a [`LanguageInfo`].
+/// Sent to the remote pages when the language changes; the payload is a [`LanguageInfo`].
 pub const EVENT_LANGUAGE_CHANGED: &str = "language_changed";
 
 /// The setting as stored; "auto" until the settings are read.

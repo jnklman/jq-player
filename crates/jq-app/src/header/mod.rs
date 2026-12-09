@@ -439,6 +439,7 @@ impl Header {
                 window,
                 cx,
             )
+            .aria_label(t!("header.mode"))
             .test_support()
             .into_any_element()
         });
