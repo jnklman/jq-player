@@ -254,14 +254,20 @@ mod tests {
                 .id("column")
                 .size(px(400.0))
                 .capture_any_mouse_down(|_, window, cx| pointer_pressed(window, cx))
-                .child(div().h(px(100.0)).w_full().child(scroll_scope(
-                    &self.scroll,
-                    div().id("area").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(
-                        div().flex().flex_col().children(self.focus.iter().enumerate().map(|(i, focus)| {
-                            Button::new(("item", i)).track_focus(focus).h(px(40.0)).w_full()
-                        })),
-                    ),
-                )))
+                .child(
+                    div().h(px(100.0)).w_full().child(scroll_scope(
+                        &self.scroll,
+                        div()
+                            .id("area")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .restrict_scroll_to_axis()
+                            .track_scroll(&self.scroll)
+                            .child(div().flex().flex_col().children(self.focus.iter().enumerate().map(
+                                |(i, focus)| Button::new(("item", i)).track_focus(focus).h(px(40.0)).w_full(),
+                            ))),
+                    )),
+                )
         }
     }
 

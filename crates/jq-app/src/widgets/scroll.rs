@@ -104,6 +104,8 @@ impl StickToBottom {
                     }
                     let delta = match e.delta {
                         ScrollDelta::Lines(lines) => lines.y,
+                        // Mostly sideways: not this area's.
+                        ScrollDelta::Pixels(pixels) if pixels.y.abs() < pixels.x.abs() => 0.0,
                         ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
                     };
                     if delta != 0.0 && handle.max_offset().y > px(0.0) {

@@ -957,8 +957,9 @@ impl CueList {
                         .show
                         .as_ref()
                         .map_or(WheelMode::Scroll, |show| show.view.settings.wheel);
-                    // Sideways (nothing up or down) is left to the area that scrolls sideways; `signum` of 0 is 1.
+                    // Sideways (a notch with nothing up or down, a touchpad's mostly so) is left to the area that scrolls sideways; `signum` of 0 is 1.
                     let delta = match e.delta {
+                        ScrollDelta::Pixels(delta) if delta.y.abs() < delta.x.abs() => 0.0,
                         ScrollDelta::Pixels(delta) => -f32::from(delta.y),
                         ScrollDelta::Lines(delta) if delta.y == 0.0 => 0.0,
                         ScrollDelta::Lines(delta) => -delta.y.signum() * WHEEL_STEP,

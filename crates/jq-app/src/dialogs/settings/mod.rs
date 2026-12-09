@@ -417,6 +417,7 @@ impl SettingsDialog {
             .px(space(2.0))
             .pb(space(3.0))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.nav_scroll)
             .children(items);
         div()
@@ -593,6 +594,7 @@ impl Render for SettingsDialog {
                     .id("settings-scroll")
                     .size_full()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .track_scroll(&self.scroll)
                     .children(shown)
                     .children(nothing),

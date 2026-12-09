@@ -186,6 +186,7 @@ impl Render for StopwatchesPanel {
                 .id("watches-scroll")
                 .size_full()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.scroll)
                 .child(content),
         );

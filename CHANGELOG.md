@@ -17,6 +17,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A new show is set up in a dialog: its name and folder, whether it gets a subfolder of its own, a new or an
   existing media folder, and under "More settings" those of the show menu (effect on other cues, cue numbers,
   level limits, normalization). The next new show starts from the same choices.
+- In the waveform dialog, pinching with two fingers on a touchpad or touchscreen zooms the waveform.
 
 ### Changed
 
@@ -27,6 +28,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Scrolling with a mouse wheel over the zoomed-in waveform in the waveform dialog no longer crashes the program.
+- Scrolling sideways on a touchpad or touchscreen no longer scrolls lists, panels and dialogs up or down.
 - After installing an update, the old version no longer crashes on its way out (seen on Linux with NVIDIA
   graphics; the update itself was not affected).
 - Screen readers name the Edit/Show switch in the header again.

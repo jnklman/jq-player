@@ -154,7 +154,8 @@ fn can_move(handle: &ScrollHandle, down: bool) -> bool {
 /// `track_scroll`). Put it into the area's wrapper that does not scroll, before the scrolling element, covering the
 /// wrapper (`absolute inset_0`; it draws nothing and takes no clicks): it takes the notches in the capture phase
 /// where the wheel would scroll this area (not under a dialog or popover over it), and moves the glide each frame
-/// before the area is laid out. `id` keeps the glide between frames: unique within the view.
+/// before the area is laid out. Give the scrolling element `restrict_scroll_to_axis` as well: without it GPUI takes a
+/// sideways scroll, which this leaves alone, for one up or down. `id` keeps the glide between frames: unique within the view.
 pub fn smooth_wheel(id: impl Into<ElementId>, handle: &ScrollHandle) -> SmoothWheel {
     SmoothWheel { id: id.into(), handle: handle.clone() }
 }
@@ -352,6 +353,7 @@ mod tests {
                         .id("inner")
                         .size_full()
                         .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
                         .track_scroll(&self.inner)
                         .child(gpui_kit::div().h(px(300.0))),
                 );
@@ -366,6 +368,7 @@ mod tests {
                         .id("outer")
                         .size_full()
                         .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
                         .track_scroll(&self.outer)
                         .child(div().h(px(20.0)))
                         .child(inner)

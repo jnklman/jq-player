@@ -967,7 +967,10 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{Bounds, Pixels, TestAppContext, WindowHandle, point};
+    use gpui_kit::{
+        Bounds, Modifiers, PinchEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext,
+        WindowHandle, point,
+    };
     use jq_backend::channel::Backend;
 
     use super::*;
@@ -1092,6 +1095,63 @@ mod tests {
         })
         .unwrap();
         assert_eq!(window.read_with(cx, |dialog, cx| dialog.timeline.read(cx).zoom()).unwrap(), 2.0);
+    }
+
+    /// Zoomed in, a wheel's notch glides sideways; Ctrl+wheel and a pinch zoom, the time under the pointer staying.
+    #[gpui_kit::test]
+    fn the_wheel_scrolls_and_a_pinch_zooms(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog(cx, false);
+        let area = cx.update_window(window.into(), |_, window, _| window.find("timeline").bounds()).unwrap();
+        let at = point(x_of(area, 10.0), area.center().y);
+        let send = |cx: &mut TestAppContext, event: PlatformInput| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        let wheel = |lines: f32, modifiers: Modifiers| {
+            PlatformInput::Scroll(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Lines(point(0.0, lines)),
+                modifiers,
+                ..Default::default()
+            })
+        };
+        let pinch =
+            |delta: f32| PlatformInput::Pinch(PinchEvent { position: at, delta, ..Default::default() });
+        let zoom = |cx: &mut TestAppContext| {
+            window.read_with(cx, |dialog, cx| dialog.timeline.read(cx).zoom()).unwrap()
+        };
+        // The cursor a click at the pointer sets: the time there.
+        let time = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.click_at("timeline", at - area.origin, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            window.read_with(cx, |dialog, cx| dialog.timeline.read(cx).cursor()).unwrap().expect("a cursor")
+        };
+
+        send(cx, wheel(-3.0, Modifiers::default()));
+        assert_eq!(zoom(cx), 1.0);
+        send(cx, pinch(1.0));
+        assert!((zoom(cx) - 2.0).abs() < 1e-6, "{}", zoom(cx));
+        assert!((time(cx) - 10.0).abs() < 0.1, "{}", time(cx));
+
+        send(cx, wheel(-3.0, Modifiers::default()));
+        std::thread::sleep(crate::widgets::WHEEL_GLIDE * 2);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert!(time(cx) > 10.5, "later in the file: {}", time(cx));
+
+        send(cx, pinch(-0.5));
+        assert!((zoom(cx) - 1.0).abs() < 1e-6, "{}", zoom(cx));
+        send(cx, wheel(3.0, Modifiers::control()));
+        assert!(zoom(cx) > 1.0);
     }
 
     /// Show mode: no handles, nothing changes, the file still plays.

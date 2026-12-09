@@ -15,9 +15,9 @@ use std::time::Instant;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, EventEmitter, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role,
-    ScrollDelta, ScrollEvent, SharedString, Subscription, TestSupportExt, Window, black, canvas, div, fill,
-    point, px, rgb, size,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels,
+    Role, ScrollDelta, ScrollEvent, SharedString, Subscription, TestSupportExt, Window, black, canvas, div,
+    fill, point, px, rgb, size,
 };
 
 use super::peaks::{Load, Peaks, Tiles};
@@ -325,7 +325,7 @@ impl Timeline {
     }
 
     /// Ctrl+wheel zooms around the pointer; zoomed in, the wheel scrolls sideways (a notch glides).
-    fn wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (dx, dy, notch) = match e.delta {
             ScrollDelta::Lines(lines) => (-lines.x * NOTCH, -lines.y * NOTCH, true),
             ScrollDelta::Pixels(pixels) => (-f32::from(pixels.x), -f32::from(pixels.y), false),
@@ -342,13 +342,24 @@ impl Timeline {
         cx.stop_propagation();
         if notch {
             let from = self.glider.target().unwrap_or(self.scroll_left);
-            let to = (from + along).clamp(0.0, self.scroll_range());
+            // One notch is one step, however many lines the platform reports for it.
+            let to = (from + along.signum() * NOTCH).clamp(0.0, self.scroll_range());
             self.glider.glide_to(self.scroll_left, to, Instant::now(), WHEEL_GLIDE);
-            window.request_animation_frame();
+            // The next render moves the glide and asks for the frames after it: only a render may do that
+            // (`request_animation_frame` panics in an event listener, which takes the whole app down).
             cx.notify();
         } else {
             self.glider.cancel();
             self.set_scroll(self.scroll_left + along, cx);
+        }
+    }
+
+    /// Two fingers pinched on a touchpad or touchscreen zoom around the gesture's position.
+    fn pinch(&mut self, e: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if e.delta != 0.0 {
+            let factor = (1.0 + f64::from(e.delta)).max(0.1);
+            self.set_zoom(self.zoom * factor, Some(e.position.x), cx);
         }
     }
 
@@ -776,6 +787,7 @@ impl Render for Timeline {
             cx.notify();
         }))
         .on_scroll(cx.listener(Self::wheel))
+        .on_pinch(cx.listener(Self::pinch))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, e: &MouseDownEvent, _, cx| this.press_area(e, cx)),

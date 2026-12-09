@@ -39,6 +39,10 @@
 - `ScrollWheelEvent` is deprecated in gpui-pre 0.3.16: `ScrollEvent`. To take the wheel before a scrolling child,
   register `window.on_mouse_event(|e: &ScrollEvent, phase, ..| ..)` from an absolute `canvas`'s paint, act on
   `DispatchPhase::Capture` within its bounds and `cx.stop_propagation()`.
+- **`overflow_y_scroll` needs `.restrict_scroll_to_axis()`** (`overflow_x_scroll` too, unless the wheel is meant to
+  scroll it): without it GPUI turns a scroll along the other axis into one along the area's own.
+- **`window.request_animation_frame()` and `window.current_view()` only while rendering** (render, prepaint, paint).
+  In an event listener they panic, and the whole app dies. There, `cx.notify()` and let the render ask for the frames.
 
 ## Macros and imports
 

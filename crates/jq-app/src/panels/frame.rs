@@ -228,6 +228,7 @@ impl RenderOnce for PanelFrame {
                     .id("panel-fit-rows")
                     .size_full()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .track_scroll(&handle)
                     .child(content),
             );
@@ -369,6 +370,20 @@ mod tests {
             window.find("content").bounds().origin.y
         });
         assert_eq!(top - moved, px(40.0));
+
+        // Sideways, by a touchpad or a tilted wheel, is not up or down.
+        for delta in [
+            ScrollDelta::Pixels(point(px(-40.0), px(0.0))),
+            ScrollDelta::Pixels(point(px(-40.0), px(-3.0))),
+            ScrollDelta::Lines(point(-3.0, 0.0)),
+        ] {
+            window.simulate_event(ScrollEvent { position: at, delta, ..Default::default() });
+            let after = window.update(|window, cx| {
+                window.render_frame(cx);
+                window.find("content").bounds().origin.y
+            });
+            assert_eq!(after, moved, "{delta:?}");
+        }
     }
 
     /// A fit panel as high as it reported to need.

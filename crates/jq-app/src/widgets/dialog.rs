@@ -622,6 +622,7 @@ pub fn dialog_body<V: 'static>(
                 .min_h_0()
                 .flex_shrink(1.0)
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(scroll)
                 .child(content),
         ))

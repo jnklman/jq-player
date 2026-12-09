@@ -325,7 +325,13 @@ fn chosen_row(
     let list = div().flex().flex_col().gap(space(1.5)).p(space(2.0)).children(items).children(empty);
     let scroller = scroll_scope(
         &scroll,
-        div().id("target-list").max_h(space(44.0)).overflow_y_scroll().track_scroll(&scroll).child(list),
+        div()
+            .id("target-list")
+            .max_h(space(44.0))
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&scroll)
+            .child(list),
     );
     let (hover_bar, press_bar, release_bar) = (bar.clone(), bar.clone(), bar.clone());
     let area = div()

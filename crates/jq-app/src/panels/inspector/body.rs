@@ -519,6 +519,7 @@ impl Render for InspectorBody {
                 .id("inspector-scroll")
                 .size_full()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.scroll)
                 .child(panel),
         );

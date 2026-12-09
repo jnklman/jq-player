@@ -82,6 +82,7 @@ impl Render for ActiveCues {
                 .flex()
                 .flex_col()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.scroll)
                 .children(content)
                 .children(idle)
