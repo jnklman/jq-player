@@ -41,7 +41,7 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
@@ -53,7 +53,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
       - name: Version numbers in sync
         run: node scripts/version.mjs --check
       - name: Vendored crates are their release plus the recorded diff
@@ -121,6 +121,8 @@ jobs:
           - os: windows-latest
             bundles: nsis msi portable
             features: asio
+          # Not the newest image: the deb's dependencies (dpkg-shlibdeps) and the AppImage take the build
+          # system's glibc as their minimum, and 24.04's (2.39) still installs on Ubuntu 24.04, Debian 13 and Mint 22.
           - os: ubuntu-24.04
             bundles: deb appimage
     runs-on: ${{ matrix.os }}
@@ -147,7 +149,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: remote/package-lock.json
       - name: Remote page's packages
@@ -184,7 +186,7 @@ jobs:
     # skipped tests job (a dependency of bundle) to have succeeded.
     if: ${{ !cancelled() && github.ref_type == 'tag' && needs.bundle.result == 'success' }}
     needs: bundle
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
