@@ -1,13 +1,10 @@
-//! The waveform dialog's zoomable waveform (`WaveformTimeline.svelte`, drawn as `lib/waveformCanvas.ts` draws it): a
-//! time ruler, the waveform with start, end, fades, vamps and marks as handles, the click cursor and the preview's
-//! position. Edits go out as [`TimelineEvent::Commit`]; while a handle is dragged, [`Timeline::dragged`] is the
-//! dragged copy, which the dialog shows in its fields.
+//! The waveform dialog's zoomable waveform: a time ruler, the waveform with start, end, fades, vamps and marks as
+//! handles, the click cursor and the preview's position. Edits go out as [`TimelineEvent::Commit`]; while a handle is
+//! dragged, [`Timeline::dragged`] is the dragged copy, which the dialog shows in its fields.
 //!
-//! The web UI scrolls a content element as wide as the zoom makes it and keeps a canvas as wide as the view in
-//! place. Here the timeline keeps its own scroll offset and draws everything in the view's coordinates: the peaks one
-//! column per pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. Its scrollbar
-//! is drawn by hand as the web UI's is (`scrollbarXThumb`): a thumb on the hover scrollbar, dragged or moved with the
-//! keys when focused.
+//! The timeline keeps its own scroll offset and draws everything in the view's coordinates: the peaks one column per
+//! pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. Its scrollbar is drawn by
+//! hand: a thumb on the hover scrollbar, dragged or moved with the keys when focused.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,13 +31,13 @@ use crate::input::round_ms;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 use crate::widgets::{Glider, Tip, TipExt, WHEEL_GLIDE};
 
-/// Height of the time ruler above the waveform (`h-5`).
+/// Height of the time ruler above the waveform.
 const RULER: f32 = 20.0;
 /// Closest zoom, in pixels per second.
 const MAX_PX_PER_SEC: f64 = 2000.0;
 /// Peaks asked for per second of audio; the backend has about 190 (one per 256 frames at 48 kHz).
 const PEAKS_PER_SEC: f64 = 200.0;
-/// How far a mouse wheel's notch moves (WebView2's `deltaY`).
+/// How far a mouse wheel's notch moves, in px.
 const NOTCH: f32 = 100.0;
 
 /// What the dialog hears from its timeline.
@@ -212,7 +209,7 @@ impl Timeline {
         }
     }
 
-    /// Zooms around `anchor` (window x; default: the middle of the view) (`setZoom`).
+    /// Zooms around `anchor` (window x; default: the middle of the view).
     pub fn set_zoom(&mut self, next: f64, anchor: Option<Pixels>, cx: &mut Context<Self>) {
         let view = self.view.get();
         let width = self.view_width();
@@ -225,7 +222,7 @@ impl Timeline {
         cx.notify();
     }
 
-    /// The seconds under window x `x`, to the millisecond (`timeAt`).
+    /// The seconds under window x `x`, to the millisecond.
     fn time_at(&self, x: Pixels, cx: &App) -> f64 {
         let pps = self.px_per_sec(cx);
         if pps <= 0.0 {
@@ -511,7 +508,7 @@ impl Render for Timeline {
                         if dragging_handle {
                             window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
                         }
-                        // Like the web UI's pointer capture: the press follows the pointer anywhere in the window.
+                        // The press follows the pointer anywhere in the window.
                         let moving = entity.clone();
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                             if phase == DispatchPhase::Bubble {
@@ -848,7 +845,7 @@ fn paint_fades(fades: &[FadeSegment], pps: f64, left: f32, bounds: Bounds<Pixels
     }
 }
 
-/// A mark's handle: a square `side` px wide, turned 45° (`rotate-45 bg-primary`), in the middle of its box.
+/// A mark's handle: a square `side` px wide in `primary`, turned 45°, in the middle of its box.
 pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
     let middle = bounds.center();
     let reach = px(side * std::f32::consts::FRAC_1_SQRT_2);

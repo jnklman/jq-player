@@ -1,6 +1,5 @@
-//! The MIDI tab (`MidiTab.svelte`: input and output port, MSC device ID; the learned bindings are in the keys tab)
-//! and the OSC tab (`OscTab.svelte`: the port this machine listens on, the commands it takes, and its own addresses
-//! of the show's devices).
+//! The MIDI tab (input and output port, MSC device ID; the learned bindings are in the keys tab) and the OSC tab (the
+//! port this machine listens on, the commands it takes, and its own addresses of the show's devices).
 
 use std::collections::HashMap;
 
@@ -39,8 +38,8 @@ pub struct PortFields {
     outputs: Vec<String>,
 }
 
-/// `idOrNull`: a whole number from 0 typed into a field, an MSC device ID up to 126; anything else is none (off, as 0
-/// is a device ID).
+/// A whole number from 0 typed into a field, an MSC device ID up to 126; anything else is none (off, as 0 is a device
+/// ID).
 fn id_or_none(text_: &str) -> Option<u8> {
     let text_ = text_.trim();
     if text_.is_empty() || !text_.chars().all(|character| character.is_ascii_digit()) {
@@ -79,7 +78,7 @@ impl PortFields {
     }
 }
 
-/// Lists the MIDI ports off the UI thread (`midiPorts`); a failure is an error notice and leaves the lists empty.
+/// Lists the MIDI ports off the UI thread; a failure is an error notice and leaves the lists empty.
 pub fn load_ports(cx: &mut Context<SettingsDialog>) {
     let listing = cx.background_executor().spawn(async move {
         let inputs = jq_midi::input_ports()?;
@@ -111,7 +110,7 @@ fn port_choices(ports: &[String], none: String, current: Option<&String>) -> Vec
     with_missing(choices, current.filter(|port| !port.is_empty()), label)
 }
 
-/// A number field `w-24` over `min..=max`.
+/// A short number field over `min..=max`.
 fn short_field(input: &Entity<InputState>, label: String, (min, max): (u32, u32)) -> AnyElement {
     div()
         .w(space(24.0))
@@ -124,7 +123,7 @@ fn short_field(input: &Entity<InputState>, label: String, (min, max): (u32, u32)
         .into_any_element()
 }
 
-/// A text in `text-stop-soft`.
+/// A text in `stop_soft`.
 fn failed(text_: String) -> AnyElement {
     div().text_color(rgb(color::STOP_SOFT)).child(text_).into_any_element()
 }

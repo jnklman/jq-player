@@ -1,5 +1,4 @@
-//! The rules of the keys tab (`lib/settings.ts`: `ACTION_GROUPS`, `keysOf`, `bindKey`, `keysChanged`, `resetKeys`,
-//! `displacedText`; `lib/keys.svelte.ts`: `isFixed`).
+//! The rules of the keys tab: which actions it lists, which keys are fixed, and binding, resetting and displacing keys.
 
 use jq_core::keys::{ControlAction, KeyBinding};
 use jq_show::Chord;
@@ -82,13 +81,13 @@ pub const ACTION_GROUPS: [ActionGroup; 8] = [
     },
 ];
 
-/// `keysOf`: the keys of `action`, in order.
+/// The keys of `action`, in order.
 pub fn keys_of(keys: &[KeyBinding], action: ControlAction) -> Vec<Chord> {
     keys.iter().filter(|binding| binding.action == action).map(|binding| binding.chord.clone()).collect()
 }
 
-/// `isFixed`: the app keeps `chord` for itself. A fixed key with Ctrl is a letter (as on the key, whatever its
-/// place); one without is a place on the keyboard, with or without Shift unless it is fixed only with Shift.
+/// Whether the app keeps `chord` for itself. A fixed key with Ctrl is a letter (as on the key, whatever its place); one
+/// without is a place on the keyboard, with or without Shift unless it is fixed only with Shift.
 pub fn is_fixed(chord: &Chord, fixed: &[Chord]) -> bool {
     fixed.iter().any(|key| {
         if key.ctrl {
@@ -109,8 +108,8 @@ pub struct Bound {
     pub displaced: Vec<KeyBinding>,
 }
 
-/// `bindKey`: sets (or with `None` removes) key `index` of `action`; a key another action had moves here, and its
-/// former binding is returned as displaced. A fixed key is not bound.
+/// Sets (or with `None` removes) key `index` of `action`; a key another action had moves here, and its former binding
+/// is returned as displaced. A fixed key is not bound.
 pub fn bind_key(
     keys: &[KeyBinding],
     action: ControlAction,
@@ -152,15 +151,15 @@ pub fn bind_key(
     Bound { keys: next, fixed: None, displaced: before.into_iter().collect() }
 }
 
-/// `keysChanged`: the keys of `action` differ from its default keys (order aside).
+/// Whether the keys of `action` differ from its default keys (order aside).
 pub fn keys_changed(keys: &[KeyBinding], defaults: &[KeyBinding], action: ControlAction) -> bool {
     let own = keys_of(keys, action);
     let standard = keys_of(defaults, action);
     own.len() != standard.len() || !own.iter().all(|chord| standard.iter().any(|other| chord.same(other)))
 }
 
-/// `resetKeys`: gives `action` its default keys again; a default key another action has moves here, and those
-/// former bindings are returned as displaced.
+/// Gives `action` its default keys again; a default key another action has moves here, and those former bindings are
+/// returned as displaced.
 pub fn reset_keys(
     keys: &[KeyBinding],
     defaults: &[KeyBinding],
@@ -177,8 +176,8 @@ pub fn reset_keys(
     (next, displaced)
 }
 
-/// `displacedText`: the note on keys `action` took from other actions, as long as it still has them in `keys` and
-/// they are not applied yet (not so in `applied`).
+/// The note on keys `action` took from other actions, as long as it still has them in `keys` and they are not applied
+/// yet (not so in `applied`).
 pub fn displaced_text(
     displaced: &[KeyBinding],
     action: ControlAction,

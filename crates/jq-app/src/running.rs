@@ -1,5 +1,5 @@
-//! The running cues as the "Running cues" panel lists them (`app/src/lib/running.ts`): each playing cue or playlist
-//! gap with the cues its chain waits to start under it.
+//! The running cues as the "Running cues" panel lists them: each playing cue or playlist gap with the cues its chain
+//! waits to start under it.
 
 use jq_show::CueId;
 
@@ -34,8 +34,8 @@ impl RunningList<'_> {
     }
 }
 
-/// `runningList`: a waiting cue is listed under the running cue its chain started with, else under the one it waits
-/// for; cues in their pre-wait likewise under their chain's first cue, else on their own.
+/// The running cues as listed: a waiting cue is listed under the running cue its chain started with, else under the one
+/// it waits for; cues in their pre-wait likewise under their chain's first cue, else on their own.
 pub fn running_list(state: &RunState) -> RunningList<'_> {
     let running = |id: CueId| {
         state.active.iter().any(|active| active.cue == id) || state.gaps.iter().any(|gap| gap.cue == id)
@@ -104,7 +104,7 @@ mod tests {
         assert_eq!(count_line(&RunState::default()), t!("active.count_active", count = 0));
     }
 
-    /// As `running.test.ts`.
+    /// As the remote page's `running.test.ts`.
     #[test]
     fn waiting_cues_go_under_their_chain_else_under_what_they_wait_for_else_alone() {
         let [a, b, p, a2, own, orphan, gone, f1, f2, f3, f4, x, nothing] =

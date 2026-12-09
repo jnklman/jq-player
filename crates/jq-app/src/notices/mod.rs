@@ -1,10 +1,9 @@
-//! Notices (`app/src/components/Notices.svelte`, `lib/notices.ts`, and what `lib/store.svelte.ts` does with them):
-//! what the backend tells the operator, and the failures of commands, shown at the bottom right until dismissed (a
-//! warning goes after [`WARNING_TIME`]). A notice is kept as the backend sent it and worded when it is drawn, so it
-//! follows the language.
+//! Notices: what the backend tells the operator, and the failures of commands, shown at the bottom right until
+//! dismissed (a warning goes after [`WARNING_TIME`]). A notice is kept as the backend sent it and worded when it is
+//! drawn, so it follows the language.
 //!
-//! Beyond the web UI: an info notice of the UI's own ([`Shelf::inform`], the update found at start), which stays until
-//! dismissed and carries a link ([`Link`]) to where its matter is dealt with.
+//! An info notice of the UI's own ([`Shelf::inform`], the update found at start) stays until dismissed and carries a
+//! link ([`Link`]) to where its matter is dealt with.
 
 mod layer;
 mod text;
@@ -63,7 +62,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The text, in the current language (`noticeMessage`).
+    /// The text, in the current language.
     pub fn text(&self) -> String {
         match &self.message {
             Message::Notice(notice) => notice_text(notice),
@@ -132,7 +131,7 @@ impl Shelf {
 
     /// Shows the rejection of a command (`attempt`'s `show`).
     pub fn fail(&mut self, error: Value) -> u64 {
-        // A typed error is replaced by the same one again; a text (a system's) by the same text (`notifyError`).
+        // A typed error is replaced by the same one again; a text (a system's) by the same text.
         let key = match &error {
             Value::Object(_) => format!("error:{error}"),
             other => format!("text:{}", other.as_str().map_or_else(|| other.to_string(), str::to_owned)),

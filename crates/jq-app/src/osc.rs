@@ -1,5 +1,5 @@
-//! OSC arguments as typed in the inspector (`app/src/lib/osc.ts`): `1` int, `1.0` or `0,5` float, anything else
-//! text; text with spaces (or that looks like a number) in quotes.
+//! OSC arguments as typed in the inspector: `1` int, `1.0` or `0,5` float, anything else text; text with spaces (or
+//! that looks like a number) in quotes.
 
 use jq_show::OscArg;
 
@@ -45,7 +45,7 @@ fn tokens(text: &str) -> Vec<&str> {
     }
 }
 
-/// The arguments typed as `text` (`parseOscArgs`).
+/// The arguments typed as `text`.
 pub fn parse_osc_args(text: &str) -> Vec<OscArg> {
     tokens(text)
         .into_iter()
@@ -68,13 +68,13 @@ pub fn parse_osc_args(text: &str) -> Vec<OscArg> {
         .collect()
 }
 
-/// A float that reads back as one: always with a decimal point (`floatText`).
+/// A float that reads back as one: always with a decimal point.
 fn float_text(value: f32) -> String {
     let text = value.to_string();
     if is_int(&text) { format!("{text}.0") } else { text }
 }
 
-/// The arguments as they are typed (`formatOscArgs`).
+/// The arguments as they are typed.
 pub fn format_osc_args(args: &[OscArg]) -> String {
     args.iter()
         .map(|arg| match arg {

@@ -1,6 +1,5 @@
-//! jQ Player (GPUI through gpui-kit): the port of the former Svelte/Tauri UI (see PORTING.md). It runs the show thread
-//! (`jq-backend`) in the same process, renders its `show`/`state` events and sends requests; it holds no show state of
-//! its own.
+//! jQ Player (GPUI through gpui-kit). It runs the show thread (`jq-backend`) in the same process, renders its
+//! `show`/`state` events and sends requests; it holds no show state of its own.
 //!
 //! Usage: `jq-player [show file]`.
 
@@ -113,7 +112,7 @@ impl Root {
         } = started;
         main_window::keep(config.map(|dir| dir.join(main_window::FILE)), writer.clone(), cx);
         cx.set_global(waveform::peaks::Peaks::new(peaks));
-        // As the web UI asks on start: the show now, the state with the next event.
+        // On start: the show now, the state with the next event.
         let (reply, view) = std::sync::mpsc::channel();
         let _ = backend.send(Request::View(reply));
         let show = match view.recv() {
@@ -170,7 +169,7 @@ impl Root {
             // Moved, resized, maximized: kept for the next start.
             cx.observe_window_bounds(window, |_, window, cx| main_window::moved(window, cx)),
             cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| match *event {
-                // Also asked for in a panel window: this window comes to the front for it (`forwardDialogs`).
+                // Also asked for in a panel window: this window comes to the front for it.
                 StoreEvent::OpenDialog(kind) => {
                     dialogs::open(kind, store, &this.base.dialogs, window, cx);
                     window.activate_window();
@@ -258,8 +257,8 @@ fn forward_to_main(forwarded: single_instance::Forwarded, cx: &mut App) {
     });
 }
 
-/// Runs a key that belongs to the main window, pressed in another window (`runInMain`): the main window comes to the
-/// front for the ones that pick a file.
+/// Runs a key that belongs to the main window, pressed in another window: the main window comes to the front for the
+/// ones that pick a file.
 pub fn run_in_main(key: Key, cx: &mut App) {
     let Some(main) = panel_windows::main_window(cx).and_then(|main| main.downcast::<gpui_kit::base::Root>())
     else {
@@ -355,7 +354,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(bounds),
             show: !hidden,
-            // As the app's window (tauri.conf.json): no system title bar, the header is one.
+            // No system title bar: the header is one.
             titlebar: Some(TitlebarOptions {
                 title: Some("jQ Player".into()),
                 appears_transparent: true,
@@ -488,7 +487,7 @@ mod tests {
     }
 
     /// The last show offered at start is asked about once; "Not now" leaves the start screen as it is. Esc does not
-    /// answer it: without a show there is no setting that lets Esc close dialogs (`escapeCloses`).
+    /// answer it: without a show there is no setting that lets Esc close dialogs.
     #[gpui_kit::test]
     fn the_start_screen_offers_the_last_show_once(cx: &mut TestAppContext) {
         let (window, store, rx) = open_empty(cx, Some("/shows/Hamlet/Hamlet.jqshow".into()));
@@ -541,8 +540,7 @@ mod tests {
             .collect()
     }
 
-    /// Space with a header button focused is one GO, and the button does not click as well (`onKeyup` in
-    /// `shortcuts.ts`); Enter still clicks it.
+    /// Space with a header button focused is one GO, and the button does not click as well; Enter still clicks it.
     #[gpui_kit::test]
     fn space_on_a_focused_button_is_one_go(cx: &mut TestAppContext) {
         let (window, _store, rx) = open(cx);
@@ -1168,7 +1166,7 @@ mod tests {
     }
 
     /// While no window of the program has the keyboard focus, every window gets the red edge and the main window the
-    /// warning (`focusLost`), once the loss has settled; not when the setting is off, and not once a window has it again.
+    /// warning, once the loss has settled; not when the setting is off, and not once a window has it again.
     #[gpui_kit::test]
     fn without_keyboard_focus_the_windows_warn(cx: &mut TestAppContext) {
         use crate::layout::Placement;

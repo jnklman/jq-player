@@ -1,5 +1,4 @@
-//! The tabs of the settings dialog and the search over them (`lib/settings.ts`'s `SETTINGS_GROUPS`,
-//! `lib/settingsView.svelte.ts`, `SettingsPanel.svelte`, `SettingGroup.svelte`, `SettingRow.svelte`).
+//! The tabs of the settings dialog and the search over them.
 //!
 //! Every tab is a function that adds its groups and rows to a [`Panel`]. A row is found by its tab's title, its
 //! group's title, its label and its keywords; the panel counts the rows the search finds and builds a row's control
@@ -53,7 +52,7 @@ impl SettingsTab {
         GROUPS.into_iter().flat_map(|(_, tabs)| tabs.iter().copied())
     }
 
-    /// Its name in the web UI (`settings-tab-device`).
+    /// Its name in element ids (`settings-tab-device`) and text keys (`settings.tab.device`).
     pub fn key(self) -> &'static str {
         match self {
             Self::Device => "device",
@@ -69,7 +68,7 @@ impl SettingsTab {
         }
     }
 
-    /// `tabTitle`.
+    /// The tab's title.
     pub fn title(self) -> String {
         crate::i18n::translate(&format!("settings.tab.{}", self.key()), &[])
     }
@@ -132,8 +131,8 @@ pub enum Badge {
     Own,
 }
 
-/// The row the search's Enter opened (`openFirstHit`): it is the area of `focus` (not a Tab stop itself, so the next
-/// one is its first control) and tells where it was drawn.
+/// The row the search's Enter opened: it is the area of `focus` (not a Tab stop itself, so the next one is its first
+/// control) and tells where it was drawn.
 #[derive(Clone)]
 pub struct Reveal {
     pub focus: FocusHandle,
@@ -214,7 +213,7 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// Whether the panel is drawn (`showsPanel`): the open tab, or while searching a tab with hits.
+    /// Whether the panel is drawn: the open tab, or while searching a tab with hits.
     pub fn shown(&self) -> bool {
         if self.search.active() { self.hits > 0 } else { self.open }
     }
@@ -271,8 +270,8 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// The groups are one table (`flex flex-col gap-4`) under `head`, which is left out while searching. `measure`
-    /// goes over the whole table (`absolute inset-0`), with its head, to find where it is.
+    /// The groups are one table under `head`, which is left out while searching. `measure` goes over the whole table,
+    /// with its head, to find where it is.
     pub fn table(&mut self, head: impl FnOnce() -> AnyElement, measure: impl FnOnce() -> AnyElement) {
         let shows = self.open && !self.search.active();
         let head = shows.then(head);
@@ -290,7 +289,7 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// A note under the title (`-mt-3`, closer to it than the rest), left out while searching.
+    /// A note under the title (closer to it than the rest), left out while searching.
     pub fn note(&mut self, build: impl FnOnce() -> AnyElement) {
         if self.open && !self.search.active() {
             self.note = Some(build());
@@ -308,8 +307,8 @@ impl<'a> Panel<'a> {
         self.groups.push(Group { title, badge, scope: None, aside, rows: Vec::new(), empty: None });
     }
 
-    /// A [`Panel::group`] with what its settings act on after the title (`font-normal text-muted-foreground`) and
-    /// fields at the title row's right, built only where the panel builds its rows.
+    /// A [`Panel::group`] with what its settings act on after the title (`muted_foreground`) and fields at the title
+    /// row's right, built only where the panel builds its rows.
     pub fn group_of(
         &mut self,
         title: String,
@@ -391,9 +390,8 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// The panel (`flex flex-col gap-5 px-5.5`, `pt-4 pb-2` while searching, else `pt-4.5 pb-7`): the title
-    /// (`text-base font-semibold`, while searching `text-[13px] text-muted-foreground`), the description, the status
-    /// and the groups with rows to show.
+    /// The panel: the title (semibold `text::BASE`, while searching 13 px in `muted_foreground`), the description, the
+    /// status and the groups with rows to show.
     pub fn render(self) -> impl IntoElement + use<> {
         let searching = self.search.active();
         let title = div()
@@ -468,9 +466,8 @@ impl<'a> Panel<'a> {
     }
 }
 
-/// A group: its title row (`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-1.5 text-xs
-/// font-semibold text-fg-2`) with the badge and the note (`ml-auto flex flex-wrap items-center gap-3 font-normal
-/// text-muted-foreground`), and its rows, or what it says without them (`py-2.5 text-xs text-muted-foreground`).
+/// A group: its title row (semibold `text::XS` in `fg_2`, a `line` under it) with the badge and the note at its right
+/// (`muted_foreground`), and its rows, or what it says without them (`text::XS`, `muted_foreground`).
 fn group(group: Group) -> impl IntoElement {
     let count = group.rows.len();
     let (badge_, scope, aside) = (group.badge, group.scope, group.aside);
@@ -513,10 +510,8 @@ fn group(group: Group) -> impl IntoElement {
         .children(empty)
 }
 
-/// A setting (`SettingRow`): `grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-4 border-b border-row-line py-2.5
-/// last:border-b-0`, the label `flex flex-wrap items-center gap-2 pt-1.5 text-[13px] text-fg-2`, the control
-/// `flex min-w-0 flex-col gap-1.5`. Announced as a group named by its label.
-/// A row of a group; every row but the last has a `border-b border-row-line` (`last:border-b-0`).
+/// A setting: the label (13 px, `fg_2`) in a 176 px column, the control beside it. Announced as a group named by its
+/// label. Every row of a group but the last has a `row_line` under it.
 fn shown_row(row: Row, last: bool) -> AnyElement {
     match row {
         Row::Setting { label, key, badge, content } => {
@@ -575,8 +570,8 @@ fn setting_row(
         .test_support()
 }
 
-/// `SettingsBadge`: an outline badge (`rounded-md border px-1.5 py-px text-[11px] font-semibold uppercase`) in the
-/// primary colour (this show) or the fade colour (at once), with its tooltip.
+/// A setting's badge: an outline badge (semibold 11 px capitals) in the primary colour (this show) or the fade colour
+/// (at once), with its tooltip.
 pub fn badge(kind: Badge) -> impl IntoElement {
     let (label, tip, foreground, line, fill) = match kind {
         Badge::Show => (
@@ -593,7 +588,7 @@ pub fn badge(kind: Badge) -> impl IntoElement {
             rgb(color::FADE_LINE).into(),
             alpha(color::FADE, 0.1),
         ),
-        // `variant="outline"`: `border-current` in the label's `text-fg-2`.
+        // Outlined in the label's own colour, `fg_2`.
         Badge::Bundled | Badge::Own => {
             let label =
                 if kind == Badge::Bundled { t!("library_tab.bundled") } else { t!("library_tab.own") };

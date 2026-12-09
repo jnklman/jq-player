@@ -1,16 +1,13 @@
-//! The inspector (`app/src/components/inspector/Inspector.svelte`): the selected cue's fields, or the shared fields
-//! of several selected cues of the main list. Its head shows "locked" in show mode and, for a sound cue with a
-//! file, Preview / Stop (fire and forget; previewing never touches the show, so it works in show mode too).
+//! The inspector: the selected cue's fields, or the shared fields of several selected cues of the main list. Its head
+//! shows "locked" in show mode and, for a sound cue with a file, Preview / Stop (fire and forget; previewing never
+//! touches the show, so it works in show mode too).
 //!
-//! It follows the selection: every other set of cues (or a cue of another type) gets a new [`InspectorBody`], so
-//! fields always edit the cues they were made for. The body that goes is kept for one more frame: a field being
-//! typed in loses the focus as it goes and commits to the cue it was made for (the web UI blurs it first).
+//! It follows the selection: every other set of cues (or a cue of another type) gets a new [`InspectorBody`], so fields
+//! always edit the cues they were made for. The body that goes is kept for one more frame: a field being typed in loses
+//! the focus as it goes and commits to the cue it was made for.
 //!
-//! The web UI's error boundary around the body (a failing field must not take the panel with it) has no native
-//! equivalent: a panic in GPUI takes the process down, so the native code must not panic instead.
-//!
-//! Step 1 of the port: the shell (head, header, notices, tabs, rows); see `crates/jq-app/PORTING.md` for what is
-//! still open.
+//! There is no boundary that keeps a failing field from taking the panel with it: a panic in GPUI takes the process
+//! down, so the code must not panic.
 
 mod body;
 mod control_main;
@@ -68,13 +65,13 @@ pub struct Inspector {
     retired: Option<Entity<InspectorBody>>,
     /// The tab chosen last, shared by every body of every inspector (`inspectorView.tab`).
     remembered: Rc<Cell<InspectorTab>>,
-    /// The one cue it shows (`cueId`, the group dialog's), instead of following the selection.
+    /// The one cue it shows (the group dialog's), instead of following the selection.
     pinned: Option<CueId>,
     _subscription: Subscription,
 }
 
 thread_local! {
-    /// The tab chosen last (`inspectorView`), for every inspector of the UI thread.
+    /// The tab chosen last, for every inspector of the UI thread.
     static REMEMBERED: Rc<Cell<InspectorTab>> = Rc::new(Cell::new(InspectorTab::default()));
 }
 
@@ -84,7 +81,7 @@ impl Inspector {
         Self::with(store, None, window, cx)
     }
 
-    /// The inspector of the one cue `id`, whatever is selected (`cueId`).
+    /// The inspector of the one cue `id`, whatever is selected.
     pub fn pinned(store: Entity<Store>, id: CueId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with(store, Some(id), window, cx)
     }
@@ -160,8 +157,8 @@ impl Inspector {
         }
     }
 
-    /// "locked" in show mode (`hint flex items-center gap-1.5 whitespace-nowrap`, the lock at 1.2 em) and Preview /
-    /// Stop (`buttonVariants()`, pressed while the cue is previewed).
+    /// "locked" in show mode (a hint, the lock at 1.2 em) and Preview / Stop (an outline button, pressed while the cue
+    /// is previewed).
     fn head_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let locked = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Show);
@@ -220,7 +217,7 @@ impl Render for Inspector {
         }
         let content = match &self.body {
             Some(body) => div().flex().flex_col().flex_1().min_h_0().child(body.clone()),
-            // `empty`: `p-4 text-[13px] text-muted-foreground`.
+            // 13 px in `muted_foreground`, `space(4)` around it.
             None => div().flex().flex_col().child(
                 div()
                     .id("inspector-empty")

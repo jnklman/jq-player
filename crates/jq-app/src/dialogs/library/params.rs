@@ -1,7 +1,7 @@
-//! The parameters of a library preset as a form (`PresetParams.svelte`): numbers, texts and choices, two to a row (a
-//! text takes a row of its own), each checked as inserting checks it, its problem in red under it. Used by the
-//! library dialog and the inspector's preset box; they read the values with [`PresetParams::values`] and hear of
-//! each change ([`ParamsEvent`]).
+//! The parameters of a library preset as a form: numbers, texts and choices, two to a row (a text takes a row of its
+//! own), each checked as inserting checks it, its problem in red under it. Used by the library dialog and the
+//! inspector's preset box; they read the values with [`PresetParams::values`] and hear of each change
+//! ([`ParamsEvent`]).
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -251,8 +251,7 @@ impl Render for PresetParams {
         if preset.params.is_empty() {
             return hint(t!("library.no_params")).into_any_element();
         }
-        // `grid grid-cols-2 gap-x-3 gap-y-2.5`, a text `col-span-2`: placed as CSS places them, a text going to the
-        // next row where the current one has a cell taken.
+        // Two columns, a text across both: a text goes to the next row where the current one has a cell taken.
         let mut rows: Vec<Vec<(AnyElement, bool)>> = Vec::new();
         let mut row: Vec<(AnyElement, bool)> = Vec::new();
         for (at, param) in preset.params.iter().enumerate() {

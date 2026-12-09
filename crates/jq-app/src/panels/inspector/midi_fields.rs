@@ -1,5 +1,4 @@
-//! The messages of a MIDI cue (`MidiFields.svelte`), each in a box of its kind and values
-//! (`MidiMessageFields.svelte`), and "+ Message".
+//! The messages of a MIDI cue, each in a box of its kind and values, and "+ Message".
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, SharedString, Window, div, px};
@@ -92,8 +91,7 @@ fn byte_field(
     field(label, number).w(space(width))
 }
 
-/// One message in its box (`flex flex-wrap items-end gap-2 rounded-lg border border-line p-2`): the kind, its
-/// values, the remove button.
+/// One message in its box, bordered in `line`, wrapping: the kind, its values, the remove button.
 fn message_box(
     at: usize,
     message: &MidiMessage,
@@ -359,7 +357,7 @@ fn msc_text(
     text_field
 }
 
-/// The ghost × that removes message `at` (`variant="ghost" size="icon-sm"`: `size-7 rounded-md text-base`).
+/// The ghost × that removes message `at`, 28 px.
 pub fn remove_button(id: impl Into<ElementId>, at: usize, locked: bool) -> crate::widgets::Button {
     ghost(id, !locked)
         .size(space(7.0))

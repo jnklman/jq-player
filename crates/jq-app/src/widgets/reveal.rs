@@ -1,38 +1,34 @@
-//! How menus, popovers and dialogs open and close, as shadcn's do (`data-open:animate-in fade-in-0 zoom-in-95
-//! duration-100 data-[side=bottom]:slide-in-from-top-2 … data-closed:animate-out fade-out-0 zoom-out-95`,
-//! tw-animate-css with its `ease`): over 100 ms the surface fades in, grows from 95 % and, for a dropdown, a select or
-//! a popover, slides the last 8 px out of the trigger's side; closing, it fades out shrinking to 95 % where it rests,
-//! without a slide ([`leaving`]). It grows and shrinks about the
-//! point bits-ui gives as `--bits-*-content-transform-origin` (the trigger's side and the alignment, [`origin`]); a
-//! dialog about its middle. The growth is the vendored GPUI's `scale` (`vendor/README.md`): only what is painted
-//! grows, not where the pointer hits it, which matters for 100 ms.
+//! How menus, popovers and dialogs open and close: over 100 ms the surface fades in, grows from 95 % and, for a
+//! dropdown, a select or a popover, slides the last 8 px out of the trigger's side; closing, it fades out shrinking to
+//! 95 % where it rests, without a slide ([`leaving`]). It grows and shrinks about the point at the trigger's side and
+//! the alignment ([`origin`]); a dialog about its middle. The growth is the vendored GPUI's `scale`
+//! (`vendor/README.md`): only what is painted grows, not where the pointer hits it, which matters for 100 ms.
 //!
-//! A closed surface no longer takes input: its owner keeps drawing it until it is gone, as bits-ui's `Presence` keeps
-//! the content mounted while it animates out.
+//! A closed surface no longer takes input: its owner keeps drawing it until it is gone.
 //!
-//! Departures from shadcn:
+//! What GPUI changes about it:
 //! - The shadow fades in later than the surface (with the cube of the fade). GPUI's `opacity` goes into each
 //!   primitive on its own instead of fading the composited surface, and a shadow is painted as a whole blurred
 //!   rectangle under it: mid-fade it would show through the half transparent surface as a dark slab. (gpui-component's
 //!   dropdowns do the same.)
 //! - Text and icons are stretched as rasterized while they grow, not drawn sharp at each size; at 95 % to 100 % over
-//!   100 ms, as a browser also does with a layer it animates.
+//!   100 ms that does not show.
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Align, Easing, Placement};
 use gpui_kit::{Animation, App, BoxShadow, Point, Styled, point, px};
 
-/// `duration-100`.
+/// How long opening and closing take.
 pub const DURATION: Duration = Duration::from_millis(100);
 /// `slide-in-from-*-2`: 0.5 rem.
 const SLIDE: f32 = 8.0;
 /// `zoom-in-95`: the scale an opening starts at.
 const ZOOM: f32 = 0.95;
-/// A dialog's transform origin: its middle (CSS's default).
+/// A dialog's transform origin: its middle.
 pub const MIDDLE: Point<f32> = Point { x: 0.5, y: 0.5 };
 
-/// The opening's timing: [`DURATION`] on CSS's `ease`, for an element of its own (`with_animation`).
+/// The opening's timing: [`DURATION`] on gpui-base's `Easing::Ease`, for an element of its own (`with_animation`).
 pub fn animation() -> Animation {
     Animation::new(DURATION).with_easing(ease)
 }
@@ -49,8 +45,8 @@ pub fn progress(opened: Instant, now: Instant, cx: &App) -> f32 {
 }
 
 /// How far a surface that began closing at `closing` (the executor's time, which tests advance) is still shown at
-/// `now`: from 1 down towards 0, for [`zoom_in`] (`animate-out fade-out-0 zoom-out-95`, the opening backwards without
-/// its slide). `None` once it is gone, and at once where the system asks for less motion.
+/// `now`: from 1 down towards 0, for [`zoom_in`] (the opening backwards without its slide). `None` once it is gone, and
+/// at once where the system asks for less motion.
 pub fn leaving(closing: Instant, now: Instant, cx: &App) -> Option<f32> {
     let delta = 1.0 - progress(closing, now, cx);
     (delta > 0.0).then_some(delta)
@@ -61,8 +57,7 @@ fn ease(delta: f32) -> f32 {
 }
 
 /// Where a surface on `side` of its trigger, lined up with it by `align`, grows from, as fractions of its size: the
-/// middle of its edge at the trigger for `Align::Center`, that edge's start or end corner otherwise (bits-ui's
-/// `transformOrigin` middleware without an arrow).
+/// middle of its edge at the trigger for `Align::Center`, that edge's start or end corner otherwise.
 pub fn origin(side: Placement, align: Align) -> Point<f32> {
     let along = match align {
         Align::Start => 0.0,
@@ -83,7 +78,7 @@ pub fn reveal<E: Styled>(surface: E, side: Placement, align: Align, shadows: &[B
     let slide = px(SLIDE * (1.0 - delta));
     let surface = zoom_in(surface, origin(side, align), shadows, delta);
     match side {
-        // Below the trigger it comes down out of the trigger's edge (`slide-in-from-top-2`), and so on.
+        // Below the trigger it comes down out of the trigger's edge, and so on.
         Placement::Bottom => surface.top(-slide),
         Placement::Top => surface.top(slide),
         Placement::Right => surface.left(-slide),

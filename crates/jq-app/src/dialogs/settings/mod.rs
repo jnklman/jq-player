@@ -1,12 +1,11 @@
-//! The machine settings in tabs (`settings/Settings.svelte`, `SettingsNav.svelte`). Edited as a draft and sent on
-//! "Apply", which keeps the dialog open; the backend saves and applies them. Only the fields the dialog edits are
-//! sent, the rest as the backend has them. Left: the search field (Ctrl+F; Enter opens the first hit, Esc clears it)
-//! and the tab list under its group headings, each tab with its hits while searching, a red dot for a problem and a
-//! blue one for changes; right: the open tab, or while searching every tab with hits, showing only what was found.
-//! The footer counts the changes.
+//! The machine settings in tabs. Edited as a draft and sent on "Apply", which keeps the dialog open; the backend saves
+//! and applies them. Only the fields the dialog edits are sent, the rest as the backend has them. Left: the search
+//! field (Ctrl+F; Enter opens the first hit, Esc clears it) and the tab list under its group headings, each tab with
+//! its hits while searching, a red dot for a problem and a blue one for changes; right: the open tab, or while
+//! searching every tab with hits, showing only what was found. The footer counts the changes.
 //!
-//! Ported tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`),
-//! MIDI and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries (`library_tab.rs`).
+//! The tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`), MIDI
+//! and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries (`library_tab.rs`).
 
 mod key_rules;
 mod keys_tab;
@@ -43,9 +42,9 @@ use crate::widgets::{
     text_input,
 };
 
-/// `max-w-240`.
+/// The dialog's width.
 const WIDTH: Pixels = px(960.0);
-/// `h-[min(44rem,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: Pixels = px(704.0);
 
 pub struct SettingsDialog {
@@ -201,8 +200,8 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Enter in the search field: opens the tab of the first hit (`openFirstHit`); drawn there, its row is scrolled
-    /// to the middle and its first control focused ([`Self::reveal_row`]).
+    /// Enter in the search field: opens the tab of the first hit; drawn there, its row is scrolled to the middle and
+    /// its first control focused ([`Self::reveal_row`]).
     fn open_first_hit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = Search::new(&self.query(cx));
         if !search.active() {
@@ -436,10 +435,9 @@ impl SettingsDialog {
             .into_any_element()
     }
 
-    /// A tab of the list: `flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] font-medium`, the open one
-    /// `bg-mode text-fg` with its icon in `text-primary`, the others `text-fg-2 hover:bg-hover`; a tab without hits
-    /// at 40 %. After the title its hits (`text-[11px] text-primary`), the problem dot and the changed dot
-    /// (`size-1.75`).
+    /// A tab of the list (medium 13 px): the open one in `fg` on `mode` with its icon in `primary`, the others in
+    /// `fg_2`, on `hover` while hovered; a tab without hits at 40 %. After the title its hits (11 px, `primary`), the
+    /// problem dot and the changed dot (7 px).
     #[allow(clippy::too_many_arguments)]
     fn nav_tab(
         &self,

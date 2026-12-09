@@ -1,8 +1,7 @@
-//! What the character keys type on the keyboard layout in use (`loadKeyLabels`, `learnKeyLabel` in
-//! `app/src/lib/keys.svelte.ts`; the Tauri app's `key_labels.rs`), so a key is named by what is printed on it: a show
-//! whose keys were recorded on a US keyboard names the key right of left Shift "Y" on a German one, where it types
-//! "y", not "Z" as stored with the chord. Keys are named by their code (`KeyboardEvent.code`); what is not known falls
-//! back to the label stored with the chord ([`crate::keys::key_label`]).
+//! What the character keys type on the keyboard layout in use, so a key is named by what is printed on it: a show whose
+//! keys were recorded on a US keyboard names the key right of left Shift "Y" on a German one, where it types "y", not
+//! "Z" as stored with the chord. Keys are named by their code (`KeyboardEvent.code`); what is not known falls back to
+//! the label stored with the chord ([`crate::keys::key_label`]).
 //!
 //! Where it comes from: on Windows the system's layout of the UI thread (`ToUnicodeEx`), on Linux GPUI's backend,
 //! which reads it from XKB on X11 and Wayland (`gpui::layout_labels`, our patch, `vendor/README.md`). Asked again when

@@ -1,16 +1,14 @@
-//! The sizes of a split's panes, as the web UI's resizable panes (paneforge, under `LayoutTree.svelte`) work them out:
-//! a stored share per pane (percent of the split), each held at its least share ([`min_shares`], from
-//! `components/layout/fit.svelte.ts`: high enough for the panels that need a height of their own, wide enough for
-//! those with a least width, 8 % otherwise), the result shown ([`validated`]) and moved by a divider ([`adjusted`]).
-//! The functions are paneforge's (`validatePaneGroupLayout`, `adjustLayoutByDelta`, `resizePane`) without collapsible
-//! panes, which the web UI does not use.
+//! The sizes of a split's panes: a stored share per pane (percent of the split), each held at its least share
+//! ([`min_shares`]: high enough for the panels that need a height of their own, wide enough for those with a least
+//! width, 8 % otherwise), the result shown ([`validated`]) and moved by a divider ([`adjusted`]). The rules are
+//! paneforge's, without collapsible panes.
 
 use std::collections::HashMap;
 
 use crate::layout::{Direction, Node};
 use crate::panels::PanelId;
 
-/// Thickness (px) of a divider between panes (`Resizable.Handle`, `w-4`/`h-4`; `HANDLE_PX`).
+/// Thickness (px) of a divider between panes.
 pub const HANDLE: f32 = 16.0;
 
 /// Smallest pane, in percent of its split (`MIN_SIZE`).
@@ -22,11 +20,11 @@ pub const KEY_STEP: f64 = 10.0;
 /// Shares closer than this count as equal (paneforge compares to ten decimals).
 const EPSILON: f64 = 1e-9;
 
-/// The least height (px) of the panels that keep their content's height (`fitHeights`), as last measured.
+/// The least height (px) of the panels that keep their content's height, as last measured.
 pub type FitHeights = HashMap<PanelId, f32>;
 
 /// Least size (px) of a part of the layout along `direction` (vertical: height, horizontal: width): parts stacked in
-/// that direction add up, side by side the largest counts (`minSize`).
+/// that direction add up, side by side the largest counts.
 pub fn min_size(node: &Node, direction: Direction, fit: &FitHeights) -> f32 {
     match node {
         Node::Panel(id) => match direction {
@@ -49,9 +47,8 @@ pub fn room(size: f32, panes: usize) -> f32 {
     size - HANDLE * panes.saturating_sub(1) as f32
 }
 
-/// Least share (percent) of each pane of a split `size` px long in its direction: enough for what its panels need
-/// where the split has room for it ([`MIN_SHARE`] for panes that need nothing), and never more than all of it
-/// together (`minShares`).
+/// Least share (percent) of each pane of a split `size` px long in its direction: enough for what its panels need where
+/// the split has room for it ([`MIN_SHARE`] for panes that need nothing), and never more than all of it together.
 pub fn min_shares(children: &[Node], direction: Direction, size: f32, fit: &FitHeights) -> Vec<f64> {
     let room = room(size, children.len());
     if room <= 0.0 {
@@ -69,7 +66,7 @@ pub fn min_shares(children: &[Node], direction: Direction, size: f32, fit: &FitH
     if total > 100.0 { shares.iter().map(|share| share * 100.0 / total).collect() } else { shares }
 }
 
-/// A pane's share held between its least share and all of it (`resizePane`).
+/// A pane's share held between its least share and all of it.
 fn held(size: f64, min: f64) -> f64 {
     if size < min - EPSILON { min } else { size.min(100.0) }
 }
@@ -78,9 +75,8 @@ fn equal(a: f64, b: f64) -> bool {
     (a - b).abs() < EPSILON
 }
 
-/// The shares shown for the stored ones: scaled to 100 and each pane held at its least share, what one gains taken
-/// from the first that can give it (`validatePaneGroupLayout`). A pane stored at 0 % (the transport) is thus as
-/// large as it needs.
+/// The shares shown for the stored ones: scaled to 100 and each pane held at its least share, what one gains taken from
+/// the first that can give it. A pane stored at 0 % (the transport) is thus as large as it needs.
 pub fn validated(sizes: &[f64], mins: &[f64]) -> Vec<f64> {
     let total: f64 = sizes.iter().sum();
     let mut next: Vec<f64> = if equal(total, 100.0) || total <= 0.0 {
@@ -112,9 +108,9 @@ pub fn validated(sizes: &[f64], mins: &[f64]) -> Vec<f64> {
     next
 }
 
-/// The shares after moving the divider after pane `handle` by `delta` percent (`adjustLayoutByDelta`): the panes on
-/// one side give what they can down to their least shares, the nearest first, and the pane on the other side next
-/// to the divider takes it. `layout` is what the drag started from, so the panes follow the pointer back as well.
+/// The shares after moving the divider after pane `handle` by `delta` percent: the panes on one side give what they can
+/// down to their least shares, the nearest first, and the pane on the other side next to the divider takes it. `layout`
+/// is what the drag started from, so the panes follow the pointer back as well.
 pub fn adjusted(layout: &[f64], mins: &[f64], handle: usize, delta: f64) -> Vec<f64> {
     let count = layout.len();
     if equal(delta, 0.0) || handle + 1 >= count {

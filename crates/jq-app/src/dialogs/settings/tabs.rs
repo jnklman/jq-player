@@ -1,6 +1,5 @@
-//! The tabs of the settings dialog: the audio device (`DeviceTab.svelte`), the flow (`ShowTab.svelte`), operation
-//! (`UiTab.svelte`) and media files (`MediaTab.svelte`) here, routing (`routing.rs`), MIDI and OSC (`ports.rs`); the
-//! fields they keep between frames, and the pieces they share.
+//! The tabs of the settings dialog: the audio device, the flow, operation and media files here, routing (`routing.rs`),
+//! MIDI and OSC (`ports.rs`); the fields they keep between frames, and the pieces they share.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -35,7 +34,7 @@ const KEEP_ALIVE: (f64, f64) = (-96.0, -50.0);
 const PEAK_LIMIT: u64 = 500 * 1024 * 1024;
 /// The languages offered, each named in itself (`LANGUAGES`), so it can be found in any.
 const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("de", "Deutsch")];
-/// `w-full max-w-90` of the selects.
+/// The selects' greatest width, in spacing steps (360 px).
 pub(super) const SELECT_WIDTH: f32 = 90.0;
 
 /// A seconds field of the flow tab.
@@ -96,9 +95,8 @@ pub struct Fields {
     pub(super) subscriptions: Vec<Subscription>,
 }
 
-/// A text field for a number typed into the draft as it is typed (`liveNumber`): `write` takes every change; on
-/// Enter and on leaving it the field shows what the draft holds (`shown`), and so does [`show_live`] while it is not
-/// focused.
+/// A text field for a number typed into the draft as it is typed: `write` takes every change; on Enter and on leaving
+/// it the field shows what the draft holds (`shown`), and so does [`show_live`] while it is not focused.
 pub(super) fn live_input(
     placeholder: Option<String>,
     write: impl Fn(&mut LocalSettings, &str) + 'static,
@@ -223,7 +221,7 @@ impl Fields {
         }
     }
 
-    /// Reads the peak cache's size off the UI thread (`peakCacheSize`).
+    /// Reads the peak cache's size off the UI thread.
     pub fn load_peak_size(&mut self, cx: &mut Context<SettingsDialog>) {
         let cache = Peaks::cache(cx);
         let size = cx.background_executor().spawn(async move { cache.size() });
@@ -238,8 +236,8 @@ impl Fields {
     }
 }
 
-/// Empties the peak cache (`clearPeakCache`); waveforms are decoded again when next shown. What is left afterwards
-/// (peaks built meanwhile are stored) is the new size.
+/// Empties the peak cache; waveforms are decoded again when next shown. What is left afterwards (peaks built meanwhile
+/// are stored) is the new size.
 fn clear_peak_cache(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) {
     this.fields.clearing = true;
     cx.notify();
@@ -285,7 +283,7 @@ pub fn fill(
     }
 }
 
-/// A select `w-full max-w-90` that writes into the draft.
+/// A select at most [`SELECT_WIDTH`] wide that writes into the draft.
 pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
     id: &'static str,
     choices: Vec<Choice<T>>,
@@ -305,7 +303,7 @@ pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
     div().w_full().max_w(space(SELECT_WIDTH)).child(select).into_any_element()
 }
 
-/// A checkbox (`pt-1.5`) that writes into the draft.
+/// A checkbox that writes into the draft.
 fn draft_checkbox(
     id: &'static str,
     checked: bool,
@@ -326,7 +324,7 @@ fn draft_checkbox(
         .into_any_element()
 }
 
-/// A control with hints under it (the row's `flex flex-col gap-1.5`).
+/// A control with hints under it.
 pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
 }
@@ -339,9 +337,8 @@ pub(super) enum Status {
     Off,
 }
 
-/// `StatusBar`: a dot (green running, red failed, grey off) and the text, `flex flex-wrap items-center gap-2.5
-/// rounded-lg border bg-panel-2 px-3 py-2.5 text-xs text-fg-2`, the border `border-stop-line` on a failure. The dot
-/// is `size-2` with a `ring-3` of its colour at 15 %.
+/// A status bar: a dot (green running, red failed, grey off) and the text (`text::XS`, `fg_2`) in a box on `panel_2`,
+/// bordered in `stop_line` on a failure. The dot is 8 px with a 3 px ring of its colour at 15 %.
 pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElement {
     let failed = status == Status::Error;
     let dot = match status {
@@ -480,7 +477,7 @@ fn device_tab(
             .max_w(space(SELECT_WIDTH))
             .items_center()
             .gap(space(1.0))
-            // The selected device's full description (`tip` of the web UI's select).
+            // The selected device's full description.
             .child(div().id("settings-device-tip").flex_1().min_w_0().child(device).when_some(
                 this.setup.selected_device(&draft).map(|device| device_detail(&device.description)),
                 |this, detail| this.with_tip(Tip::new(detail)),

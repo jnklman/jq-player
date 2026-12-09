@@ -1,6 +1,6 @@
-//! What the UI shows, read from the backend's events (`show`, `state`) as `app/src/lib/api.ts` describes them
-//! (`ShowView`, `RuntimeState`). Only the parts some region uses are mirrored; a region that needs more adds its
-//! fields here. The UI holds no show state of its own: both are replaced by every event.
+//! What the UI shows, read from the backend's events (`show`, `state`: `ShowView`, `RuntimeState`). Only the parts some
+//! region uses are mirrored; a region that needs more adds its fields here. The UI holds no show state of its own: both
+//! are replaced by every event.
 
 use std::collections::HashMap;
 
@@ -256,7 +256,7 @@ impl ShowModel {
         self.index.get(&id).copied()
     }
 
-    /// Every cue, groups' cues after their group (`allCues`).
+    /// Every cue, groups' cues after their group.
     pub fn all_cues(&self) -> Vec<&Cue> {
         fn walk<'a>(list: &'a [Cue], all: &mut Vec<&'a Cue>) {
             for cue in list {
@@ -271,7 +271,7 @@ impl ShowModel {
         all
     }
 
-    /// The cue `id`, also inside groups (`cueById`).
+    /// The cue `id`, also inside groups.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
         if let Some(i) = self.position(id) {
             return self.cues().get(i);
@@ -283,7 +283,7 @@ impl ShowModel {
         self.view.cue_info.get(&id)
     }
 
-    /// The list holding the cue `id`: the main list or a group's; empty if there is no such cue (`siblingsOf`).
+    /// The list holding the cue `id`: the main list or a group's; empty if there is no such cue.
     pub fn siblings_of(&self, id: CueId) -> &[Cue] {
         fn find(list: &[Cue], id: CueId) -> Option<&[Cue]> {
             if list.iter().any(|cue| cue.id == id) {
@@ -501,7 +501,7 @@ impl RunState {
         self.waiting.iter().find(|waiting| waiting.cue == cue)
     }
 
-    /// Copy progress (0…1) of a file being copied in, by stored path (`importFor`).
+    /// Copy progress (0…1) of a file being copied in, by stored path.
     pub fn import(&self, file: &str) -> Option<f64> {
         self.imports.iter().find(|copy| copy.file == file).map(|copy| copy.progress)
     }

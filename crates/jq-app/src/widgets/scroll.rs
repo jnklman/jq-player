@@ -1,7 +1,5 @@
-//! When a scroll area shows its scrollbar, as the web UI's do (shadcn's `ScrollArea` on bits-ui, `type` "hover",
-//! `scrollHideDelay={100}`, `app/src/lib/components/ui/scroll-area`): while the pointer is over the area or a drag
-//! that started there goes on; after it left, 100 ms more, then it fades out in 200 ms (`data-[state=hidden]:
-//! animate-out duration-200`). Scrolling by itself (following the playhead) shows nothing.
+//! When a scroll area shows its scrollbar: while the pointer is over the area or a drag that started there goes on;
+//! after it left, 100 ms more, then it fades out in 200 ms. Scrolling by itself (following the playhead) shows nothing.
 //!
 //! gpui-base's [`Scrollbar`] shows on hovering its own thin track only and lingers 2 s (gpui-component's timing), so
 //! the view keeps a [`HoverBar`], feeds it the area's hover and presses, and draws the scrollbar it hands out
@@ -21,24 +19,24 @@ use gpui_kit::{
 
 use crate::theme::{alpha, color};
 
-/// `scrollHideDelay`.
+/// How long the scrollbar stays after the pointer left.
 pub const HIDE_DELAY: Duration = Duration::from_millis(100);
-/// The fade-out (`duration-200`).
+/// The fade-out.
 pub const FADE: Duration = Duration::from_millis(200);
 
-/// Gives every scrollbar the web UI's timing: shown at once, held no longer than the hide delay after the last
-/// scroll, faded out in 200 ms. Call after gpui-component's theme is set, which projects its own timing.
+/// Gives every scrollbar the app's timing: shown at once, held no longer than the hide delay after the last scroll,
+/// faded out in 200 ms. Call after gpui-component's theme is set, which projects its own timing.
 pub fn style_scrollbars(cx: &mut App) {
     let base = gpui_kit::base::Theme::global_mut(cx);
     let motion = ScrollbarMotion::default().with_idle(HIDE_DELAY).with_exit(FADE);
     base.scrollbar = base.scrollbar.clone().with_motion(motion);
 }
 
-/// Distance from the bottom that still counts as "at the bottom" (`SLACK` of `lib/stick.ts`).
+/// Distance from the bottom that still counts as "at the bottom".
 const SLACK: Pixels = px(8.0);
 
-/// Keeps a scroll area at its bottom while content is added, like a terminal (`stickToBottom`, `lib/stick.ts`):
-/// scrolling up releases it, scrolling back down to the bottom engages it again.
+/// Keeps a scroll area at its bottom while content is added, like a terminal: scrolling up releases it, scrolling back
+/// down to the bottom engages it again.
 ///
 /// Whether it sticks is state, not read from the position on each frame: a wheel notch glides up in small steps
 /// (`smooth.rs`) and a touchpad sends a few pixels at a time, both still within [`SLACK`] of the bottom at first, and
@@ -197,13 +195,13 @@ impl HoverBar {
     }
 }
 
-/// The browser's own scrollbar of an `overflow-y-auto` box (a long popover), as `styles.css` styles it
-/// (`::-webkit-scrollbar`): shown whenever the content does not fit, the same thumb as a scroll area's.
+/// The scrollbar of a box that scrolls without a scroll area (a long popover): shown whenever the content does not fit,
+/// the same thumb as a scroll area's.
 pub fn native_scrollbar<H: ScrollbarHandle + Clone>(handle: &H) -> Scrollbar {
     thumb(Scrollbar::vertical(handle).mode(ScrollbarMode::Always))
 }
 
-/// The web UI's thumb: 6 px, `bg-dim/40`, `hover:bg-dim/70`.
+/// The app's thumb: 6 px, `dim` at 40 %, 70 % while hovered.
 fn thumb(scrollbar: Scrollbar) -> Scrollbar {
     scrollbar.styles(|styles| {
         styles

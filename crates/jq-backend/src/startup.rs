@@ -1,6 +1,6 @@
-//! What the program opens when it starts, shared by the frontends: a show given on the command line, or the last show
-//! (opened at once or only offered on the start screen, as the settings say). A show opened at start that does not run
-//! for [`GRACE`] counts as having crashed the program: on the next start it is only offered.
+//! What the program opens when it starts: a show given on the command line, or the last show (opened at once or only
+//! offered on the start screen, as the settings say). A show opened at start that does not run for [`GRACE`] counts as
+//! having crashed the program: on the next start it is only offered.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};

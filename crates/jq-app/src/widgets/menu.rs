@@ -1,16 +1,14 @@
-//! Dropdown menus as the web UI draws them (`app/src/lib/components/ui/dropdown-menu`): `min-w-40 rounded-lg border
-//! border-input bg-popover p-1 shadow-2xl`, items `gap-2 rounded-md px-3 py-1.5 text-[13px]` with a `size-4` icon and
-//! a `text-xs tracking-widest` shortcut, group headings `px-1.5 py-1 text-xs font-medium`, labels `px-3 py-1 text-xs
-//! font-medium`, separators `-mx-1 my-1 h-px`, radio and checkbox items with a check at the right (`pr-8`),
-//! submenus (`SubTrigger` `gap-1.5 rounded-md px-1.5 py-1 text-sm` with a caret, `SubContent` `min-w-24 rounded-lg
-//! p-1 shadow-lg ring-1 ring-foreground/10` at its right).
+//! Dropdown menus: at least 160 px wide, [`radius::LG`], bordered in `input` on `popover`, with a large shadow; items
+//! of 13 px text with a 16 px icon and a widely tracked `text::XS` shortcut, group headings and labels in medium
+//! `text::XS`, 1 px separators, radio and checkbox items with a check at the right, and submenus (a trigger with a
+//! caret, its entries at its right).
 //!
-//! Not gpui-component's `PopupMenu`: it fixes an item's height (1.625 rem), the gap between items (2 px), the
-//! separator (2 px thick) and its text size, and an element item keeps at least that height, so no style
-//! reaches the web UI's metrics. This menu draws every row itself and keeps what the `PopupMenu` brings: the
-//! `PopupMenu` key context (Esc, which the window closes it with, is bound there), Up/Down/Enter and Left/Right for
-//! submenus, hover highlight, disabled items, roles and labels for accessibility, dismissal by a click outside, and
-//! the popover of gpui-component around it (anchoring, focus capture and restoration).
+//! Not gpui-component's `PopupMenu`: it fixes an item's height (1.625 rem), the gap between items (2 px), the separator
+//! (2 px thick) and its text size, and an element item keeps at least that height, so no style reaches these metrics.
+//! This menu draws every row itself and keeps what the `PopupMenu` brings: the `PopupMenu` key context (Esc, which the
+//! window closes it with, is bound there), Up/Down/Enter and Left/Right for submenus, hover highlight, disabled items,
+//! roles and labels for accessibility, dismissal by a click outside, and the popover of gpui-component around it
+//! (anchoring, focus capture and restoration).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -73,7 +71,7 @@ impl MenuItem {
         }
     }
 
-    /// A `size-4` icon in `text-muted-foreground`, before the label.
+    /// A 16 px icon in `muted_foreground`, before the label.
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -85,45 +83,43 @@ impl MenuItem {
         self
     }
 
-    /// A short note at the right of a submenu's trigger (`ml-auto text-xs text-muted-foreground`).
+    /// A short note at the right of a submenu's trigger (`text::XS`, `muted_foreground`).
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into()).filter(|hint| !hint.is_empty());
         self
     }
 
-    /// The label in `text-muted-foreground` (a switched-off panel).
+    /// The label in `muted_foreground` (a switched-off panel).
     pub fn dimmed(mut self, dimmed: bool) -> Self {
         self.dimmed = dimmed;
         self
     }
 
-    /// `data-disabled:opacity-45`: not highlighted, not activated.
+    /// Faded to [`crate::theme::DISABLED`]: not highlighted, not activated.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
-    /// A radio or checkbox item (`DropdownMenu.RadioItem`, `CheckboxItem`): `pr-8`, with a check at the right when
-    /// `checked`.
+    /// A radio or checkbox item: room for a check at the right, shown when `checked`.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
         self
     }
 
-    /// Lined up with the labels of items with an icon (`inset`: `pl-8`).
+    /// Lined up with the labels of items with an icon.
     pub fn inset(mut self) -> Self {
         self.inset = true;
         self
     }
 
-    /// `variant="destructive"`: label and icon in `text-destructive`, also while highlighted.
+    /// Label and icon in `destructive`, also while highlighted.
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
         self
     }
 
-    /// The menu stays open after a click (bits-ui's `closeOnSelect={false}`); a menu that [`Menu::follow`]s the
-    /// changed state shows it.
+    /// The menu stays open after a click; a menu that [`Menu::follow`]s the changed state shows it.
     pub fn keep_open(mut self) -> Self {
         self.keep_open = true;
         self
@@ -216,8 +212,8 @@ pub struct Menu {
     revealed_sub: Option<(usize, Instant)>,
     /// Where a menu taller than its room scrolls; also says how tall all of it is.
     scroll: ScrollHandle,
-    /// A context menu ([`ContextMenu`]): its submenus' triggers look like its items (icon, `px-3 py-1.5
-    /// text-[13px]`) and their entries like the menu (`min-w-40 border border-input shadow-2xl`); both only fade in.
+    /// A context menu ([`ContextMenu`]): its submenus' triggers look like its items (icon, 13 px text) and their
+    /// entries like the menu (border, large shadow); both only fade in.
     context: bool,
 }
 
@@ -273,7 +269,7 @@ impl Menu {
         Self::made(builder, false, window, cx)
     }
 
-    /// A context menu's ([`ContextMenu`]): `min-w-56`, submenus in its look, opening at the pointer's right.
+    /// A context menu's ([`ContextMenu`]): at least 224 px wide, submenus in its look, opening at the pointer's right.
     fn with_builder_context(builder: Builder, window: &mut Window, cx: &mut App) -> Entity<Menu> {
         Self::made(builder, true, window, cx)
     }
@@ -286,8 +282,8 @@ impl Menu {
                 menu.side = Rc::new(Cell::new(Placement::Right));
             }
             let mut menu = builder(menu, window, cx);
-            // A dialog opened over it (a question coming in, a shortcut) closes it, as the focus leaving a bits-ui
-            // menu does; see `widgets::dialog`.
+            // A dialog opened over it (a question coming in, a shortcut) closes it, as the focus leaves the menu; see
+            // `widgets::dialog`.
             let opened = super::dialog::opened(cx);
             menu.follows.push(super::dialog::observe_opened(cx, move |menu, cx| {
                 if super::dialog::opened(cx) != opened {
@@ -330,7 +326,7 @@ impl Menu {
         self
     }
 
-    /// The least width, `min-w-40` unless given (the app menu's `min-w-56`).
+    /// The least width, 160 px unless given (the app menu's 224 px).
     pub fn min_width(mut self, width: Pixels) -> Self {
         self.min_width = width;
         self
@@ -342,7 +338,7 @@ impl Menu {
         self
     }
 
-    /// A label (`DropdownMenu.Label`: `px-3`, where a group heading has `px-1.5`).
+    /// A label (indented as the items, where a group heading sits further left).
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.entries.push(Entry::Label(label.into()));
         self
@@ -565,12 +561,12 @@ impl Menu {
         let selected = selected && !item.disabled;
         let muted = rgb(color::MUTED_FOREGROUND);
         let check = item.checked.is_some();
-        // A destructive item's icon takes its colour (the web UI's icon has no `text-muted-foreground` there).
+        // A destructive item's icon takes its colour, not `muted_foreground`.
         let text_colour = if item.destructive { color::DESTRUCTIVE } else { color::FOREGROUND };
         let icon_colour = if item.destructive { rgb(color::DESTRUCTIVE) } else { muted };
         let keys = item.keys.clone().map(|keys| {
             let font = font(fonts::SANS);
-            // `tracking-widest`: 0.1 em.
+            // Widely tracked: 0.1 em.
             let line = tracked(&keys, font, text::XS.size, text::XS.line, text::XS.size * 0.1, window);
             div().ml_auto().text_color(if selected { rgb(color::FOREGROUND) } else { muted }).child(line)
         });
@@ -592,14 +588,13 @@ impl Menu {
             .pr(space(if check { 8.0 } else { 3.0 }))
             .py(space(1.5))
             .text_size(px(13.0))
-            // `text-[13px]` inherits the body's `text-sm` line height factor (20/14 = 18.57 px), which the browser
-            // lays out as 18 px lines (measured: 30 px items).
+            // 13 px text on 18 px lines (30 px items).
             .line_height(px(18.0))
             .text_color(rgb(text_colour))
             .when(selected, |this| this.bg(rgb(color::ACCENT)))
             .when(item.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
             .when(!item.disabled, |this| {
-                // Also radio and checkbox items, which the web UI leaves at `cursor-default`: every item picks.
+                // Also radio and checkbox items: every item picks.
                 this.cursor_pointer()
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         this.on_row_hover(target, *hovered, window);
@@ -635,11 +630,10 @@ impl Menu {
         row.a11y_disabled(item.disabled).test_support()
     }
 
-    /// A submenu's trigger and, while open, its entries beside it (`SubTrigger` in the layout menu's
-    /// `justify-between gap-6`: label, hint and caret; in a context menu an item's look with its icon). Like
-    /// bits-ui's `SubContent` (`alignOffset={-3}`), the entries open at the trigger's right, 3 px up, and at its left
-    /// where the window has no room on the right (the layout menu at the window's right edge): beside the menu, never
-    /// over it. Taller than the window, they scroll (`max-h-(--bits-context-menu-content-available-height)`).
+    /// A submenu's trigger and, while open, its entries beside it (the trigger: label, hint and caret spread over the
+    /// row; in a context menu an item's look with its icon). The entries open at the trigger's right, 3 px up, and at
+    /// its left where the window has no room on the right (the layout menu at the window's right edge): beside the
+    /// menu, never over it. Taller than the window, they scroll.
     fn sub_row(
         &self,
         ix: usize,
@@ -739,7 +733,7 @@ impl Menu {
             .rounded(radius::MD)
             .map(|this| {
                 if self.context {
-                    // `gap-2 px-3 py-1.5 text-[13px] cursor-pointer`, the item's look.
+                    // The item's look.
                     this.gap(space(2.0))
                         .px(space(3.0))
                         .py(space(1.5))
@@ -796,7 +790,7 @@ impl Menu {
             .into_any_element()
     }
 }
-/// A group heading (`px-1.5`) or label (`px-3`): `py-1 text-xs font-medium text-muted-foreground`.
+/// A group heading or label, `inset` spacing steps from the left (1.5 and 3): medium `text::XS` in `muted_foreground`.
 fn caption(id: ElementId, label: &SharedString, inset: f32) -> AnyElement {
     div()
         .id(id)
@@ -812,7 +806,7 @@ fn caption(id: ElementId, label: &SharedString, inset: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// `-mx-1 my-1 h-px bg-border`.
+/// A 1 px line in `border` across the menu, out to its edges.
 fn separator(id: ElementId) -> AnyElement {
     div().id(id).mx(space(-1.0)).my(space(1.0)).h(px(1.0)).bg(rgb(color::BORDER)).into_any_element()
 }
@@ -830,12 +824,12 @@ fn step(selectable: &[bool], from: Option<usize>, forward: bool) -> Option<usize
         .find(|&ix| selectable[ix])
 }
 
-/// `shadow-2xl` ([`shadow::xxl`]).
+/// The menu's large shadow ([`shadow::xxl`]).
 pub(super) fn shadow_2xl() -> Vec<BoxShadow> {
     shadow::xxl()
 }
 
-/// `shadow-lg ring-1 ring-foreground/10`.
+/// A submenu's shadow ([`shadow::lg`]) and 1 px ring in `foreground` at 10 %.
 fn ring_and_shadow_lg() -> Vec<BoxShadow> {
     let mut shadows = vec![shadow::ring()];
     shadows.extend(shadow::lg());
@@ -1007,20 +1001,19 @@ pub struct MenuTrigger {
 }
 
 impl MenuTrigger {
-    /// The menu is at least as wide as the trigger, its own padding and border around that (a select: its viewport is
-    /// `min-w-(--bits-select-anchor-width)` inside the content's `p-1` and `border`).
+    /// The menu is at least as wide as the trigger, its own padding and border around that (a select).
     pub fn fit_trigger(mut self) -> Self {
         self.fit = true;
         self
     }
 
-    /// The trigger fills its place (`w-full`, a select in a form).
+    /// The trigger fills its place (a select in a form).
     pub fn stretch(mut self) -> Self {
         self.stretch = true;
         self
     }
 
-    /// A select one step lower (`min-h-7`), to sit in a row of `min-h-7` fields without making it taller.
+    /// A select one step lower (`space(7)`), to sit in a row of such fields without making it taller.
     pub fn compact(mut self) -> Self {
         self.trigger = self.trigger.min_h(space(7.0));
         self
@@ -1114,8 +1107,7 @@ impl RenderOnce for MenuTrigger {
 ///
 /// The popover only clamps its content into the window, over the trigger where there is no room on its side. The menu
 /// stays on its side and is never taller than the room there, scrolling, unless all of it fits on the other side and
-/// not on its own, or its side has next to no room: then it opens there (bits-ui's `avoidCollisions`), as a select low
-/// in the window does.
+/// not on its own, or its side has next to no room: then it opens there, as a select low in the window does.
 fn placed(
     menu: Entity<Menu>,
     trigger: Option<Bounds<Pixels>>,
@@ -1142,7 +1134,7 @@ fn placed(
                         .flex()
                         .flex_col()
                         .when_some(room, |this, room| this.max_h(room))
-                        // `p-1` and `border` on both sides.
+                        // The menu's padding and border on both sides.
                         .when(fit, |this| this.min_w(bounds.size.width + space(2.0) + px(2.0)))
                         .child(menu),
                 ),
@@ -1152,15 +1144,14 @@ fn placed(
     )
 }
 
-/// An area with a context menu (`ContextMenu.Root` and `Trigger`, the menu `ContextMenu.Content`, `min-w-56` unless
-/// [`Menu::min_width`] says otherwise): a right click in it opens the menu `build` fills, at the pointer (bits-ui's
-/// `side="right" sideOffset={2} align="start"`, on the left where the right has no room, kept inside the window).
-/// Children see the click first (bubbling), so a row can select itself before the menu reads the selection. As the
-/// browser's `contextmenu` event, it opens on the button's release on Windows and on its press elsewhere; another right
-/// click moves it there. Esc, a click outside or a choice close it; the focus goes back where it was unless something
-/// else took it meanwhile (a dialog the choice opened, a field clicked). It and its submenus fade in growing from 95 %
-/// without a slide (shadcn's context menu has no `slide-in-from-*`), where a dropdown also slides out of its trigger's
-/// side; both close fading out shrinking to 95 % (`widgets::reveal`).
+/// An area with a context menu (at least 224 px wide unless [`Menu::min_width`] says otherwise): a right click in it
+/// opens the menu `build` fills, at the pointer (2 px to its right, its top at the pointer; on the left where the right
+/// has no room, kept inside the window). Children see the click first (bubbling), so a row can select itself before the
+/// menu reads the selection. As each system's context menus do, it opens on the button's release on Windows and on its
+/// press elsewhere; another right click moves it there. Esc, a click outside or a choice close it; the focus goes back
+/// where it was unless something else took it meanwhile (a dialog the choice opened, a field clicked). It and its
+/// submenus fade in growing from 95 % without a slide, where a dropdown also slides out of its trigger's side; both
+/// close fading out shrinking to 95 % (`widgets::reveal`).
 #[derive(IntoElement)]
 pub struct ContextMenu {
     id: ElementId,
@@ -1624,9 +1615,9 @@ mod tests {
         .unwrap()
     }
 
-    /// Below the trigger, above it where all of it fits only there (bits-ui's `avoidCollisions`); where it fits on
-    /// neither side, on its own side as tall as the room there and scrolling, unless that side has next to no room:
-    /// never over the trigger, always inside the window.
+    /// Below the trigger, above it where all of it fits only there; where it fits on neither side, on its own side as
+    /// tall as the room there and scrolling, unless that side has next to no room: never over the trigger, always
+    /// inside the window.
     #[gpui_kit::test]
     fn a_menu_opens_where_it_has_room(cx: &mut gpui_kit::TestAppContext) {
         let (trigger, menu, _) = open_menu(cx, false, 3);

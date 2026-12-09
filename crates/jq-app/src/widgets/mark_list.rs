@@ -1,6 +1,6 @@
-//! The marks of a sound cue (`MarkList.svelte`): each one an editable time (`w-24 font-mono text-xs`, step 0.01 s)
-//! with its remove button, and "+ Mark", which adds one at `next` (none: the button is disabled). A changed list is
-//! sorted, each time once ([`crate::sound_times::tidy`]); a time that is not one puts the mark back.
+//! The marks of a sound cue: each one an editable time (monospaced, `text::XS`, step 0.01 s) with its remove button,
+//! and "+ Mark", which adds one at `next` (none: the button is disabled). A changed list is sorted, each time once
+//! ([`crate::sound_times::tidy`]); a time that is not one puts the mark back.
 
 use std::rc::Rc;
 

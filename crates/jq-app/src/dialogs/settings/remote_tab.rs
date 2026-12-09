@@ -1,6 +1,6 @@
-//! The web remote tab (`RemoteTab.svelte`): whether the server runs and on which port (in the draft, applied with
-//! the dialog), where devices find it, and the devices themselves; letting them in, their roles and removing them
-//! apply at once, also in show mode (it is part of operating).
+//! The web remote tab: whether the server runs and on which port (in the draft, applied with the dialog), where devices
+//! find it, and the devices themselves; letting them in, their roles and removing them apply at once, also in show mode
+//! (it is part of operating).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,8 +78,8 @@ impl From<RemoteAddress> for Address {
     }
 }
 
-/// Asks for the addresses where the server listens at `port` (`remoteInfo`), off the UI thread; none while it is
-/// off. A failure is an error notice.
+/// Asks for the addresses where the server listens at `port`, off the UI thread; none while it is off. A failure is an
+/// error notice.
 fn ask_addresses(this: &mut SettingsDialog, port: Option<u16>, cx: &mut Context<SettingsDialog>) {
     this.fields.remote.asked = Some(port);
     let Some(port) = port else {
@@ -134,7 +134,7 @@ fn seen(client: &remote::clients::ClientInfo) -> String {
     }
 }
 
-/// A device's own keys, e.g. "GO F1 · Stop all F2" (`ownKeys`); set on the device, reset here.
+/// A device's own keys, e.g. "GO F1 · Stop all F2"; set on the device, reset here.
 fn own_keys(keys: &[KeyBinding]) -> String {
     if keys.is_empty() {
         return t!("remote_tab.own_keys_none");
@@ -146,7 +146,7 @@ fn own_keys(keys: &[KeyBinding]) -> String {
     t!("remote_tab.own_keys", keys = list.join(" · "))
 }
 
-/// The `sm` buttons (`min-h-7 rounded-md px-2.5 text-xs`): the primary one and the destructive one.
+/// The small buttons (`space(7)` high, `text::XS`): the primary one and the destructive one.
 fn small(button: crate::widgets::Button, label: String) -> crate::widgets::Button {
     let label: SharedString = label.into();
     button
@@ -157,7 +157,7 @@ fn small(button: crate::widgets::Button, label: String) -> crate::widgets::Butto
         .child(outline_content().text(text::XS).child(label))
 }
 
-/// A checkbox (`pt-1.5`) that writes into the draft's remote settings.
+/// A checkbox that writes into the draft's remote settings.
 fn draft_check(
     id: &'static str,
     checked: bool,
@@ -228,7 +228,7 @@ pub fn remote_tab(
         let addresses = this.fields.remote.addresses.clone();
         let copied = this.fields.remote.copied.clone();
         panel.row(t!("remote_tab.address"), t!("remote_tab.address_keywords"), || {
-            // `figure`: the QR code `size-40 rounded-md bg-white`, under it the URL in mono and the interface.
+            // The QR code (160 px on white), under it the URL in the monospaced font and the interface.
             div()
                 .flex()
                 .flex_wrap()

@@ -1,16 +1,15 @@
-//! A cue colour (`app/src/components/fields/ColorField.svelte`), the content of the popover under a colour swatch:
-//! "Color" over the colour as it is, "none" (clears it, disabled without a colour unless the cues differ) and
-//! "mixed" where several cues differ.
+//! A cue colour, the content of the popover under a colour swatch: "Color" over the colour as it is, "none" (clears it,
+//! disabled without a colour unless the cues differ) and "mixed" where several cues differ.
 //!
-//! The web UI picks the colour with `<input type="color">`, i.e. the system's colour dialog, which GPUI does not
-//! have. gpui-component's `ColorPicker` is a popover of its own (a popover in a popover) with English-only texts
-//! ("Palette", "Hue", …) and HSLA sliders with an alpha one, so the field draws the system dialog's parts itself:
-//! a saturation/brightness area over a hue slider (gpui-base's `Slider`), a palette of presets (gpui-base's
-//! `ColorSwatch`: radio role, the hex value as its name, activation) and a text field for any `#rrggbb`.
+//! GPUI has no system colour dialog, and gpui-component's `ColorPicker` is a popover of its own (a popover in a
+//! popover) with English-only texts ("Palette", "Hue", …) and HSLA sliders with an alpha one, so the field draws a
+//! colour dialog's parts itself: a saturation/brightness area over a hue slider (gpui-base's `Slider`), a palette of
+//! presets (gpui-base's `ColorSwatch`: radio role, the hex value as its name, activation) and a text field for any
+//! `#rrggbb`.
 //!
 //! A click on a preset or a typed colour is sent at once (one edit, one undo step). What the area and the hue slider
-//! pick is shown in the field as it goes and sent once it settles, as the web UI does with the dialog's colour: a drag
-//! sends where it ends, keys once they pause ([`SETTLE`]), and a colour still waiting goes out when the popover closes.
+//! pick is shown in the field as it goes and sent once it settles: a drag sends where it ends, keys once they pause
+//! ([`SETTLE`]), and a colour still waiting goes out when the popover closes.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -42,11 +41,11 @@ const HUES: [f32; 10] = [0.0, 25.0, 45.0, 90.0, 150.0, 185.0, 210.0, 240.0, 275.
 const LIGHTNESS: [f32; 4] = [0.25, 0.35, 0.47, 0.6];
 const GREYS: [f32; 10] = [0.08, 0.14, 0.2, 0.28, 0.36, 0.45, 0.55, 0.66, 0.78, 0.9];
 
-/// What the picker starts on without a colour: the web UI's `#14171b`.
+/// What the picker starts on without a colour: `panel`.
 const NO_COLOR: u32 = 0x14171b;
-/// How long the picker's colour must stay before it is sent (the web UI's `settle`).
+/// How long the picker's colour must stay before it is sent.
 const SETTLE: Duration = Duration::from_millis(250);
-/// The area's height (`h-32`); its width is the palette's.
+/// The area's height; its width is the palette's.
 const AREA_HEIGHT: f32 = 128.0;
 /// The handles of the area and the hue slider.
 const HANDLE: f32 = 14.0;
@@ -411,7 +410,7 @@ impl ColorField {
                 linear_color_stop(hsla(0.0, 0.0, 0.0, 0.0), 0.0),
                 linear_color_stop(hsla(0.0, 0.0, 0.0, 1.0), 1.0),
             )))
-            // The frame (`border border-line-strong`, as the colour box) over the gradients' rim.
+            // The frame (`line_strong`, as the colour box) over the gradients' rim.
             .child(
                 div().absolute().inset_0().rounded(corner).border_1().border_color(rgb(color::LINE_STRONG)),
             )
@@ -452,7 +451,7 @@ impl ColorField {
             })
     }
 
-    /// The hue slider: gpui-base's `Slider` over a rainbow track (`h-3 rounded-full`), its handle as the area's.
+    /// The hue slider: gpui-base's `Slider` over a 12 px rainbow track, its handle as the area's.
     fn hue_slider(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.hue.read(cx);
         let percentage = state.percentage().end.clamp(0.0, 1.0);
@@ -494,7 +493,7 @@ impl ColorField {
                     .items_center()
                     .child(div().flex().w_full().h(height).children(segments))
                     .child(
-                        // As the web UI's slider (`thumbPositioning="contain"`), the handle stays inside the track.
+                        // As the app's slider's, the handle stays inside the track.
                         SliderIndicator::new(&self.hue)
                             .absolute()
                             .top_0()
@@ -576,7 +575,7 @@ impl Render for ColorField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chosen = self.shown().and_then(parse_hex);
         let unset = self.mixed && self.pending.is_none();
-        // `h-8 w-15 rounded-lg border border-line-strong bg-canvas p-0.5`, the colour inside (`#14171b` for none).
+        // A 32 × 60 px box bordered in `line_strong` on `canvas`, the colour inside (`panel` for none).
         let shown = div()
             .id("color-shown")
             .flex_none()

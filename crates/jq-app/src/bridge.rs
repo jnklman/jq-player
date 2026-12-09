@@ -25,7 +25,7 @@ pub struct Inbox {
     pub notices: Vec<serde_json::Value>,
     /// The language changed (`jq_i18n::language` has the new one).
     pub language: bool,
-    /// The web remote's server and devices changed (the `remote` event).
+    /// The web remote's server and devices changed.
     pub remote: Option<remote::RemoteStatus>,
     /// The show opened at start that could not be opened, for the start screen to offer.
     pub offer: Option<PathBuf>,
@@ -82,7 +82,7 @@ pub struct Started {
     pub wake: async_channel::Receiver<()>,
     /// The peak cache the show thread uses too (waveforms).
     pub peaks: Arc<PeakCache>,
-    /// The web remote's devices (the Tauri app's `Registry` state).
+    /// The web remote's devices.
     pub registry: remote::Registry,
     /// The settings and autosave writes, flushed before the program ends.
     pub writer: Writer,
@@ -138,7 +138,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
             mailbox.put(|inbox| inbox.notices.push(sent));
         })
     };
-    // The devices let in, kept in the config folder as the Tauri app keeps them; changes go to the UI.
+    // The devices let in, kept in the config folder; changes go to the UI.
     let registry = {
         let file = config.as_deref().unwrap_or(std::path::Path::new(".")).join(remote::CLIENTS_FILE);
         let stored = remote::clients::load(&file);

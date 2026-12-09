@@ -1,10 +1,10 @@
-//! A key field (`KeyCapture.svelte`): click it, then press the key (with modifiers); the press is taken by the field,
-//! not run as a shortcut. Delete removes the key (a fixed key, so nothing is lost). Clicking again or leaving the
-//! field cancels. Optionally an × beside it removes the key as well.
+//! A key field: click it, then press the key (with modifiers); the press is taken by the field, not run as a shortcut.
+//! Delete removes the key (a fixed key, so nothing is lost). Clicking again or leaving the field cancels. Optionally an
+//! × beside it removes the key as well.
 //!
-//! While a field records, the window's keys act on nothing ([`capturing`], the web UI's `keyCapture.active`), Esc
-//! included: the field takes every press, as the web UI's does. Tab, Shift+Tab and Ctrl+C, which gpui-base binds for
-//! itself, are freed in the field's key context then ([`crate::keys::bind_overlay_keys`]), so they are recorded too.
+//! While a field records, the window's keys act on nothing ([`capturing`]), Esc included: the field takes every press.
+//! Tab, Shift+Tab and Ctrl+C, which gpui-base binds for itself, are freed in the field's key context then
+//! ([`crate::keys::bind_overlay_keys`]), so they are recorded too.
 //!
 //! gpui-base's `Button` gives it its role, name, focus and Tab stop; a key's release does not click it, as its press
 //! was handled. Its focus ring shows only where Tab brought the focus, as a text field's ([`field_focus_visible`]).
@@ -158,8 +158,7 @@ impl KeyCapture {
     }
 }
 
-/// A key as `kbd.svelte` draws it: `rounded border border-input px-1.5 py-px font-mono text-[11px] leading-normal
-/// text-foreground`.
+/// A key cap: monospaced 11 px in `foreground`, bordered in `input`.
 pub fn kbd(text: impl Into<SharedString>) -> Kbd {
     Kbd::label(text)
         .outline()
@@ -199,9 +198,8 @@ impl Render for KeyCapture {
             let placeholder = self.placeholder.clone().unwrap_or_else(|| t!("keycapture.none").into());
             muted(placeholder).into_any_element()
         };
-        // `h-7 rounded-md border px-2 text-xs`: recording `border-primary bg-primary/10 text-primary`, else a
-        // transparent border (dashed in the web UI, which GPUI draws solid) that turns `border-input
-        // bg-background` under the pointer.
+        // `space(7)` high, `text::XS`: recording in `primary` on `primary` at 10 %, bordered in `primary`, else a
+        // transparent border that turns `input` on `background` under the pointer.
         let field = BaseButton::new("key-capture")
             .accessibility_label(self.label.clone())
             .track_focus(&self.focus)
@@ -250,7 +248,7 @@ impl Render for KeyCapture {
             .on_key_down(cx.listener(Self::on_key))
             .child(field);
         let clear = (self.clearable && self.value.is_some() && !recording).then(|| {
-            // `variant="ghost" size="icon-xs"`: `size-6 rounded-md text-sm`, the icon 1.2 em.
+            // A 24 px ghost icon button, the icon 1.2 em of `text::SM`.
             ghost("key-capture-clear", enabled)
                 .size(space(6.0))
                 .flex_none()

@@ -100,7 +100,9 @@
 
 - **The program** (`crates/jq-app`, binary `jq-player`; GPUI through `gpui-kit`, which needs Rust 1.100): the port of
   the former Svelte/Tauri UI, which it must look, read and behave like. That UI was removed after commit `a67968a`;
-  paths `app/src/…` in doc comments and `PORTING.md` refer to it there (`git show a67968a:app/src/lib/cue.ts`). It
+  `PORTING.md` refers to it there (`git show a67968a:app/src/lib/cue.ts`). Doc comments say what the program is and
+  does, in its own terms (theme tokens such as `space(7)` or `text::XS`, not Tailwind classes), and cite neither the
+  former UI nor its files; the remote page's twin of a module (`remote/src/lib/errors.ts`) may be named. It
   starts the show thread in its own process (`bridge.rs`: an `EventSink` that keeps the newest `show`/`state` in a
   mailbox and wakes the UI, never waiting for it). Theme tokens are `theme::color` (plus `text`, `radius`, `space`,
   `font`; jQ Sans, i.e. Inter with the symbols it lacks baked in, and JetBrains Mono are bundled in `fonts/`, OFL,

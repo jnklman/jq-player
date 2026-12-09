@@ -1,7 +1,7 @@
-//! The start screen while no show is open (`Welcome.svelte`): the app's name and icon, "Open show …" in GO's look,
-//! a new show's name with "a folder of its own" and "Create new show …", and the link to About. A strip at the top is
-//! the title bar with the window's buttons. On start it asks once whether to open the last show, if the start offers
-//! it (`startup_show`: the settings ask, the last start crashed with it, or it could not be opened).
+//! The start screen while no show is open: the app's name and icon, "Open show …" in GO's look, a new show's name with
+//! "a folder of its own" and "Create new show …", and the link to About. A strip at the top is the title bar with the
+//! window's buttons. On start it asks once whether to open the last show, if the start offers it (`startup_show`: the
+//! settings ask, the last start crashed with it, or it could not be opened).
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -23,7 +23,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{Look, baseline, checkbox, field, ledge_button, link, primary, text_input, tracked};
 
-/// The panel's width (`max-w-115`).
+/// The panel's width.
 const WIDTH: f32 = 460.0;
 
 pub struct Welcome {
@@ -36,7 +36,7 @@ pub struct Welcome {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The new show can be created: a name, and no show being opened (`canCreate`).
+/// The new show can be created: a name, and no show being opened.
 pub fn can_create(name: &str, opening: bool) -> bool {
     !name.trim().is_empty() && !opening
 }
@@ -107,10 +107,9 @@ impl Welcome {
         }
     }
 
-    /// `flex items-center gap-5`: the icon (`size-20`) beside the name (`text-[40px] font-extrabold
-    /// tracking-[-1.5px]` "jQ" and `text-[28px] font-normal tracking-[-0.75px] text-fg-2` "Player" on one baseline,
-    /// `gap-2.5 leading-none`) and the tagline under it (`text-[13px] text-muted-foreground` behind a `size-2` dot in
-    /// GO's colour). The product's name is not a text of the catalogs.
+    /// The 80 px icon beside the name ("jQ" in extra bold 40 px, "Player" in 28 px `fg_2`, both tracked tight, on one
+    /// baseline) and the tagline under it (13 px, `muted_foreground`, behind an 8 px dot in GO's colour). The product's
+    /// name is not a text of the catalogs.
     fn title(&self, window: &Window) -> impl IntoElement {
         let (big, small) = (px(40.0), px(28.0));
         let heavy = Font { weight: FontWeight::EXTRA_BOLD, ..gpui_kit::font(font::SANS) };
@@ -147,7 +146,7 @@ impl Welcome {
             .child(div().flex().flex_col().gap(space(2.0)).child(name).child(tagline))
     }
 
-    /// `hint leading-normal`, the extension (`.jqshow`) in the monospaced font.
+    /// A hint, the extension (`.jqshow`) in the monospaced font.
     fn intro(&self) -> impl IntoElement {
         let (before, after) = intro();
         let extension = format!(".{SHOW_FILE_EXTENSION}");
@@ -179,7 +178,7 @@ impl Render for Welcome {
         let typed = self.name.read(cx).value().to_string();
         let creatable = can_create(&typed, opening);
         let open_label = if opening { t!("appmenu.opening") } else { t!("appmenu.open") };
-        // `variant="go" min-h-11 text-sm font-bold`, the default size's `px-3`.
+        // A GO-coloured button, 44 px high, bold `text::SM`.
         let open = ledge_button(
             "welcome-open",
             Look::GO,
@@ -253,7 +252,7 @@ impl Render for Welcome {
                     .child(create),
             )
             .child(about);
-        // `fixed inset-x-0 top-0 flex px-5 py-3`: the title bar, empty but for the window's buttons.
+        // The title bar along the top, empty but for the window's buttons.
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);
         let strip = title_bar(div().id("welcome-title"), &self.moving)
             .absolute()
@@ -265,7 +264,7 @@ impl Render for Welcome {
             .py(space(3.0))
             .child(div().flex_1().min_w_0().self_stretch())
             .child(controls);
-        // `grid h-full place-items-center p-4`.
+        // The panel in the window's middle.
         div()
             .id("welcome")
             .relative()

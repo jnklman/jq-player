@@ -1,8 +1,8 @@
-//! The first tab of a control cue (`ControlMain.svelte`): what it acts on, then what it does ([`super::effect`]). A
-//! stopwatch cue instead picks its stopwatch and what to do with it. The type is changed in the inspector's head.
+//! The first tab of a control cue: what it acts on, then what it does ([`super::effect`]). A stopwatch cue instead
+//! picks its stopwatch and what to do with it. The type is changed in the inspector's head.
 //!
-//! Chosen cues are picked in a bordered box: a filter field over a list of checkboxes (every cue the type can act
-//! on, groups' cues included, without the cue itself) that scrolls past `max-h-44` with the hover scrollbar.
+//! Chosen cues are picked in a bordered box: a filter field over a list of checkboxes (every cue the type can act on,
+//! groups' cues included, without the cue itself) that scrolls past 176 px with the hover scrollbar.
 
 use std::time::Instant;
 
@@ -32,7 +32,7 @@ use crate::widgets::{
     with_missing,
 };
 
-/// Words of `filter` each found in a cue's "number title", ignoring case (`shownCandidates`).
+/// Words of `filter` each found in a cue's "number title", ignoring case.
 pub fn matches_filter(cue: &Cue, filter: &str) -> bool {
     let text_ = format!("{} {}", cue.number, cue.title).to_lowercase();
     filter.to_lowercase().split_whitespace().all(|word| text_.contains(word))
@@ -43,7 +43,7 @@ pub fn candidates<'a>(show: &'a ShowModel, cue: &Cue, kind: ControlKind) -> Vec<
     show.all_cues().into_iter().filter(|other| other.id != cue.id && targetable(kind, other)).collect()
 }
 
-/// `targets` with `id` added (`on`) or taken out (`toggleTarget`).
+/// `targets` with `id` added (`on`) or taken out.
 pub fn toggled(targets: &[CueId], id: CueId, on: bool) -> Vec<CueId> {
     if on {
         targets.iter().copied().chain([id]).collect()
@@ -248,7 +248,7 @@ fn chosen_row(
             let chosen = chosen.to_vec();
             let setter = rows.setter.clone();
             let name = format!("{} {}", other.number, other.title).trim().to_owned();
-            // `<Label class="font-normal text-fg-2">`: the number in `font-mono text-primary`, the title cut off.
+            // In `fg_2`: the number monospaced in `primary`, the title cut off.
             let content = div()
                 .flex()
                 .min_w_0()
@@ -292,8 +292,8 @@ fn chosen_row(
             t!("control_main.no_match")
         })
     });
-    // `border-b border-line`, the icon at `left-2.5` in `text-xs text-dim`, the input `min-h-7 rounded-none border-0
-    // bg-transparent pl-7 text-xs`.
+    // A `line` under it, the icon inside the field's start in `text::XS` and `dim`, the input borderless and
+    // transparent, `space(7)` high, `text::XS`.
     let search = div()
         .relative()
         .border_b_1()

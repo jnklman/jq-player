@@ -1,6 +1,5 @@
-//! Control cues and cue types as `app/src/lib/control.ts` names them: the short type name and its colour (the cue
-//! list's type column, the transport's next cue) and what a control cue acts on and does (`controlStatus`: "→ 3
-//! Musik", "to −10,0 dB in 3,0 s").
+//! How control cues and cue types are named: the short type name and its colour (the cue list's type column, the
+//! transport's next cue) and what a control cue acts on and does ("→ 3 Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
     AllKeyword, ControlKind, Cue, CueKind, DevampMode, LoopLevel, PanCurve, PauseAction, PositionTo,
@@ -15,7 +14,7 @@ use crate::model::ShowModel;
 use crate::theme::color;
 use crate::widgets::Choice;
 
-/// Whether the cue is a control cue (`isControl`): it acts on other cues or a stopwatch.
+/// Whether the cue is a control cue: it acts on other cues or a stopwatch.
 pub fn is_control(cue: &Cue) -> bool {
     matches!(
         cue.kind,
@@ -31,7 +30,7 @@ pub fn is_control(cue: &Cue) -> bool {
     )
 }
 
-/// The short type name of the list's type column (`typeLabel`).
+/// The short type name of the list's type column.
 pub fn type_label(cue: &Cue) -> String {
     match &cue.kind {
         CueKind::StartStop(start_stop) => match start_stop.action {
@@ -57,7 +56,7 @@ pub fn type_label(cue: &Cue) -> String {
     }
 }
 
-/// The control types in the web UI's order (`controlLabels`), for the inspector's type select.
+/// The control types in the order the inspector's type select offers them.
 pub const CONTROL_KINDS: [ControlKind; 9] = [
     ControlKind::StartStop,
     ControlKind::Pause,
@@ -70,7 +69,7 @@ pub const CONTROL_KINDS: [ControlKind; 9] = [
     ControlKind::Stopwatch,
 ];
 
-/// A control type's name (`controlLabels`).
+/// A control type's name.
 pub fn control_label(kind: ControlKind) -> String {
     match kind {
         ControlKind::StartStop => t!("control.start_stop"),
@@ -141,7 +140,7 @@ pub fn targetable(kind: ControlKind, cue: &Cue) -> bool {
     }
 }
 
-/// How a control cue picks its targets (the kinds of [`Targets`], `targetMode`'s values).
+/// How a control cue picks its targets (the kinds of [`Targets`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetMode {
     Previous,
@@ -150,8 +149,8 @@ pub enum TargetMode {
     Output,
 }
 
-/// The ways a control cue can pick its targets (`targetModes`): a start cue (a start/stop cue that starts) only the
-/// previous entry or chosen cues, which it can start; every other one also all running cues or those on an output.
+/// The ways a control cue can pick its targets: a start cue (a start/stop cue that starts) only the previous entry or
+/// chosen cues, which it can start; every other one also all running cues or those on an output.
 pub fn target_modes(kind: &CueKind) -> Vec<TargetMode> {
     if starts(kind) {
         vec![TargetMode::Previous, TargetMode::Cues]
@@ -165,7 +164,7 @@ pub fn starts(kind: &CueKind) -> bool {
     matches!(kind, CueKind::StartStop(control) if control.action == StartStopAction::Start)
 }
 
-/// A [`TargetMode`]'s name (`targetModeLabels`).
+/// A [`TargetMode`]'s name.
 pub fn target_mode_label(mode: TargetMode) -> String {
     match mode {
         TargetMode::Previous => t!("target_mode.previous"),
@@ -175,7 +174,7 @@ pub fn target_mode_label(mode: TargetMode) -> String {
     }
 }
 
-/// How `targets` picks (`targetMode`).
+/// How `targets` picks.
 pub fn target_mode(targets: &Targets) -> TargetMode {
     match targets {
         Targets::Previous(_) => TargetMode::Previous,
@@ -185,8 +184,7 @@ pub fn target_mode(targets: &Targets) -> TargetMode {
     }
 }
 
-/// The targets a newly chosen mode starts with (`setTargetMode`): no cues yet, or the first output (`first_output`,
-/// "main" without one).
+/// The targets a newly chosen mode starts with: no cues yet, or the first output (`first_output`, "main" without one).
 pub fn targets_for(mode: TargetMode, first_output: Option<&str>) -> Targets {
     match mode {
         TargetMode::Previous => Targets::Previous(PreviousKeyword::Previous),
@@ -196,7 +194,7 @@ pub fn targets_for(mode: TargetMode, first_output: Option<&str>) -> Targets {
     }
 }
 
-/// The curves of a pan or rate change (`panCurveOptions`).
+/// The curves of a pan or rate change.
 pub fn pan_curve_choices() -> Vec<Choice<PanCurve>> {
     vec![
         Choice::new(PanCurve::SCurve, t!("pan_curve.s_curve")),
@@ -204,7 +202,7 @@ pub fn pan_curve_choices() -> Vec<Choice<PanCurve>> {
     ]
 }
 
-/// Where a position cue jumps, by kind (`positionLabels`; `PositionTo['to']`).
+/// Where a position cue jumps, by kind (the kinds of `PositionTo`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionKind {
     Absolute,
@@ -236,8 +234,7 @@ pub fn position_kind(to: PositionTo) -> PositionKind {
     }
 }
 
-/// The jump a newly chosen kind makes (`setPositionKind`): seconds are kept between a point and a step, a mark
-/// starts at 1.
+/// The jump a newly chosen kind makes: seconds are kept between a point and a step, a mark starts at 1.
 pub fn position_of(kind: PositionKind, current: PositionTo) -> PositionTo {
     let secs = match current {
         PositionTo::Absolute { secs } | PositionTo::Relative { secs } => secs,
@@ -252,7 +249,7 @@ pub fn position_of(kind: PositionKind, current: PositionTo) -> PositionTo {
     }
 }
 
-/// A cue type's full name, the inspector's type badge (`typeTitles`).
+/// A cue type's full name, the inspector's type badge.
 pub fn type_title(kind: &CueKind) -> String {
     match kind {
         CueKind::Sound(_) => t!("type_title.sound"),
@@ -275,7 +272,7 @@ pub fn type_title(kind: &CueKind) -> String {
     }
 }
 
-/// The colour of a cue type's name (`typeColors`), `0xrrggbb`.
+/// The colour of a cue type's name, `0xrrggbb`.
 pub fn type_color(kind: &CueKind) -> u32 {
     match kind {
         CueKind::Sound(_) | CueKind::Playlist(_) => color::PRIMARY,
@@ -289,8 +286,7 @@ pub fn type_color(kind: &CueKind) -> u32 {
     }
 }
 
-/// Whether a control cue can act on the cue: sound and playlist cues, groups with one of them inside
-/// (`acceptsControlChanges`).
+/// Whether a control cue can act on the cue: sound and playlist cues, groups with one of them inside.
 fn accepts_control_changes(cue: &Cue) -> bool {
     match &cue.kind {
         CueKind::Sound(_) | CueKind::Playlist(_) => true,
@@ -299,8 +295,8 @@ fn accepts_control_changes(cue: &Cue) -> bool {
     }
 }
 
-/// The nearest previous cue in the same list that control cues can act on (`previousOf`), which a control cue
-/// targeting "previous" acts on.
+/// The nearest previous cue in the same list that control cues can act on, which a control cue targeting "previous"
+/// acts on.
 pub fn previous_of<'a>(show: &'a ShowModel, cue: &Cue) -> Option<&'a Cue> {
     let siblings = show.siblings_of(cue.id);
     let at = siblings.iter().position(|other| other.id == cue.id)?;
@@ -313,7 +309,7 @@ pub fn control_target(show: &ShowModel, cue: &Cue) -> Option<String> {
     control_status(show, cue, false).map(|status| status.text)
 }
 
-/// What the cue list shows of a control cue that is not running (`controlStatus`).
+/// What the cue list shows of a control cue that is not running.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ControlStatus {
     /// What it acts on.
@@ -410,7 +406,7 @@ fn within(duration: f64) -> String {
     if duration > 0.0 { format!(" {}", t!("control.in", time = secs(duration))) } else { String::new() }
 }
 
-/// "L 50 %", "Center", "R 100 %" (`panLabel`).
+/// "L 50 %", "Center", "R 100 %".
 pub fn pan_label(pan: f64) -> String {
     if pan.abs() < 0.005 {
         return t!("pan.center");
@@ -418,7 +414,7 @@ pub fn pan_label(pan: f64) -> String {
     format!("{} {} %", if pan < 0.0 { "L" } else { "R" }, (pan.abs() * 100.0).round())
 }
 
-/// `positionInfo`.
+/// Where a position cue jumps, as the cue list shows it.
 fn position_info(to: PositionTo) -> String {
     match to {
         PositionTo::Absolute { secs: at } => t!("position.info_absolute", time = time(Some(at))),
@@ -431,7 +427,7 @@ fn position_info(to: PositionTo) -> String {
     }
 }
 
-/// `targetsText`: the text and whether it has no target.
+/// What a control cue acts on as a text, and whether it has no target.
 fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, show: &Show) -> (String, bool) {
     let none = || (t!("status.no_target"), true);
     match targets {

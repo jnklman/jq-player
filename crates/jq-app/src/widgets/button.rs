@@ -1,15 +1,15 @@
-//! The app's button (`button.svelte`, `buttonVariants()`; the helpers in `controls` give it its looks): gpui-base's
-//! unstyled `Button` (role, name, focus and Tab stop, Enter/Space, disabled state) drawn as gpui-component's styled
-//! `Button` draws a custom variant ([`Colors`]), with the web UI's focus ring.
+//! The app's button (the helpers in `controls` give it its looks): gpui-base's unstyled `Button` (role, name, focus and
+//! Tab stop, Enter/Space, disabled state) drawn as gpui-component's styled `Button` draws a custom variant
+//! ([`Colors`]), with the app's focus ring.
 //!
-//! The web UI rings every button with the global `:focus-visible` outline (`styles.css`: 2 px `ring`, 1 px outside
-//! the border box, following the corners), shown after keyboard input and kept while the pointer moves, until the
-//! next press ([`focus_visible`]). gpui-component's `Button` draws a ring of its own look (a 3 px band at 50 % or a
-//! 1 px line), since 0.13 only while GPUI's `last_input_was_keyboard()`, which any mouse move ends; and it puts the
-//! caller's children into a clipping box of its own, so a ring among them is cut off at the padding. So the button is
-//! built here: the root as gpui-component's (`h-8 px-2.5`, the theme's radius, line height 1.25, the colours of each
-//! state), the same content box (`text-sm gap-2`, centred, clipping), and the focus ring beside it on the root, round
-//! the corners and outside the border the button ends up with, painted after everything else in the layer it is in
+//! Every button has the app's one focus ring (2 px `ring`, 1 px outside the border box, following the corners), shown
+//! after keyboard input and kept while the pointer moves, until the next press ([`focus_visible`]). gpui-component's
+//! `Button` draws a ring of its own look (a 3 px band at 50 % or a 1 px line), since 0.13 only while GPUI's
+//! `last_input_was_keyboard()`, which any mouse move ends; and it puts the caller's children into a clipping box of its
+//! own, so a ring among them is cut off at the padding. So the button is built here: the root as gpui-component's
+//! (`space(8)` high, `space(2.5)` padding, the theme's radius, line height 1.25, the colours of each state), the same
+//! content box (`text::SM`, a `space(2)` gap, centred, clipping), and the focus ring beside it on the root, round the
+//! corners and outside the border the button ends up with, painted after everything else in the layer it is in
 //! ([`ring`]) so that a button after it (in a group) does not cover it.
 //!
 //! The caller's style refines the root over those defaults, also while selected or disabled; hover and press colours
@@ -88,7 +88,7 @@ pub struct Button {
     id: ElementId,
     /// The focus handle the caller gave ([`Button::track_focus`]); otherwise the one the button keeps itself.
     focus: Option<FocusHandle>,
-    /// The corner radius; the theme's (`rounded-lg`) unless given.
+    /// The corner radius; the theme's (`radius::LG`) unless given.
     rounded: Option<Pixels>,
     colors: Colors,
     children: Vec<AnyElement>,
@@ -101,7 +101,7 @@ pub struct Button {
     toggled: Option<bool>,
     /// An option of a list box, and whether it is the selected one (for accessibility only).
     option: Option<bool>,
-    /// Where the focus ring lies from the border box (`outline-offset`): 1 px outside unless given.
+    /// Where the focus ring lies from the border box: 1 px outside unless given.
     ring_offset: f32,
     on_hover: Option<HoverHandler>,
 }
@@ -134,7 +134,7 @@ impl Button {
     }
 
     /// A button that shows a field's value (a select's trigger): disabled, it is not faded but keeps its box and turns
-    /// its text `fg-2` (`disabled:text-fg-2`), as a disabled text input does.
+    /// its text `fg_2`, as a disabled text input does.
     pub fn field(mut self) -> Self {
         self.field = true;
         self
@@ -156,15 +156,14 @@ impl Button {
         self
     }
 
-    /// Announced as an option of a list box (`role="option"`), `selected` or not (`aria-selected`); its look is the
-    /// caller's.
+    /// Announced as an option of a list box, `selected` or not; its look is the caller's.
     pub fn option(mut self, selected: bool) -> Self {
         self.option = Some(selected);
         self
     }
 
-    /// The focus ring `offset` px outside the border box, inside where negative (`focus-visible:-outline-offset-2`
-    /// is −2: rows of a list, where the next row and the list's clipping would cover a ring outside).
+    /// The focus ring `offset` px outside the border box, inside where negative (−2: rows of a list, where the next row
+    /// and the list's clipping would cover a ring outside).
     pub fn ring_offset(mut self, offset: f32) -> Self {
         self.ring_offset = offset;
         self
@@ -394,8 +393,7 @@ mod tests {
         }
     }
 
-    /// Tab brings the web UI's ring (2 px, 1 px outside the border box), a moving pointer keeps it, a press takes it
-    /// away (`:focus-visible`).
+    /// Tab brings the focus ring (2 px, 1 px outside the border box), a moving pointer keeps it, a press takes it away.
     #[gpui_kit::test]
     fn a_button_keeps_its_ring_until_a_press(cx: &mut TestAppContext) {
         crate::theme::init_test(cx);
@@ -430,7 +428,7 @@ mod tests {
         assert_eq!(rings(cx), [false, false], "a press");
     }
 
-    /// With an offset of −2 (`-outline-offset-2`) the ring lies inside the border box, its outer edge on it.
+    /// With an offset of −2 the ring lies inside the border box, its outer edge on it.
     #[gpui_kit::test]
     fn an_inset_ring_lies_inside(cx: &mut TestAppContext) {
         crate::theme::init_test(cx);

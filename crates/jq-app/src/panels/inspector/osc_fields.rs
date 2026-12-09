@@ -1,4 +1,4 @@
-//! The device and messages of an OSC cue (`OscFields.svelte`).
+//! The device and messages of an OSC cue.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, SharedString, Window, div};
@@ -24,7 +24,7 @@ pub fn device_choices(devices: &[NetDevice]) -> Vec<Choice<String>> {
         .collect()
 }
 
-/// Changes the message `at` of the edited OSC cue (`setMessage`).
+/// Changes the message `at` of the edited OSC cue.
 fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut OscMessage) + 'static, cx: &mut App) {
     setter.set(
         patch(move |cue| {

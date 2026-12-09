@@ -1,6 +1,5 @@
-//! What the backend finds wrong with a cue (`CueInfo.problems`, `timing`), mirrored from `app/src/lib/api.ts` and
-//! worded as `app/src/lib/problems.ts` does it. A kind this frontend does not know yet reads as `Unknown` and is
-//! left out.
+//! What the backend finds wrong with a cue (`CueInfo.problems`, `timing`), worded as the remote page words it too
+//! (`remote/src/lib/problems.ts`). A kind the program does not know yet reads as `Unknown` and is left out.
 
 use jq_core::keys::ControlAction;
 use jq_show::Chord;
@@ -150,7 +149,7 @@ pub enum Problem {
     Unknown,
 }
 
-/// `timingText`; `None` for a kind not known here.
+/// A timing issue's text; `None` for a kind not known here.
 pub fn timing_text(issue: &Timing) -> Option<String> {
     let number = |index: &usize| index + 1;
     Some(match issue {
@@ -172,7 +171,7 @@ pub fn timing_text(issue: &Timing) -> Option<String> {
     })
 }
 
-/// `cueName` of `lib/notices.ts`: "12 „Title“", the number alone, or the title in quotes.
+/// How a cue is named: "12 „Title“", the number alone, or the title in quotes.
 pub fn cue_name(cue: &CueName) -> String {
     let CueName { number, title } = cue;
     if !number.is_empty() && !title.is_empty() {
@@ -185,7 +184,7 @@ pub fn cue_name(cue: &CueName) -> String {
     t!("cue.quoted", title = title)
 }
 
-/// `actionName`: a global action's name (`action.*`).
+/// A global action's name (`action.*`).
 pub fn action_name(action: ControlAction) -> String {
     match serde_json::to_value(action) {
         Ok(Value::String(name)) => translate(&format!("action.{name}"), &[]),
@@ -193,7 +192,7 @@ pub fn action_name(action: ControlAction) -> String {
     }
 }
 
-/// `problemText`; `None` for a kind not known here.
+/// A problem's text; `None` for a kind not known here.
 pub fn problem_text(problem: &Problem) -> Option<String> {
     use Problem as P;
     let value = |text: String, item: &Option<usize>| match item {

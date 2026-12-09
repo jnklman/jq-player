@@ -1,8 +1,8 @@
-//! The cue libraries tab (`LibraryTab.svelte`): the bundled and installed libraries of this machine, each with its
-//! description and facts (or why it cannot be used), whether it is offered when adding cues, and editing (own ones),
-//! copying to edit (the others), exporting and removing (installed ones); then a new library of one's own, installing
-//! one from a file, the libraries folder and reading it again. Everything applies at once, not with "Apply" (the
-//! group's badge says so), also in show mode: shows never depend on a library.
+//! The cue libraries tab: the bundled and installed libraries of this machine, each with its description and facts (or
+//! why it cannot be used), whether it is offered when adding cues, and editing (own ones), copying to edit (the
+//! others), exporting and removing (installed ones); then a new library of one's own, installing one from a file, the
+//! libraries folder and reading it again. Everything applies at once, not with "Apply" (the group's badge says so),
+//! also in show mode: shows never depend on a library.
 
 use gpui_kit::prelude::*;
 use std::cell::Cell;
@@ -67,7 +67,7 @@ impl ListAnchor {
     }
 }
 
-/// A `size="sm"` button: `min-h-7 rounded-md px-2.5 text-xs`.
+/// A small button: `space(7)` high, `text::XS`.
 fn small(button: Button, label: String) -> Button {
     let label: SharedString = label.into();
     button

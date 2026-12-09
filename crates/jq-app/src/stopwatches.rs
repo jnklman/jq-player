@@ -1,6 +1,5 @@
-//! The show's stopwatches as the header, the stopwatches panel and the stopwatches dialog show them
-//! (`app/src/lib/stopwatches.ts`, the constants and naming of `StopwatchesDialog.svelte`). They run in the backend;
-//! the UI only shows their times and sends start, stop, restart and reset.
+//! The show's stopwatches as the header, the stopwatches panel and the stopwatches dialog show them, and how a new one
+//! is named. They run in the backend; the UI only shows their times and sends start, stop, restart and reset.
 
 use jq_backend::backend::Request;
 use jq_show::StopwatchAction;
@@ -28,7 +27,7 @@ pub struct Watch {
     pub overtime: bool,
 }
 
-/// `watchViews`: the show's stopwatches in its order, with their time.
+/// The show's stopwatches in its order, with their time.
 pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
     view.show
         .stopwatches
@@ -56,8 +55,8 @@ pub fn act(store: &Store, id: &str, action: StopwatchAction) {
     store.post(Request::Stopwatch(id.to_owned(), action));
 }
 
-/// The name of a stopwatch added to those named `taken` (`add` of `StopwatchesDialog.svelte`): "Show", "Break",
-/// "Act", the first not taken; else "Stopwatch n" after the count.
+/// The name of a stopwatch added to those named `taken`: "Show", "Break", "Act", the first not taken; else "Stopwatch
+/// n" after the count.
 pub fn new_name(taken: &[&str]) -> String {
     let names = [t!("stopwatches.name_show"), t!("stopwatches.name_break"), t!("stopwatches.name_act")];
     names
@@ -66,8 +65,8 @@ pub fn new_name(taken: &[&str]) -> String {
         .unwrap_or_else(|| t!("stopwatches.name_numbered", number = taken.len() + 1))
 }
 
-/// A countdown's start typed as `text` (`setCountdown`): the seconds if readable, more than 0 and at most
-/// [`MAX_COUNTDOWN`]; `None` puts the old one back.
+/// A countdown's start typed as `text`: the seconds if readable, more than 0 and at most [`MAX_COUNTDOWN`]; `None` puts
+/// the old one back.
 pub fn typed_countdown(text: &str) -> Option<f64> {
     crate::input::parse_clock(text).filter(|secs| *secs > 0.0 && *secs <= MAX_COUNTDOWN)
 }

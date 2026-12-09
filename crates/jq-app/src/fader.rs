@@ -1,5 +1,5 @@
-//! The fader taper (`lib/fader.ts`): like a mixing desk, unity at three quarters of the travel, fine steps around it,
-//! the lower range compressed towards silence; stretched so the show's level limits sit at the ends of the travel.
+//! The fader taper: like a mixing desk, unity at three quarters of the travel, fine steps around it, the lower range
+//! compressed towards silence; stretched so the show's level limits sit at the ends of the travel.
 
 use jq_show::{LevelLimits, SILENCE_DB};
 
@@ -33,7 +33,7 @@ fn taper(limits: LevelLimits) -> Vec<(f64, f64)> {
     points.into_iter().map(|(p, db)| ((p - bottom) / (top - bottom), db)).collect()
 }
 
-/// Fader position → dB within the show's limits; the bottom is silence (`faderToDb`).
+/// Fader position → dB within the show's limits; the bottom is silence.
 pub fn fader_to_db(position: f64, limits: LevelLimits) -> f64 {
     let p = position.clamp(0.0, 1.0);
     if p == 0.0 {
@@ -49,7 +49,7 @@ pub fn fader_to_db(position: f64, limits: LevelLimits) -> f64 {
     limits.max_db
 }
 
-/// dB → fader position within the show's limits (`dbToFader`); at or below the minimum the bottom.
+/// dB → fader position within the show's limits; at or below the minimum the bottom.
 pub fn db_to_fader(db: f64, limits: LevelLimits) -> f64 {
     if db <= limits.min_db {
         return 0.0;
@@ -65,13 +65,12 @@ pub fn db_to_fader(db: f64, limits: LevelLimits) -> f64 {
     1.0
 }
 
-/// `db` rounded to the fader's resolution (`roundFaderDb`).
+/// `db` rounded to the fader's resolution.
 pub fn round_fader_db(db: f64) -> f64 {
     (db * STEPS_PER_DB).round() / STEPS_PER_DB
 }
 
-/// The fader's step in dB: the web UI's slider snaps to the positions of every level on this grid (`faderSteps`),
-/// the native one works in dB on it, with the taper as its mapping.
+/// The fader's step in dB: the slider works in dB on this grid, with the taper as its mapping.
 pub const FADER_STEP_DB: f64 = 1.0 / STEPS_PER_DB;
 
 #[cfg(test)]

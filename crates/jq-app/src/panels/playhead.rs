@@ -1,7 +1,7 @@
-//! The playhead cue (`app/src/components/PlayheadCue.svelte`): the cue at the playhead, read-only and in full. Unlike
-//! the transport and the cue list nothing here is cut off, so long titles, script references and detail texts can be
-//! read during the show: they wrap, and the panel scrolls. The detail text shows its formatting ([`rich_text`]). The
-//! texts can be selected and copied (the web UI's `select-text`), with gpui-base's window-wide text selection.
+//! The playhead cue: the cue at the playhead, read-only and in full. Unlike the transport and the cue list nothing here
+//! is cut off, so long titles, script references and detail texts can be read during the show: they wrap, and the panel
+//! scrolls. The detail text shows its formatting ([`rich_text`]). The texts can be selected and copied, with
+//! gpui-base's window-wide text selection.
 //!
 //! [`rich_text`]: crate::rich_text
 
@@ -72,7 +72,7 @@ impl PlayheadCue {
     }
 }
 
-/// A caption over a text (`text-[11px] font-semibold tracking-[0.8px] text-muted-foreground uppercase`).
+/// A caption over a text: 11 px, semibold, upper case and spaced, in `muted_foreground`.
 fn caption(text: &str, window: &Window) -> Div {
     let size = text::scaled(11.0);
     let semibold = gpui_kit::Font { weight: FontWeight::SEMIBOLD, ..font(fonts::SANS) };
@@ -86,14 +86,13 @@ fn caption(text: &str, window: &Window) -> Div {
     ))
 }
 
-/// A captioned block (`flex flex-col gap-1`).
+/// A captioned block.
 fn block(id: &'static str, title: &str, body: impl IntoElement, window: &Window) -> Stateful<Div> {
     div().id(id).flex().flex_col().gap(space(1.0)).child(caption(title, window)).child(body)
 }
 
 fn cue(number: String, title: Option<String>, script_ref: String, notes: String, window: &Window) -> Div {
-    // Number and title share their baseline (`items-baseline`): the one whose baseline lies higher in its line
-    // moves down.
+    // Number and title share their baseline: the one whose baseline lies higher in its line moves down.
     let (number_size, title_size) = (text::XL2, text::XL);
     let shown_title = title.clone().unwrap_or_else(|| t!("group.untitled"));
     let first_line = shown_title.lines().next().unwrap_or_default();

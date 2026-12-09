@@ -1,8 +1,7 @@
 //! What every window of the app has, the main window and each panel window ([`crate::panel_windows`]) alike: the
 //! window's own focus, which the global keys go through and which comes back whenever the focused element is gone, so
-//! they never stop working; the keys themselves (GO, the transport, the edit shortcuts: `shortcuts.ts`, which every
-//! window of the web UI runs as well); the dialog host, the notices, the tooltips' layer and the warning that the keys
-//! don't reach the program ([`crate::no_focus`]).
+//! they never stop working; the keys themselves (GO, the transport, the edit shortcuts: [`crate::keys`]); the dialog
+//! host, the notices, the tooltips' layer and the warning that the keys don't reach the program ([`crate::no_focus`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -29,9 +28,9 @@ pub struct WindowBase {
     pub focus: FocusHandle,
     /// The open dialogs, inside the window's view so the global keys see every key while one is open.
     pub dialogs: Entity<DialogHost>,
-    /// The notices, only in the main window: the backend's go there, as in the Tauri app.
+    /// The notices, only in the main window: the backend's go there.
     pub notices: Option<Entity<Notices>>,
-    /// The last focus was placed by the pointer, not by Tab (`pointerFocus` of `shortcuts.ts`).
+    /// The last focus was placed by the pointer, not by Tab.
     pub pointer: Rc<Cell<bool>>,
     /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them
     /// (`held`).
@@ -71,7 +70,7 @@ impl WindowBase {
                     tabbing.set(false);
                 }
             }),
-            // The window lost the keys: nothing will tell when a held key is let go (`releaseAllKeys`).
+            // The window lost the keys: nothing will tell when a held key is let go.
             cx.observe_window_activation(window, move |_, window, cx| {
                 no_focus::changed(id, window.is_window_active(), cx);
                 window.refresh();
@@ -108,7 +107,7 @@ impl WindowBase {
             return None;
         }
         let current = store.read(cx);
-        // Without a show no key acts (`onKeydown`).
+        // Without a show no key acts.
         let show = current.show.as_ref()?;
         let settings = &show.view.settings;
         let in_menu = window
@@ -119,7 +118,7 @@ impl WindowBase {
         let escape =
             e.keystroke.key == "escape" && !(modifiers.control || modifiers.platform || modifiers.alt);
         let closes = escape && settings.escape == EscapeMode::CloseFirst;
-        // Esc closes an open menu or popover instead of panicking if the settings say so (`escapeCloses`).
+        // Esc closes an open menu or popover instead of panicking if the settings say so.
         if closes && in_menu {
             window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
             window.prevent_default();
@@ -127,7 +126,7 @@ impl WindowBase {
             return None;
         }
         let dialogs = self.dialogs.read(cx);
-        // So does the topmost dialog (`dialogEscape`), if Esc closes it (a question only with an answer for Esc).
+        // So does the topmost dialog, if Esc closes it (a question only with an answer for Esc).
         if closes && let Some(close) = dialogs.escape(cx) {
             window.prevent_default();
             cx.stop_propagation();
@@ -138,7 +137,7 @@ impl WindowBase {
         }
         let in_dialog = dialogs.is_open();
         let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
-        // A panel divider reached with Tab keeps its keys as a field does (`isTyping`); a clicked one leaves them.
+        // A panel divider reached with Tab keeps its keys as a field does; a clicked one leaves them.
         let divider =
             window.context_stack().iter().any(|context| context.contains(workspace::DIVIDER_CONTEXT));
         let focused =
@@ -233,8 +232,8 @@ impl WindowBase {
         }
     }
 
-    /// A key went up: the cues its press started with a release trigger are released (`releaseKey`), whatever
-    /// happened to the modifiers meanwhile. Capture phase, so nothing focused keeps it.
+    /// A key went up: the cues its press started with a release trigger are released, whatever happened to the
+    /// modifiers meanwhile. Capture phase, so nothing focused keeps it.
     pub fn on_key_up(&self, store: &Entity<Store>, e: &KeyUpEvent, cx: &gpui_kit::App) {
         let cues = self.held.borrow_mut().remove(&Press::of(&e.keystroke).id());
         if let Some(cues) = cues {

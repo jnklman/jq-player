@@ -1,7 +1,7 @@
-//! The fields of one cue (or of several cues) under a fixed head, in tabs that every cue type has in the same order
-//! (`InspectorBody.svelte`). The inspector makes a new body for every other set of cues (or another type), so the
-//! fields always edit the cues they were made for; a body keeps following its own cues in the show (not the
-//! selection), and keeps the last ones when they are gone or changed type.
+//! The fields of one cue (or of several cues) under a fixed head, in tabs that every cue type has in the same order.
+//! The inspector makes a new body for every other set of cues (or another type), so the fields always edit the cues
+//! they were made for; a body keeps following its own cues in the show (not the selection), and keeps the last ones
+//! when they are gone or changed type.
 //!
 //! Under the head ([`super::header`]): the preview's progress, the notices ([`super::notices`]), the tab bar and the
 //! tab's rows in a scroll area (hover scrollbar), all disabled in show mode. A notice with a place opens its tab,
@@ -41,7 +41,7 @@ use crate::widgets::{
     Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur, smooth_wheel,
 };
 
-/// The fieldset's padding on either side (`px-4`), which the rows' width query leaves out.
+/// The fieldset's padding on both sides together, which the rows' width query leaves out.
 const PADDING: Pixels = px(32.0);
 
 pub struct InspectorBody {
@@ -381,7 +381,7 @@ impl InspectorBody {
         }
     }
 
-    /// The preview's progress under the head (`bar mx-4 mb-2.5`), with its tooltip.
+    /// The preview's progress under the head, with its tooltip.
     fn preview_bar(&self, cx: &App) -> Option<AnyElement> {
         let cue = self.edit.single()?;
         let preview = self.store.read(cx).state.preview.clone().filter(|preview| preview.cue == cue.id)?;

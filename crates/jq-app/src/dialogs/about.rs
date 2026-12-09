@@ -1,9 +1,9 @@
-//! About jQ Player and its licences (`AboutDialog.svelte`, from the app menu and the start screen; it opens without a
-//! show as well): the icon, name, version, tagline and copyright, the licence paragraph with the source's address,
-//! and two tabs: the GNU GPL v3's text and the libraries used, grouped by section, each unfolding its licence texts.
+//! About jQ Player and its licences (from the app menu and the start screen; it opens without a show as well): the
+//! icon, name, version, tagline and copyright, the licence paragraph with the source's address, and two tabs: the GNU
+//! GPL v3's text and the libraries used, grouped by section, each unfolding its licence texts.
 //!
 //! The licence data is `licenses.json` (made by `node scripts/licenses.mjs`), embedded and read off the UI thread the
-//! first time the dialog opens, as the web UI loaded it only then.
+//! first time the dialog opens.
 //!
 //! The update check is its button and status line (`update` module): checking, up to date, a newer version with
 //! "Install and restart", the download's progress, or why it failed.
@@ -34,7 +34,7 @@ use crate::widgets::{
 
 /// Where the source code is (`SOURCE`).
 const SOURCE: &str = "https://github.com/jnklman/jq-player";
-/// `max-w-160`, `h-168`.
+/// The dialog's size, with [`HEIGHT`].
 const WIDTH: f32 = 640.0;
 const HEIGHT: f32 = 672.0;
 
@@ -134,8 +134,7 @@ impl AboutDialog {
         }
     }
 
-    /// "Check for updates" (`variant="outline"`, `ml-auto shrink-0 self-start`), disabled while checking or
-    /// installing.
+    /// "Check for updates" (an outline button at the right), disabled while checking or installing.
     fn check_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = &self.updater.read(cx).state;
         let busy = matches!(state, UpdateState::Checking | UpdateState::Installing(_));
@@ -250,9 +249,9 @@ impl AboutDialog {
         }
     }
 
-    /// The icon beside the name ("jQ" `text-[28px] font-extrabold tracking-tight`, "Player" `text-xl text-fg-2` and
-    /// the version `ml-1 font-mono text-xs text-muted-foreground` on one baseline, `gap-2 leading-none`), the tagline
-    /// (`text-[13px] text-fg-2`) and the copyright (`hint`). The product's name is not a text of the catalogs.
+    /// The icon beside the name ("jQ" in extra bold 28 px, "Player" in `text::XL` and `fg_2`, the version monospaced in
+    /// `text::XS` and `muted_foreground`, on one baseline), the tagline (13 px, `fg_2`) and the copyright (a hint). The
+    /// product's name is not a text of the catalogs.
     fn title(window: &Window) -> impl IntoElement {
         let (big, middle, small) = (px(28.0), text::XL.size, text::XS.size);
         let heavy = Font { weight: FontWeight::EXTRA_BOLD, ..gpui_kit::font(font::SANS) };
@@ -306,9 +305,8 @@ impl AboutDialog {
         )
     }
 
-    /// `text-[13px] leading-normal text-fg-2`, the source's address in the monospaced font. Unlike the web UI, where
-    /// it is plain selectable text, the address is a link here (`text-primary`, underlined while hovered) that opens
-    /// in the system's browser.
+    /// The licence paragraph (13 px, `fg_2`), the source's address in the monospaced font as a link (`primary`,
+    /// underlined while hovered) that opens in the system's browser.
     fn license_text(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let before = format!("{} {} ", t!("about.license_text"), t!("about.source"));
         let run = |len: usize, family: &'static str, foreground: u32, underline: bool| TextRun {
@@ -350,7 +348,7 @@ impl AboutDialog {
         )
     }
 
-    /// The tab buttons: the open one `variant="default"`, the other `ghost` (`min-h-8 px-3`).
+    /// The tab buttons: the open one primary, the other a ghost button.
     fn tab_button(&self, id: &'static str, tab: Tab, label: String, cx: &mut Context<Self>) -> AnyElement {
         let open = self.tab == tab;
         let button = if open { primary(id) } else { ghost(id, true) };
@@ -364,7 +362,7 @@ impl AboutDialog {
             .into_any_element()
     }
 
-    /// A licence text (`pre`): `font-mono text-[11px] leading-snug whitespace-pre-wrap text-fg-2 select-text`.
+    /// A licence text: monospaced 11 px on snug lines in `fg_2`, its spaces and line breaks kept, selectable.
     fn pre(id: impl Into<gpui_kit::ElementId>, text_: &str) -> impl IntoElement {
         div()
             .font_family(font::MONO)
@@ -381,7 +379,7 @@ impl AboutDialog {
             div().px(space(4.0)).pt(space(3.0)).child(hint(t!("about.libraries_text"))).into_any_element(),
         ];
         for (s, section) in licenses.sections.iter().enumerate() {
-            // `text-xs font-semibold tracking-wide text-muted-foreground uppercase`.
+            // Semibold `text::XS` capitals in `muted_foreground`, tracked wide.
             let (size, line) = (text::XS.size, text::XS.line);
             let title = section.title.to_uppercase();
             children.push(
@@ -413,7 +411,7 @@ impl AboutDialog {
         let open = self.unfolded == Some((s, p));
         let license = package.license.clone().unwrap_or_else(|| t!("about.unknown_license"));
         let muted = rgb(color::MUTED_FOREGROUND);
-        // `flex w-full items-baseline gap-3 px-4 py-1.5 text-left text-[13px] hover:bg-hover`.
+        // A full-width row of 13 px text, on `hover` while hovered.
         let summary = BaseButton::new(("about-package", s * 10_000 + p))
             .accessibility_label(format!("{} {}", package.name, package.version))
             .aria_expanded(open)

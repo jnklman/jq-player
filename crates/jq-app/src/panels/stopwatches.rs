@@ -1,8 +1,8 @@
-//! The stopwatches panel (`app/src/components/StopwatchesPanel.svelte`): the show's stopwatches and countdowns
-//! large, e.g. as an overlay on the second screen (the header shows them small). Per watch its name (" · overtime" in
-//! red when a countdown ran out), its time and Start/Stop, Restart and Reset; they run in the backend, the buttons are
-//! fire and forget. Without stopwatches it says so and links to the stopwatches dialog. A row wraps the buttons
-//! under the time where both don't fit; the name never widens the row (it is cut off with "…").
+//! The stopwatches panel: the show's stopwatches and countdowns large, e.g. as an overlay on the second screen (the
+//! header shows them small). Per watch its name (" · overtime" in red when a countdown ran out), its time and
+//! Start/Stop, Restart and Reset; they run in the backend, the buttons are fire and forget. Without stopwatches it says
+//! so and links to the stopwatches dialog. A row wraps the buttons under the time where both don't fit; the name never
+//! widens the row (it is cut off with "…").
 
 use crate::widgets::scroll_scope;
 use std::time::Instant;
@@ -24,7 +24,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{HoverBar, button, ghost, icon, outline, outline_content, smooth_wheel};
 
-/// `text-4xl leading-tight`: 36 px on 45 px.
+/// The time's size: 36 px on 45 px.
 const TIME: text::Size = text::Size { size: px(36.0), line: px(45.0) };
 
 pub struct StopwatchesPanel {
@@ -48,7 +48,7 @@ impl StopwatchesPanel {
         } else {
             color::MUTED_FOREGROUND
         };
-        // `w-0 min-w-full`: as wide as the column, which the time sets, never wider.
+        // As wide as the column, which the time sets, never wider.
         let name = div()
             .flex()
             .w(px(0.0))
@@ -124,7 +124,7 @@ impl StopwatchesPanel {
             .child(buttons)
     }
 
-    /// "The show has no stopwatches." with the link that opens the dialog (`variant="link"`, `text-[13px]`).
+    /// "The show has no stopwatches." with the link that opens the dialog (13 px).
     fn empty(&self) -> impl IntoElement {
         let group: SharedString = "create-watches".into();
         let label = t!("stopwatches.create");

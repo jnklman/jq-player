@@ -1,11 +1,10 @@
-//! Opening, creating and saving shows and leaving the open one (`app/src/lib/shows.ts`), and quitting (the Tauri
-//! app's `close.rs` with `listenAsMain`'s close question).
+//! Opening, creating and saving shows and leaving the open one, and quitting.
 //!
 //! Replacing the open show and quitting ask first in show mode, while cues run or files are copied in, or with unsaved
-//! changes (`replaceShow`, the `LeaveDialog`, [`crate::dialogs::leave`]). What leaving would interrupt is asked of the
-//! show thread (`CloseCheck`), behind whatever the field being typed in sent as it was left, so the answer has it. A
-//! show thread that does not answer in time counts as something running: closing never ends a performance unasked.
-//! Before the program ends, the settings and autosave writes still queued are flushed.
+//! changes ([`crate::dialogs::leave`]). What leaving would interrupt is asked of the show thread (`CloseCheck`), behind
+//! whatever the field being typed in sent as it was left, so the answer has it. A show thread that does not answer in
+//! time counts as something running: closing never ends a performance unasked. Before the program ends, the settings
+//! and autosave writes still queued are flushed.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -79,8 +78,8 @@ fn answered<T>(answer: Option<Result<T, Error>>) -> Result<T, Error> {
     answer.unwrap_or_else(|| Err(Error::from(AppError::ThreadEnded)))
 }
 
-/// A useful folder for show pickers to start in (`showsDir`): the folder of the open show's folder where the show
-/// file is named after its folder, else the show file's folder.
+/// A useful folder for show pickers to start in: the folder of the open show's folder where the show file is named
+/// after its folder, else the show file's folder.
 pub fn shows_dir(path: &str) -> Option<PathBuf> {
     let path = Path::new(path);
     let folder = path.parent()?;
@@ -94,7 +93,7 @@ fn store_shows_dir(store: &Entity<Store>, cx: &App) -> Option<PathBuf> {
     store.read(cx).show.as_ref().and_then(|show| shows_dir(&show.view.path))
 }
 
-/// The show's name for a path chosen in a save dialog (`showName`): its file name without a show file's extension.
+/// The show's name for a path chosen in a save dialog: its file name without a show file's extension.
 pub fn show_name(path: &Path) -> String {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let suffix = format!(".{SHOW_FILE_EXTENSION}");
@@ -135,8 +134,8 @@ fn set_opening(store: &Entity<Store>, opening: bool, cx: &mut App) {
     });
 }
 
-/// Replaces the open show with what `load` opens (`replaceShow`). Asks first where leaving would interrupt
-/// something; a refusal is an error notice.
+/// Replaces the open show with what `load` opens. Asks first where leaving would interrupt something; a refusal is an
+/// error notice.
 async fn replace_show(store: Entity<Store>, load: Load, cx: &mut AsyncApp) {
     let check = cx.update(|cx| close_check(&store, cx)).await;
     if let Some(check) = check.filter(asks) {
@@ -180,8 +179,8 @@ fn load(store: &Entity<Store>, make: impl Fn(jq_backend::backend::Reply) -> Requ
     })
 }
 
-/// Picks a show file with the system's picker (`pickShowFile`: show files only, starting in [`shows_dir`]) and opens
-/// it in place of the open show (`openShow`).
+/// Picks a show file with the system's picker (show files only, starting in [`shows_dir`]) and opens it in place of the
+/// open show.
 pub fn open_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     exclusive(store, window, cx, |window, cx| {
         let start = store_shows_dir(store, cx);
@@ -198,8 +197,8 @@ pub fn open_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Opens a show file chosen outside the program (the start screen's offer of the last show) in place of the open show
-/// (`openShowFile`). Left alone while the program is about to close.
+/// Opens a show file chosen outside the program (the start screen's offer of the last show) in place of the open show.
+/// Left alone while the program is about to close.
 pub fn open_show_file(store: &Entity<Store>, path: PathBuf, window: &mut Window, cx: &mut App) {
     if store.read(cx).quitting {
         return;
@@ -212,7 +211,7 @@ pub fn open_show_file(store: &Entity<Store>, path: PathBuf, window: &mut Window,
 }
 
 /// Picks a folder with the system's picker and creates the show `name` in a show folder of its own there
-/// (`create_folder`) or directly there (`newShow`, the start screen).
+/// (`create_folder`) or directly there (the start screen).
 pub fn new_show(store: &Entity<Store>, name: String, create_folder: bool, window: &mut Window, cx: &mut App) {
     exclusive(store, window, cx, |window, cx| {
         let title = if create_folder { t!("shows.pick_dir_folder") } else { t!("shows.pick_dir_files") };
@@ -235,7 +234,7 @@ pub fn new_show(store: &Entity<Store>, name: String, create_folder: bool, window
 }
 
 /// Asks for the new show's place and name in one save dialog, then whether it gets a show folder of its own, and
-/// creates it in place of the open show (`createShow`).
+/// creates it in place of the open show.
 pub fn create_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     exclusive(store, window, cx, |window, cx| {
         let start = store_shows_dir(store, cx);
@@ -273,8 +272,8 @@ pub fn create_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Saves the open show in a new show folder, asked for like a new show, after asking whether its media are copied
-/// along or the current media folder is linked (`saveShowAs`). Not in show mode.
+/// Saves the open show in a new show folder, asked for like a new show, after asking whether its media are copied along
+/// or the current media folder is linked. Not in show mode.
 pub fn save_show_as(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     let Some(show) = store.read(cx).show.as_ref() else {
         return;

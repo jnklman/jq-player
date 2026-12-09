@@ -1,27 +1,25 @@
-//! The window's global keys, as `app/src/lib/shortcuts.ts` (`onKeydown`) decides them: panic (Esc, fixed), the
-//! fixed keys of the cue list (arrows, Home, End and Ctrl + arrows move the selection, Shift extends it while
-//! editing; Delete deletes while editing and stops the selected cue in show mode), the fixed Ctrl shortcuts of edit
-//! mode (undo, redo, copy, cut, paste, select all), the show's own (Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+N and
-//! Ctrl+O create and open a show; also from a field, not N and O behind a dialog) and the actions bound in the settings' key bindings
-//! (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the actions on the selected cue, "Go to", …). The main view
-//! takes them before the focused element sees them (capture phase), so a focused control never also acts on them:
-//! a button reached with Tab does not click on Space as well (the web UI's `onKeyup`), and GO does not depend on what
-//! has the focus. Cue hotkeys come last (a key bound to an action is never a hotkey): a press starts every top-level
-//! cue with that key; the cues among them with a release trigger are released when the key goes up (or the window
-//! loses the keys).
+//! The window's global keys: panic (Esc, fixed), the fixed keys of the cue list (arrows, Home, End and Ctrl + arrows
+//! move the selection, Shift extends it while editing; Delete deletes while editing and stops the selected cue in show
+//! mode), the fixed Ctrl shortcuts of edit mode (undo, redo, copy, cut, paste, select all), the show's own (Ctrl+S
+//! saves, Ctrl+Shift+S saves as, Ctrl+N and Ctrl+O create and open a show; also from a field, not N and O behind a
+//! dialog) and the actions bound in the settings' key bindings (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the
+//! actions on the selected cue, "Go to", …). The main view takes them before the focused element sees them (capture
+//! phase), so a focused control never also acts on them: a button reached with Tab does not click on Space as well, and
+//! GO does not depend on what has the focus. Cue hotkeys come last (a key bound to an action is never a hotkey): a
+//! press starts every top-level cue with that key; the cues among them with a release trigger are released when the key
+//! goes up (or the window loses the keys).
 //!
-//! Who keeps a key (`isTyping`): a text field in edit mode keeps everything but Esc; in show mode GO and panic win
-//! even over a text field, which keeps its other keys. Buttons, switches and toggles keep nothing, except a control
-//! of a dialog reached with Tab (`isTabbedControl`): in edit mode it keeps its keys (Space clicks it), but not Esc.
-//! Behind an open dialog the cue list keeps still (`inDialog`): its keys (arrows, Home, End, Delete), the clipboard,
-//! undo and redo and "Go to" are left alone; GO, panic and the other transport keys still act.
+//! Who keeps a key: a text field in edit mode keeps everything but Esc; in show mode GO and panic win even over a text
+//! field, which keeps its other keys. Buttons, switches and toggles keep nothing, except a control of a dialog reached
+//! with Tab: in edit mode it keeps its keys (Space clicks it), but not Esc. Behind an open dialog the cue list keeps
+//! still: its keys (arrows, Home, End, Delete), the clipboard, undo and redo and "Go to" are left alone; GO, panic and
+//! the other transport keys still act.
 //!
-//! A binding names the physical key (`KeyboardEvent.code`) as the web UI records it, and is matched by it and the
-//! modifiers held, as `sameChord` does: the platform backends tell both (`gpui_kit::physical_key`, a patch of the
-//! vendored GPUI), so the numpad's keys are not the top row's, Numpad Enter is not Enter and a German Z is `KeyY`.
-//! Where the key is not known (input synthesized without one, tests) a chord matches by GPUI's name of the key, or a
-//! character key by the character it had when it was recorded. The key's name as shown (`keyText`) follows
-//! `lib/keys.svelte.ts`.
+//! A binding names the physical key by its web name (`KeyboardEvent.code`), and is matched by it and the modifiers
+//! held: the platform backends tell both (`gpui_kit::physical_key`, a patch of the vendored GPUI), so the numpad's keys
+//! are not the top row's, Numpad Enter is not Enter and a German Z is `KeyY`. Where the key is not known (input
+//! synthesized without one, tests) a chord matches by GPUI's name of the key, or a character key by the character it
+//! had when it was recorded.
 
 use gpui_kit::{Keystroke, Modifiers, PhysicalKey, Window};
 use jq_core::Action;
@@ -46,7 +44,7 @@ impl Press {
         Self { keystroke: keystroke.clone(), physical: gpui_kit::physical_key(keystroke) }
     }
 
-    /// Ctrl (or Cmd), Shift and Alt as the web tells them: with Shift also where it made the key's character, which
+    /// Ctrl (or Cmd), Shift and Alt as a binding stores them: with Shift also where it made the key's character, which
     /// GPUI's keystroke leaves out ("!" for Shift+1).
     fn modifiers(&self) -> Modifiers {
         self.physical.map_or(self.keystroke.modifiers, |physical| physical.modifiers)
@@ -141,7 +139,7 @@ pub struct Situation<'a> {
     pub has_selection: bool,
     /// A dialog is open.
     pub in_dialog: bool,
-    /// The topmost dialog steps through its draft with undo and redo (`claimUndo`).
+    /// The topmost dialog steps through its draft with undo and redo.
     pub dialog_undo: bool,
     /// The topmost dialog takes Space for its player (`ui.waveformOpen`).
     pub player: bool,
@@ -215,7 +213,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         return None;
     }
     // The fixed Ctrl shortcuts of edit mode, by the letter typed; behind a dialog they act on nothing, but undo and
-    // redo go to a dialog that claims them (`claimUndo`).
+    // redo go to a dialog that claims them.
     if editing && ctrl && !modifiers.alt {
         let shift = modifiers.shift;
         if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v") {
@@ -244,8 +242,8 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     if typing && !wins {
         return None;
     }
-    // The waveform dialog's player takes Space (`playerKey`), but not from a control reached with Tab while editing,
-    // which clicks with it.
+    // The waveform dialog's player takes Space, but not from a control reached with Tab while editing, which clicks
+    // with it.
     if now.player && keystroke.key == "space" && !ctrl && !modifiers.alt && !wins {
         return (!(editing && now.focused == Focused::Tabbed)).then_some(Key::Player);
     }
@@ -301,12 +299,12 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     Some(if repeating(bound) { Key::Step(action) } else { Key::Act(action) })
 }
 
-/// The cues `press` is the hotkey of (`sameChord`); a key several cues have starts them all.
+/// The cues `press` is the hotkey of; a key several cues have starts them all.
 pub fn hotkey_cues<'a>(cues: &'a [Cue], press: &'a Press) -> impl Iterator<Item = &'a Cue> {
     cues.iter().filter(|cue| cue.hotkey.as_ref().is_some_and(|hotkey| matches(hotkey, press)))
 }
 
-/// Whether `press` is the chord (`sameChord`): the same key, Ctrl (or Cmd), Shift and Alt alike.
+/// Whether `press` is the chord: the same key, Ctrl (or Cmd), Shift and Alt alike.
 fn matches(chord: &Chord, press: &Press) -> bool {
     let modifiers = press.modifiers();
     if chord.ctrl != (modifiers.control || modifiers.platform)
@@ -371,8 +369,8 @@ fn character(chord: &Chord) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The chord of a key press (`chordOf`): the key's code with Ctrl (or Cmd), Shift and Alt, and what it types (or, for
-/// a key that types nothing, its code) as the label; `None` for a key it cannot name.
+/// The chord of a key press: the key's code with Ctrl (or Cmd), Shift and Alt, and what it types (or, for a key that
+/// types nothing, its code) as the label; `None` for a key it cannot name.
 pub fn chord_of(press: &Press) -> Option<Chord> {
     let keystroke = &press.keystroke;
     let code = match press.physical {
@@ -459,7 +457,7 @@ fn code_of_character(character: char) -> String {
     code.to_owned()
 }
 
-/// The keys of the chord (`keyParts`): "Strg", "Umschalt", "F5".
+/// The keys of the chord: "Strg", "Umschalt", "F5".
 pub fn key_parts(chord: &Chord) -> Vec<String> {
     let mut parts = Vec::new();
     if chord.ctrl {
@@ -475,7 +473,7 @@ pub fn key_parts(chord: &Chord) -> Vec<String> {
     parts
 }
 
-/// The key alone, as printed on it (`keyName`): "F5", "Num 1", "Leertaste", "Ü".
+/// The key alone, as printed on it: "F5", "Num 1", "Leertaste", "Ü".
 pub fn key_label(chord: &Chord) -> String {
     let code = chord.code.as_str();
     let named = match code {
@@ -527,13 +525,12 @@ pub fn key_label(chord: &Chord) -> String {
     code.trim_start_matches("Key").trim_start_matches("Digit").to_owned()
 }
 
-/// The whole chord (`keyText`): "Strg + Umschalt + F5".
+/// The whole chord: "Strg + Umschalt + F5".
 pub fn key_text(chord: &Chord) -> String {
     key_parts(chord).join(" + ")
 }
 
-/// The keys bound to the first of `actions` that has any (`boundKeys`), "Leertaste / F1"; empty if none has. Panic
-/// always has Esc.
+/// The keys bound to the first of `actions` that has any, "Leertaste / F1"; empty if none has. Panic always has Esc.
 pub fn bound_keys(keys: &[KeyBinding], actions: &[ControlAction]) -> String {
     for &action in actions {
         let mut own: Vec<String> = keys
@@ -815,8 +812,8 @@ mod tests {
         Press { keystroke, physical: Some(PhysicalKey { code, modifiers }) }
     }
 
-    /// With the physical key a chord is recorded and matched by its code (`sameChord`): the numpad's keys are not the
-    /// top row's, Numpad Enter is not Enter, a German Z is `KeyY` with "z" as its label.
+    /// With the physical key a chord is recorded and matched by its code: the numpad's keys are not the top row's,
+    /// Numpad Enter is not Enter, a German Z is `KeyY` with "z" as its label.
     #[test]
     fn chords_by_the_physical_key() {
         let num_1 = physical("1", Some("1"), "Numpad1");
@@ -840,7 +837,7 @@ mod tests {
         assert_eq!((z.code.as_str(), z.label.as_str(), key_label(&z).as_str()), ("KeyY", "z", "Z"));
         assert!(matches(&Chord::new("KeyY", "z"), &german_z));
         assert!(!matches(&Chord::new("KeyZ", "z"), &german_z), "the place, not the letter");
-        // Shift+1 types "!": GPUI's keystroke leaves Shift out, the physical key keeps it, as the web does.
+        // Shift+1 types "!": GPUI's keystroke leaves Shift out, the physical key keeps it.
         let mut bang = physical("!", Some("!"), "Digit1");
         bang.physical = bang.physical.map(|key| PhysicalKey { modifiers: Modifiers::shift(), ..key });
         let shift_1 = chord_of(&bang).unwrap();

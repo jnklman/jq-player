@@ -1,11 +1,11 @@
 //! Making a panel window an overlay and back, which GPUI does not offer (its pop-up windows cannot be resized): on
-//! Windows the window's styles are set as Tauri's `set_always_on_top` and `set_skip_taskbar` do, without the system's
-//! caption buttons and window edge, which would show through; on X11 the window manager is asked for the "above" and
-//! "skip taskbar" states (EWMH `_NET_WM_STATE`, as GTK does for Tauri), through a connection of its own. The window
-//! turns transparent, so the panel can let through what lies behind it: the window's background, and gpui-base's
-//! `Root`, which gpui-component's root plugin paints in the theme's background over the whole window (the root's own
-//! style comes after the plugins', so it wins). On Wayland (and macOS) overlays are not offered ([`super::overlays`]):
-//! a Wayland client cannot keep itself above others, as the web UI finds there too.
+//! Windows the window's styles are set to keep it on top and out of the taskbar, without the system's caption buttons
+//! and window edge, which would show through; on X11 the window manager is asked for the "above" and "skip taskbar"
+//! states (EWMH `_NET_WM_STATE`), through a connection of its own. The window turns transparent, so the panel can let
+//! through what lies behind it: the window's background, and gpui-base's `Root`, which gpui-component's root plugin
+//! paints in the theme's background over the whole window (the root's own style comes after the plugins', so it wins).
+//! On Wayland (and macOS) overlays are not offered ([`super::overlays`]): a Wayland client cannot keep itself above
+//! others.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Window, WindowBackgroundAppearance, rgb, transparent_black};

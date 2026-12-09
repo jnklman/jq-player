@@ -1,5 +1,5 @@
-//! The "Trigger" tab (`tabs/TriggerTab.svelte`): the hotkey and MIDI trigger of one top-level cue (in the look of
-//! the settings' shortcut table), triggering again on release, and what a trigger does while the cue runs.
+//! The "Trigger" tab: the hotkey and MIDI trigger of one top-level cue (in the look of the settings' shortcut table),
+//! triggering again on release, and what a trigger does while the cue runs.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
@@ -21,7 +21,7 @@ use crate::widgets::{
     select_or, tracked,
 };
 
-/// The second triggers in the web UI's order, an exit with its defaults (`secondTriggerOptions`).
+/// The second triggers in the order the select offers them, an exit with its defaults.
 fn second_triggers() -> [SecondTrigger; 7] {
     [
         SecondTrigger::Ignore,
@@ -55,7 +55,7 @@ pub fn learning_cue(store: &Store) -> Option<CueId> {
     }
 }
 
-/// Learns the next MIDI control for `cue`, or with `None` stops learning (`midiLearn`).
+/// Learns the next MIDI control for `cue`, or with `None` stops learning.
 pub fn midi_learn(store: &Entity<Store>, cue: Option<CueId>, cx: &App) {
     let target = cue.map(|cue| LearnTarget::Cue { cue });
     store.read(cx).send(|reply| Request::MidiLearn(target, reply), cx);
@@ -111,7 +111,7 @@ pub fn trigger_tab(
     groups
 }
 
-/// What releasing the key does with the cue's second trigger (`releaseHint`).
+/// What releasing the key does with the cue's second trigger.
 fn release_hint(cue: &Cue) -> String {
     match cue.second_trigger {
         SecondTrigger::Stop => t!("trigger.release_stop"),
@@ -120,7 +120,7 @@ fn release_hint(cue: &Cue) -> String {
     }
 }
 
-/// A caption of the table (`text-[11px] tracking-[0.06em] text-muted-foreground uppercase`).
+/// A caption of the table: 11 px, upper case and spaced, in `muted_foreground`.
 fn caption(text_: &str, window: &Window) -> Div {
     let size = 11.0;
     div().flex().min_w_0().text_color(rgb(color::MUTED_FOREGROUND)).child(tracked(
@@ -133,7 +133,7 @@ fn caption(text_: &str, window: &Window) -> Div {
     ))
 }
 
-/// Two cells of the table's grid (`grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2`).
+/// Two cells of the table's grid, sharing the row equally.
 fn cells(left: impl IntoElement, right: impl IntoElement) -> Div {
     div()
         .flex()
@@ -209,7 +209,7 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
     if let Some(trigger) = &cue.midi_trigger {
         let shown = midi_label("midi-trigger", trigger);
         let setter = rows.setter.clone();
-        // `variant="ghost" size="icon-xs"`: `size-6 rounded-md text-sm`.
+        // A 24 px ghost icon button.
         let remove = ghost("midi-trigger-remove", enabled)
             .size(space(6.0))
             .flex_none()

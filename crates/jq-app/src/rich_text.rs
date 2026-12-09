@@ -1,8 +1,7 @@
-//! A cue's detail text with its simple formatting, as `app/src/lib/richText.ts` reads it: plain text with
-//! Markdown-like markers, `**bold**`, `*italic*`, `__underlined__`, `~~struck~~`. Markers pair up only within a line;
-//! an unpaired one stays literal text. The playhead cue shows the text formatted ([`highlights`]), the cue list
-//! without its markers ([`plain_text`]), the detail text's editor with faint markers ([`editor_highlights`]), whose
-//! formatting buttons switch a format with [`toggle_format`].
+//! A cue's detail text with its simple formatting: plain text with Markdown-like markers, `**bold**`, `*italic*`,
+//! `__underlined__`, `~~struck~~`. Markers pair up only within a line; an unpaired one stays literal text. The playhead
+//! cue shows the text formatted ([`highlights`]), the cue list without its markers ([`plain_text`]), the detail text's
+//! editor with faint markers ([`editor_highlights`]), whose formatting buttons switch a format with [`toggle_format`].
 
 use std::ops::Range;
 
@@ -100,8 +99,8 @@ pub struct Piece {
     pub marker: bool,
 }
 
-/// The pieces of `line` (`parseLine`), inside the formats `styles`; `bytes[i]` is where its character `i` starts in
-/// the whole text (one entry more, for its end).
+/// The pieces of `line`, inside the formats `styles`; `bytes[i]` is where its character `i` starts in the whole text
+/// (one entry more, for its end).
 fn parse_line(line: &[char], bytes: &[usize], styles: Styles, out: &mut Vec<Piece>) {
     let mut plain_from = 0;
     let mut index = 0;
@@ -138,7 +137,7 @@ fn parse_line(line: &[char], bytes: &[usize], styles: Styles, out: &mut Vec<Piec
     }
 }
 
-/// Every piece of the text, markers included; line breaks are pieces of their own (`parsePieces`).
+/// Every piece of the text, markers included; line breaks are pieces of their own.
 pub fn pieces(text: &str) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut offset = 0;
@@ -160,8 +159,7 @@ pub fn pieces(text: &str) -> Vec<Piece> {
     out
 }
 
-/// The text in segments of one style each, without the markers; line breaks stay in the text, as segments of their
-/// own (`parseRichText`).
+/// The text in segments of one style each, without the markers; line breaks stay in the text, as segments of their own.
 pub fn parse(text: &str) -> Vec<Segment> {
     pieces(text)
         .into_iter()
@@ -170,8 +168,8 @@ pub fn parse(text: &str) -> Vec<Segment> {
         .collect()
 }
 
-/// How a piece's styles are drawn (`pieceClass`: `font-bold`, `italic`, `underline`, `line-through`; a marker
-/// `opacity-40`); `None` for plain text.
+/// How a piece's styles are drawn (bold, italic, underlined, struck through; a marker at 40 % opacity); `None` for
+/// plain text.
 fn style_of(styles: Styles, marker: bool) -> Option<HighlightStyle> {
     if styles.plain() && !marker {
         return None;
@@ -197,13 +195,12 @@ pub fn editor_highlights(text: &str) -> Vec<(Range<usize>, HighlightStyle)> {
         .collect()
 }
 
-/// The text without its markers (`plainText`), for one-line previews.
+/// The text without its markers, for one-line previews.
 pub fn plain_text(text: &str) -> String {
     parse(text).into_iter().map(|segment| segment.text).collect()
 }
 
-/// The text without its markers and the styles of its formatted ranges (byte offsets), for a `StyledText`
-/// (`pieceClass`: `font-bold`, `italic`, `underline`, `line-through`).
+/// The text without its markers and the styles of its formatted ranges (byte offsets), for a `StyledText`.
 pub fn highlights(text: &str) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
     let mut plain = String::new();
     let mut styled = Vec::new();
@@ -242,9 +239,9 @@ fn holds_str(marker: &str, count: usize) -> bool {
     count == marker.len() || (marker.starts_with('*') && count == 3)
 }
 
-/// Switches `format` for the selection `start..end` (bytes) of `value` (`toggleFormat`): removes the markers around
-/// or at the edges of the selection, or else puts them around it (per line, without the spaces at its ends). An
-/// empty selection gets a pair of markers with the caret between them.
+/// Switches `format` for the selection `start..end` (bytes) of `value`: removes the markers around or at the edges of
+/// the selection, or else puts them around it (per line, without the spaces at its ends). An empty selection gets a
+/// pair of markers with the caret between them.
 pub fn toggle_format(value: &str, start: usize, end: usize, format: Format) -> TextChange {
     let marker = ORDER.iter().find(|(other, _)| *other == format).map_or("*", |(_, marker)| marker);
     let size = marker.len();

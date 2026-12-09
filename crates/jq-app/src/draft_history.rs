@@ -1,6 +1,5 @@
-//! The undo history of a dialog's draft (`app/src/lib/draftHistory.ts`): the dialog edits a copy of the show's values
-//! and applies it as one undo step at the end, so while it is open undo and redo step through the draft's own
-//! changes (see `DialogView::claims_undo`).
+//! The undo history of a dialog's draft: the dialog edits a copy of the show's values and applies it as one undo step
+//! at the end, so while it is open undo and redo step through the draft's own changes (see `DialogView::claims_undo`).
 
 /// Undo and redo over the states of a draft; it holds copies, never the draft itself.
 pub struct DraftHistory<T> {

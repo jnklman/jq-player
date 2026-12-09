@@ -1,26 +1,23 @@
-//! Drag and drop in the cue list: rows moved by their handle (`lib/sortable.ts`, SortableJS with `forceFallback`)
-//! and audio files dropped onto the list from the file manager (`lib/fileDrop.ts`). What goes where is worked out
-//! here, from row heights alone, so it can be tested without drawing; the list ([`super::CueList`]) follows the
-//! pointer and draws.
+//! Drag and drop in the cue list: rows moved by their handle and audio files dropped onto the list from the file
+//! manager. What goes where is worked out here, from row heights alone, so it can be tested without drawing; the list
+//! ([`super::CueList`]) follows the pointer and draws.
 //!
-//! Moving rows, as SortableJS does it:
-//! - A press on a row's handle becomes a drag once the pointer has travelled 3 px (`fallbackTolerance`); a shorter
-//!   one is a click on the row.
+//! Moving rows:
+//! - A press on a row's handle becomes a drag once the pointer has travelled 3 px; a shorter one is a click on the row.
 //! - The rows that move are the selected ones of the list, in list order, when the pressed row is one of them,
 //!   otherwise the pressed row alone ([`dragged`]). The others of a group are hidden while it is dragged.
-//! - The pressed row stays in the list as the gap (`sortable-ghost`), which moves to where the cues would go
-//!   ([`slot_at`]); a copy of it follows the pointer (`sortable-drag`). The rows that make room slide there in
-//!   150 ms (`animation: 150`, CSS's `ease`; [`Shifts`]).
-//! - Near the list's top or bottom edge it scrolls (SortableJS's `AutoScroll`: within 30 px of the edge, 10 px every
-//!   24 ms; [`auto_scroll`]), the gap following the pointer.
+//! - The pressed row stays in the list as the gap, which moves to where the cues would go ([`slot_at`]); a copy of it
+//!   follows the pointer. The rows that make room slide there in 150 ms ([`Shifts`]).
+//! - Near the list's top or bottom edge it scrolls (within 30 px of the edge, 10 px every 24 ms; [`auto_scroll`]), the
+//!   gap following the pointer.
 //! - Let go, the cues go to the gap as one `move` (a single cue only if it moved, a group always), and the list shows
 //!   the new order until the show's answer arrives ([`moved_order`]). The window losing the focus or a release the
 //!   window did not hear drops nothing.
 //!
 //! Dropping files: [`FileDrop`] follows them for a list that takes them (the cue list, a group dialog's list), which
-//! shows where they go by a row standing for them (not in the web UI, which draws a line between rows): the gap's
-//! look with the cue they become ([`FileDrag::look`]), placed among the rows by [`slot_at`] as the gap is, the rows
-//! making room; [`drop_zone`] shows the hint, [`edge_speed`] scrolls near the edges.
+//! shows where they go by a row standing for them: the gap's look with the cue they become ([`FileDrag::look`]), placed
+//! among the rows by [`slot_at`] as the gap is, the rows making room; [`drop_zone`] shows the hint, [`edge_speed`]
+//! scrolls near the edges.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,7 +41,7 @@ use crate::selection::Selection;
 use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
 use crate::widgets::eased;
 
-/// How far the pointer travels before a press on a handle is a drag (`fallbackTolerance`).
+/// How far the pointer travels before a press on a handle is a drag.
 pub const TOLERANCE: f32 = 3.0;
 /// How long rows take to slide to their new places (`animation`).
 pub const SHIFT: Duration = Duration::from_millis(150);
@@ -79,7 +76,7 @@ pub fn slot_at(stay: impl IntoIterator<Item = f32>, gap: f32, y: f32) -> usize {
     slot
 }
 
-/// The list's ids in the order shown once `moving` go to `slot` among the others (`onMove`: `to` is the index
+/// The list's ids in the order shown once `moving` go to `slot` among the others (the `move` edit's `to`: the index
 /// among the cues that stay).
 pub fn moved_order(list: &[CueId], moving: &[CueId], slot: usize) -> Vec<CueId> {
     let mut order: Vec<CueId> = list.iter().copied().filter(|id| !moving.contains(id)).collect();
@@ -88,9 +85,8 @@ pub fn moved_order(list: &[CueId], moving: &[CueId], slot: usize) -> Vec<CueId> 
     order
 }
 
-/// Which way a row drag at height `y` scrolls a list whose scroll area spans `top` to `bottom` (SortableJS's
-/// `autoScroll`: within 30 px of an edge, either side of it): -1 up, 1 down, 0 not. `scrolled` and `most` say
-/// whether there is room that way.
+/// Which way a row drag at height `y` scrolls a list whose scroll area spans `top` to `bottom` (within 30 px of an
+/// edge, either side of it): -1 up, 1 down, 0 not. `scrolled` and `most` say whether there is room that way.
 pub fn auto_scroll(top: f32, bottom: f32, y: f32, scrolled: f32, most: f32) -> f32 {
     if (bottom - y).abs() <= AUTO_EDGE && scrolled < most {
         1.0
@@ -111,9 +107,9 @@ const EDGE: f32 = 32.0;
 const MAX_SPEED: f32 = 16.0;
 const MIN_SPEED: f32 = 1.0;
 
-/// How fast a file drag at `y` over a list spanning `top` to `bottom` scrolls it (`edgeSpeed`, px per frame):
-/// negative up, positive down, faster closer to the edge (with the square of the depth); 0 in the middle or outside.
-/// The upper zone starts below the header of `inset`; over the header itself it scrolls fastest.
+/// How fast a file drag at `y` over a list spanning `top` to `bottom` scrolls it (px per frame): negative up, positive
+/// down, faster closer to the edge (with the square of the depth); 0 in the middle or outside. The upper zone starts
+/// below the header of `inset`; over the header itself it scrolls fastest.
 pub fn edge_speed(top: f32, bottom: f32, y: f32, inset: f32) -> f32 {
     if y < top || y > bottom {
         return 0.0;
@@ -170,11 +166,10 @@ impl FileDrag {
 
 /// What a list that takes dropped audio files keeps: the files dragged over the window, and where the list is.
 ///
-/// GPUI turns a platform's file drag into a drag of [`ExternalPaths`] with mouse moves and a release. The list
-/// takes the moves ([`FileDrop::watch`] on its element) and the release ([`FileDrop::listeners`]); where it would take
-/// the files it prevents the move's or release's default, which tells the platform the drop is welcome there (the
-/// cursor shows a copy; elsewhere it says no; Windows: our patched backend, `vendor/README.md`), as a web page does
-/// with `dragover`.
+/// GPUI turns a platform's file drag into a drag of [`ExternalPaths`] with mouse moves and a release. The list takes
+/// the moves ([`FileDrop::watch`] on its element) and the release ([`FileDrop::listeners`]); where it would take the
+/// files it prevents the move's or release's default, which tells the platform the drop is welcome there (the cursor
+/// shows a copy; elsewhere it says no; Windows: our patched backend, `vendor/README.md`).
 #[derive(Default)]
 pub struct FileDrop {
     pub drag: Option<FileDrag>,
@@ -280,12 +275,11 @@ impl FileDrop {
     }
 }
 
-/// While audio files are over the window (`shown`), a list that takes them is outlined with the hint (the cursor
-/// alone cannot show where a drop is welcome on every platform), the hint dimmed while over the list (`over`): the
-/// ring `ring-2 ring-primary/70 ring-inset`, rounded at the bottom by `bottom` or all round by `all` (not tinted as
-/// the web UI's `bg-primary/5` is); the hint a `rounded-full bg-primary px-3 py-1 text-xs font-semibold shadow-lg`
-/// pill at the bottom (`pb-4`), sliding up 8 px and fading in, the other way out, the ring fading with it. `id` keeps
-/// the animation's state per list; `None` once the hint is gone.
+/// While audio files are over the window (`shown`), a list that takes them is outlined with the hint (the cursor alone
+/// cannot show where a drop is welcome on every platform), the hint dimmed while over the list (`over`): a 2 px ring
+/// inside in `primary` at 70 %, rounded at the bottom by `bottom` or all round by `all`; the hint a pill of semibold
+/// `text::XS` on `primary` with a shadow, 16 px above the bottom, sliding up 8 px and fading in, the other way out, the
+/// ring fading with it. `id` keeps the animation's state per list; `None` once the hint is gone.
 pub fn drop_zone(
     id: &'static str,
     shown: bool,

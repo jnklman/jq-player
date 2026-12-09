@@ -1,8 +1,8 @@
-//! What every dialog that edits a draft shares (`EditDialog.svelte`): the footer with "Cancel", which discards the
-//! draft, and the apply button, which sends it (disabled while it is sent, in show mode and while the draft is not
-//! valid, then with a tooltip saying why); closing any other way (×, Esc, a click outside) asks about unsaved changes
-//! first ([`leave`]). A dialog that stays open on applying (`closeOnApply={false}`, the settings) has nothing to apply
-//! until the next change, and its "Cancel" says "Close" while nothing is changed.
+//! What every dialog that edits a draft shares: the footer with "Cancel", which discards the draft, and the apply
+//! button, which sends it (disabled while it is sent, in show mode and while the draft is not valid, then with a
+//! tooltip saying why); closing any other way (×, Esc, a click outside) asks about unsaved changes first ([`leave`]). A
+//! dialog that stays open on applying (`closeOnApply={false}`, the settings) has nothing to apply until the next
+//! change, and its "Cancel" says "Close" while nothing is changed.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
@@ -54,7 +54,7 @@ pub fn edit_footer<V: 'static>(
     edit_footer_with(draft, t!("common.apply"), invalid_tip, cancel, apply, cx)
 }
 
-/// An [`edit_footer`] whose apply button says `label` (`applyLabel`).
+/// An [`edit_footer`] whose apply button says `label`.
 pub fn edit_footer_with<V: 'static>(
     draft: Draft,
     label: String,

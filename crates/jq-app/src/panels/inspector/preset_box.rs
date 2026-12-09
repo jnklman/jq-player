@@ -1,9 +1,9 @@
-//! Where a cue made from a library preset came from (`PresetBox.svelte`), a `<details>` box under the notices, closed
-//! at first: its summary says from which preset and how the cue compares with it (as in the preset, n fields
-//! changed, a newer revision, the preset no longer fits, the library not installed). Open, it shows the library and
-//! revision, the problem of a preset that no longer fits, the parameters to change ("Apply parameters"), the fields
-//! that differ from the preset (each reset on its own), "Update to revision n" or "Reset all", and "Detach". The cue
-//! works the same without the library; the box only needs it for the comparison.
+//! Where a cue made from a library preset came from, a `<details>` box under the notices, closed at first: its summary
+//! says from which preset and how the cue compares with it (as in the preset, n fields changed, a newer revision, the
+//! preset no longer fits, the library not installed). Open, it shows the library and revision, the problem of a preset
+//! that no longer fits, the parameters to change ("Apply parameters"), the fields that differ from the preset (each
+//! reset on its own), "Update to revision n" or "Reset all", and "Detach". The cue works the same without the library;
+//! the box only needs it for the comparison.
 //!
 //! The summary is a gpui-base button (role, focus, Enter) announcing whether it is expanded, as the notices' is.
 
@@ -37,7 +37,7 @@ pub struct PresetBox {
     _subscriptions: Vec<Subscription>,
 }
 
-/// A field's name (`presetFieldName`): the field's own text, else its key.
+/// A field's name: the field's own text, else its key.
 fn field_name(field: &str) -> String {
     let key = format!("preset.field.{field}");
     let name = translate(&key, &[]);
@@ -119,7 +119,7 @@ impl PresetBox {
         };
         let open = self.open;
         let muted = rgb(color::MUTED_FOREGROUND);
-        // `flex cursor-pointer items-center gap-2 px-3 py-1`.
+        // The summary that opens and closes the box.
         let head = BaseButton::new("preset-summary")
             .accessibility_label(format!("{} {title} · {summary}", t!("preset.from")))
             .on_click(cx.listener(|this, _, _, cx| {

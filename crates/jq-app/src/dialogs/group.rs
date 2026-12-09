@@ -1,17 +1,16 @@
-//! The cues of a group, edited in a dialog of their own (`GroupDialog.svelte`, opened by the inspector's "Edit group
-//! …"): on the left the group's cues as a list to pick from, with up, down, duplicate and delete for the picked one
-//! and the add buttons (sound, volume and the add menu without groups and scene markers), each new cue going after
-//! the picked one and becoming picked; on the right an inspector pinned to the picked cue. The first cue is picked
-//! when it opens.
+//! The cues of a group, edited in a dialog of their own (opened by the inspector's "Edit group …"): on the left the
+//! group's cues as a list to pick from, with up, down, duplicate and delete for the picked one and the add buttons
+//! (sound, volume and the add menu without groups and scene markers), each new cue going after the picked one and
+//! becoming picked; on the right an inspector pinned to the picked cue. The first cue is picked when it opens.
 //!
-//! "Edit group" of a nested group in its inspector switches the dialog to that group (the web UI keeps one group dialog).
+//! "Edit group" of a nested group in its inspector switches the dialog to that group (there is one group dialog).
 //!
-//! Audio files dragged from the file manager onto the list become sound cues of the group where they are dropped
-//! (not in the web UI; as the cue list takes them: `panels::cues::drag::FileDrop`), the first one picked.
+//! Audio files dragged from the file manager onto the list become sound cues of the group where they are dropped (as
+//! the cue list takes them: `panels::cues::drag::FileDrop`), the first one picked.
 //!
-//! The dialog edits the show directly: undo and redo stay the show's (`claimUndo` with `SHOW_HISTORY`), Delete
-//! removes the picked cue (not while typing or in show mode), and a group deleted meanwhile closes it. Show mode
-//! locks the buttons; the inspector locks itself.
+//! The dialog edits the show directly: undo and redo stay the show's (`SHOW_HISTORY`), Delete removes the picked cue
+//! (not while typing or in show mode), and a group deleted meanwhile closes it. Show mode locks the buttons; the
+//! inspector locks itself.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -41,16 +40,16 @@ use crate::widgets::{
     outline_content, primary,
 };
 
-/// `max-w-6xl`.
+/// The dialog's width.
 const WIDTH: f32 = 1152.0;
-/// `h-[min(760px,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 760.0;
 
 pub struct GroupDialog {
     store: Entity<Store>,
     group: CueId,
     /// The groups it was opened on before going into a nested one, the outermost first: the back button goes up to the
-    /// last (not in the web UI, which has no way back).
+    /// last.
     outer: Vec<CueId>,
     /// The cue picked on the left, shown in the inspector.
     selected: Option<CueId>,
@@ -226,7 +225,7 @@ impl GroupDialog {
         .detach();
     }
 
-    /// The library dialog, to add a cue from a preset after the picked one (`addCue` of a `library` item).
+    /// The library dialog, to add a cue from a preset after the picked one.
     fn add_from_library(&mut self, cx: &mut Context<Self>) {
         if self.locked(cx) {
             return;
@@ -392,26 +391,26 @@ impl GroupDialog {
         }
     }
 
-    /// A cue of the list (`role="option"`): number, title, type; `bg-selected` when picked, else `hover:bg-hover`.
+    /// A cue of the list (an option): number, title, type; on `selected` when picked, else on `hover` while hovered.
     ///
-    /// The line under it (`border-b border-row-line`) is on a wrapper: GPUI paints a box's border over its children,
-    /// so on the row it would cover the ring's bottom. A row at the list's top (`first`) or, when the rows fill the
-    /// list, at its bottom (`last`, without its line there: the list's border is) takes the list's rounded corners,
-    /// so its background and ring follow them instead of being cut off by them.
+    /// The line under it (`row_line`) is on a wrapper: GPUI paints a box's border over its children, so on the row it
+    /// would cover the ring's bottom. A row at the list's top (`first`) or, when the rows fill the list, at its bottom
+    /// (`last`, without its line there: the list's border is) takes the list's rounded corners, so its background and
+    /// ring follow them instead of being cut off by them.
     fn row(&self, i: usize, cue: &Cue, first: bool, last: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let picked = self.selected == Some(cue.id);
-        // The list's `rounded-lg` inside its 1 px border.
+        // The list's `radius::LG` inside its 1 px border.
         let corner = radius::LG - px(1.0);
         let title = if cue.title.is_empty() { t!("group.untitled") } else { cue.title.clone() };
         let id = cue.id;
-        // Picked, it keeps `bg-selected` under the pointer and while pressed (no hover colour of its own).
+        // Picked, it keeps `selected` under the pointer and while pressed (no hover colour of its own).
         let row = button(
             ("group-cue", i),
             color::FOREGROUND,
             Some(if picked { color::SELECTED } else { color::HOVER }),
         )
         .option(picked)
-        // `focus-visible:-outline-offset-2`: the ring inside the row.
+        // The focus ring inside the row.
         .ring_offset(-2.0)
         .accessibility_label(format!("{} {title}", cue.number))
         .w_full()
@@ -431,8 +430,8 @@ impl GroupDialog {
                 .gap(space(2.0))
                 .text(text::arbitrary(13.0))
                 .child(
-                    // `w-10 shrink-0`, but a longer number widens it (up to 40 % of the row, then cut with an
-                    // ellipsis) instead of running over the title, as it does in the web UI.
+                    // 40 px, but a longer number widens it (up to 40 % of the row, then cut with an ellipsis) instead
+                    // of running over the title.
                     div()
                         .min_w(space(10.0))
                         .max_w(relative(0.4))
@@ -516,8 +515,8 @@ impl GroupDialog {
     }
 }
 
-/// The entries of a group's add menu (`addGroups` without `mainListOnly`): headings with their names and what each
-/// adds, groups left out where none is left.
+/// The entries of a group's add menu (the cue list's without what only the main list takes): headings with their names
+/// and what each adds, groups left out where none is left.
 fn group_entries() -> Vec<(String, Vec<(String, Adds)>)> {
     add_groups()
         .into_iter()
@@ -559,8 +558,8 @@ fn add_menu(menu: Menu, dialog: WeakEntity<GroupDialog>) -> Menu {
     menu
 }
 
-/// The row standing for audio files dragged over the list, where they would go (as in the cue list,
-/// `rows::files_row`): tinted `bg-primary/10`, with the sound cue a file becomes at 30 %, or only the count of several.
+/// The row standing for audio files dragged over the list, where they would go (as in the cue list, `rows::files_row`):
+/// tinted with `primary` at 10 %, with the sound cue a file becomes at 30 %, or only the count of several.
 fn files_row(look: &FilesLook, first: bool, last: bool) -> impl IntoElement + use<> {
     let corner = radius::LG - px(1.0);
     let content = if look.count.is_some() { 0.0 } else { 0.3 };

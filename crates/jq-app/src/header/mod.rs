@@ -1,10 +1,9 @@
-//! The header (`app/src/components/Header.svelte`), which doubles as the title bar (the window has no system one).
-//! Row 1: the app menu, the show's name (its menu), undo/redo, save with the unsaved mark; the clock in the middle;
-//! the window's buttons. The row is the window's title bar ([`drag`]), the window buttons being the caption's
-//! buttons.
-//! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
-//! The app menu, the show menu (a popover), the audio menu (a popover), the layout menu and the stopwatches' popovers
-//! are modules of their own; the settings button opens the settings dialog.
+//! The header, which doubles as the title bar (the window has no system one). Row 1: the app menu, the show's name (its
+//! menu), undo/redo, save with the unsaved mark; the clock in the middle; the window's buttons. The row is the window's
+//! title bar ([`drag`]), the window buttons being the caption's buttons. Row 2: Edit/Show (or the lock), the
+//! stopwatches, the audio device, keep awake, the layout menu and settings. The app menu, the show menu (a popover),
+//! the audio menu (a popover), the layout menu and the stopwatches' popovers are modules of their own; the settings
+//! button opens the settings dialog.
 
 mod app_menu;
 mod audio;
@@ -58,7 +57,7 @@ pub struct Header {
     _ticker: Task<()>,
 }
 
-/// What row 1 offers beside the name, from the show's state (`Header.svelte`'s conditions).
+/// What row 1 offers beside the name, from the show's state.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Controls {
     /// Undo and redo are shown (edit mode).
@@ -114,8 +113,8 @@ impl Header {
         self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
     }
 
-    /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first and the
-    /// field keeps the focus, so typing goes on (`commitTyping`). "Saved" shows for a moment after.
+    /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first and the field
+    /// keeps the focus, so typing goes on. "Saved" shows for a moment after.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.saving = true;
         crate::widgets::commit_typing_in_place(window, cx);
@@ -199,7 +198,7 @@ impl Header {
                             .with_tip(Tip::new(tip_text).keys(format!("{ctrl} + S")).side(Side::Bottom))
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
                             .when(controls.dirty, |this| {
-                                // `absolute top-0.5 right-0.5 size-1.5 rounded-full bg-fade ring-2 ring-panel`
+                                // A 6 px dot in `fade` at the top right, ringed in `panel`.
                                 this.child(
                                     div()
                                         .absolute()
@@ -246,9 +245,9 @@ impl Header {
             .child(div().flex().flex_1().min_w_0().items_center().justify_end().child(window_controls))
     }
 
-    /// The web remote's devices, shown while one is connected or asks to join: `flex min-h-7 items-center gap-1.5
-    /// rounded-md px-1.5 text-xs hover:bg-hover`, in the fade colour while one waits, else muted; the tablet icon, the
-    /// connected count and "+n" waiting. It opens the settings at the web remote tab.
+    /// The web remote's devices, shown while one is connected or asks to join (`text::XS`, on `hover` while hovered),
+    /// in the fade colour while one waits, else muted; the tablet icon, the connected count and "+n" waiting. It opens
+    /// the settings at the web remote tab.
     fn remote_badge(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         use jq_backend::remote::protocol::Role as ClientRole;
         let clients = &self.store.read(cx).remote.clients;
@@ -285,7 +284,7 @@ impl Header {
         )
     }
 
-    /// Row 2: `flex min-h-12.5 flex-wrap items-center gap-4 px-5 pt-1.5 pb-2.5`.
+    /// Row 2: the tools, at least 50 px high, wrapping.
     fn tool_row(&self, view: Option<&View>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
         let row = div().flex().flex_wrap().items_center().gap(space(4.0)).min_h(px(50.0)).px(space(5.0));
         let row = row.pt(space(1.5)).pb(space(2.5));
@@ -342,7 +341,7 @@ impl Header {
                     })
                 })
                 .child(
-                    // `flex min-h-7 items-center gap-2 rounded-full border border-input bg-secondary pr-2.5 pl-1.5`
+                    // A pill bordered in `input` on `secondary`.
                     div()
                         .id("keep-awake")
                         .flex()
@@ -380,13 +379,13 @@ impl Header {
     }
 }
 
-/// The show menu's trigger, the show's name and a caret (`Header.svelte`: `flex max-w-full items-center gap-1
-/// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`), and its popover (`align="start"`).
+/// The show menu's trigger, the show's name (medium) and a caret, on `hover` while hovered, and its popover, lined up
+/// with the trigger's start.
 fn show_menu(name: String, store: Entity<Store>) -> impl IntoElement {
     button("show-menu", color::FG, Some(color::HOVER))
         .min_w_0()
         .rounded(radius::MD)
-        // Named by its text in the web UI: the show's name.
+        // Named by its text: the show's name.
         .accessibility_label(name.clone())
         .with_tip(Tip::new(t!("header.show_settings")).side(Side::Bottom))
         .child(
@@ -445,7 +444,7 @@ impl Header {
         });
         let failed = matches!(keep_alive, KeepAlive::Failed(_));
         let label = if failed { t!("header.keep_awake_failed") } else { t!("header.keep_awake") };
-        // As the web UI: a failed keep-awake is switched off.
+        // A failed keep-awake is switched off.
         let enable = keep_alive == KeepAlive::Off;
         let store = self.store.clone();
         let switch = switch(
@@ -645,7 +644,7 @@ mod render_tests {
         cx.run_until_parked();
     }
 
-    /// In a short window the show menu stays below its trigger and scrolls, as bits-ui fits it to the room there.
+    /// In a short window the show menu stays below its trigger and scrolls, fitted to the room there.
     #[gpui_kit::test]
     fn the_show_menu_stays_below_its_trigger_in_a_short_window(cx: &mut TestAppContext) {
         let (window, _requests) = header(cx, View { name: "Show".into(), ..View::default() });

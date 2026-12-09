@@ -1,14 +1,12 @@
-//! The main view's panels (`app/src/components/layout/Workspace.svelte`, `LayoutTree.svelte`), placed by the
-//! layout of the current mode. Every panel's view lives as long as the window, so a panel keeps its state (its
-//! scroll position, say) when the layout changes.
+//! The main view's panels, placed by the layout of the current mode. Every panel's view lives as long as the window, so
+//! a panel keeps its state (its scroll position, say) when the layout changes.
 //!
-//! The panes of a split are sized as the web UI's resizable panes ([`crate::panes`]) and can always be resized by
-//! the dividers between them, with the pointer or, reached with Tab, the arrow keys, Home and End. While the layout
-//! is being edited (switched in the layout menu, [`set_editing`], independent of the show mode), a panel is moved
-//! by dragging its title: onto another panel near an edge places it on that side, its middle swaps the two; onto the
-//! margin of the workspace docks it along that whole edge. What is shown over the panels meanwhile (the drop
-//! preview, the panel's name at the pointer, the hint with "Done") is [`Workspace::overlay`], which the main view
-//! draws over everything but its dialogs.
+//! The panes of a split are sized by [`crate::panes`] and can always be resized by the dividers between them, with the
+//! pointer or, reached with Tab, the arrow keys, Home and End. While the layout is being edited (switched in the layout
+//! menu, [`set_editing`], independent of the show mode), a panel is moved by dragging its title: onto another panel
+//! near an edge places it on that side, its middle swaps the two; onto the margin of the workspace docks it along that
+//! whole edge. What is shown over the panels meanwhile (the drop preview, the panel's name at the pointer, the hint
+//! with "Done") is [`Workspace::overlay`], which the main view draws over everything but its dialogs.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,13 +33,12 @@ use crate::widgets::{colour_transition, eased, keyboard_input, primary};
 const THRESHOLD: f32 = 6.0;
 /// How far (px) the edge zones reach from the margin into the panels (`EDGE_REACH`).
 const EDGE_REACH: f32 = 12.0;
-/// The key context of a divider: reached with Tab, it keeps the arrow keys, Home and End (`isTyping`).
+/// The key context of a divider: reached with Tab, it keeps the arrow keys, Home and End.
 pub const DIVIDER_CONTEXT: &str = "Divider";
 
 /// What the panels' frames need of the workspace: whether the layout is being edited, how a title starts moving its
-/// panel, and the heights the panels that keep their content's height reported (`Arrange` of `context.ts`,
-/// `fitHeights`). Absent outside the main window (tests, a panel drawn elsewhere): nothing is movable.
-/// How a press on a title starts moving its panel.
+/// panel, and the heights the panels that keep their content's height reported. Absent outside the main window (tests,
+/// a panel drawn elsewhere): nothing is movable. How a press on a title starts moving its panel.
 type StartMove = Rc<dyn Fn(PanelId, Point<Pixels>, &mut Window, &mut App)>;
 
 #[derive(Default)]
@@ -505,9 +502,9 @@ impl Workspace {
         }
     }
 
-    /// The divider after pane `handle` of the split at `path` (`Resizable.Handle`): `w-4`/`h-4` with a 2 px line
-    /// along its middle, 8 px short of its ends, `bg-line-strong` while hovered, the ring colour while focused from the
-    /// keyboard, primary while dragged, fading between them (`transition-colors`).
+    /// The divider after pane `handle` of the split at `path`: 16 px across with a 2 px line along its middle, 8 px
+    /// short of its ends, `line_strong` while hovered, the ring colour while focused from the keyboard, primary while
+    /// dragged, fading between them.
     fn divider(
         &self,
         path: &[usize],
@@ -629,7 +626,7 @@ impl Workspace {
             );
             if let Some((panel, at, true, drop)) = dragging {
                 if let Some(drop) = drop {
-                    // It slides from one place to the next (`transition-all duration-100`).
+                    // It slides from one place to the next (100 ms).
                     let rect = drop_box(drop);
                     let mut slide = |part: &'static str, value: Pixels| {
                         transition(("drop-box", part), value, eased(Duration::from_millis(100)), window, cx)

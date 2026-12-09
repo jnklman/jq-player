@@ -1,8 +1,7 @@
-//! The rows of the running cues (`app/src/components/active/`): a playing cue (`RunningRow`), a playlist between two
-//! items (`GapRow`), a cue in its pre-wait (`PreWaitRow`) and a cue a chain starts next (`FollowRow`), with their
-//! buttons (`CueButtons`, `NextItemButton`) and meters (`PanMeter`). Every button is fire-and-forget through the
-//! store. What a row shows is worked out apart from drawing it ([`badges`], [`bar_fill`], [`Speed`]), so it can be
-//! tested without a window.
+//! The rows of the running cues: a playing cue (`RunningRow`), a playlist between two items (`GapRow`), a cue in its
+//! pre-wait (`PreWaitRow`) and a cue a chain starts next (`FollowRow`), with their buttons (`CueButtons`,
+//! `NextItemButton`) and meters (`PanMeter`). Every button is fire-and-forget through the store. What a row shows is
+//! worked out apart from drawing it ([`badges`], [`bar_fill`], [`Speed`]), so it can be tested without a window.
 
 use crate::widgets::{Button, layered};
 use gpui_kit::prelude::*;
@@ -31,7 +30,7 @@ pub struct Rows<'a> {
     pub store: &'a Entity<Store>,
 }
 
-/// A badge as a row shows it: text, an optional time after it in `font-mono`, colour.
+/// A badge as a row shows it: text, an optional time after it in the monospaced font, colour.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BadgeLook {
     pub text: String,
@@ -139,7 +138,7 @@ fn send(
     move |_, _, cx| store.read(cx).act(action)
 }
 
-/// A row's frame: `flex items-center gap-2.5 border-b border-line`, keyed by its cue.
+/// A row's frame, a `line` under it, keyed by its cue.
 fn row(kind: &'static str, cue: CueId) -> Stateful<Div> {
     div()
         .id(ElementId::NamedChild(ElementId::Uuid(cue.0).into(), kind.into()))
@@ -151,12 +150,12 @@ fn row(kind: &'static str, cue: CueId) -> Stateful<Div> {
         .border_color(rgb(color::LINE))
 }
 
-/// The cue's number (`font-mono font-semibold`).
+/// The cue's number, monospaced and semibold.
 fn number_cell(number: &str, tint: u32) -> Div {
     div().flex_none().mono().font_weight(FontWeight::SEMIBOLD).text_color(rgb(tint)).child(number.to_owned())
 }
 
-/// The cue's title (`min-w-0 grow truncate`).
+/// The cue's title, taking the room left and cut off at its end.
 fn title_cell(title: &str) -> Div {
     div().min_w_0().flex_1().truncate().child(title.to_owned())
 }
@@ -455,8 +454,8 @@ impl Rows<'_> {
     }
 }
 
-/// The pan from the middle out, as it plays now (`PanMeter`): `h-1 rounded-sm bg-line` with the share from the
-/// middle in `bg-fade`, a tick at the middle and a thumb at the pan, both a little taller than the track.
+/// The pan from the middle out, as it plays now: a 4 px track in `line` with the share from the middle in `fade`, a
+/// tick at the middle and a thumb at the pan, both a little taller than the track.
 fn pan_meter(pan: f64, label: String) -> Stateful<Div> {
     let half = pan as f32 * 0.5;
     let taller = px(2.0);
@@ -525,7 +524,8 @@ mod tests {
         assert_eq!(bar_fill(&paused, true), rgb(color::PAUSE).into());
     }
 
-    /// As `RunningRow.test.ts`: in the silence between two passes the badge says so, in place of the pass.
+    /// As the remote page's `RunningRow.test.ts`: in the silence between two passes the badge says so, in place of the
+    /// pass.
     #[test]
     fn badges_of_a_looping_cue() {
         let pass = Pass { pass: 1, count: Some(3), vamp: None };

@@ -1,15 +1,14 @@
-//! A multi-line text with simple formatting (`fields/RichTextField.svelte`, `lib/richTextEditor.ts`): a formatting
-//! bar and the editor, which shows the formats as you type, the markers faint ([`crate::rich_text`]). Like a
-//! textarea, the text is sent when the field loses the focus, and only when it changed.
+//! A multi-line text with simple formatting: a formatting bar and the editor, which shows the formats as you type, the
+//! markers faint ([`crate::rich_text`]). Like a textarea, the text is sent when the field loses the focus, and only
+//! when it changed.
 //!
-//! The editor is gpui-component's `Textarea` (text, undo history, pasting as plain text, input methods, soft wrap)
-//! with the formats as its text decorations, laid out again on every change; bold and italic runs wrap where they
-//! are drawn. Its own frame is off (`appearance(false)`): gpui-component's input draws its focus border on every
-//! focus and cannot be told otherwise, so the box around it draws the web UI's (`rounded-lg border border-input
-//! bg-background`) and its ring only where the keyboard brought the focus, as on the other text fields. The padding
-//! (`px-2.5 py-2`) is the editor's own at its default size, inside its scroll area. The grip in its corner makes the
-//! box taller (`resize-y`, [`super::resize_grip`]), never shorter than it starts (the web UI's can shrink it); the
-//! height lasts as long as the field.
+//! The editor is gpui-component's `Textarea` (text, undo history, pasting as plain text, input methods, soft wrap) with
+//! the formats as its text decorations, laid out again on every change; bold and italic runs wrap where they are drawn.
+//! Its own frame is off (`appearance(false)`): gpui-component's input draws its focus border on every focus and cannot
+//! be told otherwise, so the box around it draws the app's field box and its ring only where the keyboard brought the
+//! focus, as on the other text fields. The padding is the editor's own at its default size, inside its scroll area. The
+//! grip in its corner makes the box taller ([`super::resize_grip`]), never shorter than it starts; the height lasts as
+//! long as the field.
 //!
 //! Tab and Shift+Tab move the focus on, as in every other field, instead of typing a tab: gpui-component binds Tab to
 //! `IndentInline` in its inputs, which a multi-line one takes; the editor's own key context binds them to
@@ -89,7 +88,7 @@ fn format_keys(format: Format) -> String {
     }
 }
 
-/// The format a key press switches, if any (`formatShortcut`): Ctrl (or Cmd) with the letter typed, no Alt.
+/// The format a key press switches, if any: Ctrl (or Cmd) with the letter typed, no Alt.
 pub fn format_shortcut(event: &KeyDownEvent) -> Option<Format> {
     let modifiers = &event.keystroke.modifiers;
     if !(modifiers.control || modifiers.platform) || modifiers.alt {
@@ -212,7 +211,7 @@ impl RichTextField {
         }
     }
 
-    /// Switches `format` for the selection as one undo step (`applyFormat`) and keeps the focus in the editor.
+    /// Switches `format` for the selection as one undo step and keeps the focus in the editor.
     fn apply(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled {
             return;
@@ -235,7 +234,7 @@ impl RichTextField {
             let name = format_name(format);
             let id = SharedString::from(format!("richtext-{}", format_key(format)));
             let this = cx.entity().downgrade();
-            // `size="icon-sm"`: `size-7 rounded-md text-base`; the group rounds its last button `rounded-r-lg`.
+            // A 28 px icon button in `text::BASE`; the group rounds its last button's outer corners.
             let button = outline(id, !self.disabled)
                 .size(space(7.0))
                 .p_0()
@@ -277,20 +276,19 @@ impl Focusable for RichTextField {
     }
 }
 
-/// The editor's height (`h-72`), also the least the grip leaves it: it only makes the box taller.
+/// The editor's height, also the least the grip leaves it: it only makes the box taller.
 const HEIGHT: Pixels = px(288.0);
 
 impl RichTextField {
-    /// The disabled field's text: a paragraph in place of the editor, as it shows the text (markers faint) in
-    /// `text-fg-2`, with the editor's padding (`px-2.5 py-2`), scrolling where it is longer than the box (with the hover
-    /// scrollbar of a scroll area, [`HoverBar`], and the gliding wheel). Like the
-    /// text of a disabled `<textarea>` it can be selected and copied, but takes no focus and shows no caret. Announced
-    /// as a disabled text input with the text as its value, as the still box of a disabled text input
+    /// The disabled field's text: a paragraph in place of the editor, as it shows the text (markers faint) in `fg_2`,
+    /// with the editor's padding, scrolling where it is longer than the box (with the hover scrollbar of a scroll area,
+    /// [`HoverBar`], and the gliding wheel). It can be selected and copied, but takes no focus and shows no caret.
+    /// Announced as a disabled text input with the text as its value, as the still box of a disabled text input
     /// ([`super::text_input`]).
     fn paragraph(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let value = self.editor.read(cx).value();
         let content = if value.is_empty() {
-            // `placeholder:text-dim`.
+            // The placeholder in `dim`.
             div().text_color(rgb(color::DIM)).child(self.placeholder.clone()).into_any_element()
         } else {
             SelectableText::new("rich-text-paragraph-text", value.clone())

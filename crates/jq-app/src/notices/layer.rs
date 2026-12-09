@@ -1,5 +1,5 @@
-//! The notices' layer (`Notices.svelte`): a column at the bottom right, above everything (also above a dialog, which
-//! an error often comes from), the newest at the bottom.
+//! The notices' layer: a column at the bottom right, above everything (also above a dialog, which an error often comes
+//! from), the newest at the bottom.
 //!
 //! Differences: the text cannot be selected (GPUI's text has no selection; gpui-component's selectable `TextView`
 //! reads markdown, which would change what a path or an error says).
@@ -18,9 +18,9 @@ use crate::widgets::{button, icon, link};
 
 /// Above tooltips (200), menus and dialogs.
 const PRIORITY: usize = 300;
-/// `w-[min(420px,calc(100%-40px))]`.
+/// The notices' width, at most the window less 40 px.
 const WIDTH: f32 = 420.0;
-/// `right-5`, and `bottom-14` (over the footer).
+/// The distance from the window's right edge, and from its bottom (over the footer).
 const RIGHT: f32 = 20.0;
 const BOTTOM: f32 = 56.0;
 

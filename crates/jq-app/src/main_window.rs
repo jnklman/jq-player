@@ -1,12 +1,9 @@
-//! The main window's size and place between runs, as the Tauri app keeps them with its window-state plugin
-//! (`WINDOW_STATE` in `app/src-tauri/src/lib.rs`: size, place, maximized, full screen). Kept in [`FILE`] in the config
-//! folder, not in the Tauri app's `.window-state.json` (another format, in device pixels; both programs may be
-//! installed side by side). A place no longer on any screen (a second screen gone) is dropped for the default: the
-//! window in the middle of the main screen.
+//! The main window's size and place between runs: size, place, maximized, full screen. Kept in [`FILE`] in the config
+//! folder. A place no longer on any screen (a second screen gone) is dropped for the default: the window in the middle
+//! of the main screen.
 //!
 //! Stored once the window stays still for a moment ([`SAVE_DELAY`]) through the settings' writer, off the UI thread,
-//! and before the program ends ([`flush`]). A place that cannot be stored is not worth a notice (the Tauri app
-//! ignores it too).
+//! and before the program ends ([`flush`]). A place that cannot be stored is not worth a notice.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,9 +14,9 @@ use serde::{Deserialize, Serialize};
 
 /// The file in the config folder.
 pub const FILE: &str = "main-window.json";
-/// The window's size on the first run (`tauri.conf.json`).
+/// The window's size on the first run.
 pub const DEFAULT_SIZE: (f32, f32) = (1440.0, 900.0);
-/// The smallest the window gets (`tauri.conf.json`).
+/// The smallest the window gets.
 pub const MIN_SIZE: (f32, f32) = (900.0, 600.0);
 /// A move or resize is stored once it stays still this long, so dragging the window stores once.
 const SAVE_DELAY: Duration = Duration::from_millis(400);

@@ -1,11 +1,10 @@
-//! The popover under the show's name (`Header.svelte`'s `Popover.Content` `w-80`, filled by `ShowMenu.svelte`):
-//! settings of the open show. Its name (renamed with Enter or the check button) and folder, the show-mode lock; the
-//! setup rows (outputs, devices, stopwatches with their counts); what a starting cue does to the others; how cue
-//! numbers read; the level limits; normalization; tidying the media folder. Every change is an edit of the show, sent at once; show mode
-//! locks all but the lock.
+//! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
+//! folder, the show-mode lock; the setup rows (outputs, devices, stopwatches with their counts); what a starting cue
+//! does to the others; how cue numbers read; the level limits; normalization; tidying the media folder. Every change is
+//! an edit of the show, sent at once; show mode locks all but the lock.
 //!
-//! The setup rows open their dialogs (outputs, devices, stopwatches); "clean up media folder" and new level limits
-//! that would change cues ask first (`QuestionDialog`).
+//! The setup rows open their dialogs (outputs, devices, stopwatches); "clean up media folder" and new level limits that
+//! would change cues ask first ([`crate::dialogs::question`]).
 
 use crate::widgets::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -58,14 +57,14 @@ impl Focusable for ShowMenu {
     }
 }
 
-/// The name may be changed to `typed`: not in show mode, not empty, not the same (`canRename`).
+/// The name may be changed to `typed`: not in show mode, not empty, not the same.
 pub fn can_rename(typed: &str, current: &str, locked: bool) -> bool {
     let typed = typed.trim();
     !locked && !typed.is_empty() && typed != current
 }
 
-/// The question before new level limits change cues (`setLevelLimits`): which cues are lowered to the new maximum and
-/// which fall silent, six named at most each. `None` when no cue changes. Answer 1 applies.
+/// The question before new level limits change cues: which cues are lowered to the new maximum and which fall silent,
+/// six named at most each. `None` when no cue changes. Answer 1 applies.
 pub fn limits_question(store: &Store, limits: LevelLimits, changes: &LevelChanges) -> Option<Ask> {
     let names = |ids: &[CueId]| {
         let labels: Vec<String> = ids
@@ -185,8 +184,8 @@ impl ShowMenu {
         }
     }
 
-    /// `setLevelLimits`: applied at once when no cue changes by it; otherwise it asks first, naming the cues that
-    /// would be lowered or silenced. Cancelled or refused, the fields show the limits again.
+    /// Sets the level limits, at once when no cue changes by it; otherwise it asks first, naming the cues that would be
+    /// lowered or silenced. Cancelled or refused, the fields show the limits again.
     fn set_limits(&mut self, limits: LevelLimits, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let answer = store.read(cx).request(|reply| Request::CheckLevelLimits(limits, reply), cx);
@@ -220,7 +219,7 @@ impl ShowMenu {
         .detach();
     }
 
-    /// "Clean up media folder" (`cleanMediaFolder`): the popover closes, the rest asks in dialogs.
+    /// "Clean up media folder": the popover closes, the rest asks in dialogs.
     fn clean_media(&mut self, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
         let store = self.store.clone();
@@ -275,13 +274,13 @@ impl ShowMenu {
             .into_any_element()
     }
 
-    /// A section below a line (`border-t border-line pt-3`).
+    /// A section below a line in `line`.
     fn section(gap: f32) -> gpui_kit::Div {
         div().flex().flex_col().gap(space(gap)).border_t_1().border_color(rgb(color::LINE)).pt(space(3.0))
     }
 
-    /// A row that opens a dialog (`row` snippet: a ghost button `justify-start px-2 text-fg` with its icon, a count
-    /// and a caret, or the lock where show mode keeps it shut). The caller makes a click open it ([`Self::open`]).
+    /// A row that opens a dialog (a ghost button in `fg`, its content at the start, with its icon, a count and a caret,
+    /// or the lock where show mode keeps it shut). The caller makes a click open it ([`Self::open`]).
     fn row(
         id: &'static str,
         glyph: Icon,
@@ -314,7 +313,7 @@ impl ShowMenu {
         )
     }
 
-    /// `openDialog`: the menu closes, the dialog opens.
+    /// Opens a dialog: the menu closes, the dialog opens.
     fn open(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
         self.store.update(cx, |store, cx| store.open_dialog(kind, cx));

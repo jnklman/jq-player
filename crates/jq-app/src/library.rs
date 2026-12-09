@@ -1,7 +1,7 @@
-//! Cue libraries in the UI (`lib/library.svelte.ts`): the libraries offered when adding cues, a preset's parameter
-//! values, titles and checks, and the search over presets. The libraries live in this process
-//! ([`jq_backend::library::Libraries`], shared with the show thread), so a library is read at once where the web UI
-//! loads it first. Texts come in several languages ([`Text`]): the current one, else English, else the first.
+//! Cue libraries in the UI: the libraries offered when adding cues, a preset's parameter values, titles and checks, and
+//! the search over presets. The libraries live in this process ([`jq_backend::library::Libraries`], shared with the
+//! show thread), so a library is read at once. Texts come in several languages ([`Text`]): the current one, else
+//! English, else the first.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ pub fn localized(text: &Text) -> String {
     text.get(lang()).to_owned()
 }
 
-/// The ids of the libraries offered when adding cues: readable, in use, enabled (`offeredIds`).
+/// The ids of the libraries offered when adding cues: readable, in use, enabled.
 pub fn offered_ids(view: Option<&LibrariesView>) -> Vec<Uuid> {
     view.map_or_else(Vec::new, |view| {
         view.libraries
@@ -47,7 +47,7 @@ pub fn loaded(libraries: &Libraries, ids: &[Uuid]) -> Vec<Arc<Library>> {
     ids.iter().filter_map(|&id| libraries.library(id)).collect()
 }
 
-/// The preset's parameters: `given` where set, defaults for the rest (`paramValues`).
+/// The preset's parameters: `given` where set, defaults for the rest.
 pub fn param_values(preset: &Preset, given: &Values) -> Values {
     preset
         .params
@@ -59,8 +59,8 @@ pub fn param_values(preset: &Preset, given: &Values) -> Values {
         .collect()
 }
 
-/// A preset's title with `values` filled in, in the current language (`presetTitle`); the title as written where it
-/// cannot be filled in.
+/// A preset's title with `values` filled in, in the current language; the title as written where it cannot be filled
+/// in.
 pub fn preset_title(preset: &Preset, values: &Values) -> String {
     let filled = jq_library::title_text(preset, values);
     if filled.0.is_empty() { localized(&preset.title) } else { filled.get(lang()).to_owned() }
@@ -73,7 +73,7 @@ pub fn preset_title_in(preset: &Preset, lang: &str) -> String {
     if filled.0.is_empty() { preset.title.get(lang).to_owned() } else { filled.get(lang).to_owned() }
 }
 
-/// Why a parameter's value cannot be used, as inserting checks it; `None` if it can (`paramProblem`).
+/// Why a parameter's value cannot be used, as inserting checks it; `None` if it can.
 pub fn param_problem(param: &Param, value: Option<&ParamValue>) -> Option<ParamProblem> {
     let value = value.cloned().unwrap_or_else(|| param.kind.default_value());
     jq_library::value_problem(&param.kind, &value)
@@ -84,7 +84,7 @@ pub fn problem_count(preset: &Preset, values: &Values) -> usize {
     preset.params.iter().filter(|param| param_problem(param, values.get(&param.id)).is_some()).count()
 }
 
-/// What a parameter's problem says under its field (`problemText` of `PresetParams.svelte`).
+/// What a parameter's problem says under its field.
 pub fn problem_text(problem: &ParamProblem) -> String {
     use crate::format::number;
     match problem {
@@ -112,7 +112,7 @@ impl Entry {
         &self.library.presets[self.index]
     }
 
-    /// `keyOf`.
+    /// The key the preset is known by.
     pub fn key(&self) -> PresetKey {
         PresetKey { library: self.library.id, preset: self.preset().id.clone() }
     }
@@ -138,14 +138,14 @@ impl Entry {
     }
 }
 
-/// Every preset of the given libraries, in library and file order (`entriesOf`).
+/// Every preset of the given libraries, in library and file order.
 pub fn entries_of(list: &[Arc<Library>]) -> Vec<Entry> {
     list.iter()
         .flat_map(|library| (0..library.presets.len()).map(|index| Entry { library: library.clone(), index }))
         .collect()
 }
 
-/// The entries for `keys` that are loaded, in the order of `keys` (`entriesFor`).
+/// The entries for `keys` that are loaded, in the order of `keys`.
 pub fn entries_for(keys: &[PresetKey], list: &[Arc<Library>]) -> Vec<Entry> {
     keys.iter()
         .filter_map(|key| {
@@ -192,7 +192,7 @@ pub fn normalize(text: &str) -> String {
 }
 
 /// What the search looks through for a preset: titles, descriptions, keywords, category and library name, in the
-/// current language and English, and the cue type (`searchText`).
+/// current language and English, and the cue type.
 fn search_text(entry: &Entry, lang: &str) -> String {
     let preset = entry.preset();
     let category = preset
@@ -241,7 +241,7 @@ pub fn choices(param: &Param) -> Vec<(ParamValue, String)> {
     }
 }
 
-/// A file name for a library: its name in letters, digits and "-", lower case (`libraryFileName`).
+/// A file name for a library: its name in letters, digits and "-", lower case.
 pub fn library_file_name(name: &str) -> String {
     let mut base = String::new();
     for c in normalize(name).chars() {
@@ -255,7 +255,7 @@ pub fn library_file_name(name: &str) -> String {
     format!("{}.{}", if base.is_empty() { "library" } else { base }, jq_library::EXTENSION)
 }
 
-/// A copy's name in `lang` (`translateCopy`): "<name> (own copy)" in the languages the program has, else "<name> (2)".
+/// A copy's name in `lang`: "\<name\> (own copy)" in the languages the program has, else "\<name\> (2)".
 fn copy_name(name: &str, lang: &str) -> String {
     let known = jq_i18n::Lang::from_code(lang).filter(|known| known.code() == lang);
     match known {
@@ -269,7 +269,7 @@ fn library_filter() -> Filter {
     Filter { name: t!("library.file_type"), extensions: &[jq_library::EXTENSION] }
 }
 
-/// Picks a library file and shows it to be installed (`pickLibraryFile`).
+/// Picks a library file and shows it to be installed.
 pub fn pick_library_file(store: &Entity<Store>, window: &Window, cx: &mut App) {
     let pick = Pick { title: None, filter: Some(library_filter()), start: None };
     let picked = pick::files(store, pick, false, window, cx);
@@ -282,8 +282,8 @@ pub fn pick_library_file(store: &Entity<Store>, window: &Window, cx: &mut App) {
     .detach();
 }
 
-/// Picks where to export library `id` (named `name`, in English) and writes it there, off the UI thread
-/// (`exportLibrary`); a failure is an error notice.
+/// Picks where to export library `id` (named `name`, in English) and writes it there, off the UI thread; a failure is
+/// an error notice.
 pub fn export_library(store: &Entity<Store>, id: Uuid, name: &str, window: &Window, cx: &mut App) {
     let Some(libraries) = store.read(cx).libraries().cloned() else {
         return;
@@ -303,8 +303,7 @@ pub fn export_library(store: &Entity<Store>, id: Uuid, name: &str, window: &Wind
     .detach();
 }
 
-/// Makes a new library of the operator's own named "My presets" (`newLibrary`); its id, `None` if refused (an error
-/// notice).
+/// Makes a new library of the operator's own named "My presets"; its id, `None` if refused (an error notice).
 pub fn new_library(store: &Entity<Store>, cx: &mut App) -> Option<Uuid> {
     let name = Text([(lang().to_owned(), t!("library.my_presets"))].into());
     let mut made = None;
@@ -320,8 +319,8 @@ pub fn new_library(store: &Entity<Store>, cx: &mut App) -> Option<Uuid> {
     made
 }
 
-/// Copies library `id` as one of the operator's own, its name marked as a copy in each language (`copyLibrary`);
-/// the copy's id, `None` if refused (an error notice).
+/// Copies library `id` as one of the operator's own, its name marked as a copy in each language; the copy's id, `None`
+/// if refused (an error notice).
 pub fn copy_library(store: &Entity<Store>, id: Uuid, name: &Text, cx: &mut App) -> Option<Uuid> {
     let copied = Text(name.0.iter().map(|(lang, text)| (lang.clone(), copy_name(text, lang))).collect());
     let mut made = None;
@@ -337,8 +336,7 @@ pub fn copy_library(store: &Entity<Store>, id: Uuid, name: &Text, cx: &mut App) 
     made
 }
 
-/// Opens the libraries folder in the file manager, made first if it is not there (`openLibraryFolder`); a failure
-/// is an error notice.
+/// Opens the libraries folder in the file manager, made first if it is not there; a failure is an error notice.
 pub fn open_library_folder(store: &Entity<Store>, cx: &mut App) {
     let dir =
         store.read(cx).libraries().and_then(|libraries| libraries.dir().map(std::path::Path::to_path_buf));
@@ -357,8 +355,8 @@ pub fn open_library_folder(store: &Entity<Store>, cx: &mut App) {
     }
 }
 
-/// Asks whether to remove an installed library (by id, or a file that cannot be read by its name) and removes it
-/// (`remove` of `LibraryTab.svelte`); a refusal is an error notice.
+/// Asks whether to remove an installed library (by id, or a file that cannot be read by its name) and removes it a
+/// refusal is an error notice.
 pub fn remove_library(store: &Entity<Store>, summary: &LibrarySummary, cx: &mut App) {
     let name = if summary.id.is_some() { localized(&summary.name) } else { summary.file.clone() };
     let question = Ask {

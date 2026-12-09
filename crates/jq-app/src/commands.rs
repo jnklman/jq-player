@@ -1,7 +1,7 @@
-//! What the operator does to the cue list, shared by the toolbar and the keys (`app/src/lib/commands.ts`): one
-//! function per command, so a button and its shortcut do the same, the selection afterwards included. Each sends
-//! an edit through [`Store::edit`] and, where the web UI does, selects what came out once its view has arrived.
-//! Sound and playlist cues (adding, another file, more items) pick their files first ([`crate::media::pick_audio`]).
+//! What the operator does to the cue list, shared by the toolbar and the keys: one function per command, so a button
+//! and its shortcut do the same, the selection afterwards included. Each sends an edit through [`Store::edit`] and,
+//! where it helps, selects what came out once its view has arrived. Sound and playlist cues (adding, another file, more
+//! items) pick their files first ([`crate::media::pick_audio`]).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ fn select_and_reveal(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) 
     }
 }
 
-/// Copies the selection onto the backend's clipboard (`copyCues`).
+/// Copies the selection onto the backend's clipboard.
 pub fn copy(store: &mut Store, cx: &mut Context<Store>) {
     let ids = store.selected();
     if !ids.is_empty() {
@@ -43,7 +43,7 @@ pub fn copy(store: &mut Store, cx: &mut Context<Store>) {
     }
 }
 
-/// Cuts (`cut`) or deletes the selection; the cue taking the first one's place is selected (`removeCues`).
+/// Cuts (`cut`) or deletes the selection; the cue taking the first one's place is selected.
 pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     let ids = store.selected();
     let Some(&first) = ids.first() else {
@@ -67,15 +67,14 @@ pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     );
 }
 
-/// Pastes after the last selected cue (or at the end) and selects what was pasted; `linked` makes the copies
-/// instances of their originals (`pasteCues`).
+/// Pastes after the last selected cue (or at the end) and selects what was pasted; `linked` makes the copies instances
+/// of their originals.
 pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     let after = store.selected().last().copied();
     paste_and_select(store, EditOp::Paste { after, linked }, cx);
 }
 
-/// Replaces the selected cues with the clipboard; `swap` puts the replaced ones on the clipboard
-/// (`pasteOverCues`).
+/// Replaces the selected cues with the clipboard; `swap` puts the replaced ones on the clipboard.
 pub fn paste_over(store: &mut Store, swap: bool, cx: &mut Context<Store>) {
     let ids = store.selected();
     if !ids.is_empty() {
@@ -95,7 +94,7 @@ fn paste_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
     );
 }
 
-/// The cue right after `id` in its list, also inside groups (`cueAfter`): where a duplicate puts its copy.
+/// The cue right after `id` in its list, also inside groups: where a duplicate puts its copy.
 fn cue_after(list: &[Cue], id: CueId) -> Option<CueId> {
     if let Some(at) = list.iter().position(|cue| cue.id == id) {
         return list.get(at + 1).map(|cue| cue.id);
@@ -106,8 +105,7 @@ fn cue_after(list: &[Cue], id: CueId) -> Option<CueId> {
     })
 }
 
-/// Duplicates the selected cue; `linked`: the copy is an instance of it. A copy in the main list is selected
-/// (`duplicateCue`).
+/// Duplicates the selected cue; `linked`: the copy is an instance of it. A copy in the main list is selected.
 pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     let Some(id) = store.selection.selected else {
         return;
@@ -126,8 +124,8 @@ pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     );
 }
 
-/// Duplicates the cue `id` inside its list, leaving the selection as it is (`duplicateCue` of a group's cue): the
-/// copy's id once the show has it, `None` if refused.
+/// Duplicates the cue `id` inside its list (a group's cue), leaving the selection as it is: the copy's id once the show
+/// has it, `None` if refused.
 pub fn duplicate_cue(
     store: &mut Store,
     id: CueId,
@@ -152,8 +150,8 @@ fn selected_cues(store: &Store) -> Vec<&Cue> {
     show.all_cues().into_iter().filter(|cue| store.selection.contains(cue.id)).collect()
 }
 
-/// The cue whose settings linking the selection would take (the selected one), if the selection can be linked:
-/// several cues of its type, no groups or scenes (`linkSource`).
+/// The cue whose settings linking the selection would take (the selected one), if the selection can be linked: several
+/// cues of its type, no groups or scenes.
 pub fn link_source(store: &Store) -> Option<&Cue> {
     let cues = selected_cues(store);
     let source = cues.iter().copied().find(|cue| Some(cue.id) == store.selection.selected)?;
@@ -164,7 +162,7 @@ pub fn link_source(store: &Store) -> Option<&Cue> {
     cues.iter().all(|cue| cue.kind.type_name() == kind).then_some(source)
 }
 
-/// Whether the selected cue can be linked (`canLink`): groups and scene markers cannot.
+/// Whether the selected cue can be linked: groups and scene markers cannot.
 pub fn can_link(store: &Store) -> bool {
     let selected = store.selection.selected.and_then(|id| store.show.as_ref()?.cue(id));
     selected.is_some_and(|cue| !matches!(cue.kind, CueKind::Group(_) | CueKind::Scene(_)))
@@ -175,7 +173,7 @@ pub fn any_linked(store: &Store) -> bool {
     selected_cues(store).iter().any(|cue| cue.link.is_some())
 }
 
-/// The selected cues take the settings of the link source (`linkCues`).
+/// The selected cues take the settings of the link source.
 pub fn link(store: &mut Store, cx: &mut Context<Store>) {
     let Some(source) = link_source(store).map(|cue| cue.id) else {
         return;
@@ -184,7 +182,7 @@ pub fn link(store: &mut Store, cx: &mut Context<Store>) {
     store.edit(EditOp::LinkCues { source, ids }, |_, _| {}, cx);
 }
 
-/// `unlinkCues()`: the selected cues.
+/// Unlinks the selected cues.
 pub fn unlink(store: &mut Store, cx: &mut Context<Store>) {
     let ids = store.selected();
     unlink_cues(store, ids, cx);
@@ -212,8 +210,8 @@ pub fn renumber(store: &mut Store, cx: &mut Context<Store>) {
     store.edit(EditOp::Renumber, |_, _| {}, cx);
 }
 
-/// What grouping offers for the selection (`groupAction`): a single group is dissolved, anything else grouped;
-/// disabled with nothing selected or a scene marker or group among several.
+/// What grouping offers for the selection: a single group is dissolved, anything else grouped; disabled with nothing
+/// selected or a scene marker or group among several.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grouping {
     pub ungroup: bool,
@@ -232,7 +230,7 @@ pub fn grouping(store: &Store) -> Grouping {
     Grouping { ungroup: false, enabled }
 }
 
-/// Groups the selection or dissolves the single group; what comes out is selected (`toggleGroup`).
+/// Groups the selection or dissolves the single group; what comes out is selected.
 pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     let Grouping { ungroup, enabled } = grouping(store);
     if !enabled {
@@ -284,8 +282,8 @@ pub enum Add {
     Midi,
 }
 
-/// Adds a cue after the selected one (or at the end), selects it and shows it (`addCueAndSelect`). A control cue
-/// acts on the selected cues if several are, else on the entry before it.
+/// Adds a cue after the selected one (or at the end), selects it and shows it. A control cue acts on the selected cues
+/// if several are, else on the entry before it.
 pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
     if let Some(index) = place_after_selection(store) {
         add_at(store, what, index, cx);
@@ -307,8 +305,8 @@ pub struct Place {
     pub group: Option<CueId>,
 }
 
-/// The edit that adds `what` at `place` (`addOp`); `None` for a group or scene marker inside a group. `targets`: the
-/// cues a control cue acts on (in the main list only).
+/// The edit that adds `what` at `place`; `None` for a group or scene marker inside a group. `targets`: the cues a
+/// control cue acts on (in the main list only).
 pub fn add_op(what: Add, place: Place, targets: Option<Vec<CueId>>) -> Option<EditOp> {
     let Place { index, group } = place;
     Some(match what {
@@ -326,7 +324,7 @@ pub fn add_op(what: Add, place: Place, targets: Option<Vec<CueId>>) -> Option<Ed
     })
 }
 
-/// Group and scene markers go only into the main list (`mainListOnly`).
+/// Group and scene markers go only into the main list.
 pub fn main_list_only(what: Add) -> bool {
     matches!(what, Add::Group | Add::Scene)
 }
@@ -353,8 +351,8 @@ pub enum Adding {
     Files(Files),
 }
 
-/// Adds a cue at `place` (`addCue`), leaving the selection as it is; the task ends with the new cue's id once the
-/// show has it, `None` if nothing was added (cancelled, refused). Sound and playlist cues pick their files first.
+/// Adds a cue at `place`, leaving the selection as it is; the task ends with the new cue's id once the show has it,
+/// `None` if nothing was added (cancelled, refused). Sound and playlist cues pick their files first.
 pub fn add_cue(
     store: &Entity<Store>,
     what: Adding,
@@ -387,7 +385,7 @@ pub fn add_cue(
     })
 }
 
-/// Opens the library dialog to add a cue after the selection (`openLibrary`).
+/// Opens the library dialog to add a cue after the selection.
 pub fn open_library(store: &mut Store, cx: &mut Context<Store>) {
     if let Some(index) = place_after_selection(store) {
         open_library_at(store, index, cx);
@@ -399,8 +397,8 @@ pub fn open_library_at(store: &mut Store, index: Option<usize>, cx: &mut Context
     store.open_dialog(crate::dialogs::DialogKind::Library(Place { index, group: None }), cx);
 }
 
-/// Opens the dialog to save cue `id` as a preset of one of the operator's own libraries (`savePresetFrom`), where
-/// the cue can become one ([`crate::preset_draft::can_save_as_preset`]).
+/// Opens the dialog to save cue `id` as a preset of one of the operator's own libraries, where the cue can become one
+/// ([`crate::preset_draft::can_save_as_preset`]).
 pub fn save_preset_from(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
     let can = store.show.as_ref().is_some_and(|show| crate::preset_draft::can_save_as_preset(show.cue(id)));
     if can {
@@ -408,8 +406,8 @@ pub fn save_preset_from(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
     }
 }
 
-/// Adds a cue from a library preset with `params` at `place` (`addPreset`), selects it and scrolls it into view;
-/// `done` runs once the show has it (`true`) or the edit was refused (`false`, shown as an error notice).
+/// Adds a cue from a library preset with `params` at `place`, selects it and scrolls it into view; `done` runs once the
+/// show has it (`true`) or the edit was refused (`false`, shown as an error notice).
 pub fn add_preset(
     store: &mut Store,
     key: jq_backend::library::PresetKey,
@@ -477,8 +475,7 @@ fn add_into_then<F: FnOnce(&mut App) + 'static>(
     async move { added.recv().await.ok().flatten() }
 }
 
-/// Where new cues go in the main list (`placeAfterSelection`): after the selected cue, else at the end; `None`
-/// without a show.
+/// Where new cues go in the main list: after the selected cue, else at the end; `None` without a show.
 pub fn place_after_selection(store: &Store) -> Option<Option<usize>> {
     let show = store.show.as_ref()?;
     Some(Some(
@@ -486,8 +483,7 @@ pub fn place_after_selection(store: &Store) -> Option<Option<usize>> {
     ))
 }
 
-/// Where new cues go in the main list (`placeBeforeSelection`): before the selected cue, else at the end; `None`
-/// without a show.
+/// Where new cues go in the main list: before the selected cue, else at the end; `None` without a show.
 pub fn place_before_selection(store: &Store) -> Option<Option<usize>> {
     let show = store.show.as_ref()?;
     Some(Some(store.selection.selected.and_then(|id| show.position(id)).unwrap_or(show.cues().len())))
@@ -518,8 +514,8 @@ pub enum Files {
     Playlist,
 }
 
-/// Picks audio files and adds a sound cue for each, or one playlist, after the selection (`addCueAndSelect` with
-/// `sound` or `playlist`); the first new cue is selected and shown.
+/// Picks audio files and adds a sound cue for each, or one playlist, after the selection; the first new cue is selected
+/// and shown.
 pub fn add_files(store: &Entity<Store>, files: Files, window: &Window, cx: &mut App) {
     if let Some(index) = place_after_selection(store.read(cx)) {
         add_files_at(store, files, index, window, cx);
@@ -550,9 +546,9 @@ pub fn add_files_at(
     .detach();
 }
 
-/// Adds a sound cue for each audio file dropped onto a list at `place` (`addDroppedAudio`): the others are left out
-/// with a warning; files outside the media folder are offered to be copied in, as picked ones are. Dropped onto the
-/// main list, the first new cue is selected and shown; the task ends with its id (`None`: nothing added).
+/// Adds a sound cue for each audio file dropped onto a list at `place`: the others are left out with a warning; files
+/// outside the media folder are offered to be copied in, as picked ones are. Dropped onto the main list, the first new
+/// cue is selected and shown; the task ends with its id (`None`: nothing added).
 pub fn add_dropped_audio(
     store: &Entity<Store>,
     paths: Vec<PathBuf>,
@@ -603,7 +599,7 @@ pub fn new_number(show: &ShowModel, group: Option<CueId>, at: usize) -> Option<S
     jq_show::new_numbers(list, &prefix, at, 1, &taken, show.view.show.numbering).pop()
 }
 
-/// Picks files and appends them to a playlist cue (`addToPlaylist`).
+/// Picks files and appends them to a playlist cue.
 pub fn add_to_playlist(store: &Entity<Store>, id: CueId, window: &Window, cx: &mut App) {
     let picked = pick_audio(store, true, window, cx);
     let store = store.clone();
@@ -633,8 +629,8 @@ fn retitles_by_itself(cue: &Cue) -> bool {
             || Lang::ALL.iter().any(|&lang| translate_in(lang, "cue.placeholder_title", &[]) == cue.title))
 }
 
-/// Another file for this sound cue only (`replaceSoundFile`; other cues using the old file keep it); asks whether
-/// the title follows. A placeholder's default title follows without asking.
+/// Another file for this sound cue only (other cues using the old file keep it); asks whether the title follows. A
+/// placeholder's default title follows without asking.
 pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, window: &Window, cx: &mut App) {
     if !matches!(cue.kind, CueKind::Sound(_)) {
         return;
@@ -674,7 +670,7 @@ pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, window: &Window, cx:
     .detach();
 }
 
-/// Another file for item `item` of a playlist (`replacePlaylistFile`; other cues using the old file keep it).
+/// Another file for item `item` of a playlist (other cues using the old file keep it).
 pub fn replace_playlist_file(store: &Entity<Store>, id: CueId, item: usize, window: &Window, cx: &mut App) {
     let picked = pick_audio(store, false, window, cx);
     let store = store.clone();
@@ -691,7 +687,7 @@ pub fn replace_playlist_file(store: &Entity<Store>, id: CueId, item: usize, wind
     .detach();
 }
 
-/// Selects every cue of the main list (`selectEveryCue`).
+/// Selects every cue of the main list.
 pub fn select_every_cue(store: &mut Store, cx: &mut Context<Store>) {
     let ids: Vec<CueId> =
         store.show.as_ref().map_or_else(Vec::new, |show| show.cues().iter().map(|cue| cue.id).collect());

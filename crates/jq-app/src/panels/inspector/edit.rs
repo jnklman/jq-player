@@ -1,6 +1,6 @@
-//! What the inspector edits (`app/src/lib/cueEdit.ts` and the edit model of `InspectorBody.svelte`): one cue (a
-//! draft of it) or several selected cues. The fields read and write through a [`CueEdit`], so the same fields serve
-//! both; with several cues a field shows "mixed" ([`Shared::Mixed`]) where their values differ.
+//! What the inspector edits: one cue (a draft of it) or several selected cues. The fields read and write through a
+//! [`CueEdit`], so the same fields serve both; with several cues a field shows "mixed" ([`Shared::Mixed`]) where their
+//! values differ.
 //!
 //! The model only decides; what it asks for ([`Outcome`]) the inspector's body sends: one cue's change as
 //! `update_cue` (a refusal puts the draft back, [`CueEdit::refused`]), several cues' as `update_cues`, a change
@@ -28,7 +28,7 @@ pub enum Shared<T> {
 }
 
 impl<T> Shared<T> {
-    /// `isMixed`.
+    /// Whether the cues' values differ.
     pub fn is_mixed(&self) -> bool {
         matches!(self, Shared::Mixed)
     }

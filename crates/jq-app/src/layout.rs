@@ -1,7 +1,6 @@
-//! Layout of the main view, as the web UI keeps it (`app/src/lib/layout.svelte.ts`): panels in nested splits, one
-//! layout for edit and one for show mode, stored with the machine settings (`LocalSettings.layout`, `{ edit, show
-//! }`) in the same form, so both frontends read each other's. Each panel is in exactly one place: the tree,
-//! `hidden` or `windows`. Which panels exist is [`PanelId`].
+//! Layout of the main view: panels in nested splits, one layout for edit and one for show mode, stored with the machine
+//! settings (`LocalSettings.layout`, `{ edit, show }`). Each panel is in exactly one place: the tree, `hidden` or
+//! `windows`. Which panels exist is [`PanelId`].
 //!
 //! Panels can be switched off and on again ([`Layout::place`], the layout menu), moved onto another panel
 //! ([`moved`]) or to an edge of the workspace ([`docked`]), the panes of a split resized ([`Layout::resize`]) and the
@@ -409,7 +408,7 @@ impl Layout {
         }
     }
 
-    /// Whether the panel can leave the main window: the main window keeps at least one (`canLeave`).
+    /// Whether the panel can leave the main window: the main window keeps at least one.
     pub fn can_leave(&self, id: PanelId) -> bool {
         self.placement(id) != Placement::Main || without(&self.root, id).is_some()
     }
@@ -453,13 +452,13 @@ impl Layout {
     }
 
     /// The operator moved or resized panel `id`'s window to `rect` (`x`, `y`, `width`, `height`, logical pixels;
-    /// `windowMoved`); whether anything changed.
+    /// whether anything changed.
     pub fn window_moved(&mut self, id: PanelId, rect: [f64; 4]) -> bool {
         let rect = rect.map(Some);
         self.update_window(id, |window| std::mem::replace(&mut window.rect, rect) != rect)
     }
 
-    /// An overlay's opacity, kept between [`MIN_OPACITY`] and 1 (`setOpacity`); whether anything changed.
+    /// An overlay's opacity, kept between [`MIN_OPACITY`] and 1; whether anything changed.
     pub fn set_opacity(&mut self, id: PanelId, opacity: f64) -> bool {
         let opacity = if opacity.is_finite() { opacity.clamp(MIN_OPACITY, 1.0) } else { 1.0 };
         self.update_window(id, |window| std::mem::replace(&mut window.opacity, opacity) != opacity)
@@ -469,7 +468,7 @@ impl Layout {
         self.windows.iter_mut().find(|window| window.panel == id).is_some_and(change)
     }
 
-    /// As stored (`Layout` of `lib/layout.svelte.ts`).
+    /// As stored.
     pub fn to_json(&self) -> Value {
         fn tree(node: &Node) -> Value {
             match node {

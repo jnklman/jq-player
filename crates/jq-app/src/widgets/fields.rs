@@ -1,11 +1,9 @@
-//! Form controls as the web UI's forms draw them: a labelled field (`field` in `lib/ui.ts`: `flex flex-col
-//! items-stretch gap-1 text-xs text-muted-foreground`), a hint (`hint`), the checkbox with its label (`check`:
-//! `flex items-center gap-2 text-[13px] text-fg-2`; `checkbox.svelte`), the select (`SimpleSelect.svelte` over
-//! `select-trigger.svelte`), the text input (`input.svelte`) and the number field (`fields/NumberField.svelte`).
+//! Form controls: a labelled field (its caption above it in `text::XS`, `muted_foreground`), a hint, the checkbox with
+//! its label (13 px, `fg_2`), the select, the text input and the number field.
 //!
-//! The select is the shared dropdown menu ([`super::Menu`]) with radio items under a trigger drawn as shadcn's: the
-//! menu has shadcn's select metrics (`py-1.5 pr-8 pl-3 text-[13px]` items with the check at the right), only its
-//! width is the menu's `min-w-40`, not the trigger's. Inputs are gpui-component's `Input` in the web UI's box.
+//! The select is the shared dropdown menu ([`super::Menu`]) with radio items (13 px, the check at the right) under a
+//! trigger of its own; the menu is at least as wide as the trigger. Inputs are gpui-component's `Input` in the app's
+//! field box.
 
 use std::rc::Rc;
 
@@ -41,15 +39,15 @@ pub fn field(label: impl IntoElement, control: impl IntoElement) -> Div {
         .child(control)
 }
 
-/// A hint under a field (`hint`: `text-xs text-muted-foreground`).
+/// A hint under a field (`text::XS`, `muted_foreground`).
 pub fn hint(text_: impl Into<SharedString>) -> Div {
     div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(text_.into())
 }
 
-/// A checkbox with its label, the whole row one control (as the web UI's `<Label class={check}>` around it):
-/// `size-4 rounded-sm border border-input bg-background`, checked `border-primary bg-primary` with a `size-3` check,
-/// disabled with the box faded (under a [`scrim`]) to [`DISABLED`] (the web UI: 60 %) and the label as it is, the not-allowed cursor over
-/// both. gpui-base's `Checkbox` gives it role, state, name, focus and Enter.
+/// A checkbox with its label, the whole row one control: a 16 px box bordered in `input` on `background`, checked
+/// filled with `primary` and a 12 px check; disabled with the box faded (under a [`scrim`]) to [`DISABLED`](crate::theme::DISABLED) and the
+/// label as it is, the not-allowed cursor over both. gpui-base's `Checkbox` gives it role, state, name, focus and
+/// Enter.
 pub fn checkbox(
     id: impl Into<ElementId>,
     checked: bool,
@@ -104,8 +102,7 @@ pub fn checkbox_with(
 }
 
 /// The element of [`checkbox`]: gpui-base's, with a focus handle of its own that scrolls it into view
-/// ([`reveal_focus`]), and the focus ring around the box (the web UI's focusable element; `:focus-visible`, 1 px
-/// outside its border).
+/// ([`reveal_focus`]), and the focus ring around the box (1 px outside its border).
 #[derive(IntoElement)]
 pub struct Check {
     id: ElementId,
@@ -137,7 +134,7 @@ impl RenderOnce for Check {
     }
 }
 
-/// An entry of a [`select`] (`Option` of `lib/options.ts`).
+/// An entry of a [`select`].
 #[derive(Clone)]
 pub struct Choice<T> {
     pub value: T,
@@ -151,7 +148,7 @@ impl<T> Choice<T> {
     }
 }
 
-/// `withMissing`: a value the choices lack (a host no longer offered) is kept as a choice of its own, under `label`.
+/// The choices with a value they lack (a host no longer offered) kept as a choice of its own, under `label`.
 pub fn with_missing<T: PartialEq + Clone>(
     mut choices: Vec<Choice<T>>,
     value: Option<&T>,
@@ -165,11 +162,10 @@ pub fn with_missing<T: PartialEq + Clone>(
     choices
 }
 
-/// A select (`SimpleSelect`): the chosen entry's label in a trigger `min-h-8 w-full justify-between gap-1.5
-/// rounded-lg border border-input bg-background pr-2 pl-2.5 text-sm` with a `size-3.5` caret, disabled in `text-fg-2`;
-/// a click opens the choices, the chosen one checked; picking one calls `on_change`. `name` is its accessible name.
-/// The choices (`min-w-36`, and as wide as the trigger at least) open below the trigger, centred on it and growing
-/// from the middle of their top edge, as bits-ui's `Select.Content` does with its default `align="center"`.
+/// A select: the chosen entry's label in a trigger of the field box with a 14 px caret at its right, disabled in
+/// `fg_2`; a click opens the choices, the chosen one checked; picking one calls `on_change`. `name` is its accessible
+/// name. The choices (at least 144 px, and as wide as the trigger) open below the trigger, centred on it and growing
+/// from the middle of their top edge.
 pub fn select<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<Choice<T>>,
@@ -181,8 +177,8 @@ pub fn select<T: Clone + PartialEq + 'static>(
     select_or(id, choices, Some(value), SharedString::default(), disabled, name, on_change)
 }
 
-/// A [`select`] whose value may be none of the choices (`value=""`): the trigger shows `placeholder` then, in
-/// `text-muted-foreground` (several cues that differ: "mixed").
+/// A [`select`] whose value may be none of the choices: the trigger shows `placeholder` then, in `muted_foreground`
+/// (several cues that differ: "mixed").
 pub fn select_or<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<Choice<T>>,
@@ -256,8 +252,8 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
                 |menu, choice| {
                     let on_change = on_change.clone();
                     let picked = choice.value.clone();
-                    // The chosen one again changes nothing (bits-ui's `Select` ignores it): a handler that builds the
-                    // value anew (a control cue's targets, a jump's mark) would otherwise reset what goes with it.
+                    // The chosen one again changes nothing: a handler that builds the value anew (a control cue's
+                    // targets, a jump's mark) would otherwise reset what goes with it.
                     let current = Some(&choice.value) == value.as_ref();
                     menu.item(
                         MenuItem::new(choice.label.clone())
@@ -276,8 +272,8 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
         .fit_trigger()
 }
 
-/// The box of a text input (`input.svelte`): `min-h-8 w-full rounded-lg border border-input bg-background px-2.5
-/// text-sm`, disabled in `text-fg-2`. Style it like any element; see [`TextBox`].
+/// The box of a text input, the app's field box: at least `space(8)` high and full width, [`radius::LG`], bordered in
+/// `input` on `background`, `text::SM`; disabled in `fg_2`. Style it like any element; see [`TextBox`].
 pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
     TextBox {
         state: state.clone(),
@@ -293,18 +289,17 @@ pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
 /// A text input: gpui-component's `Input` while it can be changed; while disabled, a still box in the input's look
 /// with its value (or placeholder) in it.
 ///
-/// Built by hand for the disabled state: gpui-base draws a disabled input's text, placeholder and suffix at half
-/// their alpha, which no colour given to it can undo, where the web UI's disabled input only turns its text
-/// `text-fg-2` (`disabled:text-fg-2`, a locked inspector or dialog reads at full strength). The still box is what a
-/// disabled `<input>` is: not focusable, its text not selectable (`select-none`), the not-allowed cursor over it,
-/// announced as a disabled text input.
+/// Built by hand for the disabled state: gpui-base draws a disabled input's text, placeholder and suffix at half their
+/// alpha, which no colour given to it can undo, where a disabled field only turns its text `fg_2` (a locked inspector
+/// or dialog reads at full strength). The still box is not focusable, its text not selectable, the not-allowed cursor
+/// over it, announced as a disabled text input.
 #[derive(IntoElement)]
 pub struct TextBox {
     state: Entity<InputState>,
     disabled: bool,
     /// Focusable and selectable, not changeable (`readonly`).
     readonly: bool,
-    /// The input's border and focus border (`border-0` turns both off).
+    /// The input's border and focus border (off: neither).
     bordered: bool,
     style: StyleRefinement,
     label: Option<SharedString>,
@@ -330,7 +325,7 @@ impl TextBox {
         self
     }
 
-    /// Without the border and its focus colour (`border-0`, a filter that is part of its panel).
+    /// Without the border and its focus colour (a filter that is part of its panel).
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.bordered = bordered;
         self
@@ -400,14 +395,14 @@ impl RenderOnce for TextBox {
             .cursor_not_allowed();
         still.style().refine(&self.style);
         still
-            // `disabled:text-fg-2` wins over the field's own colour (the cue number's `text-primary`).
+            // Disabled, `fg_2` wins over the field's own colour (the cue number's `primary`).
             .text_color(rgb(color::FG_2))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    // `placeholder:font-sans placeholder:text-xs placeholder:text-dim`.
+                    // The placeholder in the sans font, `text::XS`, `dim`.
                     .when(value.is_empty(), |this| {
                         this.font_family(crate::theme::font::SANS).text(text::XS).text_color(rgb(color::DIM))
                     })
@@ -420,8 +415,8 @@ impl RenderOnce for TextBox {
     }
 }
 
-/// A field for a whole number written as it is typed (`<Input type="number">` with `liveNumber`): only digits can be
-/// typed into `state`. With [`stepping`] round its box, Up and Down step it.
+/// A field for a whole number written as it is typed: only digits can be typed into `state`. With [`stepping`] round
+/// its box, Up and Down step it.
 pub fn digits_only(state: InputState) -> InputState {
     state.validate(|text_, _| text_.chars().all(|c| c.is_ascii_digit()))
 }
@@ -481,7 +476,7 @@ pub struct TextField {
     value: String,
     disabled: bool,
     mono: bool,
-    /// `text-xs` instead of the input's `text-sm`.
+    /// `text::XS` instead of the input's `text::SM`.
     small: bool,
     readonly: bool,
     placeholder: SharedString,
@@ -526,7 +521,7 @@ impl TextField {
         self.on_change = Some(Rc::new(handler));
     }
 
-    /// The placeholder and whether the text is in the monospaced font (`font-mono`).
+    /// The placeholder and whether the text is in the monospaced font.
     pub fn configure(
         &mut self,
         placeholder: impl Into<SharedString>,
@@ -545,7 +540,7 @@ impl TextField {
         }
     }
 
-    /// A read-only field in `text-xs` (a file's path): it can be focused and its text selected and copied.
+    /// A read-only field in `text::XS` (a file's path): it can be focused and its text selected and copied.
     pub fn read_only_small(&mut self, cx: &mut Context<Self>) {
         if !(self.readonly && self.small) {
             self.readonly = true;
@@ -612,8 +607,8 @@ pub struct NumberSpec {
     pub optional: bool,
 }
 
-/// What an entry `text` in a field of `spec` that showed `value` comes to (`NumberField.svelte`'s `change`):
-/// `Ok(new value)` to send (clamped, rounded), `Err(text)` to show again.
+/// What an entry `text` in a field of `spec` that showed `value` comes to: `Ok(new value)` to send (clamped, rounded),
+/// `Err(text)` to show again.
 pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Option<f64>, String> {
     let shown = || value.map(plain_number).unwrap_or_default();
     match parse_number(text_) {
@@ -630,11 +625,10 @@ pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Opti
 /// (`keys::bind_overlay_keys`), so the field steps with them.
 pub const NUMBER_FIELD: &str = "NumberField";
 
-/// A number field (`NumberField.svelte` with `input.svelte`'s `type="number"`): an input whose entry is sent when
-/// it is left or Enter is pressed (clamped to `min`/`max`, rounded with `integer`; anything not a number puts the
-/// value back), and the step arrows at its right while it is hovered or focused; Up and Down step it as the arrows
-/// do (a number input sends its `change` at once then). The value shown follows [`NumberField::show`] while the
-/// field is not being typed in.
+/// A number field: an input whose entry is sent when it is left or Enter is pressed (clamped to `min`/`max`, rounded
+/// with `integer`; anything not a number puts the value back), and the step arrows at its right while it is hovered or
+/// focused; Up and Down step it as the arrows do, sending at once. The value shown follows [`NumberField::show`] while
+/// the field is not being typed in.
 pub struct NumberField {
     input: Entity<InputState>,
     spec: NumberSpec,
@@ -645,10 +639,10 @@ pub struct NumberField {
     hovered: bool,
     /// After the number, where the arrows are while the field is not focused (`unit`).
     unit: Option<SharedString>,
-    /// Without a unit, the value in `font-mono text-xs` (a mark's time).
+    /// Without a unit, the value in the monospaced font at `text::XS` (a mark's time).
     mono: bool,
     placeholder: SharedString,
-    /// Another height than `h-8` (`h-7` for a small one).
+    /// Another height than `space(8)` (`space(7)` for a small one).
     height: Option<Pixels>,
     /// The text last put into the input (a different one was typed and not yet committed).
     synced: String,
@@ -726,12 +720,12 @@ impl NumberField {
         }
     }
 
-    /// Another height than `h-8` (`h-7`).
+    /// Another height than `space(8)` (e.g. `space(7)`).
     pub fn set_height(&mut self, height: Pixels) {
         self.height = Some(height);
     }
 
-    /// The value in `font-mono text-xs` (a field without a unit).
+    /// The value in the monospaced font at `text::XS` (a field without a unit).
     pub fn set_mono(&mut self, mono: bool, cx: &mut Context<Self>) {
         if self.mono != mono {
             self.mono = mono;
@@ -846,7 +840,7 @@ impl Render for NumberField {
         let unit = self.unit.clone().filter(|_| !shows_arrows).map(|unit| {
             div().pr(space(0.5)).text(text::XS).text_color(rgb(color::DIM)).whitespace_nowrap().child(unit)
         });
-        // The text's `pr-1` before the cell of the unit and the arrows (`grid shrink-0 place-items-center`).
+        // A `space(1)` gap after the text, then the cell of the unit and the arrows, centred.
         let suffix =
             div().flex().flex_none().items_center().justify_center().min_w(space(4.0)).ml(space(1.0));
         div()
@@ -876,9 +870,9 @@ impl Render for NumberField {
                     .pr(space(1.0))
                     .when_some(self.height, |this, height| this.h(height))
                     .when(self.unit.is_some(), |this| {
-                        // The value in `font-mono text-[13px]`; empty, the placeholder in the input's `font-sans
-                        // text-xs` (gpui-base draws a placeholder in the input's own font, and "unchanged" in the
-                        // mono would run into the unit).
+                        // The value monospaced at 13 px; empty, the placeholder in the sans font at `text::XS`
+                        // (gpui-base draws a placeholder in the input's own font, and "unchanged" in the mono would run
+                        // into the unit).
                         let this = this.text_right();
                         if self.input.read(cx).value().is_empty() {
                             this.text(text::XS)
@@ -929,8 +923,8 @@ mod tests {
         }
     }
 
-    /// Tab brings the checkbox's ring round its box (`size-4`, 1 px border, the ring 1 px outside it), and only
-    /// while it has the focus.
+    /// Tab brings the checkbox's ring round its box (16 px, 1 px border, the ring 1 px outside it), and only while it
+    /// has the focus.
     #[gpui_kit::test]
     fn a_checkbox_shows_its_ring_round_the_box(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
@@ -975,8 +969,8 @@ mod tests {
         }
     }
 
-    /// A select's choices open below it centred on it (bits-ui's `align="center"`), so they grow from the middle of
-    /// their top edge, and at least as wide as it: the trigger's width inside their `p-1` and `border`.
+    /// A select's choices open below it centred on it, so they grow from the middle of their top edge, and at least as
+    /// wide as it: the trigger's width inside their padding and border.
     #[gpui_kit::test]
     fn a_selects_choices_open_centred_below_it(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
@@ -1024,7 +1018,7 @@ mod tests {
         }
     }
 
-    /// Picking the chosen one again changes nothing (bits-ui ignores it); another one is passed on.
+    /// Picking the chosen one again changes nothing; another one is passed on.
     #[gpui_kit::test]
     fn picking_the_chosen_one_again_changes_nothing(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
@@ -1260,8 +1254,8 @@ mod tests {
         assert_eq!(selected.as_ref(), "Intro", "Select all");
     }
 
-    /// A save sends what the focused field holds and leaves the focus in it (`commitTyping`): its blur sends nothing
-    /// more, unless more was typed after the save.
+    /// A save sends what the focused field holds and leaves the focus in it: its blur sends nothing more, unless more
+    /// was typed after the save.
     #[gpui_kit::test]
     fn a_save_sends_the_field_and_leaves_the_focus_in_it(cx: &mut gpui_kit::TestAppContext) {
         use std::cell::RefCell;

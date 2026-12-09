@@ -1,5 +1,5 @@
-//! The "Sound" tab of sound and playlist cues (`tabs/SoundTab.svelte`): level and pan, normalization, rate and
-//! pitch. One cue gets sliders that running cues follow while dragged; several cues get number fields.
+//! The "Sound" tab of sound and playlist cues: level and pan, normalization, rate and pitch. One cue gets sliders that
+//! running cues follow while dragged; several cues get number fields.
 
 use gpui_kit::base::ValueMapping;
 use gpui_kit::prelude::*;
@@ -277,9 +277,9 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
     group
 }
 
-/// The level slider: dB on the fader's taper between the show's limits, the bottom silence, back to 0 dB on a
-/// double click (`faderSteps`: every tenth of a dB). Made anew when the limits change; the choice of the number field
-/// is remembered whatever the limits.
+/// The level slider: dB on the fader's taper between the show's limits in tenths of a dB, the bottom silence, back to
+/// 0 dB on a double click. Made anew when the limits change; the choice of the number field is remembered whatever the
+/// limits.
 fn volume_slider(
     label: SharedString,
     limits: LevelLimits,

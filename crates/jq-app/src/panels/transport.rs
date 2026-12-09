@@ -1,11 +1,9 @@
-//! Transport (`app/src/components/Transport.svelte`): GO, the next cue and the global stops, as a panel like any
-//! other.
+//! Transport: GO, the next cue and the global stops, as a panel like any other.
 //!
-//! Laid out by the panel's width (the web UI's container queries, `@[40rem]`, `@[60rem]`): in one row where all fits
-//! (GO, the next cue, FADE ALL, PAUSE ALL, STOP ALL); narrower, the next cue on top and all buttons in a row below
-//! it; in a narrow (portrait) panel the next cue, GO and the three ALL buttons in a row each, the ALL buttons
-//! lower, their labels smaller and wrapping. The width is measured while drawing, so a change of it shows from the
-//! next frame on.
+//! Laid out by the panel's width ([`MEDIUM`], [`WIDE`]): in one row where all fits (GO, the next cue, FADE ALL, PAUSE
+//! ALL, STOP ALL); narrower, the next cue on top and all buttons in a row below it; in a narrow (portrait) panel the
+//! next cue, GO and the three ALL buttons in a row each, the ALL buttons lower, their labels smaller and wrapping. The
+//! width is measured while drawing, so a change of it shows from the next frame on.
 //!
 //! The next cue shows its number, title and script reference in fixed-height rows that never wrap, so stepping
 //! through cues does not shift the layout; a control cue also what it acts on, and a cue whose file takes noticeably
@@ -38,7 +36,7 @@ use crate::widgets::{Look, Tip, TipExt, badge, baseline, tracked, transport_butt
 const LOADING_DELAY: Duration = Duration::from_millis(400);
 /// How long GO flashes after a GO was dropped.
 const REJECTED_FLASH: Duration = Duration::from_millis(400);
-/// `@[40rem]` and `@[60rem]`.
+/// The widths from which the panel takes the medium and the wide layout.
 const MEDIUM: f32 = 640.0;
 const WIDE: f32 = 960.0;
 
@@ -121,7 +119,7 @@ impl Next {
     }
 }
 
-/// The lines under the buttons: their keys (`boundKeys`), FADE ALL's with its time.
+/// The lines under the buttons: their keys, FADE ALL's with its time.
 #[derive(Debug, PartialEq)]
 pub struct Hints {
     pub go: String,
@@ -266,7 +264,7 @@ impl Transport {
                             .test_support(),
                     );
                 }
-                // The number and the title share their baseline (`items-baseline`).
+                // The number and the title share their baseline.
                 let (number_line, title_line) = (space(9.0), text::XL2.line);
                 let number_base = baseline(window, &cue.number, fonts::MONO, px(28.0), number_line);
                 let title_base = baseline(window, &cue.title, fonts::SANS, text::XL2.size, title_line);
@@ -503,7 +501,7 @@ impl Render for Transport {
     }
 }
 
-/// A button's name for accessibility clients: its label and its hint, as the web UI's button reads.
+/// A button's name for accessibility clients: its label and its hint.
 fn name(label: &str, hint: &str) -> String {
     if hint.is_empty() { label.to_owned() } else { format!("{label} {hint}") }
 }

@@ -1,7 +1,7 @@
-//! The show's logical outputs (`OutputsDialog.svelte`): edited as a whole in a draft and applied as one undo step
-//! (`set_outputs`). A row per output: its name and its remove button (the main output stays: its button is disabled,
-//! with a tooltip saying so); "+ Output" adds "Output n". Every output needs a name; an output still used by cues is
-//! refused by the backend (a notice) and the dialog stays. In show mode everything is disabled.
+//! The show's logical outputs: edited as a whole in a draft and applied as one undo step (`set_outputs`). A row per
+//! output: its name and its remove button (the main output stays: its button is disabled, with a tooltip saying so); "+
+//! Output" adds "Output n". Every output needs a name; an output still used by cues is refused by the backend (a
+//! notice) and the dialog stays. In show mode everything is disabled.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;

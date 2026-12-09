@@ -1,5 +1,5 @@
-//! What the cue list shows of a cue besides its fields (`app/src/lib/cueStatus.ts`): the status column (running
-//! time, countdowns, duration, target), warnings, chain arrows and the repeat count.
+//! What the cue list shows of a cue besides its fields: the status column (running time, countdowns, duration, target),
+//! warnings, chain arrows and the repeat count.
 
 use jq_show::{Cue, CueId, CueKind, GroupMode, Repeat};
 
@@ -47,7 +47,7 @@ impl Status {
     }
 }
 
-/// True if the cue (or, for a group, anything in it) plays, fades, waits or sits in a gap (`isRunning`).
+/// True if the cue (or, for a group, anything in it) plays, fades, waits or sits in a gap.
 pub fn is_running(cue: &Cue, state: &RunState) -> bool {
     let id = cue.id;
     let busy = state.active(id).is_some()
@@ -57,8 +57,7 @@ pub fn is_running(cue: &Cue, state: &RunState) -> bool {
     busy || matches!(&cue.kind, CueKind::Group(group) if group.cues.iter().any(|inner| is_running(inner, state)))
 }
 
-/// True while the cue plays, fades or sits in a gap (a group: anything in it); a pre-wait does not tint the row yet
-/// (`rowRunning`).
+/// True while the cue plays, fades or sits in a gap (a group: anything in it); a pre-wait does not tint the row yet.
 pub fn row_running(cue: &Cue, state: &RunState) -> bool {
     let id = cue.id;
     state.active(id).is_some()
@@ -67,8 +66,8 @@ pub fn row_running(cue: &Cue, state: &RunState) -> bool {
         || matches!(cue.kind, CueKind::Group(_)) && is_running(cue, state)
 }
 
-/// The status column of a cue: while it runs its times, else what it is set to (`cueStatus`). `live`: it runs
-/// (`isRunning`); a resting cue's status does not read the runtime state.
+/// The status column of a cue: while it runs its times, else what it is set to. `live`: it runs; a resting cue's status
+/// does not read the runtime state.
 pub fn cue_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> Status {
     live.then(|| running_status(show, state, cue))
         .flatten()
@@ -254,8 +253,8 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
     }
 }
 
-/// What the cue cannot play as set (`cueWarnings`): a missing file, positions against the file, further problems,
-/// the file name's case, the level against the show's limits.
+/// What the cue cannot play as set: a missing file, positions against the file, further problems, the file name's case,
+/// the level against the show's limits.
 pub fn cue_warnings(show: &ShowModel, cue: &Cue) -> Vec<String> {
     let Some(info) = show.info(cue.id) else {
         return Vec::new();
@@ -286,12 +285,12 @@ pub fn cue_warnings(show: &ShowModel, cue: &Cue) -> Vec<String> {
     warnings
 }
 
-/// The label of the chain arrow from `cue` to `next`, if it starts that one by itself (`chainArrow`).
+/// The label of the chain arrow from `cue` to `next`, if it starts that one by itself.
 pub fn chain_arrow(cue: &Cue, next: Option<&Cue>) -> Option<String> {
     (cue.advance.start_next && next.is_some()).then(|| advance_badge(effective_at(cue)))
 }
 
-/// Whether `next` waits to be started by `cue`: the chain arrow between them is lit (`chainWaiting`).
+/// Whether `next` waits to be started by `cue`: the chain arrow between them is lit.
 pub fn chain_waiting(state: &RunState, cue: Option<CueId>, next: Option<CueId>) -> bool {
     let (Some(cue), Some(next)) = (cue, next) else {
         return false;
@@ -299,7 +298,7 @@ pub fn chain_waiting(state: &RunState, cue: Option<CueId>, next: Option<CueId>) 
     state.following.iter().any(|follow| follow.after == cue && follow.cue == next)
 }
 
-/// Repeat: passes so far on the playhead cue ("2/3"), else how many ("×3") (`repeatBadge`).
+/// Repeat: passes so far on the playhead cue ("2/3"), else how many ("×3").
 pub fn repeat_badge(cue: &Cue, state: &RunState) -> Option<String> {
     let count = match cue.passes {
         Repeat::Off => return None,

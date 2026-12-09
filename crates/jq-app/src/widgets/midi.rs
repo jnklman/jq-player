@@ -1,6 +1,6 @@
 //! The pieces of a MIDI learn cell, shared by the inspector's Trigger tab and the settings' keys table: "Press on the
-//! controller …" pulsing while a control is being learned (`animate-pulse`), and a learned control short with the
-//! full one as tooltip and accessible name (`MidiLabel.svelte`).
+//! controller …" pulsing while a control is being learned, and a learned control short with the full one as tooltip and
+//! accessible name.
 
 use std::time::Duration;
 
@@ -13,11 +13,11 @@ use crate::format::{midi_trigger, midi_trigger_short};
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, text};
 
-/// How long a pulse of "Press on the controller …" takes (`animate-pulse`).
+/// How long a pulse of "Press on the controller …" takes.
 const PULSE: Duration = Duration::from_secs(2);
 
-/// "Press on the controller …" in `truncate text-xs text-primary`, pulsing (down to half and back, still with
-/// reduced motion).
+/// "Press on the controller …" in `text::XS` and `primary`, cut off, pulsing (down to half and back, still with reduced
+/// motion).
 pub fn learning_note(id: impl Into<ElementId>, cx: &App) -> AnyElement {
     let press = div()
         .id(id)
@@ -40,12 +40,12 @@ pub fn learning_note(id: impl Into<ElementId>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// `cubic-bezier(0.4, 0, 0.6, 1)`, Tailwind's pulse timing.
+/// The pulse's easing, `cubic-bezier(0.4, 0, 0.6, 1)`.
 fn ease_in_out(progress: f32) -> f32 {
     gpui_kit::base::Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.6, y2: 1.0 }.sample(progress)
 }
 
-/// A learned control, short (`truncate font-mono text-[11.5px] text-fg-2`), the full one as tooltip and name.
+/// A learned control, short (monospaced 11.5 px in `fg_2`, cut off), the full one as tooltip and name.
 pub fn midi_label(id: impl Into<ElementId>, trigger: &MidiTrigger) -> AnyElement {
     let full = midi_trigger(trigger);
     div()

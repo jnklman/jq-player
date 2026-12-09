@@ -1,6 +1,5 @@
-//! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's default
-//! for that (`OthersGroup.svelte`): the choice for every edited cue, and for one cue with an effect its fade, scope
-//! and (ducking) reduction.
+//! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's default for
+//! that: the choice for every edited cue, and for one cue with an effect its fade, scope and (ducking) reduction.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
@@ -27,8 +26,8 @@ pub fn others_choice(cue: &Cue) -> OthersChoice {
     cue.others.map_or(OthersChoice::Show, |others| OthersChoice::Own(others.effect))
 }
 
-/// The cue's own effect after choosing `next` (`setChoice`): none for the show's default, else its own settings (the
-/// show's if it had none) with the effect chosen.
+/// The cue's own effect after choosing `next`: none for the show's default, else its own settings (the show's if it had
+/// none) with the effect chosen.
 pub fn others_after(cue: &Cue, next: OthersChoice, show: OthersEffect) -> Option<OthersEffect> {
     match next {
         OthersChoice::Show => None,
@@ -81,7 +80,7 @@ pub fn others_group(
     else {
         return group;
     };
-    // `setOthers`: a change to the cue's own settings.
+    // A change to the cue's own settings.
     let set = |change: fn(&mut OthersEffect, f64)| {
         let setter = rows.setter.clone();
         move |value: Option<f64>, _: &mut Window, cx: &mut App| {

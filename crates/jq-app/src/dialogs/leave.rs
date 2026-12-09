@@ -1,8 +1,8 @@
-//! The question before the show is closed or replaced (`LeaveDialog.svelte`): what leaving would interrupt (show mode,
-//! running cues, files being copied in, unsaved changes), and Cancel, focused so Enter never leaves by accident; with
-//! unsaved changes "… without saving" and "Save and …", else "Quit" or "Switch". An alert dialog: no ×, the overlay
-//! does not close it, Esc cancels where the settings let Esc close dialogs. While it leaves, its buttons rest; a
-//! failure (saving, say) is an error notice and keeps the show open.
+//! The question before the show is closed or replaced: what leaving would interrupt (show mode, running cues, files
+//! being copied in, unsaved changes), and Cancel, focused so Enter never leaves by accident; with unsaved changes "…
+//! without saving" and "Save and …", else "Quit" or "Switch". An alert dialog: no ×, the overlay does not close it, Esc
+//! cancels where the settings let Esc close dialogs. While it leaves, its buttons rest; a failure (saving, say) is an
+//! error notice and keeps the show open.
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::*;
@@ -159,7 +159,7 @@ impl Render for LeaveDialog {
                 .on_click(cx.listener(move |this, _, _, cx| this.leave(save, cx)))
                 .child(outline_content().child(label))
         });
-        // `m-0 flex list-none flex-col gap-1.5 p-4 text-[13px] text-fg-2`
+        // The reasons, one per line, 13 px in `fg_2`.
         let reasons = div()
             .flex()
             .flex_col()

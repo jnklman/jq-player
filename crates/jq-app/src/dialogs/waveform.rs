@@ -1,9 +1,8 @@
-//! The big, zoomable waveform of one sound cue (`WaveformDialog.svelte`, its fields `WaveformTimes.svelte`) for
-//! setting start, end, fades, vamps and marks by ear: the preview plays the file from any position. Edits stay in
-//! the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo and redo step through
-//! the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win: `crate::keys`). A
-//! cue deleted meanwhile closes it; closing it stops the cue's preview. In show mode nothing can be changed, but the
-//! file can be played.
+//! The big, zoomable waveform of one sound cue, with its time fields, for setting start, end, fades, vamps and marks by
+//! ear: the preview plays the file from any position. Edits stay in the dialog's draft until "Done" applies them as one
+//! undo step (`update_cue`); meanwhile undo and redo step through the draft ([`DraftHistory`]) and Space works the
+//! player instead of GO (where GO does not win: `crate::keys`). A cue deleted meanwhile closes it; closing it stops the
+//! cue's preview. In show mode nothing can be changed, but the file can be played.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
@@ -38,9 +37,9 @@ use crate::widgets::{
 
 /// "Before the end" plays from this many seconds before the end.
 const END_LEAD: f64 = 5.0;
-/// `max-w-7xl`.
+/// The dialog's width.
 const WIDTH: f32 = 1280.0;
-/// `h-[min(820px,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 820.0;
 
 pub struct WaveformDialog {
@@ -54,7 +53,7 @@ pub struct WaveformDialog {
     timeline: Entity<Timeline>,
     saving: bool,
     trimming: bool,
-    /// The dialog itself, which has the focus first (`focusDialog`).
+    /// The dialog itself, which has the focus first.
     focus: FocusHandle,
     close: FocusHandle,
     scroll: ScrollHandle,
@@ -71,7 +70,7 @@ fn sound(cue: &Cue) -> Option<&SoundCue> {
     }
 }
 
-/// Whether the waveform dialog can show `cue`: a sound cue whose file is there (`canOpenWaveform`).
+/// Whether the waveform dialog can show `cue`: a sound cue whose file is there.
 pub fn can_open(store: &Store, cue: CueId) -> bool {
     let Some(show) = store.show.as_ref() else {
         return false;
@@ -450,7 +449,7 @@ impl WaveformDialog {
             .child(zooms)
     }
 
-    /// A button that sets a value to `here` (`atHere`).
+    /// A button that sets a value to `here`.
     #[allow(clippy::too_many_arguments)]
     fn at_here(
         &self,

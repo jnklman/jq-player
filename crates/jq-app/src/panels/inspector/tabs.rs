@@ -1,10 +1,9 @@
-//! The inspector's tabs (which a cue type has, in a fixed order) and its notices (every problem of a cue, each
-//! pointing to the tab and field it concerns), as `app/src/lib/inspector.svelte.ts` has them; and the tab bar
-//! (`InspectorTabs.svelte`).
+//! The inspector's tabs (which a cue type has, in a fixed order) and its notices (every problem of a cue, each pointing
+//! to the tab and field it concerns); and the tab bar.
 //!
 //! The tab bar is gpui-base's `Tabs` (role tab list, one Tab stop on the selected tab, Left/Right/Home/End move the
-//! focus between the tabs) with the web UI's look; as in the web UI the arrow keys also open the tab they move to
-//! (gpui-base's list only moves the focus). The selected tab is scrolled into view.
+//! focus between the tabs) drawn by us; the arrow keys also open the tab they move to (gpui-base's list only moves the
+//! focus). The selected tab is scrolled into view.
 
 use std::rc::Rc;
 
@@ -35,7 +34,7 @@ pub enum InspectorTab {
 }
 
 impl InspectorTab {
-    /// The element id's part (`data-tab`).
+    /// The element id's part.
     pub fn key(self) -> &'static str {
         match self {
             InspectorTab::Main => "main",
@@ -54,12 +53,12 @@ pub struct TabDef {
     pub label: String,
 }
 
-/// Cues that play media: they have "Other cues on start" and a second trigger (`playsMedia`).
+/// Cues that play media: they have "Other cues on start" and a second trigger.
 pub fn plays_media(cue: &Cue) -> bool {
     matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
 }
 
-/// Cues with level, normalization and speed, the "Sound" tab (`hasAudio`).
+/// Cues with level, normalization and speed, the "Sound" tab.
 pub fn has_audio(cue: &Cue) -> bool {
     matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_))
 }
@@ -79,7 +78,7 @@ fn multi_type(kind: &CueKind) -> bool {
     )
 }
 
-/// The first tab's name for one cue's type (`mainLabels`, controls: "Action").
+/// The first tab's name for one cue's type (control cues: "Action").
 fn type_main_label(cue: &Cue) -> Option<String> {
     Some(match cue.kind {
         CueKind::Sound(_) | CueKind::Playlist(_) => t!("inspector.tab.playback"),
@@ -92,8 +91,7 @@ fn type_main_label(cue: &Cue) -> Option<String> {
     })
 }
 
-/// Name of the first tab, which holds what the cue type itself does; `None`: several cues share nothing there
-/// (`mainLabel`).
+/// Name of the first tab, which holds what the cue type itself does; `None`: several cues share nothing there.
 fn main_label(cues: &[Cue]) -> Option<String> {
     let first = cues.first()?;
     let type_name = first.kind.type_name();
@@ -104,8 +102,7 @@ fn main_label(cues: &[Cue]) -> Option<String> {
     cues.iter().all(plays_media).then(|| t!("inspector.tab.playback"))
 }
 
-/// The tabs for the edited cues, always in the same order (`inspectorTabs`). `top_level`: the (single) cue is not
-/// inside a group.
+/// The tabs for the edited cues, always in the same order. `top_level`: the (single) cue is not inside a group.
 pub fn inspector_tabs(cues: &[Cue], top_level: bool) -> Vec<TabDef> {
     if cues.is_empty() {
         return Vec::new();
@@ -131,7 +128,7 @@ pub fn inspector_tabs(cues: &[Cue], top_level: bool) -> Vec<TabDef> {
     tabs
 }
 
-/// The tab to show: the one chosen last (`remembered`) if the cues have it, else the first (`shownTab`).
+/// The tab to show: the one chosen last (`remembered`) if the cues have it, else the first.
 pub fn shown_tab(tabs: &[TabDef], remembered: InspectorTab) -> InspectorTab {
     if tabs.iter().any(|tab| tab.id == remembered) {
         remembered
@@ -146,12 +143,11 @@ pub struct Notice {
     pub text: String,
     /// Where it can be fixed; none for the backend's general problems.
     pub tab: Option<InspectorTab>,
-    /// The row to reveal (`data-field`).
+    /// The row to reveal.
     pub field: Option<&'static str>,
 }
 
-/// Everything wrong with `cue`, for the notice box at the top of the inspector (`noticesOf`); `max_db` is the show's
-/// level ceiling.
+/// Everything wrong with `cue`, for the notice box at the top of the inspector; `max_db` is the show's level ceiling.
 pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice> {
     let Some(info) = info else {
         return Vec::new();
@@ -232,11 +228,10 @@ pub fn step_tab(tabs: &[TabDef], active: InspectorTab, step: isize) -> Option<In
 /// Opens a tab.
 type Select = Rc<dyn Fn(InspectorTab, &mut Window, &mut App)>;
 
-/// The tab bar (`InspectorTabs.svelte`): `flex gap-0.5 overflow-x-auto border-b border-line px-2.5`, each tab
-/// `-mb-px border-b-2 px-2 py-1.5 text-[13px]`, the selected one `border-primary text-fg`, the others
-/// `text-muted-foreground hover:text-fg-2`; a red dot (`size-1.5 bg-stop-soft`, named "with notice") on a tab with a
-/// notice; the keyboard's focus ring (`focus-visible:ring-2 ring-ring`) inside the tab. `scroll` keeps the bar's
-/// sideways position; the selected tab is scrolled into view by the caller (`ScrollHandle::scroll_to_item`).
+/// The tab bar, scrolling sideways, a `line` under it: each tab 13 px text over a 2 px line, the selected one in `fg`
+/// over `primary`, the others `muted_foreground` (`fg_2` while hovered); a 6 px dot in `stop_soft` (named "with
+/// notice") on a tab with a notice; the keyboard's focus ring inside the tab. `scroll` keeps the bar's sideways
+/// position; the selected tab is scrolled into view by the caller (`ScrollHandle::scroll_to_item`).
 pub fn tab_bar(
     tabs: &[TabDef],
     active: InspectorTab,

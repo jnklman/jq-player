@@ -1,10 +1,9 @@
-//! Keys (GO, hotkeys) only reach the program while one of its windows has the keyboard focus (`App.svelte`,
-//! `PanelWindow.svelte`, `hasKeys` in `lib/window.svelte.ts`). While none has it and the setting asks for it
-//! (`focus_warning`), every window gets a thick red edge and the main window says so at its bottom.
+//! Keys (GO, hotkeys) only reach the program while one of its windows has the keyboard focus. While none has it and the
+//! setting asks for it (`focus_warning`), every window gets a thick red edge and the main window says so at its bottom.
 //!
 //! The program's focus is the set of its active windows ([`AppFocus`]). Moving the focus from one of its windows to
-//! another loses it for a moment, so a loss only counts once it has lasted [`SETTLE`] (`FOCUS_SETTLE` in
-//! `app/src-tauri/src/panel_windows.rs`); a window's own focus counts at once.
+//! another loses it for a moment, so a loss only counts once it has lasted [`SETTLE`]; a window's own focus counts at
+//! once.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -23,7 +22,7 @@ use crate::widgets::icon;
 /// How long the program's focus must stay lost to count.
 pub const SETTLE: Duration = Duration::from_millis(50);
 
-/// Above everything else of the window (`z-9999`): menus, dialogs, tooltips, notices, a dragged row.
+/// Above everything else of the window: menus, dialogs, tooltips, notices, a dragged row.
 const PRIORITY: usize = 1000;
 
 /// The program's windows that have the keyboard focus, and whether the program has it, as settled.
@@ -88,9 +87,9 @@ pub fn lost(store: &Store, window: &Window, cx: &App) -> bool {
     warns && !window.is_window_active() && !focused
 }
 
-/// What goes over the window while the focus is lost: the red edge (`inset-ring-4 inset-ring-stop` on `body::after`,
-/// rounded as Windows 11 rounds the window, square while maximized and elsewhere, where the window has square
-/// corners) and, in the main window (`warning`), the box at the bottom.
+/// What goes over the window while the focus is lost: the red edge (4 px in `stop`, inside the window, rounded as
+/// Windows 11 rounds the window, square while maximized and elsewhere, where the window has square corners) and, in the
+/// main window (`warning`), the box at the bottom.
 pub fn layer(warning: bool, window: &Window) -> AnyElement {
     let corner = if cfg!(windows) && !window.is_maximized() { px(8.0) } else { px(0.0) };
     let edge = div().absolute().inset_0().rounded(corner).border(px(4.0)).border_color(rgb(color::STOP));
@@ -107,10 +106,9 @@ pub fn layer(warning: bool, window: &Window) -> AnyElement {
     .into_any_element()
 }
 
-/// `pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 rounded-lg border
-/// border-stop bg-stop-bg px-4 py-2 font-semibold whitespace-nowrap text-fg shadow-lg`, `role="alert"`; the title
-/// `text-2xl font-extrabold` after the icon (`size-6 text-stop-soft`), the text `text-sm font-semibold`. No listener,
-/// so the pointer goes through.
+/// The warning box, 20 px above the bottom in the middle, bordered in `stop` on `stop_bg`, announced as an alert: the
+/// title (extra bold `text::XL2`) after the 24 px icon in `stop_soft`, the text in semibold `text::SM`. No listener, so
+/// the pointer goes through.
 fn warning_box() -> impl IntoElement {
     let title = t!("app.no_focus");
     let explained = t!("app.no_focus_text");
@@ -148,8 +146,8 @@ fn warning_box() -> impl IntoElement {
     )
 }
 
-/// On Windows the system draws the window's edge: it turns red with ours (`window_alert` in `app/src-tauri`), and
-/// back to the system's colour, or none for an overlay (see `panel_windows::platform`).
+/// On Windows the system draws the window's edge: it turns red with ours, and back to the system's colour, or none for
+/// an overlay (see `panel_windows::platform`).
 #[cfg(windows)]
 pub fn set_border(window: &Window, alert: bool, overlay: bool) {
     use windows_sys::Win32::Graphics::Dwm::{

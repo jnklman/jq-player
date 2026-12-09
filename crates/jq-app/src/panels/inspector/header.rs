@@ -1,6 +1,6 @@
-//! The head of the inspector, outside the tabs (`CueHeader.svelte`): colour, number and title, type and script
-//! reference; the link to other cues. With several cues: how many and what they are, and the fields all of them
-//! can share here (colour, script reference).
+//! The head of the inspector, outside the tabs: colour, number and title, type and script reference; the link to other
+//! cues. With several cues: how many and what they are, and the fields all of them can share here (colour, script
+//! reference).
 
 use crate::widgets::{Button, Colors};
 use gpui_kit::component::Disableable;
@@ -26,16 +26,16 @@ use crate::widgets::{
 };
 
 impl InspectorBody {
-    /// The colour swatch (`h-8 w-3.5 rounded-sm border border-line-strong`, the cues' colour or diagonal stripes
-    /// for none or mixed) that opens the colour field in a popover.
+    /// The colour swatch (32 × 14 px, bordered in `line_strong`, the cues' colour or diagonal stripes for none or
+    /// mixed) that opens the colour field in a popover.
     fn swatch(&self, cx: &mut Context<Self>) -> AnyElement {
         let value = self.edit.value(|cue| cue.color.clone());
         let fill = value.clone().shown().flatten().as_deref().and_then(parse_hex);
         let locked = self.edit.locked;
         let this = cx.entity().downgrade();
         let setter = Self::setter(cx);
-        // The web UI's swatch keeps its look under the pointer and while pressed: the button's hover and press
-        // fill is the swatch's own (or none over the stripes), its border the swatch's.
+        // The swatch keeps its look under the pointer and while pressed: the button's hover and press fill is the
+        // swatch's own (or none over the stripes), its border the swatch's.
         let still = fill.unwrap_or(transparent_black());
         let trigger: Button = button("swatch", color::FG, None)
             .custom(
@@ -88,8 +88,7 @@ impl InspectorBody {
             .into_any_element()
     }
 
-    /// "Script" with its field (`<Label class="gap-1.5 text-xs text-muted-foreground">`, the input `min-h-7 w-36
-    /// py-0 text-xs`).
+    /// "Script" (`text::XS`, `muted_foreground`) with its field (144 px, `space(7)` high, `text::XS`).
     fn script_field(&self) -> impl IntoElement {
         // `Input::h` sizes only a multi-line input; the frame's own height is the style's.
         let input = text_input(&self.script, self.edit.locked)
@@ -107,7 +106,7 @@ impl InspectorBody {
             .child(Styled::h(input, space(7.0)))
     }
 
-    /// The head (`flex flex-col gap-2 px-4 pt-3 pb-2.5`) and the linked-cues box or the hint for several cues.
+    /// The head and the linked-cues box or the hint for several cues.
     pub(super) fn header(&self, linked: &[Cue], _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let swatch = self.swatch(cx);
         let locked = self.edit.locked;
@@ -147,8 +146,8 @@ impl InspectorBody {
                             .w(space(40.0))
                             .child(
                                 select("cue-type", choices, &kind, locked, t!("cuelist.col_type"), choose)
-                                    // `min-h-7` as the script field beside it, or the row grows from a sound cue's to a
-                                    // control cue's (the web UI's select keeps `min-h-8` there).
+                                    // `space(7)` high as the script field beside it, or the row grows from a sound
+                                    // cue's to a control cue's.
                                     .compact(),
                             )
                             .into_any_element()

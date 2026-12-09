@@ -1,5 +1,4 @@
-//! An element painted in a scene layer of its own ([`layered`]), the stand-in for CSS painting an outline above the
-//! boxes after it.
+//! An element painted in a scene layer of its own ([`layered`]), so an outline shows above the boxes after it.
 //!
 //! GPUI paints siblings in order, so a ring that reaches past its box (the focus ring, 1 px outside the border) is
 //! covered by a following sibling's background where they overlap, as in a button group, whose buttons share their

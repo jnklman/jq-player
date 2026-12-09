@@ -1,4 +1,4 @@
-//! Selection lists used more than once (`app/src/lib/options.ts`); only what ported regions use.
+//! Selection lists used more than once.
 
 use jq_show::{
     Cue, CueKind, DevampMode, FadeCurve, GroupMode, LoopLevel, LoopMode, OthersAction, PauseAction, Repeat,
@@ -9,12 +9,12 @@ use crate::cue::others_label;
 use crate::i18n::t;
 use crate::widgets::{Choice, Toggle};
 
-/// The show's outputs (`outputOptions`).
+/// The show's outputs.
 pub fn output_choices(show: &Show) -> Vec<Choice<String>> {
     show.outputs.iter().map(|output| Choice::new(output.id.clone(), output.name.clone())).collect()
 }
 
-/// A group's start mode (`groupModeOptions`).
+/// A group's start mode.
 pub fn group_mode_choices() -> Vec<Choice<GroupMode>> {
     vec![
         Choice::new(GroupMode::All, t!("options.group_mode.all")),
@@ -22,7 +22,7 @@ pub fn group_mode_choices() -> Vec<Choice<GroupMode>> {
     ]
 }
 
-/// What a fade cue does (`volumeActionOptions`).
+/// What a fade cue does.
 pub fn volume_action_choices() -> Vec<Choice<VolumeAction>> {
     vec![
         Choice::new(VolumeAction::FadeStop, t!("options.volume_action.fade_stop")),
@@ -30,7 +30,7 @@ pub fn volume_action_choices() -> Vec<Choice<VolumeAction>> {
     ]
 }
 
-/// What a pause cue does (`pauseActionOptions`).
+/// What a pause cue does.
 pub fn pause_action_choices() -> Vec<Choice<PauseAction>> {
     vec![
         Choice::new(PauseAction::Pause, t!("options.pause_action.pause")),
@@ -39,7 +39,7 @@ pub fn pause_action_choices() -> Vec<Choice<PauseAction>> {
     ]
 }
 
-/// When a loop is left (`devampModeOptions`).
+/// When a loop is left.
 pub fn devamp_mode_choices() -> Vec<Choice<DevampMode>> {
     vec![
         Choice::new(DevampMode::LoopEnd, t!("options.devamp.loop_end")),
@@ -48,7 +48,7 @@ pub fn devamp_mode_choices() -> Vec<Choice<DevampMode>> {
     ]
 }
 
-/// Which loops are left (`exitLevelOptions`).
+/// Which loops are left.
 pub fn exit_level_choices() -> Vec<Choice<LoopLevel>> {
     vec![
         Choice::new(LoopLevel::Innermost, t!("options.exit_level.innermost")),
@@ -56,7 +56,7 @@ pub fn exit_level_choices() -> Vec<Choice<LoopLevel>> {
     ]
 }
 
-/// A fade's curve (`curveOptions` of `lib/cue.ts`).
+/// A fade's curve.
 pub fn curve_choices() -> Vec<Choice<FadeCurve>> {
     vec![
         Choice::new(FadeCurve::DecibelSlowTop, t!("curve.decibel_slow_top")),
@@ -76,7 +76,7 @@ pub enum CountKind {
     Forever,
 }
 
-/// A count's kind; a count of 0 or 1 is "off" (`countKind`).
+/// A count's kind; a count of 0 or 1 is "off".
 pub fn count_kind(count: Repeat) -> CountKind {
     match count {
         Repeat::Forever => CountKind::Forever,
@@ -85,7 +85,7 @@ pub fn count_kind(count: Repeat) -> CountKind {
     }
 }
 
-/// The count a newly chosen kind starts with; `current` is kept if it already is a number of times (`countOf`).
+/// The count a newly chosen kind starts with; `current` is kept if it already is a number of times.
 pub fn count_of(kind: CountKind, current: Repeat) -> Repeat {
     match kind {
         CountKind::Forever => Repeat::Forever,
@@ -113,7 +113,7 @@ pub fn loop_mode(count: Repeat) -> LoopMode {
     }
 }
 
-/// The kind of a cue's loop; "off" for cues other than sound cues (`loopKind`).
+/// The kind of a cue's loop; "off" for cues other than sound cues.
 pub fn loop_kind(cue: &Cue) -> CountKind {
     match &cue.kind {
         CueKind::Sound(sound) => count_kind(loop_count(sound.loop_mode)),
@@ -121,7 +121,7 @@ pub fn loop_kind(cue: &Cue) -> CountKind {
     }
 }
 
-/// A playlist's random order (`shuffleOptions`).
+/// A playlist's random order.
 pub fn shuffle_choices() -> Vec<Choice<Shuffle>> {
     vec![
         Choice::new(Shuffle::Off, t!("options.off")),
@@ -130,7 +130,7 @@ pub fn shuffle_choices() -> Vec<Choice<Shuffle>> {
     ]
 }
 
-/// What a starting cue does to the others (`othersOptions`).
+/// What a starting cue does to the others.
 pub fn others_choices() -> Vec<Choice<OthersAction>> {
     [OthersAction::None, OthersAction::FadeStop, OthersAction::Duck]
         .into_iter()
@@ -138,7 +138,7 @@ pub fn others_choices() -> Vec<Choice<OthersAction>> {
         .collect()
 }
 
-/// A sound cue's loop count (`loopOptions`).
+/// A sound cue's loop count.
 pub fn loop_options() -> Vec<Toggle<CountKind>> {
     vec![
         Toggle { value: CountKind::Off, label: t!("options.off").into() },
@@ -147,7 +147,7 @@ pub fn loop_options() -> Vec<Toggle<CountKind>> {
     ]
 }
 
-/// The GOs a cue's repeat takes (`repeatOptions`).
+/// The GOs a cue's repeat takes.
 #[allow(dead_code, reason = "the flow tab's repeat row, a later step of the inspector")]
 pub fn repeat_options() -> Vec<Toggle<CountKind>> {
     vec![

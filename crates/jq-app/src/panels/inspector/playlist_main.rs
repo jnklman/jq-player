@@ -1,5 +1,5 @@
-//! The first tab of playlist cues (`PlaylistMain.svelte`): the items, the gap, repeat and shuffle, the fades. With
-//! several playlists all but the items.
+//! The first tab of playlist cues: the items, the gap, repeat and shuffle, the fades. With several playlists all but
+//! the items.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, TestSupportExt, Window, div, px, rgb};
@@ -25,7 +25,7 @@ fn playlist(cue: &jq_show::Cue) -> Option<&PlaylistCue> {
     }
 }
 
-/// The items with item `at` and the one `by` away swapped (`moveFile`); `None` past either end.
+/// The items with item `at` and the one `by` away swapped; `None` past either end.
 pub fn moved(items: &[PlaylistItem], at: usize, by: isize) -> Option<Vec<PlaylistItem>> {
     let to = at.checked_add_signed(by).filter(|to| *to < items.len())?;
     if at >= items.len() {

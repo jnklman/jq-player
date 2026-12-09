@@ -1,7 +1,7 @@
-//! The layout menu (`layout/LayoutMenu.svelte`): per panel a submenu of where it is (in the main window, in a window
-//! of its own, as an overlay, switched off), "edit layout" and "reset layout", for the current mode's layout. A
-//! choice is stored at once with the machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout"
-//! lets the panels be moved by their titles ([`workspace::set_editing`]).
+//! The layout menu: per panel a submenu of where it is (in the main window, in a window of its own, as an overlay,
+//! switched off), "edit layout" and "reset layout", for the current mode's layout. A choice is stored at once with the
+//! machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout" lets the panels be moved by their
+//! titles ([`workspace::set_editing`]).
 //!
 //! Where overlays are not offered ([`panel_windows::overlays`]), the overlay choice is left out and an overlay of
 //! the layout shows as the normal window it opens as.

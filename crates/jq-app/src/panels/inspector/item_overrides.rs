@@ -1,7 +1,7 @@
-//! The settings one playlist item plays with instead of the playlist's (`ItemOverrides.svelte`): a button by the item
-//! (in the colour of a timing warning, or the primary colour while the item has settings of its own), its fields in
-//! a popover aligned to the button's end. An empty field plays the playlist's value, shown as its placeholder;
-//! "like the playlist" takes every one of them back.
+//! The settings one playlist item plays with instead of the playlist's: a button by the item (in the colour of a timing
+//! warning, or the primary colour while the item has settings of its own), its fields in a popover aligned to the
+//! button's end. An empty field plays the playlist's value, shown as its placeholder; "like the playlist" takes every
+//! one of them back.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -189,8 +189,7 @@ impl Own {
     }
 }
 
-/// The popover's content (`Popover.Content align="end" class="flex w-72 flex-col gap-3"`), following the playlist in
-/// the show.
+/// The popover's content, aligned to the trigger's end, following the playlist in the show.
 pub struct OverridesPanel {
     store: Entity<Store>,
     setter: Setter,
@@ -278,7 +277,7 @@ impl Render for OverridesPanel {
             }
             cells.push((which, cell.into_any_element()));
         }
-        // `grid grid-cols-2 gap-x-3 gap-y-2`: two to a line, the timing warnings after start and end.
+        // Two to a line, the timing warnings after start and end.
         let mut lines: Vec<AnyElement> = Vec::new();
         let mut cells = cells.into_iter();
         while let (Some((first, left)), Some((_, right))) = (cells.next(), cells.next()) {

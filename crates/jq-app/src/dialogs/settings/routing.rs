@@ -1,6 +1,5 @@
-//! The routing tab (`RoutingTab.svelte`): on which channels of the audio device the show's outputs and the preview
-//! play. A pair is given by its first channel, typed into the draft as it is typed; one the device lacks is named in
-//! red.
+//! The routing tab: on which channels of the audio device the show's outputs and the preview play. A pair is given by
+//! its first channel, typed into the draft as it is typed; one the device lacks is named in red.
 
 use std::collections::HashMap;
 
@@ -57,8 +56,8 @@ fn pair_input(
     input
 }
 
-/// A pair's field and what it names (`pair`): `flex flex-wrap items-center gap-2.5`, the field `w-24`, the channels
-/// in `text-xs`, muted, or red with "do not exist" where the device lacks them.
+/// A pair's field and what it names, wrapping: the field, the channels in `text::XS`, muted, or red with "do not exist"
+/// where the device lacks them.
 fn pair(
     input: &Entity<InputState>,
     label: String,
@@ -93,7 +92,7 @@ fn pair(
         .into_any_element()
 }
 
-/// A line in `text-xs text-stop-soft`.
+/// A line in `text::XS`, `stop_soft`.
 fn warning(text_: String) -> AnyElement {
     div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_).into_any_element()
 }

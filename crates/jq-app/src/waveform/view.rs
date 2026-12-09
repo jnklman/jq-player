@@ -1,6 +1,6 @@
-//! The inspector's waveform of a sound cue (`Waveform.svelte`): start, end, vamps and marks can be dragged, a
-//! double-click sets or removes a mark. Fades show but are set in the fields. A view of its own (it keeps the drag
-//! and asks for the peaks); the inspector hands it the cue's values with [`Waveform::show`] on every render.
+//! The inspector's waveform of a sound cue: start, end, vamps and marks can be dragged, a double-click sets or removes
+//! a mark. Fades show but are set in the fields. A view of its own (it keeps the drag and asks for the peaks); the
+//! inspector hands it the cue's values with [`Waveform::show`] on every render.
 //!
 //! Drawn with a `canvas` (the peaks one column per pixel, the fades as paths) and absolutely placed boxes for the
 //! regions, lines and handles. The handles are pointer only, no tab stops: the fields below set the same values.
@@ -98,7 +98,7 @@ impl Waveform {
         Peaks::overview(&shown.media_dir, &shown.file, shown.version, OVERVIEW_BUCKETS, cx)
     }
 
-    /// The seconds under `x` (window coordinates), to the hundredth (`timeAt`).
+    /// The seconds under `x` (window coordinates), to the hundredth.
     fn time_at(&self, x: Pixels, duration: f64) -> f64 {
         let bounds = self.bounds.get();
         if duration <= 0.0 || bounds.size.width <= px(0.0) {
@@ -217,7 +217,7 @@ impl Render for Waveform {
                     paint_peaks(&peaks, bounds, window);
                     paint_fades(&fades, duration, bounds, window);
                     if dragging {
-                        // Like the web UI's pointer capture: the drag follows the pointer anywhere in the window.
+                        // The drag follows the pointer anywhere in the window.
                         window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
                         let moving = entity.clone();
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {

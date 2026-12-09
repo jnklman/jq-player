@@ -1,8 +1,7 @@
-//! The first tab of sound cues (`SoundMain.svelte`): file, range and fades, loop, vamps and marks. With several sound
-//! cues only what they all can share (range, fades, loop).
+//! The first tab of sound cues: file, range and fades, loop, vamps and marks. With several sound cues only what they
+//! all can share (range, fades, loop).
 //!
-//! Under the file its waveform ([`crate::waveform::view::Waveform`]), which opens the waveform dialog
-//! (`openWaveform`).
+//! Under the file its waveform ([`crate::waveform::view::Waveform`]), which opens the waveform dialog.
 
 use std::rc::Rc;
 

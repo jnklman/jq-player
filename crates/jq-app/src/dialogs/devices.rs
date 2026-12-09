@@ -1,6 +1,6 @@
-//! The show's network devices (`DevicesDialog.svelte`), the targets of OSC cues: edited as a whole in a draft and
-//! applied as one undo step (`set_devices`). A row per device: its name, address (mono), port and remove button;
-//! "+ Device" adds a lighting desk at 192.168.1.20:8000. Every device needs an address and a whole port from 1 to
+//! The show's network devices, the targets of OSC cues: edited as a whole in a draft and applied as one undo step
+//! (`set_devices`). A row per device: its name, address (mono), port and remove button; "+ Device" adds a lighting desk
+//! at 192.168.1.20:8000. Every device needs an address and a whole port from 1 to
 //! 65535. In show mode everything is disabled.
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -25,14 +25,14 @@ use crate::widgets::{
     hint, icon, outline, outline_content, text_input,
 };
 
-/// `max-w-140`.
+/// The dialog's width.
 const WIDTH: gpui_kit::Pixels = px(560.0);
 
 /// A new device's address and port.
 const NEW_HOST: &str = "192.168.1.20";
 const NEW_PORT: u16 = 8000;
 
-/// The port typed: a whole number from 1 to 65535 (`Number.isInteger(port) && 1 <= port <= 65535`).
+/// The port typed: a whole number from 1 to 65535.
 fn typed_port(text: &str) -> Option<u16> {
     parse_number(text)
         .filter(|port| port.fract() == 0.0 && (1.0..=65535.0).contains(port))
@@ -190,7 +190,7 @@ impl DevicesDialog {
     fn row_view(&self, i: usize, row: &Row, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let name = row.name.read(cx).value().to_string();
         let id = row.id.clone();
-        // `grid-cols-[2fr_2fr_1fr_auto]`: the fields share the row 2 : 2 : 1.
+        // The fields share the row 2 : 2 : 1, the button after them.
         let column = |element: gpui_kit::Div, grow: f32| {
             let mut element = element.min_w_0().flex_basis(px(0.0));
             element.style().flex_grow = Some(grow);

@@ -1,8 +1,8 @@
-//! The cue list's actions in its title row (`CueToolbar.svelte`, `GotoField.svelte`, `SelectionModePicker.svelte`):
-//! in show mode the count of cues and scenes; in edit mode adding, the clipboard, links, grouping and renumbering.
-//! Both end with the "Go to" field and the selection mode. Every button goes through [`crate::commands`], so it
-//! does what its shortcut does. Sound and playlist cues are added from the system's file picker
-//! ([`commands::add_files`]), cues from a cue library in the library dialog ([`commands::open_library`]).
+//! The cue list's actions in its title row: in show mode the count of cues and scenes; in edit mode adding, the
+//! clipboard, links, grouping and renumbering. Both end with the "Go to" field and the selection mode. Every button
+//! goes through [`crate::commands`], so it does what its shortcut does. Sound and playlist cues are added from the
+//! system's file picker ([`commands::add_files`]), cues from a cue library in the library dialog
+//! ([`commands::open_library`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -46,7 +46,7 @@ fn mode_name(mode: SelectionMode) -> String {
         .map_or_else(String::new, |(_, key)| crate::i18n::translate(key, &[]))
 }
 
-/// The control cues of the add menu (`controlLabels`), in its order.
+/// The control cues of the add menu, in its order.
 const CONTROLS: [(ControlKind, &str, Icon); 9] = [
     (ControlKind::StartStop, "control.start_stop", Icon::Power),
     (ControlKind::Pause, "control.pause", Icon::Pause),
@@ -73,7 +73,7 @@ pub(crate) enum Adds {
 /// An entry of the add menu: its name, icon and what it does.
 pub(crate) type AddEntry = (String, Icon, Adds);
 
-/// The add menu (`addGroups`): heading, then its entries with icon.
+/// The add menu: heading, then its entries with icon.
 pub(crate) fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
     let entry = |key: &str, glyph: Icon, adds: Adds| (crate::i18n::translate(key, &[]), glyph, adds);
     vec![
@@ -396,7 +396,7 @@ fn button_group(buttons: Vec<AnyElement>) -> Layered {
     layered(div().flex().items_stretch().children(buttons))
 }
 
-/// `Separator orientation="vertical" class="mx-1 h-5 bg-line-strong"`.
+/// A vertical divider, 20 px high, in `line_strong`.
 fn divider() -> Div {
     div().mx(space(1.0)).w(px(1.0)).h(space(5.0)).bg(rgb(color::LINE_STRONG))
 }
@@ -506,7 +506,7 @@ impl Render for Toolbar {
 mod tests {
     use super::*;
 
-    /// The add menu has the web UI's groups and entries (`addGroups`), also those that pick files or open a dialog.
+    /// The add menu has all its groups and entries, also those that pick files or open a dialog.
     #[test]
     fn add_menu_has_every_entry_of_the_web_ui() {
         let groups = add_groups();

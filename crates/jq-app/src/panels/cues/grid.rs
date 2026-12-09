@@ -1,7 +1,7 @@
-//! The columns of the cue list (`grid.ts`), shared by its header, rows and end row: `grid-cols-[44px_28px_52px_
+//! The columns of the cue list, shared by its header, rows and end row: `grid-cols-[44px_28px_52px_
 //! minmax(0,1.4fr)_minmax(0,1.2fr)_70px_200px_16px] gap-3 pr-4 pl-2 min-w-175`. The first column holds the chain
-//! arrows, the second the playhead mark, the last the drag handle (edit mode). As a flex row: fixed columns keep
-//! their width, the two `fr` columns share the rest from a zero basis, as the grid does.
+//! arrows, the second the playhead mark, the last the drag handle (edit mode). As a flex row: fixed columns keep their
+//! width, the two `fr` columns share the rest from a zero basis, as the grid does.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, Stateful, TestSupportExt, px};
@@ -12,12 +12,12 @@ use crate::theme::space;
 pub const CUE_ROW: f32 = 48.0;
 pub const SCENE_ROW: f32 = 32.0;
 pub const HEADER: f32 = 32.0;
-/// The rows' least width (`min-w-[700px]`): narrower, the list scrolls sideways.
+/// The rows' least width: narrower, the list scrolls sideways.
 pub const MIN_WIDTH: f32 = 700.0;
-/// Room under the last row (`pb-3`).
+/// Room under the last row.
 pub const BOTTOM: f32 = 12.0;
 
-/// `gap-3`, `pl-2`.
+/// The room between the columns.
 pub const GAP: f32 = 12.0;
 pub const LEFT: f32 = 8.0;
 
@@ -74,7 +74,7 @@ pub fn cell(col: Col) -> Stateful<Div> {
     }
 }
 
-/// One cell across the columns `from` to `to` (a scene marker's heading, `col-span-5`).
+/// One cell across the columns `from` to `to` (a scene marker's heading).
 pub fn span(from: Col, to: Col) -> Div {
     let cols = &Col::ALL[from.index()..=to.index()];
     let (mut fixed, mut share) = (GAP * (cols.len() - 1) as f32, 0.0);

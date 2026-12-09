@@ -1,8 +1,7 @@
-//! The show's stopwatches (`StopwatchesDialog.svelte`): edited as a whole in a draft and applied as one undo step
-//! (`set_stopwatches`). A row per stopwatch: its name, whether it counts up or down, a countdown's start (typed as
-//! minutes, `m:ss` or `h:mm:ss`; anything unreadable, 0 or longer than 100 h puts the old one back) and its remove
-//! button; "+ Stopwatch" adds one named "Show", "Break", "Act" or "Stopwatch n". Every stopwatch needs a name. In show
-//! mode everything is disabled.
+//! The show's stopwatches: edited as a whole in a draft and applied as one undo step (`set_stopwatches`). A row per
+//! stopwatch: its name, whether it counts up or down, a countdown's start (typed as minutes, `m:ss` or `h:mm:ss`;
+//! anything unreadable, 0 or longer than 100 h puts the old one back) and its remove button; "+ Stopwatch" adds one
+//! named "Show", "Break", "Act" or "Stopwatch n". Every stopwatch needs a name. In show mode everything is disabled.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -144,7 +143,7 @@ impl StopwatchesDialog {
         cx.notify();
     }
 
-    /// `setCountdown`: the start typed, or the old one back.
+    /// Sets a countdown's start as typed, or puts the old one back.
     fn set_countdown(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
             return;
@@ -357,8 +356,8 @@ mod tests {
             .collect()
     }
 
-    /// As the web UI's test: adds, renames, turns into a countdown (an unreadable start puts the old one back), back
-    /// into a stopwatch, removes, and applies it all as one edit.
+    /// Adds, renames, turns into a countdown (an unreadable start puts the old one back), back into a stopwatch,
+    /// removes, and applies it all as one edit.
     #[gpui_kit::test]
     fn edits_the_stopwatches_and_applies_them_together(cx: &mut TestAppContext) {
         let show = Stopwatch { id: "sw".into(), name: "Show".into(), countdown: None };

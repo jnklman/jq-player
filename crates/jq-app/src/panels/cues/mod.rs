@@ -1,14 +1,14 @@
-//! The cue list (`app/src/components/cuelist/CueList.svelte`): the main list's cues (a group is one row) under the
-//! header of column titles, then the end row; virtualised, so only the rows in view are built. The toolbar sits in
-//! the panel's title row ([`toolbar`]); the rows are [`rows`], their columns [`grid`].
+//! The cue list: the main list's cues (a group is one row) under the header of column titles, then the end row;
+//! virtualised, so only the rows in view are built. The toolbar sits in the panel's title row ([`toolbar`]); the rows
+//! are [`rows`], their columns [`grid`].
 //!
 //! - A click selects (Ctrl and Shift add in edit mode), a double click moves the playhead; a click beside the rows
 //!   clears the selection unless it is linked to the playhead.
 //! - The list follows the playhead when it moves to a row that is not in view with the three rows after it, and
 //!   shows the row the selection reaches (keys, "Go to", what was added or pasted), clear of the scene marker stuck
 //!   over the top.
-//! - The scene marker above the first row in view sticks to the top until the next one pushes it out
-//!   (`position: sticky` in the web UI, here a copy drawn over the list).
+//! - The scene marker above the first row in view sticks to the top until the next one pushes it out (a copy drawn over
+//!   the list).
 //! - The mouse wheel scrolls, or moves the selection or the playhead one cue per notch (`settings.wheel`);
 //!   Ctrl + wheel always scrolls.
 //!
@@ -63,7 +63,7 @@ const DRAG_PRIORITY: usize = 400;
 const FOLLOW_ROWS: usize = 3;
 /// Wheel travel per step in the wheel's selection and playhead modes (`WHEEL_STEP_PX`).
 const WHEEL_STEP: f32 = 40.0;
-/// What the list keeps free under a row it shows for the selection, and above it (`revealRow`).
+/// What the list keeps free under a row it shows for the selection, and above it.
 const REVEAL_BELOW: f32 = 12.0;
 const REVEAL_AIR: f32 = 4.0;
 
@@ -142,8 +142,7 @@ impl Places {
         self.tops.last().map_or(0.0, |top| top + self.height(self.tops.len() - 1))
     }
 
-    /// What covers the top of the list where row `i` ends up there: the nearest scene marker above a cue's row,
-    /// stuck (`rowScrollDelta`).
+    /// What covers the top of the list where row `i` ends up there: the nearest scene marker above a cue's row, stuck.
     fn cover(&self, i: usize) -> f32 {
         let above = self.scenes.partition_point(|&scene| scene < i);
         if self.scenes.contains(&i) || above == 0 { 0.0 } else { SCENE_ROW }
@@ -165,9 +164,8 @@ impl Places {
     }
 }
 
-/// How far to scroll so a row at `top` (in the viewport) of `height` is wholly in view (`rowScrollDelta`): 0 if it
-/// is, negative upwards. `cover` is hidden at the top, `below` kept free under the row where the list is tall
-/// enough, `air` above it.
+/// How far to scroll so a row at `top` (in the viewport) of `height` is wholly in view: 0 if it is, negative upwards.
+/// `cover` is hidden at the top, `below` kept free under the row where the list is tall enough, `air` above it.
 pub fn scroll_delta(top: f32, height: f32, viewport: f32, cover: f32, below: f32, air: f32) -> f32 {
     let free = if viewport > cover + air + height + below { below } else { 0.0 };
     let (first, last) = (cover + air, viewport - free);
@@ -200,7 +198,7 @@ struct RowDrag {
 }
 
 impl RowDrag {
-    /// The count of a group (`data-drag-count`).
+    /// The count of the rows dragged, shown where it is more than one.
     fn label(&self) -> Option<String> {
         (self.moving.len() > 1).then(|| t!("status.cues", count = self.moving.len()))
     }
@@ -218,8 +216,7 @@ impl RowDrag {
 /// How far right of the rows' left edge the Menu key's context menu opens: past the colour stripe and the handle.
 const MENU_INSET: Pixels = px(32.0);
 
-/// Where the list was scrolled to, up and down and sideways: a new list starts there (`scrolled`, kept across
-/// remounts in the web UI).
+/// Where the list was scrolled to, up and down and sideways: a new list starts there.
 #[derive(Clone, Copy, Default)]
 struct Scrolled {
     rows: Point<Pixels>,
@@ -1010,7 +1007,7 @@ impl CueList {
     }
 
     /// While audio files are over the window, the outline and the hint (not under a dialog of the window), the
-    /// outline's bottom corners rounded (`rounded-b-[11px]`) but in a panel window.
+    /// outline's bottom corners rounded (11 px) but in a panel window.
     fn drop_zone(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         // Not under a dialog of the window (the group dialog takes the files there).
         let shown =
@@ -1615,9 +1612,8 @@ mod tests {
         assert!(store.read_with(cx, |store, _| store.selected()).is_empty(), "no click");
     }
 
-    /// A chain arrow goes with the row it starts from, as the web UI's rows draw their own: dragged by its start,
-    /// it points into the row shown below the gap; dragged by its end, it stays and points into the row now below
-    /// its start.
+    /// A chain arrow goes with the row it starts from: dragged by its start, it points into the row shown below the
+    /// gap; dragged by its end, it stays and points into the row now below its start.
     #[gpui_kit::test]
     fn a_chain_arrow_goes_with_the_row_it_starts_from(cx: &mut TestAppContext) {
         let mut cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];

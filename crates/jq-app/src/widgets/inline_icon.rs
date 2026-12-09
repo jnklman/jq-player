@@ -1,5 +1,4 @@
-//! An icon in the flow of a wrapping text, as an inline `<svg>` in the web UI ("… fields with <LinkSimpleBreak
-//! class="inline size-3 align-[-1px]" />.").
+//! An icon in the flow of a wrapping text ("… fields with 🔗.", the icon in place of the emoji).
 //!
 //! Built by hand: GPUI's text has no inline elements (its line wrapper knows them, `StyledText` doesn't), and an icon
 //! beside the text in a flex row sits after the widest line, not after the last word. So the text keeps a gap
@@ -16,7 +15,7 @@ use gpui_kit::{
 
 use crate::assets::Icon;
 
-/// The gap the icon is painted into: about 0.9 em of `font-sans`, a 12 px icon at `text-xs`.
+/// The gap the icon is painted into: about 0.9 em of the sans font, a 12 px icon at `text::XS`.
 const GAP: &str = "\u{2007}\u{a0}";
 
 /// `before`, an icon of `icon_size` in `color`, then `after`; wraps like the text around it. The icon is decoration:

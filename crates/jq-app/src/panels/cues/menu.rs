@@ -1,6 +1,6 @@
-//! The cue list's context menu in edit mode (`CueMenu.svelte`): the actions of the type of the one selected cue, adding
-//! above or below the selection, the clipboard, grouping, links, select all, renumber and delete. Every entry goes
-//! through [`crate::commands`], as the toolbar's buttons and the keys do.
+//! The cue list's context menu in edit mode: the actions of the type of the one selected cue, adding above or below the
+//! selection, the clipboard, grouping, links, select all, renumber and delete. Every entry goes through
+//! [`crate::commands`], as the toolbar's buttons and the keys do.
 
 use gpui_kit::{App, Context, Entity, Window};
 use jq_show::{Cue, CueKind};
@@ -189,7 +189,7 @@ fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Menu {
     }
 }
 
-/// The add menu (`addGroups`) for a place beside the selection, taken when an entry is chosen.
+/// The add menu for a place beside the selection, taken when an entry is chosen.
 fn add_submenu(store: &Entity<Store>, side: Side) -> SubMenu {
     let mut sub = SubMenu::default();
     for (i, (heading, entries)) in add_groups().into_iter().enumerate() {

@@ -1,14 +1,12 @@
-//! The cue libraries' presets to pick one from and insert it at a place (`LibraryDialog.svelte`, opened by "From the
-//! library …" of the add menus): on the left the scopes (all presets, recently used, favorites, each library with its
-//! categories) with their counts; in the middle the search field and the presets found (the search looks through
-//! everything, the scope only narrows an empty search), a star to mark favorites; on the right the picked preset's
-//! title (filled in with the parameters), library and category, description, its parameters ([`PresetParams`]), the
-//! device an OSC preset sends to and "Insert". Up and Down move through the list from the search field, Enter
-//! inserts, as does a double click.
+//! The cue libraries' presets to pick one from and insert it at a place (opened by "From the library …" of the add
+//! menus): on the left the scopes (all presets, recently used, favorites, each library with its categories) with their
+//! counts; in the middle the search field and the presets found (the search looks through everything, the scope only
+//! narrows an empty search), a star to mark favorites; on the right the picked preset's title (filled in with the
+//! parameters), library and category, description, its parameters ([`PresetParams`]), the device an OSC preset sends to
+//! and "Insert". Up and Down move through the list from the search field, Enter inserts, as does a double click.
 //!
-//! The keyboard path differs from the web UI's, where Tab stops at the (hidden) star of every row and never at the
-//! list: here the list is one Tab stop (Up, Down, Home, End move the pick in it, Enter inserts; the picked row shows
-//! the ring), and only the picked row's star follows it.
+//! The list is one Tab stop (Up, Down, Home, End move the pick in it, Enter inserts; the picked row shows the ring),
+//! and only the picked row's star follows it.
 //!
 //! Recently used is the scope at first once there are some; the first preset shown is picked whenever the picked
 //! one is not shown. Show mode locks inserting (with its tooltip), as do parameters that cannot be used.
@@ -50,9 +48,9 @@ use crate::widgets::{
 };
 pub use params::{ParamsEvent, PresetParams};
 
-/// `max-w-264`.
+/// The dialog's width.
 const WIDTH: f32 = 1056.0;
-/// `h-[min(42rem,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 672.0;
 /// The scopes' column (`13rem`) and the preset's (`19rem`).
 const NAV_WIDTH: f32 = 208.0;
@@ -298,8 +296,7 @@ impl LibraryDialog {
         self.list.0.scroll_to_item(next);
     }
 
-    /// A scope's button (`scopeButton`): its icon, name and count; `bg-selected` while it is the scope and nothing is
-    /// searched for.
+    /// A scope's button: its icon, name and count; on `selected` while it is the scope and nothing is searched for.
     #[allow(clippy::too_many_arguments)]
     fn scope_button(
         &self,
@@ -693,7 +690,7 @@ impl LibraryDialog {
     }
 }
 
-/// The icon of a cue type, as written in a show file (`cueIcons`).
+/// The icon of a cue type, as written in a show file.
 pub(crate) fn type_icon(kind: &str) -> Option<Icon> {
     Some(match kind {
         "sound" => Icon::Waveform,
@@ -717,12 +714,12 @@ pub(crate) fn type_icon(kind: &str) -> Option<Icon> {
     })
 }
 
-/// `empty`: `p-4 text-[13px] text-muted-foreground`.
+/// What an empty list says: 13 px in `muted_foreground`, `space(4)` around it.
 fn empty(text_: String) -> gpui_kit::Div {
     div().p(space(4.0)).text(text::arbitrary(13.0)).text_color(rgb(color::MUTED_FOREGROUND)).child(text_)
 }
 
-/// A scrolling column (`overflow-y-auto`) with the hover scrollbar; its children are the scroller's own, so
+/// A scrolling column with the hover scrollbar; its children are the scroller's own, so
 /// [`ScrollHandle::scroll_to_item`] reaches each.
 fn area<V: 'static>(
     id: &'static str,

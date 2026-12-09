@@ -1,18 +1,15 @@
-//! The slider with a button that swaps it for a number field (`components/fields/SliderField.svelte` over
-//! `slider.svelte`): to enter an exact value. The choice holds for this field only, or, for a field
-//! [remembered](SliderField::remembered) under a name, for every field of that name from then on (the inspector's: a
-//! volume set by number on one cue is set by number on the next). The number field works in the units it shows, which
-//! need not be the slider's (a fader position against dB).
+//! The slider with a button that swaps it for a number field: to enter an exact value. The choice holds for this field
+//! only, or, for a field [remembered](SliderField::remembered) under a name, for every field of that name from then on
+//! (the inspector's: a volume set by number on one cue is set by number on the next). The number field works in the
+//! units it shows, which need not be the slider's (a fader position against dB).
 //!
 //! The slider is gpui-base's unstyled `Slider` with its track, indicator and thumb (role, value, keyboard: the arrows
-//! step, Page Up/Down ten steps, Home/End to the ends; Space stays GO), drawn as shadcn's: a `h-1` track in `bg-muted`
-//! with the range in `bg-primary` up to the thumb, the thumb `size-3 rounded-full bg-fg`, a little larger while dragged
-//! (`active:scale-115`, here the size: GPUI cannot scale), faded when disabled (`theme::DISABLED`). As bits-ui's
-//! `thumbPositioning="contain"`, the thumb stays inside the track: the indicator that maps the pointer is inset by half
-//! a thumb on either side. While the pointer is over the slider or the thumb is dragged (also while disabled), a tooltip
-//! over the thumb shows the value (`keepOpen`); a double click puts the value back to `reset`. Not gpui-component's
-//! `Slider`: its thumb is a ring in the bar's colour with a halo that grows on hover, hidden when disabled, and it has
-//! no tooltip or reset.
+//! step, Page Up/Down ten steps, Home/End to the ends; Space stays GO), drawn by us: a 4 px track in `muted` with the
+//! range in `primary` up to the thumb, the thumb a 12 px dot in `fg`, 15 % larger while dragged, faded when disabled
+//! (`theme::DISABLED`). The thumb stays inside the track: the indicator that maps the pointer is inset by half a thumb
+//! on either side. While the pointer is over the slider or the thumb is dragged (also while disabled), a tooltip over
+//! the thumb shows the value; a double click puts the value back to `reset`. Not gpui-component's `Slider`: its thumb
+//! is a ring in the bar's colour with a halo that grows on hover, hidden when disabled, and it has no tooltip or reset.
 //!
 //! A drag reports each value as it goes ([`SliderField::on_change`], the inspector's live set) and the value it
 //! ends on ([`SliderField::on_commit`]); a step from the keyboard is both at once.
@@ -38,11 +35,11 @@ use crate::assets::Icon;
 use crate::i18n::t;
 use crate::theme::{color, radius, space};
 
-/// The thumb (`size-3`).
+/// The thumb's size.
 const THUMB: f32 = 12.0;
-/// The thumb while dragged (`active:scale-115`).
+/// The thumb's size while dragged.
 const THUMB_PRESSED: f32 = THUMB * 1.15;
-/// `transition-transform` (150 ms, Tailwind's default easing).
+/// How long the thumb takes to grow or shrink.
 const PRESS: Duration = Duration::from_millis(150);
 
 /// The range of a [`SliderField`] and what a double click puts it back to.
@@ -87,7 +84,7 @@ pub struct SliderField {
     typing: bool,
     /// The name its choice is remembered under.
     remembered: Option<&'static str>,
-    /// Only the slider, without the button to the number field (the web UI's bare `Slider`).
+    /// Only the slider, without the button to the number field.
     bare: bool,
     /// A drag is under way: the value from outside waits for its end.
     dragging: bool,
@@ -169,12 +166,12 @@ impl SliderField {
         }
     }
 
-    /// Called with each value while the slider is dragged (`onValueChange`); replaces the handler set before.
+    /// Called with each value while the slider is dragged; replaces the handler set before.
     pub fn on_change(&mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) {
         self.on_change = Some(Rc::new(handler));
     }
 
-    /// Called with the value a drag, a click, a key or a double click ends on (`onValueCommit`).
+    /// Called with the value a drag, a click, a key or a double click ends on.
     pub fn on_commit(&mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) {
         self.on_commit = Some(Rc::new(handler));
     }
@@ -205,7 +202,7 @@ impl SliderField {
         self.number.update(cx, |field, cx| field.configure(spec, unit, SharedString::default(), window, cx));
     }
 
-    /// Only the slider, without the button that swaps it for the number field (`slider.svelte` alone).
+    /// Only the slider, without the button that swaps it for the number field.
     pub fn bare(&mut self) {
         self.bare = true;
     }
@@ -314,7 +311,7 @@ impl SliderField {
                     .relative()
                     .w_full()
                     .h(space(8.0))
-                    // The track (`h-1 rounded-full bg-muted`).
+                    // The track.
                     .child(
                         div()
                             .absolute()
@@ -400,8 +397,8 @@ impl Render for SliderField {
         }
         let label = if self.typing { t!("field.use_slider") } else { t!("field.enter_value") };
         let glyph = if self.typing { Icon::SlidersHorizontal } else { Icon::Textbox };
-        // `variant="ghost" size="icon-xs"`: `size-6 rounded-md`, the icon 1.2 em of `text-sm`.
-        // Never disabled: a locked value can still be read as a number.
+        // A 24 px ghost icon button, the icon 1.2 em of `text::SM`. Never disabled: a locked value can still be read as
+        // a number.
         let button = ghost("slider-mode", true)
             .size(space(6.0))
             .rounded(radius::MD)

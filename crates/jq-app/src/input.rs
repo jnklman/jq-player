@@ -1,8 +1,7 @@
-//! Numbers typed into fields (`app/src/lib/input.ts`): a German comma and a typographic minus count, empty means
-//! "no value".
+//! Numbers typed into fields: a German comma and a typographic minus count, empty means "no value".
 
-/// The number in `text`; `None` if empty or not a number (`parseNumber`). Plain decimal notation and an exponent, not
-/// what Rust's parser also takes ("inf", "NaN").
+/// The number in `text`; `None` if empty or not a number. Plain decimal notation and an exponent, not what Rust's
+/// parser also takes ("inf", "NaN").
 pub fn parse_number(text: &str) -> Option<f64> {
     let raw = text.trim().replacen(',', ".", 1).replacen('−', "-", 1);
     let unsigned = raw.strip_prefix(['+', '-']).unwrap_or(&raw);
@@ -27,9 +26,8 @@ pub fn parse_number(text: &str) -> Option<f64> {
     raw.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// A number as a field shows it, without floating-point noise ("0.30000000000000004" → "0.3"; `plainNumber`), in the
-/// current language's decimal sign as a browser's number input shows it ("2,5" in German); [`parse_number`] reads
-/// either back.
+/// A number as a field shows it, without floating-point noise ("0.30000000000000004" → "0.3"), in the current
+/// language's decimal sign as a browser's number input shows it ("2,5" in German); [`parse_number`] reads either back.
 pub fn plain_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
@@ -41,8 +39,8 @@ pub fn plain_number(value: f64) -> String {
     crate::format::number(rounded, None)
 }
 
-/// A time typed as minutes, `m:ss` or `h:mm:ss`, in seconds (`parseClock`): "15" → 900, "1:30" → 90, "1:00:00" →
-/// 3600; `None` for anything else (empty parts, negative or not numbers, more than three parts).
+/// A time typed as minutes, `m:ss` or `h:mm:ss`, in seconds: "15" → 900, "1:30" → 90, "1:00:00" → 3600; `None` for
+/// anything else (empty parts, negative or not numbers, more than three parts).
 pub fn parse_clock(text: &str) -> Option<f64> {
     let parts: Vec<&str> = text.trim().split(':').collect();
     if parts.len() > 3 || parts.iter().any(|part| part.trim().is_empty()) {
@@ -60,7 +58,7 @@ pub fn parse_clock(text: &str) -> Option<f64> {
     })
 }
 
-/// Seconds rounded to whole milliseconds (`roundMs`).
+/// Seconds rounded to whole milliseconds.
 pub fn round_ms(secs: f64) -> f64 {
     (secs * 1000.0).round() / 1000.0
 }

@@ -1,5 +1,5 @@
-//! What a control, wait or group cue does (`EffectRows.svelte`), for one cue or several of the same type, and how a
-//! loop is left (`ExitLoopFields.svelte`, shared with the second trigger "Exit loop").
+//! What a control, wait or group cue does, for one cue or several of the same type, and how a loop is left (shared with
+//! the second trigger "Exit loop").
 
 use std::rc::Rc;
 
@@ -350,8 +350,8 @@ fn pan_rows(
             let label: SharedString = t!("control.pan").into();
             let slider = pan_slider(label.clone(), window, cx);
             let (commit, typed) = (setter.clone(), setter.clone());
-            // Sent where the drag ends, not while it goes (`onValueCommit` only): the cue's pan is where it goes to
-            // when it runs, nothing that sounds now.
+            // Sent where the drag ends, not while it goes: the cue's pan is where it goes to when it runs, nothing that
+            // sounds now.
             slider.update(cx, |slider, cx| {
                 slider.on_commit(move |pan, _, cx| commit.set(write_pan(pan), false, cx));
                 slider.on_number(move |pan, _, cx| typed.set(write_pan(pan), false, cx), cx);

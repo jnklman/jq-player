@@ -1,9 +1,8 @@
-//! The missing media files, each relinked on its own (`RelinkDialog.svelte`, opened by the footer's "Relink …"): a
-//! row per missing file with its stored path, the cues using it and "Choose file …", which picks one audio file
-//! (`pickAudio`, so a file from outside the media folder is offered to be copied in) and replaces the path in every
-//! cue using it (`relink_file`). The list follows the show: a relinked file leaves it, and with none left the text
-//! says so. Choosing works only in edit mode and not while files are searched for, one file at a time ("Linking …"
-//! on its button meanwhile).
+//! The missing media files, each relinked on its own (opened by the footer's "Relink …"): a row per missing file with
+//! its stored path, the cues using it and "Choose file …", which picks one audio file (so a file from outside the media
+//! folder is offered to be copied in) and replaces the path in every cue using it (`relink_file`). The list follows the
+//! show: a relinked file leaves it, and with none left the text says so. Choosing works only in edit mode and not while
+//! files are searched for, one file at a time ("Linking …" on its button meanwhile).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -23,12 +22,12 @@ use crate::widgets::{
     outline_content, primary,
 };
 
-/// `max-w-150`.
+/// The dialog's width.
 const WIDTH: f32 = 600.0;
 
 pub struct RelinkDialog {
     store: Entity<Store>,
-    /// The path whose new file is being chosen or linked (`busyKey`).
+    /// The path whose new file is being chosen or linked.
     busy: Option<String>,
     close: FocusHandle,
     scroll: ScrollHandle,
@@ -51,7 +50,7 @@ impl RelinkDialog {
         }
     }
 
-    /// Whether a file can be chosen now (`canRelink`): in edit mode, not while files are searched for.
+    /// Whether a file can be chosen now: in edit mode, not while files are searched for.
     fn can_relink(store: &Store) -> bool {
         store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit) && !store.state.searching
     }
@@ -60,7 +59,7 @@ impl RelinkDialog {
         self.store.read(cx).show.as_ref().map(missing_files).unwrap_or_default()
     }
 
-    /// `chooseFile`: picks the new file and relinks every use of `path` to it.
+    /// Picks the new file and relinks every use of `path` to it.
     fn choose(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() || !Self::can_relink(self.store.read(cx)) {
             return;

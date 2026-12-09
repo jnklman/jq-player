@@ -1,10 +1,10 @@
-//! The first tab: what the cue type itself does (`tabs/MainTab.svelte`). With several cues: what they share of it
-//! (all sound cues, all playlists, or several cues of one type).
+//! The first tab: what the cue type itself does. With several cues: what they share of it (all sound cues, all
+//! playlists, or several cues of one type).
 //!
 //! Sound cues ([`super::sound_main`]), playlists ([`super::playlist_main`]), the fades of mixed sound and playlist cues
-//! ([`super::fades`]), a group's fields (`GroupFields.svelte`), control cues ([`super::control_main`]), MIDI, OSC and
-//! go-to cues, the effect of waits and of several cues of one type ([`super::effect`]); then the output of sound and
-//! playlist cues and, for cues with media, "other cues on start" ([`super::others_group`]).
+//! ([`super::fades`]), a group's fields, control cues ([`super::control_main`]), MIDI, OSC and go-to cues, the effect
+//! of waits and of several cues of one type ([`super::effect`]); then the output of sound and playlist cues and, for
+//! cues with media, "other cues on start" ([`super::others_group`]).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, Window, div, rgb};
@@ -47,7 +47,7 @@ fn set_output(cue: &mut Cue, output: &str) {
     }
 }
 
-/// The tab's groups for the edited cues, arranged as `MainTab.svelte` does.
+/// The tab's groups for the edited cues.
 pub fn main_tab(
     edit: &CueEdit,
     rows: &Rows,
@@ -145,7 +145,7 @@ fn group_fields(
     let Some(CueKind::Group(inner)) = edit.single().map(|cue| &cue.kind) else {
         return group;
     };
-    // `m-0 flex list-none flex-col gap-0.5 p-0 pt-1.5 text-[13px] text-fg-2`.
+    // One per line, 13 px in `fg_2`.
     let list = if inner.cues.is_empty() {
         div().pt(space(1.5)).child(hint(t!("group_fields.empty")))
     } else {

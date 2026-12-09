@@ -1,6 +1,6 @@
-//! The keys tab (`ShortcutsTab.svelte`, `ShortcutRow.svelte`): the keys and learned MIDI controls of the global
-//! actions in one table, grouped by what they act on, with the step sizes beside their groups' titles. Keys are part
-//! of the draft; MIDI bindings are learned and saved by the backend at once, so they come from the view.
+//! The keys tab: the keys and learned MIDI controls of the global actions in one table, grouped by what they act on,
+//! with the step sizes beside their groups' titles. Keys are part of the draft; MIDI bindings are learned and saved by
+//! the backend at once, so they come from the view.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -196,8 +196,8 @@ impl KeysFields {
 }
 
 impl SettingsDialog {
-    /// Sets (or removes) key `index` of `action` (`setKey`); a key it takes from another action is noted, a fixed
-    /// key is refused with a note. The second field of an action without keys sets its first.
+    /// Sets (or removes) key `index` of `action`; a key it takes from another action is noted, a fixed key is refused
+    /// with a note. The second field of an action without keys sets its first.
     pub(super) fn set_key(
         &mut self,
         action: ControlAction,
@@ -245,8 +245,8 @@ impl SettingsDialog {
         store.send(|reply| Request::SetSettings(Box::new(settings), reply), cx);
     }
 
-    /// Starts or ends learning a MIDI control for `action` (`learn`). A MIDI input chosen in the draft but not
-    /// applied yet is opened first, applying nothing else (`openMidiPort`); if it does not open, nothing is learned.
+    /// Starts or ends learning a MIDI control for `action` (`learn`). A MIDI input chosen in the draft but not applied
+    /// yet is opened first, applying nothing else; if it does not open, nothing is learned.
     fn learn(&mut self, action: ControlAction, on: bool, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let target = on.then_some(LearnTarget::Action { action });
@@ -292,7 +292,8 @@ fn column(grow: f32, min: Pixels) -> Div {
     cell
 }
 
-/// The table's columns: `grid-cols-[minmax(10rem,1.1fr)_1fr_1fr_minmax(9.5rem,1fr)_1.75rem] gap-2`.
+/// The table's columns: the action (at least 160 px, a little wider than the rest), the two keys, the MIDI control (at
+/// least 152 px) and a 28 px one for the reset button.
 fn columns(cells: [AnyElement; 5]) -> Div {
     let [action, first, second, midi, reset] = cells;
     div()
@@ -306,7 +307,7 @@ fn columns(cells: [AnyElement; 5]) -> Div {
         .child(div().flex().flex_none().w(space(7.0)).child(reset))
 }
 
-/// A caption of the table head (`text-[11px] tracking-[0.06em] uppercase text-muted-foreground`).
+/// A caption of the table head (11 px capitals in `muted_foreground`, tracked 0.06 em).
 fn caption(text_: &str, window: &Window) -> AnyElement {
     let size = 11.0;
     div()
@@ -324,7 +325,7 @@ fn caption(text_: &str, window: &Window) -> AnyElement {
         .into_any_element()
 }
 
-/// The `sm` ghost button with a text (`min-h-7 rounded-md px-2.5 text-xs`).
+/// The small ghost button with a text (`space(7)` high, `text::XS`).
 fn ghost_text(id: impl Into<ElementId>, label: String) -> crate::widgets::Button {
     let label: SharedString = label.into();
     ghost(id, true)
@@ -335,7 +336,7 @@ fn ghost_text(id: impl Into<ElementId>, label: String) -> crate::widgets::Button
         .child(outline_content().text(text::XS).child(label))
 }
 
-/// The `sm` primary button (`min-h-7 rounded-md px-2.5 text-xs`).
+/// The small primary button (`space(7)` high, `text::XS`).
 fn primary_small(id: impl Into<ElementId>, label: String, enabled: bool) -> crate::widgets::Button {
     let label: SharedString = label.into();
     primary(id)
@@ -347,7 +348,7 @@ fn primary_small(id: impl Into<ElementId>, label: String, enabled: bool) -> crat
         .child(outline_content().text(text::XS).child(label))
 }
 
-/// The `icon-xs` ghost button (`size-6 rounded-md`).
+/// The 24 px ghost icon button.
 fn ghost_icon(id: impl Into<ElementId>, glyph: Icon, label: String) -> crate::widgets::Button {
     ghost(id, true)
         .size(space(6.0))
@@ -548,7 +549,7 @@ pub fn keys_tab(
     panel.below(|| fixed_keys(open, toggled, &fixed, cx));
 }
 
-/// The table head (`grid … border-b border-line bg-card py-1.5`): the captions over the columns.
+/// The table head on `card`, a `line` under it: the captions over the columns.
 fn table_head(window: &Window) -> Div {
     columns([
         caption(&t!("field.action"), window),
@@ -563,10 +564,10 @@ fn table_head(window: &Window) -> Div {
     .py(space(1.5))
 }
 
-/// The table head sticking to the top of the dialog's scroll area (`sticky top-0 z-10`), drawn as a copy over the
-/// content of `viewport` (the scroll area's box) once the head has scrolled above it; pushed up and away with the
-/// table's end, as a sticky element stays inside its table. The places are from the last frame, in the content's own
-/// coordinates, so they hold while it scrolls.
+/// The table head sticking to the top of the dialog's scroll area, drawn as a copy over the content of `viewport` (the
+/// scroll area's box) once the head has scrolled above it; pushed up and away with the table's end, as a sticky element
+/// stays inside its table. The places are from the last frame, in the content's own coordinates, so they hold while it
+/// scrolls.
 pub(super) fn stuck_head(
     fields: &KeysFields,
     scroll: &gpui_kit::ScrollHandle,
@@ -721,7 +722,7 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
         div().into_any_element()
     };
 
-    // `col-start-2 col-end-[-1] px-2 pb-0.5 text-xs`: below the key fields, as wide as the columns after the name.
+    // In `text::XS` below the key fields, as wide as the columns after the name.
     let message = row.message.map(|(error, text_)| {
         let mut rest = div()
             .flex_basis(space(13.0))
@@ -749,10 +750,10 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
         .into_any_element()
 }
 
-/// The reserved keys (`<details>`): `rounded-lg border border-line bg-panel-2 px-3 py-2`, the summary `text-xs
-/// text-muted-foreground` with its caret, open the keys as `kbd`s (`flex flex-wrap gap-1.5 pt-2`).
+/// The reserved keys, a box that unfolds (bordered in `line` on `panel_2`): the summary (`text::XS`,
+/// `muted_foreground`) with its caret, open the keys as key caps below it.
 fn fixed_keys(open: bool, toggled: bool, fixed: &[Chord], cx: &mut Context<SettingsDialog>) -> AnyElement {
-    // `transition-transform group-open:rotate-90`: 150 ms, `cubic-bezier(0.4, 0, 0.2, 1)`; still with reduced motion.
+    // The caret turns a quarter: 150 ms, `cubic-bezier(0.4, 0, 0.2, 1)`; also with reduced motion.
     let quarter = std::f32::consts::FRAC_PI_2;
     let caret = icon(Icon::CaretRight, px(12.0));
     let caret = if toggled && !cx.reduce_motion() {

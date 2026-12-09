@@ -1,9 +1,9 @@
-//! Saves a cue as a preset of one of the operator's own libraries, a new one if there is none
-//! (`SavePresetDialog.svelte`, opened by the cue menu's "Save as preset …"): its texts in any languages, a category
-//! (an existing one or a new one), whether it replaces a preset of the library, and which of its values become
-//! parameters to fill in when the preset is inserted (each with its placeholder, label and, for numbers, range). The
-//! cue is taken as it was when the dialog opened. Saving sends `save_preset` (written at once, not undone), a new
-//! library made first; done, a notice says where it went and the dialog closes.
+//! Saves a cue as a preset of one of the operator's own libraries, a new one if there is none (opened by the cue menu's
+//! "Save as preset …"): its texts in any languages, a category (an existing one or a new one), whether it replaces a
+//! preset of the library, and which of its values become parameters to fill in when the preset is inserted (each with
+//! its placeholder, label and, for numbers, range). The cue is taken as it was when the dialog opened. Saving sends
+//! `save_preset` (written at once, not undone), a new library made first; done, a notice says where it went and the
+//! dialog closes.
 //!
 //! A text field is made when first drawn, keyed by what it edits ([`Slot`]), as in the library editor; a language
 //! change, a preset to replace and a placeholder put into the title fill the fields again.
@@ -40,9 +40,9 @@ use crate::widgets::{
     text_area_state, text_input,
 };
 
-/// `max-w-180`.
+/// The dialog's width.
 const WIDTH: f32 = 720.0;
-/// `h-[min(46rem,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 736.0;
 
 /// The library it goes to: one of the operator's own or a new one (`NEW`).
@@ -151,7 +151,7 @@ impl SavePresetDialog {
         dialog
     }
 
-    /// The operator's own libraries in use, with their names (`ownLibraries`).
+    /// The operator's own libraries in use, with their names.
     fn own(&self, cx: &App) -> Vec<(Uuid, String)> {
         let store = self.store.read(cx);
         let Some(view) = store.library_view.as_ref() else {
@@ -247,7 +247,7 @@ impl SavePresetDialog {
         self.refill(window, cx);
     }
 
-    /// Replacing a preset starts from its texts (`pickReplace`).
+    /// Replacing a preset starts from its texts.
     fn pick_replace(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let old = self.library(cx).and_then(|library| library.presets.iter().find(|p| p.id == id).cloned());
         self.replace = id;
@@ -276,7 +276,7 @@ impl SavePresetDialog {
         cx.notify();
     }
 
-    /// Puts `{id}` at the end of the title in the language written in (`insertPlaceholder`).
+    /// Puts `{id}` at the end of the title in the language written in.
     fn insert_placeholder(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.title.0.get(&self.lang).cloned().unwrap_or_default();
         let space = if !text.is_empty() && !text.ends_with(' ') { " " } else { "" };
@@ -397,7 +397,7 @@ impl SavePresetDialog {
             Field::Line(line) => {
                 let input = text_input(line, false).aria_label(SharedString::from(label));
                 let input = if matches!(slot, Slot::Id(_)) { input.font_family(font::MONO) } else { input };
-                // `aria-invalid:border-destructive`.
+                // An invalid entry is bordered in `destructive`.
                 input.when(invalid, |this| this.border_color(rgb(color::DESTRUCTIVE))).into_any_element()
             }
             Field::Area(area) => text_area(area, label.into(), window, cx).into_any_element(),
@@ -586,7 +586,7 @@ impl SavePresetDialog {
         let placeholders = ids.iter().enumerate().map(|(index, id)| {
             let shown = format!("{{{id}}}");
             let id = id.clone();
-            // `mx-0.5 rounded border border-line px-1 font-mono text-[11px] text-fg-2 hover:bg-hover`.
+            // A small monospaced chip (11 px, `fg_2`) bordered in `line`, on `hover` while hovered.
             button(("save-preset-placeholder", index), color::FG_2, Some(color::HOVER))
                 .accessibility_label(shown.clone())
                 .mx(space(0.5))
@@ -762,7 +762,7 @@ impl SavePresetDialog {
             .flex_col()
             .gap(space(2.0))
             .child(
-                // `h3`: `m-0 border-b border-line pb-1.5 text-xs font-semibold text-fg-2`.
+                // A section's heading: semibold `text::XS` in `fg_2`, a `line` under it.
                 div()
                     .border_b_1()
                     .border_color(rgb(color::LINE))
@@ -777,7 +777,7 @@ impl SavePresetDialog {
     }
 }
 
-/// `grid grid-cols-2 gap-3`.
+/// Two columns of equal width, `space(3)` apart.
 fn two_columns(left: impl IntoElement, right: impl IntoElement) -> AnyElement {
     div()
         .flex()

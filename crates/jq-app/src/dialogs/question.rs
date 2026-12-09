@@ -1,7 +1,6 @@
-//! A question in a dialog of its own (`QuestionDialog.svelte`, `ask` of `lib/store.svelte.ts`): title, text and its
-//! answers as buttons, the default one focused (and drawn as the primary button). It is an alert dialog: no ×, the
-//! overlay does not close it, and Esc answers only where the question names an answer for Esc (and the settings let
-//! Esc close dialogs); otherwise Esc stays a panic.
+//! A question in a dialog of its own: title, text and its answers as buttons, the default one focused (and drawn as the
+//! primary button). It is an alert dialog: no ×, the overlay does not close it, and Esc answers only where the question
+//! names an answer for Esc (and the settings let Esc close dialogs); otherwise Esc stays a panic.
 
 use crate::widgets::Button;
 use gpui_kit::prelude::*;
@@ -84,7 +83,7 @@ pub fn ask(
     host.update(cx, |host, cx| host.open(question, window, cx));
 }
 
-/// `askUnsaved`: whether to keep editing (Esc, the default), discard the changes or (when they can be) apply them.
+/// Asks whether to keep editing (Esc, the default), discard the changes or (when they can be) apply them.
 pub fn ask_unsaved(
     host: &Entity<DialogHost>,
     can_apply: bool,

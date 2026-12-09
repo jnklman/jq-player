@@ -124,7 +124,7 @@ pub fn translate_in(lang: Lang, key: &str, args: &[(&str, &dyn Display)]) -> Str
 }
 
 /// The text of `key` as `lookup` finds it, with the arguments filled in and the plural form chosen by `count`, as
-/// described in the module documentation; for a catalog of another frontend (the native UI's own).
+/// described in the module documentation; for another catalog (the program's UI's own).
 pub fn render<'a>(
     lookup: impl Fn(&str) -> Option<&'a str>,
     key: &str,

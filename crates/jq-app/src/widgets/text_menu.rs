@@ -1,7 +1,6 @@
-//! The context menu of a text field: Cut, Copy, Paste and Select all, in the program's language and drawn as its
-//! other menus ([`super::context_menu`]). The web UI leaves text fields the browser's own menu (`lockWebview` lets it
-//! through there), which speaks the system's language; gpui-component's input shows a menu of the system's with its
-//! own catalogue's texts (no German), so it is turned off and this one takes its place.
+//! The context menu of a text field: Cut, Copy, Paste and Select all, in the program's language and drawn as its other
+//! menus ([`super::context_menu`]). gpui-component's input shows a menu of the system's with its own catalogue's texts
+//! (no German), so it is turned off and this one takes its place.
 //!
 //! The items send the input's own actions, so they do what the keys do, and are offered as the input's menu offers
 //! them: Cut and Paste only where the text can be changed, Cut and Copy only with a selection (not of a masked text).

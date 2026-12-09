@@ -1,8 +1,7 @@
-//! What to do with picked files whose name is taken in the media folder (`ClashDialog.svelte`, `askClashes`): per
-//! file rename the copy (keep both, the default), use the existing file (not for a name taken by another file of the
-//! same pick) or skip it; with several files the same choice for all at once. "Apply" (focused) answers with a
-//! choice per file, "Cancel" (and Esc where the settings let it close dialogs) cancels the whole pick. A question:
-//! no ×, the overlay does not close it.
+//! What to do with picked files whose name is taken in the media folder: per file rename the copy (keep both, the
+//! default), use the existing file (not for a name taken by another file of the same pick) or skip it; with several
+//! files the same choice for all at once. "Apply" (focused) answers with a choice per file, "Cancel" (and Esc where the
+//! settings let it close dialogs) cancels the whole pick. A question: no ×, the overlay does not close it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,7 +20,7 @@ use crate::widgets::{
     dialog_header, hint, outline, outline_content, primary, select,
 };
 
-/// `max-w-160`.
+/// The dialog's width.
 const WIDTH: gpui_kit::Pixels = px(640.0);
 
 /// A picked file whose name is taken when copied in (`ImportClash`).
@@ -56,7 +55,7 @@ fn split(path: &str) -> (String, String) {
     }
 }
 
-/// `setAll`: `choice` for every clash it makes sense for (using the existing file not for one taken by the pick).
+/// Sets `choice` for every clash it makes sense for (using the existing file not for one taken by the pick).
 pub fn set_all(choices: &mut Choices, clashes: &[Clash], choice: OnClash) {
     for clash in clashes {
         if choice != OnClash::UseExisting || !clash.picked {

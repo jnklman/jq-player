@@ -1,8 +1,7 @@
-//! The big transport buttons (GO, FADE ALL, PAUSE ALL, STOP ALL): `button.svelte`'s `go`/`fade`/`pause`/`stop`
-//! variants in `size="transport"`. Coloured, on a solid ledge in a darker shade 4 px below (`shadow-[0_4px_0_…]`)
-//! that the button sinks onto while pressed (`active:translate-y-1 active:shadow-none`, `transition duration-100`);
-//! `min-h-24 flex-col gap-0.5 rounded-xl font-bold`, disabled at 45 % (`disabled:opacity-45`, which fades the button
-//! with its ledge as one: drawn in the faded colours over the panel, see [`over`]).
+//! The big transport buttons (GO, FADE ALL, PAUSE ALL, STOP ALL). Coloured, on a solid ledge in a darker shade 4 px
+//! below that the button sinks onto while pressed (in 100 ms); at least 96 px high, `radius::XL`, bold; disabled at
+//! [`DISABLED`], the button with its ledge faded as one (drawn in the faded colours over the
+//! panel, see [`over`]).
 //!
 //! gpui-base's `Button` gives it its role, name, focus and keyboard (Enter; Space is GO, see `keys`); the look is
 //! drawn here. Not gpui-component's `Button`: its pressed look is a colour only and replaces any pressed style of the
@@ -21,9 +20,9 @@ use gpui_kit::{
 use super::controls::{EASE_IN_OUT, focus_handle, focus_outline, focus_visible};
 use crate::theme::{DISABLED, StyleExt, color, over, radius, space, text};
 
-/// `duration-100`.
+/// How long the button takes to sink or rise.
 const PRESS: Duration = Duration::from_millis(100);
-/// How far the button sinks, the height of its ledge (`translate-y-1`, `0_4px_0`).
+/// How far the button sinks, the height of its ledge.
 const LEDGE: f32 = 4.0;
 
 /// A transport button's colours: face, text and ledge.
@@ -47,9 +46,9 @@ impl Look {
     pub const STOP: Look = Look { fill: color::STOP, foreground: color::STOP_FG, ledge: color::STOP_BG };
 }
 
-/// A transport button `id` in `look`, named `label` for accessibility clients; `flash` rings it in `stop-soft`
-/// (`ring-4 ring-stop-soft`, GO's lockout flash). The caller adds the label and the key hint ([`transport_hint`])
-/// and its size; it reports clicks through `on_click`.
+/// A transport button `id` in `look`, named `label` for accessibility clients; `flash` rings it 4 px wide in
+/// `stop_soft` (GO's lockout flash). The caller adds the label and the key hint ([`transport_hint`]) and its size; it
+/// reports clicks through `on_click`.
 pub fn transport_button(
     id: impl Into<SharedString>,
     look: Look,
@@ -109,7 +108,7 @@ pub fn ledge_button(
         inset: false,
     }];
     if flash {
-        // Tailwind's ring is a box shadow drawn above the ledge.
+        // The ring is a box shadow drawn above the ledge.
         let ring: Hsla = rgb(color::STOP_SOFT).into();
         shadows.push(BoxShadow {
             color: ring,
@@ -143,8 +142,8 @@ pub fn ledge_button(
         .when(ring, |this| this.child(focus_outline(rounded, 1.0)))
 }
 
-/// The key hint under a transport button's label (`text-xs font-medium tracking-normal`); a line of its own even
-/// when empty, so the labels of a row line up.
+/// The key hint under a transport button's label (medium `text::XS`); a line of its own even when empty, so the labels
+/// of a row line up.
 pub fn transport_hint(hint: impl Into<SharedString>) -> Div {
     let hint: SharedString = hint.into();
     div().text(text::XS).font_weight(FontWeight::MEDIUM).whitespace_normal().child(if hint.is_empty() {

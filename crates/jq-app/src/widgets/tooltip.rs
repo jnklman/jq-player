@@ -1,20 +1,19 @@
-//! Tooltips as the web UI shows them (shadcn's `Tooltip` on bits-ui, `app/src/lib/components/ui/tooltip`, under
-//! `Tooltip.Provider delayDuration={500}` in `App.svelte`): a text, line breaks kept, and optionally a shortcut as a
-//! key (`Kbd`), on a side of the trigger (`side`, default top), centred on it, 6 px off (`sideOffset`), flipped when
-//! it does not fit and kept inside the window. Placement is gpui-base's [`Positioner`], the one gpui-component's
-//! tooltips use; their overlay ([`gpui_kit::base::TooltipOverlay`]) keeps a tooltip 300 ms after the pointer left
-//! and slides it between triggers, which the web UI does not, so the timing here is bits-ui's own:
+//! Tooltips: a text, line breaks kept, and optionally a shortcut as a key (`Kbd`), on a side of the trigger (`side`,
+//! default top), centred on it, 6 px off, flipped when it does not fit and kept inside the window. Placement is
+//! gpui-base's [`Positioner`], the one gpui-component's tooltips use; their overlay
+//! ([`gpui_kit::base::TooltipOverlay`]) keeps a tooltip 300 ms after the pointer left and slides it between triggers,
+//! so the timing here is our own:
 //!
-//! - The pointer rests 500 ms on a trigger: the tooltip opens ("delayed-open") and fades in, sliding 8 px from the
-//!   trigger's side (`animate-in fade-in-0 slide-in-from-*-2`: 150 ms, `ease`).
-//! - While one is open, and for 300 ms after one closed (`skipDelayDuration`), another trigger opens its tooltip at
-//!   once ("instant-open"), without the enter animation (shadcn animates only `delayed-open`).
-//! - Leaving the trigger or pressing it closes the tooltip: it fades out where it was (`animate-out fade-out-0`,
-//!   150 ms), also while the next one is already shown.
+//! - The pointer rests 500 ms on a trigger: the tooltip opens and fades in, sliding 8 px from the trigger's side
+//!   (150 ms).
+//! - While one is open, and for 300 ms after one closed, another trigger opens its tooltip at once, without the enter
+//!   animation.
+//! - Leaving the trigger or pressing it closes the tooltip: it fades out where it was (150 ms), also while the next one
+//!   is already shown.
 //!
 //! `element.with_tip(Tip::new(text).keys("Strg + S").side(Side::Bottom))` on a stateful element or a button; each
 //! window draws its tooltips with [`layer`] (the main window's root does). A disabled button shows none (it gets no
-//! hover), as bits-ui's trigger does not open while disabled.
+//! hover).
 
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -32,20 +31,20 @@ use gpui_kit::{
 
 use crate::theme::{StyleExt, color, radius, space, text};
 
-/// The distance from the trigger (`sideOffset`).
+/// The distance from the trigger.
 const SIDE_OFFSET: Pixels = px(6.0);
-/// tw-animate-css's `animate-in`/`animate-out` (150 ms, CSS `ease`).
+/// How long a tooltip fades in or out.
 const FADE: Duration = Duration::from_millis(150);
 /// How far it slides in (`slide-in-from-*-2`).
 const SLIDE: f32 = 8.0;
-/// `delayDuration` of the provider.
+/// How long the pointer rests on a control before its tooltip shows.
 const DELAY: Duration = Duration::from_millis(500);
-/// bits-ui's `skipDelayDuration`.
+/// How long after a tooltip closed another opens at once.
 const SKIP_DELAY: Duration = Duration::from_millis(300);
 /// Above the content and its popups, like gpui-base's tooltips.
 const PRIORITY: usize = 200;
 
-/// Where a tooltip sits relative to its trigger (all of shadcn's sides; the header uses top and bottom).
+/// Where a tooltip sits relative to its trigger.
 #[allow(dead_code, reason = "the sides later regions use")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
@@ -204,7 +203,7 @@ pub struct TipLayer {
     open: Option<Shown>,
     closing: Vec<Shown>,
     pending: Option<(Option<GlobalElementId>, Task<()>)>,
-    /// Another trigger opens at once until then (bits-ui's provider: `isOpenDelayed` is false).
+    /// Another trigger opens at once until then.
     skip_until: Option<Instant>,
     serial: usize,
 }
@@ -312,8 +311,8 @@ impl Render for TipLayer {
     }
 }
 
-/// A tooltip that stays open next to `bounds` while it is drawn (bits-ui's `keepOpen`: the "Go to" field's
-/// message about a missing cue), without the pointer or the delay; the caller measures the trigger.
+/// A tooltip that stays open next to `bounds` while it is drawn (the "Go to" field's message about a missing cue),
+/// without the pointer or the delay; the caller measures the trigger.
 pub fn pinned(bounds: Bounds<Pixels>, tip: &Tip) -> impl IntoElement {
     let trigger = Trigger { bounds, ..Trigger::default() };
     deferred(positioned(&trigger, tip.side, popup(tip, "tip-pinned").into_any_element()))
@@ -332,9 +331,9 @@ fn positioned(trigger: &Trigger, side: Side, content: AnyElement) -> Positioner 
         .child(content)
 }
 
-/// The tooltip itself. `tooltip-content.svelte`: max-w-xs rounded-md border border-input bg-popover px-2.5 py-1.5
-/// text-xs leading-snug text-center shadow-xl; `kbd.svelte` in it (gpui-component's `Kbd`): ml-1.5 rounded border
-/// border-input px-1.5 py-px font-mono text-[11px] text-fg-2.
+/// The tooltip itself: at most 320 px wide, `radius::MD`, bordered in `input` on `popover`, its text centred in
+/// `text::XS` on snug lines, an extra large shadow; the shortcut after it as gpui-component's `Kbd` (11 px monospaced
+/// in `fg_2`, bordered in `input`).
 fn popup(tip: &Tip, id: &'static str) -> Tooltip {
     let content = div()
         .id(id)
@@ -354,7 +353,7 @@ fn popup(tip: &Tip, id: &'static str) -> Tooltip {
         .items_center()
         .gap(space(1.5))
         .child(
-            // Shrinks to the width left, so a long text wraps inside `max-w-xs`.
+            // Shrinks to the width left, so a long text wraps inside the 320 px.
             div().flex_shrink(1.0).min_w_0().flex().flex_col().items_center().children(
                 tip.text
                     .split('\n')

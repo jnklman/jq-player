@@ -1,6 +1,5 @@
-//! Saving a cue as a library preset (`lib/presetDraft.ts`): which of its values can become parameters (OSC address
-//! parts and arguments, MIDI numbers, durations and levels), with a parameter suggested for each, and the draft sent
-//! with `save_preset`.
+//! Saving a cue as a library preset: which of its values can become parameters (OSC address parts and arguments, MIDI
+//! numbers, durations and levels), with a parameter suggested for each, and the draft sent with `save_preset`.
 
 use std::collections::BTreeMap;
 
@@ -26,7 +25,7 @@ pub struct Candidate {
     pub param: Param,
 }
 
-/// Cue types a preset can be made of: none that needs media files or the show's stopwatches (`canSaveAsPreset`).
+/// Cue types a preset can be made of: none that needs media files or the show's stopwatches.
 pub fn can_save_as_preset(cue: Option<&Cue>) -> bool {
     let Some(cue) = cue else {
         return false;
@@ -87,7 +86,7 @@ fn float_kind(value: f64, min: f64, max: f64) -> ParamKind {
     }
 }
 
-/// `numberParam`: whole numbers become whole-number parameters.
+/// A number parameter's kind: whole numbers become whole-number parameters.
 fn number_kind(value: f64, min: f64, max: f64) -> ParamKind {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         int_kind(value as i64, min as i64, max as i64)
@@ -117,7 +116,7 @@ fn number_text(value: f64) -> String {
     format!("{value}")
 }
 
-/// An `f32` as the value its decimal text reads (0.1 stays 0.1, as it reaches the web UI as JSON).
+/// An `f32` as the value its decimal text reads (0.1 stays 0.1, as it is stored as JSON).
 fn f32_value(value: f32) -> f64 {
     value.to_string().parse().unwrap_or(f64::from(value))
 }
@@ -248,7 +247,7 @@ fn midi_candidates(messages: &[MidiMessage], prefix: &str, place_prefix: &str) -
     candidates
 }
 
-/// The values of `cue` that can become parameters, in the order they appear (`presetCandidates`).
+/// The values of `cue` that can become parameters, in the order they appear.
 pub fn candidates(cue: &Cue) -> Vec<Candidate> {
     candidates_at(cue, "", "")
 }
@@ -316,7 +315,7 @@ pub fn is_param_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// An id for a parameter named `name`, not among `taken` (`paramId`).
+/// An id for a parameter named `name`, not among `taken`.
 pub fn param_id(name: &str, taken: &[String]) -> String {
     let mut base = String::new();
     for c in normalize(name).chars() {
@@ -337,7 +336,7 @@ pub fn param_id(name: &str, taken: &[String]) -> String {
     id
 }
 
-/// The parameters of a draft from the chosen candidates (`draftParams`).
+/// The parameters of a draft from the chosen candidates.
 pub fn draft_params<'a>(chosen: impl IntoIterator<Item = (&'a Candidate, &'a Param)>) -> Vec<ParamDraft> {
     chosen
         .into_iter()
@@ -348,8 +347,8 @@ pub fn draft_params<'a>(chosen: impl IntoIterator<Item = (&'a Candidate, &'a Par
         .collect()
 }
 
-/// Search words as typed ("aus, stumm") by language, as a draft has them: split at commas, trimmed, languages
-/// without words left out (`parseKeywords`).
+/// Search words as typed ("aus, stumm") by language, as a draft has them: split at commas, trimmed, languages without
+/// words left out.
 pub fn parse_keywords(texts: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
     texts
         .iter()
@@ -362,12 +361,12 @@ pub fn parse_keywords(texts: &BTreeMap<String, String>) -> BTreeMap<String, Vec<
         .collect()
 }
 
-/// Search words by language as one text each, to edit (`keywordText`).
+/// Search words by language as one text each, to edit.
 pub fn keyword_text(keywords: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, String> {
     keywords.iter().map(|(lang, words)| (lang.clone(), words.join(", "))).collect()
 }
 
-/// Whether a localized text has some text (`hasText`).
+/// Whether a localized text has some text.
 pub fn has_text(text: &Text) -> bool {
     text.0.values().any(|value| !value.trim().is_empty())
 }
@@ -404,7 +403,7 @@ mod tests {
         }))
     }
 
-    /// `presetDraft.test.ts`: OSC address parts and arguments, MIDI channels shown 1–16, groups by their cues.
+    /// OSC address parts and arguments, MIDI channels shown 1–16, groups by their cues.
     #[test]
     fn finds_the_values_that_can_become_parameters() {
         let found = candidates(&osc());

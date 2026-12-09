@@ -1,4 +1,4 @@
-//! The "Notes" tab (`tabs/NotesTab.svelte`): the detail text in the formatted text field.
+//! The "Notes" tab: the detail text in the formatted text field.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div};
@@ -9,8 +9,7 @@ use crate::i18n::t;
 use crate::theme::space;
 use crate::widgets::RichTextField;
 
-/// The tab's content: the field under `mt-3`; for several cues with different texts it is empty, with "mixed" as
-/// its placeholder.
+/// The tab's content: the field; for several cues with different texts it is empty, with "mixed" as its placeholder.
 pub fn notes_tab(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> AnyElement {
     let notes = edit.value(|cue| cue.notes.clone());
     let (value, placeholder): (String, SharedString) = match notes {

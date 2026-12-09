@@ -1,9 +1,8 @@
-//! Every problem of the cue in one box (`Notices.svelte`): a `<details>` open at first, its summary ("2 notices"
-//! with the warning icon and a caret) opening and closing it; a notice with a place names its tab ("→ Sound") and
-//! reveals its field on a click.
+//! Every problem of the cue in one box, open at first, its summary ("2 notices" with the warning icon and a caret)
+//! opening and closing it; a notice with a place names its tab ("→ Sound") and reveals its field on a click.
 //!
-//! The summary and the notices are gpui-base buttons (role, focus, Enter) with the web UI's look: the summary
-//! announces whether it is expanded, as `<summary>` does.
+//! The summary and the notices are gpui-base buttons (role, focus, Enter) drawn here: the summary announces whether it
+//! is expanded.
 
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::prelude::*;
@@ -16,7 +15,7 @@ use crate::i18n::t;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::icon;
 
-/// The box (`group mx-4 mb-2.5 rounded-lg border border-stop-line bg-panel-2 text-xs`), nothing without notices.
+/// The box (`text::XS` on `panel_2`, bordered in `stop_line`), nothing without notices.
 pub fn notices(
     body: &InspectorBody,
     notices: &[Notice],
@@ -27,7 +26,7 @@ pub fn notices(
         return None;
     }
     let open = body.notices_open;
-    // `flex cursor-pointer items-center gap-2 px-3 py-1 text-stop-soft`.
+    // In `stop_soft`.
     let summary = BaseButton::new("notices-summary")
         .accessibility_label(t!("inspector.notices", count = notices.len()))
         .on_click(cx.listener(|body, _, _, cx| body.toggle_notices(cx)))
@@ -93,7 +92,7 @@ pub fn notices(
                 None => div().text_color(rgb(color::STOP_SOFT)).child(notice.text.clone()).into_any_element(),
             }
         });
-        // `flex flex-col gap-1 px-3 pt-0 pb-2 pl-8.5`.
+        // Indented to the summary's text.
         div().flex().flex_col().gap(space(1.0)).pr(space(3.0)).pb(space(2.0)).pl(space(8.5)).children(rows)
     });
     Some(

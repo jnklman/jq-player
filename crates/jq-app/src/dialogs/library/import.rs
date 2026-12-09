@@ -1,9 +1,9 @@
-//! A cue library file to install (`LibraryImportDialog.svelte`): opened by the settings' "Install library …" with the
-//! file picked, and at start with a library file given on the command line (double-clicked in the file manager); it
-//! works without a show. The file is read off the UI thread (`inspect_library`); then its name, author, revision,
-//! preset count and devices, description, homepage, how it compares with what is installed, and its presets by
-//! category. "Install" (or "Replace" where it is installed already) copies it into the libraries folder
-//! (`install_library`, also off the UI thread), says so in a notice and closes; a refusal is an error notice.
+//! A cue library file to install: opened by the settings' "Install library …" with the file picked, and at start with a
+//! library file given on the command line (double-clicked in the file manager); it works without a show. The file is
+//! read off the UI thread (`inspect_library`); then its name, author, revision, preset count and devices, description,
+//! homepage, how it compares with what is installed, and its presets by category. "Install" (or "Replace" where it is
+//! installed already) copies it into the libraries folder (`install_library`, also off the UI thread), says so in a
+//! notice and closes; a refusal is an error notice.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,9 +29,9 @@ use crate::widgets::{
     outline, outline_content, primary,
 };
 
-/// `max-w-160`.
+/// The dialog's width.
 const WIDTH: f32 = 640.0;
-/// `h-[min(38rem,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 608.0;
 
 /// What is known of the file.
@@ -78,7 +78,7 @@ impl LibraryImportDialog {
         cx.notify();
     }
 
-    /// Reads the file off the UI thread (`inspectLibrary`); only the answer for the file shown now is kept.
+    /// Reads the file off the UI thread; only the answer for the file shown now is kept.
     fn inspect(&mut self, cx: &mut Context<Self>) {
         let Some(libraries) = self.store.read(cx).libraries().cloned() else {
             self.read = Read::Failed(t!("error.no_library_folder"));
@@ -147,7 +147,7 @@ impl LibraryImportDialog {
             .map_or_else(|| self.path.display().to_string(), |name| name.to_string_lossy().into())
     }
 
-    /// The error box (`m-4 rounded border border-stop-line bg-panel-2 px-4 py-3 text-[13px]`, `role="alert"`).
+    /// The error box (13 px on `panel_2`, bordered in `stop_line`; an alert for accessibility clients).
     fn failed(&self, error: &str) -> AnyElement {
         div()
             .id("library-import-error")
@@ -187,7 +187,7 @@ impl LibraryImportDialog {
             .into_any_element()
     }
 
-    /// "Reading the library …" with its turning circle (`animate-spin`, not with reduced motion).
+    /// "Reading the library …" with its turning circle (still with reduced motion).
     fn reading(cx: &App) -> AnyElement {
         let spinner = icon(Icon::CircleNotch, px(16.0));
         let spinner = if cx.reduce_motion() {

@@ -1,6 +1,6 @@
-//! The app's dialogs (`App.svelte`'s `ui.*Open` flags), drawn with [`crate::widgets::DialogHost`] and its parts.
-//! A region asks for one with [`Store::open_dialog`](crate::store::Store::open_dialog); the main view opens it on
-//! the window's host ([`open`]). A dialog already open is not opened twice.
+//! The app's dialogs, drawn with [`crate::widgets::DialogHost`] and its parts. A region asks for one with
+//! [`Store::open_dialog`](crate::store::Store::open_dialog); the main view opens it on the window's host ([`open`]). A
+//! dialog already open is not opened twice.
 
 pub mod about;
 pub mod clash;
@@ -53,17 +53,17 @@ pub enum DialogKind {
     Relink,
     /// `StopwatchesDialog` (`ui.stopwatchesOpen`).
     Stopwatches,
-    /// `GroupDialog` of a group (`ui.groupOpen`, `editGroup`).
+    /// The group dialog of a group.
     Group(CueId),
-    /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue (`canOpenWaveform`).
+    /// `WaveformDialog` of a sound cue (`ui.waveformOpen`), where it can show the cue.
     Waveform(CueId),
-    /// `LibraryDialog` (`ui.libraryOpen`, `openLibrary`), to add a cue at this place.
+    /// The library dialog, to add a cue at this place.
     Library(crate::commands::Place),
     /// `LibraryImportDialog` (`ui.libraryImport`) of the file in [`Store::library_import`], also without a show.
     LibraryImport,
     /// `LibraryEditorDialog` of one of the operator's own libraries (`ui.libraryEditor`).
     LibraryEditor(uuid::Uuid),
-    /// `SavePresetDialog` of a cue (`ui.savePreset`, `savePresetFrom`).
+    /// The save preset dialog of a cue.
     SavePreset(CueId),
 }
 

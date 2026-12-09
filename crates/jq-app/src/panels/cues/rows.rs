@@ -1,10 +1,9 @@
-//! The rows of the cue list: a cue (`CueRow.svelte`), a scene marker (`SceneRow.svelte`), the end row and the
-//! header of column titles. What a row shows is worked out first ([`CueLook`], [`SceneLook`]), so it can be tested
-//! without drawing; the elements follow the Svelte classes.
+//! The rows of the cue list: a cue, a scene marker, the end row and the header of column titles. What a row shows is
+//! worked out first ([`CueLook`], [`SceneLook`]), so it can be tested without drawing.
 //!
-//! Chain arrows run from one row's middle to the next one's, over the row line, as the web UI's positioned SVGs do.
-//! Rows paint in order, so a row would cover the arrow coming down into it from the row above: the row an arrow
-//! points to draws it (reaching up into the row above, which has been painted already).
+//! Chain arrows run from one row's middle to the next one's, over the row line. Rows paint in order, so a row would
+//! cover the arrow coming down into it from the row above: the row an arrow points to draws it (reaching up into the
+//! row above, which has been painted already).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,7 +37,7 @@ use crate::widgets::{Part, Tip, TipExt, fill_bar, icon, tracked};
 pub struct Relations {
     /// The nearest cue above each row that is not a scene marker.
     pub before: Vec<Option<usize>>,
-    /// The nearest one below: where a chain from the row runs on to (`nextPlayable`).
+    /// The nearest one below: where a chain from the row runs on to.
     pub after: Vec<Option<usize>>,
     /// The next scene marker below each row.
     pub next_scene: Vec<Option<usize>>,
@@ -86,13 +85,13 @@ pub struct Hooks {
     pub suppress_click: Rc<Cell<bool>>,
 }
 
-/// How a row is drawn while rows are dragged (`grid.ts`'s `dragRow`).
+/// How a row is drawn while rows are dragged.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Phase {
     #[default]
     Normal,
-    /// The gap in the list where the dragged cues would go (`sortable-ghost`): tinted, its content faded to 30 %;
-    /// for several cues only their count (`data-drag-count`).
+    /// The gap in the list where the dragged cues would go: tinted, its content faded to 30 %; for several cues only
+    /// their count.
     Gap(Option<String>),
     /// The copy following the pointer (`sortable-drag`): on `panel-2`, rounded, ringed and shadowed; for several cues
     /// a stack of cards showing only their count.
@@ -122,7 +121,7 @@ fn faded<E: Styled>(element: E, content: f32) -> E {
     if content < 1.0 { element.opacity(content) } else { element }
 }
 
-/// The count of a group being dragged, over its gap or floating copy: `text-[13px] font-semibold text-primary`.
+/// The count of a group being dragged, over its gap or floating copy: semibold 13 px in `primary`.
 fn drag_count(label: &str) -> Div {
     div()
         .absolute()
@@ -136,9 +135,9 @@ fn drag_count(label: &str) -> Div {
         .child(label.to_owned())
 }
 
-/// The floating copy's frame: `rounded-md shadow-2xl ring-1 ring-primary/60`; for several cues two cards stacked
-/// behind it (`shadow-[5px_5px_0_-1px_panel-2,5px_5px_0_0_primary,10px_10px_0_-1px_panel-2,…]`). GPUI paints the
-/// shadows in order, CSS the first on top, so they go in backwards.
+/// The floating copy's frame: `radius::MD`, a large shadow and a 1 px ring in `primary` at 60 %; for several cues two
+/// cards stacked behind it, each 5 px further right and down, `panel_2` edged in `primary` (shadows without blur). GPUI
+/// paints the shadows in order, the last on top, so the nearest card goes in last.
 fn float_frame<E: Styled>(element: E, group: bool) -> E {
     let mut shadows = shadow::xxl();
     if group {
@@ -170,14 +169,14 @@ impl Context<'_> {
         self.show.cues()
     }
 
-    /// Whether a chain runs past the scene marker in row `i`, and whether its next cue waits (`chainThrough`).
+    /// Whether a chain runs past the scene marker in row `i`, and whether its next cue waits.
     pub fn chain_through(&self, i: usize) -> Option<bool> {
         let before = &self.cues()[self.relations.before[i]?];
         let after = &self.cues()[self.relations.after[i]?];
         before.advance.start_next.then(|| chain_waiting(self.state, Some(before.id), Some(after.id)))
     }
 
-    /// Whether the scene marker in row `i` is over: the playhead has passed the next marker (`sceneDone`).
+    /// Whether the scene marker in row `i` is over: the playhead has passed the next marker.
     pub fn scene_done(&self, i: usize) -> bool {
         self.relations.next_scene[i].is_some_and(|next| next < self.head)
     }
@@ -187,7 +186,7 @@ impl Context<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Background {
     None,
-    /// At the playhead: `bg-row-next` with a frame in the accent colour.
+    /// At the playhead: `row_next` with a frame in the accent colour.
     Head,
     Vamp,
     Running,
@@ -244,9 +243,9 @@ pub struct CueLook {
     /// Above the playhead and over.
     pub done: bool,
     pub selected: bool,
-    /// The chain arrow from the row above into this one: the web UI's row above draws it (its own `arrow`), this row
-    /// draws it so the rows below never paint over it. While rows are dragged, the arrow of the row shown above now
-    /// ([`arrow_below`]): an arrow goes with the row it starts from.
+    /// The chain arrow from the row above into this one: it starts there, but this row draws it so the rows below never
+    /// paint over it. While rows are dragged, the arrow of the row shown above now ([`arrow_below`]): an arrow goes
+    /// with the row it starts from.
     pub incoming: Option<Arrow>,
     /// How visible `incoming` is: the content of the row it starts from (faded in the gap).
     pub incoming_content: f32,
@@ -441,14 +440,14 @@ fn select_for_menu(
     }
 }
 
-/// `cueRow`: fixed height, room for the bottom line ([`row_lines`]), the default cursor.
+/// A cue row's box: fixed height, room for the bottom line ([`row_lines`]), the default cursor.
 fn row_box(id: ElementId, height: f32) -> Stateful<Div> {
     grid(div()).id(id).relative().w_full().h(px(height)).flex_none().pt(space(1.5)).pb(space(1.5) + px(1.0))
 }
 
-/// A row's lines: the bottom one (`border-b border-row-line`) and, for a scene marker, the top one
-/// (`border-t-line-strong`). Not CSS borders: GPUI paints those after the children, over the chain lines that run
-/// across them; these go in after the row's backgrounds and before its content.
+/// A row's lines: the bottom one (`row_line`) and, for a scene marker, the top one (`line_strong`). Not borders: GPUI
+/// paints those after the children, over the chain lines that run across them; these go in after the row's backgrounds
+/// and before its content.
 fn row_lines(top: bool) -> impl Iterator<Item = Div> {
     let at = |this: Div, colour: u32| this.absolute().left_0().right_0().h(px(1.0)).bg(rgb(colour));
     top.then(|| at(div().top_0(), color::LINE_STRONG))
@@ -461,7 +460,7 @@ fn stripe(colour: Option<u32>) -> Option<Div> {
     colour.map(|colour| div().absolute().top_0().bottom_0().left_0().w(px(8.0)).bg(rgb(colour)))
 }
 
-/// The playhead row's frame (`inset-ring inset-ring-primary`), inside the bottom line.
+/// The playhead row's frame (1 px in `primary`), inside the bottom line.
 fn head_frame() -> Div {
     div().absolute().top_0().bottom(px(1.0)).left_0().right_0().border_1().border_color(rgb(color::PRIMARY))
 }
@@ -546,7 +545,7 @@ fn arrow_label(arrow: &Arrow, y: f32) -> Div {
         .child(arrow.label.clone())
 }
 
-/// The middle of a cue row's content box (`top-1/2` of the self-stretched first cell).
+/// The middle of a cue row's content box (half the height of its stretched first cell).
 const MIDDLE: f32 = 6.0 + (CUE_ROW - 13.0) / 2.0;
 
 /// The chain arrows a cue row draws (see the module documentation).
@@ -585,9 +584,9 @@ fn full_arrow(arrow: &Arrow, start: f32, id: &'static str) -> Vec<AnyElement> {
     ]
 }
 
-/// The chain arrows of the floating copy of the cue row `look` (list index `i`), over it and not cut off by its
-/// rounded frame: its own arrow down into the row below (the full one, or the short one into a scene marker) and the
-/// one coming in through a scene marker above, as the web UI's clone of the row has them. None for several cues.
+/// The chain arrows of the floating copy of the cue row `look` (list index `i`), over it and not cut off by its rounded
+/// frame: its own arrow down into the row below (the full one, or the short one into a scene marker) and the one coming
+/// in through a scene marker above. None for several cues.
 pub fn floating_chains(i: usize, look: &CueLook, phase: &Phase, now: &Context) -> Div {
     let layer = div().absolute().inset_0();
     if phase.content() < 1.0 {
@@ -599,7 +598,7 @@ pub fn floating_chains(i: usize, look: &CueLook, phase: &Phase, now: &Context) -
     layer.children(own).children(chains(look))
 }
 
-/// A key as `kbd.svelte` draws it (`py-0 text-fg-2` in a row).
+/// A key cap ([`Kbd`]) without vertical padding, its text `fg_2`.
 fn kbd(keys: String) -> Kbd {
     crate::widgets::kbd(keys).py(px(0.0)).text_color(rgb(color::FG_2))
 }
@@ -745,7 +744,7 @@ pub fn cue_row(
 ) -> impl IntoElement + use<> {
     let store = &hooks.store;
     let background: Option<Hsla> = match (phase, look.background) {
-        // `[&.sortable-ghost]:bg-primary/10`, `[&.sortable-drag]:bg-panel-2` over the row's own.
+        // The gap tinted with `primary` at 10 %, the floating copy on `panel_2`, over the row's own.
         (Phase::Gap(_), _) => Some(alpha(color::PRIMARY, 0.1)),
         (Phase::Float(_), _) => Some(rgb(color::PANEL_2).into()),
         (_, Background::Head) => Some(rgb(color::ROW_NEXT).into()),
@@ -838,10 +837,10 @@ pub fn cue_row(
     row.test_support()
 }
 
-/// The row standing for audio files dragged over the list where they would go (not in the web UI, which draws a line
-/// between rows): the gap's look (`bg-primary/10`, the content at 30 %) with the sound cue a file becomes, or only the
-/// count of several (the number the cue gets in `look`, filled in by the list); the chain arrow of the row above into
-/// it (`incoming`, drawn that much lower: it slides with the row it starts from).
+/// The row standing for audio files dragged over the list where they would go: the gap's look (`primary` at 10 %, the
+/// content at 30 %) with the sound cue a file becomes, or only the count of several (the number the cue gets in `look`,
+/// filled in by the list); the chain arrow of the row above into it (`incoming`, drawn that much lower: it slides with
+/// the row it starts from).
 pub fn files_row(look: &FilesLook, incoming: Option<(Arrow, f32)>) -> impl IntoElement + use<> {
     let content = if look.count.is_some() { 0.0 } else { 0.3 };
     let arrow = incoming.map(|(arrow, shift)| {
@@ -944,7 +943,7 @@ pub fn scene_row(
     let base = if look.selected { color::SELECTED } else { color::PANEL_2 };
     let tinted = look.color.map_or(base, |colour| tint(colour, base));
     let title_font = gpui_kit::Font { weight: FontWeight::BOLD, ..gpui_kit::font(font::SANS) };
-    // `tracking-wide`: 0.025 em.
+    // Tracked wide: 0.025 em.
     let title = tracked(&look.title, title_font, px(15.0), px(20.0), px(15.0 * 0.025), window);
     let row = row_box(id, SCENE_ROW)
         .role(Role::Row)
@@ -1052,7 +1051,7 @@ pub fn header(window: &Window) -> impl IntoElement + use<> {
         .test_support()
 }
 
-/// The list's message when it has no cues (`empty`): `p-4 text-[13px] text-muted-foreground`.
+/// The list's message when it has no cues: 13 px in `muted_foreground`, `space(4)` around it.
 pub fn empty(editing: bool) -> Div {
     div().p(space(4.0)).text_size(px(13.0)).text_color(rgb(color::MUTED_FOREGROUND)).child(if editing {
         t!("cuelist.empty_edit")

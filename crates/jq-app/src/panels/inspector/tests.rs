@@ -498,7 +498,7 @@ fn the_pan_slider_sends_where_it_is_let_go(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
-        // A press in the middle of the slider: pan 0, sent on release only (`onValueCommit`), nothing live.
+        // A press in the middle of the slider: pan 0, sent on release only, nothing live.
         window.click("slider", cx);
     })
     .unwrap();

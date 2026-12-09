@@ -1,11 +1,9 @@
-//! Modal dialogs as the web UI draws them (`app/src/lib/components/ui/dialog/*` and `alert-dialog/*`, our modified
-//! shadcn ones): a dimmed overlay (`bg-black/55`) over the window and a box in its middle (`max-w-110 rounded-xl
-//! border border-border bg-card text-sm shadow-2xl`, at most the window less 2 rem) with a header (title and the ×
-//! button, `border-b`), its content and a footer of buttons (`border-t`).
+//! Modal dialogs: a dimmed overlay (black at 55 %) over the window and a box in its middle (440 px wide unless a dialog
+//! asks for another, at most the window less 32 px; `radius::XL`, bordered, on `card`, a large shadow) with a header
+//! (title and the × button, a line under it), its content and a footer of buttons (a line over it).
 //!
 //! Opening, the overlay fades in and the box fades in growing from 95 % about its middle, its shadow after it
-//! (`zoom-in-95`, `widgets::reveal`, 100 ms on `ease`); closing plays the same backwards (`zoom-out-95`), the dialog
-//! no longer taking input.
+//! (`widgets::reveal`, 100 ms); closing plays the same backwards, the dialog no longer taking input.
 //!
 //! The opening's clock starts once the dialog's first frame is drawn, not with GPUI's `with_animation`: that one
 //! starts before the dialog's view renders, and a large dialog's first frame (the settings) can take the whole
@@ -15,36 +13,33 @@
 //!
 //! - A dialog is a view implementing [`DialogView`] (and `EventEmitter<DismissEvent>`): its accessible name, the
 //!   element the focus starts on, what a request to close does (×, Esc where the settings say so, a click on the
-//!   overlay; an edit dialog asks about unsaved changes first) and whether it is a question (`alert-dialog`: no ×,
-//!   no closing by the overlay).
+//!   overlay; an edit dialog asks about unsaved changes first) and whether it is a question (no ×, no closing by the
+//!   overlay).
 //! - It renders its box with [`dialog_box`] and the parts [`dialog_header`] (with [`close_button`]),
 //!   [`dialog_body`] (a scrolling area with the hover scrollbar), [`dialog_description`] and [`dialog_footer`].
 //! - It is opened with [`DialogHost::open`] on the window's host (`crate::dialogs::open` for the app's dialogs) and
 //!   closes itself by emitting `DismissEvent`; the host then gives the focus back to where it was.
 //!
-//! The host is a child of the main view, so its dialogs are inside the main view's dispatch path: the window's
-//! global keys (`main.rs`, `keys.rs`) still see every key, and GO and panic keep working while a dialog is open, as
-//! the web UI's `KeyboardScope` keeps them. Esc follows `dialogEscape()`: with `settings.escape = "close_first"` the
-//! window asks the topmost dialog to close ([`DialogHost::escape`]), otherwise Esc stays a panic and the dialog
-//! stays open; a question closes on Esc only when it names an answer for it.
+//! The host is a child of the main view, so its dialogs are inside the main view's dispatch path: the window's global
+//! keys (`main.rs`, `keys.rs`) still see every key, and GO and panic keep working while a dialog is open. With
+//! `settings.escape = "close_first"` Esc asks the topmost dialog to close ([`DialogHost::escape`]), otherwise Esc stays
+//! a panic and the dialog stays open; a question closes on Esc only when it names an answer for it.
 //!
-//! Drawn like gpui-base's unstyled `Dialog` / `AlertDialog` (role, modal flag, name, focus trap: Tab and Shift-Tab
-//! stay inside), but not with them: they paint at a fixed priority of 10 + their layer, under every popup (gpui-base's
+//! Drawn like gpui-base's unstyled `Dialog` / `AlertDialog` (role, modal flag, name, focus trap: Tab and Shift-Tab stay
+//! inside), but not with them: they paint at a fixed priority of 10 + their layer, under every popup (gpui-base's
 //! `POPUP_PRIORITY`, which no caller can change), so a popover or menu open under a dialog (the show menu under the
-//! level-limits question) was drawn over its overlay and kept taking presses. gpui-component's styled `Dialog` is
-//! not used either: it opens only in Root's own dialog layer, outside the main view (the window's keys would not see
-//! GO while it has the focus), lays out title, content and footer with its own paddings and gaps instead of shadcn's
-//! bordered header and footer, sits at a tenth of the window's height instead of its middle, and names its ×
-//! "Close" in English.
+//! level-limits question) was drawn over its overlay and kept taking presses. gpui-component's styled `Dialog` is not
+//! used either: it opens only in Root's own dialog layer, outside the main view (the window's keys would not see GO
+//! while it has the focus), lays out title, content and footer with its own paddings and gaps instead of a bordered
+//! header and footer, sits at a tenth of the window's height instead of its middle, and names its × "Close" in English.
 //!
-//! Stacking, as bits-ui's layers stack: a dialog covers, dims and takes the pointer from all that was open before it,
-//! popovers and other dialogs, and what opens inside it lies above it. GPUI paints deferred elements by priority and,
-//! within one priority, in the order they were deferred; it lays out (and hit-tests, the last on top) one depth of
-//! nesting after the other. So a dialog paints at `POPUP_PRIORITY` too and is deferred once more for each dialog
-//! below it ([`nested`]): a popover in the dialog below (one deeper than that dialog) comes before it, a popover in
-//! the main view before the first. A menu does not stay open under a new dialog (bits-ui's dropdown closes when the
-//! focus leaves it), it closes ([`opened`]); a popover stays, inert, and is not closed by presses in the dialog over
-//! it ([`covers`]).
+//! Stacking: a dialog covers, dims and takes the pointer from all that was open before it, popovers and other dialogs,
+//! and what opens inside it lies above it. GPUI paints deferred elements by priority and, within one priority, in the
+//! order they were deferred; it lays out (and hit-tests, the last on top) one depth of nesting after the other. So a
+//! dialog paints at `POPUP_PRIORITY` too and is deferred once more for each dialog below it ([`nested`]): a popover in
+//! the dialog below (one deeper than that dialog) comes before it, a popover in the main view before the first. A menu
+//! does not stay open under a new dialog (a menu closes when the focus leaves it), it closes ([`opened`]); a popover
+//! stays, inert, and is not closed by presses in the dialog over it ([`covers`]).
 
 use super::scroll_scope;
 use std::any::TypeId;
@@ -66,7 +61,7 @@ use crate::assets::Icon;
 use crate::i18n::t;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 
-/// `max-w-110`, the box's width unless a dialog asks for another.
+/// The box's width unless a dialog asks for another.
 pub const WIDTH: Pixels = px(440.0);
 
 /// A dialog's view.
@@ -74,7 +69,7 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
     /// The accessible name (the title).
     fn label(&self, cx: &App) -> SharedString;
 
-    /// What has the focus when the dialog opens (bits-ui: its first control, the ×; a question: its default answer).
+    /// What has the focus when the dialog opens (as a rule its first control, the ×; a question: its default answer).
     fn initial_focus(&self, cx: &App) -> FocusHandle;
 
     /// The × button, Esc (where the settings say so) or a click on the overlay ask the dialog to close: it emits
@@ -97,14 +92,13 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
         false
     }
 
-    /// A focus that counts as the dialog itself, not as one of its controls (a dialog that takes the focus first,
-    /// `focusDialog`).
+    /// A focus that counts as the dialog itself, not as one of its controls (a dialog that takes the focus first).
     fn own_focus(&self) -> Option<FocusHandle> {
         None
     }
 
-    /// Whether undo and redo step through the dialog's own draft while it is on top (`claimUndo`); behind any other
-    /// dialog they do nothing.
+    /// Whether undo and redo step through the dialog's own draft while it is on top; behind any other dialog they do
+    /// nothing.
     fn claims_undo(&self) -> bool {
         false
     }
@@ -422,7 +416,7 @@ impl Render for DialogHost {
                     (Some(opened), None) => reveal::progress(opened, now, cx),
                     (None, None) => 0.0,
                 };
-                // Covers the window: nothing behind it reacts to the pointer; a click on it closes (`onInteractOutside`).
+                // Covers the window: nothing behind it reacts to the pointer; a click on it closes.
                 let overlay = div()
                     .id(("dialog-overlay", key))
                     .absolute()
@@ -437,8 +431,8 @@ impl Render for DialogHost {
                         }
                     });
                 // The box's shadow is drawn here, to fade in after it (`reveal`). A press on the box stays in it (the
-                // overlay behind does not see it); one that no control inside took the focus with (they take it
-                // first, bubbling) gives the focus to the dialog itself, so a text field loses it as on the web.
+                // overlay behind does not see it); one that no control inside took the focus with (they take it first,
+                // bubbling) gives the focus to the dialog itself, so a text field loses it.
                 let container = shown.container.clone();
                 let popup = div()
                     .id(("dialog-popup", key))
@@ -503,10 +497,9 @@ impl Render for DialogHost {
     }
 }
 
-/// The dialog's box (`dialog-content.svelte`): `w-[calc(100%-2rem)] max-w-110 max-h-[calc(100%-2rem)] flex flex-col
-/// overflow-hidden rounded-xl border border-border bg-card text-sm text-card-foreground`, `width` wide (its `max-w-*`).
-/// A press on it stays in it, and blurs a text field (the host's, around it: the box must not occlude it). Its
-/// `shadow-2xl` is the host's, which fades it in after the box.
+/// The dialog's box: `width` wide, at most the window less 32 px each way, a column clipped to `radius::XL`, bordered,
+/// `card_foreground` in `text::SM` on `card`. A press on it stays in it, and blurs a text field (the host's, around it:
+/// the box must not occlude it). Its shadow is the host's, which fades it in after the box.
 pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> Stateful<Div> {
     let viewport = window.viewport_size();
     let edge = space(4.0) * 2.0;
@@ -530,8 +523,8 @@ pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> S
 /// "Speichern und beenden") would wrap the last one to a row of its own. Its text wraps inside that width; a
 /// window too narrow for the row still wraps it ([`dialog_box`] keeps the box inside the window).
 pub fn fit_buttons<'a>(labels: impl IntoIterator<Item = (&'a str, bool)>, window: &Window) -> Pixels {
-    // Each outline or primary button: `px-3` and a 1 px border; `gap-2` between them; the footer's `px-4`; the box's
-    // border.
+    // Each outline or primary button: `space(3)` padding and a 1 px border; `space(2)` between them; the footer's
+    // `space(4)` padding; the box's border.
     let (button, gap, footer) = (space(3.0) * 2.0 + px(2.0), space(2.0), space(4.0) * 2.0 + px(2.0));
     let mut needed = footer;
     for (i, (label, semibold)) in labels.into_iter().enumerate() {
@@ -551,8 +544,7 @@ pub fn fit_buttons<'a>(labels: impl IntoIterator<Item = (&'a str, bool)>, window
     WIDTH.max(needed)
 }
 
-/// The header (`dialog-header.svelte`, with `dialog-title.svelte` in it): `flex min-h-12 shrink-0 items-center
-/// justify-between gap-3 border-b border-border px-4 py-3`, the title `text-sm font-semibold`. Add the
+/// The header: at least `space(12)` high, the title (semibold `text::SM`) at its left, a line under it. Add the
 /// [`close_button`] as a child.
 pub fn dialog_header(title: impl Into<SharedString>) -> Div {
     dialog_header_with(title.into())
@@ -574,8 +566,8 @@ pub fn dialog_header_with(title: impl IntoElement) -> Div {
         .child(div().min_w_0().text(text::SM).font_weight(FontWeight::SEMIBOLD).child(title))
 }
 
-/// The × of an edit dialog (`EditDialog.svelte`'s `Dialog.Close`: ghost, `icon-sm`, `size-7 rounded-md text-base`),
-/// named "Close"; `focus` is the dialog's [`DialogView::initial_focus`]. The caller makes a click request the close.
+/// The × of an edit dialog (a small ghost icon button), named "Close"; `focus` is the dialog's
+/// [`DialogView::initial_focus`]. The caller makes a click request the close.
 pub fn close_button(focus: &FocusHandle) -> Button {
     ghost("dialog-close", true)
         .track_focus(focus)
@@ -586,12 +578,12 @@ pub fn close_button(focus: &FocusHandle) -> Button {
         .child(div().flex().child(icon(Icon::X, px(19.2))))
 }
 
-/// A question's text (`alert-dialog-description.svelte`): `m-0 p-4 text-[13px] text-fg-2`, its line breaks kept.
+/// A question's text: 13 px in `fg_2`, `space(4)` around it, its line breaks kept.
 pub fn dialog_description(text_: impl Into<SharedString>) -> Div {
     div().p(space(4.0)).text(text::arbitrary(13.0)).text_color(rgb(color::FG_2)).child(text_.into())
 }
 
-/// The footer (`dialog-footer.svelte`): `flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-4 py-3`.
+/// The footer: its buttons at the right, wrapping, a line over it.
 pub fn dialog_footer() -> Div {
     div()
         .flex()

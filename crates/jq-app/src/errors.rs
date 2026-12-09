@@ -1,7 +1,7 @@
-//! What the backend says went wrong, worded exactly as `app/src/lib/errors.ts` does: a command's rejection
-//! (`CommandError`) or a `Detail` of a layer below (a text of a system, shown as it is, or a message of a kind with
-//! its data). Both arrive as JSON (`{ "kind": …, …data }` or a string). A kind this UI does not know yet (a newer
-//! backend) shows as its JSON, which says the most.
+//! What the backend says went wrong, worded as the remote page words it (`remote/src/lib/errors.ts`): a command's
+//! rejection (`CommandError`) or a `Detail` of a layer below (a text of a system, shown as it is, or a message of a
+//! kind with its data). Both arrive as JSON (`{ "kind": …, …data }` or a string). A kind this UI does not know yet (a
+//! newer backend) shows as its JSON, which says the most.
 
 use std::fmt::Display;
 
@@ -184,19 +184,19 @@ impl Fields<'_> {
         plain(self.value(name))
     }
 
-    /// `errorText` of a nested detail.
+    /// The text of a nested detail.
     fn nested(&self, name: &str) -> String {
         detail_text(self.value(name))
     }
 
-    /// `keyText` of a chord.
+    /// A chord's name.
     fn key(&self, name: &str) -> String {
         serde_json::from_value::<Chord>(self.value(name).clone())
             .map(|chord| key_text(&chord))
             .unwrap_or_default()
     }
 
-    /// `actionName`: the global action's name, else the action itself.
+    /// The global action's name, else the action itself.
     fn action(&self, name: &str) -> String {
         let action = self.text(name);
         let key = format!("action.{action}");
@@ -204,7 +204,7 @@ impl Fields<'_> {
         if text == key { action } else { text }
     }
 
-    /// `cueName`.
+    /// How a cue is named: its number, else its title in quotes.
     fn cue(&self, name: &str) -> String {
         cue_name(&serde_json::from_value::<CueName>(self.value(name).clone()).unwrap_or_default())
     }
@@ -224,7 +224,7 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// `errorText`: what went wrong, in the current language. A string is a system's text and stays as it is.
+/// What went wrong, in the current language. A string is a system's text and stays as it is.
 pub fn detail_text(detail: &Value) -> String {
     match detail {
         Value::String(text) => text.clone(),
@@ -330,7 +330,7 @@ fn setting_name(setting: &str) -> String {
     translate(&format!("error.setting.{setting}"), &[])
 }
 
-/// `libraryErrorText`: what is wrong with a library file or a preset's parameters.
+/// What is wrong with a library file or a preset's parameters.
 pub fn library_error_text(error: &Value) -> String {
     let e = Fields(error);
     match e.text("kind").as_str() {
@@ -419,7 +419,7 @@ mod tests {
         json!({ "code": "F5", "label": "", "ctrl": false, "shift": false, "alt": false })
     }
 
-    /// One error of every kind of `errors.test.ts`, with its data.
+    /// One error of every kind of the remote page's `errors.test.ts`, with its data.
     fn every_error() -> Vec<Value> {
         let cue = json!({ "number": "1", "title": "Rain" });
         let error = "disk gone";

@@ -1,13 +1,13 @@
-//! The app's own assets, embedded: the Phosphor icons the web UI uses (`~icons/ph/<name>`; the SVGs in `icons/`,
-//! MIT, see `icons/Phosphor-LICENSE.txt`) and the app icon (`icons/app-icon.svg`). Every other path goes to
-//! gpui-kit's bundle, so gpui-component keeps its icons.
+//! The app's own assets, embedded: the Phosphor icons the program uses (the SVGs in `icons/`, MIT, see
+//! `icons/Phosphor-LICENSE.txt`) and the app icon (`icons/app-icon.svg`). Every other path goes to gpui-kit's bundle,
+//! so gpui-component keeps its icons.
 
 use std::borrow::Cow;
 
 use gpui_kit::component::IconNamed;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-/// A Phosphor icon, named as in the web UI's imports (`~icons/ph/floppy-disk-bold` → `FloppyDisk`).
+/// A Phosphor icon, named after its file (`floppy-disk-bold.svg` → `FloppyDisk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     ArrowClockwise,

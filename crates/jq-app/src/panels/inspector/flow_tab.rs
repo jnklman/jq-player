@@ -1,5 +1,4 @@
-//! The "Flow" tab (`tabs/FlowTab.svelte`): pre-wait, when the next cue starts, and how many GOs the playhead stays
-//! on the cue.
+//! The "Flow" tab: pre-wait, when the next cue starts, and how many GOs the playhead stays on the cue.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
@@ -74,7 +73,7 @@ pub fn flow_tab(
     groups
 }
 
-/// The sound cues a loop exit cue's next cue can wait for (`exitCues`), as `(id, "number · title")`.
+/// The sound cues a loop exit cue's next cue can wait for, as `(id, "number · title")`.
 fn exit_choices(show: &ShowModel, single: Option<&Cue>) -> Vec<(CueId, String)> {
     let Some(cue) = single else {
         return Vec::new();

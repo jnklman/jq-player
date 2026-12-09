@@ -97,7 +97,7 @@ div()
     .track_focus(&self.focus)
     .key_context("Main")
     .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-        if let Some(action) = this.global_key(e, window, cx) {   // mirrors app/src/lib/shortcuts.ts
+        if let Some(action) = this.global_key(e, window, cx) {   // see crate::keys
             window.prevent_default();
             cx.stop_propagation();
             if !e.is_held { this.store.read(cx).act(action); }

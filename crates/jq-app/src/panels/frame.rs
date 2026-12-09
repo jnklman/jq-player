@@ -1,18 +1,17 @@
-//! The frame of a panel (`app/src/components/layout/PanelFrame.svelte`): title row, optionally with actions on the
-//! right, over the content, which handles its own scrolling. The title keeps its width (up to 3/5 of the row).
-//! With `fit`, the content keeps its natural height and the layout gives the panel that much room (it reports the
-//! height to the workspace); where even that is not there (a low panel window, a very small main window), it scrolls
-//! in a scroll area the frame brings along. A frame that is the workspace's panel ([`PanelFrame::panel`]) is moved by its title
-//! while the layout is edited: the title then has the grip in front and the tooltip.
+//! The frame of a panel: title row, optionally with actions on the right, over the content, which handles its own
+//! scrolling. The title keeps its width (up to 3/5 of the row). With `fit`, the content keeps its natural height and
+//! the layout gives the panel that much room (it reports the height to the workspace); where even that is not there (a
+//! low panel window, a very small main window), it scrolls in a scroll area the frame brings along. A frame that is the
+//! workspace's panel ([`PanelFrame::panel`]) is moved by its title while the layout is edited: the title then has the
+//! grip in front and the tooltip.
 //!
 //! In a panel window ([`crate::panel_windows`]) the frame fills the window: square and without a border (the system
 //! draws the window's edge and rounds it), its title row the window's title bar, which moves the window and has the
-//! window's own controls at its end ([`set_chrome`], `setWindowChrome`).
+//! window's own controls at its end ([`set_chrome`]).
 //!
-//! GPUI clips children to a rectangle, not to rounded corners, so content that reaches a corner (a cue's colour
-//! stripe) would stick out of the curve the web UI's `overflow-hidden` cuts it to. Over the content the frame
-//! paints the outside of each corner in the surface behind it (the window's background, a dialog's card: `on`) and
-//! draws the border's arc again ([`corners`]).
+//! GPUI clips children to a rectangle, not to rounded corners, so content that reaches a corner (a cue's colour stripe)
+//! would stick out of the frame's curve. Over the content the frame paints the outside of each corner in the surface
+//! behind it (the window's background, a dialog's card: `on`) and draws the border's arc again ([`corners`]).
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -134,7 +133,7 @@ impl RenderOnce for PanelFrame {
         let title =
             div().min_w_0().truncate().text(text::SM).font_weight(FontWeight::SEMIBOLD).child(self.title);
         let title = match self.panel.filter(|_| !in_window && workspace::movable(cx)) {
-            // `-ml-1.5 flex max-w-3/5 min-w-0 shrink-0 cursor-grab items-center gap-1`, the grip in `text-dim`.
+            // Up to 3/5 of the row, the grab cursor, the grip in `dim`.
             Some(id) => div()
                 .id("panel-grip")
                 .flex()
@@ -181,7 +180,7 @@ impl RenderOnce for PanelFrame {
                         .children(chrome.as_ref().map(|chrome| chrome(window, cx))),
                 )
             });
-        // The title row moves the window (`data-tauri-drag-region="deep"`).
+        // The title row moves the window.
         let head = if in_window {
             let moving =
                 window.use_keyed_state("panel-window-moving", cx, |_, _| Moving::default()).read(cx).clone();

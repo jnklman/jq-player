@@ -1,7 +1,7 @@
-//! Positions of a sound cue on its waveform (`app/src/lib/waveform.ts`), shared by the inspector's small waveform
-//! and the waveform dialog: what dragging a handle or double-clicking does, the fade envelope, the loudest peak
-//! under a stretch of time, the ruler, trimming silence. The peaks themselves come from [`peaks`]; the inspector's
-//! waveform is [`view`], the waveform dialog's zoomable one [`timeline`] (the dialog: `crate::dialogs::waveform`).
+//! Positions of a sound cue on its waveform, shared by the inspector's small waveform and the waveform dialog: what
+//! dragging a handle or double-clicking does, the fade envelope, the loudest peak under a stretch of time, the ruler,
+//! trimming silence. The peaks themselves come from [`peaks`]; the inspector's waveform is [`view`], the waveform
+//! dialog's zoomable one [`timeline`] (the dialog: `crate::dialogs::waveform`).
 
 pub mod peaks;
 pub mod timeline;
@@ -76,7 +76,7 @@ fn ms(secs: f64) -> f64 {
     (secs * 1000.0).round() / 1000.0
 }
 
-/// Moves `handle` of `times` to `pos` seconds in a file `duration` long (`dragHandle`).
+/// Moves `handle` of `times` to `pos` seconds in a file `duration` long.
 pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
     let last = times.end.unwrap_or(duration).min(duration);
     match handle {
@@ -102,8 +102,8 @@ pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
     }
 }
 
-/// Tidies `times` after a drag (`settleTimes`): an end within `tolerance` of the file's end means "to the end";
-/// vamps and marks in order.
+/// Tidies `times` after a drag: an end within `tolerance` of the file's end means "to the end"; vamps and marks in
+/// order.
 pub fn settle_times(times: &mut Times, duration: f64, tolerance: f64) {
     if times.end.is_some_and(|end| duration > 0.0 && end >= duration - tolerance) {
         times.end = None;
@@ -112,7 +112,7 @@ pub fn settle_times(times: &mut Times, duration: f64, tolerance: f64) {
     times.marks.sort_by(f64::total_cmp);
 }
 
-/// Adds a mark at `pos`, or removes the one within `near` seconds of it; sorted (`toggleMark`).
+/// Adds a mark at `pos`, or removes the one within `near` seconds of it; sorted.
 pub fn toggle_mark(marks: &[f64], pos: f64, near: f64) -> Vec<f64> {
     let mut next: Vec<f64> = match marks.iter().position(|mark| (mark - pos).abs() <= near) {
         Some(hit) => marks.iter().enumerate().filter(|(i, _)| *i != hit).map(|(_, &mark)| mark).collect(),
@@ -143,7 +143,7 @@ fn smooth(t: f64) -> f64 {
 }
 
 impl Shape {
-    /// The curve's gains with fades in dB running from the show minimum `floor_db` (`fadeGains`).
+    /// The curve's gains with fades in dB running from the show minimum `floor_db`.
     pub fn new(curve: FadeCurve, floor_db: f64) -> Self {
         let in_db = matches!(
             curve,
@@ -212,8 +212,7 @@ pub enum Edge {
 }
 
 /// The start (or end) of `times` moved onto where the file becomes audible (or falls silent), to the millisecond
-/// outwards so nothing audible is cut; an end audible to the file's end is "to the end". Start and end never cross
-/// (`trimTimes`).
+/// outwards so nothing audible is cut; an end audible to the file's end is "to the end". Start and end never cross.
 pub fn trim_times(times: &Times, edge: Edge, audible: Audible, duration: f64) -> Times {
     let mut next = times.clone();
     match edge {
@@ -232,8 +231,7 @@ pub fn trim_times(times: &Times, edge: Edge, audible: Audible, duration: f64) ->
 const STEPS: [f64; 16] =
     [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
 
-/// The ruler's step and marks in the visible part (`from`–`to` px of content `px_per_sec` wide per second)
-/// (`rulerTicks`).
+/// The ruler's step and marks in the visible part (`from`–`to` px of content `px_per_sec` wide per second).
 pub fn ruler_ticks(px_per_sec: f64, from: f64, to: f64) -> (f64, Vec<f64>) {
     if px_per_sec <= 0.0 {
         return (1.0, Vec::new());
@@ -244,8 +242,7 @@ pub fn ruler_ticks(px_per_sec: f64, from: f64, to: f64) -> (f64, Vec<f64>) {
     (step, (first..=last).map(|i| i as f64 * step).collect())
 }
 
-/// A ruler label with as many decimals as the step needs: "12", "1:05,5", "0,25" (a point in English)
-/// (`rulerLabel`).
+/// A ruler label with as many decimals as the step needs: "12", "1:05,5", "0,25" (a point in English).
 pub fn ruler_label(secs: f64, step: f64) -> String {
     let digits = if step < 0.1 {
         2
@@ -281,8 +278,8 @@ impl FadeSegment {
     }
 }
 
-/// The fade-in and the end fade over start–`end` as gain curves, shaped as the engine shapes them; fades in dB run
-/// from the show minimum `floor_db` (`fadeSegments`).
+/// The fade-in and the end fade over start–`end` as gain curves, shaped as the engine shapes them; fades in dB run from
+/// the show minimum `floor_db`.
 pub fn fade_segments(times: &Times, end: f64, floor_db: f64) -> Vec<FadeSegment> {
     let length = end - times.start;
     if length <= 0.0 {
@@ -309,8 +306,7 @@ pub struct Stretch {
     pub peaks: Vec<f32>,
 }
 
-/// Loudest peak of `stretch` between two times; between two peaks (zoomed in further than they reach) interpolated
-/// (`levelOf`).
+/// Loudest peak of `stretch` between two times; between two peaks (zoomed in further than they reach) interpolated.
 pub fn level_of(stretch: &Stretch, since: f64, until: f64) -> f64 {
     let peaks = &stretch.peaks;
     let length = stretch.to - stretch.from;

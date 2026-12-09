@@ -1,11 +1,9 @@
-//! Buttons, the switch and the toggle group as the web UI draws them (classes of the shadcn components and of
-//! `Header.svelte`). Buttons are [`Button`]s (gpui-base's: focus, keyboard, disabled state, accessibility; drawn as
-//! gpui-component's, with the web UI's focus ring), given the web UI's colours and boxes; they report clicks, what a
-//! click does is the caller's. A press on a button is marked handled (`prevent_default`; a disabled one stops it), so a
-//! draggable area around it (the header) does not move the window. Like a `<button>` in the web UI (`styles.css`), an
-//! enabled control shows the pointer cursor; a disabled one has the one disabled look of [`crate::theme::DISABLED`]
-//! ([`Button`] draws it for buttons). The switch and the toggle group animate a change as their web originals do, with
-//! gpui-base's value transitions.
+//! Buttons, the switch and the toggle group. Buttons are [`Button`]s (gpui-base's: focus, keyboard, disabled state,
+//! accessibility; drawn as gpui-component's, with the app's focus ring [`focus_ring`]), in the app's colours and boxes;
+//! they report clicks, what a click does is the caller's. A press on a button is marked handled (`prevent_default`; a
+//! disabled one stops it), so a draggable area around it (the header) does not move the window. An enabled control
+//! shows the pointer cursor; a disabled one has the one disabled look of [`crate::theme::DISABLED`] ([`Button`] draws
+//! it for buttons). The switch and the toggle group animate a change with gpui-base's value transitions.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -27,11 +25,11 @@ use super::{Button, Colors, icon, reveal_focus};
 use crate::assets::Icon;
 use crate::theme::{DISABLED, StyleExt, color, radius, space, text};
 
-/// `duration-200` (switch, the mode toggle's indicator).
+/// 200 ms (switch, the mode toggle's indicator).
 const DURATION_200: Duration = Duration::from_millis(200);
-/// Tailwind's default `transition` timing, `cubic-bezier(0.4, 0, 0.2, 1)` (not CSS's `ease-in-out`).
+/// The app's ease-in-out, `cubic-bezier(0.4, 0, 0.2, 1)`: the default easing of its transitions.
 pub(super) const EASE_IN_OUT: Easing = Easing::CubicBezier { x1: 0.4, y1: 0.0, x2: 0.2, y2: 1.0 };
-/// Tailwind's `ease-out`, `cubic-bezier(0, 0, 0.2, 1)` (not CSS's).
+/// The app's ease-out, `cubic-bezier(0, 0, 0.2, 1)`.
 const EASE_OUT: Easing = Easing::CubicBezier { x1: 0.0, y1: 0.0, x2: 0.2, y2: 1.0 };
 
 /// Marks a press as handled by a control and gives it the pointer cursor (see the module documentation).
@@ -53,9 +51,8 @@ pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>) -> 
         .cursor_pointer()
 }
 
-/// A small icon button (undo, redo, save in the header): `size-6 rounded-md text-muted-foreground`, on hover `bg-hover
-/// text-fg`; disabled as every button (the web UI's header fades it to 60 %). `icon_size`: 1.2 em of the 14 px text, or
-/// `size-4`.
+/// A small icon button (undo, redo, save in the header): its icon `muted_foreground`, `fg` on a `hover` surface while
+/// hovered; disabled as every button. `icon_size`: 1.2 em of the 14 px text, or 16 px.
 pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enabled: bool) -> Button {
     // The icon's colour follows the hover through a group: the button's own hover colour would fall back to
     // its resting one while pressed. The group's element has an id, so its hover is known while the icon (which
@@ -97,14 +94,13 @@ pub fn pill(id: impl Into<ElementId>, foreground: u32) -> Button {
         .cursor_pointer()
 }
 
-/// A round bordered icon button (settings, layout menu): [`pill`] in `size-7 text-fg`, with a `size-4` icon.
+/// A round bordered icon button (settings, layout menu): a [`pill`] in `fg`, with a 16 px icon.
 pub fn pill_button(id: impl Into<ElementId>, glyph: Icon) -> Button {
     pill(id, color::FG).size(space(7.0)).child(icon(glyph, px(16.0)))
 }
 
-/// The web UI's plain grey button (`buttonVariants()`, outline): `min-h-8 rounded-lg border border-input
-/// bg-secondary hover:bg-accent`; `px-3` with text, `size-8 text-base` with only an icon ([`outline_icon`]).
-/// Disabled at 45 % (`disabled:opacity-45`, drawn by [`Button`]). Its icons are 1.2 em. Text and icons go into one
+/// The app's plain grey button, bordered in `input` on `secondary`, `accent` while hovered; with only an icon see
+/// [`outline_icon`]. Disabled at [`DISABLED`] (drawn by [`Button`]). Its icons are 1.2 em. Text and icons go into one
 /// [`outline_content`].
 pub fn outline(id: impl Into<ElementId>, enabled: bool) -> Button {
     outline_in(id, enabled, color::FOREGROUND)
@@ -134,19 +130,19 @@ fn outline_in(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> Butto
         .cursor_pointer()
 }
 
-/// The destructive button (`variant="destructive"`): an [`outline`] button with its text in `text-destructive`.
+/// The destructive button: an [`outline`] button with its text in `destructive`.
 pub fn destructive(id: impl Into<ElementId>, enabled: bool) -> Button {
     outline_in(id, enabled, color::DESTRUCTIVE)
 }
 
-/// The ghost button (`variant="ghost"`): no fill or edge, `text-muted-foreground`, on hover `bg-accent
-/// text-foreground`; disabled at 45 %. The caller gives the size (`min-h-8 px-3`, `sm`: `min-h-7 rounded-md px-2.5`,
-/// `icon-sm`: `size-7 rounded-md`) and one child (see [`outline_content`]).
+/// The ghost button: no fill or edge, `muted_foreground`, `foreground` on `accent` while hovered; disabled at
+/// [`DISABLED`]. The caller gives the size (as a rule at least `space(8)` high with `space(3)` padding; small:
+/// `space(7)` with `space(2.5)` and [`radius::MD`]) and one child (see [`outline_content`]).
 pub fn ghost(id: impl Into<ElementId>, enabled: bool) -> Button {
     ghost_with(id, enabled, color::MUTED_FOREGROUND)
 }
 
-/// A [`ghost`] button resting in `foreground` instead (`text-primary`, `text-stop-soft`).
+/// A [`ghost`] button resting in `foreground` instead (e.g. `primary`, `stop_soft`).
 pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> Button {
     Button::new(id)
         .custom(
@@ -165,8 +161,8 @@ pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> B
         .cursor_pointer()
 }
 
-/// The primary button (`variant="default"`): `bg-primary font-semibold text-primary-foreground
-/// hover:bg-primary/85`, `rounded-lg`; the caller gives the size and one child.
+/// The primary button: semibold `primary_foreground` on `primary` (85 % while hovered); the caller gives the size and
+/// one child.
 pub fn primary(id: impl Into<ElementId>) -> Button {
     let hover = crate::theme::alpha(color::PRIMARY, 0.85);
     Button::new(id)
@@ -187,8 +183,8 @@ pub fn primary(id: impl Into<ElementId>) -> Button {
         .cursor_pointer()
 }
 
-/// A link-like button (`variant="link"`, `min-h-0 p-0`): `label` in `text-primary` at `size`, underlined while
-/// hovered, `rounded-xs`; disabled at 45 %.
+/// A link-like button without padding: `label` in `primary` at `size`, underlined while hovered; disabled at
+/// [`DISABLED`].
 pub fn link(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -211,21 +207,21 @@ pub fn link(
         )
 }
 
-/// What an [`outline`] button shows:`text-[13px] gap-1.5` in a row. [`Button`] lays out its
-/// children in a row of its own with `text-sm` and `gap-2`, which the button's style does not reach, so the content
-/// brings its size and gap along: give the button this one child.
+/// What an [`outline`] button shows: 13 px text and icons in a row. [`Button`] lays out its children in a row of its
+/// own with [`text::SM`] and a `space(2)` gap, which the button's style does not reach, so the content brings its size
+/// and gap along: give the button this one child.
 pub fn outline_content() -> Div {
     div().flex().items_center().gap(space(1.5)).text_size(px(13.0)).line_height(px(13.0 * 1.5))
 }
 
-/// What a [`clear_outline`] button shows: `text-xs gap-1` in a row (see [`outline_content`]).
+/// What a [`clear_outline`] button shows: [`text::XS`] in a row (see [`outline_content`]).
 pub fn clear_outline_content() -> Div {
     div().flex().items_center().gap(space(1.0)).text(text::XS)
 }
 
-/// [`outline`] on no fill of its own (`bg-transparent text-xs hover:bg-hover`, the running cues' buttons): text and
-/// icons in `foreground`, the edge in `border`; the caller gives the padding (`px-2`, `px-3`) and weight, and the
-/// content in one [`clear_outline_content`].
+/// [`outline`] on no fill of its own, `hover` while hovered (the running cues' buttons): text and icons in
+/// `foreground`, the edge in `border`; the caller gives the padding and weight, and the content in one
+/// [`clear_outline_content`].
 pub fn clear_outline(id: impl Into<ElementId>, foreground: u32, border: u32, enabled: bool) -> Button {
     Button::new(id)
         .custom(
@@ -250,13 +246,13 @@ pub fn clear_outline(id: impl Into<ElementId>, foreground: u32, border: u32, ena
         .cursor_pointer()
 }
 
-/// [`outline`] with only an icon (`size="icon"`): 32 px square, the icon 1.2 em of `text-base`.
+/// [`outline`] with only an icon: 32 px square, the icon 1.2 em of [`text::BASE`].
 pub fn outline_icon(id: impl Into<ElementId>, glyph: Icon, enabled: bool) -> Button {
     outline(id, enabled).size(space(8.0)).p_0().child(icon(glyph, px(19.2)))
 }
 
-/// A button of a `ButtonGroup` (`button-group.svelte`): the buttons share their borders, only the group's outer
-/// corners are rounded. `at` of `count`.
+/// A button of a button group: the buttons share their borders, only the group's outer corners are rounded. `at` of
+/// `count`.
 pub fn grouped(button: Button, at: usize, count: usize) -> Button {
     let square = px(0.0);
     button
@@ -264,12 +260,12 @@ pub fn grouped(button: Button, at: usize, count: usize) -> Button {
         .when(at + 1 < count, |this| this.rounded_r(square))
 }
 
-/// Tailwind's `transition` timing for `duration` (its default easing).
+/// A transition over `duration` with the app's default easing ([`EASE_IN_OUT`]).
 pub fn eased(duration: Duration) -> Transition {
     Transition::new(duration).easing(EASE_IN_OUT)
 }
 
-/// `transition-colors` (150 ms, Tailwind's default easing): the colour shown on the way to `target`, kept by `id`.
+/// A colour transition (150 ms, [`EASE_IN_OUT`]): the colour shown on the way to `target`, kept by `id`.
 pub fn colour_transition(id: ElementId, target: Rgba, window: &mut Window, cx: &mut App) -> Rgba {
     transition((id, "colour"), Paint(target), eased(Duration::from_millis(150)), window, cx).0
 }
@@ -290,11 +286,10 @@ impl Lerp for Paint {
     }
 }
 
-/// The keyboard focus ring of the web UI (`:focus-visible` in `styles.css`: `outline: 2px solid ring`), `offset`
-/// px outside the border box (`outline-offset`, 1 px; −2 px draws it inside, `-outline-offset-2`), on a box with
-/// `corners` and a border of `border` (an absolute child sits inside the border, so the ring reaches past it). A
-/// rounded corner rounds the ring with it, a square one leaves it square, as a browser draws an outline. Every
-/// control draws this one while [`focus_visible`] (buttons: [`super::Button`]).
+/// The app's one keyboard focus ring: 2 px in `ring`, `offset` px outside the border box (as a rule 1 px; −2 px draws
+/// it inside), on a box with `corners` and a border of `border` (an absolute child sits inside the border, so the ring
+/// reaches past it). A rounded corner rounds the ring with it, a square one leaves it square. Every control draws this
+/// one while [`focus_visible`] (buttons: [`super::Button`]).
 pub(super) fn focus_ring(corners: Corners<Pixels>, border: Edges<Pixels>, offset: f32) -> Div {
     let corners = ring_corners(corners, offset);
     ring_frame(border, offset)
@@ -332,15 +327,15 @@ pub(super) fn ring_corners(corners: Corners<Pixels>, offset: f32) -> Corners<Pix
 
 /// What a disabled control whose parts are drawn over each other (a thumb on its track, text on a filled button) lays
 /// over itself to fade ([`DISABLED`]): the surface it sits on at the rest of the alpha, over its border box with
-/// `corners` and `border` (as [`focus_ring`]). CSS fades such a control as one layer (`opacity` makes a group); GPUI's
-/// `opacity` fades each part on its own, so a part under another shines through it. Covering the control with its
-/// surface gives the browser's result exactly where that surface is `panel`, which is what panels, dialogs and
-/// popovers are (`bg-card`). A control of one layer (text and icons on nothing, a single box) takes `opacity`.
+/// `corners` and `border` (as [`focus_ring`]). GPUI's `opacity` fades each part on its own, so a part under another
+/// would shine through it; covering the control with its surface fades it as one layer, exactly where that surface is
+/// `panel`, which is what panels, dialogs and popovers are (`card`). A control of one layer (text and icons on nothing,
+/// a single box) takes `opacity`.
 ///
-/// Painted in a layer of its own ([`layered`]): GPUI paints a box's border after its children, so a child would lie
+/// Painted in a layer of its own ([`layered`](super::layer::layered)): GPUI paints a box's border after its children, so a child would lie
 /// under the border and leave it at full strength. A layer is drawn above what is painted after it only inside another
 /// one (the scene inserts nested layers when the outermost ends, in the order they began; an outermost one goes in at
-/// once), so a control with a border must itself be painted in a layer ([`layered`]) for the scrim to cover it.
+/// once), so a control with a border must itself be painted in a layer ([`layered`](super::layer::layered)) for the scrim to cover it.
 pub(crate) fn scrim(corners: Corners<Pixels>, border: Edges<Pixels>) -> super::Layered {
     super::layered(
         div()
@@ -402,10 +397,10 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && keyboard_input(cx)
 }
 
-/// Whether a text field shows its focus ring (`:focus-visible`): only where the focus came from the keyboard (Tab, a
-/// shortcut that focuses it), not from a click. Unlike a button's ([`keyboard_input`]), decided when the field gets the
-/// focus and kept while it has it: typing into a clicked field is keyboard input too, and shows no ring in the web UI.
-/// `key` names the field (its input state), so the decision lives with it.
+/// Whether a text field shows its focus ring: only where the focus came from the keyboard (Tab, a shortcut that focuses
+/// it), not from a click. Unlike a button's ([`keyboard_input`]), decided when the field gets the focus and kept while
+/// it has it: typing into a clicked field is keyboard input too, and shows no ring. `key` names the field (its input
+/// state), so the decision lives with it.
 pub fn field_focus_visible(key: ElementId, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
     let came_by_keyboard = window.use_keyed_state(key, cx, |_, _| None::<bool>);
     let focused = focus.is_focused(window);
@@ -425,14 +420,14 @@ pub(super) fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> Fo
     window.use_keyed_state(ElementId::Name(key.into()), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 
-/// The switch (`switch.svelte`): `h-4 w-7 rounded-full p-0.5`, green when on; `failed` turns the off track red (keep
-/// awake); disabled ([`Switch::disabled`]) faded to [`DISABLED`]. A change slides the thumb and fades the colours
-/// (`transition duration-200`, Tailwind's default easing); `id` keeps the transitions between frames.
+/// The switch: a 16 × 28 px pill, green when on; `failed` turns the off track red (keep awake); disabled
+/// ([`Switch::disabled`]) faded to [`DISABLED`]. A change slides the thumb and fades the colours (200 ms,
+/// [`EASE_IN_OUT`]); `id` keeps the transitions between frames.
 ///
-/// gpui-base's `Switch` gives it its role, state, name (`label`) and keyboard: a Tab stop, Enter switches; Space is
-/// GO (`keys`). A click does not take the focus (the web UI's `releasePointerFocus`) and is not passed on, so a
-/// label around it may switch on a click of its own. Not gpui-component's `Switch`: its thumb has one colour
-/// (shadcn's turns from muted to the track's foreground), moves on a spring and its track changes colour at once.
+/// gpui-base's `Switch` gives it its role, state, name (`label`) and keyboard: a Tab stop, Enter switches; Space is GO
+/// (`keys`). A click does not take the focus and is not passed on, so a label around it may switch on a click of its
+/// own. Not gpui-component's `Switch`: its thumb has one colour (ours turns from muted to the track's foreground),
+/// moves on a spring and its track changes colour at once.
 pub fn switch(
     id: impl Into<SharedString>,
     checked: bool,
@@ -503,8 +498,8 @@ impl RenderOnce for Switch {
     }
 }
 
-/// A toggle's label: `text-[13px]` on the inherited `text-sm` line height (1.43, Tailwind's ratio for 14/20 px);
-/// `small`: `text-xs`.
+/// A toggle's label: 13 px on the inherited [`text::SM`] line height (1.43, its ratio of 20 to 14 px); `small`:
+/// [`text::XS`].
 fn label(small: bool) -> Div {
     if small { div().text(text::XS) } else { div().text_size(px(13.0)).line_height(px(13.0 * 20.0 / 14.0)) }
 }
@@ -529,16 +524,14 @@ struct GroupState {
     focus: Vec<FocusHandle>,
 }
 
-/// A single-choice toggle group, `variant="outline"` (`toggle-group.svelte`, `toggle.svelte`): a bordered row of
-/// items, the chosen one on `bg-mode` in semibold. Each item keeps the width of its semibold label, so choosing
-/// does not shift the row. A change slides the highlight to the new item (`transition-[left,top,width,height]
-/// duration-200 ease-out`); not on the first frame.
+/// A single-choice toggle group: a bordered row of items, the chosen one on `mode` in semibold. Each item keeps the
+/// width of its semibold label, so choosing does not shift the row. A change slides the highlight to the new item
+/// (200 ms, [`EASE_OUT`]); not on the first frame.
 ///
-/// gpui-base's `ToggleGroup` and `Toggle` give it roles, the pressed state and the keyboard, as bits-ui's: the chosen
-/// item is the group's Tab stop, the left and right arrows move the focus between the items (round), Enter chooses
-/// the focused one; Space is GO (`keys`). A click does not take the focus. Not gpui-component's `ToggleGroup`: it has
-/// no sliding highlight to put beneath its items, hovering an item fills it, and choosing the chosen item again
-/// unchecks it.
+/// gpui-base's `ToggleGroup` and `Toggle` give it roles, the pressed state and the keyboard: the chosen item is the
+/// group's Tab stop, the left and right arrows move the focus between the items (round), Enter chooses the focused one;
+/// Space is GO (`keys`). A click does not take the focus. Not gpui-component's `ToggleGroup`: it has no sliding
+/// highlight to put beneath its items, hovering an item fills it, and choosing the chosen item again unchecks it.
 pub fn toggle_group<T: Copy + PartialEq + 'static>(
     id: impl Into<SharedString>,
     items: Vec<Toggle<T>>,
@@ -550,8 +543,8 @@ pub fn toggle_group<T: Copy + PartialEq + 'static>(
     toggle_group_with(id, items, Some(value), ToggleLook::default(), on_change, window, cx)
 }
 
-/// How a [`toggle_group_with`] looks: `size="sm"` (`min-h-7 min-w-7 px-2.5 text-xs`), disabled (faded to
-/// [`DISABLED`], its items inert: no Tab stop, nothing chosen).
+/// How a [`toggle_group_with`] looks: small (items `space(7)` high in [`text::XS`]), disabled (faded to [`DISABLED`],
+/// its items inert: no Tab stop, nothing chosen).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ToggleLook {
     pub small: bool,
@@ -699,7 +692,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
             .when(i + 1 == count, |this| this.rounded_r(inner))
             // While the highlight slides, it is drawn beneath the items.
             .when(on && slide.is_none(), |this| this.bg(rgb(color::MODE)))
-            // `hover:text-foreground`, which the chosen item has anyway.
+            // `foreground` while hovered, which the chosen item has anyway.
             .text_color(rgb(if on || (hovered == Some(i) && !disabled) {
                 color::FOREGROUND
             } else {
@@ -727,7 +720,7 @@ pub fn toggle_group_with<T: Copy + PartialEq + 'static>(
                     .when(on, |this| this.font_weight(FontWeight::SEMIBOLD))
                     .child(item.label),
             )
-            // `focus-visible:-outline-offset-2`: inside, as the group clips its items.
+            // The focus ring inside, as the group clips its items.
             .when(ring, |this| {
                 this.child(
                     focus_outline(px(0.0), -2.0)

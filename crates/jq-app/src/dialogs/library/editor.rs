@@ -1,13 +1,13 @@
-//! One of the operator's own libraries as a draft (`LibraryEditorDialog.svelte`, opened by the settings' "Edit …",
-//! "New library" and "Copy to edit"): the language the texts are written in (more can be added), its name, author,
-//! description and website, its categories, network devices and presets (order, title, category, description, search
-//! words, parameter labels and ranges). "Apply" stores it and keeps the dialog open; the revisions of what changed go
-//! up (the backend's `save`), so cues made from a changed preset offer the update. "Export …" (while nothing is
-//! changed) writes the stored library to a file. The cues of the presets are changed by saving a cue over them.
+//! One of the operator's own libraries as a draft (opened by the settings' "Edit …", "New library" and "Copy to edit"):
+//! the language the texts are written in (more can be added), its name, author, description and website, its
+//! categories, network devices and presets (order, title, category, description, search words, parameter labels and
+//! ranges). "Apply" stores it and keeps the dialog open; the revisions of what changed go up (the backend's `save`), so
+//! cues made from a changed preset offer the update. "Export …" (while nothing is changed) writes the stored library to
+//! a file. The cues of the presets are changed by saving a cue over them.
 //!
-//! The libraries live in this process, so the library is there at once ("Reading the library …" never shows). A
-//! text field is made when first drawn, keyed by what it edits ([`Target`]); a language change fills every field
-//! with its text in that language, an empty one shows the text of another language as its placeholder.
+//! The libraries live in this process, so the library is there at once. A text field is made when first drawn, keyed by
+//! what it edits ([`Target`]); a language change fills every field with its text in that language, an empty one shows
+//! the text of another language as its placeholder.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -36,9 +36,9 @@ use crate::widgets::{
     text_area, text_area_state, text_input,
 };
 
-/// `max-w-200`.
+/// The dialog's width.
 const WIDTH: f32 = 800.0;
-/// `h-[min(48rem,calc(100%-2rem))]`.
+/// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 768.0;
 
 /// What a text field edits.
@@ -104,7 +104,7 @@ type Keywords = BTreeMap<String, BTreeMap<String, String>>;
 
 impl EventEmitter<DismissEvent> for LibraryEditorDialog {}
 
-/// `keywordText`: a preset's search words by language as one text each.
+/// A preset's search words by language as one text each.
 fn preset_keywords(library: &Library) -> Keywords {
     library
         .presets
@@ -143,7 +143,7 @@ fn problem(library: &Library) -> Option<String> {
     None
 }
 
-/// The device templates some preset sends to (`usedDevices`), also from inside a group.
+/// The device templates some preset sends to, also from inside a group.
 fn used_devices(library: &Library) -> Vec<String> {
     fn walk(cue: &serde_json::Value, used: &mut Vec<String>) {
         if cue.get("type").and_then(|kind| kind.as_str()) == Some("osc")
@@ -160,7 +160,7 @@ fn used_devices(library: &Library) -> Vec<String> {
     used
 }
 
-/// A section's heading (`h3`: `m-0 border-b border-line pb-1.5 text-xs font-semibold text-fg-2`).
+/// A section's heading: semibold `text::XS` in `fg_2`, a `line` under it.
 fn heading(title: String) -> gpui_kit::Div {
     div()
         .flex()
@@ -174,7 +174,7 @@ fn heading(title: String) -> gpui_kit::Div {
         .child(title)
 }
 
-/// A ghost `icon-sm` button (`size-7 rounded-md`) with `glyph`, named `label`.
+/// A 28 px ghost icon button with `glyph`, named `label`.
 fn icon_button(
     id: impl Into<gpui_kit::ElementId>,
     glyph: Icon,
@@ -189,7 +189,7 @@ fn icon_button(
         .child(div().flex().child(icon(glyph, px(16.0))))
 }
 
-/// A `size="sm"` ghost button (`min-h-7 rounded-md px-2.5 text-xs`).
+/// A small ghost button (`space(7)` high, `text::XS`).
 fn small_ghost(id: &'static str, enabled: bool, label: String) -> crate::widgets::Button {
     let label: SharedString = label.into();
     ghost(id, enabled)
@@ -578,7 +578,7 @@ impl LibraryEditorDialog {
         }
     }
 
-    /// `addCategory`: "category-n", n the first free number from the count on, named "New category".
+    /// Adds a category: "category-n", n the first free number from the count on, named "New category".
     fn add_category(&mut self, cx: &mut Context<Self>) {
         let lang = self.lang.clone();
         let Some(draft) = &mut self.draft else {
@@ -595,7 +595,7 @@ impl LibraryEditorDialog {
         cx.notify();
     }
 
-    /// `removeCategory`: its presets then have none.
+    /// Removes a category: its presets then have none.
     fn remove_category(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(draft) = &mut self.draft else {
             return;
@@ -627,8 +627,8 @@ impl LibraryEditorDialog {
         cx.emit(DismissEvent);
     }
 
-    /// Stores the draft (`saveLibrary`) and takes the library as stored (its revisions raised) as the new baseline;
-    /// a refusal is an error notice.
+    /// Stores the draft and takes the library as stored (its revisions raised) as the new baseline; a refusal is an
+    /// error notice.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_state().can_apply() {
             return;
@@ -990,7 +990,7 @@ impl LibraryEditorDialog {
     }
 }
 
-/// Search words by language as typed, from the stored ones (`keywordText` of one preset).
+/// Search words by language as typed, from the stored ones (one preset's).
 impl Languages for LibraryEditorDialog {
     fn languages(&self) -> &[String] {
         &self.languages

@@ -1,5 +1,5 @@
-//! The wording of every notice kind and the key by which a newer notice replaces a shown one
-//! (`app/src/lib/notices.ts`: `noticeText`, `noticeKey`). A notice is the JSON of `Notice::sent`.
+//! The wording of every notice kind and the key by which a newer notice replaces a shown one. A notice is the JSON of
+//! `Notice::sent`.
 
 use serde_json::Value;
 
@@ -25,14 +25,14 @@ impl Fields<'_> {
         self.0.get("count").and_then(Value::as_u64).unwrap_or_default()
     }
 
-    /// A cue's name (`cueName`).
+    /// A cue's name.
     fn cue(&self, name: &str) -> String {
         let cue = self.0.get(name).unwrap_or(&Value::Null);
         let field = |key: &str| cue.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
         cue_name(&CueName { number: field("number"), title: field("title") })
     }
 
-    /// What `errorText` makes of a `Detail`.
+    /// The text of a `Detail`.
     fn error(&self, name: &str) -> String {
         self.0.get(name).map(detail_text).unwrap_or_default()
     }

@@ -1,5 +1,4 @@
-//! Display formatting as `app/src/lib/format.ts` does it; numbers follow the language (decimal comma in German,
-//! point in English, like `fmtNumber`).
+//! Display formatting; numbers follow the language (decimal comma in German, point in English, see [`number`]).
 
 use chrono::Timelike;
 use jq_audio::{DEFAULT_DEVICE, SILENT_DEVICE};
@@ -8,7 +7,7 @@ use jq_show::{LevelLimits, MidiMessage, MidiTrigger, MscCommand};
 
 use crate::i18n::t;
 
-/// `fmtNumber`: `value` in the current language, with `digits` decimals (as many as needed if `None`), no grouping.
+/// `value` in the current language, with `digits` decimals (as many as needed if `None`), no grouping.
 pub fn number(value: f64, digits: Option<usize>) -> String {
     number_in(jq_i18n::language(), value, digits)
 }
@@ -24,12 +23,12 @@ fn number_in(lang: Lang, value: f64, digits: Option<usize>) -> String {
     }
 }
 
-/// `fmtSecs`: seconds with one decimal, "5,0 s".
+/// Seconds with one decimal, "5,0 s".
 pub fn secs(value: f64) -> String {
     format!("{} s", number(value, Some(1)))
 }
 
-/// `fmtPosition`: a position in a file to the millisecond, "1:05,250", "12,500 s".
+/// A position in a file to the millisecond, "1:05,250", "12,500 s".
 pub fn position(secs: f64) -> String {
     let total = (secs.max(0.0) * 1000.0).round() / 1000.0;
     let minutes = (total / 60.0).floor();
@@ -37,7 +36,7 @@ pub fn position(secs: f64) -> String {
     if minutes > 0.0 { format!("{minutes}:{rest:0>6}") } else { format!("{rest} s") }
 }
 
-/// `fmtTime`: "12,5 s" under a minute, "1:05" from there; "∞" for an unknown or endless time.
+/// A time: "12,5 s" under a minute, "1:05" from there; "∞" for an unknown or endless time.
 pub fn time(secs: Option<f64>) -> String {
     let Some(secs) = secs.filter(|secs| secs.is_finite()) else {
         return "∞".to_owned();
@@ -52,8 +51,8 @@ pub fn time(secs: Option<f64>) -> String {
     format!("{}:{:02}", whole / 60, whole % 60)
 }
 
-/// `fmtRunning`: elapsed and remaining time of a running cue as [`time`] writes them, turning over together (the
-/// remaining time rounded up, the elapsed time on a grid shifted by the fraction of a step in the cue's length).
+/// Elapsed and remaining time of a running cue as [`time`] writes them, turning over together (the remaining time
+/// rounded up, the elapsed time on a grid shifted by the fraction of a step in the cue's length).
 pub fn running(elapsed: f64, remaining: Option<f64>) -> (String, String) {
     const EPS: f64 = 1e-6;
     let per_sec = |secs: f64| if secs < 60.0 { 10.0 } else { 1.0 };
@@ -71,12 +70,12 @@ pub fn running(elapsed: f64, remaining: Option<f64>) -> (String, String) {
     (time(Some(shown)), time(Some((remaining * down - EPS).ceil() / down)))
 }
 
-/// `nearEnd`: a running cue shows the warning colour from `warning` seconds before its end (0: never).
+/// Whether a running cue shows the warning colour: from `warning` seconds before its end (0: never).
 pub fn near_end(remaining: Option<f64>, warning: f64) -> bool {
     remaining.is_some_and(|remaining| warning > 0.0 && remaining <= warning)
 }
 
-/// `fmtDb`: "−3,0 dB", "+1,5 dB", "0,0 dB"; "−∞ dB" for silence.
+/// A level: "−3,0 dB", "+1,5 dB", "0,0 dB"; "−∞ dB" for silence.
 pub fn db(db: Option<f64>) -> String {
     let Some(db) = db.filter(|db| db.is_finite() && *db > -120.0) else {
         return "\u{2212}∞ dB".to_owned();
@@ -92,7 +91,7 @@ pub fn db(db: Option<f64>) -> String {
     format!("{sign}{} dB", number(tenths.abs(), Some(1)))
 }
 
-/// `fmtLufs`: "−18,3 LUFS"; "−∞ LUFS" for silence.
+/// A loudness: "−18,3 LUFS"; "−∞ LUFS" for silence.
 pub fn lufs(lufs: Option<f64>) -> String {
     let Some(lufs) = lufs.filter(|lufs| lufs.is_finite()) else {
         return "\u{2212}∞ LUFS".to_owned();
@@ -102,7 +101,7 @@ pub fn lufs(lufs: Option<f64>) -> String {
     format!("{sign}{} LUFS", number(tenths.abs(), Some(1)))
 }
 
-/// `meterPercent`: a level's share of a meter from the show's floor to its ceiling, 0…1 (the web UI's percent / 100).
+/// A level's share of a meter from the show's floor to its ceiling, 0…1.
 pub fn meter(db: Option<f64>, limits: LevelLimits) -> f64 {
     let Some(db) = db.filter(|db| db.is_finite() && *db > limits.min_db) else {
         return 0.0;
@@ -117,7 +116,7 @@ fn note_name(note: u8) -> String {
     format!("{name}{}", i32::from(note / 12) - 1)
 }
 
-/// `fmtMidi`: "Note C4 · Channel 1", "CC 64 · Channel 10", "Program 5 · Channel 2".
+/// A MIDI trigger: "Note C4 · Channel 1", "CC 64 · Channel 10", "Program 5 · Channel 2".
 pub fn midi_trigger(trigger: &MidiTrigger) -> String {
     let channel = |channel: &u8| t!("midi.channel", channel = u32::from(*channel) + 1);
     match trigger {
@@ -131,7 +130,7 @@ pub fn midi_trigger(trigger: &MidiTrigger) -> String {
     }
 }
 
-/// `fmtMidiShort`, `fmtMidi` for tight spaces: "C4 · Ch 1", "CC 64 · Ch 10", "PC 5 · Ch 2".
+/// [`midi_trigger`] for tight spaces: "C4 · Ch 1", "CC 64 · Ch 10", "PC 5 · Ch 2".
 pub fn midi_trigger_short(trigger: &MidiTrigger) -> String {
     let channel = |channel: &u8| t!("midi.channel_short", channel = u32::from(*channel) + 1);
     match trigger {
@@ -143,7 +142,7 @@ pub fn midi_trigger_short(trigger: &MidiTrigger) -> String {
     }
 }
 
-/// `midiSummary`: "PC 5 · Channel 1", "MSC GO 12.5".
+/// A MIDI message: "PC 5 · Channel 1", "MSC GO 12.5".
 pub fn midi_message(message: &MidiMessage) -> String {
     let channel = |channel: &u8| t!("midi.channel", channel = u32::from(*channel) + 1);
     match message {
@@ -209,26 +208,26 @@ fn date_time_in(lang: Lang, at: &chrono::NaiveDateTime) -> String {
     }
 }
 
-/// `fmtClock`, a stopwatch's time: "0:07", "12:34", "1:02:03" (whole seconds, rounded down).
+/// A stopwatch's time: "0:07", "12:34", "1:02:03" (whole seconds, rounded down).
 pub fn watch_time(secs: f64) -> String {
     let total = secs.max(0.0).floor() as u64;
     let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
 
-/// `fmtCountdown`: a countdown's time left, rounded up; "−0:12" in overtime.
+/// A countdown's time left, rounded up; "−0:12" in overtime.
 pub fn countdown(remaining: f64) -> String {
     let secs = (remaining - 1e-6).ceil();
     if secs < 0.0 { format!("\u{2212}{}", watch_time(-secs)) } else { watch_time(secs) }
 }
 
-/// `fmtMegabytes`: a size on disk, "3,4 MB" below 10 MB, whole megabytes from there.
+/// A size on disk, "3,4 MB" below 10 MB, whole megabytes from there.
 pub fn megabytes(bytes: u64) -> String {
     let tenths = (bytes as f64 / f64::from(1u32 << 20) * 10.0).round() / 10.0;
     if tenths < 10.0 { format!("{} MB", number(tenths, Some(1))) } else { format!("{} MB", tenths.round()) }
 }
 
-/// `fmtDefaultConfig`: a device's default format, "48000 Hz, 2 channels, F32".
+/// A device's default format, "48000 Hz, 2 channels, F32".
 pub fn default_config(config: &jq_audio::DefaultConfig) -> String {
     t!(
         "device_name.default_config",
@@ -238,7 +237,7 @@ pub fn default_config(config: &jq_audio::DefaultConfig) -> String {
     )
 }
 
-/// `deviceName`: a device's name; the program's own in the current language.
+/// A device's name; the program's own in the current language.
 pub fn device_name(name: &str) -> String {
     match name {
         SILENT_DEVICE => t!("device_name.silent"),
@@ -247,7 +246,7 @@ pub fn device_name(name: &str) -> String {
     }
 }
 
-/// `deviceDetail`: a device's description, like [`device_name`].
+/// A device's description, like [`device_name`].
 pub fn device_detail(detail: &str) -> String {
     match detail {
         SILENT_DEVICE => t!("device_name.silent_detail"),
@@ -256,8 +255,8 @@ pub fn device_detail(detail: &str) -> String {
     }
 }
 
-/// `shortDevice`: the name without the adapter in parentheses at its end,
-/// "Lautsprecher (Realtek High Definition Audio)" → "Lautsprecher".
+/// A device's name without the adapter in parentheses at its end, "Lautsprecher (Realtek High Definition Audio)" →
+/// "Lautsprecher".
 pub fn short_device(name: &str) -> String {
     let named = device_name(name);
     let short = named

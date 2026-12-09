@@ -1,16 +1,15 @@
-//! Panel windows (`lib/windows.svelte.ts`, the Tauri app's `panel_windows.rs`): panels of the main view taken out
-//! into windows of their own, as a normal window (on a second screen, say) or as an overlay that stays above other
-//! programs and lets through what lies behind it. The layout of the current mode says which ones exist and where they
-//! were ([`crate::layout::Detached`]); [`sync`] makes the open windows match it whenever it changes, and each window
-//! reports back where the operator moved it and when it was closed ([`view::PanelWindow`]).
+//! Panel windows: panels of the main view taken out into windows of their own, as a normal window (on a second screen,
+//! say) or as an overlay that stays above other programs and lets through what lies behind it. The layout of the
+//! current mode says which ones exist and where they were ([`crate::layout::Detached`]); [`sync`] makes the open
+//! windows match it whenever it changes, and each window reports back where the operator moved it and when it was
+//! closed ([`view::PanelWindow`]).
 //!
 //! The windows share the main window's store, so the selection, the show and the state are the same in all of them
 //! without being sent between them. Dialogs open in the main window, which comes to the front for them; a question
 //! is asked in the window the operator works in.
 //!
 //! Overlays need the window kept above the others, which GPUI does not offer: on Windows the window's styles are set
-//! directly ([`platform`]). Elsewhere overlays are not offered, as the web UI does on Wayland: an overlay of the layout
-//! opens as a normal window.
+//! directly ([`platform`]). Elsewhere overlays are not offered: an overlay of the layout opens as a normal window.
 
 mod menu;
 mod platform;

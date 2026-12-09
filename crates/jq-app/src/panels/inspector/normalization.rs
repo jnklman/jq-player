@@ -1,5 +1,5 @@
-//! The loudness of a sound or playlist cue's files and their normalization, one row (`Normalization.svelte`):
-//! what was measured, the offset or the suggestion, "Normalize" / "Recalculate" and "Remove".
+//! The loudness of a sound or playlist cue's files and their normalization, one row: what was measured, the offset or
+//! the suggestion, "Normalize" / "Recalculate" and "Remove".
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, Window, div, rgb};
@@ -27,7 +27,7 @@ pub fn normalization(
     let measuring = info.is_some_and(|info| info.measuring);
     let measured = loudness.iter().flatten().count();
     let muted = |line: String| div().text_color(rgb(color::MUTED_FOREGROUND)).child(line);
-    // `flex min-h-8 flex-col justify-center text-xs text-fg-2`.
+    // At least `space(8)` high, centred, `text::XS` in `fg_2`.
     let mut lines = div()
         .flex()
         .flex_col()

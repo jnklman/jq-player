@@ -1,14 +1,13 @@
-//! A panel in a window of its own (`layout/PanelWindow.svelte`): the panel's own view, made anew for the window, whose
-//! title row is the window's title bar ([`crate::panels::frame::set_chrome`]) with the window menu and the window's
-//! buttons (an overlay has only ×, as it is not in the taskbar). The keys work as in the main window; the keys that
-//! pick a file and saving run there ([`crate::run_in_main`]), as do dialogs (the main window comes to the front for
-//! them). A question asked while this window has the keyboard is asked here. Notices show in the main window only,
-//! where the Tauri app sends the backend's.
+//! A panel in a window of its own: the panel's own view, made anew for the window, whose title row is the window's
+//! title bar ([`crate::panels::frame::set_chrome`]) with the window menu and the window's buttons (an overlay has only
+//! ×, as it is not in the taskbar). The keys work as in the main window; the keys that pick a file and saving run there
+//! ([`crate::run_in_main`]), as do dialogs (the main window comes to the front for them). A question asked while this
+//! window has the keyboard is asked here. Notices show in the main window only.
 //!
-//! What kind of window it is and its opacity are read from the layout. An overlay lets through what lies behind it
-//! by its opacity, panel and content alike; it turns solid while the pointer is in the window, except while the window
-//! menu is open, whose slider shows the opacity it sets (`styles.css`, `data-overlay`): the change fades in 300 ms.
-//! Moving or resizing the window is kept in the layout; closing it puts the panel back into the main window.
+//! What kind of window it is and its opacity are read from the layout. An overlay lets through what lies behind it by
+//! its opacity, panel and content alike; it turns solid while the pointer is in the window, except while the window
+//! menu is open, whose slider shows the opacity it sets: the change fades in 300 ms. Moving or resizing the window is
+//! kept in the layout; closing it puts the panel back into the main window.
 
 use std::cell::Cell;
 use std::rc::Rc;

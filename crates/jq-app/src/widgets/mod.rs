@@ -1,4 +1,4 @@
-//! Small pieces several regions draw, modelled on the web UI's shadcn components (`app/src/lib/components/ui`).
+//! Small pieces several regions draw: buttons, fields, menus, dialogs, popovers, tooltips and the like.
 
 mod bar;
 mod button;
@@ -52,7 +52,7 @@ pub use mark_list::mark_list;
 pub use menu::{ContextMenu, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu};
 pub use midi::{learning_note, midi_label};
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
-/// How long a surface takes to open or close (`duration-100`), for tests to let it run.
+/// How long a surface takes to open or close, for tests to let it run.
 #[cfg(test)]
 pub use reveal::DURATION as MOTION;
 pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
@@ -74,21 +74,20 @@ use gpui_kit::{
 use crate::assets::Icon;
 use crate::theme::{StyleExt, color, radius, space};
 
-/// A Phosphor icon of `size` (`class="size-4"`: 16 px; without a class the web UI draws them at 1.2 em), as
-/// gpui-component's `Icon`: in the text colour around it (`currentColor`) unless given its own `text_color`.
+/// A Phosphor icon of `size` (16 px, or as a rule 1.2 em of the text beside it), as gpui-component's `Icon`: in the
+/// text colour around it unless given its own `text_color`.
 pub fn icon(icon: Icon, size: Pixels) -> IconElement {
     IconElement::new(icon).size(size)
 }
 
-/// An outline badge (`badge.svelte`, `variant="outline"`): `rounded-md border border-current px-1.5 py-px
-/// text-[11px] font-semibold whitespace-nowrap`, in `foreground`; cut off with an ellipsis where it has no room. Its
-/// text is a label for accessibility clients.
+/// An outline badge: semibold 11 px on one line, outlined in its own colour `foreground`; cut off with an ellipsis
+/// where it has no room. Its text is a label for accessibility clients.
 pub fn badge(id: impl Into<ElementId>, text: impl Into<SharedString>, foreground: u32) -> Stateful<Div> {
     let text: SharedString = text.into();
     badge_box(id, text.clone(), foreground).child(div().truncate().child(text))
 }
 
-/// A [`badge`] with a time after its text in `font-mono` ("Pre-wait left 2.5 s"), `gap-1` apart.
+/// A [`badge`] with a time after its text in the monospaced font ("Pre-wait left 2.5 s").
 pub fn timed_badge(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -122,9 +121,9 @@ fn badge_box(id: impl Into<ElementId>, label: SharedString, foreground: u32) -> 
         .font_weight(FontWeight::SEMIBOLD)
 }
 
-/// Text with `spacing` after every character, as CSS's `letter-spacing` (`tracking-[2px]`), which GPUI's text lacks:
-/// the text is shaped once (keeping its kerning) and every character drawn where it lands, moved on by the spacing
-/// of the ones before it. In `font` at `size`, on a line of `line`; for short labels.
+/// Text with `spacing` after every character (letter spacing), which GPUI's text lacks: the text is shaped once
+/// (keeping its kerning) and every character drawn where it lands, moved on by the spacing of the ones before it. In
+/// `font` at `size`, on a line of `line`; for short labels.
 pub fn tracked(text: &str, font: Font, size: Pixels, line: Pixels, spacing: Pixels, window: &Window) -> Div {
     let run = TextRun {
         len: text.len(),
@@ -159,9 +158,9 @@ pub fn tracked(text: &str, font: Font, size: Pixels, line: Pixels, spacing: Pixe
         .children(characters)
 }
 
-/// Where the baseline of `text` in semibold `family` at `size` lies in a line of `line`, as GPUI draws it: the
-/// font's height centred in the line (as CSS does), the font being the tallest of those the text is shaped with (a
-/// character the font lacks, such as "─", comes from a fallback font that may be taller).
+/// Where the baseline of `text` in semibold `family` at `size` lies in a line of `line`, as GPUI draws it: the font's
+/// height centred in the line, the font being the tallest of those the text is shaped with (a character the font lacks,
+/// such as "─", comes from a fallback font that may be taller).
 pub fn baseline(window: &Window, text: &str, family: &'static str, size: Pixels, line: Pixels) -> Pixels {
     let run = TextRun {
         len: text.len(),

@@ -6,7 +6,8 @@ description: How to work with GPUI through gpui-kit 0.13.0 (gpui-pre 0.3.16, gpu
 # gpui-kit in jq-app
 
 `crates/jq-app` is the native port of the former Svelte/shadcn UI (`app/src`, removed after commit `a67968a`: read it
-with `git show a67968a:app/src/…`). It must look and behave like that UI;
+with `git show a67968a:app/src/…`). It must look and behave like that UI, but its doc comments describe the program as
+it is, in its own terms (theme tokens, not Tailwind classes or Svelte names), without citing the former UI;
 read `CLAUDE.md` ("The program") first. Everything here was checked against the 0.13.0 sources in
 `~/.cargo/registry/src/*/{gpui-kit-0.13.0,gpui-component-0.13.0,gpui-base-0.13.0,gpui-pre-0.3.16}`; the website
 (https://gpui-kit.com/docs, `/component`, `/base`; all of it as one file: https://gpui-kit.com/llms-full.txt) documents

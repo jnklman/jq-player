@@ -1,9 +1,9 @@
-//! A bar filled from the left (`bar` in `app/src/lib/ui.ts`, `h-1.5 overflow-hidden rounded-full bg-line`, or a
-//! level meter's `h-1 overflow-hidden rounded-sm`), with marks over the fill (vamp regions).
+//! A bar filled from the left (a 6 px track in `line` with round ends, or a level meter's 4 px one), with marks over
+//! the fill (vamp regions).
 //!
-//! The web UI's `overflow-hidden` cuts the fill and the marks to the track's rounded ends. GPUI clips to rectangles
-//! only, and the background behind a bar changes with its row (running, paused, hover, selection), so the corners
-//! can't be painted over as the panel frame does. Instead each part is painted as a path cut to the track's outline.
+//! The fill and the marks are cut to the track's rounded ends. GPUI clips to rectangles only, and the background behind
+//! a bar changes with its row (running, paused, hover, selection), so the corners can't be painted over as the panel
+//! frame does. Instead each part is painted as a path cut to the track's outline.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Bounds, Div, Hsla, PathBuilder, Pixels, Window, canvas, div, point, px, rgb};
@@ -25,7 +25,7 @@ impl Part {
         Self { left: 0.0, width: fraction.clamp(0.0, 1.0) as f32, colour: colour.into() }
     }
 
-    /// A vamp region over the fill (`bg-vamp-soft/35`), from `vamp_spans` as (left, width).
+    /// A vamp region over the fill (`vamp_soft` at 35 %), from `vamp_spans` as (left, width).
     pub fn vamp((left, width): (f32, f32)) -> Self {
         Self { left, width, colour: alpha(color::VAMP_SOFT, 0.35) }
     }

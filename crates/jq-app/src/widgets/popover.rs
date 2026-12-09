@@ -1,16 +1,14 @@
-//! Popovers as the web UI draws them (`app/src/lib/components/ui/popover/popover-content.svelte`): `flex w-72
-//! flex-col gap-3 rounded-xl border border-border bg-card p-4 text-sm text-card-foreground shadow-2xl`, opened by a
-//! button (`Popover.Trigger`). The content is a view of its own, made each time the popover opens (so it starts from
-//! the current state, as the web UI's content mounts anew) and dropped when it closes.
+//! Popovers: a 288 px panel (`radius::XL`, bordered, on `card`, `space(4)` padding, a large shadow), opened by a
+//! button. The content is a view of its own, made each time the popover opens (so it starts from the current state) and
+//! dropped when it closes.
 //!
 //! Built like [`super::MenuExt`]: gpui-component's `Popover` without its look anchors the content and gives the focus
 //! back when it closes; the panel ([`panel`]) takes the focus, closes on Esc (the window decides, see `main.rs`), on
 //! a click outside (not one in a dialog opened over it, which leaves it open and inert) and when the view emits
 //! `DismissEvent`.
 //!
-//! Like bits-ui's (`max-h-(--bits-popover-content-available-height)`), the content is never taller than the room on
-//! its side of the trigger, so it stays anchored there instead of being pushed over the trigger; a long one scrolls
-//! ([`scrolling_panel`]).
+//! The content is never taller than the room on its side of the trigger, so it stays anchored there instead of being
+//! pushed over the trigger; a long one scrolls ([`scrolling_panel`]).
 
 use super::scroll_scope;
 use std::cell::Cell;
@@ -34,8 +32,8 @@ use super::reveal::{animation, leaving, origin, reveal, zoom_in};
 use super::{native_scrollbar, smooth_wheel};
 use crate::theme::{StyleExt, color, radius, space, text};
 
-/// The panel of a popover's view: `track_focus`, the key context Esc closes it in, a click outside closing it, and
-/// the look; `w-72` unless the caller sets another width.
+/// The panel of a popover's view: `track_focus`, the key context Esc closes it in, a click outside closing it, and the
+/// look; 288 px wide unless the caller sets another width.
 pub fn panel<V: EventEmitter<DismissEvent>>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -45,8 +43,8 @@ pub fn panel<V: EventEmitter<DismissEvent>>(
     frame(id, label, focus, cx).gap(space(3.0)).p(space(4.0))
 }
 
-/// A [`panel`] whose content scrolls where it is taller than the room it has (`overflow-y-auto`), with the browser's
-/// scrollbar ([`native_scrollbar`]) and gliding wheel notches; `content` goes into the panel's padded column.
+/// A [`panel`] whose content scrolls where it is taller than the room it has, with a plain scrollbar
+/// ([`native_scrollbar`]) and gliding wheel notches; `content` goes into the panel's padded column.
 pub fn scrolling_panel<V: EventEmitter<DismissEvent>>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -78,7 +76,7 @@ pub fn scrolling_panel<V: EventEmitter<DismissEvent>>(
         .child(native_scrollbar(scroll))
 }
 
-/// What both panels share: focus, keys, closing and the box (`rounded-xl border bg-card shadow-2xl`).
+/// What both panels share: focus, keys, closing and the box.
 fn frame<V: EventEmitter<DismissEvent>>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -157,7 +155,7 @@ struct Open<V> {
     leaving: Option<(Entity<V>, Instant, Bounds<Pixels>)>,
 }
 
-/// The gap between trigger and content: the popover's offset and the content's own `top-1`.
+/// The gap between trigger and content: the popover's offset and the content's own 4 px.
 const GAP: Pixels = px(8.0);
 /// How far a popup keeps from the window's edge (gpui-base's popup margin, `WINDOW_MARGIN`).
 pub(super) const EDGE: Pixels = px(8.0);
@@ -217,7 +215,7 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
             .appearance(false)
             .overlay_closable(false)
             .anchor(self.anchor)
-            // With the content's own `top-1`: 8 px.
+            // With the content's own 4 px: 8 px.
             .offset(px(4.0))
             // A trigger that may shrink (the show's name) can, inside the popover's wrapper too.
             .trigger_style(StyleRefinement::default().min_w_0())

@@ -1,7 +1,6 @@
-//! The audio settings (`app/src/lib/audioSetup.svelte.ts`) as the audio menu and the settings dialog use them: the
-//! devices of the chosen host and the choices for host, device and buffer, read from a draft of the settings (which
-//! host and device changes write) and the open device from the view; whether the draft's channels and channel pairs
-//! fit them.
+//! The audio settings as the audio menu and the settings dialog use them: the devices of the chosen host and the
+//! choices for host, device and buffer, read from a draft of the settings (which host and device changes write) and the
+//! open device from the view; whether the draft's channels and channel pairs fit them.
 
 use jq_audio::DeviceInfo;
 use jq_core::LocalSettings;
@@ -22,7 +21,7 @@ pub struct AudioDevices {
     pub devices: Vec<DeviceInfo>,
 }
 
-/// Lists the devices of `host` (`audio_devices`, the Tauri command); slow, so off the UI thread.
+/// Lists the devices of `host`; slow, so off the UI thread.
 pub fn list_devices(host: Option<String>) -> Result<AudioDevices, jq_backend::error::Error> {
     let devices =
         jq_audio::list_devices(host.as_deref()).map_err(|e| jq_backend::error::Error::from(e.detail()))?;
@@ -50,7 +49,7 @@ impl AudioSetup {
         self.devices.as_ref()?.devices.iter().find(|info| info.id == device)
     }
 
-    /// A stored device the list lacks (unplugged), by the name it had when last open (`missingLabel`).
+    /// A stored device the list lacks (unplugged), by the name it had when last open.
     pub fn missing_label(view: &View, device: &str) -> String {
         let name = match view.settings.device_names.get(device) {
             Some(known) => device_name(known),
@@ -169,9 +168,9 @@ impl AudioSetup {
         }
     }
 
-    /// Where the preview plays (`setPreviewMode`): off clears both; a pair of the main device starts at channel 3
-    /// unless one is set; a device of its own is the stored one, else the first listed that is not the main device,
-    /// else the first listed, starting at its channel 1 unless one is set.
+    /// Where the preview plays: off clears both; a pair of the main device starts at channel 3 unless one is set; a
+    /// device of its own is the stored one, else the first listed that is not the main device, else the first listed,
+    /// starting at its channel 1 unless one is set.
     pub fn set_preview_mode(&self, draft: &mut LocalSettings, mode: PreviewMode) {
         match mode {
             PreviewMode::Off => {
@@ -213,12 +212,12 @@ impl AudioSetup {
         draft.channels.zip(self.main_max(draft, view)).is_some_and(|(channels, max)| channels > max)
     }
 
-    /// Channel pairs must fit the set channel count, or else the device (`mainLimit`).
+    /// Channel pairs must fit the set channel count, or else the device.
     pub fn main_limit(&self, draft: &LocalSettings, view: &View) -> Option<u16> {
         draft.channels.or_else(|| self.main_max(draft, view))
     }
 
-    /// The preview pair's limit: the preview device's channels, or the main one's (`previewLimit`).
+    /// The preview pair's limit: the preview device's channels, or the main one's.
     pub fn preview_limit(&self, draft: &LocalSettings, view: &View) -> Option<u16> {
         match PreviewMode::of(draft) {
             PreviewMode::Device => self.devices.as_ref().and_then(|devices| {
@@ -229,7 +228,7 @@ impl AudioSetup {
         }
     }
 
-    /// Every output's pair fits the main device (`outputsFit` in `tabProblems`).
+    /// Every output's pair fits the main device.
     pub fn outputs_fit(&self, draft: &LocalSettings, view: &View) -> bool {
         let limit = self.main_limit(draft, view);
         view.show.outputs.iter().all(|output| fits(output_pair(draft, &output.id), limit))
@@ -242,7 +241,7 @@ impl AudioSetup {
     }
 
     /// The pairs must exist when the routing is set; on a device picked under routing set before, pairs it lacks stay
-    /// silent (the backend warns), as the backend's check (`channelsValid`).
+    /// silent (the backend warns), as the backend's check.
     pub fn channels_valid(&self, draft: &LocalSettings, view: &View) -> bool {
         !self.too_many_channels(draft, view)
             && (!routing_changed(draft, view)
@@ -250,7 +249,7 @@ impl AudioSetup {
     }
 }
 
-/// Where the preview plays (`previewMode`): nowhere, on a pair of the main device or on a device of its own.
+/// Where the preview plays: nowhere, on a pair of the main device or on a device of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewMode {
     Off,
@@ -280,7 +279,7 @@ pub fn fits(first: usize, limit: Option<u16>) -> bool {
     limit.is_none_or(|limit| first < usize::from(limit))
 }
 
-/// The outputs and the preview pair differ from the ones in use (`routingChanged`).
+/// The outputs and the preview pair differ from the ones in use.
 pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
     let current = &view.settings;
     draft.outputs != current.outputs
@@ -288,14 +287,14 @@ pub fn routing_changed(draft: &LocalSettings, view: &View) -> bool {
         || draft.preview_channel != current.preview_channel
 }
 
-/// A preview pair overlapping a show output would be heard in the hall (`previewOverlaps`).
+/// A preview pair overlapping a show output would be heard in the hall.
 pub fn preview_overlaps(draft: &LocalSettings, view: &View) -> bool {
     let preview = draft.preview_channel.unwrap_or(1);
     PreviewMode::of(draft) == PreviewMode::Main
         && view.show.outputs.iter().any(|output| output_pair(draft, &output.id).abs_diff(preview) < 2)
 }
 
-/// `positiveOrNull`: a whole number above 0 typed into a field; anything else is none.
+/// A whole number above 0 typed into a field; anything else is none.
 pub fn positive_or_none(text: &str) -> Option<u16> {
     let text = text.trim();
     if text.is_empty() || !text.chars().all(|character| character.is_ascii_digit()) {

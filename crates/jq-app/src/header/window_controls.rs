@@ -1,5 +1,5 @@
-//! The window's buttons in place of the system title bar (`WindowControls.svelte`): minimize, maximize/restore,
-//! close; grey dots that take their colour and glyph under the pointer (no tooltips, as in the web UI).
+//! The window's buttons in place of the system title bar: minimize, maximize/restore, close; grey dots that take their
+//! colour and glyph under the pointer (no tooltips).
 
 use std::rc::Rc;
 
@@ -44,7 +44,7 @@ impl WindowButton {
         }
     }
 
-    /// The name for accessibility clients (`aria-label`).
+    /// The name for accessibility clients.
     fn label(self, maximized: bool) -> String {
         match self {
             WindowButton::Minimize => t!("window.minimize"),
@@ -78,10 +78,9 @@ impl WindowButton {
 /// What the close button does.
 pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// `ml-4 flex items-center gap-2`; each button `size-4 rounded-full bg-dim p-0`, `tabindex="-1"`, on hover its colour
-/// and its glyph (`size-2.5`, `opacity-0 group-hover:opacity-100` in `text-win-*-fg`). Each button keeps whether the
-/// pointer is over it: gpui-component's `Icon` takes its colour while laid out, before GPUI knows the hovered
-/// group, so the glyph is drawn only while hovered rather than faded in by a group hover.
+/// Each button a 16 px dot in `dim`, not a Tab stop, on hover its colour and its 10 px glyph in its `win_*_fg` colour.
+/// Each button keeps whether the pointer is over it: gpui-component's `Icon` takes its colour while laid out, before
+/// GPUI knows the hovered group, so the glyph is drawn only while hovered rather than faded in by a group hover.
 pub fn window_controls(store: &Entity<Store>, maximized: bool, window: &mut Window, cx: &mut App) -> Div {
     // Closing asks first where it would interrupt something ([`shows::quit`]).
     let store = store.clone();

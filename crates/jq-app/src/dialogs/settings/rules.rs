@@ -1,5 +1,5 @@
-//! Rules of the machine settings as the settings dialog edits them (`lib/settings.ts`): which fields each tab edits,
-//! what is changed, what is sent and which tabs have a problem.
+//! Rules of the machine settings as the settings dialog edits them: which fields each tab edits, what is changed, what
+//! is sent and which tabs have a problem.
 
 use jq_backend::remote::RemoteStatus;
 use jq_core::LocalSettings;
@@ -36,7 +36,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [&'static str] {
     }
 }
 
-/// The settings as their JSON fields (as the web UI compares and copies them).
+/// The settings as their JSON fields, to compare and copy them by field.
 fn fields(settings: &LocalSettings) -> Map<String, Value> {
     match serde_json::to_value(settings) {
         Ok(Value::Object(fields)) => fields,
@@ -44,8 +44,7 @@ fn fields(settings: &LocalSettings) -> Map<String, Value> {
     }
 }
 
-/// `withEdits`: the settings to send, `current` (as the backend has them) with the fields the dialog edits taken
-/// from `draft`.
+/// The settings to send: `current` (as the backend has them) with the fields the dialog edits taken from `draft`.
 pub fn with_edits(current: &LocalSettings, draft: &LocalSettings) -> LocalSettings {
     let mut next = fields(current);
     let edited = fields(draft);
@@ -57,7 +56,7 @@ pub fn with_edits(current: &LocalSettings, draft: &LocalSettings) -> LocalSettin
     serde_json::from_value(Value::Object(next)).unwrap_or_else(|_| current.clone())
 }
 
-/// `changedFields`: how many fields of `draft` differ from `initial`, by tab (tabs without changes left out).
+/// How many fields of `draft` differ from `initial`, by tab (tabs without changes left out).
 pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(SettingsTab, usize)> {
     let (draft, initial) = (fields(draft), fields(initial));
     SettingsTab::all()
@@ -66,8 +65,8 @@ pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(Se
         .collect()
 }
 
-/// `tabProblems`: tabs with a problem to show in the tab list: a device that failed, channels that do not fit, a
-/// port that could not be opened, a web remote that does not listen although it should.
+/// The tabs with a problem to show in the tab list: a device that failed, channels that do not fit, a port that could
+/// not be opened, a web remote that does not listen although it should.
 pub fn tab_problems(
     view: &View,
     draft: &LocalSettings,

@@ -1,13 +1,13 @@
-//! The look of the web UI (`app/src/styles.css`, `@theme`): its palette, fonts and the Tailwind sizes the markup
-//! uses, so a region reads like its Svelte original (`bg-panel` → `.bg(rgb(color::PANEL))`, `text-sm` →
-//! `.text_size(text::SM)`, `rounded-xl` → `.rounded(radius::XL)`). The app is dark only.
+//! The app's look: its palette, fonts, text sizes, corner radii and spacing. The sizes follow Tailwind's scales and
+//! names (`text::SM`, `radius::XL`, `space(4)`), and the palette is the remote page's (`remote/src/styles.css`), so
+//! both look alike. The app is dark only.
 
 use std::borrow::Cow;
 
 use gpui_kit::{App, Hsla, Pixels, px, rgb};
 
-/// The palette, as `0xrrggbb` (`rgb(color::PANEL)`); with alpha through [`alpha`]. Names as in `styles.css`.
-/// Complete, whether a ported region uses a colour yet or not.
+/// The palette, as `0xrrggbb` (`rgb(color::PANEL)`); with alpha through [`alpha`]. The remote page's `styles.css` has
+/// the same colours under the same names, but for the window buttons'.
 #[allow(dead_code)]
 pub mod color {
     pub const CANVAS: u32 = 0x0e1013;
@@ -61,7 +61,7 @@ pub mod color {
     pub const WIN_MAX_FG: u32 = 0x002a06;
     pub const WIN_CLOSE_FG: u32 = 0x2a0000;
 
-    // shadcn's names as `styles.css` maps them onto the palette.
+    // The components' role names, mapped onto the palette (as the remote page's `styles.css` maps them).
     pub const BACKGROUND: u32 = CANVAS;
     pub const FOREGROUND: u32 = FG;
     pub const CARD: u32 = PANEL;
@@ -81,20 +81,19 @@ pub mod color {
 }
 
 #[allow(dead_code)]
-/// `color` at `opacity` (0–1), like Tailwind's `bg-primary/15` (`alpha(color::PRIMARY, 0.15)`).
+/// `color` at `opacity` (0–1), e.g. `alpha(color::PRIMARY, 0.15)`.
 pub fn alpha(color: u32, opacity: f32) -> Hsla {
     let mut color: Hsla = rgb(color).into();
     color.a = opacity.clamp(0.0, 1.0);
     color
 }
 
-/// How strong a disabled control is drawn (`disabled:opacity-45`). Every control has one disabled look, whatever its
-/// web original did (40 to 60 %):
+/// How strong a disabled control is drawn. Every control has one disabled look:
 /// - a control that acts (button, toggle, switch, checkbox, menu item, slider, colour picker, key capture) fades as a
 ///   whole to this opacity, as one layer (`widgets::controls::scrim` where its parts lie on each other); a label beside
 ///   it (a checkbox's or switch's sentence) stays as it is;
-/// - a field that holds a value (text and number input, select, rich text) keeps its box at full strength and turns
-///   its text `fg-2` (`disabled:text-fg-2`), so a locked inspector or dialog still reads well.
+/// - a field that holds a value (text and number input, select, rich text) keeps its box at full strength and turns its
+///   text `fg_2`, so a locked inspector or dialog still reads well.
 ///
 /// Both show the not-allowed cursor over the control and its label, have no hover or pressed look, take no focus and
 /// show no tooltip of their own (one that says why the control is disabled goes on a wrapper). The rich text field
@@ -102,9 +101,9 @@ pub fn alpha(color: u32, opacity: f32) -> Hsla {
 /// focus, no caret.
 pub const DISABLED: f32 = 0.45;
 
-/// `color` at `opacity` (0–1) over the opaque `under`, as one solid colour (`0xrrggbb`): what the browser shows where
-/// CSS `opacity` fades an element as a whole. GPUI's `opacity` fades each layer of an element on its own, so layers
-/// under the top one (a shadow) show through it; drawing the faded colours instead avoids that.
+/// `color` at `opacity` (0–1) over the opaque `under`, as one solid colour (`0xrrggbb`): an element faded as a whole.
+/// GPUI's `opacity` fades each layer of an element on its own, so layers under the top one (a shadow) show through it;
+/// drawing the faded colours instead avoids that.
 pub fn over(color: u32, opacity: f32, under: u32) -> u32 {
     let opacity = opacity.clamp(0.0, 1.0);
     let channel = |shift: u32| {
@@ -114,7 +113,7 @@ pub fn over(color: u32, opacity: f32, under: u32) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-/// `font-sans` and `font-mono`: bundled, so every machine draws them alike. `font-sans` is Inter as jQ Sans, with the
+/// The sans and the monospaced font: bundled, so every machine draws them alike. The sans is Inter as jQ Sans, with the
 /// symbols it lacks that titles use ("──", shapes, arrows, …) baked in (`fonts/build.py`), so no system font fills in.
 #[allow(dead_code)]
 pub mod font {
@@ -122,7 +121,7 @@ pub mod font {
     pub const MONO: &str = "JetBrains Mono";
 }
 
-/// Tailwind's shadows as the markup uses them.
+/// The app's shadows (Tailwind's, as the remote page has them).
 ///
 /// GPUI takes a shadow's `blur_radius` as the Gaussian's standard deviation, CSS's blur radius is twice that: a CSS
 /// shadow given as it is (GPUI's own `shadow_xl()` and so on do so) comes out twice as soft and wide, a large blurred
@@ -143,12 +142,12 @@ pub mod shadow {
         }
     }
 
-    /// `shadow-lg`: `0 10px 15px -3px`, `0 4px 6px -4px`, black at 10 %.
+    /// Large: `0 10px 15px -3px`, `0 4px 6px -4px`, black at 10 %.
     pub fn lg() -> Vec<BoxShadow> {
         vec![css(0.0, 10.0, 15.0, -3.0, alpha(0x000000, 0.1)), css(0.0, 4.0, 6.0, -4.0, alpha(0x000000, 0.1))]
     }
 
-    /// `shadow-xl`: `0 20px 25px -5px`, `0 8px 10px -6px`, black at 10 %.
+    /// Extra large: `0 20px 25px -5px`, `0 8px 10px -6px`, black at 10 %.
     pub fn xl() -> Vec<BoxShadow> {
         vec![
             css(0.0, 20.0, 25.0, -5.0, alpha(0x000000, 0.1)),
@@ -156,12 +155,12 @@ pub mod shadow {
         ]
     }
 
-    /// `shadow-2xl`: `0 25px 50px -12px`, black at 25 %.
+    /// Twice extra large: `0 25px 50px -12px`, black at 25 %.
     pub fn xxl() -> Vec<BoxShadow> {
         vec![css(0.0, 25.0, 50.0, -12.0, alpha(0x000000, 0.25))]
     }
 
-    /// `ring-1 ring-foreground/10`: a 1 px spread without blur.
+    /// A 1 px ring in `foreground` at 10 %: a spread without blur.
     pub fn ring() -> BoxShadow {
         css(0.0, 0.0, 0.0, 1.0, alpha(color::FOREGROUND, 0.1))
     }
@@ -181,7 +180,7 @@ pub mod shadow {
     }
 }
 
-/// Tailwind's text sizes as the markup uses them, with their line heights (`text-sm` = 14 px on 20 px).
+/// The text sizes (Tailwind's scale), with their line heights (`SM` = 14 px on 20 px).
 #[allow(dead_code)]
 pub mod text {
     use gpui_kit::{Pixels, px};
@@ -199,19 +198,19 @@ pub mod text {
     pub const XL: Size = Size { size: px(20.0), line: px(28.0) };
     pub const XL2: Size = Size { size: px(24.0), line: px(32.0) };
 
-    /// An arbitrary size (`text-[13px]`): Tailwind keeps the inherited line height, which is mostly `text-sm`'s.
+    /// Another size (13 px) on the line height of `SM`, which most text sits in.
     pub const fn arbitrary(size: f32) -> Size {
         Size { size: px(size), line: px(20.0) }
     }
 
-    /// An arbitrary size inside `text-sm` where the line height matters: Tailwind's is a ratio (`20 / 14`), so the
-    /// line scales with the size (11 px on 15.7 px).
+    /// Another size inside `SM` where the line height matters: its ratio (`20 / 14`) applied, so the line scales with
+    /// the size (11 px on 15.7 px).
     pub const fn scaled(size: f32) -> Size {
         Size { size: px(size), line: px(size * 20.0 / 14.0) }
     }
 }
 
-/// Tailwind v4's corner radii (`rounded-md` = 6 px).
+/// The corner radii (Tailwind's scale: `MD` = 6 px).
 #[allow(dead_code)]
 pub mod radius {
     use gpui_kit::{Pixels, px};
@@ -225,15 +224,15 @@ pub mod radius {
     pub const FULL: Pixels = px(9999.0);
 }
 
-/// Tailwind's spacing scale: `space(4)` = `p-4` = 16 px.
+/// The spacing scale (Tailwind's): a step is 4 px, `space(4)` = 16 px.
 pub fn space(steps: f32) -> Pixels {
     px(4.0 * steps)
 }
 
 /// The font files, built by `fonts/build.py` from the upstream releases: jQ Sans (regular to extra bold, italics for
 /// notes) and JetBrains Mono, all under the SIL Open Font License (`fonts/*-OFL.txt`). Static weights, since GPUI
-/// shapes a variable font with its default advances; without TrueType hinting, since GPUI runs it and grid-fits
-/// sizes such as 13 px a pixel taller than the browser draws them (unhinted). The remote page uses their WOFF2 copies
+/// shapes a variable font with its default advances; without TrueType hinting, since GPUI runs it and grid-fits sizes
+/// such as 13 px a pixel taller than they are drawn unhinted. The remote page uses their WOFF2 copies
 /// (`remote/src/styles.css`).
 const FONTS: [&[u8]; 11] = [
     include_bytes!("../fonts/jQSans-Regular.ttf"),
@@ -257,10 +256,10 @@ pub fn load_fonts(cx: &mut App) {
     }
 }
 
-/// Maps the palette onto gpui-component's theme, as `styles.css` maps it onto shadcn's tokens, so its components
-/// draw in the app's colours where a region uses them as they are; anything else a region sets on the component.
-/// Also the window's frame (gpui-component draws it, with a shadow and resize edges, as the window has no system
-/// one): rounded and edged like the web UI's body (`rounded-[10px] inset-ring-line-strong`); square while maximized.
+/// Maps the palette onto gpui-component's theme, so its components draw in the app's colours where a region uses them
+/// as they are; anything else a region sets on the component. Also the window's frame (gpui-component draws it, with a
+/// shadow and resize edges, as the window has no system one): 10 px corners and a 1 px `line_strong` edge; square while
+/// maximized.
 pub fn style_components(cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
 
@@ -295,8 +294,8 @@ pub fn style_components(cx: &mut App) {
         // to rectangles, so whatever paints into a rounded corner (the header, a panel window's rows, the red edge
         // without keyboard focus) would show past the curve.
         theme.window_radius = px(0.0);
-        // Root's overlays (dialogs, notifications) take the fonts from here. `font_size` stays 16 px: Root makes it
-        // the window's rem, which is Tailwind's.
+        // Root's overlays (dialogs, notifications) take the fonts from here. `font_size` stays 16 px: Root makes it the
+        // window's rem, on which the spacing scale rests.
         theme.font_family = font::SANS.into();
         theme.mono_font_family = font::MONO.into();
     });
@@ -314,14 +313,14 @@ pub fn init_test(cx: &mut gpui_kit::TestAppContext) {
     });
 }
 
-/// Tailwind-like shorthands for what GPUI spells out.
+/// Shorthands for what GPUI spells out.
 pub trait StyleExt: gpui_kit::Styled + Sized {
-    /// A text size with its line height (`text-sm`).
+    /// A text size with its line height (`text::SM`).
     fn text(self, size: text::Size) -> Self {
         self.text_size(size.size).line_height(size.line)
     }
 
-    /// `font-mono`.
+    /// The monospaced font.
     fn mono(self) -> Self {
         self.font_family(font::MONO)
     }
@@ -336,7 +335,7 @@ mod tests {
 
     use super::*;
 
-    /// gpui-component draws in the app's fonts, on a 16 px rem (Tailwind's).
+    /// gpui-component draws in the app's fonts, on a 16 px rem.
     #[test]
     fn faded_colours_mix_with_what_is_under_them() {
         assert_eq!(over(0xffffff, 0.45, 0x000000), 0x737373);

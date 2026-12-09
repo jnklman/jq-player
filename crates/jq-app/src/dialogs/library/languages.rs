@@ -1,6 +1,6 @@
-//! The languages a library's texts are written in (`LanguageTabs.svelte` and the language helpers of
-//! `lib/library.svelte.ts`), shared by the library editor and the save preset dialog: one tab per language, the chosen
-//! one being written; more can be added. Every localized field of the form shows and edits the chosen language.
+//! The languages a library's texts are written in, shared by the library editor and the save preset dialog: one tab per
+//! language, the chosen one being written; more can be added. Every localized field of the form shows and edits the
+//! chosen language.
 
 use jq_library::{Library, Text};
 
@@ -17,7 +17,7 @@ use crate::widgets::{Choice, button, select_or};
 pub const OFFERED_LANGUAGES: [&str; 15] =
     ["en", "de", "fr", "es", "it", "nl", "pl", "cs", "da", "sv", "nb", "fi", "pt", "ja", "zh"];
 
-/// A language by its name in the program's language (`languageName`); its code in capitals if it is not offered.
+/// A language by its name in the program's language; its code in capitals if it is not offered.
 pub fn language_name(code: &str) -> String {
     if OFFERED_LANGUAGES.contains(&code) {
         translate(&format!("library_edit.lang.{code}"), &[])
@@ -26,7 +26,7 @@ pub fn language_name(code: &str) -> String {
     }
 }
 
-/// The languages a library's texts are in (`libraryLanguages`), in the order first met.
+/// The languages a library's texts are in, in the order first met.
 pub fn library_languages(library: &Library) -> Vec<String> {
     let mut texts: Vec<&Text> = vec![&library.name, &library.description];
     texts.extend(library.categories.iter().map(|category| &category.name));
@@ -66,9 +66,9 @@ pub trait Languages: 'static + Sized {
     fn add_language(&mut self, code: String);
 }
 
-/// The language tabs (`flex flex-wrap items-center gap-1.5`, `role="group"`): the caption, a tab per language
-/// (`rounded border px-2 py-0.5 text-xs`, the chosen one `border-primary bg-primary/15`), the select adding one
-/// (`h-7 w-40`), and the hint to write English too where the texts are in several languages but not in English.
+/// The language tabs, a group for accessibility clients, wrapping: the caption, a tab per language (`text::XS`, the
+/// chosen one bordered in `primary` on `primary` at 15 %), the select adding one, and the hint to write English too
+/// where the texts are in several languages but not in English.
 pub fn language_tabs<V: Languages>(view: &V, cx: &mut Context<V>) -> AnyElement {
     let this = cx.entity().downgrade();
     let current = view.lang().to_owned();

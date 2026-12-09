@@ -1,12 +1,11 @@
-//! What a text field holds and sends only when it is left (blur or Enter), as the web UI's inputs do on `change`.
+//! What a text field holds and sends only when it is left (blur or Enter).
 //!
-//! GPUI tells an input that it lost the focus only at the end of the next frame's draw. A click that ends editing
-//! and asks the backend for something at once (the switch to show mode) would send its request before the field
-//! sends its text, and the backend would refuse that text (the web UI's input blurs on the button's `mousedown`,
-//! before the click). So the focused field registers here how it sends what was typed, and such a click calls
-//! [`commit_typing`] first: it sends the text now and leaves the field, whose blur then sends nothing more. A save
-//! ([`commit_typing_in_place`], `commitTyping`) sends it and leaves the focus where it is: the blur sends nothing more
-//! unless more is typed first.
+//! GPUI tells an input that it lost the focus only at the end of the next frame's draw. A click that ends editing and
+//! asks the backend for something at once (the switch to show mode) would send its request before the field sends its
+//! text, and the backend would refuse that text. So the focused field registers here how it sends what was typed, and
+//! such a click calls [`commit_typing`] first: it sends the text now and leaves the field, whose blur then sends
+//! nothing more. A save ([`commit_typing_in_place`]) sends it and leaves the focus where it is: the blur sends nothing
+//! more unless more is typed first.
 
 use std::rc::Rc;
 
@@ -75,8 +74,8 @@ pub fn commit_typing(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Sends what the focused field typed and leaves the focus in it, so typing goes on (`commitTyping` before a save);
-/// nothing without one.
+/// Sends what the focused field typed and leaves the focus in it, so typing goes on (before a save); nothing without
+/// one.
 pub fn commit_typing_in_place(window: &mut Window, cx: &mut App) {
     commit_field(window, cx);
 }

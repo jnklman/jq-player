@@ -1,8 +1,7 @@
-//! The footer (`app/src/components/Footer.svelte`): files being copied in, the search for missing files, the media
-//! folder with its menu, and whether all media are found.
+//! The footer: files being copied in, the search for missing files, the media folder with its menu, and whether all
+//! media are found.
 //!
-//! Differences: the folder's name is underlined solid (GPUI has no dotted underline), the menu is the shared
-//! dropdown menu (content-wide, 30 px items) where the web UI has a `w-56` popover of buttons.
+//! The folder's name is underlined solid (GPUI has no dotted underline); its menu is the shared dropdown menu.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, Render, SharedString, TestSupportExt, Window, div, px, rgb};
@@ -69,7 +68,7 @@ impl Footer {
             })
     }
 
-    /// The `link` button after the status (`variant="link"`), opening the relink dialog (`relinkMissing`).
+    /// The `link` button after the status (`variant="link"`), opening the relink dialog.
     fn relink(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let group: SharedString = "relink".into();
         let label = t!("footer.relink");

@@ -1,4 +1,4 @@
-//! Fade-in, fade-out (with the end fade of sound cues) and curve of sound and playlist cues (`FadeRows.svelte`).
+//! Fade-in, fade-out (with the end fade of sound cues) and curve of sound and playlist cues.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, SharedString, Window, div};

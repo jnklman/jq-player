@@ -1,6 +1,6 @@
-//! A panel window's own settings (`layout/PanelWindowMenu.svelte`), a popover behind the sliders button in its title
-//! row: window or overlay (where overlays are offered), the overlay's opacity, back to the main window. Each change
-//! goes into the layout at once; the main window's [`super::sync`] makes the window follow it.
+//! A panel window's own settings, a popover behind the sliders button in its title row: window or overlay (where
+//! overlays are offered), the overlay's opacity, back to the main window. Each change goes into the layout at once; the
+//! main window's [`super::sync`] makes the window follow it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -28,11 +28,11 @@ pub fn percent(opacity: f64) -> String {
     format!("{} %", (opacity * 100.0).round())
 }
 
-/// The sliders button and its popover (`align="end"`). `open` is set while the popover is open: the overlay keeps
-/// its opacity meanwhile, so the slider shows what it sets (`data-window-menu`).
+/// The sliders button and its popover, aligned to its end. `open` is set while the popover is open: the overlay keeps
+/// its opacity meanwhile, so the slider shows what it sets.
 pub fn window_menu(store: &Entity<Store>, id: PanelId, open: Rc<Cell<bool>>) -> AnyElement {
     let store = store.clone();
-    // `size-6 rounded-md text-muted-foreground hover:bg-hover hover:text-fg`, the icon `size-4`.
+    // 24 px, `muted_foreground`, `fg` on `hover` while hovered; the icon 16 px.
     icon_button("window-menu", Icon::SlidersHorizontal, 16.0, true)
         .flex_none()
         .accessibility_label(t!("window.label"))
@@ -143,7 +143,7 @@ impl Render for WindowMenu {
                 )))
                 .child(self.opacity.clone())
         });
-        // `variant="outline" size="sm"`: `min-h-7 gap-1 rounded-md px-2.5 text-xs`, the icon `size-3.5`.
+        // A small outline button: `space(7)` high, `text::XS`, the icon 14 px.
         let back = outline("window-back", true)
             .min_h(space(7.0))
             .px(space(2.5))

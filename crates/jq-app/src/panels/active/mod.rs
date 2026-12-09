@@ -1,7 +1,6 @@
-//! Running cues (`app/src/components/active/ActiveCues.svelte`): everything that runs, playing cues, playlists
-//! between items, pre-waits, and under each the cues its chain starts next ([`crate::running`]). The title row counts
-//! them; without any the panel says nothing is active. The list sticks to its bottom while rows are added, until the
-//! user scrolls up (`stickToBottom`).
+//! Running cues: everything that runs, playing cues, playlists between items, pre-waits, and under each the cues its
+//! chain starts next ([`crate::running`]). The title row counts them; without any the panel says nothing is active. The
+//! list sticks to its bottom while rows are added, until the user scrolls up.
 
 mod rows;
 

@@ -1,19 +1,19 @@
-//! Where the inspector's "+ Mark" and "+ Vamp" put a new mark or vamp of a sound cue (`app/src/lib/soundTimes.ts`):
-//! after the last one, but never past the end it plays to (`end`: the cue's end, else the file's length; `None` while
-//! unknown). Also how a list of marks is kept (`tidy` of `MarkList.svelte`).
+//! Where the inspector's "+ Mark" and "+ Vamp" put a new mark or vamp of a sound cue: after the last one, but never
+//! past the end it plays to (`end`: the cue's end, else the file's length; `None` while unknown). Also how a list of
+//! marks is kept tidy.
 
 use jq_show::Vamp;
 
 use crate::input::round_ms;
 
-/// 1 s after the last mark (or the start), at most `end`; `None` when there is no room left (`nextMarkAt`).
+/// 1 s after the last mark (or the start), at most `end`; `None` when there is no room left.
 pub fn next_mark_at(marks: &[f64], start: f64, end: Option<f64>) -> Option<f64> {
     let after = marks.last().copied().unwrap_or(start);
     let at = end.map_or(after + 1.0, |end| (after + 1.0).min(end));
     (at > after).then_some(at)
 }
 
-/// A 4 s vamp after the last one (or at the start), cut at `end`; `None` when there is no room left (`nextVamp`).
+/// A 4 s vamp after the last one (or at the start), cut at `end`; `None` when there is no room left.
 pub fn next_vamp(vamps: &[Vamp], start: f64, end: Option<f64>) -> Option<Vamp> {
     let from = vamps.last().map_or(start, |vamp| vamp.end);
     let to = end.map_or(from + 4.0, |end| (from + 4.0).min(end));
@@ -28,7 +28,7 @@ pub fn tidy(marks: impl IntoIterator<Item = f64>) -> Vec<f64> {
     list
 }
 
-/// The vamps with one edge of vamp `at` moved to `value`, sorted by their start (`setVamp`).
+/// The vamps with one edge of vamp `at` moved to `value`, sorted by their start.
 pub fn with_vamp_edge(vamps: &[Vamp], at: usize, start: bool, value: f64) -> Vec<Vamp> {
     let mut next = vamps.to_vec();
     if let Some(vamp) = next.get_mut(at) {

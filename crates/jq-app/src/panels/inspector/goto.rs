@@ -1,4 +1,4 @@
-//! Target and jump of a go-to cue (`GoToFields.svelte`).
+//! Target and jump of a go-to cue.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, SharedString, Window};

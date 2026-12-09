@@ -1,6 +1,6 @@
-//! The media folder (`app/src/lib/media.ts`): which files are missing, the footer's actions on the folder, and picking
-//! audio files (`pickAudio`, `importAudio`): files from outside the media folder are offered to be copied in, and
-//! for names taken there each file gets its own choice ([`crate::dialogs::clash`]).
+//! The media folder: which files are missing, the footer's actions on the folder, and picking audio files: files from
+//! outside the media folder are offered to be copied in, and for names taken there each file gets its own choice
+//! ([`crate::dialogs::clash`]).
 
 use std::path::{Path, PathBuf};
 
@@ -22,15 +22,15 @@ use crate::model::ShowModel;
 use crate::pick::{self, Filter, Pick};
 use crate::store::Store;
 
-/// A missing file (`MissingMediaFile`): its stored path and the cues using it, each named once (`cueLabel`).
+/// A missing file (`MissingMediaFile`): its stored path and the cues using it, each named once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingFile {
     pub path: String,
     pub uses: Vec<(CueId, String)>,
 }
 
-/// The files that are missing, each once (`missingMediaFiles`): a sound cue's file and the files of a playlist's
-/// items, in the order of the cue list.
+/// The files that are missing, each once: a sound cue's file and the files of a playlist's items, in the order of the
+/// cue list.
 pub fn missing_files(show: &ShowModel) -> Vec<MissingFile> {
     let mut files: Vec<MissingFile> = Vec::new();
     let mut add = |path: &str, cue: &Cue| {
@@ -68,8 +68,8 @@ pub fn missing_files(show: &ShowModel) -> Vec<MissingFile> {
     files
 }
 
-/// Whether the media folder can be changed now (`canChangeMediaFolder`): not while cues run or wait, files are
-/// copied or searched for, or a recovery is undecided; only in edit mode.
+/// Whether the media folder can be changed now: not while cues run or wait, files are copied or searched for, or a
+/// recovery is undecided; only in edit mode.
 pub fn can_change_folder(store: &Store) -> bool {
     let Some(show) = store.show.as_ref() else {
         return false;
@@ -95,7 +95,7 @@ pub fn copying(store: &Store) -> Option<(usize, u32)> {
 }
 
 /// Asks for another media folder with the system's folder picker, starting in the current one, and stores it in the
-/// show (`chooseMediaFolder`).
+/// show.
 pub fn choose_folder(store: &Entity<Store>, window: &Window, cx: &mut App) {
     let start = store.read(cx).show.as_ref().map(|show| PathBuf::from(&show.view.media_dir));
     let chosen =
@@ -109,12 +109,12 @@ pub fn choose_folder(store: &Entity<Store>, window: &Window, cx: &mut App) {
     .detach();
 }
 
-/// Looks at the media files again (`rescanMedia`).
+/// Looks at the media files again.
 pub fn rescan(store: &Entity<Store>, cx: &mut App) {
     store.read(cx).send(Request::RescanMedia, cx);
 }
 
-/// Opens the media folder in the system's file manager (`openMediaDir`); a missing folder is an error notice.
+/// Opens the media folder in the system's file manager; a missing folder is an error notice.
 pub fn open_folder(store: &Entity<Store>, cx: &mut App) {
     let Some(dir) = store.read(cx).show.as_ref().map(|show| PathBuf::from(&show.view.media_dir)) else {
         return;
@@ -142,8 +142,7 @@ pub enum CopyAnswer {
     Copy,
 }
 
-/// Whether `dir` is `root` or lies below it; separators (and on Windows paths the case) do not matter
-/// (`isInsideDir`).
+/// Whether `dir` is `root` or lies below it; separators (and on Windows paths the case) do not matter.
 pub fn is_inside_dir(dir: &str, root: &str) -> bool {
     let drive =
         root.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && root.as_bytes().get(1) == Some(&b':');
@@ -157,7 +156,7 @@ pub fn is_inside_dir(dir: &str, root: &str) -> bool {
     dir == root || dir.starts_with(&format!("{root}/"))
 }
 
-/// What the copy question says about the files outside the media folder (`outsideText`).
+/// What the copy question says about the files outside the media folder.
 pub fn outside_text(outside: usize, all: usize) -> String {
     if all == 1 {
         t!("media.outside_one")
@@ -168,9 +167,8 @@ pub fn outside_text(outside: usize, all: usize) -> String {
     }
 }
 
-/// How picked files are stored once asked (the end of `importAudio`): `identical` paths use the file already there;
-/// `chosen` is the answer per clashing file (`None`: cancelled; no clashes: empty). `None`: cancelled or every file
-/// skipped.
+/// How picked files are stored once asked: `identical` paths use the file already there; `chosen` is the answer per
+/// clashing file (`None`: cancelled; no clashes: empty). `None`: cancelled or every file skipped.
 pub fn decide(
     picked: Vec<PathBuf>,
     identical: Vec<PathBuf>,
@@ -199,16 +197,16 @@ pub const AUDIO: &[&str] = &[
     "mov",
 ];
 
-/// Whether `path` is an audio file by its extension, in any case (`isAudioFile`).
+/// Whether `path` is an audio file by its extension, in any case.
 pub fn is_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| AUDIO.iter().any(|audio| audio.eq_ignore_ascii_case(ext)))
 }
 
-/// Lets the operator pick audio files (`pickAudio`; with `multiple` false at most one), starting in the folder last
-/// picked from (else the media folder), and prepares adding them ([`import_audio`]). The folder picked from is stored
-/// (none for the media folder, so it follows another show). `None`: cancelled or every file skipped.
+/// Lets the operator pick audio files (with `multiple` false at most one), starting in the folder last picked from
+/// (else the media folder), and prepares adding them ([`import_audio`]). The folder picked from is stored (none for the
+/// media folder, so it follows another show). `None`: cancelled or every file skipped.
 pub fn pick_audio(
     store: &Entity<Store>,
     multiple: bool,
@@ -237,8 +235,8 @@ pub fn pick_audio(
     })
 }
 
-/// Prepares adding the audio files `picked` (`importAudio`): files outside the media folder are offered to be
-/// copied in, as [`pick_audio`] says. `None`: cancelled or every file skipped.
+/// Prepares adding the audio files `picked`: files outside the media folder are offered to be copied in, as
+/// [`pick_audio`] says. `None`: cancelled or every file skipped.
 pub async fn import_audio(store: &Entity<Store>, picked: Vec<PathBuf>, cx: &mut AsyncApp) -> Option<Picked> {
     if picked.is_empty() {
         return None;
@@ -288,8 +286,8 @@ pub async fn import_audio(store: &Entity<Store>, picked: Vec<PathBuf>, cx: &mut 
     decide(picked, check.identical, answer, chosen)
 }
 
-/// Lists the files no cue uses and deletes them once confirmed (`cleanMediaFolder`); each step asks or tells in a
-/// question, a refusal is an error notice. The folder is read and the files deleted off the UI thread.
+/// Lists the files no cue uses and deletes them once confirmed; each step asks or tells in a question, a refusal is an
+/// error notice. The folder is read and the files deleted off the UI thread.
 pub async fn clean_media_folder(store: &Entity<Store>, cx: &mut AsyncApp) {
     let backend = store.read_with(cx, |store, _| store.backend().clone());
     let listed = backend.clone();

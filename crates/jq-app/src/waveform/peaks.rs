@@ -1,8 +1,7 @@
-//! Peaks of media files for drawing waveforms (`overviewPeaks` of `lib/waveform.ts`, `lib/peakTiles.svelte.ts`, and
-//! what the Tauri commands `waveform`, `waveform_range` and `audible_range` do): from the machine's peak cache, which
-//! the show thread shares, or decoded on a background thread, never on the UI thread. The overview of a file is kept
-//! per version of the file (it grows when the file changes on disk) and resolution. Views observe the [`Peaks`]
-//! global and redraw when an overview arrives; detail [`Tiles`] belong to the view that asks for them.
+//! Peaks of media files for drawing waveforms (overviews, detail tiles, the audible range): from the machine's peak
+//! cache, which the show thread shares, or decoded on a background thread, never on the UI thread. The overview of a
+//! file is kept per version of the file (it grows when the file changes on disk) and resolution. Views observe the
+//! [`Peaks`] global and redraw when an overview arrives; detail [`Tiles`] belong to the view that asks for them.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -67,8 +66,8 @@ impl Peaks {
         (entry.version == version).then(|| entry.load.clone())
     }
 
-    /// Starts reading the overview of `file` unless this version is read or being read. `retry`: also when reading
-    /// it failed before (a view of the file shown anew tries again, as the web UI drops a failed read).
+    /// Starts reading the overview of `file` unless this version is read or being read. `retry`: also when reading it
+    /// failed before (a view of the file shown anew tries again).
     pub fn request(media_dir: &str, file: &str, version: u32, buckets: usize, retry: bool, cx: &mut App) {
         let key = (media_dir.to_owned(), file.to_owned(), buckets);
         let known =
@@ -110,8 +109,8 @@ impl Peaks {
     }
 }
 
-/// Where `file` is audible (`audibleRange`), from its peaks (decoded first if not cached); `Ok(None)` if it is silent
-/// throughout, `Err` with a `Detail` if it cannot be read. Blocks: run it on a background thread.
+/// Where `file` is audible, from its peaks (decoded first if not cached); `Ok(None)` if it is silent throughout, `Err`
+/// with a `Detail` if it cannot be read. Blocks: run it on a background thread.
 pub fn audible_range(cache: &PeakCache, media_dir: &str, file: &str) -> Result<Option<Audible>, Value> {
     let path = jq_show::paths::resolve(Path::new(media_dir), file);
     let peaks =

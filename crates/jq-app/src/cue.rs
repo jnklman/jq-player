@@ -1,5 +1,5 @@
-//! Derived facts of a cue that several regions show, as `app/src/lib/cue.ts`, `advance.ts` (the chain arrows'
-//! labels) and `speed.ts` (rate and transposition) word them.
+//! Derived facts of a cue that several regions show, and how they are worded: the chain arrows' labels, rate and
+//! transposition.
 
 use jq_show::{
     AdvanceAt, Cue, CueKind, ItemOverrides, LoopMode, OthersAction, PlaylistItem, SecondTrigger, Speed,
@@ -9,12 +9,12 @@ use crate::format::number;
 use crate::i18n::t;
 use crate::model::{CueInfo, Pass};
 
-/// A sound cue without a file yet (`isPlaceholder`).
+/// A sound cue without a file yet.
 pub fn is_placeholder(cue: &Cue) -> bool {
     matches!(&cue.kind, CueKind::Sound(sound) if sound.file.is_empty())
 }
 
-/// How a cue is named in texts (`cueLabel`): its number, else its title in quotes.
+/// How a cue is named in texts: its number, else its title in quotes.
 pub fn cue_label(cue: &Cue) -> String {
     if !cue.number.is_empty() {
         return cue.number.clone();
@@ -23,7 +23,7 @@ pub fn cue_label(cue: &Cue) -> String {
     t!("cue.quoted", title = title)
 }
 
-/// How a cue's effect on the others is named (`othersLabels`).
+/// How a cue's effect on the others is named.
 pub fn others_label(effect: OthersAction) -> String {
     match effect {
         OthersAction::None => t!("others.none"),
@@ -32,13 +32,12 @@ pub fn others_label(effect: OthersAction) -> String {
     }
 }
 
-/// Whether a playlist item plays with any setting of its own (`hasOverrides`); a gain or start of 0 is none.
+/// Whether a playlist item plays with any setting of its own; a gain or start of 0 is none.
 pub fn has_overrides(item: &PlaylistItem) -> bool {
     item.overrides != ItemOverrides::default()
 }
 
-/// The playlist's items with `change` made to item `at`'s own settings; `None`: all of them back to the playlist's
-/// (`withItem`).
+/// The playlist's items with `change` made to item `at`'s own settings; `None`: all of them back to the playlist's.
 pub fn with_item(
     items: &[PlaylistItem],
     at: usize,
@@ -54,7 +53,7 @@ pub fn with_item(
     items
 }
 
-/// The other cues linked with `cue`, in list order (`linkedCues`; `all` with groups' cues).
+/// The other cues linked with `cue`, in list order (`all` with groups' cues).
 pub fn linked_cues<'a>(cue: &Cue, all: &[&'a Cue]) -> Vec<&'a Cue> {
     let Some(link) = cue.link else {
         return Vec::new();
@@ -62,7 +61,7 @@ pub fn linked_cues<'a>(cue: &Cue, all: &[&'a Cue]) -> Vec<&'a Cue> {
     all.iter().copied().filter(|other| other.link == Some(link) && other.id != cue.id).collect()
 }
 
-/// The second trigger's mode as the inspector names it (`secondTriggerLabels`).
+/// The second trigger's mode as the inspector names it.
 pub fn second_trigger_label(trigger: &SecondTrigger) -> String {
     match trigger {
         SecondTrigger::Ignore => t!("second_trigger.ignore"),
@@ -78,7 +77,7 @@ pub fn second_trigger_label(trigger: &SecondTrigger) -> String {
 /// A vamp region as a fraction of the played range: `(left, width)`.
 pub type Span = (f32, f32);
 
-/// The vamp regions of a sound cue as fractions of its played range, for marking progress bars (`vampSpans`).
+/// The vamp regions of a sound cue as fractions of its played range, for marking progress bars.
 pub fn vamp_spans(cue: &Cue, info: Option<&CueInfo>) -> Vec<Span> {
     let CueKind::Sound(sound) = &cue.kind else {
         return Vec::new();
@@ -104,7 +103,7 @@ pub fn vamp_spans(cue: &Cue, info: Option<&CueInfo>) -> Vec<Span> {
         .collect()
 }
 
-/// "Loop 2/3", "Loop 4/∞", "Vamp 1 · 3/∞" (`passLabel`).
+/// "Loop 2/3", "Loop 4/∞", "Vamp 1 · 3/∞".
 pub fn pass_label(pass: &Pass) -> String {
     let count = pass.count.map_or_else(|| "∞".to_owned(), |count| count.to_string());
     let of = format!("{}/{count}", pass.pass);
@@ -114,7 +113,7 @@ pub fn pass_label(pass: &Pass) -> String {
     }
 }
 
-/// "Vamp" for a sound cue with vamps, "Loop" for a loop over the whole range (`loopLabel`).
+/// "Vamp" for a sound cue with vamps, "Loop" for a loop over the whole range.
 pub fn loop_label(cue: &Cue) -> String {
     match &cue.kind {
         CueKind::Sound(sound) if !sound.vamps.is_empty() => t!("status.vamp"),
@@ -152,7 +151,7 @@ impl AdvanceKind {
         }
     }
 
-    /// How the inspector's list names it (`advanceLabels`).
+    /// How the inspector's list names it.
     pub fn label(self) -> String {
         match self {
             Self::Start => t!("advance.start"),
@@ -166,7 +165,7 @@ impl AdvanceKind {
     }
 }
 
-/// The points a cue type offers, in the order of the inspector's list (`advancePoints`).
+/// The points a cue type offers, in the order of the inspector's list.
 pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
     use AdvanceKind::*;
     match &cue.kind {
@@ -181,7 +180,7 @@ pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
     }
 }
 
-/// A point of `kind`, keeping the seconds of `from` where both have some (`advanceAt`).
+/// A point of `kind`, keeping the seconds of `from` where both have some.
 pub fn advance_at(kind: AdvanceKind, from: AdvanceAt) -> AdvanceAt {
     let secs = match from {
         AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } => Some(secs),
@@ -198,7 +197,7 @@ pub fn advance_at(kind: AdvanceKind, from: AdvanceAt) -> AdvanceAt {
     }
 }
 
-/// Sound cues inside a loop exit target (the target itself if it is one) whose loop it can leave (`loopCues`).
+/// Sound cues inside a loop exit target (the target itself if it is one) whose loop it can leave.
 pub fn loop_cues(target: Option<&Cue>) -> Vec<&Cue> {
     let Some(target) = target else {
         return Vec::new();
@@ -227,7 +226,7 @@ fn instant(kind: &CueKind) -> bool {
     )
 }
 
-/// The advance point as the backend reads it for the cue's type (`effectiveAt`, the runner's `effective_at`).
+/// The advance point as the backend reads it for the cue's type (the runner's `effective_at`).
 pub fn effective_at(cue: &Cue) -> AdvanceAt {
     let at = cue.advance.at;
     let kind = &cue.kind;
@@ -269,7 +268,7 @@ fn short_secs(value: f64) -> String {
     format!("{} s", number((value * 10.0).round() / 10.0, None))
 }
 
-/// The short label on a chain arrow (`advanceBadge`): "Start", "+5 s", "Fade-in", "End", "−2 s", "Fade-out", "Vamp".
+/// The short label on a chain arrow: "Start", "+5 s", "Fade-in", "End", "−2 s", "Fade-out", "Vamp".
 pub fn advance_badge(at: AdvanceAt) -> String {
     match at {
         AdvanceAt::Start => t!("advance.badge_start"),
@@ -282,12 +281,12 @@ pub fn advance_badge(at: AdvanceAt) -> String {
     }
 }
 
-/// "80 %", "102,5 %" (`rateLabel`).
+/// "80 %", "102,5 %".
 pub fn rate_label(rate: f64) -> String {
     format!("{} %", number((rate * 10.0).round() / 10.0, None))
 }
 
-/// "+3 st", "−1,5 st", "±0 st" (`transposeLabel`).
+/// "+3 st", "−1,5 st", "±0 st".
 pub fn transpose_label(semitones: f64) -> String {
     let rounded = (semitones * 100.0).round() / 100.0;
     let unit = t!("speed.semitones");
@@ -298,7 +297,7 @@ pub fn transpose_label(semitones: f64) -> String {
     format!("{sign}{} {unit}", number(rounded.abs(), None))
 }
 
-/// "80 %", "+3 st", "80 % · +3 st"; empty at the original speed and pitch (`speedSummary`).
+/// "80 %", "+3 st", "80 % · +3 st"; empty at the original speed and pitch.
 pub fn speed_summary(speed: &Speed) -> String {
     let mut parts = Vec::new();
     if speed.rate != 100.0 {

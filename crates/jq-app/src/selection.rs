@@ -1,9 +1,8 @@
-//! The cue list's selection, as `app/src/lib/store.svelte.ts` keeps it (`ui.selected`, `ui.marked`, `ui.rangeEnd`):
-//! view state of this window, not show state. One cue is *the* selected one (the inspector's, where new cues go);
-//! Ctrl- and Shift-clicks add further cues of the main list. How it goes together with the playhead is the machine's
-//! selection mode (`settings.selection_mode`): selecting may move the playhead, the playhead may move the
-//! selection. The functions here change the selection and say which action to send (moving the playhead); the
-//! store sends it.
+//! The cue list's selection: view state of this window, not show state. One cue is *the* selected one (the inspector's,
+//! where new cues go); Ctrl- and Shift-clicks add further cues of the main list. How it goes together with the playhead
+//! is the machine's selection mode (`settings.selection_mode`): selecting may move the playhead, the playhead may move
+//! the selection. The functions here change the selection and say which action to send (moving the playhead); the store
+//! sends it.
 
 use jq_core::Action;
 use jq_core::SelectionMode;
@@ -19,7 +18,7 @@ pub struct Selection {
     pub range_end: Option<CueId>,
 }
 
-/// Where the selection moves (`moveSelection`).
+/// Where the selection moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     /// By so many cues (up when negative).
@@ -69,7 +68,7 @@ impl Selection {
         Some(Action::SetPlayhead(id))
     }
 
-    /// Selects these cues; the first is the selected one (`selectAll`).
+    /// Selects these cues; the first is the selected one.
     pub fn select_all(&mut self, ids: &[CueId]) {
         *self = Selection {
             selected: ids.first().copied(),
@@ -78,7 +77,7 @@ impl Selection {
         };
     }
 
-    /// Adds the cue or takes it out (Ctrl-click); an added one becomes the selected one (`toggleSelected`).
+    /// Adds the cue or takes it out (Ctrl-click); an added one becomes the selected one.
     pub fn toggle(&mut self, id: CueId) {
         self.range_end = None;
         if self.selected == Some(id) {
@@ -93,8 +92,7 @@ impl Selection {
         }
     }
 
-    /// Selects the range from the selected cue to `to` (Shift-click, Shift+arrow); without a selection just `to`
-    /// (`extendSelection`).
+    /// Selects the range from the selected cue to `to` (Shift-click, Shift+arrow); without a selection just `to`.
     pub fn extend(
         &mut self,
         to: CueId,
@@ -117,7 +115,7 @@ impl Selection {
         None
     }
 
-    /// Forgets selected cues that are gone (deleted, cut, undone), so no key acts on them (`pruneSelection`).
+    /// Forgets selected cues that are gone (deleted, cut, undone), so no key acts on them.
     pub fn prune(&mut self, list: &[Cue]) {
         let there = |id: &CueId| list.iter().any(|cue| cue.id == *id);
         let kept: Vec<CueId> = self.selected.iter().chain(&self.marked).copied().filter(there).collect();
@@ -131,10 +129,9 @@ impl Selection {
         self.marked = kept.into_iter().skip(1).collect();
     }
 
-    /// Moves the selection (`moveSelection`); without one, down goes to the first cue and up to the last. With
-    /// `extend` the end of a range moves (Shift) and the selected cue stays. With the selection following the
-    /// playhead the keys move the playhead instead, stepping over scene markers. Returns the action to send and the
-    /// cue to scroll to.
+    /// Moves the selection; without one, down goes to the first cue and up to the last. With `extend` the end of a
+    /// range moves (Shift) and the selected cue stays. With the selection following the playhead the keys move the
+    /// playhead instead, stepping over scene markers. Returns the action to send and the cue to scroll to.
     pub fn move_by(
         &mut self,
         to: Move,
@@ -199,9 +196,8 @@ impl Selection {
         (action, Some(id))
     }
 
-    /// Jumps to the cue with this number (of the main list): selects it, or with the selection following the
-    /// playhead moves the playhead there (`gotoCue`). `None`: there is no such cue; else the action to send and the
-    /// cue to scroll to.
+    /// Jumps to the cue with this number (of the main list): selects it, or with the selection following the playhead
+    /// moves the playhead there. `None`: there is no such cue; else the action to send and the cue to scroll to.
     pub fn goto(
         &mut self,
         number: &str,
@@ -221,7 +217,7 @@ impl Selection {
         Some((self.select(Some(cue.id), mode, playhead), cue.id))
     }
 
-    /// Selects a scene marker with its cues, up to the next marker (`selectScene`).
+    /// Selects a scene marker with its cues, up to the next marker.
     pub fn select_scene(&mut self, id: CueId, list: &[Cue]) {
         let Some(at) = list.iter().position(|cue| cue.id == id) else {
             return;

@@ -44,9 +44,9 @@ pub struct Store {
     layout_save: Option<Task<()>>,
     /// The notices on screen.
     pub notices: Shelf,
-    /// The web remote's server and devices (`ui.remoteStatus`).
+    /// The web remote's server and devices.
     pub remote: RemoteStatus,
-    /// Where the web remote's devices are let in, given roles and removed (the Tauri app's `Registry` state).
+    /// Where the web remote's devices are let in, given roles and removed.
     registry: Option<Registry>,
     /// Rejections of commands answered off the UI thread, until [`Store::watch_failures`] shows them.
     failures: (async_channel::Sender<serde_json::Value>, async_channel::Receiver<serde_json::Value>),
@@ -69,7 +69,7 @@ pub struct Store {
     pub library_import: Option<std::path::PathBuf>,
     /// Where the settings and autosave writes go, flushed before the program ends.
     writer: Option<Writer>,
-    /// The cue libraries (the Tauri app's `Libraries` state), read and changed in place: they live in memory.
+    /// The cue libraries, read and changed in place: they live in memory.
     libraries: Option<std::sync::Arc<Libraries>>,
     /// The libraries as last listed (`libraries.view`), kept current by their changes.
     pub library_view: Option<LibrariesView>,
@@ -80,7 +80,7 @@ pub struct Store {
 pub enum Asked {
     /// `ask`: the index of the answer.
     Question(Ask, async_channel::Sender<usize>),
-    /// `askClashes`: a choice per clashing file, `None` if cancelled.
+    /// Asks what to do with files whose names are taken: a choice per clashing file, `None` if cancelled.
     Clashes(Vec<Clash>, async_channel::Sender<Option<Choices>>),
     /// Whether to leave the show (`ui.leaving`, the `LeaveDialog`).
     Leave(Leaving),
@@ -98,8 +98,8 @@ pub enum Scroll {
 pub enum StoreEvent {
     /// The playhead moved to this cue (the cue list scrolls to it).
     PlayheadMoved(CueId),
-    /// Show this cue's row (the selection moved there, it was added or pasted), `Smooth` where the web UI scrolls
-    /// to it smoothly (`revealCue(id, 'smooth')`: after pasting, duplicating, grouping and adding).
+    /// Show this cue's row (the selection moved there, it was added or pasted), `Smooth` after pasting, duplicating,
+    /// grouping and adding.
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
@@ -196,8 +196,8 @@ impl Store {
         self
     }
 
-    /// Changes the web remote's devices (`setRemoteClient`, `setRemotePreview`,
-    /// `removeRemoteClient`); applied at once, in show mode too. A refusal is an error notice.
+    /// Changes the web remote's devices (role, preview, removal); applied at once, in show mode too. A refusal is an
+    /// error notice.
     pub fn change_remote(
         &mut self,
         change: impl FnOnce(&Registry) -> Result<(), Error>,
@@ -231,19 +231,19 @@ impl Store {
         cx.notify();
     }
 
-    /// Selects these cues, the first the selected one (`selectAll`).
+    /// Selects these cues, the first the selected one.
     pub fn select_all(&mut self, ids: &[CueId], cx: &mut Context<Self>) {
         self.selection.select_all(ids);
         cx.notify();
     }
 
-    /// Ctrl-click (`toggleSelected`).
+    /// Ctrl-click.
     pub fn toggle_selected(&mut self, id: CueId, cx: &mut Context<Self>) {
         self.selection.toggle(id);
         cx.notify();
     }
 
-    /// Shift-click (`extendSelection`).
+    /// Shift-click.
     pub fn extend_selection(&mut self, to: CueId, cx: &mut Context<Self>) {
         let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
@@ -254,7 +254,7 @@ impl Store {
         cx.notify();
     }
 
-    /// Selects a scene marker with its cues (`selectScene`).
+    /// Selects a scene marker with its cues.
     pub fn select_scene(&mut self, id: CueId, cx: &mut Context<Self>) {
         if let Some(show) = self.show.as_ref() {
             self.selection.select_scene(id, show.cues());
@@ -262,7 +262,7 @@ impl Store {
         }
     }
 
-    /// The selection keys (`moveSelection`); the row the selection reaches scrolls into view.
+    /// The selection keys; the row the selection reaches scrolls into view.
     pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
         let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
@@ -276,7 +276,7 @@ impl Store {
         cx.notify();
     }
 
-    /// The "Go to" field (`gotoCue`): whether there is a cue with the number.
+    /// The "Go to" field: whether there is a cue with the number.
     pub fn goto_cue(&mut self, number: &str, cx: &mut Context<Self>) -> bool {
         let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
@@ -384,8 +384,8 @@ impl Store {
         .detach();
     }
 
-    /// Sends an edit (`edit` of `lib/commands.ts`); once the view showing it has arrived, `then` runs with it (not
-    /// at all if the edit was refused, which is shown as an error notice).
+    /// Sends an edit; once the view showing it has arrived, `then` runs with it (not at all if the edit was refused,
+    /// which is shown as an error notice).
     pub fn edit(
         &self,
         op: EditOp,
@@ -511,7 +511,7 @@ impl Store {
         self.store_layout(cx)
     }
 
-    /// Sends the current mode's layout to be stored with the machine settings (`setLayout`).
+    /// Sends the current mode's layout to be stored with the machine settings.
     fn store_layout(&self, cx: &App) -> Task<()> {
         let Some(show) = self.show.as_ref() else {
             return Task::ready(());
@@ -552,7 +552,7 @@ impl Store {
         async move { answer.recv().await.ok() }
     }
 
-    /// Asks what to do with each file whose name is taken (`askClashes`); `None` if cancelled.
+    /// Asks what to do with each file whose name is taken; `None` if cancelled.
     pub fn ask_clashes(
         &mut self,
         clashes: Vec<Clash>,
@@ -569,7 +569,7 @@ impl Store {
         &self.backend
     }
 
-    /// Fire and forget, like GO from the web UI: the show thread never answers an action.
+    /// Fire and forget: the show thread never answers an action.
     pub fn act(&self, action: Action) {
         let _ = self.backend.send(Request::Action(action));
     }
@@ -627,8 +627,8 @@ impl Store {
             {
                 cx.emit(StoreEvent::PlayheadMoved(playhead));
             }
-            // The selection follows the playhead: whenever it moves (or the mode is chosen), its cue is selected;
-            // past the end, none is (`App.svelte`).
+            // The selection follows the playhead: whenever it moves (or the mode is chosen), its cue is selected; past
+            // the end, none is.
             let now_following = selection_follows(self.selection_mode());
             if now_following && (playhead != before || !following) {
                 self.selection.select(playhead, SelectionMode::Separate, None);

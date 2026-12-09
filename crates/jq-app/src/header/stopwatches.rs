@@ -1,6 +1,6 @@
-//! The show's stopwatches and countdowns in the header (`Stopwatches.svelte`; times from [`crate::stopwatches`]): name and time,
-//! running ones bright with a green icon, a countdown in overtime red. They run in the backend. A click opens
-//! start/stop, restart and reset in a popover, which stays open and follows the watch.
+//! The show's stopwatches and countdowns in the header (times from [`crate::stopwatches`]): name and time, running ones
+//! bright with a green icon, a countdown in overtime red. They run in the backend. A click opens start/stop, restart
+//! and reset in a popover, which stays open and follows the watch.
 
 use crate::widgets::Button;
 use gpui_kit::prelude::*;
@@ -57,8 +57,8 @@ fn watch_pill(i: usize, watch: Watch) -> Button {
     )
 }
 
-/// The popover of a stopwatch (`Popover.Content` of `Stopwatches.svelte`: `w-auto gap-1.5 p-2`, the buttons one
-/// below the other): Start or Stop, Restart, Reset. Each is fire and forget; the popover stays open.
+/// The popover of a stopwatch, the buttons one below the other: Start or Stop, Restart, Reset. Each is fire and forget;
+/// the popover stays open.
 pub struct WatchPopover {
     store: Entity<Store>,
     id: String,

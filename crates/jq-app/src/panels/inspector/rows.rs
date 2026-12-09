@@ -1,10 +1,9 @@
-//! The rows the inspector's tabs are made of, as reusable pieces (`FieldGroup.svelte`, `FieldRow.svelte`,
-//! `OwnMark.svelte`, `fields/SelectRow.svelte`, `SwitchRow.svelte`, `NumberRow.svelte`, `CountRow.svelte`).
+//! The rows the inspector's tabs are made of, as reusable pieces: groups, rows, the own mark, and rows of a select, a
+//! switch, a number and a count.
 //!
 //! A tab builds [`FieldGroup`]s of [`FieldRow`]s and draws them with the tab's [`Rows`]: the panel's width (below
-//! 22rem the label goes on top of the control: the web UI's container query, measured here), whether the cue is
-//! linked (the own marks), show mode (everything disabled, the web UI's `<fieldset disabled>`), how to write into
-//! the edited cues, and the field a notice reveals (briefly highlighted).
+//! 352 px the label goes on top of the control), whether the cue is linked (the own marks), show mode (everything
+//! disabled), how to write into the edited cues, and the field a notice reveals (briefly highlighted).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -147,15 +146,14 @@ impl FieldRow {
         self
     }
 
-    /// The name a notice reveals it by (`data-field`).
+    /// The name a notice reveals it by.
     pub fn field(mut self, field: &'static str) -> Self {
         self.field = Some(field);
         self
     }
 
-    /// `grid items-start gap-x-3 gap-y-1 border-b border-row-line py-2 last:border-b-0`, the label `pt-1.5
-    /// text-[13px] text-fg-2` in a `7rem` column (`sub`: `pl-3.5`, the column that much narrower), the control
-    /// `flex min-w-0 flex-col gap-1.5`.
+    /// The label (13 px, `fg_2`) in a 112 px column (`sub`: indented `space(3.5)`, the column that much narrower), the
+    /// control beside it; a `row_line` under every row but the last.
     pub fn render(self, last: bool, rows: &Rows, cx: &App) -> AnyElement {
         let name = self.field.map(SharedString::from).or(self.label.clone()).unwrap_or_default();
         let id = |part: &str| ElementId::Name(format!("field-{part}-{name}").into());
@@ -224,9 +222,8 @@ impl ParentElement for FieldRow {
     }
 }
 
-/// A titled group of rows in a tab (`FieldGroup`), in the look of the settings' groups: `mt-4 first:mt-3`, the
-/// title `border-b border-line pb-1.5 text-xs font-semibold text-fg-2` with `aside` at its right (`ml-auto gap-2
-/// font-normal text-muted-foreground`).
+/// A titled group of rows in a tab, in the look of the settings' groups: the title (semibold `text::XS` in `fg_2`, a
+/// `line` under it) with `aside` at its right (`muted_foreground`).
 #[derive(Default)]
 pub struct FieldGroup {
     title: Option<SharedString>,
@@ -306,8 +303,8 @@ pub fn groups(groups: Vec<FieldGroup>, rows: &Rows, cx: &App) -> Vec<AnyElement>
     groups.into_iter().enumerate().map(|(i, group)| group.render(i == 0, rows, cx)).collect()
 }
 
-/// A label followed by the mark of a field a linked cue keeps for itself (`OwnMark`): `flex items-center gap-1`,
-/// the mark `size-3 text-dim` with its tooltip; only while the cue is linked.
+/// A label followed by the mark of a field a linked cue keeps for itself: a 12 px mark in `dim` with its tooltip; only
+/// while the cue is linked.
 pub fn own_mark(label: SharedString, linked: bool) -> impl IntoElement {
     div().flex().items_center().gap(space(1.0)).child(label.clone()).when(linked, |this| {
         this.child(
@@ -346,8 +343,8 @@ pub fn select_row<T: Clone + PartialEq + 'static>(
     FieldRow::new(label).child(select)
 }
 
-/// A yes/no field of the edited cues as a row (`SwitchRow`): a switch with a sentence (`text`), " (mixed)" when
-/// they differ. A click on the sentence switches too, as on the web UI's label around it.
+/// A yes/no field of the edited cues as a row: a switch with a sentence (`text`), " (mixed)" when they differ. A click
+/// on the sentence switches too.
 #[allow(clippy::too_many_arguments)]
 pub fn switch_row(
     rows: &Rows,
@@ -425,7 +422,7 @@ pub fn switch_line(
         .into_any_element()
 }
 
-/// The `sm` outline button of a row (`<Button size="sm" class="self-start">`): `min-h-7 rounded-md px-2.5 text-xs`.
+/// The small outline button of a row: `space(7)` high, `text::XS`.
 pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool) -> Button {
     let label: SharedString = label.into();
     outline(id, enabled)
@@ -436,7 +433,7 @@ pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>, en
         .child(outline_content().text(text::XS).child(label))
 }
 
-/// A short hint in a colour of warning (`text-xs text-stop-soft`): a target that is gone.
+/// A short hint in a colour of warning (`text::XS`, `stop_soft`): a target that is gone.
 pub fn warning(text_: impl Into<SharedString>) -> Div {
     div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_.into())
 }
@@ -474,7 +471,7 @@ pub struct NumberRow {
     /// Empty means `None` (the placeholder says what that stands for).
     pub optional: bool,
     pub placeholder: SharedString,
-    /// `w-28`.
+    /// 112 px.
     pub width: Pixels,
 }
 
@@ -621,8 +618,7 @@ pub fn count_row(
         });
         div().w(space(28.0)).child(field)
     });
-    // As tall as the number field even without it, so the row keeps its height when the field comes and goes (the
-    // web UI's row grows by 4 px there).
+    // As tall as the number field even without it, so the row keeps its height when the field comes and goes.
     FieldRow::new(label.clone()).child(
         div()
             .flex()

@@ -1,5 +1,5 @@
-//! The panels of the main view (`app/src/components/layout/panels.ts`). A panel is a view of its own, built on
-//! [`frame::PanelFrame`]; the workspace places it by its [`PanelId`].
+//! The panels of the main view. A panel is a view of its own, built on [`frame::PanelFrame`]; the workspace places it
+//! by its [`PanelId`].
 
 pub mod active;
 pub mod cues;
@@ -26,7 +26,7 @@ pub enum PanelId {
 }
 
 impl PanelId {
-    /// In the web UI's order, which is the order of the "View" menu.
+    /// In the order of the "View" menu.
     pub const ALL: [PanelId; 6] = [
         PanelId::Transport,
         PanelId::Cues,

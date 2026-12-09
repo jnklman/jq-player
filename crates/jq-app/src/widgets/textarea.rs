@@ -1,7 +1,7 @@
-//! A plain multi-line text field (`textarea.svelte`): `field-sizing-content min-h-16 w-full rounded-lg border
-//! border-input bg-background px-2.5 py-2 text-sm`, growing with its text. gpui-component's `Textarea` without its
-//! own look (`appearance(false)`) inside our box, as its own box draws other edges and paddings than shadcn's; the
-//! border turns `ring` while the keyboard brought the focus, as [`text_input`](super::text_input)'s does.
+//! A plain multi-line text field (`text::SM` on `background`, bordered in `input`), growing with its text.
+//! gpui-component's `Textarea` without its own look (`appearance(false)`) inside our box, as its own box draws other
+//! edges and paddings; the border turns `ring` while the keyboard brought the focus, as
+//! [`text_input`](super::text_input)'s does.
 
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -11,7 +11,7 @@ use super::controls::field_focus_visible;
 use super::{reveal_focus, text_menu};
 use crate::theme::{color, radius, space, text};
 
-/// The rows it grows through: two lines (`min-h-16` with its padding) to twelve, then it scrolls.
+/// The rows it grows through: two lines (64 px with its padding) to twelve, then it scrolls.
 pub const ROWS: (usize, usize) = (2, 12);
 
 /// A new state for [`text_area`], growing with its text.

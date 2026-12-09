@@ -1,4 +1,4 @@
-//! Outgoing MIDI messages (`app/src/lib/midi.ts`): their kinds and a fresh message of a kind.
+//! Outgoing MIDI messages: their kinds and a fresh message of a kind.
 
 use jq_show::{MidiMessage, MscCommand};
 
@@ -15,7 +15,7 @@ pub enum MidiKind {
     Msc,
 }
 
-/// Every kind with its name (`midiKinds`).
+/// Every kind with its name.
 pub fn midi_kinds() -> Vec<Choice<MidiKind>> {
     vec![
         Choice::new(MidiKind::ProgramChange, t!("midi.kind.program_change")),
@@ -48,7 +48,7 @@ pub fn channel_of(message: &MidiMessage) -> Option<u8> {
     }
 }
 
-/// A fresh message of `kind`, keeping the channel of `from` where both have one (`midiMessageOf`).
+/// A fresh message of `kind`, keeping the channel of `from` where both have one.
 pub fn midi_message_of(kind: MidiKind, from: Option<&MidiMessage>) -> MidiMessage {
     let channel = from.and_then(channel_of).unwrap_or(0);
     match kind {
@@ -62,7 +62,7 @@ pub fn midi_message_of(kind: MidiKind, from: Option<&MidiMessage>) -> MidiMessag
     }
 }
 
-/// The MSC commands a message can send, with their names (`mscCommands`; not translated).
+/// The MSC commands a message can send, with their names (not translated).
 pub fn msc_commands() -> Vec<Choice<MscCommand>> {
     vec![
         Choice::new(MscCommand::Go, "GO"),

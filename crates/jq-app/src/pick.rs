@@ -1,11 +1,8 @@
-//! The system's file and folder pickers, as the web UI opens them through Tauri's dialog plugin: with the file types
-//! to offer, a folder to start in and a title, belonging to our window. GPUI's own `prompt_for_paths` can do none of
-//! these.
+//! The system's file and folder pickers: with the file types to offer, a folder to start in and a title, belonging to
+//! our window. GPUI's own `prompt_for_paths` can do none of these.
 //!
 //! On Linux the desktop portal (KDE's or GNOME's own dialog) through ashpd, the client GPUI's picker uses, run the same
-//! way (on the UI thread's executor, which only waits for D-Bus). Elsewhere rfd, the crate behind Tauri's dialog
-//! plugin, with the system's dialog. rfd is not taken on Linux: it wants exactly one backend there, and built together
-//! with the Tauri app it would get both tauri-plugin-dialog's GTK one and the portal.
+//! way (on the UI thread's executor, which only waits for D-Bus). Elsewhere rfd, with the system's dialog.
 
 use std::path::{Path, PathBuf};
 
@@ -79,8 +76,8 @@ pub fn folder(store: &Entity<Store>, pick: Pick, window: &Window, cx: &mut App) 
     })
 }
 
-/// Lets the operator choose where a new file or folder goes and its name (Tauri's `save` dialog), starting in
-/// `pick.start` with `name` filled in; `None` when cancelled. A picker that cannot open is an error notice.
+/// Lets the operator choose where a new file or folder goes and its name, starting in `pick.start` with `name` filled
+/// in; `None` when cancelled. A picker that cannot open is an error notice.
 pub fn save(
     store: &Entity<Store>,
     pick: Pick,

@@ -627,9 +627,9 @@ fn show_event(revision: u64, view: impl Serialize) -> Result<Box<RawValue>, Erro
     serde_json::value::to_raw_value(&ShowEvent { revision, view }).map_err(|e| Error::from(e.to_string()))
 }
 
-/// Sends the current show view as event to every window and returns its
-/// revision, the reply of the command that caused it: the view itself goes
-/// out only once, as the event (`whenShown` in the UI waits for it). The
+/// Sends the current show view as event and returns its revision, the reply
+/// of the command that caused it: the view itself goes out only once, as the
+/// event (the program's `Store::when_shown` waits for it). The
 /// state goes first: after deleting the playhead cue the old state would
 /// point the new view at a cue it no longer has until the next tick (GO
 /// flashes disabled), while the new playhead is almost always in the old

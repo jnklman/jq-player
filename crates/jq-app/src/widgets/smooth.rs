@@ -1,9 +1,8 @@
-//! Smooth scrolling, as the browser does it for the web UI: a mouse wheel's notch glides (smooth scrolling is on in
-//! WebKitGTK and WebView2), and so does `scrollBy({ behavior: 'smooth' })` when the cue list follows the playhead
-//! (further than a row) or shows what was pasted, duplicated, grouped or added. The scroll position eases out to
-//! its target over a short time; a new target while it moves retargets from where it is, the user taking the
-//! position over (the scroll bar, a touchpad) ends it, and it only ever moves the position: nothing here waits for
-//! it, so GO and keys never depend on it.
+//! Smooth scrolling: a mouse wheel's notch glides, and so does the cue list when it follows the playhead (further than
+//! a row) or shows what was pasted, duplicated, grouped or added. The scroll position eases out to its target over a
+//! short time; a new target while it moves retargets from where it is, the user taking the position over (the scroll
+//! bar, a touchpad) ends it, and it only ever moves the position: nothing here waits for it, so GO and keys never
+//! depend on it.
 //!
 //! [`Glider`] is the animation; [`smooth_wheel`] puts it under a scroll area's wheel. GPUI applies a wheel's lines at
 //! once; a touchpad (or a free-spinning wheel) sends pixels, which are smooth already and go straight through. Either
@@ -22,9 +21,8 @@ use gpui_kit::{
     ScrollHandle, Window, canvas, point, px,
 };
 
-/// The cue list's travel per notch of a mouse wheel (`ScrollDelta::Lines`): three rows. A little more than WebKitGTK
-/// scrolls the web UI (100 px in a tall list), which felt slow there; a free-spinning wheel or a touchpad sends
-/// pixels and is not affected.
+/// The cue list's travel per notch of a mouse wheel (`ScrollDelta::Lines`): three rows. A free-spinning wheel or a
+/// touchpad sends pixels and is not affected.
 pub const NOTCH: f32 = 144.0;
 /// Every other area's travel per notch: WebKitGTK's 100 px, at most [`NOTCH_SHARE`] of what the area shows.
 pub const AREA_NOTCH: f32 = 100.0;

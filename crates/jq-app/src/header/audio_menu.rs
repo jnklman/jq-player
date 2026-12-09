@@ -1,12 +1,11 @@
-//! The popover on the audio status (`Header.svelte`'s `Popover.Content`, filled by `AudioMenu.svelte`): the
-//! open device (its description, host, rate, channels and buffer, or why it failed or was lost) and the device
-//! settings of the settings dialog's device tab: host, device (with "list again"), channels and buffer. Each change
-//! is applied at once (the device is opened again), one at a time, never while cues run; a locked show mode keeps
-//! the device as it is here. The settings work on a draft of the machine settings, taken when the popover opens.
-//! `w-96` where the web UI's is `w-80`: "All audio settings …" and "Try again" fit in one row in German too.
-//! "More settings" closes it and opens the settings dialog at the device tab.
+//! The popover on the audio status: the open device (its description, host, rate, channels and buffer, or why it failed
+//! or was lost) and the device settings of the settings dialog's device tab: host, device (with "list again"), channels
+//! and buffer. Each change is applied at once (the device is opened again), one at a time, never while cues run; a
+//! locked show mode keeps the device as it is here. The settings work on a draft of the machine settings, taken when
+//! the popover opens. It is 384 px wide, so "All audio settings …" and "Try again" fit in one row in German too. "More
+//! settings" closes it and opens the settings dialog at the device tab.
 //!
-//! Not ported yet: the device select has no tooltip with the device's description.
+//! Missing: the device select has no tooltip with the device's description.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;

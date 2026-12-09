@@ -1,14 +1,12 @@
-//! One running program per user, as the Tauri app's `tauri-plugin-single-instance`: a second start (a show or
-//! library file opened from the file manager while the program runs) hands its command line to the running one and
-//! ends; the running one comes to the front, shows the library file to be installed and opens the show file
-//! (`second_instance` in `app/src-tauri/src/lib.rs`).
+//! One running program per user: a second start (a show or library file opened from the file manager while the program
+//! runs) hands its command line to the running one and ends; the running one comes to the front, shows the library file
+//! to be installed and opens the show file.
 //!
-//! The first start listens on a local endpoint of the user's: a named pipe on Windows (created as the first instance
-//! of its name, so a second start can tell; remote clients refused; the default security lets only the same user
-//! write to it), a Unix socket in the runtime folder elsewhere (a stale one, left by a crashed run, is taken over).
-//! Each start writes its working folder and arguments as JSON and closes. The listener is a thread of its own and
-//! passes what it reads on through a channel; it never touches the UI. Its name differs from the Tauri app's, so the
-//! two programs don't hand over to each other.
+//! The first start listens on a local endpoint of the user's: a named pipe on Windows (created as the first instance of
+//! its name, so a second start can tell; remote clients refused; the default security lets only the same user write to
+//! it), a Unix socket in the runtime folder elsewhere (a stale one, left by a crashed run, is taken over). Each start
+//! writes its working folder and arguments as JSON and closes. The listener is a thread of its own and passes what it
+//! reads on through a channel; it never touches the UI.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;

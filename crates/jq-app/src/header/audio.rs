@@ -1,6 +1,6 @@
-//! The audio device's status in the header (the trigger of `AudioMenu.svelte`): a dot (green, red when the device
-//! failed or was lost), the device's short name, its rate and channels; details in the tooltip. A click opens the
-//! audio menu (`audio_menu.rs`).
+//! The audio device's status in the header (the trigger of the audio menu): a dot (green, red when the device failed or
+//! was lost), the device's short name, its rate and channels; details in the tooltip. A click opens the audio menu
+//! (`audio_menu.rs`).
 
 use crate::widgets::Button;
 use gpui_kit::prelude::*;
@@ -55,7 +55,7 @@ impl AudioStatus {
     }
 }
 
-/// The trigger: `flex max-w-80 min-w-0 items-center gap-1.5` in the header's `text-xs text-muted-foreground`.
+/// The trigger, at most 320 px wide, in the header's `text::XS` and `muted_foreground`.
 pub fn audio_status(status: AudioStatus) -> Button {
     let dot = rgb(if status.fault { color::STOP_SOFT } else { color::GO });
     button("audio", color::MUTED_FOREGROUND, None)

@@ -1,8 +1,8 @@
-//! Self-update from the latest GitHub release (`latest.json`, `scripts/updater-manifest.mjs`), as the Tauri app's
-//! `updates.rs` with `tauri-plugin-updater` did it, so copies installed by either update from the same releases. Only
-//! ever on the operator's request: the check is a button in the About dialog (or, with the setting `check_updates`, a
-//! look a while after the start, which shows an info notice leading there), and installing is refused while a show
-//! could be disturbed, because the program ends for it. Idle show mode allows it; a locked one does not.
+//! Self-update from the latest GitHub release (`latest.json`, `scripts/updater-manifest.mjs`), as the Tauri builds'
+//! updater did it, so copies installed by either update from the same releases. Only ever on the operator's request:
+//! the check is a button in the About dialog (or, with the setting `check_updates`, a look a while after the start,
+//! which shows an info notice leading there), and installing is refused while a show could be disturbed, because the
+//! program ends for it. Idle show mode allows it; a locked one does not.
 //!
 //! The state is the [`Updater`] entity, a global the About dialog observes; the network runs on threads of its own.
 

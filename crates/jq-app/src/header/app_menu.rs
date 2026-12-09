@@ -1,5 +1,5 @@
-//! The menu behind the app name (`AppMenu.svelte`): everything about switching shows. Its entries in the web UI's
-//! order: new show, open, save, save as, about, quit.
+//! The menu behind the app name: everything about switching shows. Its entries: new show, open, save, save as, about,
+//! quit.
 //!
 //! New show, Open, Save as and Quit are [`crate::shows`]' flows (asking first where leaving the show would interrupt
 //! something); About opens its dialog.
@@ -41,8 +41,7 @@ impl AppMenuState {
     }
 }
 
-/// The trigger, icon and "jQ Player" (`-ml-1.5 flex shrink-0 items-center gap-2.5 rounded-md px-1.5 py-0.5
-/// hover:bg-hover`), and its menu (`align="start" class="min-w-56"`).
+/// The trigger, icon and "jQ Player" (on `hover` while hovered), and its menu, aligned to the trigger's start.
 pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger {
     trigger().menu(Anchor::TopLeft, move |menu, _, cx| {
         let now = AppMenuState::of(store.read(cx));
