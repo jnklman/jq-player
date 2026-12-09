@@ -1,14 +1,17 @@
-//! Why a command failed, as the UI gets it: `{ kind, …data }`, worded by the
-//! UI (`crates/jq-app/src/errors.rs`, and the remote page's
-//! `remote/src/lib/errors.ts` with `CommandError` in its `lib/api.ts`); keep
-//! them in step. What comes from the layers below is a [`Detail`]: a message of
-//! theirs, or a system's text as it is.
+//! Why a command failed, as the UI gets it and words it
+//! (`crates/jq-app/src/errors.rs`). It lives here, below the backend whose
+//! commands fail with it, because a [`Notice`](crate::Notice) can carry one.
+//! The remote page gets it as JSON (`{ kind, …data }`; its
+//! `remote/src/lib/errors.ts`, with `CommandError` in its `lib/api.ts`); keep
+//! that in step. What comes from the layers below is a [`Detail`]: a message
+//! of theirs, or a system's text as it is.
 
-use jq_core::CueName;
-use jq_core::keys::{ControlAction, KeyError};
 use jq_i18n::Detail;
 use jq_show::{Chord, ShowError, ShowFileError};
 use serde::Serialize;
+
+use crate::keys::{ControlAction, KeyError};
+use crate::{CueName, NoPreview};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -252,11 +255,11 @@ impl From<AppError> for Error {
     }
 }
 
-impl From<jq_core::NoPreview> for Error {
-    fn from(e: jq_core::NoPreview) -> Self {
+impl From<NoPreview> for Error {
+    fn from(e: NoPreview) -> Self {
         Self::App(match e {
-            jq_core::NoPreview::NotSound => AppError::PreviewNotSound,
-            jq_core::NoPreview::Placeholder => AppError::PreviewPlaceholder,
+            NoPreview::NotSound => AppError::PreviewNotSound,
+            NoPreview::Placeholder => AppError::PreviewPlaceholder,
         })
     }
 }
@@ -299,16 +302,6 @@ impl From<&str> for Error {
     }
 }
 
-impl Error {
-    /// As the UI gets it, for a notice that carries it.
-    pub fn detail(&self) -> Detail {
-        match self {
-            Self::Detail(d) => d.clone(),
-            other => Detail::of(other),
-        }
-    }
-}
-
 /// For logs and the native close dialog (which shows why saving failed):
 /// what saving can fail with reads as text, the rest as its data.
 impl std::fmt::Display for Error {
@@ -320,7 +313,9 @@ impl std::fmt::Display for Error {
             Self::Show(ShowError::FileIo { path, error } | ShowError::FileInvalid { path, error }) => {
                 write!(f, "{path}: {error}")
             }
-            other => write!(f, "{}", other.detail()),
+            Self::App(e) => write!(f, "{e:?}"),
+            Self::Show(e) => write!(f, "{e:?}"),
+            Self::Keys(e) => write!(f, "{e:?}"),
         }
     }
 }

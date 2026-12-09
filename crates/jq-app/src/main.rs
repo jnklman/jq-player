@@ -118,7 +118,7 @@ impl Root {
         let (reply, view) = std::sync::mpsc::channel();
         let _ = backend.send(Request::View(reply));
         let show = match view.recv() {
-            Ok(Ok(json)) => ShowModel::parse(&json.to_string()).ok().flatten(),
+            Ok(Ok(event)) => ShowModel::of(event),
             _ => None,
         };
         let store = cx.new(|_| {

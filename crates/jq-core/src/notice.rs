@@ -6,8 +6,10 @@ use jq_i18n::Detail;
 use jq_show::{Cue, TimingIssue};
 use serde::Serialize;
 
+use crate::error::Error;
+
 /// How a notice names a cue; the UI builds the label from it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CueName {
     pub number: String,
     pub title: String,
@@ -19,8 +21,7 @@ impl CueName {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     /// Fades out by itself.
     Warning,
@@ -29,26 +30,22 @@ pub enum Level {
 }
 
 /// The audio device a device notice is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceRole {
     Main,
     Preview,
 }
 
 /// What a fading cue ignores.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadingIgnores {
     FadeToLevel,
     Reset,
 }
 
-/// Something the operator should see. Keep its wording in step: the native
-/// UI's (`crates/jq-app/src/notices/text.rs`) and the remote page's
-/// (`remote/src/lib/notices.ts`, `Notice` in its `lib/api.ts`).
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// Something the operator should see, worded by the UI
+/// (`crates/jq-app/src/notices/text.rs`).
+#[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     // Runner
     AlreadyFading {
@@ -174,10 +171,9 @@ pub enum Notice {
     MscFailed {
         error: Detail,
     },
-    /// Learning a MIDI trigger failed; `error` is a command error as the UI
-    /// gets it from a command.
+    /// Learning a MIDI trigger failed.
     LearnFailed {
-        error: Detail,
+        error: Error,
     },
 
     // Show and media files
@@ -235,9 +231,9 @@ pub enum Notice {
         error: Detail,
     },
     SearchAborted,
-    /// A file was not taken in; `error` as with `LearnFailed`.
+    /// A file was not taken in.
     ImportFailed {
-        error: Detail,
+        error: Error,
     },
     RelinkedSome {
         relinked: usize,
@@ -261,10 +257,9 @@ pub enum Notice {
         count: usize,
         file: String,
     },
-    /// `error` as with `LearnFailed`.
     StartupOpenFailed {
         path: String,
-        error: Detail,
+        error: Error,
     },
     SettingsNotSaved {
         error: Detail,
@@ -276,14 +271,14 @@ pub enum Notice {
     InternalError,
 
     // Web remote
-    /// The server stopped while running; `error` as with `LearnFailed`.
+    /// The server stopped while running.
     RemoteStopped {
-        error: Detail,
+        error: Error,
     },
     /// The server could not start on `port` (e.g. taken by another program).
     RemoteListenFailed {
         port: u16,
-        error: Detail,
+        error: Error,
     },
     RemoteClientsNotSaved {
         error: Detail,
@@ -318,35 +313,5 @@ impl Notice {
             | RemoteStopped { .. } => Level::Error,
             _ => Level::Warning,
         }
-    }
-
-    /// The notice as the `notice` event carries it: its level next to its
-    /// kind and data.
-    pub fn sent(&self) -> SentNotice<'_> {
-        SentNotice { level: self.level(), notice: self }
-    }
-}
-
-#[derive(Clone, Serialize)]
-pub struct SentNotice<'a> {
-    pub level: Level,
-    #[serde(flatten)]
-    pub notice: &'a Notice,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn is_sent_with_its_level_kind_and_data() {
-        let cue = CueName { number: "1".into(), title: "Rain".into() };
-        let json = serde_json::to_value(Notice::AlreadyRunning { cue }.sent()).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "level": "warning", "kind": "already_running", "cue": { "number": "1", "title": "Rain" } })
-        );
-        let json = serde_json::to_value(Notice::TooManyVoices.sent()).unwrap();
-        assert_eq!(json, serde_json::json!({ "level": "error", "kind": "too_many_voices" }));
     }
 }

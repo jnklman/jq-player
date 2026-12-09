@@ -235,11 +235,8 @@ fn create(
                 }
                 (Err(error), _) => {
                     windows.open.remove(&panel);
-                    let error = serde_json::json!({
-                        "kind": "panels_not_opened",
-                        "panels": [format!("{}: {error:#}", panel.title())],
-                    });
-                    failed.update(cx, |store, cx| store.show_failure(error, cx));
+                    let args = vec![("panels", format!("{}: {error:#}", panel.title()))];
+                    failed.update(cx, |store, cx| store.fail_with("error.panels_not_opened", args, cx));
                 }
             }
         });

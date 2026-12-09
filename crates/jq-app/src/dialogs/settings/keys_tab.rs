@@ -270,14 +270,14 @@ impl SettingsDialog {
                     store.send(|reply| Request::MidiLearn(target, reply), cx);
                 } else {
                     match midi.error {
-                        Some(error) => store.show_failure(error, cx),
+                        Some(error) => store.fail(error, cx),
                         None => store.fail_key("settings.midi_failed", cx),
                     }
                 }
             };
             store.update(cx, |store, cx| match answer {
-                Some(Ok(revision)) => store.when_shown(revision.as_u64().unwrap_or_default(), opened, cx),
-                Some(Err(e)) => store.fail(&e, cx),
+                Some(Ok(revision)) => store.when_shown(revision, opened, cx),
+                Some(Err(e)) => store.fail(e, cx),
                 None => {}
             });
         })
@@ -619,11 +619,7 @@ struct Row {
 /// fields, the MIDI cell, the reset button while changed, and the note on the last change below the fields.
 fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let action = row.action;
-    let key = serde_json::to_value(action)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    let id = |part: &str| ElementId::Name(format!("shortcut-{key}-{part}").into());
+    let id = |part: &str| ElementId::Name(format!("shortcut-{action:?}-{part}").into());
 
     let fixed = row.fixed_key.as_ref().map(|chord| {
         let shown = key_text(chord);

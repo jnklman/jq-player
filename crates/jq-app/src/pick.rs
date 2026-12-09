@@ -57,7 +57,7 @@ pub fn files(
     cx.spawn(async move |cx| match picked.await {
         Ok(paths) => paths,
         Err(text) => {
-            store.update(cx, |store, cx| store.fail_text(text, cx));
+            store.update(cx, |store, cx| store.fail(text, cx));
             Vec::new()
         }
     })
@@ -70,7 +70,7 @@ pub fn folder(store: &Entity<Store>, pick: Pick, window: &Window, cx: &mut App) 
     cx.spawn(async move |cx| match picked.await {
         Ok(paths) => paths.into_iter().next(),
         Err(text) => {
-            store.update(cx, |store, cx| store.fail_text(text, cx));
+            store.update(cx, |store, cx| store.fail(text, cx));
             None
         }
     })
@@ -90,7 +90,7 @@ pub fn save(
     cx.spawn(async move |cx| match picked.await {
         Ok(path) => path,
         Err(text) => {
-            store.update(cx, |store, cx| store.fail_text(text, cx));
+            store.update(cx, |store, cx| store.fail(text, cx));
             None
         }
     })

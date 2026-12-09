@@ -3,64 +3,65 @@
 
 use jq_backend::remote::RemoteStatus;
 use jq_core::LocalSettings;
-use serde_json::{Map, Value};
 
 use super::search::SettingsTab;
 use crate::audio_setup::{AudioSetup, preview_overlaps};
 use crate::model::View;
 
-/// The draft fields each tab edits (`TAB_FIELDS`; the peak cache applies at once and is not among them).
-fn tab_fields(tab: SettingsTab) -> &'static [&'static str] {
-    match tab {
-        SettingsTab::Device => &[
-            "host",
-            "device",
-            "channels",
-            "buffer_frames",
-            "underrun_warning",
-            "keep_alive_signal",
-            "keep_alive_level",
-        ],
-        SettingsTab::Routing => &["outputs", "preview_device", "preview_channel"],
-        SettingsTab::Show => &["fade_all", "panic_fade", "go_lockout", "end_warning"],
-        SettingsTab::Keys => {
-            &["keys", "jump_back", "jump_forward", "jump_end", "volume_step", "pan_step", "rate_step"]
-        }
-        SettingsTab::Midi => &["midi_port", "msc_device", "midi_out"],
-        SettingsTab::Osc => &["osc_listen", "osc_hosts"],
-        SettingsTab::Remote => &["remote"],
-        // Applies at once, apart from the draft.
-        SettingsTab::Library => &[],
-        SettingsTab::Ui => &["language", "open_last", "wheel", "escape", "focus_warning", "check_updates"],
-        SettingsTab::Media => &["media_watch"],
-    }
+/// A field of the settings as the dialog handles it: compared and copied apart from the others.
+struct Field {
+    differs: fn(&LocalSettings, &LocalSettings) -> bool,
+    /// Takes the field from the second into the first.
+    take: fn(&mut LocalSettings, &LocalSettings),
 }
 
-/// The settings as their JSON fields, to compare and copy them by field.
-fn fields(settings: &LocalSettings) -> Map<String, Value> {
-    match serde_json::to_value(settings) {
-        Ok(Value::Object(fields)) => fields,
-        _ => Map::new(),
+/// The [`Field`]s of these names.
+macro_rules! fields {
+    ($($name:ident),*) => {
+        &[$(Field { differs: |a, b| a.$name != b.$name, take: |to, from| to.$name.clone_from(&from.$name) }),*]
+    };
+}
+
+/// The draft fields each tab edits (the peak cache applies at once and is not among them).
+fn tab_fields(tab: SettingsTab) -> &'static [Field] {
+    match tab {
+        SettingsTab::Device => fields![
+            host,
+            device,
+            channels,
+            buffer_frames,
+            underrun_warning,
+            keep_alive_signal,
+            keep_alive_level
+        ],
+        SettingsTab::Routing => fields![outputs, preview_device, preview_channel],
+        SettingsTab::Show => fields![fade_all, panic_fade, go_lockout, end_warning],
+        SettingsTab::Keys => {
+            fields![keys, jump_back, jump_forward, jump_end, volume_step, pan_step, rate_step]
+        }
+        SettingsTab::Midi => fields![midi_port, msc_device, midi_out],
+        SettingsTab::Osc => fields![osc_listen, osc_hosts],
+        SettingsTab::Remote => fields![remote],
+        // Applies at once, apart from the draft.
+        SettingsTab::Library => fields![],
+        SettingsTab::Ui => fields![language, open_last, wheel, escape, focus_warning, check_updates],
+        SettingsTab::Media => fields![media_watch],
     }
 }
 
 /// The settings to send: `current` (as the backend has them) with the fields the dialog edits taken from `draft`.
 pub fn with_edits(current: &LocalSettings, draft: &LocalSettings) -> LocalSettings {
-    let mut next = fields(current);
-    let edited = fields(draft);
-    for key in SettingsTab::all().flat_map(tab_fields) {
-        if let Some(value) = edited.get(*key) {
-            next.insert((*key).to_owned(), value.clone());
-        }
+    let mut next = current.clone();
+    for field in SettingsTab::all().flat_map(tab_fields) {
+        (field.take)(&mut next, draft);
     }
-    serde_json::from_value(Value::Object(next)).unwrap_or_else(|_| current.clone())
+    next
 }
 
 /// How many fields of `draft` differ from `initial`, by tab (tabs without changes left out).
 pub fn changed_fields(draft: &LocalSettings, initial: &LocalSettings) -> Vec<(SettingsTab, usize)> {
-    let (draft, initial) = (fields(draft), fields(initial));
     SettingsTab::all()
-        .map(|tab| (tab, tab_fields(tab).iter().filter(|key| draft.get(**key) != initial.get(**key)).count()))
+        .map(|tab| (tab, tab_fields(tab).iter().filter(|field| (field.differs)(draft, initial)).count()))
         .filter(|(_, count)| *count > 0)
         .collect()
 }
@@ -130,8 +131,8 @@ mod tests {
         let draft = LocalSettings::default();
         let setup = AudioSetup::default();
         assert!(tab_problems(&view, &draft, &setup, &RemoteStatus::default()).is_empty());
-        view.audio_error = Some(Value::String("gone".into()));
-        view.midi.out_error = Some(Value::String("busy".into()));
+        view.audio_error = Some("gone".into());
+        view.midi.out_error = Some("busy".into());
         assert_eq!(
             tab_problems(&view, &draft, &setup, &RemoteStatus::default()),
             [SettingsTab::Device, SettingsTab::Midi]

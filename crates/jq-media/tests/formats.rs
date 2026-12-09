@@ -372,7 +372,7 @@ fn unsupported_formats_are_refused_by_name() {
         ("wavpack.wv", "WavPack"),
     ] {
         let file = path(file);
-        let reason = jq_i18n::detail!("media_unsupported_codec", codec = codec);
+        let reason = jq_i18n::Detail::MediaUnsupportedCodec { codec: codec.into() };
         let reasons = [
             probe_duration(&file).err().map(|e| e.reason()),
             decode_file(&file, 48_000).err().map(|e| e.reason()),

@@ -297,7 +297,7 @@ pub fn export_library(store: &Entity<Store>, id: Uuid, name: &str, window: &Wind
         };
         let written = cx.background_executor().spawn(async move { libraries.export(id, &path) }).await;
         if let Err(e) = written {
-            store.update(cx, |store, cx| store.fail(&e, cx));
+            store.update(cx, |store, cx| store.fail(e, cx));
         }
     })
     .detach();
@@ -351,7 +351,7 @@ pub fn open_library_folder(store: &Entity<Store>, cx: &mut App) {
         },
     };
     if let Err(e) = opened {
-        store.update(cx, |store, cx| store.fail(&e.into(), cx));
+        store.update(cx, |store, cx| store.fail(e, cx));
     }
 }
 

@@ -46,12 +46,7 @@ impl Prepared {
 /// revision). Fails in show mode, while cues run or files are being copied in.
 /// Blocks until done (copying may take long), so never on a UI thread or an
 /// async runtime's own threads.
-pub fn save_as(
-    backend: &Backend,
-    dir: &Path,
-    name: &str,
-    options: SaveAsOptions,
-) -> Result<serde_json::Value, Error> {
+pub fn save_as(backend: &Backend, dir: &Path, name: &str, options: SaveAsOptions) -> Result<u64, Error> {
     let (tx, rx) = mpsc::channel();
     backend.send(Request::SaveAsPlan(tx))?;
     let (media_dir, files) = rx.recv_timeout(REPLY_TIMEOUT).map_err(|_| Error::from(AppError::NoReply))??;

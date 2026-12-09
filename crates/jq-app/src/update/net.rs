@@ -5,7 +5,7 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 
 /// Where the latest release's manifest is (the Tauri builds' endpoint).
 pub const MANIFEST_URL: &str = "https://github.com/jnklman/jq-player/releases/latest/download/latest.json";
@@ -50,7 +50,7 @@ pub fn download(url: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result
     let mut response = agent().get(url).call().map_err(failed)?;
     let total = response.body().content_length();
     if total.is_some_and(|total| total > MAX_DOWNLOAD) {
-        return Err(detail!("update_too_large"));
+        return Err(Detail::UpdateTooLarge);
     }
     let mut reader = response.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
     let mut bytes = Vec::with_capacity(total.unwrap_or(0) as usize);

@@ -86,7 +86,7 @@ impl LeaveDialog {
                 match result {
                     Ok(()) => cx.emit(DismissEvent),
                     // E.g. saving failed: the show stays open.
-                    Err(e) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                    Err(e) => this.store.update(cx, |store, cx| store.fail(e, cx)),
                 }
                 cx.notify();
             });

@@ -22,11 +22,11 @@
   Multi-word abbreviations ("z. B.") take a narrow no-break space (U+202F, the character itself).
   What the backend tells the operator is typed (a kind with data) and worded by the UI, never by `t!`: notices
   (`jq_core::Notice` → `crates/jq-app/src/notices/text.rs`, which also gives the key by which a newer notice replaces
-  a shown one), command errors (`crates/jq-backend/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError`
+  a shown one), command errors (`crates/jq-core/src/error.rs` `Error`, built from `AppError`, `jq_show::ShowError`
   and `jq_core::keys::KeyError` → `crates/jq-app/src/errors.rs`; text from below as `AppError::Other`) and a cue's
   problems and timing issues in `CueInfo` (→ `crates/jq-app/src/problems.rs`). The layers below (audio, engine, media,
-  MIDI, OSC, playback, paths) report a `jq_i18n::Detail` (`detail!("kind", name = value)`, or `Detail::text` for a
-  system's error text), worded by `detail_text` in `errors.rs`; never turn one into text with `to_string`/`format!`
+  MIDI, OSC, playback, paths) report a `jq_i18n::Detail` (an enum: a variant per kind with its data, `Detail::text` for
+  a system's error text), worded by `detail_text` in `errors.rs`; never turn one into text with `to_string`/`format!`
   for the UI (their `Display` is for logs). The remote page words what reaches it (command errors, problems) the same
   way in `remote/src/lib/errors.ts` and `problems.ts`. The program's own device names are
   `SILENT_DEVICE`/`DEFAULT_DEVICE`. Backend `t!` is left only for what the UI never words (the OS, e.g. the
@@ -36,11 +36,11 @@
   (German texts live only in the catalogs and the installer).
 - The show thread and what it owns (session, request queue, libraries, web remote) are `crates/jq-backend`, which knows
   no frontend: it sends through `backend::EventSink` (jq-app's `bridge.rs` `Sink`) and gets the shared parts as
-  `backend::Services`.
+  `backend::Services`. Between it and the program go the Rust types themselves (`ShowEvent`, `RuntimeState`, `Notice`,
+  `Reply<T>`), never JSON: that is only for files, the web remote, the stored layout and library presets.
 - Division of labour: core/backend/engine (Rust) is mostly Claude's, the remote page (`remote/src`) mostly the
   user's. What the page and the remote server exchange is `remote/src/lib/api.ts` (only what the page uses); every
-  change to the remote's commands, events or the serde types it reads must be reflected there, and in jq-app's
-  `model.rs` for what the program reads.
+  change to the remote's commands, events or the serde types it reads must be reflected there.
 - Remote page styling exclusively with Tailwind CSS v4 (utility classes in the markup, no `<style>` blocks).
   Colours/fonts as theme tokens in `remote/src/styles.css` (`@theme`, the same palette as jq-app's `theme.rs`), class
   sets used more than once in `remote/src/lib/ui.ts`.
@@ -107,8 +107,8 @@
   mailbox and wakes the UI, never waiting for it). Theme tokens are `theme::color` (plus `text`, `radius`, `space`,
   `font`; jQ Sans, i.e. Inter with the symbols it lacks baked in, and JetBrains Mono are bundled in `fonts/`, OFL,
   built by `fonts/build.py` from pinned upstream releases); texts come from the UI catalogs (`t!` in `src/i18n.rs`,
-  never a hard-coded text; a key must exist in the English catalog); the data it reads are `Deserialize` structs in
-  `model.rs`, only what a region uses; panels are `panels::PanelId`, each a view on `panels::frame::PanelFrame`,
+  never a hard-coded text; a key must exist in the English catalog); the data it reads are the backend's own types,
+  named for the UI in `model.rs`; panels are `panels::PanelId`, each a view on `panels::frame::PanelFrame`,
   placed by the stored layout (`layout.rs`; `LocalSettings.layout`, only via `setLayout`); shared state is the
   `store::Store` entity, which views observe; GO and other actions are fire-and-forget (`Store::act`). One module
   per region, tests for its logic (GPUI's headless test platform checks structure, not text widths).

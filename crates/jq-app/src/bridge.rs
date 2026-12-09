@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use jq_backend::backend::{self, EventSink, Services};
+use jq_backend::backend::{self, EventSink, RuntimeState, Services, ShowEvent};
 use jq_backend::channel::Backend;
 use jq_backend::language::{self, LanguageInfo};
 use jq_backend::library::{Libraries, LibrariesView};
@@ -15,16 +15,14 @@ use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
 use jq_core::{LocalSettings, NewShowOptions, Notice, PeakCache};
-use serde_json::value::RawValue;
 
 /// What arrived since the UI last looked.
 #[derive(Default)]
 pub struct Inbox {
-    pub show: Option<Box<RawValue>>,
+    pub show: Option<ShowEvent>,
     /// The newest state and when it came, which is when it was right.
-    pub state: Option<(serde_json::Value, Instant)>,
-    /// Notices as the UI would get them (`Notice::sent`), as JSON.
-    pub notices: Vec<serde_json::Value>,
+    pub state: Option<(RuntimeState, Instant)>,
+    pub notices: Vec<Notice>,
     /// The language changed (`jq_i18n::language` has the new one).
     pub language: bool,
     /// The web remote's server and devices changed.
@@ -58,20 +56,18 @@ impl Mailbox {
 struct Sink(Arc<Mailbox>);
 
 impl EventSink for Sink {
-    fn show(&self, event: &RawValue) {
-        let owned = event.to_owned();
-        self.0.put(|inbox| inbox.show = Some(owned));
+    fn show(&self, event: ShowEvent) {
+        self.0.put(|inbox| inbox.show = Some(event));
     }
 
-    fn state(&self, state: &serde_json::Value) {
+    fn state(&self, state: &RuntimeState) {
         let at = Instant::now();
         let owned = state.clone();
         self.0.put(|inbox| inbox.state = Some((owned, at)));
     }
 
-    fn notice(&self, notice: &Notice) {
-        let sent = serde_json::to_value(notice.sent()).unwrap_or_default();
-        self.0.put(|inbox| inbox.notices.push(sent));
+    fn notice(&self, notice: Notice) {
+        self.0.put(|inbox| inbox.notices.push(notice));
     }
 
     fn language(&self, _: &LanguageInfo) {
@@ -138,10 +134,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     ));
     let notify: remote::Notify = {
         let mailbox = mailbox.clone();
-        Arc::new(move |notice: Notice| {
-            let sent = serde_json::to_value(notice.sent()).unwrap_or_default();
-            mailbox.put(|inbox| inbox.notices.push(sent));
-        })
+        Arc::new(move |notice: Notice| mailbox.put(|inbox| inbox.notices.push(notice)))
     };
     // The devices let in, kept in the config folder; changes go to the UI.
     let registry = {
@@ -181,7 +174,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
                 registry,
                 assets: Arc::new(web_asset),
                 instance: remote::clients::random_hex(8),
-                language: Arc::new(|| serde_json::to_value(language::current()).unwrap_or_default()),
+                language: Arc::new(language::current),
                 previews,
             };
             remote::Remote::new(shared, notify)
@@ -202,9 +195,8 @@ pub fn start(cli: Option<PathBuf>) -> Started {
     if let Some(path) = plan.open {
         let failed = mailbox.clone();
         let opened = startup::open(&tx, path, move |notice, path| {
-            let sent = serde_json::to_value(notice.sent()).unwrap_or_default();
             failed.put(|inbox| {
-                inbox.notices.push(sent);
+                inbox.notices.push(notice);
                 inbox.offer.get_or_insert(path);
             });
         });

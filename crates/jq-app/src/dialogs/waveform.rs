@@ -241,7 +241,7 @@ impl WaveformDialog {
                         this.commit(next, cx);
                     }
                     Ok(None) => this.store.update(cx, |store, cx| store.warn("wave.trim_silent", cx)),
-                    Err(detail) => this.store.update(cx, |store, cx| store.show_failure(detail, cx)),
+                    Err(detail) => this.store.update(cx, |store, cx| store.fail(detail, cx)),
                 }
                 cx.notify();
             });
@@ -279,7 +279,7 @@ impl WaveformDialog {
                 this.saving = false;
                 match result {
                     Some(Ok(_)) => cx.emit(DismissEvent),
-                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
                     None => {}
                 }
                 cx.notify();
@@ -994,7 +994,9 @@ mod tests {
             .insert(id, CueInfo { file_duration: Some(40.0), file_version: 1, ..CueInfo::default() });
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 8000] };
-        cx.update(|cx| Peaks::put("media", "rain.wav", 1, 8000, Load::Ready(Arc::new(peaks)), cx));
+        cx.update(|cx| {
+            Peaks::put(std::path::Path::new("media"), "rain.wav", 1, 8000, Load::Ready(Arc::new(peaks)), cx)
+        });
         let window = cx.add_window(|_, cx| WaveformDialog::new(store, WeakEntity::new_invalid(), id, cx));
         cx.update_window(window.into(), |_, window, cx| {
             // The first frame lays the timeline out, the second places what is on it.

@@ -19,7 +19,7 @@ use jq_library::Library;
 
 use super::type_icon;
 use crate::assets::Icon;
-use crate::errors::detail_text;
+use crate::errors::error_text;
 use crate::i18n::t;
 use crate::library::{Values, localized, param_values, preset_title};
 use crate::store::Store;
@@ -95,7 +95,7 @@ impl LibraryImportDialog {
                 }
                 this.read = match read {
                     Ok(inspection) => Read::Ready(Box::new(inspection)),
-                    Err(e) => Read::Failed(detail_text(&serde_json::to_value(&e).unwrap_or_default())),
+                    Err(e) => Read::Failed(error_text(&e)),
                 };
                 cx.notify();
             });
@@ -123,7 +123,8 @@ impl LibraryImportDialog {
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let done = done.await;
-            store.update(cx, |store, cx| match &done {
+            let installed = done.is_ok();
+            store.update(cx, |store, cx| match done {
                 Ok(()) => {
                     store.change_libraries(|_| Ok(()), cx);
                     store.warn_with("library.installed", vec![("name", name)], cx);
@@ -132,7 +133,7 @@ impl LibraryImportDialog {
             });
             let _ = this.update(cx, |this, cx| {
                 this.installing = false;
-                if done.is_ok() {
+                if installed {
                     cx.emit(DismissEvent);
                 }
                 cx.notify();

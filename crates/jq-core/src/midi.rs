@@ -3,7 +3,7 @@
 //! Control addresses cues by number. The port itself is opened elsewhere
 //! (`jq-midi`).
 
-use jq_i18n::{Detail, detail};
+use jq_i18n::{Detail, MidiValue};
 use jq_show::{MidiMessage, MscCommand, Show};
 use serde::{Deserialize, Serialize};
 
@@ -140,7 +140,7 @@ pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> 
             .iter()
             .find(|c| c.number.trim() == number)
             .map(|c| c.id)
-            .ok_or_else(|| detail!("midi_msc_no_cue", number = number))
+            .ok_or_else(|| Detail::MidiMscNoCue { number: number.to_owned() })
     };
     Ok(match command {
         MscIn::Go(None) => vec![Action::Go],
@@ -161,34 +161,33 @@ pub trait MidiSink: Send {
 /// Raw bytes of an outgoing message; values out of range are refused.
 pub fn encode(message: &MidiMessage) -> Result<Vec<u8>, Detail> {
     // `what`: the value's name, which the UI words.
-    let data = |v: u8, what: &str| {
-        if v < 128 { Ok(v) } else { Err(detail!("midi_out_of_range", what = what, value = v)) }
+    let data = |v: u8, what: MidiValue| {
+        if v < 128 { Ok(v) } else { Err(Detail::MidiOutOfRange { what, value: v }) }
     };
-    let channel =
-        |c: u8| if c < 16 { Ok(c) } else { Err(detail!("midi_bad_channel", channel = c as u16 + 1)) };
+    let channel = |c: u8| if c < 16 { Ok(c) } else { Err(Detail::MidiBadChannel { channel: c as u16 + 1 }) };
     Ok(match *message {
         MidiMessage::ProgramChange { channel: c, program } => {
-            vec![0xc0 | channel(c)?, data(program, "program")?]
+            vec![0xc0 | channel(c)?, data(program, MidiValue::Program)?]
         }
         MidiMessage::ControlChange { channel: c, controller, value } => {
-            vec![0xb0 | channel(c)?, data(controller, "controller")?, data(value, "value")?]
+            vec![0xb0 | channel(c)?, data(controller, MidiValue::Controller)?, data(value, MidiValue::Value)?]
         }
         MidiMessage::NoteOn { channel: c, note, velocity } => {
-            vec![0x90 | channel(c)?, data(note, "note")?, data(velocity, "velocity")?]
+            vec![0x90 | channel(c)?, data(note, MidiValue::Note)?, data(velocity, MidiValue::Velocity)?]
         }
         MidiMessage::NoteOff { channel: c, note } => {
-            vec![0x80 | channel(c)?, data(note, "note")?, 0]
+            vec![0x80 | channel(c)?, data(note, MidiValue::Note)?, 0]
         }
         MidiMessage::Msc { device, command, ref cue, ref list } => {
             let number = |text: &str| {
                 if text.chars().all(|c| c.is_ascii_digit() || c == '.') {
                     Ok(text.as_bytes().to_vec())
                 } else {
-                    Err(detail!("midi_msc_cue_digits", text = text))
+                    Err(Detail::MidiMscCueDigits { text: text.to_owned() })
                 }
             };
             // F0 7F <device> 02 <format: all types> <command> [cue [00 list]] F7
-            let mut bytes = vec![0xf0, 0x7f, data(device, "msc_device")?, 0x02, 0x7f];
+            let mut bytes = vec![0xf0, 0x7f, data(device, MidiValue::MscDevice)?, 0x02, 0x7f];
             bytes.push(match command {
                 MscCommand::Go => 0x01,
                 MscCommand::Stop => 0x02,
@@ -324,7 +323,7 @@ mod tests {
         assert_eq!(msc_actions(&show, &MscIn::AllOff), Ok(vec![Action::StopAll]));
         assert_eq!(
             msc_actions(&show, &MscIn::Go(Some("4".into()))),
-            Err(detail!("midi_msc_no_cue", number = "4"))
+            Err(Detail::MidiMscNoCue { number: "4".into() })
         );
     }
 

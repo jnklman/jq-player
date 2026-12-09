@@ -6,6 +6,7 @@
 //! regions, lines and handles. The handles are pointer only, no tab stops: the fields below set the same values.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -35,7 +36,7 @@ pub type OnExpand = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What the inspector shows the waveform of.
 #[derive(Clone)]
 pub struct Shown {
-    pub media_dir: String,
+    pub media_dir: PathBuf,
     pub file: String,
     pub version: u32,
     pub times: Times,
@@ -82,7 +83,7 @@ impl Waveform {
             self.shown.as_ref().is_some_and(|old| old.media_dir == shown.media_dir && old.file == shown.file);
         let same_version = same_file && self.shown.as_ref().is_some_and(|old| old.version == shown.version);
         // Without a media folder nothing is read ("Computing …" stays).
-        if !same_version && !shown.media_dir.is_empty() {
+        if !same_version && !shown.media_dir.as_os_str().is_empty() {
             Peaks::request(&shown.media_dir, &shown.file, shown.version, OVERVIEW_BUCKETS, !same_file, cx);
         }
         if !same_file {

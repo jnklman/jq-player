@@ -97,7 +97,7 @@ fn ask_addresses(this: &mut SettingsDialog, port: Option<u16>, cx: &mut Context<
                 Ok(found) => {
                     this.fields.remote.addresses = found.into_iter().map(Address::from).collect();
                 }
-                Err(e) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                Err(e) => this.store.update(cx, |store, cx| store.fail(e, cx)),
             }
             cx.notify();
         });
@@ -194,8 +194,7 @@ pub fn remote_tab(
     panel.description(t!("remote_tab.description"));
     panel.status(|| match (&status.error, status.listening) {
         (Some(error), _) => {
-            let notice = serde_json::to_value(error.sent()).unwrap_or_default();
-            status_bar(Status::Error, div().text_color(rgb(color::STOP_SOFT)).child(notice_text(&notice)))
+            status_bar(Status::Error, div().text_color(rgb(color::STOP_SOFT)).child(notice_text(error)))
         }
         (None, Some(port)) => status_bar(Status::Running, t!("remote_tab.listening", port = port)),
         (None, None) => status_bar(Status::Off, t!("remote_tab.not_listening")),

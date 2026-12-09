@@ -8,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 
 use crate::model::{Cue, CueId, CueKind, Show};
 
@@ -77,16 +77,16 @@ impl CopyError {
     pub fn detail(&self) -> Detail {
         match self {
             Self::Io(e) => Detail::text(e.to_string()),
-            Self::NoFileName => detail!("copy_no_file_name"),
-            Self::Cancelled => detail!("copy_cancelled"),
-            Self::Exists(path) => detail!("exists", path = path.display().to_string()),
+            Self::NoFileName => Detail::CopyNoFileName,
+            Self::Cancelled => Detail::CopyCancelled,
+            Self::Exists(path) => Detail::Exists { path: path.display().to_string() },
         }
     }
 }
 
 /// Which file, what went wrong (the UI words it).
 pub fn file_detail(path: impl std::fmt::Display, reason: Detail) -> Detail {
-    detail!("media_file", path = path.to_string(), reason = reason)
+    Detail::MediaFile { path: path.to_string(), reason: Box::new(reason) }
 }
 
 /// Copies `from` to `to` without ever leaving a partial `to`: the data goes
@@ -504,7 +504,7 @@ pub fn remove_media(media_dir: &Path, files: &[String]) -> Vec<(String, Detail)>
     for stored in files {
         let path = resolve(media_dir, stored);
         if relativize(media_dir, &path).is_none() {
-            failed.push((stored.clone(), detail!("outside_media")));
+            failed.push((stored.clone(), Detail::OutsideMedia));
             continue;
         }
         if let Err(e) = fs::remove_file(&path) {

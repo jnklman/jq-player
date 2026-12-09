@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
-use jq_backend::error::Error;
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
@@ -93,7 +92,7 @@ pub fn load_ports(cx: &mut Context<SettingsDialog>) {
                     this.fields.ports.inputs = inputs;
                     this.fields.ports.outputs = outputs;
                 }
-                Err(e) => this.store.update(cx, |store, cx| store.fail(&Error::from(e), cx)),
+                Err(e) => this.store.update(cx, |store, cx| store.fail(e, cx)),
             }
             cx.notify();
         });

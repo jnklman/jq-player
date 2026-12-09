@@ -26,7 +26,7 @@ use jq_show::{
     Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction,
     Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::backend::{CloseCheck, Request};
 use crate::error::{AppError, Error, Setting};
@@ -66,8 +66,7 @@ const MIN_LEVEL_DB: f64 = -100.0;
 const MAX_FADE: f64 = 600.0;
 
 /// Edits sent by the UI; each one is a single undo step.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[derive(Debug)]
 pub enum EditOp {
     /// Replaces the cue with the same id.
     UpdateCue {
@@ -82,9 +81,7 @@ pub enum EditOp {
     AddSounds {
         paths: Vec<PathBuf>,
         index: Option<usize>,
-        #[serde(flatten)]
         import: Import,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -94,7 +91,6 @@ pub enum EditOp {
         kind: ControlKind,
         index: Option<usize>,
         targets: Option<Vec<CueId>>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -115,10 +111,8 @@ pub enum EditOp {
     AddPreset {
         library: uuid::Uuid,
         preset: String,
-        #[serde(default)]
         params: BTreeMap<String, ParamValue>,
         index: Option<usize>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -127,7 +121,6 @@ pub enum EditOp {
     /// revision.
     ResetToPreset {
         ids: Vec<CueId>,
-        #[serde(default)]
         fields: Option<Vec<String>>,
     },
     /// Fills a preset cue in again with other parameters: the fields that
@@ -148,18 +141,15 @@ pub enum EditOp {
         id: CueId,
         library: uuid::Uuid,
         draft: jq_library::PresetDraft,
-        #[serde(default)]
         link: bool,
     },
     AddOsc {
         index: Option<usize>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
     AddMidi {
         index: Option<usize>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -167,9 +157,7 @@ pub enum EditOp {
     AddPlaylist {
         paths: Vec<PathBuf>,
         index: Option<usize>,
-        #[serde(flatten)]
         import: Import,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -177,7 +165,6 @@ pub enum EditOp {
     AddToPlaylist {
         id: CueId,
         paths: Vec<PathBuf>,
-        #[serde(flatten)]
         import: Import,
     },
     /// Gives one sound cue (or one item of a playlist) another file (stored
@@ -186,19 +173,15 @@ pub enum EditOp {
         id: CueId,
         path: PathBuf,
         /// The playlist item to replace; `None` for a sound cue.
-        #[serde(default)]
         item: Option<usize>,
         /// Title the cue after the new file, as `AddSounds` does (sound cues).
-        #[serde(default)]
         retitle: bool,
-        #[serde(flatten)]
         import: Import,
     },
     /// Replaces every use of one stored media path with the selected file.
     RelinkFile {
         old_path: String,
         path: PathBuf,
-        #[serde(flatten)]
         import: Import,
     },
     /// Replaces the show's network devices (targets of OSC cues).
@@ -211,7 +194,6 @@ pub enum EditOp {
     },
     AddWait {
         index: Option<usize>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -223,14 +205,12 @@ pub enum EditOp {
     /// `SetFile`).
     AddPlaceholder {
         index: Option<usize>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
     /// Adds a go-to cue without a target yet.
     AddGoto {
         index: Option<usize>,
-
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
@@ -279,7 +259,6 @@ pub enum EditOp {
     /// A `linked` copy is an instance of the original (not for groups).
     Duplicate {
         id: CueId,
-        #[serde(default)]
         linked: bool,
     },
     /// Links `ids` with `source`: they take its settings and keep them in
@@ -309,7 +288,6 @@ pub enum EditOp {
     /// still in the show.
     Paste {
         after: Option<CueId>,
-        #[serde(default)]
         linked: bool,
     },
     /// Deletes `ids` and inserts the clipboard where the first of them was
@@ -317,7 +295,6 @@ pub enum EditOp {
     /// `swap`: the deleted cues are on the clipboard afterwards (as by copy).
     PasteReplace {
         ids: Vec<CueId>,
-        #[serde(default)]
         swap: bool,
     },
     /// Repairs missing files with same-named files found in `dir`; files
@@ -342,19 +319,17 @@ pub enum EditOp {
 }
 
 /// How picked files are stored.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default)]
 pub struct Import {
     /// Copy files outside the media folder into it; otherwise they are
     /// linked by their absolute path.
     pub copy_outside: bool,
     /// For copied files whose name is taken by a different file, by picked
     /// path (see `check_import`). Without a choice the copy is renamed.
-    #[serde(default)]
     pub on_clash: HashMap<PathBuf, OnClash>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnClash {
     /// Copy under the next free name (`donner-2.wav`).
     Rename,
@@ -365,7 +340,7 @@ pub enum OnClash {
 }
 
 /// Files of a pick that need a question before they are added.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default)]
 pub struct ImportCheck {
     /// Picked paths outside the media folder.
     pub outside: Vec<PathBuf>,
@@ -376,7 +351,7 @@ pub struct ImportCheck {
     pub identical: Vec<PathBuf>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub struct ImportClash {
     pub path: PathBuf,
     /// Stored path of the file that has the name.
@@ -414,70 +389,72 @@ pub fn check_import(media_dir: &Path, paths: &[PathBuf]) -> Result<ImportCheck, 
 }
 
 /// Everything the UI needs to show the cue list; sent after every change.
-#[derive(Debug, Serialize)]
-pub struct ShowView<'a> {
-    pub path: &'a Path,
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ShowView {
+    /// The show file.
+    pub path: PathBuf,
     pub name: String,
+    /// The media folder, resolved.
     pub media_dir: PathBuf,
     pub media_dir_exists: bool,
-    pub show: &'a Show,
+    pub show: Show,
     pub dirty: bool,
     pub can_undo: bool,
     pub can_redo: bool,
     /// The clipboard holds cues.
     pub can_paste: bool,
-    pub audio: &'a OutputInfo,
+    pub audio: OutputInfo,
     /// Frames per callback as the device runs it; `None` before the first.
     pub audio_frames: Option<u32>,
     pub audio_error: Option<Detail>,
     /// Why the open device stopped playing; cues run silently meanwhile and
     /// the device is opened again as soon as it can be.
     pub audio_lost: Option<Detail>,
-    pub keep_alive: &'a KeepAliveState,
-    pub settings: &'a LocalSettings,
+    pub keep_alive: KeepAliveState,
+    pub settings: LocalSettings,
     pub cue_info: HashMap<CueId, CueInfo>,
     /// Time (ms since 1970) of an autosave with changes lost in a crash;
     /// the UI offers to restore or discard it.
     pub recovery: Option<u64>,
-    pub midi: MidiView<'a>,
-    pub preview: PreviewView<'a>,
+    pub midi: MidiView,
+    pub preview: PreviewView,
     /// Keys the app keeps for itself (see [`keys::fixed_keys`]).
     pub fixed_keys: Vec<Chord>,
     /// Global shortcuts of a new machine.
     pub default_keys: Vec<keys::KeyBinding>,
-    pub osc: OscView<'a>,
+    pub osc: OscView,
 }
 
-#[derive(Debug, Serialize)]
-pub struct OscView<'a> {
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct OscView {
     /// UDP port incoming OSC is received on.
     pub listening: Option<u16>,
-    pub error: Option<&'a Detail>,
+    pub error: Option<Detail>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct PreviewView<'a> {
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct PreviewView {
     /// Name of the separate preview device, if one is open.
-    pub device: Option<&'a str>,
-    pub error: Option<&'a Detail>,
+    pub device: Option<String>,
+    pub error: Option<Detail>,
     /// Like `ShowView::audio_lost`, for the preview device.
     pub lost: Option<Detail>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct MidiView<'a> {
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct MidiView {
     /// Name of the open input port.
-    pub port: Option<&'a str>,
-    pub error: Option<&'a Detail>,
+    pub port: Option<String>,
+    pub error: Option<Detail>,
     /// What waits for a MIDI control to be learned.
     pub learning: Option<LearnTarget>,
     /// Name of the open output port (for MIDI cues).
-    pub out: Option<&'a str>,
-    pub out_error: Option<&'a Detail>,
+    pub out: Option<String>,
+    pub out_error: Option<Detail>,
 }
 
 /// What the next MIDI control is learned for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LearnTarget {
     Action { action: ControlAction },
@@ -500,10 +477,10 @@ pub struct CueInfo {
     /// know to read it again.
     pub file_version: u32,
     /// Positions and fade times that do not fit the file.
-    pub timing: Vec<TimingWarning>,
+    pub timing: Vec<TimingIssue>,
     /// Per playlist item, in order: its start and end positions that do
     /// not fit its file.
-    pub item_timing: Vec<Vec<TimingWarning>>,
+    pub item_timing: Vec<Vec<TimingIssue>>,
     /// The file's length is still being read; `file_duration` and
     /// `duration` follow.
     pub probing: bool,
@@ -540,7 +517,7 @@ pub struct CueInfo {
 
 /// A cue made from a library preset, compared with the preset as installed
 /// now. Only for resetting and updating it: the cue works the same either way.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum PresetState {
     /// The library or the preset is not installed here.
@@ -558,7 +535,7 @@ pub enum PresetState {
     },
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct FileLoudness {
     /// Integrated loudness, LUFS; `None` for a silent file.
     pub lufs: Option<f64>,
@@ -650,12 +627,6 @@ pub enum CueProblem {
         item: Option<usize>,
         reason: Detail,
     },
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct TimingWarning {
-    #[serde(flatten)]
-    pub issue: TimingIssue,
 }
 
 /// A media file as last read from disk; reading happens in the background.
@@ -1202,7 +1173,7 @@ impl Session {
             match self.store_media(&path, &import, notices) {
                 Ok(Some(stored)) => changes.push((id, old, stored)),
                 Ok(None) => {}
-                Err(error) => notices.push(Notice::ImportFailed { error: error.detail() }),
+                Err(error) => notices.push(Notice::ImportFailed { error }),
             }
         }
         let mut relinked = 0;
@@ -1249,8 +1220,8 @@ impl Session {
     }
 
     /// Files being copied into the media folder, for the state event.
-    pub fn imports(&self) -> Vec<ImportState<'_>> {
-        self.copies.iter().map(|c| ImportState { file: &c.stored, progress: c.progress() }).collect()
+    pub fn imports(&self) -> Vec<ImportState> {
+        self.copies.iter().map(|c| ImportState { file: c.stored.clone(), progress: c.progress() }).collect()
     }
 
     /// The media folder and the stored paths the show may still need: as
@@ -1960,7 +1931,7 @@ impl Session {
                     let Some(mut learned) = self.editor.show().cue(cue).cloned() else { return true };
                     learned.midi_trigger = Some(event.trigger);
                     if let Err(e) = self.edit(EditOp::UpdateCue { cue: Box::new(learned) }, notices) {
-                        notices.push(Notice::LearnFailed { error: e.detail() });
+                        notices.push(Notice::LearnFailed { error: e });
                     }
                 }
             }
@@ -2467,26 +2438,31 @@ impl Session {
         }
     }
 
-    pub fn view(&self) -> ShowView<'_> {
+    /// The media folder, resolved.
+    pub fn media_dir(&self) -> PathBuf {
+        self.file.media_dir()
+    }
+
+    pub fn view(&self) -> ShowView {
         let show = self.editor.show();
         let cue_info = show.all().into_iter().filter_map(|c| Some((c.id, self.cue_info(c)?))).collect();
         let media_dir = self.file.media_dir();
         ShowView {
-            path: &self.file.path,
+            path: self.file.path.clone(),
             name: show.name.clone(),
             media_dir_exists: media_dir.is_dir(),
             media_dir,
-            show,
+            show: show.clone(),
             dirty: self.editor.is_dirty(),
             can_undo: self.editor.can_undo(),
             can_redo: self.editor.can_redo(),
             can_paste: !self.clipboard.is_empty(),
-            audio: self.output.info(),
+            audio: self.output.info().clone(),
             audio_frames: self.output.callback_frames(),
             audio_error: self.audio_error.as_ref().map(AudioError::detail),
             audio_lost: self.output.lost(),
-            keep_alive: self.keep_alive.state(),
-            settings: &self.settings,
+            keep_alive: self.keep_alive.state().clone(),
+            settings: self.settings.clone(),
             cue_info,
             recovery: self
                 .recovery
@@ -2494,19 +2470,19 @@ impl Session {
                 .map(|(_, at)| at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)),
             osc: OscView {
                 listening: self.osc_in.as_ref().map(OscListener::port),
-                error: self.osc_error.as_ref().map(|(_, error)| error),
+                error: self.osc_error.as_ref().map(|(_, error)| error.clone()),
             },
             preview: PreviewView {
-                device: self.preview_output.as_ref().map(|o| o.info().device.as_str()),
-                error: self.preview_error.as_ref(),
+                device: self.preview_output.as_ref().map(|o| o.info().device.clone()),
+                error: self.preview_error.clone(),
                 lost: self.preview_output.as_ref().and_then(AudioOutput::lost),
             },
             midi: MidiView {
-                port: self.midi.as_ref().map(MidiIn::name),
-                error: self.midi_error.as_ref(),
+                port: self.midi.as_ref().map(|midi| midi.name().to_owned()),
+                error: self.midi_error.clone(),
                 learning: self.learning,
-                out: self.midi_out_name.as_deref(),
-                out_error: self.midi_out_error.as_ref(),
+                out: self.midi_out_name.clone(),
+                out_error: self.midi_out_error.clone(),
             },
             fixed_keys: keys::fixed_keys(),
             default_keys: keys::default_keys(),
@@ -2635,7 +2611,7 @@ impl Session {
                     )
                 })
                 .sum::<Option<f64>>();
-            let item_timing = items.iter().map(|item| timing_warnings(self.timing(item))).collect();
+            let item_timing = items.iter().map(|item| self.timing(item)).collect();
             let gaps = p.gap.max(0.0) * p.items.len().saturating_sub(1) as f64;
             let duration = total.filter(|_| !p.repeat).map(|t| t + gaps);
             let missing_items = items
@@ -2683,7 +2659,7 @@ impl Session {
                 LoopMode::Forever => None,
             }
         });
-        let timing = timing_warnings(self.timing(s));
+        let timing = self.timing(s);
         Some(CueInfo {
             file_duration,
             duration,
@@ -3174,10 +3150,6 @@ fn starts_itself(show: &Show, cue: &Cue) -> bool {
         }
     }
     false
-}
-
-fn timing_warnings(issues: Vec<TimingIssue>) -> Vec<TimingWarning> {
-    issues.into_iter().map(|issue| TimingWarning { issue }).collect()
 }
 
 /// Where a sound cue ends: its end position, else its file's end (`None`
@@ -3693,10 +3665,10 @@ fn check_others(others: &OthersEffect) -> Result<(), Error> {
 }
 
 /// A file being copied into the media folder.
-#[derive(Clone, Debug, Serialize)]
-pub struct ImportState<'a> {
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ImportState {
     /// Stored path, as the cues use it.
-    pub file: &'a str,
+    pub file: String,
     /// 0…1; 0 while waiting for the copies before it.
     pub progress: f32,
 }
@@ -4321,20 +4293,6 @@ mod tests {
     }
 
     #[test]
-    fn control_ops_come_from_json() {
-        let json = r#"{"op": "add_control", "kind": "exit_loop", "index": null, "targets": null}"#;
-        assert!(matches!(
-            serde_json::from_str(json),
-            Ok(EditOp::AddControl { kind: ControlKind::ExitLoop, targets: None, group: None, .. })
-        ));
-        let json = r#"{"op": "set_cue_type", "ids": [], "kind": "start_stop"}"#;
-        assert!(matches!(
-            serde_json::from_str(json),
-            Ok(EditOp::SetCueType { kind: ControlKind::StartStop, .. })
-        ));
-    }
-
-    #[test]
     fn repeat_is_blocked_for_endless_cues_that_ignore_a_go() {
         let mut cue =
             Cue::new(CueKind::Sound(SoundCue { loop_mode: LoopMode::Forever, ..SoundCue::new("a.wav") }));
@@ -4342,45 +4300,6 @@ mod tests {
         assert!(repeat_blocked(&cue));
         cue.second_trigger = SecondTrigger::Restart;
         assert!(!repeat_blocked(&cue));
-    }
-
-    #[test]
-    fn import_choices_come_per_path() {
-        let json = r#"{"op": "add_sounds", "paths": ["/x/a.wav", "/x/b.wav"], "index": null,
-            "copy_outside": true, "on_clash": {"/x/b.wav": "use_existing"}}"#;
-        let Ok(EditOp::AddSounds { import, .. }) = serde_json::from_str(json) else { panic!() };
-        assert!(import.copy_outside);
-        assert_eq!(import.on_clash.get(Path::new("/x/b.wav")), Some(&OnClash::UseExisting));
-        assert_eq!(import.on_clash.get(Path::new("/x/a.wav")), None);
-
-        // Without choices (older UI, relink) every clash is renamed.
-        let json = r#"{"op": "add_to_playlist", "id": "67e55044-10b1-426f-9247-bb680e5fe0c8", "paths": [], "copy_outside": false}"#;
-        assert!(matches!(serde_json::from_str(json), Ok(EditOp::AddToPlaylist { .. })));
-
-        // A sound cue's file without `item`, a playlist item's with it.
-        let json = r#"{"op": "set_file", "id": "67e55044-10b1-426f-9247-bb680e5fe0c8", "path": "/x/a.wav", "copy_outside": false}"#;
-        assert!(matches!(serde_json::from_str(json), Ok(EditOp::SetFile { item: None, retitle: false, .. })));
-        let json = r#"{"op": "set_file", "id": "67e55044-10b1-426f-9247-bb680e5fe0c8", "path": "/x/a.wav", "item": 2, "copy_outside": false}"#;
-        assert!(matches!(serde_json::from_str(json), Ok(EditOp::SetFile { item: Some(2), .. })));
-        let json =
-            r#"{"op": "relink_file", "old_path": "missing.wav", "path": "/x/a.wav", "copy_outside": false}"#;
-        assert!(matches!(
-            serde_json::from_str(json),
-            Ok(EditOp::RelinkFile { old_path, .. }) if old_path == "missing.wav"
-        ));
-    }
-
-    #[test]
-    fn copies_are_unlinked_unless_asked() {
-        let id = "67e55044-10b1-426f-9247-bb680e5fe0c8";
-        let json = format!(r#"{{"op": "duplicate", "id": "{id}"}}"#);
-        assert!(matches!(serde_json::from_str(&json), Ok(EditOp::Duplicate { linked: false, .. })));
-        let json = r#"{"op": "paste", "after": null, "linked": true}"#;
-        assert!(matches!(serde_json::from_str(json), Ok(EditOp::Paste { linked: true, .. })));
-        let json = format!(r#"{{"op": "paste_replace", "ids": ["{id}"]}}"#);
-        assert!(
-            matches!(serde_json::from_str(&json), Ok(EditOp::PasteReplace { ids, swap: false }) if ids.len() == 1)
-        );
     }
 
     #[test]

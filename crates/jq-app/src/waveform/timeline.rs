@@ -7,6 +7,7 @@
 //! hand: a thumb on the hover scrollbar, dragged or moved with the keys when focused.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -52,7 +53,7 @@ pub enum TimelineEvent {
 /// What the dialog shows on the timeline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
-    pub media_dir: String,
+    pub media_dir: PathBuf,
     pub file: String,
     pub version: u32,
     /// Known length of the file, for the overview's resolution.
@@ -127,7 +128,7 @@ impl Timeline {
             let seconds = shown.file_duration.unwrap_or(600.0);
             self.buckets = (seconds * PEAKS_PER_SEC).clamp(4000.0, 200_000.0).round() as usize;
             self.tiles.reset(&shown.media_dir, &shown.file);
-            if !shown.media_dir.is_empty() {
+            if !shown.media_dir.as_os_str().is_empty() {
                 Peaks::request(&shown.media_dir, &shown.file, shown.version, self.buckets, !same_file, cx);
             }
         }

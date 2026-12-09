@@ -81,8 +81,7 @@ fn answered<T>(answer: Option<Result<T, Error>>) -> Result<T, Error> {
 
 /// A useful folder for show pickers to start in: the folder of the open show's folder where the show file is named
 /// after its folder, else the show file's folder.
-pub fn shows_dir(path: &str) -> Option<PathBuf> {
-    let path = Path::new(path);
+pub fn shows_dir(path: &Path) -> Option<PathBuf> {
     let folder = path.parent()?;
     let named_after = folder.file_name().is_some_and(|name| {
         path.file_name() == Some(format!("{}.{SHOW_FILE_EXTENSION}", name.to_string_lossy()).as_ref())
@@ -133,7 +132,7 @@ async fn replace_show(store: Entity<Store>, load: Load, cx: &mut AsyncApp) {
         return;
     }
     if let Err(e) = cx.update(|cx| load(cx)).await {
-        store.update(cx, |store, cx| store.fail(&e, cx));
+        store.update(cx, |store, cx| store.fail(e, cx));
     }
 }
 
@@ -244,7 +243,7 @@ pub fn save_show_as(
             store.update(cx, |store, cx| {
                 store.saving_as = false;
                 if let Err(e) = saved {
-                    store.fail(&e, cx);
+                    store.fail(e, cx);
                 }
                 cx.notify();
             });
@@ -276,14 +275,16 @@ pub fn quit(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
 /// Saves (only quitting if that works) or drops the autosave, then ends the program (`confirm_close`).
 fn quit_proceed(store: Entity<Store>) -> Proceed {
     Rc::new(move |save, cx| {
-        let answer = if save {
-            store.read(cx).request(Request::Save, cx)
-        } else {
-            store.read(cx).request(Request::DiscardAutosave, cx)
-        };
+        let saved = save.then(|| store.read(cx).request(Request::Save, cx));
+        let discarded = (!save).then(|| store.read(cx).request(Request::DiscardAutosave, cx));
         let store = store.clone();
         cx.spawn(async move |cx| {
-            answered(answer.await)?;
+            if let Some(saved) = saved {
+                answered(saved.await)?;
+            }
+            if let Some(discarded) = discarded {
+                answered(discarded.await)?;
+            }
             exit(&store, cx).await;
             Ok(())
         })
@@ -326,9 +327,9 @@ mod tests {
 
     #[test]
     fn show_pickers_start_beside_the_show_folder() {
-        assert_eq!(shows_dir("/shows/Hamlet/Hamlet.jqshow"), Some(PathBuf::from("/shows")));
-        assert_eq!(shows_dir("/shows/Hamlet/old.jqshow"), Some(PathBuf::from("/shows/Hamlet")));
-        assert_eq!(shows_dir(""), None);
+        assert_eq!(shows_dir(Path::new("/shows/Hamlet/Hamlet.jqshow")), Some(PathBuf::from("/shows")));
+        assert_eq!(shows_dir(Path::new("/shows/Hamlet/old.jqshow")), Some(PathBuf::from("/shows/Hamlet")));
+        assert_eq!(shows_dir(Path::new("")), None);
     }
 
     #[test]

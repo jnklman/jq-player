@@ -10,7 +10,7 @@ use jq_engine::{
     AudioBuffer, Controller, Curve, END_BLEND, Event, Held, LoopExit, LoopPass, LoopRegion, PARAM_SMOOTHING,
     Shape, VoiceId, VoiceParams, db_to_gain, gain_to_db,
 };
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 use jq_show::{
     AdvanceAt, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode, LoopLevel, LoopMode,
     OthersAction, OthersScope, PanCurve, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB,
@@ -167,7 +167,7 @@ pub enum Control {
 }
 
 /// Snapshot for the UI, sent up to 20 times a second. Bars move on between two by their `progress_per_sec`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct State {
     pub playhead: Option<CueId>,
     pub active: Vec<ActiveState>,
@@ -194,7 +194,7 @@ pub struct State {
 
 /// In whole seconds, as shown: the state only changes (and goes out to the
 /// windows and remote clients) once a second while a stopwatch runs.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct StopwatchState {
     pub id: String,
     /// Whole seconds it has run since it was last reset (rounded down).
@@ -242,14 +242,14 @@ impl Hit {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct RepeatState {
     pub done: u32,
     /// `None` = until the playhead is moved on.
     pub count: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct FollowState {
     /// Starts once `after` reaches its point.
     pub cue: CueId,
@@ -262,7 +262,7 @@ pub struct FollowState {
     pub remaining: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PreviewState {
     pub cue: CueId,
     /// `false` while the file is still being loaded.
@@ -305,6 +305,7 @@ pub struct ActiveState {
     pub progress: f32,
     /// What `progress` grows by per second as it plays now; 0 while it stands.
     pub progress_per_sec: f32,
+    /// Level as it plays now, dB; −∞ for silence (`null` in JSON).
     pub level_db: f32,
     /// Balance as it plays now (−1 … +1), also while a pan cue moves it.
     pub pan: f32,
@@ -329,7 +330,31 @@ pub struct ActiveState {
     pub loading: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+impl Default for ActiveState {
+    /// Silent, at the original rate.
+    fn default() -> Self {
+        Self {
+            cue: CueId::default(),
+            elapsed: 0.0,
+            remaining: None,
+            progress: 0.0,
+            progress_per_sec: 0.0,
+            level_db: f32::NEG_INFINITY,
+            pan: 0.0,
+            rate: 100.0,
+            transpose: 0.0,
+            looping: false,
+            item: None,
+            has_next: false,
+            pass: None,
+            loop_gap: None,
+            paused: false,
+            loading: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct PassState {
     /// From 1.
     pub pass: u32,
@@ -340,7 +365,7 @@ pub struct PassState {
 }
 
 /// The silence after a pass of a loop, before the next pass.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct LoopGapState {
     /// Seconds (real time, at the rate of now) until the next pass starts.
     pub remaining: f64,
@@ -350,7 +375,7 @@ pub struct LoopGapState {
     pub progress_per_sec: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct ItemState {
     /// Position in the playing order (shuffled or not), 0-based.
     pub index: usize,
@@ -359,7 +384,7 @@ pub struct ItemState {
     pub count: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct WaitingState {
     pub cue: CueId,
     pub remaining: f64,
@@ -368,7 +393,7 @@ pub struct WaitingState {
     pub root: CueId,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct GapState {
     pub cue: CueId,
     /// Seconds until the next item starts.
@@ -378,7 +403,7 @@ pub struct GapState {
     pub paused: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct FadingState {
     pub cue: CueId,
     pub elapsed: f64,
@@ -2320,10 +2345,10 @@ impl Runner {
     ) -> Result<(), Detail> {
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
         if self.importing.contains(&path) {
-            return Err(detail!("runner_still_copying"));
+            return Err(Detail::RunnerStillCopying);
         }
         let (buffer, loaded_now) =
-            self.cache.get_now(&path).map_err(|e| detail!("runner_file_not_loadable", error = e))?;
+            self.cache.get_now(&path).map_err(|e| Detail::RunnerFileNotLoadable { error: Box::new(e) })?;
         // Cues started directly (hotkey, OSC) cannot all be armed, so for
         // them this is only reported along with disk underruns.
         if loaded_now && (!self.is_direct_go(go) || self.settings.underrun_warning) {
@@ -3035,17 +3060,17 @@ impl Runner {
 
     /// Sends all messages of an OSC cue; stops at the first failure.
     fn send_osc(&self, cue: &jq_show::OscCue) -> Result<(), Detail> {
-        let device = cue.device.as_deref().ok_or_else(|| detail!("runner_no_osc_device"))?;
+        let device = cue.device.as_deref().ok_or(Detail::RunnerNoOscDevice)?;
         if !self.settings.osc_hosts.contains_key(device)
             && let Some(unset) =
                 self.show.devices.iter().find(|known| known.id == device && known.host.trim().is_empty())
         {
             // Added by a library preset; the operator has yet to set it.
-            return Err(detail!("runner_osc_no_address", device = unset.name));
+            return Err(Detail::RunnerOscNoAddress { device: unset.name.clone() });
         }
         let target = osc::device_target(&self.show, &self.settings, device)
-            .ok_or_else(|| detail!("runner_osc_device_missing", device = device))?;
-        let out = self.osc_out.as_ref().ok_or_else(|| detail!("runner_osc_unavailable"))?;
+            .ok_or_else(|| Detail::RunnerOscDeviceMissing { device: device.to_owned() })?;
+        let out = self.osc_out.as_ref().ok_or(Detail::RunnerOscUnavailable)?;
         for message in &cue.messages {
             out.send(&target, &osc::encode(message)?)?;
         }
@@ -3054,7 +3079,7 @@ impl Runner {
 
     /// Sends all messages of a MIDI cue; stops at the first failure.
     fn send_midi(&mut self, cue: &jq_show::MidiCue) -> Result<(), Detail> {
-        let out = self.midi_out.as_mut().ok_or_else(|| detail!("runner_no_midi_output"))?;
+        let out = self.midi_out.as_mut().ok_or(Detail::RunnerNoMidiOutput)?;
         for message in &cue.messages {
             out.send(&midi::encode(message)?)?;
         }

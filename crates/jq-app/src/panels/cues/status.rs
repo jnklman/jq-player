@@ -260,7 +260,7 @@ pub fn cue_warnings(show: &ShowModel, cue: &Cue) -> Vec<String> {
         return Vec::new();
     };
     let limits = &show.view.show.level_limits;
-    let mut warnings: Vec<String> = info.timing.iter().filter_map(timing_text).collect();
+    let mut warnings: Vec<String> = info.timing.iter().map(timing_text).collect();
     if info.missing {
         let missing = match cue.kind {
             CueKind::Group(_) => t!("status.warn.group_file_missing"),
@@ -268,7 +268,7 @@ pub fn cue_warnings(show: &ShowModel, cue: &Cue) -> Vec<String> {
         };
         warnings.insert(0, missing);
     }
-    warnings.extend(info.problems.iter().filter_map(problem_text));
+    warnings.extend(info.problems.iter().map(problem_text));
     if let Some(name) = &info.case_mismatch {
         warnings.push(t!("inspector.notice.case_mismatch", name = name));
     }
@@ -320,7 +320,7 @@ mod tests {
 
     use super::*;
     use crate::model::{Active, CueInfo, Fading, Follow, RepeatState, View};
-    use crate::problems::Timing;
+    use jq_show::TimingIssue;
 
     fn sound(file: &str) -> Cue {
         Cue::new(CueKind::Sound(SoundCue::new(file)))
@@ -394,7 +394,7 @@ mod tests {
             music.id,
             CueInfo {
                 missing: true,
-                timing: vec![Timing::EndPastFile],
+                timing: vec![TimingIssue::EndPastFile],
                 level_capped: true,
                 ..CueInfo::default()
             },
@@ -412,7 +412,7 @@ mod tests {
         assert!(chain_waiting(&state, Some(music.id), Some(next.id)));
         assert_eq!(repeat_badge(&music, &state), Some("×3".to_owned()));
         state.playhead = Some(music.id);
-        state.repeat = Some(RepeatState { done: 1 });
+        state.repeat = Some(RepeatState { done: 1, count: Some(3) });
         assert_eq!(repeat_badge(&music, &state), Some("1/3".to_owned()));
         assert_eq!(repeat_badge(&next, &state), None);
     }

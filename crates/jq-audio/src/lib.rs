@@ -12,7 +12,7 @@ use cpal::{
     StreamConfig, SupportedBufferSize,
 };
 use jq_engine::{Controller, EngineConfig, Mixer};
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 use serde::Serialize;
 
 mod com;
@@ -57,14 +57,14 @@ impl AudioError {
     pub fn detail(&self) -> Detail {
         match self {
             Self::HostUnavailable { name, available } => {
-                detail!("audio_host_unavailable", name = name, available = available)
+                Detail::AudioHostUnavailable { name: name.clone(), available: available.clone() }
             }
-            Self::NoDefaultDevice => detail!("audio_no_default_device"),
-            Self::DeviceNotFound(name) => detail!("audio_device_not_found", name = name),
-            Self::UnsupportedFormat(format) => detail!("audio_unsupported_format", format = format),
-            Self::Cpal(e) => detail!("audio_cpal", error = e.to_string()),
-            Self::Stopped => detail!("audio_stopped"),
-            Self::Channels => detail!("audio_channels"),
+            Self::NoDefaultDevice => Detail::AudioNoDefaultDevice,
+            Self::DeviceNotFound(name) => Detail::AudioDeviceNotFound { name: name.clone() },
+            Self::UnsupportedFormat(format) => Detail::AudioUnsupportedFormat { format: format.clone() },
+            Self::Cpal(e) => Detail::AudioCpal { error: e.to_string() },
+            Self::Stopped => Detail::AudioStopped,
+            Self::Channels => Detail::AudioChannels,
         }
     }
 }
@@ -109,7 +109,7 @@ pub struct OutputSpec {
     pub min_channels: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct OutputInfo {
     pub host: String,
     /// Short device name for display.
@@ -131,14 +131,14 @@ pub const SILENT_DEVICE: &str = "@silent";
 /// PipeWire's default output, which follows the system setting.
 pub const DEFAULT_DEVICE: &str = "@default";
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DefaultConfig {
     pub sample_rate: u32,
     pub channels: u16,
     pub sample_format: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DeviceInfo {
     pub id: String,
     /// Short name for display.
@@ -282,11 +282,11 @@ fn failure_code(kind: cpal::ErrorKind) -> u8 {
 
 fn failure_detail(code: u8) -> Detail {
     match code {
-        1 => detail!("audio_device_gone"),
-        2 => detail!("audio_stream_invalidated"),
-        3 => detail!("audio_host_lost"),
-        4 => detail!("audio_default_changed"),
-        _ => detail!("audio_no_data"),
+        1 => Detail::AudioDeviceGone,
+        2 => Detail::AudioStreamInvalidated,
+        3 => Detail::AudioHostLost,
+        4 => Detail::AudioDefaultChanged,
+        _ => Detail::AudioNoData,
     }
 }
 
@@ -547,7 +547,7 @@ impl AudioOutput {
         self.shared.error_budget.store(0, Ordering::Relaxed);
         let xruns = self.shared.xruns.swap(0, Ordering::Relaxed);
         if xruns > 0 {
-            errors.push(detail!("audio_xruns", count = xruns));
+            errors.push(Detail::AudioXruns { count: xruns });
         }
         errors
     }
@@ -605,13 +605,15 @@ fn supervise(
     let fall_back = |reason: u8, attempt: Option<AudioError>| {
         let text = failure_detail(reason);
         let Some(lent) = Lent::take(&home) else {
-            set_lost(&shared, Some(detail!("audio_lost_recovering", reason = text)));
+            set_lost(&shared, Some(Detail::AudioLostRecovering { reason: Box::new(text) }));
             return Link::Gone { reason };
         };
         set_lost(
             &shared,
             Some(match attempt {
-                Some(e) => detail!("audio_lost_last_attempt", reason = text, error = e.detail()),
+                Some(e) => {
+                    Detail::AudioLostLastAttempt { reason: Box::new(text), error: Box::new(e.detail()) }
+                }
                 None => text,
             }),
         );

@@ -275,8 +275,8 @@ fn binds_keys_to_actions(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, "settings-panel-keys"));
-        assert!(found(window, "shortcut-go-row") && found(window, "shortcut-focus_goto-row"));
-        assert!(!found(window, "shortcut-go-changed"));
+        assert!(found(window, "shortcut-Go-row") && found(window, "shortcut-FocusGoto-row"));
+        assert!(!found(window, "shortcut-Go-changed"));
     })
     .unwrap();
     window
@@ -292,8 +292,8 @@ fn binds_keys_to_actions(cx: &mut TestAppContext) {
         .unwrap();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(found(window, "shortcut-go-changed") && found(window, "shortcut-go-reset"));
-        assert!(found(window, "shortcut-fade_all-changed"));
+        assert!(found(window, "shortcut-Go-changed") && found(window, "shortcut-Go-reset"));
+        assert!(found(window, "shortcut-FadeAll-changed"));
         assert!(found(window, "settings-changed-keys"));
     })
     .unwrap();
@@ -307,9 +307,9 @@ fn binds_keys_to_actions(cx: &mut TestAppContext) {
         .unwrap();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(found(window, "shortcut-go-row"));
-        assert!(!found(window, "shortcut-panic-row"), "unchanged, filtered out");
-        window.click("shortcut-go-reset", cx);
+        assert!(found(window, "shortcut-Go-row"));
+        assert!(!found(window, "shortcut-Panic-row"), "unchanged, filtered out");
+        window.click("shortcut-Go-reset", cx);
         window.render_frame(cx);
         window.click("shortcuts-reset-all", cx);
     })
@@ -324,11 +324,11 @@ fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
     let (window, rx) = keys_dialog(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(found(window, "shortcut-go-unbind"), "a learned control");
-        assert!(!found(window, "shortcut-toggle_pause_cue-learn"), "keys only");
-        window.click("shortcut-go-unbind", cx);
+        assert!(found(window, "shortcut-Go-unbind"), "a learned control");
+        assert!(!found(window, "shortcut-TogglePauseCue-learn"), "keys only");
+        window.click("shortcut-Go-unbind", cx);
         // Without a MIDI input, learning is disabled.
-        window.click("shortcut-stop_all-learn", cx);
+        window.click("shortcut-StopAll-learn", cx);
     })
     .unwrap();
     let requests: Vec<Request> = rx.try_iter().collect();
@@ -349,7 +349,7 @@ fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
         .unwrap();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("shortcut-stop_all-learn", cx);
+        window.click("shortcut-StopAll-learn", cx);
     })
     .unwrap();
     let learned = rx.try_iter().any(|request| {

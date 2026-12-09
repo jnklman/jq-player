@@ -10,6 +10,7 @@ authors.workspace = true
 fastrand = "2.5.0"
 jq-engine = { path = "../jq-engine" }
 jq-i18n = { path = "../jq-i18n" }
+jq-library = { path = "../jq-library" }
 jq-media = { path = "../jq-media" }
 jq-show = { path = "../jq-show" }
 keepawake = "0.6.1"

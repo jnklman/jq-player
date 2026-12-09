@@ -246,7 +246,7 @@ mod tests {
         let (window, store, rx) = panel(cx, watches);
         store.update(cx, |store, cx| {
             store.state.stopwatches =
-                vec![WatchState { id: "show".into(), elapsed: 5.0, remaining: None, running: true }];
+                vec![WatchState { id: "show".into(), elapsed: 5, remaining: None, running: true }];
             cx.notify();
         });
         cx.update_window(window.into(), |_, window, cx| {

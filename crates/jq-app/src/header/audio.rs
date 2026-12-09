@@ -78,10 +78,9 @@ pub fn audio_status(status: AudioStatus) -> Button {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use jq_audio::OutputInfo;
 
     use super::*;
-    use crate::model::OutputInfo;
 
     fn view() -> View {
         View {
@@ -93,6 +92,7 @@ mod tests {
                 channels: 2,
                 max_channels: Some(2),
                 sample_format: "F32".into(),
+                ..OutputInfo::default()
             },
             ..View::default()
         }
@@ -111,12 +111,12 @@ mod tests {
     #[test]
     fn a_failed_or_lost_device_turns_red() {
         let mut failed = view();
-        failed.audio_error = Some(json!("busy"));
+        failed.audio_error = Some("busy".into());
         let status = AudioStatus::of(&failed);
         assert!(status.fault);
         assert_eq!(status.tip, "busy");
         let mut lost = view();
-        lost.audio_lost = Some(json!("unplugged"));
+        lost.audio_lost = Some("unplugged".into());
         let status = AudioStatus::of(&lost);
         assert!(status.fault);
         assert!(status.tip.contains("unplugged"), "{}", status.tip);

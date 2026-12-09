@@ -630,7 +630,7 @@ fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
     let info = CueInfo {
         file_duration: Some(30.0),
         missing: true,
-        timing: vec![crate::problems::Timing::EndPastFile],
+        timing: vec![jq_show::TimingIssue::EndPastFile],
         ..CueInfo::default()
     };
     let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
@@ -686,7 +686,7 @@ fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
     let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 400] };
     cx.update(|cx| {
         Peaks::put(
-            "media",
+            std::path::Path::new("media"),
             "rain.wav",
             3,
             crate::waveform::peaks::OVERVIEW_BUCKETS,
@@ -840,8 +840,11 @@ fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
 fn the_sound_tab_sets_the_level_on_the_fader_and_normalizes(cx: &mut TestAppContext) {
     let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "rate": 90.0 }));
     let id = cue.id;
-    let loudness =
-        crate::model::FileLoudness { lufs: Some(-18.0), peak_db: Some(-1.0), suggested_db: Some(-5.0) };
+    let loudness = jq_backend::session::FileLoudness {
+        lufs: Some(-18.0),
+        peak_db: Some(-1.0),
+        suggested_db: Some(-5.0),
+    };
     let info = CueInfo { loudness: vec![Some(loudness)], ..CueInfo::default() };
     let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
     select(&store, &[id], cx);

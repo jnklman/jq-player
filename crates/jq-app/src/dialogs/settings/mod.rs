@@ -152,7 +152,7 @@ impl SettingsDialog {
                     Ok(devices) => this.setup.devices = Some(devices),
                     Err(e) => {
                         this.setup.devices = None;
-                        this.store.update(cx, |store, cx| store.fail(&e, cx));
+                        this.store.update(cx, |store, cx| store.fail(e, cx));
                     }
                 }
                 cx.notify();
@@ -270,11 +270,9 @@ impl SettingsDialog {
                 }
             };
             store.update(cx, |store, cx| match answer {
-                Some(Ok(revision)) => {
-                    store.when_shown(revision.as_u64().unwrap_or_default(), settle(true), cx)
-                }
+                Some(Ok(revision)) => store.when_shown(revision, settle(true), cx),
                 Some(Err(e)) => {
-                    store.fail(&e, cx);
+                    store.fail(e, cx);
                     settle(false)(store, cx);
                 }
                 None => settle(false)(store, cx),

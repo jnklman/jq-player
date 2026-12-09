@@ -11,7 +11,7 @@ use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
-use jq_core::{Action, NewShowOptions, SelectionMode};
+use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
 use jq_show::CueId;
 
 use crate::bridge::Inbox;
@@ -49,7 +49,7 @@ pub struct Store {
     /// Where the web remote's devices are let in, given roles and removed.
     registry: Option<Registry>,
     /// Rejections of commands answered off the UI thread, until [`Store::watch_failures`] shows them.
-    failures: (async_channel::Sender<serde_json::Value>, async_channel::Receiver<serde_json::Value>),
+    failures: (async_channel::Sender<Error>, async_channel::Receiver<Error>),
     /// The cue list's selection (view state of this window).
     pub selection: Selection,
     /// Waiting for the view of the revision a command answered with.
@@ -173,7 +173,7 @@ impl Store {
                 self.library_view = Some(libraries.view());
                 cx.notify();
             }
-            Err(e) => self.fail(&e, cx),
+            Err(e) => self.fail(e, cx),
         }
     }
 
@@ -208,7 +208,7 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         if let Some(Err(e)) = self.registry.as_ref().map(change) {
-            self.fail(&e, cx);
+            self.fail(e, cx);
         }
     }
 
@@ -295,8 +295,8 @@ impl Store {
         true
     }
 
-    /// Shows a notice from the backend, as sent (`notify`); a warning goes away by itself.
-    pub fn notify(&mut self, notice: serde_json::Value, cx: &mut Context<Self>) {
+    /// Shows a notice from the backend; a warning goes away by itself.
+    pub fn notify(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let id = self.notices.notify(notice);
         self.expire(id, cx);
         cx.notify();
@@ -335,24 +335,23 @@ impl Store {
 
     /// Shows an error of the UI's own: the text of `key`, worded when drawn.
     pub fn fail_key(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        self.notices.fail_key(key);
+        self.fail_with(key, Vec::new(), cx);
+    }
+
+    /// [`Store::fail_key`] with values filled into the text.
+    pub fn fail_with(
+        &mut self,
+        key: &'static str,
+        args: Vec<(&'static str, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.notices.fail_with(key, args);
         cx.notify();
     }
 
     /// Shows the rejection of a command as an error notice (`attempt`).
-    pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
-        self.show_failure(serde_json::to_value(error).unwrap_or_default(), cx);
-    }
-
-    /// Shows a system's error text (a file picker's, say) as an error notice.
-    pub fn fail_text(&mut self, text: String, cx: &mut Context<Self>) {
-        self.show_failure(serde_json::Value::String(text), cx);
-    }
-
-    /// Shows a refusal as sent (a typed error as JSON, or a system's text) as an error notice.
-    pub fn show_failure(&mut self, error: serde_json::Value, cx: &mut Context<Self>) {
-        let id = self.notices.fail(error);
-        self.expire(id, cx);
+    pub fn fail(&mut self, error: impl Into<Error>, cx: &mut Context<Self>) {
+        self.notices.fail(error.into());
         cx.notify();
     }
 
@@ -380,7 +379,7 @@ impl Store {
         let store = store.downgrade();
         cx.spawn(async move |cx| {
             while let Ok(error) = failures.recv().await {
-                if store.update(cx, |store, cx| store.show_failure(error, cx)).is_err() {
+                if store.update(cx, |store, cx| store.fail(error, cx)).is_err() {
                     break;
                 }
             }
@@ -411,10 +410,10 @@ impl Store {
         let answer = self.request(|reply| Request::Edit(Box::new(op), reply), cx);
         cx.spawn(async move |this, cx| {
             let revision = match answer.await {
-                Some(Ok(revision)) => revision.as_u64().unwrap_or_default(),
+                Some(Ok(revision)) => revision,
                 Some(Err(e)) => {
                     let _ = this.update(cx, |store, cx| {
-                        store.fail(&e, cx);
+                        store.fail(e, cx);
                         refused(store, cx);
                     });
                     return;
@@ -525,7 +524,7 @@ impl Store {
         let failures = self.failures.0.clone();
         cx.background_executor().spawn(async move {
             if let Some(Err(e)) = answer.await {
-                let _ = failures.try_send(serde_json::to_value(&e).unwrap_or_default());
+                let _ = failures.try_send(e);
             }
         })
     }
@@ -610,7 +609,7 @@ impl Store {
         cx.background_executor()
             .spawn(async move {
                 if let Some(Err(e)) = answer.await {
-                    let _ = failures.try_send(serde_json::to_value(&e).unwrap_or_default());
+                    let _ = failures.try_send(e);
                 }
             })
             .detach();
@@ -619,17 +618,11 @@ impl Store {
     pub fn receive(&mut self, inbox: Inbox, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
         if let Some(show) = inbox.show {
-            match ShowModel::parse(show.get()) {
-                Ok(model) => self.set_show(model, cx),
-                Err(e) => eprintln!("show event: {e}"),
-            }
+            self.set_show(ShowModel::of(show), cx);
         }
         if let Some((state, at)) = inbox.state {
             let before = self.state.playhead;
-            match serde_json::from_value::<RunState>(state) {
-                Ok(state) => self.state = RunState { at: Some(at), ..state },
-                Err(e) => eprintln!("state event: {e}"),
-            }
+            self.state = RunState::new(state, at);
             let playhead = self.state.playhead;
             if let Some(playhead) = playhead
                 && Some(playhead) != before

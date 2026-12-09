@@ -1,577 +1,474 @@
-//! What the backend says went wrong, worded as the remote page words it (`remote/src/lib/errors.ts`): a command's
-//! rejection (`CommandError`) or a `Detail` of a layer below (a text of a system, shown as it is, or a message of a
-//! kind with its data). Both arrive as JSON (`{ "kind": …, …data }` or a string). A kind this UI does not know yet (a
-//! newer backend) shows as its JSON, which says the most.
+//! What went wrong, worded as the remote page words it (`remote/src/lib/errors.ts`): a command's rejection ([`Error`])
+//! or a [`Detail`] of a layer below (a text of a system, shown as it is, or a message with its data). Every kind is
+//! named here, so a new one does not compile without its text.
 
-use std::fmt::Display;
+use jq_backend::error::{AppError, Error, Setting};
+use jq_core::keys::KeyError;
+use jq_i18n::{Detail, MidiValue, RegionProblem};
+use jq_library::template::TemplateError;
+use jq_library::{CueProblem, LibraryError, ParamProblem};
+use jq_show::ShowError;
 
-use jq_show::Chord;
-use serde_json::Value;
-
-use crate::format::device_name;
-use crate::i18n::{t, translate};
+use crate::format::{device_name, number};
+use crate::i18n::t;
 use crate::keys::key_text;
-use crate::problems::{CueName, cue_name};
+use crate::problems::{action_name, cue_name};
 
-/// Kinds worded by the text `error.<kind>` without data.
-const PLAIN: &[&str] = &[
-    "no_show",
-    "no_reply",
-    "backend_locked",
-    "thread_ended",
-    "no_library_folder",
-    "library_not_found",
-    "preset_not_found",
-    "library_built_in",
-    "not_from_preset",
-    "library_not_own",
-    "show_mode_locked",
-    "media_dir_busy_cue",
-    "media_dir_busy_files",
-    "decide_recovery",
-    "media_dir_has_show",
-    "name_empty",
-    "save_as_busy_cue",
-    "save_as_busy_files",
-    "save_as_changed",
-    "convert_control_only",
-    "stopwatch_name",
-    "playlist_not_found",
-    "item_not_found",
-    "sound_not_found",
-    "file_unused",
-    "search_running",
-    "invalid_file_name",
-    "no_group_in_group",
-    "group_not_found",
-    "output_name",
-    "main_output",
-    "level_gap",
-    "next_item_playlist_only",
-    "scene_main_only",
-    "goto_top_level",
-    "others_duck",
-    "hotkey_main_only",
-    "midi_main_only",
-    "no_midi_input",
-    "jump_times",
-    "msc_device",
-    "osc_port",
-    "remote_port",
-    "channels_from_one",
-    "min_channels",
-    "settings_show_mode_locked",
-    "audio_device_busy",
-    "remote_not_allowed",
-    "remote_crashed",
-    "remote_too_many_requests",
-    "remote_name_missing",
-    "remote_bad_role",
-    "remote_unknown_client",
-    "remote_preview_busy",
-    "remote_preview_slow",
-    "preview_not_sound",
-    "update_busy",
-    "update_locked",
-    "update_installing",
-    "update_unsaved",
-    "update_none_pending",
-    "update_writes_pending",
-    "update_portable",
-    "update_rpm",
-    "update_not_bundled",
-    "update_no_download",
-    "update_bad_signature",
-    "update_wrong_format",
-    "update_package_failed",
-    "update_too_large",
-    "cue_not_found",
-    "link_needs_two",
-    "link_not_groups",
-    "link_same_type",
-    "nothing_selected",
-    "group_main_only",
-    "group_not_scenes",
-    "group_not_nested",
-    "audio_no_default_device",
-    "audio_stopped",
-    "audio_channels",
-    "audio_device_gone",
-    "audio_stream_invalidated",
-    "audio_host_lost",
-    "audio_default_changed",
-    "audio_no_data",
-    "engine_queue_full",
-    "media_no_audio_track",
-    "media_midi",
-    "media_cancelled",
-    "media_unsupported",
-    "media_corrupt",
-    "media_seek_failed",
-    "media_too_large",
-    "media_decode_error",
-    "copy_no_file_name",
-    "copy_cancelled",
-    "outside_media",
-    "runner_still_copying",
-    "runner_no_osc_device",
-    "runner_osc_unavailable",
-    "runner_no_midi_output",
-];
-
-/// Kinds worded by the text `error.<kind>` with some of their fields, under their own names.
-const WITH_FIELDS: &[(&str, &[&str])] = &[
-    ("peak_cache_not_cleared", &["error"]),
-    ("media_dir_not_found", &["path"]),
-    ("file_manager_failed", &["error"]),
-    ("library_io", &["path", "error"]),
-    ("media_dir_unreachable", &["error"]),
-    ("not_a_folder", &["path"]),
-    ("show_dir_unreachable", &["error"]),
-    ("media_dir_not_storable", &["path"]),
-    ("countdown_range", &["name"]),
-    ("stopwatch_id", &["id"]),
-    ("device_id", &["id"]),
-    ("device_address", &["name"]),
-    ("loudness_range", &["min", "max"]),
-    ("output_id", &["id"]),
-    ("level_limits", &["min", "max"]),
-    ("others_fade", &["max"]),
-    ("keep_alive_level", &["min", "max"]),
-    ("buffer_size", &["min", "max"]),
-    ("remote_bad_call", &["error"]),
-    ("file_invalid", &["path", "error"]),
-    ("file_wrong_format", &["path", "found"]),
-    ("file_too_new", &["path", "found", "current"]),
-    ("invalid_name", &["name"]),
-    ("exists", &["path"]),
-    ("audio_host_unavailable", &["name", "available"]),
-    ("audio_device_not_found", &["name"]),
-    ("audio_unsupported_format", &["format"]),
-    ("audio_cpal", &["error"]),
-    ("audio_xruns", &["count"]),
-    ("engine_sample_rate_mismatch", &["buffer", "engine"]),
-    ("engine_output_channel", &["first", "second", "channels"]),
-    ("media_unsupported_codec", &["codec"]),
-    ("media_resample_failed", &["message"]),
-    ("media_read_error", &["error"]),
-    ("midi_unavailable", &["error"]),
-    ("midi_no_input", &["name"]),
-    ("midi_input_error", &["name", "error"]),
-    ("midi_no_output", &["name"]),
-    ("midi_output_error", &["name", "error"]),
-    ("midi_msc_no_cue", &["number"]),
-    ("midi_bad_channel", &["channel"]),
-    ("midi_msc_cue_digits", &["text"]),
-    ("osc_sender_stopped", &["target"]),
-    ("osc_address_not_found", &["target"]),
-    ("osc_address_slash", &["address"]),
-    ("osc_encode_failed", &["error"]),
-    ("runner_osc_device_missing", &["device"]),
-    ("runner_osc_no_address", &["device"]),
-];
-
-/// An error's fields, read as the texts the wording needs.
-struct Fields<'a>(&'a Value);
-
-impl Fields<'_> {
-    fn value(&self, name: &str) -> &Value {
-        self.0.get(name).unwrap_or(&Value::Null)
-    }
-
-    /// A string as it is, a number as JavaScript writes it (`3`, not `3.0`).
-    fn text(&self, name: &str) -> String {
-        plain(self.value(name))
-    }
-
-    /// The text of a nested detail.
-    fn nested(&self, name: &str) -> String {
-        detail_text(self.value(name))
-    }
-
-    /// A chord's name.
-    fn key(&self, name: &str) -> String {
-        serde_json::from_value::<Chord>(self.value(name).clone())
-            .map(|chord| key_text(&chord))
-            .unwrap_or_default()
-    }
-
-    /// The global action's name, else the action itself.
-    fn action(&self, name: &str) -> String {
-        let action = self.text(name);
-        let key = format!("action.{action}");
-        let text = translate(&key, &[]);
-        if text == key { action } else { text }
-    }
-
-    /// How a cue is named: its number, else its title in quotes.
-    fn cue(&self, name: &str) -> String {
-        cue_name(&serde_json::from_value::<CueName>(self.value(name).clone()).unwrap_or_default())
+/// Why a command was refused, in the current language.
+pub fn error_text(error: &Error) -> String {
+    match error {
+        Error::App(error) => app_error_text(error),
+        Error::Show(error) => show_error_text(error),
+        Error::Keys(error) => key_error_text(error),
+        Error::Detail(detail) => detail_text(detail),
     }
 }
 
-/// A JSON value as JavaScript prints it in a template, a fraction in the current language's decimal sign.
-fn plain(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => String::new(),
-        Value::Number(number) => match number.as_f64() {
-            Some(float) if float.fract() == 0.0 && float.abs() < 1e15 => format!("{float:.0}"),
-            Some(float) => crate::format::number(float, None),
-            None => number.to_string(),
-        },
-        other => other.to_string(),
-    }
-}
-
-/// What went wrong, in the current language. A string is a system's text and stays as it is.
-pub fn detail_text(detail: &Value) -> String {
-    match detail {
-        Value::String(text) => text.clone(),
-        Value::Object(fields) if fields.get("kind").is_some_and(Value::is_string) => {
-            command_error_text(detail)
+fn app_error_text(error: &AppError) -> String {
+    use AppError as A;
+    match error {
+        A::NoShow => t!("error.no_show"),
+        A::NoReply => t!("error.no_reply"),
+        A::BackendLocked => t!("error.backend_locked"),
+        A::ThreadEnded => t!("error.thread_ended"),
+        A::WriterPanicked => t!("notice.writer_panicked"),
+        A::PeakCacheNotCleared { error } => t!("error.peak_cache_not_cleared", error = error),
+        A::MediaDirNotFound { path } => t!("error.media_dir_not_found", path = path),
+        A::FileManagerFailed { error } => t!("error.file_manager_failed", error = error),
+        A::LibraryFile { path, error } => {
+            t!("error.library_file", path = path, error = library_error_text(error))
         }
-        other => other.to_string(),
-    }
-}
-
-fn command_error_text(error: &Value) -> String {
-    let e = Fields(error);
-    let kind = e.text("kind");
-    let kind = kind.as_str();
-    let with = |key: &str, args: &[(&str, &dyn Display)]| translate(key, args);
-    if PLAIN.contains(&kind) {
-        return translate(&format!("error.{kind}"), &[]);
-    }
-    if let Some((_, names)) = WITH_FIELDS.iter().find(|(known, _)| *known == kind) {
-        let values: Vec<(&str, String)> = names.iter().map(|name| (*name, e.text(name))).collect();
-        let args: Vec<(&str, &dyn Display)> =
-            values.iter().map(|(name, text)| (*name, text as &dyn Display)).collect();
-        return translate(&format!("error.{kind}"), &args);
-    }
-    match kind {
-        "writer_panicked" => t!("notice.writer_panicked"),
-        "preview_placeholder" => t!("notice.preview_placeholder"),
-        "library_file" => {
-            t!("error.library_file", path = e.text("path"), error = library_error_text(e.value("error")))
+        A::LibraryIo { path, error } => t!("error.library_io", path = path, error = error),
+        A::NoLibraryFolder => t!("error.no_library_folder"),
+        A::LibraryNotFound => t!("error.library_not_found"),
+        A::PresetNotFound => t!("error.preset_not_found"),
+        A::LibraryBuiltIn => t!("error.library_built_in"),
+        A::Preset { error } => library_error_text(error),
+        A::NotFromPreset => t!("error.not_from_preset"),
+        A::LibraryNotOwn => t!("error.library_not_own"),
+        A::ShowModeLocked => t!("error.show_mode_locked"),
+        A::MediaDirBusyCue => t!("error.media_dir_busy_cue"),
+        A::MediaDirBusyFiles => t!("error.media_dir_busy_files"),
+        A::DecideRecovery => t!("error.decide_recovery"),
+        A::MediaDirUnreachable { error } => t!("error.media_dir_unreachable", error = error),
+        A::NotAFolder { path } => t!("error.not_a_folder", path = path),
+        A::ShowDirUnreachable { error } => t!("error.show_dir_unreachable", error = error),
+        A::MediaDirNotStorable { path } => t!("error.media_dir_not_storable", path = path),
+        A::MediaDirHasShow => t!("error.media_dir_has_show"),
+        A::NameEmpty => t!("error.name_empty"),
+        A::SaveAsBusyCue => t!("error.save_as_busy_cue"),
+        A::SaveAsBusyFiles => t!("error.save_as_busy_files"),
+        A::SaveAsChanged => t!("error.save_as_changed"),
+        A::MediaNotCopied { error } => t!("error.media_not_copied", error = detail_text(error)),
+        A::ConvertControlOnly => t!("error.convert_control_only"),
+        A::CountdownRange { name } => t!("error.countdown_range", name = name),
+        A::StopwatchId { id } => t!("error.stopwatch_id", id = id),
+        A::StopwatchName => t!("error.stopwatch_name"),
+        A::DeviceId { id } => t!("error.device_id", id = id),
+        A::DeviceAddress { name } => t!("error.device_address", name = name),
+        A::PlaylistNotFound => t!("error.playlist_not_found"),
+        A::ItemNotFound => t!("error.item_not_found"),
+        A::SoundNotFound => t!("error.sound_not_found"),
+        A::FileUnused => t!("error.file_unused"),
+        A::LoudnessRange { min, max } => {
+            t!("error.loudness_range", min = number(*min, None), max = number(*max, None))
         }
-        "preset" => library_error_text(e.value("error")),
-        "media_not_copied" => t!("error.media_not_copied", error = e.nested("error")),
-        "output_in_use" => t!("error.output_in_use", output = e.text("output"), cue = e.cue("cue")),
-        "hotkey_fixed" | "key_fixed" => t!("error.key_fixed", key = e.key("key")),
-        "hotkey_global" => t!("error.hotkey_global", key = e.key("key"), action = e.action("action")),
-        "midi_global" => t!("error.midi_global", action = e.action("action")),
-        "keyboard_only" => t!("error.keyboard_only", action = e.action("action")),
-        "setting_negative" => t!("error.setting_negative", what = setting_name(&e.text("setting"))),
-        "setting_positive" => t!("error.setting_positive", what = setting_name(&e.text("setting"))),
-        "device_too_few_channels" => t!(
-            "error.device_too_few_channels",
-            name = device_name(&e.text("name")),
-            max = e.text("max"),
-            channels = e.text("channels")
-        ),
-        "pair_missing" => {
-            let output = match e.value("output") {
-                Value::String(output) => output.clone(),
-                _ => t!("notice.preview"),
-            };
-            let key = if e.value("set").as_bool() == Some(true) {
-                "error.pair_missing_set"
+        A::SearchRunning => t!("error.search_running"),
+        A::InvalidFileName => t!("error.invalid_file_name"),
+        A::NoGroupInGroup => t!("error.no_group_in_group"),
+        A::GroupNotFound => t!("error.group_not_found"),
+        A::OutputId { id } => t!("error.output_id", id = id),
+        A::OutputName => t!("error.output_name"),
+        A::MainOutput => t!("error.main_output"),
+        A::OutputInUse { output, cue } => t!("error.output_in_use", output = output, cue = cue_name(cue)),
+        A::LevelLimits { min, max } => {
+            t!("error.level_limits", min = number(*min, None), max = number(*max, None))
+        }
+        A::LevelGap => t!("error.level_gap"),
+        A::NextItemPlaylistOnly => t!("error.next_item_playlist_only"),
+        A::SceneMainOnly => t!("error.scene_main_only"),
+        A::GotoTopLevel => t!("error.goto_top_level"),
+        A::OthersFade { max } => t!("error.others_fade", max = number(*max, None)),
+        A::OthersDuck => t!("error.others_duck"),
+        A::HotkeyMainOnly => t!("error.hotkey_main_only"),
+        A::HotkeyFixed { key } => t!("error.key_fixed", key = key_text(key)),
+        A::HotkeyGlobal { key, action } => {
+            t!("error.hotkey_global", key = key_text(key), action = action_name(*action))
+        }
+        A::MidiMainOnly => t!("error.midi_main_only"),
+        A::MidiGlobal { action } => t!("error.midi_global", action = action_name(*action)),
+        A::NoMidiInput => t!("error.no_midi_input"),
+        A::KeyboardOnly { action } => t!("error.keyboard_only", action = action_name(*action)),
+        A::SettingNegative { setting } => t!("error.setting_negative", what = setting_name(*setting)),
+        A::SettingPositive { setting } => t!("error.setting_positive", what = setting_name(*setting)),
+        A::JumpTimes => t!("error.jump_times"),
+        A::KeepAliveLevel { min, max } => {
+            t!("error.keep_alive_level", min = number(*min, None), max = number(*max, None))
+        }
+        A::MscDevice => t!("error.msc_device"),
+        A::BufferSize { min, max } => t!("error.buffer_size", min = min, max = max),
+        A::OscPort => t!("error.osc_port"),
+        A::ChannelsFromOne => t!("error.channels_from_one"),
+        A::MinChannels => t!("error.min_channels"),
+        A::SettingsShowModeLocked => t!("error.settings_show_mode_locked"),
+        A::AudioDeviceBusy => t!("error.audio_device_busy"),
+        A::DeviceTooFewChannels { name, max, channels } => {
+            t!("error.device_too_few_channels", name = device_name(name), max = max, channels = channels)
+        }
+        A::PairMissing { output, first, second, name, limit, set } => {
+            let output = output.clone().unwrap_or_else(|| t!("notice.preview"));
+            let name = device_name(name);
+            if *set {
+                t!(
+                    "error.pair_missing_set",
+                    output = output,
+                    first = first,
+                    second = second,
+                    name = name,
+                    limit = limit
+                )
             } else {
-                "error.pair_missing_has"
-            };
-            with(
-                key,
-                &[
-                    ("output", &output),
-                    ("first", &e.text("first")),
-                    ("second", &e.text("second")),
-                    ("name", &device_name(&e.text("name"))),
-                    ("limit", &e.text("limit")),
-                ],
-            )
+                t!(
+                    "error.pair_missing_has",
+                    output = output,
+                    first = first,
+                    second = second,
+                    name = name,
+                    limit = limit
+                )
+            }
         }
-        "remote_key_action" => t!("error.remote_key_action", action = e.action("action")),
-        "key_missing" => t!("error.key_missing", action = e.action("action")),
-        "key_taken" => t!("error.key_taken", key = e.key("key"), action = e.action("action")),
-        "too_many_keys" => t!("error.too_many_keys", action = e.action("action"), max = e.text("max")),
-        "file_io" => format!("{}: {}", e.text("path"), e.text("error")),
-        "update_check_failed" => t!("error.update_check_failed", error = e.nested("error")),
-        "update_install_failed" => t!("error.update_install_failed", error = e.nested("error")),
-        "audio_lost_recovering" => t!("error.audio_lost_recovering", reason = e.nested("reason")),
-        "audio_lost_last_attempt" => {
-            t!("error.audio_lost_last_attempt", reason = e.nested("reason"), error = e.nested("error"))
-        }
-        "engine_invalid_region" => {
-            let problem = translate(&format!("error.engine_region.{}", e.text("problem")), &[]);
-            t!("error.engine_invalid_region", problem = problem)
-        }
-        "media_file" => t!("error.media_file", path = e.text("path"), reason = e.nested("reason")),
-        "midi_out_of_range" => {
-            let what = translate(&format!("midi.what.{}", e.text("what")), &[]);
-            t!("error.midi_out_of_range", what = what, value = e.text("value"))
-        }
-        "runner_file_not_loadable" => t!("error.runner_file_not_loadable", error = e.nested("error")),
-        "panels_not_opened" => {
-            let panels: Vec<String> = e
-                .value("panels")
-                .as_array()
-                .map(|panels| panels.iter().map(plain).collect())
-                .unwrap_or_default();
-            t!("error.panels_not_opened", panels = panels.join(", "))
-        }
-        // A kind this UI does not know yet: its data says the most.
-        _ => error.to_string(),
+        A::RemotePort => t!("error.remote_port"),
+        A::RemoteNotAllowed => t!("error.remote_not_allowed"),
+        A::RemoteBadCall { error } => t!("error.remote_bad_call", error = error),
+        A::RemoteCrashed => t!("error.remote_crashed"),
+        A::RemoteTooManyRequests => t!("error.remote_too_many_requests"),
+        A::RemoteNameMissing => t!("error.remote_name_missing"),
+        A::RemoteBadRole => t!("error.remote_bad_role"),
+        A::RemoteUnknownClient => t!("error.remote_unknown_client"),
+        A::RemotePreviewBusy => t!("error.remote_preview_busy"),
+        A::RemotePreviewSlow => t!("error.remote_preview_slow"),
+        A::RemoteKeyAction { action } => t!("error.remote_key_action", action = action_name(*action)),
+        A::PreviewNotSound => t!("error.preview_not_sound"),
+        A::PreviewPlaceholder => t!("notice.preview_placeholder"),
+        A::UpdateCheckFailed { error } => t!("error.update_check_failed", error = detail_text(error)),
+        A::UpdateInstallFailed { error } => t!("error.update_install_failed", error = detail_text(error)),
+        A::UpdateBusy => t!("error.update_busy"),
+        A::UpdateLocked => t!("error.update_locked"),
+        A::UpdateInstalling => t!("error.update_installing"),
+        A::UpdateUnsaved => t!("error.update_unsaved"),
+        A::UpdateNonePending => t!("error.update_none_pending"),
+        A::UpdateWritesPending => t!("error.update_writes_pending"),
+        A::UpdatePortable => t!("error.update_portable"),
+        A::UpdateRpm => t!("error.update_rpm"),
+        A::UpdateNotBundled => t!("error.update_not_bundled"),
     }
 }
 
-/// The name of a checked setting (`SETTINGS`).
-fn setting_name(setting: &str) -> String {
-    translate(&format!("error.setting.{setting}"), &[])
+fn show_error_text(error: &ShowError) -> String {
+    use ShowError as S;
+    match error {
+        S::CueNotFound => t!("error.cue_not_found"),
+        S::LinkNeedsTwo => t!("error.link_needs_two"),
+        S::LinkNotGroups => t!("error.link_not_groups"),
+        S::LinkSameType => t!("error.link_same_type"),
+        S::NothingSelected => t!("error.nothing_selected"),
+        S::GroupMainOnly => t!("error.group_main_only"),
+        S::GroupNotScenes => t!("error.group_not_scenes"),
+        S::GroupNotNested => t!("error.group_not_nested"),
+        S::FileIo { path, error } => format!("{path}: {error}"),
+        S::FileInvalid { path, error } => t!("error.file_invalid", path = path, error = error),
+        S::FileWrongFormat { path, found } => t!("error.file_wrong_format", path = path, found = found),
+        S::FileTooNew { path, found, current } => {
+            t!("error.file_too_new", path = path, found = found, current = current)
+        }
+        S::InvalidName { name } => t!("error.invalid_name", name = name),
+        S::Exists { path } => t!("error.exists", path = path),
+    }
+}
+
+fn key_error_text(error: &KeyError) -> String {
+    use KeyError as K;
+    match error {
+        K::KeyMissing { action } => t!("error.key_missing", action = action_name(*action)),
+        K::KeyFixed { key } => t!("error.key_fixed", key = key_text(key)),
+        K::KeyTaken { key, action } => {
+            t!("error.key_taken", key = key_text(key), action = action_name(*action))
+        }
+        K::TooManyKeys { action, max } => t!("error.too_many_keys", action = action_name(*action), max = max),
+    }
+}
+
+/// What went wrong below, in the current language. A system's text stays as it is.
+pub fn detail_text(detail: &Detail) -> String {
+    use Detail as D;
+    match detail {
+        D::AudioHostUnavailable { name, available } => {
+            t!("error.audio_host_unavailable", name = name, available = available)
+        }
+        D::AudioNoDefaultDevice => t!("error.audio_no_default_device"),
+        D::AudioDeviceNotFound { name } => t!("error.audio_device_not_found", name = name),
+        D::AudioUnsupportedFormat { format } => t!("error.audio_unsupported_format", format = format),
+        D::AudioCpal { error } => t!("error.audio_cpal", error = error),
+        D::AudioStopped => t!("error.audio_stopped"),
+        D::AudioChannels => t!("error.audio_channels"),
+        D::AudioDeviceGone => t!("error.audio_device_gone"),
+        D::AudioStreamInvalidated => t!("error.audio_stream_invalidated"),
+        D::AudioHostLost => t!("error.audio_host_lost"),
+        D::AudioDefaultChanged => t!("error.audio_default_changed"),
+        D::AudioNoData => t!("error.audio_no_data"),
+        D::AudioXruns { count } => t!("error.audio_xruns", count = count),
+        D::AudioLostRecovering { reason } => t!("error.audio_lost_recovering", reason = detail_text(reason)),
+        D::AudioLostLastAttempt { reason, error } => {
+            t!("error.audio_lost_last_attempt", reason = detail_text(reason), error = detail_text(error))
+        }
+        D::EngineQueueFull => t!("error.engine_queue_full"),
+        D::EngineSampleRateMismatch { buffer, engine } => {
+            t!("error.engine_sample_rate_mismatch", buffer = buffer, engine = engine)
+        }
+        D::EngineInvalidRegion { problem } => {
+            t!("error.engine_invalid_region", problem = region_problem_text(*problem))
+        }
+        D::EngineOutputChannel { first, second, channels } => {
+            t!("error.engine_output_channel", first = first, second = second, channels = channels)
+        }
+        D::MediaFile { path, reason } => t!("error.media_file", path = path, reason = detail_text(reason)),
+        D::MediaNoAudioTrack => t!("error.media_no_audio_track"),
+        D::MediaUnsupportedCodec { codec } => t!("error.media_unsupported_codec", codec = codec),
+        D::MediaMidi => t!("error.media_midi"),
+        D::MediaResampleFailed { message } => t!("error.media_resample_failed", message = message),
+        D::MediaCancelled => t!("error.media_cancelled"),
+        D::MediaReadError { error } => t!("error.media_read_error", error = error),
+        D::MediaUnsupported => t!("error.media_unsupported"),
+        D::MediaCorrupt => t!("error.media_corrupt"),
+        D::MediaSeekFailed => t!("error.media_seek_failed"),
+        D::MediaTooLarge => t!("error.media_too_large"),
+        D::MediaDecodeError => t!("error.media_decode_error"),
+        D::CopyNoFileName => t!("error.copy_no_file_name"),
+        D::CopyCancelled => t!("error.copy_cancelled"),
+        D::Exists { path } => t!("error.exists", path = path),
+        D::OutsideMedia => t!("error.outside_media"),
+        D::MidiUnavailable { error } => t!("error.midi_unavailable", error = error),
+        D::MidiNoInput { name } => t!("error.midi_no_input", name = name),
+        D::MidiInputError { name, error } => t!("error.midi_input_error", name = name, error = error),
+        D::MidiNoOutput { name } => t!("error.midi_no_output", name = name),
+        D::MidiOutputError { name, error } => t!("error.midi_output_error", name = name, error = error),
+        D::MidiMscNoCue { number } => t!("error.midi_msc_no_cue", number = number),
+        D::MidiOutOfRange { what, value } => {
+            t!("error.midi_out_of_range", what = midi_value_name(*what), value = value)
+        }
+        D::MidiBadChannel { channel } => t!("error.midi_bad_channel", channel = channel),
+        D::MidiMscCueDigits { text } => t!("error.midi_msc_cue_digits", text = text),
+        D::OscSenderStopped { target } => t!("error.osc_sender_stopped", target = target),
+        D::OscAddressNotFound { target } => t!("error.osc_address_not_found", target = target),
+        D::OscAddressSlash { address } => t!("error.osc_address_slash", address = address),
+        D::OscEncodeFailed { error } => t!("error.osc_encode_failed", error = error),
+        D::RunnerStillCopying => t!("error.runner_still_copying"),
+        D::RunnerFileNotLoadable { error } => {
+            t!("error.runner_file_not_loadable", error = detail_text(error))
+        }
+        D::RunnerNoOscDevice => t!("error.runner_no_osc_device"),
+        D::RunnerOscNoAddress { device } => t!("error.runner_osc_no_address", device = device),
+        D::RunnerOscDeviceMissing { device } => t!("error.runner_osc_device_missing", device = device),
+        D::RunnerOscUnavailable => t!("error.runner_osc_unavailable"),
+        D::RunnerNoMidiOutput => t!("error.runner_no_midi_output"),
+        D::UpdateNoDownload => t!("error.update_no_download"),
+        D::UpdateBadSignature => t!("error.update_bad_signature"),
+        D::UpdateWrongFormat => t!("error.update_wrong_format"),
+        D::UpdatePackageFailed => t!("error.update_package_failed"),
+        D::UpdateTooLarge => t!("error.update_too_large"),
+        D::UpdateNotBundled => t!("error.update_not_bundled"),
+        D::Text(text) => text.clone(),
+    }
+}
+
+/// The name of a checked setting.
+fn setting_name(setting: Setting) -> String {
+    match setting {
+        Setting::FadeAll => t!("error.setting.fade_all"),
+        Setting::EndWarning => t!("error.setting.end_warning"),
+        Setting::PanicFade => t!("error.setting.panic_fade"),
+        Setting::GoLockout => t!("error.setting.go_lockout"),
+        Setting::VolumeStep => t!("error.setting.volume_step"),
+        Setting::PanStep => t!("error.setting.pan_step"),
+        Setting::RateStep => t!("error.setting.rate_step"),
+    }
+}
+
+fn region_problem_text(problem: RegionProblem) -> String {
+    match problem {
+        RegionProblem::StartAfterEnd => t!("error.engine_region.start_after_end"),
+        RegionProblem::LoopBackwards => t!("error.engine_region.loop_backwards"),
+        RegionProblem::LoopPastEnd => t!("error.engine_region.loop_past_end"),
+        RegionProblem::LoopsUnordered => t!("error.engine_region.loops_unordered"),
+        RegionProblem::MarksUnsorted => t!("error.engine_region.marks_unsorted"),
+    }
+}
+
+/// The name of a value of a MIDI message.
+fn midi_value_name(what: MidiValue) -> String {
+    match what {
+        MidiValue::Program => t!("midi.what.program"),
+        MidiValue::Controller => t!("midi.what.controller"),
+        MidiValue::Value => t!("midi.what.value"),
+        MidiValue::Note => t!("midi.what.note"),
+        MidiValue::Velocity => t!("midi.what.velocity"),
+        MidiValue::MscDevice => t!("midi.what.msc_device"),
+    }
 }
 
 /// What is wrong with a library file or a preset's parameters.
-pub fn library_error_text(error: &Value) -> String {
-    let e = Fields(error);
-    match e.text("kind").as_str() {
-        "too_large" => {
-            let megabytes =
-                (error.get("max").and_then(Value::as_f64).unwrap_or_default() / (1024.0 * 1024.0)).round();
-            t!("library_error.too_large", max = format!("{megabytes:.0}"))
+pub fn library_error_text(error: &LibraryError) -> String {
+    use LibraryError as L;
+    match error {
+        L::TooLarge { max } => {
+            t!("library_error.too_large", max = format!("{:.0}", *max as f64 / (1024.0 * 1024.0)))
         }
-        "invalid" => t!("library_error.invalid", error = e.text("error")),
-        "wrong_format" => {
-            let found = e.text("found");
-            t!("library_error.wrong_format", found = if found.is_empty() { "–".to_owned() } else { found })
+        L::Invalid { error } => t!("library_error.invalid", error = error),
+        L::WrongFormat { found } => {
+            t!("library_error.wrong_format", found = if found.is_empty() { "–" } else { found })
         }
-        "too_new" => t!("library_error.too_new", found = e.text("found"), current = e.text("current")),
-        "duplicate" => t!("library_error.duplicate", id = e.text("id")),
-        "unknown_category" => {
-            t!("library_error.unknown_category", preset = e.text("preset"), category = e.text("category"))
+        L::TooNew { found, current } => t!("library_error.too_new", found = found, current = current),
+        L::Duplicate { id, .. } => t!("library_error.duplicate", id = id),
+        L::UnknownCategory { preset, category } => {
+            t!("library_error.unknown_category", preset = preset, category = category)
         }
-        "param" => t!(
-            "library_error.param",
-            preset = e.text("preset"),
-            param = e.text("param"),
-            problem = param_problem_text(e.value("problem"))
-        ),
-        "template" => {
-            let template = Fields(e.value("error"));
-            let problem = if template.text("kind") == "syntax" {
-                template.text("text")
-            } else {
-                template.text("param")
+        L::Param { preset, param, problem } => {
+            t!("library_error.param", preset = preset, param = param, problem = param_problem_text(problem))
+        }
+        L::Template { preset, error } => {
+            let problem = match error {
+                TemplateError::Syntax { text } => text,
+                TemplateError::UnknownParam { param }
+                | TemplateError::NoLabel { param }
+                | TemplateError::NotANumber { param } => param,
             };
-            t!("library_error.template", preset = e.text("preset"), problem = problem)
+            t!("library_error.template", preset = preset, problem = problem)
         }
-        "cue" => cue_problem_text(&e.text("preset"), e.value("problem")),
-        "preset_not_found" => t!("error.preset_not_found"),
-        "no_name" => t!("library_error.no_name"),
-        "no_title" => t!("library_error.no_title", preset = e.text("preset")),
-        "draft" => t!("library_error.draft"),
-        _ => error.to_string(),
+        L::Cue { preset, problem } => cue_problem_text(preset, problem),
+        L::PresetNotFound { .. } => t!("error.preset_not_found"),
+        L::NoName => t!("library_error.no_name"),
+        L::NoTitle { preset } => t!("library_error.no_title", preset = preset),
+        L::Draft { .. } => t!("library_error.draft"),
     }
 }
 
-fn cue_problem_text(preset: &str, problem: &Value) -> String {
-    let p = Fields(problem);
-    match p.text("kind").as_str() {
-        "invalid" => t!("library_error.cue_invalid", preset = preset, error = p.text("error")),
-        "media" => t!("library_error.cue_media", preset = preset),
-        "stopwatch" => t!("library_error.cue_stopwatch", preset = preset),
-        "trigger" => t!("library_error.cue_trigger", preset = preset),
-        "outside_target" => t!("library_error.cue_outside", preset = preset),
-        "unknown_device" => t!("library_error.cue_device", preset = preset, device = p.text("device")),
-        _ => problem.to_string(),
+fn cue_problem_text(preset: &str, problem: &CueProblem) -> String {
+    match problem {
+        CueProblem::Invalid { error } => t!("library_error.cue_invalid", preset = preset, error = error),
+        CueProblem::Media => t!("library_error.cue_media", preset = preset),
+        CueProblem::Stopwatch => t!("library_error.cue_stopwatch", preset = preset),
+        CueProblem::Trigger => t!("library_error.cue_trigger", preset = preset),
+        CueProblem::OutsideTarget => t!("library_error.cue_outside", preset = preset),
+        CueProblem::UnknownDevice { device } => {
+            t!("library_error.cue_device", preset = preset, device = device)
+        }
     }
 }
 
-fn param_problem_text(problem: &Value) -> String {
-    let p = Fields(problem);
-    match p.text("kind").as_str() {
-        "range" => t!("library_error.problem.range"),
-        "map" => t!("library_error.problem.map"),
-        "pattern" => t!("library_error.problem.pattern"),
-        "choices" => t!("library_error.problem.choices"),
-        "wrong_type" => t!("library_error.problem.wrong_type"),
-        "out_of_range" => t!("library.param.range", min = p.text("min"), max = p.text("max")),
-        "required" => t!("library.param.required"),
-        "too_long" => t!("library.param.too_long", max = p.text("max")),
-        "no_match" => t!("library.param.pattern"),
-        "not_a_choice" => t!("library.param.choice"),
-        _ => problem.to_string(),
+fn param_problem_text(problem: &ParamProblem) -> String {
+    match problem {
+        ParamProblem::Range => t!("library_error.problem.range"),
+        ParamProblem::Map => t!("library_error.problem.map"),
+        ParamProblem::Pattern => t!("library_error.problem.pattern"),
+        ParamProblem::Choices => t!("library_error.problem.choices"),
+        ParamProblem::WrongType => t!("library_error.problem.wrong_type"),
+        ParamProblem::OutOfRange { min, max } => {
+            t!("library.param.range", min = number(*min, None), max = number(*max, None))
+        }
+        ParamProblem::Required => t!("library.param.required"),
+        ParamProblem::TooLong { max } => t!("library.param.too_long", max = max),
+        ParamProblem::NoMatch => t!("library.param.pattern"),
+        ParamProblem::NotAChoice => t!("library.param.choice"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use jq_i18n::Lang;
-    use serde_json::json;
+    use jq_core::CueName;
+    use jq_core::keys::ControlAction;
+    use jq_show::Chord;
 
     use super::*;
-    use crate::i18n::translate_in;
 
-    fn en(key: &str, args: &[(&str, &dyn Display)]) -> String {
-        translate_in(Lang::En, key, args)
-    }
-
-    fn key() -> Value {
-        json!({ "code": "F5", "label": "", "ctrl": false, "shift": false, "alt": false })
-    }
-
-    /// One error of every kind of the remote page's `errors.test.ts`, with its data.
-    fn every_error() -> Vec<Value> {
-        let cue = json!({ "number": "1", "title": "Rain" });
-        let error = "disk gone";
-        let mut all: Vec<Value> = PLAIN.iter().map(|kind| json!({ "kind": kind })).collect();
-        all.extend(WITH_FIELDS.iter().map(|(kind, names)| {
-            let mut fields = serde_json::Map::from_iter([("kind".to_owned(), json!(kind))]);
-            for name in *names {
-                fields.insert((*name).to_owned(), json!(if *name == "error" { error } else { "7" }));
-            }
-            Value::Object(fields)
-        }));
-        all.extend([
-            json!({ "kind": "writer_panicked" }),
-            json!({ "kind": "preview_placeholder" }),
-            json!({ "kind": "library_file", "path": "/d/x.jqlibrary", "error": { "kind": "too_new", "found": 2, "current": 1 } }),
-            json!({ "kind": "preset", "error": { "kind": "param", "preset": "p", "param": "ch", "problem": { "kind": "out_of_range", "min": 1, "max": 32 } } }),
-            json!({ "kind": "media_not_copied", "error": error }),
-            json!({ "kind": "output_in_use", "output": "Monitor", "cue": cue }),
-            json!({ "kind": "hotkey_fixed", "key": key() }),
-            json!({ "kind": "key_fixed", "key": key() }),
-            json!({ "kind": "hotkey_global", "key": key(), "action": "go" }),
-            json!({ "kind": "midi_global", "action": "stop_all" }),
-            json!({ "kind": "keyboard_only", "action": "preview" }),
-            json!({ "kind": "setting_negative", "setting": "fade_all" }),
-            json!({ "kind": "setting_positive", "setting": "rate_step" }),
-            json!({ "kind": "device_too_few_channels", "name": "AG08", "max": 8, "channels": 10 }),
-            json!({ "kind": "pair_missing", "output": null, "first": 9, "second": 10, "name": "AG08", "limit": 8, "set": false }),
-            json!({ "kind": "remote_key_action", "action": "preview" }),
-            json!({ "kind": "file_io", "path": "/a.jqshow", "error": error }),
-            json!({ "kind": "key_missing", "action": "go" }),
-            json!({ "kind": "key_taken", "key": key(), "action": "go" }),
-            json!({ "kind": "too_many_keys", "action": "go", "max": 2 }),
-            json!({ "kind": "audio_lost_recovering", "reason": { "kind": "audio_device_gone" } }),
-            json!({ "kind": "audio_lost_last_attempt", "reason": { "kind": "audio_no_data" }, "error": { "kind": "audio_device_not_found", "name": "USB" } }),
-            json!({ "kind": "engine_invalid_region", "problem": "loops_unordered" }),
-            json!({ "kind": "media_file", "path": "/m/a.wav", "reason": { "kind": "media_corrupt" } }),
-            json!({ "kind": "midi_out_of_range", "what": "velocity", "value": 200 }),
-            json!({ "kind": "runner_file_not_loadable", "error": { "kind": "media_file", "path": "/m/a.wav", "reason": "gone" } }),
-            json!({ "kind": "panels_not_opened", "panels": ["cues", "stopwatches"] }),
-        ]);
-        all
-    }
-
-    /// Every kind is worded in both languages with all its data filled in.
-    #[test]
-    fn every_error_is_worded_with_all_its_data() {
-        for error in every_error() {
-            let text = detail_text(&error);
-            assert!(
-                !text.is_empty() && !text.contains(['{', '}']) && text != error.to_string().as_str(),
-                "{error}: {text:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_lists_cover_the_catalog() {
-        // Every `error.<kind>` text of a plain kind exists.
-        for kind in PLAIN {
-            assert_ne!(
-                translate_in(Lang::En, &format!("error.{kind}"), &[]),
-                format!("error.{kind}"),
-                "{kind}"
-            );
-        }
+    fn key() -> Chord {
+        Chord::new("F5", "")
     }
 
     #[test]
     fn cues_keys_actions_numbers_and_settings_are_filled_in() {
+        let error = |error: AppError| error_text(&error.into());
         assert_eq!(
-            detail_text(&json!({ "kind": "hotkey_global", "key": key(), "action": "go" })),
+            error(AppError::HotkeyGlobal { key: key(), action: ControlAction::Go }),
             "F5 is assigned globally to “GO”"
         );
+        let cue = CueName { number: "1".into(), title: "Rain".into() };
         assert_eq!(
-            detail_text(
-                &json!({ "kind": "output_in_use", "output": "Monitor", "cue": { "number": "1", "title": "Rain" } })
-            ),
+            error(AppError::OutputInUse { output: "Monitor".into(), cue }),
             "Output “Monitor” is still used by cue 1 “Rain”"
         );
         assert_eq!(
-            detail_text(&json!({ "kind": "setting_negative", "setting": "fade_all" })),
+            error(AppError::SettingNegative { setting: Setting::FadeAll }),
             "FADE ALL time must be a number ≥ 0"
         );
+        let pair = |output: Option<&str>, limit: u16, set: bool| AppError::PairMissing {
+            output: output.map(str::to_owned),
+            first: 9,
+            second: 10,
+            name: "AG08".into(),
+            limit,
+            set,
+        };
+        assert_eq!(error(pair(None, 8, false)), "Preview: channels 9/10 do not exist, “AG08” has 8 channels");
+        assert!(error(pair(Some("A"), 1, true)).contains("is set to 1 channels"));
+        // A whole number without decimals.
+        let range = error(AppError::LoudnessRange { min: -40.0, max: -6.5 });
+        assert!(range.contains("between -40 and -6.5 LUFS"), "{range}");
         assert_eq!(
-            detail_text(
-                &json!({ "kind": "pair_missing", "output": null, "first": 9, "second": 10, "name": "AG08", "limit": 8, "set": false })
-            ),
-            "Preview: channels 9/10 do not exist, “AG08” has 8 channels"
-        );
-        assert!(detail_text(&json!({ "kind": "pair_missing", "output": "A", "first": 1, "second": 2, "name": "X", "limit": 1, "set": true })).contains("is set to 1 channels"));
-        // A whole number from Rust's f64 is written as JavaScript does.
-        assert_eq!(plain(&json!(-40.0)), "-40");
-        assert_eq!(plain(&json!(1.5)), "1.5");
-        assert_eq!(
-            detail_text(&json!({ "kind": "loudness_range", "min": -40.0, "max": -6.0 })),
-            en("error.loudness_range", &[("min", &"-40"), ("max", &"-6")])
+            error_text(&KeyError::KeyFixed { key: key() }.into()),
+            "F5 is reserved and cannot be assigned"
         );
     }
 
     #[test]
     fn nested_details_and_the_programs_own_devices() {
+        let reason = Box::new(Detail::MediaUnsupported);
         assert_eq!(
-            detail_text(
-                &json!({ "kind": "media_file", "path": "/m/a.wav", "reason": { "kind": "media_unsupported" } })
-            ),
+            detail_text(&Detail::MediaFile { path: "/m/a.wav".into(), reason }),
             "/m/a.wav: not a supported audio format"
         );
         assert_eq!(
-            detail_text(
-                &json!({ "kind": "audio_lost_recovering", "reason": { "kind": "audio_device_gone" } })
-            ),
+            detail_text(&Detail::AudioLostRecovering { reason: Box::new(Detail::AudioDeviceGone) }),
             "Device no longer available; the audio engine is being recovered"
         );
         assert_eq!(
-            detail_text(&json!({ "kind": "midi_out_of_range", "what": "velocity", "value": 200 })),
+            detail_text(&Detail::MidiOutOfRange { what: MidiValue::Velocity, value: 200 }),
             "Velocity 200 is not in 0–127"
         );
+        let name = jq_audio::DEFAULT_DEVICE.to_owned();
         assert_eq!(
-            detail_text(
-                &json!({ "kind": "device_too_few_channels", "name": "@default", "max": 2, "channels": 4 })
-            ),
+            error_text(&AppError::DeviceTooFewChannels { name, max: 2, channels: 4 }.into()),
             "“Default device” only has 2 channels, 4 are set"
-        );
-        assert_eq!(
-            detail_text(&json!({ "kind": "panels_not_opened", "panels": ["a", "b"] })),
-            en("error.panels_not_opened", &[("panels", &"a, b")])
         );
     }
 
     #[test]
-    fn what_is_no_command_error_shows_as_it_is() {
-        assert_eq!(detail_text(&json!("refused")), "refused");
-        assert_eq!(
-            detail_text(&json!({ "kind": "from_a_newer_backend", "x": 1 })),
-            r#"{"kind":"from_a_newer_backend","x":1}"#
-        );
-        assert_eq!(detail_text(&json!(5)), "5");
+    fn a_systems_text_shows_as_it_is() {
+        assert_eq!(detail_text(&Detail::text("refused")), "refused");
+        assert_eq!(error_text(&"refused".into()), "refused");
     }
 
     #[test]
     fn library_errors() {
-        let too_large = library_error_text(&json!({ "kind": "too_large", "max": 5 * 1024 * 1024 }));
-        assert!(too_large.contains('5'), "{too_large}");
-        let wrong = library_error_text(&json!({ "kind": "wrong_format", "found": "" }));
+        let too_large = library_error_text(&LibraryError::TooLarge { max: 5 * 1024 * 1024 });
+        assert!(too_large.contains("5 MB"), "{too_large}");
+        let wrong = library_error_text(&LibraryError::WrongFormat { found: String::new() });
         assert!(wrong.contains('–'), "{wrong}");
-        let template = library_error_text(
-            &json!({ "kind": "template", "preset": "p", "error": { "kind": "syntax", "text": "bad {" } }),
-        );
+        let error = TemplateError::Syntax { text: "bad {".into() };
+        let template = library_error_text(&LibraryError::Template { preset: "p".into(), error });
         assert!(template.contains("bad {"), "{template}");
-        let cue = library_error_text(
-            &json!({ "kind": "cue", "preset": "p", "problem": { "kind": "unknown_device", "device": "X32" } }),
-        );
+        let problem = CueProblem::UnknownDevice { device: "X32".into() };
+        let cue = library_error_text(&LibraryError::Cue { preset: "p".into(), problem });
         assert!(cue.contains("X32"), "{cue}");
     }
 }

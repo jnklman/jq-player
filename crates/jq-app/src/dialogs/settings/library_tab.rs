@@ -12,13 +12,14 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, Pixels, ScrollHandle, SharedString, TestSupportExt, Window,
     canvas, div, point, px, rgb,
 };
+use jq_backend::error::AppError;
 use jq_backend::library::{LibrarySummary, Source};
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel};
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
-use crate::errors::detail_text;
+use crate::errors::error_text;
 use crate::i18n::t;
 use crate::library::{
     copy_library, export_library, localized, new_library, open_library_folder, pick_library_file,
@@ -116,7 +117,7 @@ fn library_row(
     let id = |part: &str| gpui_kit::ElementId::Name(format!("library-{part}-{at}").into());
     let mut parts: Vec<AnyElement> = Vec::new();
     if let Some(error) = &library.error {
-        let error = serde_json::json!({ "kind": "library_file", "path": library.file, "error": error });
+        let error = AppError::LibraryFile { path: library.file.clone(), error: error.clone() };
         parts.push(
             div()
                 .flex()
@@ -125,7 +126,7 @@ fn library_row(
                 .text(text::XS)
                 .text_color(rgb(color::STOP_SOFT))
                 .child(div().flex_none().mt(space(0.5)).child(icon(Icon::Warning, px(14.0))))
-                .child(div().min_w_0().child(t!("library_tab.broken", error = detail_text(&error))))
+                .child(div().min_w_0().child(t!("library_tab.broken", error = error_text(&error.into()))))
                 .into_any_element(),
         );
     } else {

@@ -1,174 +1,35 @@
-//! What the backend finds wrong with a cue (`CueInfo.problems`, `timing`), worded as the remote page words it too
-//! (`remote/src/lib/problems.ts`). A kind the program does not know yet reads as `Unknown` and is left out.
+//! What the backend finds wrong with a cue (`CueInfo::problems`, `timing`), worded as the remote page words it too
+//! (`remote/src/lib/problems.ts`), and the names of cues and actions in such texts.
 
+use jq_backend::session::{CueProblem, Problem};
+use jq_core::CueName;
 use jq_core::keys::ControlAction;
-use jq_show::Chord;
-use serde::Deserialize;
-use serde_json::Value;
+use jq_show::{TimeField, TimingIssue, ValueIssue};
 
 use crate::errors::detail_text;
 use crate::format::secs;
-use crate::i18n::{t, translate};
+use crate::i18n::t;
 use crate::keys::key_text;
 
-/// `TimingIssue`: a position or fade time that does not fit the file (`index` from 0).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Timing {
-    StartPastEnd,
-    EndPastFile,
-    VampEmpty {
-        index: usize,
-    },
-    VampBeforeStart {
-        index: usize,
-    },
-    VampPastEnd {
-        index: usize,
-    },
-    VampOverlap {
-        index: usize,
-        other: usize,
-    },
-    VampCut {
-        index: usize,
-    },
-    MarkOutside {
-        index: usize,
-    },
-    MarkDuplicate {
-        index: usize,
-    },
-    FadeInTooLong,
-    EndFadeTooLong,
-    LoopOverlapCut,
-    #[serde(other)]
-    Unknown,
-}
-
-/// How a problem names a cue (`CueName`).
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct CueName {
-    pub number: String,
-    pub title: String,
-}
-
-/// `Problem`: a value issue (`ValueIssue`, `item` of a playlist from 1) or a cue problem (`CueProblem`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Problem {
-    Negative {
-        field: String,
-        item: Option<usize>,
-    },
-    PanRange {
-        item: Option<usize>,
-    },
-    RateRange {
-        item: Option<usize>,
-        min: f64,
-        max: f64,
-    },
-    TransposeRange {
-        item: Option<usize>,
-        max: f64,
-    },
-    OutputUnknown {
-        output: String,
-    },
-    NextItemOnlyPlaylist,
-    StartFromSoundOnly {
-        cue: CueName,
-    },
-    StartFromAfterEnd {
-        time: f64,
-        cue: CueName,
-        end: f64,
-    },
-    StartFromBeforeStart {
-        time: f64,
-        cue: CueName,
-        start: f64,
-    },
-    NoStopwatch,
-    StopwatchDeleted,
-    TargetDeleted,
-    TargetsDeleted {
-        gone: usize,
-        total: usize,
-    },
-    NoPrevious,
-    StartNeedsChosen,
-    OutputMissing {
-        output: String,
-    },
-    StartsItself,
-    PositionPlaylist {
-        cue: CueName,
-    },
-    PositionAfterEnd {
-        time: f64,
-        cue: CueName,
-        end: f64,
-    },
-    PositionBeforeStart {
-        time: f64,
-        cue: CueName,
-        start: f64,
-    },
-    NoMarks {
-        cue: CueName,
-    },
-    MarkMissing {
-        index: usize,
-        cue: CueName,
-        count: usize,
-    },
-    HotkeyNoKey,
-    HotkeyOutsideMain {
-        key: Chord,
-    },
-    HotkeyReserved {
-        key: Chord,
-    },
-    HotkeyTakenGlobally {
-        key: Chord,
-        action: ControlAction,
-    },
-    MidiOutsideMain,
-    MidiTakenGlobally {
-        action: ControlAction,
-    },
-    ReleaseIgnored,
-    FileUnreadable {
-        item: Option<usize>,
-        reason: Value,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-/// A timing issue's text; `None` for a kind not known here.
-pub fn timing_text(issue: &Timing) -> Option<String> {
+/// A timing issue's text.
+pub fn timing_text(issue: &TimingIssue) -> String {
     let number = |index: &usize| index + 1;
-    Some(match issue {
-        Timing::StartPastEnd => t!("timing.start_past_end"),
-        Timing::EndPastFile => t!("timing.end_past_file"),
-        Timing::VampEmpty { index } => t!("timing.vamp_empty", number = number(index)),
-        Timing::VampBeforeStart { index } => t!("timing.vamp_before_start", number = number(index)),
-        Timing::VampPastEnd { index } => t!("timing.vamp_past_end", number = number(index)),
-        Timing::VampOverlap { index, other } => {
+    match issue {
+        TimingIssue::StartPastEnd => t!("timing.start_past_end"),
+        TimingIssue::EndPastFile => t!("timing.end_past_file"),
+        TimingIssue::VampEmpty { index } => t!("timing.vamp_empty", number = number(index)),
+        TimingIssue::VampBeforeStart { index } => t!("timing.vamp_before_start", number = number(index)),
+        TimingIssue::VampPastEnd { index } => t!("timing.vamp_past_end", number = number(index)),
+        TimingIssue::VampOverlap { index, other } => {
             t!("timing.vamp_overlap", number = number(index), other = number(other))
         }
-        Timing::VampCut { index } => t!("timing.vamp_cut", number = number(index)),
-        Timing::MarkOutside { index } => t!("timing.mark_outside", number = number(index)),
-        Timing::MarkDuplicate { index } => t!("timing.mark_duplicate", number = number(index)),
-        Timing::FadeInTooLong => t!("timing.fade_in_too_long"),
-        Timing::EndFadeTooLong => t!("timing.end_fade_too_long"),
-        Timing::LoopOverlapCut => t!("timing.loop_overlap_cut"),
-        Timing::Unknown => return None,
-    })
+        TimingIssue::VampCut { index } => t!("timing.vamp_cut", number = number(index)),
+        TimingIssue::MarkOutside { index } => t!("timing.mark_outside", number = number(index)),
+        TimingIssue::MarkDuplicate { index } => t!("timing.mark_duplicate", number = number(index)),
+        TimingIssue::FadeInTooLong => t!("timing.fade_in_too_long"),
+        TimingIssue::EndFadeTooLong => t!("timing.end_fade_too_long"),
+        TimingIssue::LoopOverlapCut => t!("timing.loop_overlap_cut"),
+    }
 }
 
 /// How a cue is named: "12 „Title“", the number alone, or the title in quotes.
@@ -184,31 +45,84 @@ pub fn cue_name(cue: &CueName) -> String {
     t!("cue.quoted", title = title)
 }
 
-/// A global action's name (`action.*`).
+/// A global action's name.
 pub fn action_name(action: ControlAction) -> String {
-    match serde_json::to_value(action) {
-        Ok(Value::String(name)) => translate(&format!("action.{name}"), &[]),
-        _ => format!("{action:?}"),
+    use ControlAction as C;
+    match action {
+        C::Go => t!("action.go"),
+        C::StopAll => t!("action.stop_all"),
+        C::Panic => t!("action.panic"),
+        C::FadeAll => t!("action.fade_all"),
+        C::PauseAll => t!("action.pause_all"),
+        C::ResumeAll => t!("action.resume_all"),
+        C::TogglePauseAll => t!("action.toggle_pause_all"),
+        C::PlayheadNext => t!("action.playhead_next"),
+        C::PlayheadPrev => t!("action.playhead_prev"),
+        C::StopPreview => t!("action.stop_preview"),
+        C::Preview => t!("action.preview"),
+        C::TogglePauseCue => t!("action.toggle_pause_cue"),
+        C::StopCue => t!("action.stop_cue"),
+        C::FadeCue => t!("action.fade_cue"),
+        C::RestartCue => t!("action.restart_cue"),
+        C::ExitLoopCue => t!("action.exit_loop_cue"),
+        C::NextItem => t!("action.next_item"),
+        C::JumpBack => t!("action.jump_back"),
+        C::JumpForward => t!("action.jump_forward"),
+        C::JumpEnd => t!("action.jump_end"),
+        C::VolumeUp => t!("action.volume_up"),
+        C::VolumeDown => t!("action.volume_down"),
+        C::PanLeft => t!("action.pan_left"),
+        C::PanRight => t!("action.pan_right"),
+        C::RateUp => t!("action.rate_up"),
+        C::RateDown => t!("action.rate_down"),
+        C::FocusGoto => t!("action.focus_goto"),
     }
 }
 
-/// A problem's text; `None` for a kind not known here.
-pub fn problem_text(problem: &Problem) -> Option<String> {
-    use Problem as P;
+/// The name of a time field with a problem.
+fn field_name(field: TimeField) -> String {
+    match field {
+        TimeField::PreWait => t!("check.field.pre_wait"),
+        TimeField::FollowTime => t!("check.field.follow_time"),
+        TimeField::Start => t!("check.field.start"),
+        TimeField::FadeIn => t!("check.field.fade_in"),
+        TimeField::FadeOut => t!("check.field.fade_out"),
+        TimeField::Gap => t!("check.field.gap"),
+        TimeField::Duration => t!("check.field.duration"),
+        TimeField::FadeDuration => t!("check.field.fade_duration"),
+        TimeField::StartFrom => t!("check.field.start_from"),
+        TimeField::Crossfade => t!("check.field.crossfade"),
+        TimeField::Wait => t!("check.field.wait"),
+    }
+}
+
+/// A problem's text.
+pub fn problem_text(problem: &Problem) -> String {
+    match problem {
+        Problem::Value(issue) => value_issue_text(issue),
+        Problem::Cue(problem) => cue_problem_text(problem),
+    }
+}
+
+fn value_issue_text(issue: &ValueIssue) -> String {
+    use ValueIssue as V;
     let value = |text: String, item: &Option<usize>| match item {
         Some(item) => t!("value.item", number = item, issue = text),
         None => text,
     };
-    Some(match problem {
-        P::Negative { field, item } => {
-            let name = translate(&format!("check.field.{field}"), &[]);
-            value(t!("value.negative", name = name), item)
-        }
-        P::PanRange { item } => value(t!("value.pan_range"), item),
-        P::RateRange { item, min, max } => value(t!("value.rate_range", min = min, max = max), item),
-        P::TransposeRange { item, max } => value(t!("value.transpose_range", max = max), item),
-        P::OutputUnknown { output } => t!("value.output_unknown", output = output),
-        P::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),
+    match issue {
+        V::Negative { field, item } => value(t!("value.negative", name = field_name(*field)), item),
+        V::PanRange { item } => value(t!("value.pan_range"), item),
+        V::RateRange { item, min, max } => value(t!("value.rate_range", min = min, max = max), item),
+        V::TransposeRange { item, max } => value(t!("value.transpose_range", max = max), item),
+        V::OutputUnknown { output } => t!("value.output_unknown", output = output),
+        V::NextItemOnlyPlaylist => t!("value.next_item_only_playlist"),
+    }
+}
+
+fn cue_problem_text(problem: &CueProblem) -> String {
+    use CueProblem as P;
+    match problem {
         P::StartFromSoundOnly { cue } => t!("problem.start_from_sound_only", cue = cue_name(cue)),
         P::StartFromAfterEnd { time, cue, end } => {
             t!("problem.start_from_after_end", time = secs(*time), cue = cue_name(cue), end = secs(*end))
@@ -251,41 +165,32 @@ pub fn problem_text(problem: &Problem) -> Option<String> {
             None => t!("problem.file_unreadable", reason = detail_text(reason)),
             Some(item) => t!("problem.item_unreadable", item = item, reason = detail_text(reason)),
         },
-        P::Unknown => return None,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use jq_show::Chord;
 
     use super::*;
 
     #[test]
-    fn problems_and_timing_read_as_the_backend_sends_them() {
-        let problems: Vec<Problem> = serde_json::from_value(json!([
-            { "kind": "negative", "field": "pre_wait", "item": null },
-            { "kind": "pan_range", "item": 2 },
-            { "kind": "targets_deleted", "gone": 1, "total": 3 },
-            { "kind": "hotkey_taken_globally", "key": { "code": "KeyF", "label": "f" }, "action": "fade_all" },
-            { "kind": "file_unreadable", "item": null, "reason": "broken" },
-            { "kind": "something_new", "x": 1 },
-        ]))
-        .unwrap();
-        let texts: Vec<_> = problems.iter().map(problem_text).collect();
-        assert!(texts[0].as_ref().unwrap().contains(&t!("check.field.pre_wait")));
-        assert!(texts[1].as_ref().unwrap().contains('2'), "{texts:?}");
-        assert!(texts[2].as_ref().unwrap().contains('3'));
-        assert!(texts[3].as_ref().unwrap().contains(&t!("action.fade_all")), "{texts:?}");
-        assert!(texts[4].as_ref().unwrap().contains("broken"));
-        assert_eq!(texts[5], None);
-        assert!(texts.iter().flatten().all(|text| !text.contains('{')), "{texts:?}");
-        let timing: Vec<Timing> = serde_json::from_value(
-            json!([{ "kind": "vamp_overlap", "index": 0, "other": 1 }, { "kind": "new" }]),
-        )
-        .unwrap();
-        assert!(timing_text(&timing[0]).unwrap().contains('2'));
-        assert_eq!(timing_text(&timing[1]), None);
+    fn problems_and_timing_are_worded_with_their_data() {
+        let negative =
+            problem_text(&Problem::Value(ValueIssue::Negative { field: TimeField::PreWait, item: None }));
+        assert!(negative.contains(&t!("check.field.pre_wait")), "{negative}");
+        let pan = problem_text(&Problem::Value(ValueIssue::PanRange { item: Some(2) }));
+        assert!(pan.contains('2'), "{pan}");
+        let gone = problem_text(&Problem::Cue(CueProblem::TargetsDeleted { gone: 1, total: 3 }));
+        assert!(gone.contains('3'), "{gone}");
+        let (key, action) = (Chord::new("KeyF", "f"), ControlAction::FadeAll);
+        let taken = problem_text(&Problem::Cue(CueProblem::HotkeyTakenGlobally { key, action }));
+        assert!(taken.contains(&t!("action.fade_all")), "{taken}");
+        let reason = jq_i18n::Detail::text("broken");
+        let unreadable = problem_text(&Problem::Cue(CueProblem::FileUnreadable { item: None, reason }));
+        assert!(unreadable.contains("broken"), "{unreadable}");
+        // Counted from 1 in the text.
+        assert!(timing_text(&TimingIssue::VampOverlap { index: 0, other: 1 }).contains('2'));
     }
 
     #[test]

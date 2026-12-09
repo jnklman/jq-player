@@ -15,14 +15,13 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
-use jq_show::{CueId, LevelLimits, ShowPreset};
+use jq_show::{CueId, LevelChanges, LevelLimits, ShowPreset};
 
 use crate::assets::Icon;
 use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
-use crate::model::LevelChanges;
 use crate::show_settings::{Change, SettingsFields, SettingsOwner, heading, section};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
@@ -140,9 +139,9 @@ impl ShowMenu {
         let answer = store.read(cx).request(|reply| Request::CheckLevelLimits(limits, reply), cx);
         cx.spawn(async move |this, cx| {
             let changes = match answer.await {
-                Some(Ok(changes)) => serde_json::from_value::<LevelChanges>(changes).ok(),
+                Some(Ok(changes)) => Some(changes),
                 Some(Err(e)) => {
-                    store.update(cx, |store, cx| store.fail(&e, cx));
+                    store.update(cx, |store, cx| store.fail(e, cx));
                     None
                 }
                 None => None,
@@ -188,7 +187,7 @@ impl ShowMenu {
             let result = answer.await;
             let _ = this.update(cx, |this, cx| match result {
                 Some(Ok(_)) => cx.emit(DismissEvent),
-                Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
                 None => {}
             });
         })
@@ -258,7 +257,7 @@ impl Render for ShowMenu {
         };
         let locked = view.settings.show_mode;
         let show = view.show.clone();
-        let (name, path) = (view.name.clone(), view.path.clone());
+        let (name, path) = (view.name.clone(), view.path.display().to_string());
         let settings = ShowPreset::of(&show);
         self.fields.show(&settings, locked, window, cx);
         let typed = self.name.read(cx).value().to_string();

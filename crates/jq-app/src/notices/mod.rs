@@ -10,12 +10,13 @@ mod text;
 
 use std::time::Duration;
 
-use serde_json::Value;
+use jq_backend::error::Error;
+use jq_core::Notice;
 
 pub use layer::Notices;
 pub use text::{notice_key, notice_text};
 
-use crate::errors::detail_text;
+use crate::errors::error_text;
 
 /// How long a warning stays (`setTimeout(…, 8000)`).
 pub const WARNING_TIME: Duration = Duration::from_secs(8);
@@ -40,10 +41,10 @@ pub enum Link {
 /// What a shown notice says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
-    /// A `notice` event, as sent (`Notice::sent`).
-    Notice(Value),
-    /// A command's rejection (`CommandError`), as sent.
-    Error(Value),
+    /// From the backend.
+    Notice(Notice),
+    /// A command's rejection.
+    Error(Error),
     /// A warning or error of the UI's own (`notify({ level, message })`), by the key of its text and the values
     /// filled into it.
     Text(&'static str, Vec<(&'static str, String)>),
@@ -66,7 +67,7 @@ impl Shown {
     pub fn text(&self) -> String {
         match &self.message {
             Message::Notice(notice) => notice_text(notice),
-            Message::Error(error) => detail_text(error),
+            Message::Error(error) => error_text(error),
             Message::Text(key, args) => {
                 let args: Vec<(&str, &dyn std::fmt::Display)> =
                     args.iter().map(|(name, value)| (*name, value as &dyn std::fmt::Display)).collect();
@@ -89,10 +90,10 @@ impl Shelf {
     }
 
     /// Shows a notice in place of one with the same key (`notify`); the id it got.
-    pub fn notify(&mut self, notice: Value) -> u64 {
-        let level = match notice.get("level").and_then(Value::as_str) {
-            Some("warning") => Level::Warning,
-            _ => Level::Error,
+    pub fn notify(&mut self, notice: Notice) -> u64 {
+        let level = match notice.level() {
+            jq_core::Level::Warning => Level::Warning,
+            jq_core::Level::Error => Level::Error,
         };
         let key = notice_key(&notice);
         self.show(level, key, Message::Notice(notice))
@@ -105,8 +106,7 @@ impl Shelf {
 
     /// [`Shelf::warn`] with values filled into the text; the same text again takes its place.
     pub fn warn_with(&mut self, key: &'static str, args: Vec<(&'static str, String)>) -> u64 {
-        let id = args.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join(",");
-        self.show(Level::Warning, format!("text:{key}:{id}"), Message::Text(key, args))
+        self.show_text(Level::Warning, key, args)
     }
 
     /// Shows an info notice of the UI's own, the text of `key` with `args` and a link labelled by the text of
@@ -124,19 +124,19 @@ impl Shelf {
         id
     }
 
-    /// Shows an error of the UI's own, the text of `key` (the same one again takes its place).
-    pub fn fail_key(&mut self, key: &'static str) -> u64 {
-        self.show(Level::Error, format!("text:{key}:"), Message::Text(key, Vec::new()))
+    /// Shows an error of the UI's own, the text of `key` with `args`; the same text again takes its place.
+    pub fn fail_with(&mut self, key: &'static str, args: Vec<(&'static str, String)>) -> u64 {
+        self.show_text(Level::Error, key, args)
     }
 
-    /// Shows the rejection of a command (`attempt`'s `show`).
-    pub fn fail(&mut self, error: Value) -> u64 {
-        // A typed error is replaced by the same one again; a text (a system's) by the same text.
-        let key = match &error {
-            Value::Object(_) => format!("error:{error}"),
-            other => format!("text:{}", other.as_str().map_or_else(|| other.to_string(), str::to_owned)),
-        };
-        self.show(Level::Error, key, Message::Error(error))
+    fn show_text(&mut self, level: Level, key: &'static str, args: Vec<(&'static str, String)>) -> u64 {
+        let id = args.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join(",");
+        self.show(level, format!("text:{key}:{id}"), Message::Text(key, args))
+    }
+
+    /// Shows the rejection of a command (`attempt`'s `show`); the same one again takes its place.
+    pub fn fail(&mut self, error: Error) -> u64 {
+        self.show(Level::Error, format!("error:{error:?}"), Message::Error(error))
     }
 
     fn show(&mut self, level: Level, key: String, message: Message) -> u64 {
@@ -156,24 +156,24 @@ impl Shelf {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use jq_backend::error::AppError;
 
     use super::*;
 
-    fn warning(file: &str) -> Value {
-        json!({ "level": "warning", "kind": "file_missing", "file": file })
+    fn warning(file: &str) -> Notice {
+        Notice::FileMissing { file: file.into() }
     }
 
     #[test]
     fn a_newer_notice_with_the_same_key_replaces_the_shown_one() {
         let mut shelf = Shelf::default();
         shelf.notify(warning("a.wav"));
-        shelf.notify(json!({ "level": "warning", "kind": "file_back", "file": "a.wav" }));
+        shelf.notify(Notice::FileBack { file: "a.wav".into() });
         assert_eq!(shelf.shown().len(), 1);
         shelf.notify(warning("b.wav"));
         assert_eq!(shelf.shown().len(), 2);
-        let id = shelf.notify(json!({ "level": "error", "kind": "too_many_voices" }));
-        shelf.notify(json!({ "level": "error", "kind": "too_many_voices" }));
+        let id = shelf.notify(Notice::TooManyVoices);
+        shelf.notify(Notice::TooManyVoices);
         assert_eq!(shelf.shown().len(), 3);
         assert_ne!(shelf.shown().last().map(|notice| notice.id), Some(id));
     }
@@ -193,7 +193,7 @@ mod tests {
     fn levels_and_dismissal() {
         let mut shelf = Shelf::default();
         let id = shelf.notify(warning("a.wav"));
-        let failed = shelf.fail(json!({ "kind": "no_show" }));
+        let failed = shelf.fail(AppError::NoShow.into());
         assert_eq!(shelf.shown()[0].level, Level::Warning);
         assert_eq!(shelf.shown()[1].level, Level::Error);
         assert_eq!(shelf.shown()[1].text(), crate::i18n::translate("error.no_show", &[]));

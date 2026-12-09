@@ -124,7 +124,7 @@ impl Cue {
 }
 
 /// What [`Show::clamp_levels`] changed (cues inside groups by their own id).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LevelChanges {
     /// Lowered (or raised, if they played capped at a lower maximum before)
     /// to the new maximum.

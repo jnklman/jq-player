@@ -157,12 +157,8 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
         tab: Some(tab),
         field: Some(field),
     };
-    let mut notices: Vec<Notice> = info
-        .problems
-        .iter()
-        .filter_map(problem_text)
-        .map(|text| Notice { text, tab: None, field: None })
-        .collect();
+    let mut notices: Vec<Notice> =
+        info.problems.iter().map(problem_text).map(|text| Notice { text, tab: None, field: None }).collect();
     if info.missing {
         notices.push(at(t!("inspector.notice.missing"), InspectorTab::Main, "file"));
     }
@@ -170,9 +166,7 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
         notices.push(at(t!("inspector.notice.case_mismatch", name = name), InspectorTab::Main, "file"));
     }
     for issue in &info.timing {
-        if let Some(text) = timing_text(issue) {
-            notices.push(at(text, InspectorTab::Main, "range"));
-        }
+        notices.push(at(timing_text(issue), InspectorTab::Main, "range"));
     }
     if info.normalize_stale {
         notices.push(at(t!("inspector.notice.normalize_stale"), InspectorTab::Sound, "normalize"));
@@ -330,7 +324,7 @@ mod tests {
     use jq_show::{GroupCue, SceneCue, WaitCue};
 
     use super::*;
-    use crate::problems::Timing;
+    use jq_show::TimingIssue;
 
     fn cue(kind: CueKind) -> Cue {
         Cue::new(kind)
@@ -396,7 +390,7 @@ mod tests {
     fn notices_point_to_their_tab_and_field() {
         let info = CueInfo {
             missing: true,
-            timing: vec![Timing::FadeInTooLong],
+            timing: vec![TimingIssue::FadeInTooLong],
             level_capped: true,
             repeat_blocked: true,
             target_missing: true,

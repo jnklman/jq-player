@@ -95,7 +95,7 @@ pub fn count_line(state: &RunState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Item;
+    use jq_core::ItemState;
 
     #[test]
     fn empty_without_anything_running() {
@@ -113,7 +113,12 @@ mod tests {
         let follow = |cue, after, root| Follow { cue, after, root, paused: false, remaining: Some(1.0) };
         let state = RunState {
             active: vec![Active { cue: a, ..Active::default() }, Active { cue: b, ..Active::default() }],
-            gaps: vec![Gap { cue: p, remaining: 1.0, next: Item { index: 1, count: 2 }, paused: false }],
+            gaps: vec![Gap {
+                cue: p,
+                remaining: 1.0,
+                next: ItemState { index: 1, file: 1, count: 2 },
+                paused: false,
+            }],
             waiting: vec![waiting(a2, a), waiting(own, own), waiting(orphan, gone)],
             following: vec![
                 follow(f1, x, a),

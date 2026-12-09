@@ -22,7 +22,7 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::assets::{APP_ICON, Icon};
-use crate::errors::detail_text;
+use crate::errors::error_text;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, space, text};
@@ -187,7 +187,7 @@ impl AboutDialog {
                 false,
             ),
             UpdateState::Failed(error) => {
-                (icon(Icon::Warning, px(16.0)).into_any_element(), detail_text(error), true)
+                (icon(Icon::Warning, px(16.0)).into_any_element(), error_text(error), true)
             }
         };
         let (foreground, border) =

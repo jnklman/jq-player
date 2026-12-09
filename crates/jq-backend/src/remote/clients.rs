@@ -61,7 +61,7 @@ impl StoredClient {
 }
 
 /// A device as the host's settings list it (the `remote` event).
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ClientInfo {
     pub id: String,
     pub name: String,
@@ -84,7 +84,7 @@ pub struct ClientInfo {
 
 /// The server's state and the devices, for the host (`remote` event and
 /// `get_remote`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RemoteStatus {
     /// Port the server listens on; `None` = off.
     pub listening: Option<u16>,

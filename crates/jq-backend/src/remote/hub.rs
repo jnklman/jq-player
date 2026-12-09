@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use serde_json::value::RawValue;
 use tokio::sync::watch;
 
 use super::protocol;
@@ -36,14 +35,14 @@ impl Default for Hub {
 }
 
 impl Hub {
-    /// The runtime state, as the program gets it (up to 20 times a second).
+    /// The runtime state (up to 20 times a second).
     pub fn state(&self, state: &impl Serialize) {
         feed(&self.0.state, EVENT_STATE, || serde_json::to_string(state).ok());
     }
 
-    /// A show event, serialized once already for the program.
-    pub fn show(&self, event: &RawValue) {
-        feed(&self.0.show, EVENT_SHOW, || Some(event.get().to_owned()));
+    /// The show view with its revision.
+    pub fn show(&self, event: &impl Serialize) {
+        feed(&self.0.show, EVENT_SHOW, || serde_json::to_string(event).ok());
     }
 
     pub fn language(&self, info: &impl Serialize) {
@@ -88,6 +87,7 @@ mod tests {
         }
         let hub = Hub::default();
         hub.state(&Panics);
+        hub.show(&Panics);
         assert!(hub.subscribe().state.borrow().is_none());
     }
 

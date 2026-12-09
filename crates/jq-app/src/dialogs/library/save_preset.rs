@@ -525,7 +525,7 @@ impl SavePresetDialog {
                         });
                         cx.emit(DismissEvent);
                     }
-                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
                     None => {}
                 }
                 cx.notify();
@@ -981,7 +981,7 @@ mod tests {
         assert_eq!(draft.params[0].param.id, "ch");
         assert_eq!(draft.params[0].targets[0].pointer, "/messages/0/address");
         assert_eq!(draft.params[0].targets[0].segment, Some(2));
-        reply.send(Ok(serde_json::json!(1))).unwrap();
+        reply.send(Ok(1)).unwrap();
         cx.executor().allow_parking();
         for _ in 0..50 {
             cx.run_until_parked();

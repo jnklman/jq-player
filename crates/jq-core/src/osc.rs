@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 use jq_show::{OscArg, OscMessage, PositionTo, Show, StopwatchAction};
 use rosc::{OscPacket, OscType};
 
@@ -92,7 +92,7 @@ impl OscOut for UdpOut {
         self.queued.fetch_add(1, Ordering::AcqRel);
         self.resolver.send((target.to_owned(), packet.to_vec())).map_err(|_| {
             self.queued.fetch_sub(1, Ordering::AcqRel);
-            detail!("osc_sender_stopped", target = target)
+            Detail::OscSenderStopped { target: target.to_owned() }
         })
     }
 }
@@ -113,12 +113,12 @@ fn resolve(target: &str) -> Result<SocketAddr, Detail> {
         .find(|a| a.is_ipv4())
         .or(addrs.first())
         .copied()
-        .ok_or_else(|| detail!("osc_address_not_found", target = target))
+        .ok_or_else(|| Detail::OscAddressNotFound { target: target.to_owned() })
 }
 
 pub fn encode(message: &OscMessage) -> Result<Vec<u8>, Detail> {
     if !message.address.starts_with('/') {
-        return Err(detail!("osc_address_slash", address = message.address));
+        return Err(Detail::OscAddressSlash { address: message.address.clone() });
     }
     let args = message
         .args
@@ -130,7 +130,7 @@ pub fn encode(message: &OscMessage) -> Result<Vec<u8>, Detail> {
         })
         .collect();
     let packet = OscPacket::Message(rosc::OscMessage { addr: message.address.clone(), args });
-    rosc::encoder::encode(&packet).map_err(|e| detail!("osc_encode_failed", error = e.to_string()))
+    rosc::encoder::encode(&packet).map_err(|e| Detail::OscEncodeFailed { error: e.to_string() })
 }
 
 /// `host:port` of a show device, with this machine's override from

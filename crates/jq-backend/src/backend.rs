@@ -12,9 +12,8 @@ use std::time::{Duration, Instant};
 use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
-use jq_show::{Cue, CueId, LevelLimits, ShowFile, StopwatchAction};
+use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, StopwatchAction};
 use serde::Serialize;
-use serde_json::value::RawValue;
 
 use crate::channel::Backend;
 use crate::error::{AppError, Error};
@@ -26,8 +25,8 @@ use crate::save_as::Prepared;
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView};
 use crate::writer::{Key, Writer};
 
-/// The web remote's events (`remote::Hub`); the page reads them in `remote/src/lib/api.ts`, the program gets the same
-/// data through its [`EventSink`] and reads it in `crates/jq-app/src/model.rs`.
+/// The web remote's events (`remote::Hub`), read by the page in `remote/src/lib/api.ts`. The program gets the same data
+/// through its [`EventSink`], as it is.
 pub const EVENT_STATE: &str = "state";
 pub const EVENT_SHOW: &str = "show";
 
@@ -65,13 +64,13 @@ pub const SETTINGS_FILE: &str = "settings.json";
 /// implementation hands the event on and must never block. The web remote is
 /// fed apart from it (`Services::hub`).
 pub trait EventSink: Send + 'static {
-    /// The show view with its revision ([`EVENT_SHOW`]), serialized once.
-    fn show(&self, event: &RawValue);
-    /// The runtime state ([`EVENT_STATE`]): playhead, running cues, imports.
-    fn state(&self, state: &serde_json::Value);
+    /// The show view with its revision.
+    fn show(&self, event: ShowEvent);
+    /// The runtime state: playhead, running cues, imports.
+    fn state(&self, state: &RuntimeState);
     /// A notice for the main window.
-    fn notice(&self, notice: &Notice);
-    /// The language changed ([`language::EVENT_LANGUAGE_CHANGED`]).
+    fn notice(&self, notice: Notice);
+    /// The language changed.
     fn language(&self, info: &LanguageInfo);
 }
 
@@ -98,7 +97,9 @@ struct Out<S> {
     services: Services,
 }
 
-pub type Reply<T = serde_json::Value> = Sender<Result<T, Error>>;
+/// Where a request's answer goes: for one that changes the show the revision of the view that shows the change
+/// ([`ShowEvent::revision`]).
+pub type Reply<T = u64> = Sender<Result<T, Error>>;
 
 pub enum Request {
     Open(PathBuf, Reply),
@@ -109,7 +110,7 @@ pub enum Request {
         reply: Reply,
     },
     Save(Reply),
-    View(Reply),
+    View(Reply<ShowEvent>),
     /// How a cue sounds in a remote device's preview (`remote/render.rs`),
     /// and whether cues run.
     RemotePreview(CueId, Reply<(jq_core::PreviewSound, bool)>),
@@ -137,7 +138,7 @@ pub enum Request {
     /// Restore (`true`) or discard the autosave found on opening.
     Recover(bool, Reply),
     /// Leaving without saving: delete the autosave.
-    DiscardAutosave(Reply),
+    DiscardAutosave(Reply<()>),
     /// A message from the MIDI input.
     Midi(Vec<u8>),
     /// A packet from the OSC listener.
@@ -154,7 +155,7 @@ pub enum Request {
     RescanMedia(Reply),
     MediaDir(Reply<PathBuf>),
     /// Which cues new level limits would change; changes nothing.
-    CheckLevelLimits(LevelLimits, Reply),
+    CheckLevelLimits(LevelLimits, Reply<LevelChanges>),
     /// What closing the window would interrupt; `None` without a show.
     CloseCheck(Sender<Option<CloseCheck>>),
     /// The media folder and the stored paths the show may still need
@@ -162,7 +163,7 @@ pub enum Request {
     UsedMedia(Sender<Result<(PathBuf, Vec<String>), Error>>),
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug)]
 pub struct CloseCheck {
     pub show_mode: bool,
     /// Show mode is locked in the show (`Show::show_mode_locked`).
@@ -174,16 +175,26 @@ pub struct CloseCheck {
     pub imports: usize,
 }
 
-#[derive(Clone, Serialize)]
-struct StateEvent<'a> {
+/// The runner's state and what else changes by itself; sent whenever it changed, up to 20 times a second.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct RuntimeState {
     #[serde(flatten)]
-    state: &'a State,
+    pub run: State,
     /// GO on the playhead cue starts without disk access.
-    playhead_armed: bool,
+    pub playhead_armed: bool,
     /// Files being copied into the media folder.
-    imports: Vec<ImportState<'a>>,
+    pub imports: Vec<ImportState>,
     /// A search for missing files (relink) is under way.
-    searching: bool,
+    pub searching: bool,
+}
+
+/// The show view with its number, so a window can tell which of two views is
+/// newer and a caller can wait for the view its command caused.
+#[derive(Clone, Debug, Serialize)]
+pub struct ShowEvent {
+    pub revision: u64,
+    /// `None` while no show is open.
+    pub view: Option<Box<ShowView>>,
 }
 
 /// `writes`: the notices of the [`Writer`] (failed background writes);
@@ -220,14 +231,14 @@ fn run<S: EventSink>(
     let mut startup_notices = Vec::new();
     let general = LocalSettings::load_general(&out.services.settings_file).unwrap_or_default();
     remote.apply(&general.remote, &mut startup_notices);
-    for n in &startup_notices {
+    for n in startup_notices {
         out.sink.notice(n);
     }
     let mut last_state = Instant::now();
     // The state last sent; an unchanged one (a quiet show) is not sent
     // again, so the UI does not render 20 times a second for nothing. A
     // reloaded UI gets the state with `Request::View`.
-    let mut sent_state = serde_json::Value::Null;
+    let mut sent_state: Option<RuntimeState> = None;
     // A tick looked at the show but its state was not due yet. The next
     // state must not wait for an idle poll: the last change before the show
     // falls quiet (a fade reaching silence, the cue leaving the list) would
@@ -282,15 +293,15 @@ fn run<S: EventSink>(
                 state_pending = now.duration_since(last_state) < STATE_INTERVAL;
                 if !state_pending {
                     last_state = now;
-                    let state = state_event(s, now);
-                    if state != sent_state {
+                    let state = runtime_state(s, now);
+                    if sent_state.as_ref() != Some(&state) {
                         emit_state(&out, &state);
-                        sent_state = state;
+                        sent_state = Some(state);
                     }
                 }
             }
             if view_changed {
-                let _ = publish(&out, &session);
+                publish(&out, &session);
             }
         }));
         failed |= ticked.is_err();
@@ -298,7 +309,7 @@ fn run<S: EventSink>(
         if failed && internal_errors.due(Instant::now()) {
             notices.push(Notice::InternalError);
         }
-        for n in &notices {
+        for n in notices {
             out.sink.notice(n);
         }
     }
@@ -332,14 +343,14 @@ fn handle<S: EventSink>(
     midi_tx: &Sender<Request>,
     notices: &mut Vec<Notice>,
 ) {
-    let no_show = || Err::<serde_json::Value, Error>(AppError::NoShow.into());
+    let no_show = || Err::<u64, Error>(AppError::NoShow.into());
     match request {
         Request::Open(path, reply) => {
             // A show opens ready to run; a new one ready to fill.
             let result = ShowFile::load(&path).map_err(Error::from).map(|file| {
                 replace(out, session, file, true, midi_tx, notices);
             });
-            let _ = reply.send(result.and_then(|()| publish(out, session)));
+            let _ = reply.send(result.map(|()| publish(out, session)));
         }
         Request::New { name, options, reply } => {
             let result = new_show::create(&name, &options).map(|file| {
@@ -348,11 +359,11 @@ fn handle<S: EventSink>(
                     s.remember_new_show(*options);
                 }
             });
-            let _ = reply.send(result.and_then(|()| publish(out, session)));
+            let _ = reply.send(result.map(|()| publish(out, session)));
         }
         Request::Save(reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.save().and_then(|()| publish(out, session)),
+                Some(s) => s.save().map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -360,11 +371,10 @@ fn handle<S: EventSink>(
         Request::View(reply) => {
             // The UI asks on start (also after a reload), the state comes with it.
             if let Some(s) = session {
-                emit_state(out, &state_event(s, Instant::now()));
+                emit_state(out, &runtime_state(s, Instant::now()));
             }
             // Numbered like the last `show` event: a window takes whichever of the two is newer.
-            let event = ShowEvent { revision: revision(), view: session.as_ref().map(|s| s.view()) };
-            let _ = reply.send(serde_json::to_value(event).map_err(|e| Error::from(e.to_string())));
+            let _ = reply.send(Ok(show_event(revision(), session)));
         }
         Request::Action(action) => {
             if let Some(s) = session.as_mut() {
@@ -378,7 +388,7 @@ fn handle<S: EventSink>(
         }
         Request::Edit(op, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.edit(*op, notices).and_then(|()| publish(out, session)),
+                Some(s) => s.edit(*op, notices).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -395,7 +405,7 @@ fn handle<S: EventSink>(
         }
         Request::SetKeepAwake(enabled, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.set_keep_awake(enabled, notices).and_then(|()| publish(out, session)),
+                Some(s) => s.set_keep_awake(enabled, notices).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -404,7 +414,7 @@ fn handle<S: EventSink>(
             if let Some(s) = session.as_mut()
                 && s.handle_midi(&message, notices)
             {
-                let _ = publish(out, session);
+                publish(out, session);
             }
         }
         Request::Osc(packet) => {
@@ -414,22 +424,22 @@ fn handle<S: EventSink>(
         }
         Request::MidiLearn(action, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.midi_learn(action).and_then(|()| publish(out, session)),
+                Some(s) => s.midi_learn(action).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
         }
         Request::Recover(apply, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.recover(apply, notices).and_then(|()| publish(out, session)),
+                Some(s) => s.recover(apply, notices).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
         }
         Request::DiscardAutosave(reply) => {
             let result = match session.as_ref() {
-                Some(s) => s.discard_autosave().map(|()| serde_json::Value::Null),
-                None => Ok(serde_json::Value::Null),
+                Some(s) => s.discard_autosave(),
+                None => Ok(()),
             };
             let _ = reply.send(result);
         }
@@ -442,9 +452,7 @@ fn handle<S: EventSink>(
         }
         Request::Rename(name, reply) => {
             let result = match session.as_mut() {
-                Some(s) => {
-                    s.rename(&name).map(|()| s.remember_path(notices)).and_then(|()| publish(out, session))
-                }
+                Some(s) => s.rename(&name).map(|()| s.remember_path(notices)).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -471,7 +479,7 @@ fn handle<S: EventSink>(
                         s.remember_path(notices);
                         s.remember_save_as(options);
                     })
-                    .and_then(|()| publish(out, session)),
+                    .map(|()| publish(out, session)),
                 None => {
                     prepared.undo();
                     no_show()
@@ -484,7 +492,7 @@ fn handle<S: EventSink>(
         }
         Request::SetShowMode(enabled, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.set_show_mode(enabled, notices).and_then(|()| publish(out, session)),
+                Some(s) => s.set_show_mode(enabled, notices).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -507,7 +515,7 @@ fn handle<S: EventSink>(
                 Some(s) => s.set_settings(*settings, notices),
                 None => no_show().map(|_| ()),
             }
-            .and_then(|()| publish(out, session));
+            .map(|()| publish(out, session));
             if result.is_err() {
                 // Not applied: the old language stays.
                 language::apply(&before.setting);
@@ -521,7 +529,7 @@ fn handle<S: EventSink>(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.set_audio_dir(dir, notices);
-                    publish(out, session)
+                    Ok(publish(out, session))
                 }
                 None => no_show(),
             };
@@ -529,7 +537,7 @@ fn handle<S: EventSink>(
         }
         Request::SetMediaDir(dir, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.set_media_dir(dir).and_then(|()| publish(out, session)),
+                Some(s) => s.set_media_dir(dir).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -538,7 +546,7 @@ fn handle<S: EventSink>(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.set_layout(layout, notices);
-                    publish(out, session)
+                    Ok(publish(out, session))
                 }
                 None => no_show(),
             };
@@ -546,10 +554,8 @@ fn handle<S: EventSink>(
         }
         Request::CheckLevelLimits(limits, reply) => {
             let result = match session.as_ref() {
-                Some(s) => s.check_level_limits(limits).and_then(|changes| {
-                    serde_json::to_value(changes).map_err(|e| Error::from(e.to_string()))
-                }),
-                None => no_show(),
+                Some(s) => s.check_level_limits(limits),
+                None => Err(AppError::NoShow.into()),
             };
             let _ = reply.send(result);
         }
@@ -557,7 +563,7 @@ fn handle<S: EventSink>(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.set_selection_mode(mode, notices);
-                    publish(out, session)
+                    Ok(publish(out, session))
                 }
                 None => no_show(),
             };
@@ -567,7 +573,7 @@ fn handle<S: EventSink>(
             let result = match session.as_mut() {
                 Some(s) => {
                     s.rescan_media();
-                    publish(out, session)
+                    Ok(publish(out, session))
                 }
                 None => no_show(),
             };
@@ -575,7 +581,7 @@ fn handle<S: EventSink>(
         }
         Request::MediaDir(reply) => {
             let result =
-                session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).map(|s| s.view().media_dir);
+                session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).map(Session::media_dir);
             let _ = reply.send(result);
         }
     }
@@ -611,12 +617,11 @@ fn replace<S: EventSink>(
     *session = Some(opened);
 }
 
-/// Sends the runtime state (playhead, running cues) as event.
-fn state_event(s: &Session, now: Instant) -> serde_json::Value {
-    let state = s.runner.state(now);
-    let playhead_armed = state.playhead.is_none_or(|id| s.runner.is_armed(id));
-    let event = StateEvent { state: &state, playhead_armed, imports: s.imports(), searching: s.searching() };
-    serde_json::to_value(event).unwrap_or_default()
+/// The runtime state (playhead, running cues) as it is `now`.
+fn runtime_state(s: &Session, now: Instant) -> RuntimeState {
+    let run = s.runner.state(now);
+    let playhead_armed = run.playhead.is_none_or(|id| s.runner.is_armed(id));
+    RuntimeState { run, playhead_armed, imports: s.imports(), searching: s.searching() }
 }
 
 /// Number of the last show view sent (0: none yet). Only the show thread
@@ -627,18 +632,9 @@ fn revision() -> u64 {
     REVISION.load(Ordering::Relaxed)
 }
 
-/// The `show` event (and `get_show`'s reply): the view with its number, so a
-/// window can tell which of two views is newer and a caller can wait for the
-/// view its command caused.
-#[derive(Serialize)]
-struct ShowEvent<V> {
-    revision: u64,
-    view: V,
-}
-
-/// The `show` event as JSON, serialized once for every window.
-fn show_event(revision: u64, view: impl Serialize) -> Result<Box<RawValue>, Error> {
-    serde_json::value::to_raw_value(&ShowEvent { revision, view }).map_err(|e| Error::from(e.to_string()))
+/// The session's view, numbered `revision`.
+fn show_event(revision: u64, session: &Option<Session>) -> ShowEvent {
+    ShowEvent { revision, view: session.as_ref().map(|s| Box::new(s.view())) }
 }
 
 /// Sends the current show view as event and returns its revision, the reply
@@ -648,21 +644,20 @@ fn show_event(revision: u64, view: impl Serialize) -> Result<Box<RawValue>, Erro
 /// point the new view at a cue it no longer has until the next tick (GO
 /// flashes disabled), while the new playhead is almost always in the old
 /// view too.
-fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> Result<serde_json::Value, Error> {
+fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
     if let Some(s) = session {
-        emit_state(out, &state_event(s, Instant::now()));
+        emit_state(out, &runtime_state(s, Instant::now()));
     }
     let next = revision() + 1;
-    let view: Option<ShowView> = session.as_ref().map(|s| s.view());
-    let event = show_event(next, view)?;
+    let event = show_event(next, session);
     REVISION.store(next, Ordering::Relaxed);
-    out.sink.show(&event);
     out.services.hub.show(&event);
-    Ok(next.into())
+    out.sink.show(event);
+    next
 }
 
-/// The runtime state to every window and to the remote clients.
-fn emit_state<S: EventSink>(out: &Out<S>, state: &serde_json::Value) {
+/// The runtime state to the program and to the remote clients.
+fn emit_state<S: EventSink>(out: &Out<S>, state: &RuntimeState) {
     out.sink.state(state);
     out.services.hub.state(state);
 }
@@ -681,12 +676,19 @@ mod tests {
         assert!(every.due(start + INTERNAL_ERROR_INTERVAL));
     }
 
+    /// What the remote page reads (`ShowEvent` and `RuntimeState` in its `lib/api.ts`).
     #[test]
-    fn show_events_carry_the_view_with_its_revision() {
-        let event = show_event(7, serde_json::json!({ "name": "Show" })).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(event.get()).unwrap();
-        assert_eq!(parsed, serde_json::json!({ "revision": 7, "view": { "name": "Show" } }));
-        let none = show_event(8, None::<()>).unwrap();
-        assert_eq!(none.get(), r#"{"revision":8,"view":null}"#, "no show: the view is null");
+    fn events_are_sent_to_the_remote_as_one_object() {
+        let view = ShowView { name: "Show".into(), ..ShowView::default() };
+        let sent = serde_json::to_value(ShowEvent { revision: 7, view: Some(Box::new(view)) }).unwrap();
+        assert_eq!((&sent["revision"], &sent["view"]["name"]), (&7.into(), &"Show".into()));
+        let none = serde_json::to_string(&ShowEvent { revision: 8, view: None }).unwrap();
+        assert_eq!(none, r#"{"revision":8,"view":null}"#, "no show: the view is null");
+
+        let silent = jq_core::ActiveState::default();
+        let run = State { active: vec![silent], ..State::default() };
+        let sent = serde_json::to_value(RuntimeState { run, ..RuntimeState::default() }).unwrap();
+        assert_eq!(sent["searching"], false);
+        assert_eq!(sent["active"][0]["level_db"], serde_json::Value::Null, "next to it, silence as null");
     }
 }

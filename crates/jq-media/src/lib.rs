@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use jq_engine::AudioBuffer;
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 use symphonia::core::codecs::audio::well_known::*;
 use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
@@ -62,18 +62,22 @@ impl MediaError {
         match self {
             Self::Io { source, .. } => Detail::text(source.to_string()),
             Self::Decode { source, .. } => describe(source),
-            Self::NoAudioTrack { .. } => detail!("media_no_audio_track"),
-            Self::UnsupportedCodec { codec, .. } => detail!("media_unsupported_codec", codec = codec),
-            Self::Midi { .. } => detail!("media_midi"),
-            Self::Resample { message, .. } => detail!("media_resample_failed", message = message),
-            Self::Cancelled => detail!("media_cancelled"),
+            Self::NoAudioTrack { .. } => Detail::MediaNoAudioTrack,
+            Self::UnsupportedCodec { codec, .. } => {
+                Detail::MediaUnsupportedCodec { codec: codec.to_string() }
+            }
+            Self::Midi { .. } => Detail::MediaMidi,
+            Self::Resample { message, .. } => Detail::MediaResampleFailed { message: message.clone() },
+            Self::Cancelled => Detail::MediaCancelled,
         }
     }
 
     /// What went wrong with which file (the UI words it).
     pub fn detail(&self) -> Detail {
         match self.path() {
-            Some(path) => detail!("media_file", path = path.display().to_string(), reason = self.reason()),
+            Some(path) => {
+                Detail::MediaFile { path: path.display().to_string(), reason: Box::new(self.reason()) }
+            }
             None => self.reason(),
         }
     }
@@ -112,12 +116,12 @@ impl std::error::Error for MediaError {
 /// user could act on.
 fn describe(error: &SymError) -> Detail {
     match error {
-        SymError::IoError(e) => detail!("media_read_error", error = e.to_string()),
-        SymError::Unsupported(_) => detail!("media_unsupported"),
-        SymError::DecodeError(_) => detail!("media_corrupt"),
-        SymError::SeekError(_) => detail!("media_seek_failed"),
-        SymError::LimitError(_) => detail!("media_too_large"),
-        _ => detail!("media_decode_error"),
+        SymError::IoError(e) => Detail::MediaReadError { error: e.to_string() },
+        SymError::Unsupported(_) => Detail::MediaUnsupported,
+        SymError::DecodeError(_) => Detail::MediaCorrupt,
+        SymError::SeekError(_) => Detail::MediaSeekFailed,
+        SymError::LimitError(_) => Detail::MediaTooLarge,
+        _ => Detail::MediaDecodeError,
     }
 }
 
@@ -491,27 +495,24 @@ mod tests {
         let missing = dir.join("missing.wav");
         let error = load(&missing, 48_000).unwrap_err();
         assert!(matches!(error, MediaError::Io { .. }) && error.source().is_some());
-        assert_eq!(error.detail().kind(), Some("media_file"));
-        assert_eq!(
-            error.detail().get("path").and_then(|p| p.as_str()),
-            Some(&*missing.display().to_string())
-        );
+        let shown = missing.display().to_string();
+        assert!(matches!(error.detail(), Detail::MediaFile { path, .. } if path == shown));
 
         let text = dir.join("notes.wav");
         std::fs::write(&text, "no audio in here, just some words to fill a header or two").unwrap();
         let error = load(&text, 48_000).unwrap_err();
-        assert_eq!(error.reason(), detail!("media_unsupported"), "without the path");
+        assert_eq!(error.reason(), Detail::MediaUnsupported, "without the path");
         let path = text.display().to_string();
-        assert_eq!(error.detail(), detail!("media_file", path = path, reason = detail!("media_unsupported")));
+        assert_eq!(error.detail(), Detail::MediaFile { path, reason: Box::new(Detail::MediaUnsupported) });
 
         let midi = dir.join("song.mid");
         std::fs::write(&midi, b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x01\xe0").unwrap();
-        assert_eq!(load(&midi, 48_000).unwrap_err().reason(), detail!("media_midi"));
+        assert_eq!(load(&midi, 48_000).unwrap_err().reason(), Detail::MediaMidi);
 
-        assert_eq!(MediaError::Cancelled.detail(), detail!("media_cancelled"));
+        assert_eq!(MediaError::Cancelled.detail(), Detail::MediaCancelled);
         assert!(MediaError::Cancelled.source().is_none());
         let resample = MediaError::Resample { path: text.clone(), message: "ratio".into() };
-        assert_eq!(resample.reason(), detail!("media_resample_failed", message = "ratio"));
+        assert_eq!(resample.reason(), Detail::MediaResampleFailed { message: "ratio".into() });
         std::fs::remove_dir_all(dir).ok();
     }
 

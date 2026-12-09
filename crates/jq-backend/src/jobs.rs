@@ -253,6 +253,6 @@ mod tests {
         let probed = wait(|| prober.poll());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(probed[0].stamp.is_some());
-        assert_eq!(probed[0].unreadable, Some(jq_i18n::detail!("media_unsupported")));
+        assert_eq!(probed[0].unreadable, Some(jq_i18n::Detail::MediaUnsupported));
     }
 }

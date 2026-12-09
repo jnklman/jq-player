@@ -129,7 +129,7 @@ impl Header {
             match answer {
                 Some(Ok(_)) => {}
                 Some(Err(e)) => {
-                    store.update(cx, |store, cx| store.fail(&e, cx));
+                    store.update(cx, |store, cx| store.fail(e, cx));
                     return;
                 }
                 None => return,

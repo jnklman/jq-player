@@ -159,7 +159,7 @@ pub struct Transport {
     slow_load: bool,
     _loading: Option<Task<()>>,
     /// `go_rejected` as last seen: from the moment the panel opened, so it does not flash for old rejections.
-    seen_rejected: u64,
+    seen_rejected: u32,
     rejected: bool,
     _flash: Option<Task<()>>,
 }

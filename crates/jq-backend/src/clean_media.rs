@@ -6,14 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use jq_show::paths;
-use serde::Serialize;
 
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::error::{AppError, Error};
 
 /// A file in the media folder that no cue uses.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnusedFile {
     /// Stored path, relative to the media folder, `/`-separated.
     pub file: String,
@@ -21,7 +20,7 @@ pub struct UnusedFile {
 }
 
 /// What [`clean_media`] did.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct Cleaned {
     pub deleted: usize,
     /// Files that could not be deleted, with the reason.

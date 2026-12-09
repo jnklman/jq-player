@@ -17,7 +17,6 @@ use gpui_kit::{App, AppContext, AsyncApp, Entity, Global};
 use jq_backend::backend::CloseCheck;
 use jq_backend::error::{AppError, Error};
 use jq_i18n::Detail;
-use serde_json::Value;
 
 use crate::notices::Link;
 use crate::store::Store;
@@ -40,8 +39,8 @@ pub enum UpdateState {
     Available(String),
     /// Downloading (percent, if the server tells the size) and installing.
     Installing(Option<u8>),
-    /// A command error, as sent (worded by `errors.rs`).
-    Failed(Value),
+    /// Worded by `errors.rs`.
+    Failed(Error),
 }
 
 /// The update state and the release the last check found, which installing takes (a failed install keeps it, so a
@@ -78,7 +77,7 @@ impl Updater {
     }
 
     fn fail(this: &Entity<Self>, error: Error, cx: &mut AsyncApp) {
-        Self::set(this, UpdateState::Failed(serde_json::to_value(error).unwrap_or_default()), cx);
+        Self::set(this, UpdateState::Failed(error), cx);
     }
 }
 
@@ -205,7 +204,7 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
     };
     if let Some(error) = refused {
         updater.update(cx, |this, cx| {
-            this.state = UpdateState::Failed(serde_json::to_value(error).unwrap_or_default());
+            this.state = UpdateState::Failed(error);
             cx.notify();
         });
         return;
@@ -308,27 +307,22 @@ mod tests {
         Some(CloseCheck { show_mode: true, show_mode_locked: locked, dirty, running, imports })
     }
 
-    fn kind(result: Result<(), Error>) -> String {
-        result.map_or_else(
-            |e| serde_json::to_value(e).unwrap()["kind"].as_str().unwrap().to_owned(),
-            |()| "ok".into(),
-        )
-    }
-
     #[test]
     fn refuses_while_the_show_could_be_disturbed() {
-        assert_eq!(kind(allows(check(false, 0, 0, false))), "ok");
-        assert_eq!(kind(allows(None)), "ok");
-        assert_eq!(kind(allows(check(true, 0, 0, false))), "update_locked");
-        assert_eq!(kind(allows(check(false, 1, 0, false))), "update_busy");
-        assert_eq!(kind(allows(check(false, 0, 2, false))), "update_busy");
-        assert_eq!(kind(allows(check(false, 0, 0, true))), "update_unsaved");
+        let refused = |reason: AppError| Err(Error::from(reason));
+        assert_eq!(allows(check(false, 0, 0, false)), Ok(()));
+        assert_eq!(allows(None), Ok(()));
+        assert_eq!(allows(check(true, 0, 0, false)), refused(AppError::UpdateLocked));
+        assert_eq!(allows(check(false, 1, 0, false)), refused(AppError::UpdateBusy));
+        assert_eq!(allows(check(false, 0, 2, false)), refused(AppError::UpdateBusy));
+        assert_eq!(allows(check(false, 0, 0, true)), refused(AppError::UpdateUnsaved));
     }
 
     #[test]
     fn a_build_of_its_own_cannot_install() {
-        let kind = serde_json::to_value(installable().unwrap_err()).unwrap()["kind"].clone();
-        assert_eq!(kind, if crate::paths::portable() { "update_portable" } else { "update_not_bundled" });
+        let portable = crate::paths::portable();
+        let reason = if portable { AppError::UpdatePortable } else { AppError::UpdateNotBundled };
+        assert_eq!(installable().err(), Some(reason.into()));
     }
 
     #[gpui_kit::test]
@@ -339,6 +333,6 @@ mod tests {
         let state = cx.update(|cx| Updater::global(cx).read(cx).state.clone());
         // A build of its own is refused before anything else.
         let UpdateState::Failed(error) = state else { panic!("{state:?}") };
-        assert_eq!(error["kind"], "update_not_bundled");
+        assert_eq!(error, AppError::UpdateNotBundled.into());
     }
 }

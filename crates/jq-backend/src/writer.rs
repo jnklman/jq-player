@@ -277,7 +277,7 @@ mod tests {
         let reported: Vec<Notice> = notices.try_iter().collect();
         assert_eq!(reported.len(), 2);
         assert!(
-            matches!(&reported[0], Notice::SettingsNotSaved { error } if error.as_text() == Some("disk full"))
+            matches!(&reported[0], Notice::SettingsNotSaved { error } if *error == jq_i18n::Detail::text("disk full"))
         );
         assert!(matches!(&reported[1], Notice::WriterPanicked));
     }

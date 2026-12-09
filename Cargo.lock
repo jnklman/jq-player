@@ -4748,6 +4748,7 @@ dependencies = [
  "fastrand",
  "jq-engine",
  "jq-i18n",
+ "jq-library",
  "jq-media",
  "jq-show",
  "keepawake",

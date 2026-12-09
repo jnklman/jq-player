@@ -9,6 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
 
 use super::*;
+use crate::backend::ShowEvent;
 
 /// A server with a fake show thread, which answers `get_show`, says a
 /// preview plays the file at [`preview_file`] and passes on the actions it
@@ -45,7 +46,7 @@ fn fixture() -> Fixture {
         for request in rx {
             match request {
                 Request::View(reply) => {
-                    let _ = reply.send(Ok(serde_json::json!({ "revision": 1, "view": null })));
+                    let _ = reply.send(Ok(ShowEvent { revision: 1, view: None }));
                 }
                 Request::Action(action) => {
                     let _ = seen.send(action);
@@ -78,7 +79,7 @@ fn fixture() -> Fixture {
         registry: registry.clone(),
         assets,
         instance: "instance".into(),
-        language: Arc::new(|| serde_json::json!({ "setting": "auto", "resolved": "en" })),
+        language: Arc::new(|| LanguageInfo { setting: "auto".into(), resolved: "en" }),
         previews: test_previews(),
     };
     let server = Server::start(0, Arc::new(shared), |e| panic!("server failed: {e}")).unwrap();
@@ -323,7 +324,7 @@ fn a_taken_port_is_an_error_not_a_crash() {
         registry: Registry::detached(),
         assets: Arc::new(|_: &str| None),
         instance: String::new(),
-        language: Arc::new(|| serde_json::Value::Null),
+        language: Arc::new(crate::language::current),
         previews: test_previews(),
     };
     // Windows lets a second socket bind to 0.0.0.0 next to a specific one, but not twice to the same.

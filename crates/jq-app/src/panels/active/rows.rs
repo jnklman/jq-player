@@ -62,8 +62,8 @@ pub struct Speed;
 
 impl Speed {
     pub fn label(active: &Active) -> Option<String> {
-        let rate = active.rate.round();
-        let transpose = (active.transpose * 10.0).round() / 10.0;
+        let rate = f64::from(active.rate).round();
+        let transpose = (f64::from(active.transpose) * 10.0).round() / 10.0;
         let mut parts = Vec::new();
         if rate != 100.0 {
             parts.push(rate_label(rate));
@@ -233,7 +233,7 @@ impl Rows<'_> {
             _ => Vec::new(),
         };
         let limits = self.show.map(|show| show.view.show.level_limits).unwrap_or_default();
-        let pan = shown_pan(active.pan);
+        let pan = shown_pan(active.pan.into());
 
         let head = div()
             .flex()
@@ -273,6 +273,7 @@ impl Rows<'_> {
             );
 
         let small = text::scaled(11.0);
+        let level_db = f64::from(active.level_db);
         let meters = div()
             .flex()
             .items_center()
@@ -283,13 +284,13 @@ impl Rows<'_> {
                     .w(space(13.0))
                     .text(small)
                     .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(format::db(active.level_db)),
+                    .child(format::db(Some(level_db))),
             )
             .child(
                 fill_bar(
                     space(1.0),
                     radius::SM,
-                    [Part::standing(format::meter(active.level_db, limits), rgb(color::GO))],
+                    [Part::standing(format::meter(Some(level_db), limits), rgb(color::GO))],
                 )
                 .flex_1()
                 .min_w_0(),
@@ -507,7 +508,9 @@ fn pan_meter(pan: f64, label: String) -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{LoopGap, Pass};
+    use jq_core::LoopGapState;
+
+    use crate::model::Pass;
 
     use super::*;
 
@@ -518,8 +521,10 @@ mod tests {
         assert_eq!(bar_fill(&playing, true), rgb(color::FADE).into());
         let looping = Active { looping: true, ..Active::default() };
         assert_eq!(bar_fill(&looping, true), rgb(color::VAMP).into());
-        let silent =
-            Active { loop_gap: Some(LoopGap { remaining: 1.0, ..LoopGap::default() }), ..looping.clone() };
+        let silent = Active {
+            loop_gap: Some(LoopGapState { remaining: 1.0, ..LoopGapState::default() }),
+            ..looping.clone()
+        };
         assert_eq!(bar_fill(&silent, true), alpha(color::VAMP_SOFT, 0.5));
         let paused = Active { paused: true, ..silent };
         assert_eq!(bar_fill(&paused, true), rgb(color::PAUSE).into());
@@ -535,7 +540,8 @@ mod tests {
             |active: &Active| badges(active, None).into_iter().map(|look| look.text).collect::<Vec<_>>();
         assert_eq!(texts(&playing), [pass_label(&pass)]);
         assert_eq!(badges(&playing, None)[0].color, color::VAMP_SOFT);
-        let silent = Active { loop_gap: Some(LoopGap { remaining: 1.5, ..LoopGap::default() }), ..playing };
+        let silent =
+            Active { loop_gap: Some(LoopGapState { remaining: 1.5, ..LoopGapState::default() }), ..playing };
         let look = &badges(&silent, None)[0];
         assert_eq!(look.text, t!("active.loop_gap", pass = 2));
         assert_eq!(look.time.as_deref().map(|time| time.replace(',', ".")), Some("1.5 s".to_owned()));
@@ -546,7 +552,7 @@ mod tests {
     #[test]
     fn badges_for_item_speed_loading_and_pause() {
         let active = Active {
-            item: Some(crate::model::Item { index: 1, count: 4 }),
+            item: Some(jq_core::ItemState { index: 1, count: 4, ..jq_core::ItemState::default() }),
             rate: 80.2,
             transpose: 0.04,
             loading: true,

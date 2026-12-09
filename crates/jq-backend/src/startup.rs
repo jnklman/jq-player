@@ -9,7 +9,6 @@ use std::time::Duration;
 use jq_core::{Notice, Startup};
 
 use crate::backend::Request;
-use crate::error::Error;
 use crate::writer::{Key, Writer};
 
 /// A show opened at startup that runs this long did not crash the program.
@@ -71,11 +70,11 @@ pub fn open(
     path: PathBuf,
     failed: impl FnOnce(Notice, PathBuf) + Send + 'static,
 ) -> std::io::Result<()> {
-    let (reply, opened) = mpsc::channel::<Result<serde_json::Value, Error>>();
+    let (reply, opened) = mpsc::channel();
     let _ = tx.send(Request::Open(path.clone(), reply));
     std::thread::Builder::new().name("jq-startup-open".into()).spawn(move || {
         let Ok(Err(e)) = opened.recv() else { return };
-        let notice = Notice::StartupOpenFailed { path: path.display().to_string(), error: e.detail() };
+        let notice = Notice::StartupOpenFailed { path: path.display().to_string(), error: e };
         failed(notice, path);
     })?;
     Ok(())

@@ -28,6 +28,7 @@ use super::render::{Previews, Progress};
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::error::{AppError, Error};
+use crate::language::LanguageInfo;
 
 /// Name of the cookie holding a device's token.
 const COOKIE: &str = "jq_remote";
@@ -93,7 +94,7 @@ pub struct Shared {
     /// the host restarted (its view revisions start again).
     pub instance: String,
     /// The language setting and what it resolves to (`get_language`).
-    pub language: Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
+    pub language: Arc<dyn Fn() -> LanguageInfo + Send + Sync>,
     /// The devices' previews, rendered on a thread of their own (also held
     /// by the app, which clears them when it ends).
     pub previews: Arc<Previews>,
@@ -403,15 +404,17 @@ fn call(
     let ClientMessage::Call { id, cmd, args } = match serde_json::from_str(text) {
         Ok(message) => message,
         Err(e) => {
-            return Some(protocol::reply(0, Err(AppError::RemoteBadCall { error: e.to_string() }.into())));
+            return Some(protocol::reply::<()>(
+                0,
+                Err(AppError::RemoteBadCall { error: e.to_string() }.into()),
+            ));
         }
     };
     let call = match protocol::decode(role, &cmd, args) {
         Ok(call) => call,
-        Err(e) => return Some(protocol::reply(id, Err(e))),
+        Err(e) => return Some(protocol::reply::<()>(id, Err(e))),
     };
-    let done =
-        |result: Result<(), Error>| Some(protocol::reply(id, result.map(|()| serde_json::Value::Null)));
+    let done = |result: Result<(), Error>| Some(protocol::reply(id, result));
     match call {
         // Fire-and-forget, as from the app's own buttons.
         Call::Action(action) => done(shared.backend.send(Request::Action(action))),
@@ -421,7 +424,7 @@ fn call(
         Call::GetLanguage => Some(protocol::reply(id, Ok((shared.language)()))),
         Call::LocalPreview(cue) => {
             if !shared.registry.may_preview(client) {
-                return Some(protocol::reply(id, Err(AppError::RemoteNotAllowed.into())));
+                return Some(protocol::reply::<()>(id, Err(AppError::RemoteNotAllowed.into())));
             }
             let (shared, client, replies) = (shared.clone(), client.to_owned(), replies.clone());
             // The show thread says how the cue sounds; the file is opened here, off the show thread.

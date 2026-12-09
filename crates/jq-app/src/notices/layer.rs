@@ -130,7 +130,7 @@ mod tests {
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
     use jq_backend::error::{AppError, Error};
-    use serde_json::json;
+    use jq_core::Notice;
 
     use super::*;
     use crate::notices::WARNING_TIME;
@@ -170,8 +170,8 @@ mod tests {
     fn a_warning_goes_by_itself_an_error_stays_until_dismissed(cx: &mut TestAppContext) {
         let (window, store, _rx) = layer(cx);
         let (warning, error) = store.update(cx, |store, cx| {
-            store.notify(json!({ "level": "warning", "kind": "file_missing", "file": "a.wav" }), cx);
-            store.notify(json!({ "level": "error", "kind": "too_many_voices" }), cx);
+            store.notify(Notice::FileMissing { file: "a.wav".into() }, cx);
+            store.notify(Notice::TooManyVoices, cx);
             let ids: Vec<u64> = store.notices.shown().iter().map(|notice| notice.id).collect();
             (ids[0], ids[1])
         });

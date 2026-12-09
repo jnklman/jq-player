@@ -198,7 +198,7 @@ impl StopwatchesDialog {
                 this.saving = false;
                 match result {
                     Some(Ok(_)) => cx.emit(DismissEvent),
-                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
                     None => {}
                 }
                 cx.notify();

@@ -177,7 +177,7 @@ fn waveform(
         times: Times::of(sound),
         locked: rows.locked,
         floor_db: show.view.show.level_limits.min_db,
-        progress: store.state.active(cue.id).map(|active| active.progress),
+        progress: store.state.active(cue.id).map(|active| active.progress.into()),
     };
     let setter = rows.setter.clone();
     let on_change: OnChange = Rc::new(move |times: Times, _: &mut Window, cx: &mut App| {
@@ -246,8 +246,7 @@ fn range_group(
         .child(div().w(space(28.0)).child(start_field))
         .child(hint(t!("sound_main.to")))
         .child(div().w(space(28.0)).child(end_field));
-    let warnings =
-        info.map(|info| info.timing.iter().filter_map(timing_text).map(warning).collect::<Vec<_>>());
+    let warnings = info.map(|info| info.timing.iter().map(timing_text).map(warning).collect::<Vec<_>>());
     let range = FieldRow::new(t!("sound_main.range"))
         .field("range")
         .child(fields)

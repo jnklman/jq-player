@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use jq_i18n::{Detail, detail};
+use jq_i18n::{Detail, RegionProblem};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::buffer::AudioBuffer;
@@ -237,44 +237,17 @@ pub enum EngineError {
     OutputChannel { channel: usize, channels: usize },
 }
 
-/// What is wrong with the playback region of a voice (see [`EngineError::InvalidRegion`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RegionProblem {
-    StartAfterEnd,
-    LoopBackwards,
-    LoopPastEnd,
-    LoopsUnordered,
-    MarksUnsorted,
-}
-
-impl RegionProblem {
-    fn name(self) -> &'static str {
-        match self {
-            Self::StartAfterEnd => "start_after_end",
-            Self::LoopBackwards => "loop_backwards",
-            Self::LoopPastEnd => "loop_past_end",
-            Self::LoopsUnordered => "loops_unordered",
-            Self::MarksUnsorted => "marks_unsorted",
-        }
-    }
-}
-
 impl EngineError {
     /// For the UI, which words it.
     pub fn detail(&self) -> Detail {
         match self {
-            Self::QueueFull => detail!("engine_queue_full"),
+            Self::QueueFull => Detail::EngineQueueFull,
             Self::SampleRateMismatch { buffer, engine } => {
-                detail!("engine_sample_rate_mismatch", buffer = buffer, engine = engine)
+                Detail::EngineSampleRateMismatch { buffer: *buffer, engine: *engine }
             }
-            Self::InvalidRegion(problem) => detail!("engine_invalid_region", problem = problem.name()),
+            Self::InvalidRegion(problem) => Detail::EngineInvalidRegion { problem: *problem },
             Self::OutputChannel { channel, channels } => {
-                detail!(
-                    "engine_output_channel",
-                    first = channel + 1,
-                    second = channel + 2,
-                    channels = channels
-                )
+                Detail::EngineOutputChannel { first: channel + 1, second: channel + 2, channels: *channels }
             }
         }
     }

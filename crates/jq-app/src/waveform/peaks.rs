@@ -4,12 +4,12 @@
 //! [`Peaks`] global and redraw when an overview arrives; detail [`Tiles`] belong to the view that asks for them.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{App, Global};
 use jq_core::peaks::PeakCache;
-use serde_json::Value;
+use jq_i18n::Detail;
 
 use super::{Audible, Stretch};
 
@@ -21,8 +21,8 @@ pub const OVERVIEW_BUCKETS: usize = 1500;
 pub enum Load {
     Loading,
     Ready(Arc<Stretch>),
-    /// Why they could not be read (a `Detail`, worded by [`crate::errors::detail_text`]).
-    Failed(Value),
+    /// Why they could not be read (worded by [`crate::errors::detail_text`]).
+    Failed(Detail),
 }
 
 struct Overview {
@@ -31,7 +31,7 @@ struct Overview {
 }
 
 /// Media folder, file and resolution of an overview.
-type Key = (String, String, usize);
+type Key = (PathBuf, String, usize);
 
 /// The peak cache and the overviews read so far.
 pub struct Peaks {
@@ -60,7 +60,7 @@ impl Peaks {
 
     /// The overview of `file` in `buckets` peaks as far as it is known; `None` before [`Peaks::request`] asked for
     /// this version.
-    pub fn overview(media_dir: &str, file: &str, version: u32, buckets: usize, cx: &App) -> Option<Load> {
+    pub fn overview(media_dir: &Path, file: &str, version: u32, buckets: usize, cx: &App) -> Option<Load> {
         let peaks = cx.try_global::<Self>()?;
         let entry = peaks.overviews.get(&(media_dir.to_owned(), file.to_owned(), buckets))?;
         (entry.version == version).then(|| entry.load.clone())
@@ -68,7 +68,7 @@ impl Peaks {
 
     /// Starts reading the overview of `file` unless this version is read or being read. `retry`: also when reading it
     /// failed before (a view of the file shown anew tries again).
-    pub fn request(media_dir: &str, file: &str, version: u32, buckets: usize, retry: bool, cx: &mut App) {
+    pub fn request(media_dir: &Path, file: &str, version: u32, buckets: usize, retry: bool, cx: &mut App) {
         let key = (media_dir.to_owned(), file.to_owned(), buckets);
         let known =
             cx.try_global::<Self>().and_then(|peaks| peaks.overviews.get(&key)).is_some_and(|entry| {
@@ -80,13 +80,13 @@ impl Peaks {
         let peaks = cx.default_global::<Self>();
         peaks.overviews.insert(key.clone(), Overview { version, load: Load::Loading });
         let cache = peaks.cache.clone();
-        let path = jq_show::paths::resolve(Path::new(media_dir), file);
+        let path = jq_show::paths::resolve(media_dir, file);
         let reading = cx.background_executor().spawn(async move {
             match cache.waveform(&path, buckets.clamp(1, 200_000)) {
                 Ok(waveform) => {
                     Load::Ready(Arc::new(Stretch { from: 0.0, to: waveform.duration, peaks: waveform.peaks }))
                 }
-                Err(e) => Load::Failed(serde_json::to_value(e.detail()).unwrap_or_default()),
+                Err(e) => Load::Failed(e.detail()),
             }
         });
         cx.spawn(async move |cx| {
@@ -103,7 +103,7 @@ impl Peaks {
 
     /// Puts an overview in place, as if read (tests of the views).
     #[cfg(test)]
-    pub fn put(media_dir: &str, file: &str, version: u32, buckets: usize, load: Load, cx: &mut App) {
+    pub fn put(media_dir: &Path, file: &str, version: u32, buckets: usize, load: Load, cx: &mut App) {
         let key = (media_dir.to_owned(), file.to_owned(), buckets);
         cx.default_global::<Self>().overviews.insert(key, Overview { version, load });
     }
@@ -111,10 +111,9 @@ impl Peaks {
 
 /// Where `file` is audible, from its peaks (decoded first if not cached); `Ok(None)` if it is silent throughout, `Err`
 /// with a `Detail` if it cannot be read. Blocks: run it on a background thread.
-pub fn audible_range(cache: &PeakCache, media_dir: &str, file: &str) -> Result<Option<Audible>, Value> {
-    let path = jq_show::paths::resolve(Path::new(media_dir), file);
-    let peaks =
-        cache.peaks(&path, &|| true).map_err(|e| serde_json::to_value(e.detail()).unwrap_or_default())?;
+pub fn audible_range(cache: &PeakCache, media_dir: &Path, file: &str) -> Result<Option<Audible>, Detail> {
+    let path = jq_show::paths::resolve(media_dir, file);
+    let peaks = cache.peaks(&path, &|| true).map_err(|e| e.detail())?;
     Ok(peaks.audible().map(|audible| Audible { start: audible.start, end: audible.end }))
 }
 
@@ -144,13 +143,13 @@ pub struct Tiles {
     /// Drops answers for a file read anew.
     generation: u64,
     uses: u64,
-    media_dir: String,
+    media_dir: PathBuf,
     file: String,
 }
 
 impl Tiles {
     /// Forgets all tiles; the next ones come from `file`.
-    pub fn reset(&mut self, media_dir: &str, file: &str) {
+    pub fn reset(&mut self, media_dir: &Path, file: &str) {
         self.tiles.clear();
         self.loading.clear();
         self.generation += 1;
@@ -195,7 +194,7 @@ impl Tiles {
     /// What loads tile `key`: run it on a background thread. A tile that cannot be read comes back empty (not asked
     /// for again; the overview stays there).
     pub fn load(&self, key: TileKey, cache: Arc<PeakCache>) -> impl FnOnce() -> Stretch + Send + 'static {
-        let path = jq_show::paths::resolve(Path::new(&self.media_dir), &self.file);
+        let path = jq_show::paths::resolve(&self.media_dir, &self.file);
         move || {
             let from = key.1 as f64 * tile_length(key.0);
             match cache.waveform_range(&path, from, from + tile_length(key.0), TILE) {
@@ -244,7 +243,7 @@ mod tests {
     #[test]
     fn tiles_load_around_the_view_nearest_first() {
         let mut tiles = Tiles::default();
-        tiles.reset("media", "a.wav");
+        tiles.reset(Path::new("media"), "a.wav");
         // Level 4: 16 peaks a second, 128 s a tile. A view of 10 s at 300 s heading on.
         let wanted = tiles.wanted(4, 300.0, 10.0, 1, 3600.0);
         assert_eq!(wanted, vec![(4, 2)], "the one under the view first; at most three at a time");
@@ -258,7 +257,7 @@ mod tests {
         assert!(tiles.at(5, 300.0).is_some(), "a coarser one stands in");
         assert!(tiles.at(4, 100.0).is_none());
         // An answer for a file read anew is dropped.
-        tiles.reset("media", "b.wav");
+        tiles.reset(Path::new("media"), "b.wav");
         tiles.arrive(generation, (4, 3), tile(4, 3));
         assert!(tiles.at(4, 400.0).is_none());
     }

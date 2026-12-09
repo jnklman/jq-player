@@ -254,7 +254,7 @@ fn clear_peak_cache(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>)
             this.fields.clearing = false;
             match cleared {
                 Ok(left) => this.fields.peak_size = Some(left),
-                Err(e) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+                Err(e) => this.store.update(cx, |store, cx| store.fail(e, cx)),
             }
             cx.notify();
         });

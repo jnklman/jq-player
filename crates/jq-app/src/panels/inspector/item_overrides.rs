@@ -8,7 +8,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Render, SharedString, Subscription, TestSupportExt, Window, div, px,
 };
-use jq_show::{CueId, CueKind, ItemOverrides, PlaylistCue, RATE_MAX, RATE_MIN, TRANSPOSE_MAX};
+use jq_show::{CueId, CueKind, ItemOverrides, PlaylistCue, RATE_MAX, RATE_MIN, TRANSPOSE_MAX, TimingIssue};
 
 use super::edit::patch;
 use super::rows::{Setter, small_button, warning};
@@ -17,7 +17,7 @@ use crate::cue::{has_overrides, with_item};
 use crate::format::number;
 use crate::i18n::t;
 use crate::layout::Mode;
-use crate::problems::{Timing, timing_text};
+use crate::problems::timing_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
@@ -52,9 +52,9 @@ fn set_item(
 }
 
 /// The button's tooltip: the item's timing warnings, else whether it has settings of its own.
-pub fn overrides_tip(timing: &[Timing], own: bool) -> String {
+pub fn overrides_tip(timing: &[TimingIssue], own: bool) -> String {
     if !timing.is_empty() {
-        timing.iter().filter_map(timing_text).collect::<Vec<_>>().join(" · ")
+        timing.iter().map(timing_text).collect::<Vec<_>>().join(" · ")
     } else if own {
         t!("overrides.own_settings")
     } else {
@@ -67,7 +67,7 @@ pub fn item_overrides(
     id: CueId,
     playlist: &PlaylistCue,
     at: usize,
-    timing: &[Timing],
+    timing: &[TimingIssue],
     setter: &Setter,
     store: &Entity<Store>,
     locked: bool,
@@ -233,7 +233,7 @@ impl OverridesPanel {
     }
 
     /// The playlist as the inspector's fields show it (the draft), the item's timing warnings and show mode.
-    fn current(&self, cx: &App) -> Option<(PlaylistCue, Vec<Timing>, bool)> {
+    fn current(&self, cx: &App) -> Option<(PlaylistCue, Vec<TimingIssue>, bool)> {
         let cue = self.setter.current(cx).filter(|cue| cue.id == self.id)?;
         let CueKind::Playlist(playlist) = cue.kind else {
             return None;
@@ -283,9 +283,7 @@ impl Render for OverridesPanel {
         while let (Some((first, left)), Some((_, right))) = (cells.next(), cells.next()) {
             lines.push(div().flex().gap_x(space(3.0)).child(left).child(right).into_any_element());
             if first == Own::Start {
-                lines.extend(
-                    timing.iter().filter_map(timing_text).map(|text| warning(text).into_any_element()),
-                );
+                lines.extend(timing.iter().map(timing_text).map(|text| warning(text).into_any_element()));
             }
         }
         let pitch_choices = vec![
@@ -347,7 +345,7 @@ mod tests {
     fn the_button_tells_warnings_before_own_settings() {
         assert_eq!(overrides_tip(&[], false), t!("overrides.settings_only"));
         assert_eq!(overrides_tip(&[], true), t!("overrides.own_settings"));
-        let both = overrides_tip(&[Timing::StartPastEnd, Timing::EndPastFile], true);
+        let both = overrides_tip(&[TimingIssue::StartPastEnd, TimingIssue::EndPastFile], true);
         assert_eq!(both, format!("{} · {}", t!("timing.start_past_end"), t!("timing.end_past_file")));
     }
 

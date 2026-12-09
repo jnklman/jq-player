@@ -854,7 +854,7 @@ mod tests {
         let id = group.id;
         let mut view = View { show: Show { cues: vec![group], ..Show::default() }, ..View::default() };
         view.settings.show_mode = false;
-        view.media_dir = media.to_string_lossy().into_owned();
+        view.media_dir = media.clone();
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         let window = cx.add_window({
             let store = store.clone();

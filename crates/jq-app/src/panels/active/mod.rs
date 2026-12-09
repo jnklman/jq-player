@@ -118,7 +118,7 @@ mod tests {
     use jq_show::{Cue, CueId, CueKind, Show};
 
     use super::*;
-    use crate::model::{Active, Follow, Item, ShowModel, View, Waiting};
+    use crate::model::{Active, Follow, ShowModel, View, Waiting};
 
     fn show(numbers: &[&str]) -> ShowModel {
         let cues = numbers
@@ -174,7 +174,7 @@ mod tests {
         store.update(cx, |store, cx| {
             store.state.active = vec![Active {
                 cue: one,
-                item: Some(Item { index: 0, count: 2 }),
+                item: Some(jq_core::ItemState { index: 0, file: 0, count: 2 }),
                 has_next: false,
                 ..Active::default()
             }];

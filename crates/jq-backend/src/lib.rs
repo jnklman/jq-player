@@ -8,7 +8,6 @@
 pub mod backend;
 pub mod channel;
 pub mod clean_media;
-pub mod error;
 pub mod jobs;
 pub mod language;
 pub mod library;
@@ -18,3 +17,5 @@ pub mod save_as;
 pub mod session;
 pub mod startup;
 pub mod writer;
+
+pub use jq_core::error;

@@ -1540,7 +1540,10 @@ fn broken_osc_cue_reports_and_keeps_the_chain() {
     assert_eq!(rig.active(), ["2"]);
     let notices = rig.runner.take_notices();
     assert!(
-        notices.iter().any(|n| matches!(n, Notice::CueFailed { error, .. } if error.get("device").and_then(|d| d.as_str()) == Some("weg"))),
+        notices.iter().any(|n| matches!(
+            n,
+            Notice::CueFailed { error: jq_i18n::Detail::RunnerOscDeviceMissing { device }, .. } if device == "weg"
+        )),
         "{notices:?}"
     );
 }
@@ -1586,7 +1589,7 @@ fn midi_cue_without_output_reports_and_continues() {
     let notices = rig.runner.take_notices();
     assert!(
         notices.iter().any(
-            |n| matches!(n, Notice::CueFailed { error, .. } if error.kind() == Some("runner_no_midi_output"))
+            |n| matches!(n, Notice::CueFailed { error, .. } if *error == jq_i18n::Detail::RunnerNoMidiOutput)
         ),
         "{notices:?}"
     );
@@ -2405,7 +2408,7 @@ fn file_being_copied_is_neither_loaded_nor_played_until_done() {
     rig.act(Action::Go);
     let notices = rig.runner.take_notices();
     assert!(
-        matches!(&notices[..], [Notice::CueFailed { error, .. }] if error.kind() == Some("runner_still_copying")),
+        matches!(&notices[..], [Notice::CueFailed { error, .. }] if *error == jq_i18n::Detail::RunnerStillCopying),
         "{notices:?}"
     );
 

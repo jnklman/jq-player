@@ -16,9 +16,9 @@ use std::fmt::Display;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-pub mod detail;
+mod detail;
 
-pub use detail::Detail;
+pub use detail::{Detail, MidiValue, RegionProblem};
 
 /// A language the program is available in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

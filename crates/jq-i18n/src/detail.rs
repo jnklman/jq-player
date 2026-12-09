@@ -1,63 +1,202 @@
-//! What the UI words: a message of a kind with its data (`{ "kind": …, … }`),
-//! or a text from the system (a device, file or network error) that is shown
-//! as it is. The backend's layers build these instead of texts; the UI has the
-//! wording (`detail_text` in `crates/jq-app/src/errors.rs`; the remote page's
+//! What the UI words: a message of a kind with its data, or a text from the
+//! system (a device, file or network error) that is shown as it is. The
+//! backend's layers build these instead of texts; the UI has the wording
+//! (`detail_text` in `crates/jq-app/src/errors.rs`, which names every kind).
+//! The remote page gets them as JSON (`{ "kind": …, … }` or a string; its
 //! `remote/src/lib/errors.ts`, with `Detail` in its `lib/api.ts`).
 
 use std::fmt;
 
 use serde::Serialize;
-use serde_json::{Map, Value};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct Detail(Value);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Detail {
+    // Audio devices (`jq-audio`)
+    AudioHostUnavailable {
+        name: String,
+        available: String,
+    },
+    AudioNoDefaultDevice,
+    AudioDeviceNotFound {
+        name: String,
+    },
+    AudioUnsupportedFormat {
+        format: String,
+    },
+    AudioCpal {
+        error: String,
+    },
+    AudioStopped,
+    AudioChannels,
+    AudioDeviceGone,
+    AudioStreamInvalidated,
+    AudioHostLost,
+    AudioDefaultChanged,
+    AudioNoData,
+    AudioXruns {
+        count: u32,
+    },
+    AudioLostRecovering {
+        reason: Box<Detail>,
+    },
+    /// `error`: why the last attempt to open the device again failed.
+    AudioLostLastAttempt {
+        reason: Box<Detail>,
+        error: Box<Detail>,
+    },
 
-impl Detail {
-    /// A message of `kind` with `data` (see [`detail!`](macro@crate::detail)).
-    pub fn new(kind: &str, data: Vec<(&str, Value)>) -> Self {
-        let mut map = Map::new();
-        map.insert("kind".into(), kind.into());
-        for (name, value) in data {
-            map.insert(name.into(), value);
-        }
-        Self(Value::Object(map))
-    }
+    // Engine
+    EngineQueueFull,
+    EngineSampleRateMismatch {
+        buffer: u32,
+        engine: u32,
+    },
+    EngineInvalidRegion {
+        problem: RegionProblem,
+    },
+    /// Channels counted from 1.
+    EngineOutputChannel {
+        first: usize,
+        second: usize,
+        channels: usize,
+    },
 
-    /// A message of a type that serializes as one (`{ "kind": …, … }`).
-    pub fn of(message: &impl Serialize) -> Self {
-        Self(value(message))
-    }
+    // Media files
+    MediaFile {
+        path: String,
+        reason: Box<Detail>,
+    },
+    MediaNoAudioTrack,
+    MediaUnsupportedCodec {
+        codec: String,
+    },
+    MediaMidi,
+    MediaResampleFailed {
+        message: String,
+    },
+    MediaCancelled,
+    MediaReadError {
+        error: String,
+    },
+    MediaUnsupported,
+    MediaCorrupt,
+    MediaSeekFailed,
+    MediaTooLarge,
+    MediaDecodeError,
+    CopyNoFileName,
+    CopyCancelled,
+    Exists {
+        path: String,
+    },
+    OutsideMedia,
+
+    // MIDI and OSC
+    MidiUnavailable {
+        error: String,
+    },
+    MidiNoInput {
+        name: String,
+    },
+    MidiInputError {
+        name: String,
+        error: String,
+    },
+    MidiNoOutput {
+        name: String,
+    },
+    MidiOutputError {
+        name: String,
+        error: String,
+    },
+    MidiMscNoCue {
+        number: String,
+    },
+    MidiOutOfRange {
+        what: MidiValue,
+        value: u8,
+    },
+    /// From 1.
+    MidiBadChannel {
+        channel: u16,
+    },
+    MidiMscCueDigits {
+        text: String,
+    },
+    OscSenderStopped {
+        target: String,
+    },
+    OscAddressNotFound {
+        target: String,
+    },
+    OscAddressSlash {
+        address: String,
+    },
+    OscEncodeFailed {
+        error: String,
+    },
+
+    // Running cues
+    RunnerStillCopying,
+    RunnerFileNotLoadable {
+        error: Box<Detail>,
+    },
+    RunnerNoOscDevice,
+    RunnerOscNoAddress {
+        device: String,
+    },
+    RunnerOscDeviceMissing {
+        device: String,
+    },
+    RunnerOscUnavailable,
+    RunnerNoMidiOutput,
+
+    // The program's own updater
+    UpdateNoDownload,
+    UpdateBadSignature,
+    UpdateWrongFormat,
+    UpdatePackageFailed,
+    UpdateTooLarge,
+    UpdateNotBundled,
 
     /// A text from the system, shown as it is.
-    pub fn text(text: impl Into<String>) -> Self {
-        Self(Value::String(text.into()))
-    }
-
-    /// The kind of a message; `None` for a text.
-    pub fn kind(&self) -> Option<&str> {
-        self.0.get("kind")?.as_str()
-    }
-
-    /// A field of a message.
-    pub fn get(&self, name: &str) -> Option<&Value> {
-        self.0.get(name)
-    }
-
-    /// The text, if it is one.
-    pub fn as_text(&self) -> Option<&str> {
-        self.0.as_str()
-    }
+    #[serde(untagged)]
+    Text(String),
 }
 
-/// A value of a [`detail!`](macro@crate::detail) field.
-pub fn value(value: impl Serialize) -> Value {
-    serde_json::to_value(value).unwrap_or(Value::Null)
+/// What is wrong with the playback region of a voice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionProblem {
+    StartAfterEnd,
+    LoopBackwards,
+    LoopPastEnd,
+    LoopsUnordered,
+    MarksUnsorted,
+}
+
+/// A value of an outgoing MIDI message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MidiValue {
+    Program,
+    Controller,
+    Value,
+    Note,
+    Velocity,
+    MscDevice,
+}
+
+impl Detail {
+    /// A text from the system, shown as it is.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text(text.into())
+    }
 }
 
 impl From<String> for Detail {
     fn from(text: String) -> Self {
-        Self::text(text)
+        Self::Text(text)
     }
 }
 
@@ -70,37 +209,42 @@ impl From<&str> for Detail {
 /// For logs: a text as it is, a message as its data.
 impl fmt::Display for Detail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
-            Value::String(text) => f.write_str(text),
-            other => write!(f, "{other}"),
+        match self {
+            Self::Text(text) => f.write_str(text),
+            other => write!(f, "{other:?}"),
         }
     }
 }
 
-/// `detail!("kind", name = value, …)`: a [`Detail`] of that kind; each value
-/// is anything serializable (a nested `Detail` too).
-#[macro_export]
-macro_rules! detail {
-    ($kind:expr $(, $name:ident = $value:expr)* $(,)?) => {
-        $crate::Detail::new($kind, vec![$((stringify!($name), $crate::detail::value(&$value))),*])
-    };
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
+    /// What the remote page reads.
     #[test]
-    fn a_message_has_its_kind_and_data_and_a_text_stays_text() {
-        let inner = crate::detail!("media_corrupt");
-        let d = crate::detail!("cue_failed", item = 2, error = inner);
+    fn a_message_is_sent_with_its_kind_and_data_and_a_text_as_text() {
+        let sent = |detail: Detail| serde_json::to_value(detail).unwrap();
+        assert_eq!(sent(Detail::MediaCorrupt), json!({ "kind": "media_corrupt" }));
+        let reason = Box::new(Detail::text("disk full"));
         assert_eq!(
-            serde_json::to_value(&d).unwrap(),
-            serde_json::json!({ "kind": "cue_failed", "item": 2, "error": { "kind": "media_corrupt" } })
+            sent(Detail::MediaFile { path: "a.wav".into(), reason }),
+            json!({ "kind": "media_file", "path": "a.wav", "reason": "disk full" })
         );
-        assert_eq!(d.kind(), Some("cue_failed"));
-        let text = Detail::text("disk full");
-        assert_eq!((text.kind(), text.as_text()), (None, Some("disk full")));
-        assert_eq!(serde_json::to_value(&text).unwrap(), serde_json::json!("disk full"));
+        assert_eq!(
+            sent(Detail::MidiOutOfRange { what: MidiValue::MscDevice, value: 200 }),
+            json!({ "kind": "midi_out_of_range", "what": "msc_device", "value": 200 })
+        );
+        assert_eq!(
+            sent(Detail::EngineInvalidRegion { problem: RegionProblem::LoopPastEnd }),
+            json!({ "kind": "engine_invalid_region", "problem": "loop_past_end" })
+        );
+    }
+
+    #[test]
+    fn a_text_reads_as_it_is_in_logs() {
+        assert_eq!(Detail::text("disk full").to_string(), "disk full");
+        assert_eq!(Detail::MediaMidi.to_string(), "MediaMidi");
     }
 }

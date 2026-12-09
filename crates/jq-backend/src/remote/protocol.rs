@@ -168,7 +168,8 @@ pub fn event(name: &str, payload: &str) -> String {
     format!(r#"{{"type":"event","name":{},"payload":{payload}}}"#, serde_json::Value::from(name))
 }
 
-pub fn reply(id: u64, result: Result<serde_json::Value, Error>) -> String {
+pub fn reply<T: Serialize>(id: u64, result: Result<T, Error>) -> String {
+    let result = result.and_then(|value| serde_json::to_value(value).map_err(|e| Error::from(e.to_string())));
     match result {
         Ok(value) => serde_json::json!({ "type": "reply", "id": id, "ok": value }),
         Err(error) => serde_json::json!({ "type": "reply", "id": id, "err": error }),
@@ -248,7 +249,7 @@ mod tests {
     fn frames_are_json() {
         let parsed: serde_json::Value = serde_json::from_str(&event("state", r#"{"a":1}"#)).unwrap();
         assert_eq!(parsed, json!({ "type": "event", "name": "state", "payload": { "a": 1 } }));
-        let parsed: serde_json::Value = serde_json::from_str(&reply(3, Err("no".into()))).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&reply::<()>(3, Err("no".into()))).unwrap();
         assert_eq!(parsed, json!({ "type": "reply", "id": 3, "err": "no" }));
     }
 }

@@ -34,7 +34,8 @@ pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
         .iter()
         .map(|watch| {
             let running = state.stopwatches.iter().find(|running| running.id == watch.id);
-            let remaining = running.and_then(|running| running.remaining).or(watch.countdown);
+            let remaining =
+                running.and_then(|running| running.remaining).map(|secs| secs as f64).or(watch.countdown);
             Watch {
                 id: watch.id.clone(),
                 name: watch.name.clone(),
@@ -42,7 +43,7 @@ pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
                 running: running.is_some_and(|running| running.running),
                 time: match remaining {
                     Some(remaining) => countdown(remaining),
-                    None => watch_time(running.map_or(0.0, |running| running.elapsed)),
+                    None => watch_time(running.map_or(0.0, |running| running.elapsed as f64)),
                 },
                 overtime: remaining.is_some_and(|remaining| (remaining - 1e-6).ceil() < 0.0),
             }
@@ -98,8 +99,8 @@ mod tests {
             "not started yet"
         );
         state.stopwatches = vec![
-            WatchState { id: "up".into(), elapsed: 75.0, remaining: None, running: true },
-            WatchState { id: "over".into(), elapsed: 17.0, remaining: Some(-12.0), running: true },
+            WatchState { id: "up".into(), elapsed: 75, remaining: None, running: true },
+            WatchState { id: "over".into(), elapsed: 17, remaining: Some(-12), running: true },
         ];
         let shown = watches(&view, &state);
         assert_eq!((shown[0].time.as_str(), shown[0].running, shown[0].countdown), ("1:15", true, false));

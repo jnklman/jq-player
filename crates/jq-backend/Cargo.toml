@@ -9,8 +9,7 @@ authors.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-# raw_value: the show view is serialized once and sent as it is (`backend::publish`).
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = "1"
 jq-audio = { path = "../jq-audio" }
 jq-core = { path = "../jq-core" }
 jq-engine = { path = "../jq-engine" }

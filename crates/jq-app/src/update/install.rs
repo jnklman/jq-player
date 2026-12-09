@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 
 use super::bundle::Bundle;
 
@@ -52,7 +52,7 @@ fn io(error: std::io::Error) -> Detail {
 /// frame the main thread was still drawing (a crash on the way out, seen with NVIDIA's on Linux).
 pub fn run(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<(), Detail> {
     if !looks_like(bundle, bytes) {
-        return Err(detail!("update_wrong_format"));
+        return Err(Detail::UpdateWrongFormat);
     }
     platform::install(bundle, version, bytes)
 }
@@ -74,7 +74,7 @@ mod platform {
         let (extension, msi) = match bundle {
             Bundle::Nsis => ("exe", false),
             Bundle::Msi => ("msi", true),
-            Bundle::AppImage | Bundle::Deb => return Err(detail!("update_wrong_format")),
+            Bundle::AppImage | Bundle::Deb => return Err(Detail::UpdateWrongFormat),
         };
         let file = temp_dir(version).map_err(io)?.join(format!("jQ Player_{version}_installer.{extension}"));
         std::fs::write(&file, bytes).map_err(io)?;
@@ -116,7 +116,7 @@ mod platform {
         let program = match bundle {
             Bundle::AppImage => replace_appimage(bytes)?,
             Bundle::Deb => install_deb(version, bytes)?,
-            Bundle::Nsis | Bundle::Msi => return Err(detail!("update_wrong_format")),
+            Bundle::Nsis | Bundle::Msi => return Err(Detail::UpdateWrongFormat),
         };
         // The new version, once this one has ended.
         Command::new(program).env(PREVIOUS_ENV, std::process::id().to_string()).spawn().map_err(io)?;
@@ -127,7 +127,7 @@ mod platform {
     /// this program ends); the program to start.
     fn replace_appimage(bytes: &[u8]) -> Result<PathBuf, Detail> {
         let Some(current) = std::env::var_os("APPIMAGE").map(PathBuf::from) else {
-            return Err(detail!("update_not_bundled"));
+            return Err(Detail::UpdateNotBundled);
         };
         let folder = current.parent().unwrap_or(std::path::Path::new("."));
         let name = current.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -156,7 +156,7 @@ mod platform {
         let _ = std::fs::remove_dir_all(&dir);
         match status {
             Ok(status) if status.success() => Ok(PathBuf::from("/usr/bin/jq-player")),
-            _ => Err(detail!("update_package_failed")),
+            _ => Err(Detail::UpdatePackageFailed),
         }
     }
 }
@@ -166,7 +166,7 @@ mod platform {
     use super::*;
 
     pub fn install(_: Bundle, _: &str, _: &[u8]) -> Result<(), Detail> {
-        Err(detail!("update_not_bundled"))
+        Err(Detail::UpdateNotBundled)
     }
 }
 
@@ -197,6 +197,6 @@ mod tests {
         assert!(looks_like(Bundle::AppImage, b"\x7fELF\x02"));
         assert!(looks_like(Bundle::Deb, b"!<arch>\ndebian-binary"));
         assert!(!looks_like(Bundle::Deb, b"\x7fELF"));
-        assert_eq!(run(Bundle::Msi, "9.9.9", b"MZ"), Err(detail!("update_wrong_format")));
+        assert_eq!(run(Bundle::Msi, "9.9.9", b"MZ"), Err(Detail::UpdateWrongFormat));
     }
 }

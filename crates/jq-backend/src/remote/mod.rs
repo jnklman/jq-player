@@ -66,7 +66,7 @@ impl Remote {
         let failed = {
             let (registry, notify) = (registry.clone(), self.notify.clone());
             move |error: Error| {
-                let notice = Notice::RemoteStopped { error: error.detail() };
+                let notice = Notice::RemoteStopped { error };
                 registry.set_server(None, Some(notice.clone()));
                 notify(notice);
             }
@@ -78,7 +78,7 @@ impl Remote {
             }
             // A port taken by another program: the show goes on without.
             Err(e) => {
-                let notice = Notice::RemoteListenFailed { port: settings.port, error: e.detail() };
+                let notice = Notice::RemoteListenFailed { port: settings.port, error: e };
                 notices.push(notice.clone());
                 registry.set_server(None, Some(notice));
             }

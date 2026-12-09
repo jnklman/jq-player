@@ -69,7 +69,7 @@ impl RecoveryDialog {
             if let Some(Err(e)) = answer.await {
                 let _ = this.update(cx, |this, cx| {
                     this.busy = false;
-                    this.store.update(cx, |store, cx| store.fail(&e, cx));
+                    this.store.update(cx, |store, cx| store.fail(e, cx));
                     cx.notify();
                 });
             }

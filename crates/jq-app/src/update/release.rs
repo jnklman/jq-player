@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use base64::Engine as _;
-use jq_i18n::{Detail, detail};
+use jq_i18n::Detail;
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
@@ -43,10 +43,8 @@ pub fn newer(json: &str, current: &str, targets: &[String]) -> Result<Option<Rel
     if parse(&manifest.version)? <= parse(current)? {
         return Ok(None);
     }
-    let platform = targets
-        .iter()
-        .find_map(|target| manifest.platforms.get(target))
-        .ok_or_else(|| detail!("update_no_download"))?;
+    let platform =
+        targets.iter().find_map(|target| manifest.platforms.get(target)).ok_or(Detail::UpdateNoDownload)?;
     Ok(Some(Release {
         version: manifest.version.trim_start_matches('v').to_owned(),
         url: platform.url.clone(),
@@ -63,7 +61,7 @@ pub fn verify(bytes: &[u8], signature: &str, version: &str) -> Result<(), Detail
 }
 
 fn verify_with(public_key: &str, bytes: &[u8], signature: &str, version: &str) -> Result<(), Detail> {
-    let bad = || detail!("update_bad_signature");
+    let bad = || Detail::UpdateBadSignature;
     let key = PublicKey::decode(public_key.trim()).map_err(|_| bad())?;
     let text = base64::engine::general_purpose::STANDARD.decode(signature.trim()).map_err(|_| bad())?;
     let text = String::from_utf8(text).map_err(|_| bad())?;
@@ -117,7 +115,7 @@ mod tests {
     #[test]
     fn a_newer_release_without_a_file_for_this_copy_is_an_error() {
         let linux = vec!["linux-x86_64-deb".to_owned(), "linux-x86_64".to_owned()];
-        assert_eq!(newer(&manifest("0.6.0"), "0.5.0", &linux), Err(detail!("update_no_download")));
+        assert_eq!(newer(&manifest("0.6.0"), "0.5.0", &linux), Err(Detail::UpdateNoDownload));
         assert!(newer("not json", "0.5.0", &linux).is_err());
     }
 
@@ -134,7 +132,7 @@ mod tests {
     fn installs_only_what_the_key_signed() {
         let (key, signature) = signed(b"installer", "timestamp:0\tfile:x\tversion:1.2.0");
         assert_eq!(verify_with(&key, b"installer", &signature, "1.2.0"), Ok(()));
-        let bad = Err(detail!("update_bad_signature"));
+        let bad = Err(Detail::UpdateBadSignature);
         assert_eq!(verify_with(&key, b"tampered", &signature, "1.2.0"), bad);
         assert_eq!(verify_with(&key, b"installer", "not base64", "1.2.0"), bad);
         // An older release's file offered as a newer one, or one signed without its version (the Tauri builds').

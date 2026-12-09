@@ -55,7 +55,7 @@ fn start_dir(
 }
 
 /// The open show's file.
-fn open_path(store: &Entity<Store>, cx: &App) -> Option<String> {
+fn open_path(store: &Entity<Store>, cx: &App) -> Option<PathBuf> {
     store.read(cx).show.as_ref().map(|show| show.view.path.clone())
 }
 

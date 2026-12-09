@@ -49,8 +49,7 @@ pub struct Prefs {
     pub own: Vec<Uuid>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Bundled,
     Installed,
@@ -66,7 +65,7 @@ struct Entry {
 }
 
 /// A library as the settings list it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct LibrarySummary {
     /// `None` for a file that cannot be read.
     pub id: Option<Uuid>,
@@ -89,7 +88,7 @@ pub struct LibrarySummary {
     pub own: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct LibrariesView {
     pub libraries: Vec<LibrarySummary>,
     pub prefs: Prefs,
@@ -98,8 +97,7 @@ pub struct LibrariesView {
 }
 
 /// How a library file compares with what is installed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Comparison {
     New,
     Newer,
@@ -107,7 +105,7 @@ pub enum Comparison {
     Older,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct Inspection {
     pub library: Library,
     pub comparison: Comparison,

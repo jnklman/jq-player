@@ -90,14 +90,14 @@ pub fn copying(store: &Store) -> Option<(usize, u32)> {
     if imports.is_empty() {
         return None;
     }
-    let progress = imports.iter().map(|copy| copy.progress).sum::<f64>() / imports.len() as f64;
+    let progress = imports.iter().map(|copy| f64::from(copy.progress)).sum::<f64>() / imports.len() as f64;
     Some((imports.len(), (progress * 100.0).round() as u32))
 }
 
 /// Asks for another media folder with the system's folder picker, starting in the current one, and stores it in the
 /// show.
 pub fn choose_folder(store: &Entity<Store>, window: &Window, cx: &mut App) {
-    let start = store.read(cx).show.as_ref().map(|show| PathBuf::from(&show.view.media_dir));
+    let start = store.read(cx).show.as_ref().map(|show| show.view.media_dir.clone());
     let chosen =
         pick::folder(store, Pick { title: Some(t!("media.choose_folder")), filter: None, start }, window, cx);
     let store = store.clone();
@@ -116,14 +116,14 @@ pub fn rescan(store: &Entity<Store>, cx: &mut App) {
 
 /// Opens the media folder in the system's file manager; a missing folder is an error notice.
 pub fn open_folder(store: &Entity<Store>, cx: &mut App) {
-    let Some(dir) = store.read(cx).show.as_ref().map(|show| PathBuf::from(&show.view.media_dir)) else {
+    let Some(dir) = store.read(cx).show.as_ref().map(|show| show.view.media_dir.clone()) else {
         return;
     };
     if dir.is_dir() {
         cx.open_with_system(&dir);
     } else {
-        let error = AppError::MediaDirNotFound { path: dir.display().to_string() }.into();
-        store.update(cx, |store, cx| store.fail(&error, cx));
+        let error = AppError::MediaDirNotFound { path: dir.display().to_string() };
+        store.update(cx, |store, cx| store.fail(error, cx));
     }
 }
 
@@ -213,9 +213,11 @@ pub fn pick_audio(
     window: &Window,
     cx: &mut App,
 ) -> Task<Option<Picked>> {
-    let start = store.read(cx).show.as_ref().map(|show| {
-        show.view.settings.audio_dir.clone().unwrap_or_else(|| PathBuf::from(&show.view.media_dir))
-    });
+    let start = store
+        .read(cx)
+        .show
+        .as_ref()
+        .map(|show| show.view.settings.audio_dir.clone().unwrap_or_else(|| show.view.media_dir.clone()));
     let filter = Filter { name: t!("add.audio"), extensions: AUDIO };
     let chosen = pick::files(store, Pick { title: None, filter: Some(filter), start }, multiple, window, cx);
     let store = store.clone();
@@ -227,7 +229,7 @@ pub fn pick_audio(
         let dir = picked.first().and_then(|path| path.parent()).map(Path::to_path_buf);
         store.update(cx, |store, cx| {
             let media_dir = store.show.as_ref().map(|show| show.view.media_dir.clone()).unwrap_or_default();
-            let dir = dir.filter(|dir| !is_inside_dir(&dir.to_string_lossy(), &media_dir));
+            let dir = dir.filter(|dir| !is_inside_dir(&dir.to_string_lossy(), &media_dir.to_string_lossy()));
             // Only a convenience: its answer does not matter.
             drop(store.request(|reply| Request::SetAudioDir(dir, reply), cx));
         });
@@ -245,12 +247,11 @@ pub async fn import_audio(store: &Entity<Store>, picked: Vec<PathBuf>, cx: &mut 
         store.read_with(cx, |store, _| store.show.as_ref().map(|show| show.view.media_dir.clone()))?;
     let paths = picked.clone();
     // It reads whole files to compare them: off the UI thread and off the show thread.
-    let check =
-        cx.background_executor().spawn(async move { check_import(Path::new(&media_dir), &paths) }).await;
+    let check = cx.background_executor().spawn(async move { check_import(&media_dir, &paths) }).await;
     let check = match check {
         Ok(check) => check,
         Err(e) => {
-            store.update(cx, |store, cx| store.fail(&e, cx));
+            store.update(cx, |store, cx| store.fail(e, cx));
             return None;
         }
     };
@@ -294,7 +295,7 @@ pub async fn clean_media_folder(store: &Entity<Store>, cx: &mut AsyncApp) {
     let files = cx.background_executor().spawn(async move { unused_media(&listed) }).await;
     let files = match files {
         Ok(files) => files,
-        Err(e) => return store.update(cx, |store, cx| store.fail(&e, cx)),
+        Err(e) => return store.update(cx, |store, cx| store.fail(e, cx)),
     };
     if files.is_empty() {
         let _ = store
@@ -314,7 +315,7 @@ pub async fn clean_media_folder(store: &Entity<Store>, cx: &mut AsyncApp) {
                 .update(cx, |store, cx| store.ask(told(t!("media.clean_done"), cleaned_text(&cleaned)), cx))
                 .await;
         }
-        Err(e) => store.update(cx, |store, cx| store.fail(&e, cx)),
+        Err(e) => store.update(cx, |store, cx| store.fail(e, cx)),
     }
 }
 
@@ -351,11 +352,7 @@ pub fn cleaned_text(cleaned: &Cleaned) -> String {
     if cleaned.failed.is_empty() {
         return deleted;
     }
-    let failed: Vec<String> = cleaned
-        .failed
-        .iter()
-        .map(|detail| detail_text(&serde_json::to_value(detail).unwrap_or_default()))
-        .collect();
+    let failed: Vec<String> = cleaned.failed.iter().map(detail_text).collect();
     format!("{deleted}\n\n{}\n{}", t!("media.clean_failed"), failed.join("\n"))
 }
 
