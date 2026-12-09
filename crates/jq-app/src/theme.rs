@@ -233,7 +233,8 @@ pub fn space(steps: f32) -> Pixels {
 /// The font files, built by `fonts/build.py` from the upstream releases: jQ Sans (regular to extra bold, italics for
 /// notes) and JetBrains Mono, all under the SIL Open Font License (`fonts/*-OFL.txt`). Static weights, since GPUI
 /// shapes a variable font with its default advances; without TrueType hinting, since GPUI runs it and grid-fits
-/// sizes such as 13 px a pixel taller than the browser draws them (unhinted, like the web UI's fontsource files).
+/// sizes such as 13 px a pixel taller than the browser draws them (unhinted). The remote page uses their WOFF2 copies
+/// (`remote/src/styles.css`).
 const FONTS: [&[u8]; 11] = [
     include_bytes!("../fonts/jQSans-Regular.ttf"),
     include_bytes!("../fonts/jQSans-Medium.ttf"),

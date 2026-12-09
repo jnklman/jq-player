@@ -12,6 +12,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Changed
+
+- The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
+
 ### Fixed
 
 - After installing an update, the old version no longer crashes on its way out (seen on Linux with NVIDIA

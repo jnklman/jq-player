@@ -24,6 +24,87 @@
   }
 }
 
+/* The program's fonts (`crates/jq-app/fonts`, built by `build.py`; `theme.rs` `FONTS`) as their WOFF2 copies: jQ
+   Sans, i.e. Inter with the symbols titles use baked in, and JetBrains Mono, so the page draws text as the program
+   does. A browser loads only the faces a page uses. */
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-Medium.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-SemiBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-ExtraBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-Italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'jQ Sans';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/jQSans-BoldItalic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/JetBrainsMono-Medium.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/JetBrainsMono-SemiBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../../crates/jq-app/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+
 /* Colours and type, the same as the program's (`crates/jq-app/src/theme.rs`;
    dark, for dim backstage light).
    Each colour becomes utilities like bg-panel, text-muted-foreground, border-line. */
@@ -92,8 +173,8 @@
   --color-input: var(--color-line-strong);
   --color-ring: var(--color-primary);
 
-  --font-sans: 'Inter Variable', system-ui, 'Segoe UI', 'Noto Sans', sans-serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace;
+  --font-sans: 'jQ Sans', system-ui, 'Segoe UI', 'Noto Sans', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace;
 }
 
 @layer base {

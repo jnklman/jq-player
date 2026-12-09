@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import Icons from 'unplugin-icons/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 
 import { generate, SOURCES } from './scripts/catalogs.mjs';
 
@@ -29,7 +29,13 @@ export default defineConfig({
   plugins: [catalogs, tailwindcss(), Icons({ compiler: 'svelte' }), svelte()],
   clearScreen: false,
   // The fixed port the program asks in a development build (`DEV_SERVER_PORT`).
-  server: { port: 1420, strictPort: true, host: '127.0.0.1' },
+  // The page uses the program's fonts (`crates/jq-app/fonts`, from `styles.css`), outside this folder.
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: '127.0.0.1',
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../crates/jq-app/fonts'] },
+  },
   build: { target: 'es2022' },
   // Svelte's browser build, so components can be mounted in tests (jsdom).
   resolve: {

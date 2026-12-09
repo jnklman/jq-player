@@ -9,11 +9,13 @@ weight), Noto Sans Symbols 2 and Noto Sans Math (both regular only). JetBrains M
 `font-mono`.
 
 Every font loses its TrueType hinting: GPUI runs it and grid-fits sizes such as 13 px a pixel taller than the
-browser draws them (the web UI's fontsource files are unhinted). All sources are under the SIL Open Font License 1.1
+browser draws them. The remote page (`remote/src/styles.css`) uses WOFF2 copies of these files. All sources are under the SIL Open Font License 1.1
 without Reserved Font Names; jQ Sans is under it as well (jQSans-OFL.txt keeps every copyright notice).
 
-Usage: python3 crates/jq-app/fonts/build.py (needs fontTools: pip install fonttools). Downloads into a temporary
-folder, checks the files' SHA-256 and writes the fonts and licence texts next to this script.
+Usage: python3 crates/jq-app/fonts/build.py (needs fontTools and Brotli: pip install fonttools brotli). Downloads into
+a temporary folder, checks the files' SHA-256 and writes the fonts and licence texts next to this script, and a WOFF2
+copy of each font for the remote page (`remote/src/styles.css`; the program takes the TTFs). With --woff2 it only
+writes the WOFF2 copies from the TTFs that are there.
 """
 
 import hashlib
@@ -167,7 +169,19 @@ def rename(font: TTFont) -> None:
     )
 
 
+def woff2_copies() -> None:
+    """Writes a WOFF2 copy of every TTF here, for the remote page: the same font, a third of the size."""
+    for ttf in sorted(HERE.glob("*.ttf")):
+        font = TTFont(ttf)
+        font.flavor = "woff2"
+        font.save(ttf.with_suffix(".woff2"))
+        print(f"{ttf.with_suffix('.woff2').name}: {ttf.with_suffix('.woff2').stat().st_size // 1024} KiB")
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--woff2"]:
+        woff2_copies()
+        return
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
         inter_zip = fetch("inter", folder)
@@ -206,6 +220,7 @@ def main() -> None:
         body = from_zip(inter_zip, "LICENSE.txt").decode().split("\n", 1)[1]
         (HERE / "jQSans-OFL.txt").write_text("\n".join(COPYRIGHTS) + "\n" + body)
         (HERE / "JetBrainsMono-OFL.txt").write_bytes(from_zip(mono_zip, "OFL.txt"))
+    woff2_copies()
 
 
 if __name__ == "__main__":
