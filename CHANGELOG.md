@@ -29,6 +29,7 @@ different in the app, not how the code changed). The Release workflow turns
 ### Fixed
 
 - Scrolling with a mouse wheel over the zoomed-in waveform in the waveform dialog no longer crashes the program.
+- The waveform in the waveform dialog no longer flickers while it scrolls, and is sharper on scaled displays.
 - Scrolling sideways on a touchpad or touchscreen no longer scrolls lists, panels and dialogs up or down.
 - After installing an update, the old version no longer crashes on its way out (seen on Linux with NVIDIA
   graphics; the update itself was not affected).

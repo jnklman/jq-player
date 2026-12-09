@@ -3,8 +3,10 @@
 //! dragged, [`Timeline::dragged`] is the dragged copy, which the dialog shows in its fields.
 //!
 //! The timeline keeps its own scroll offset and draws everything in the view's coordinates: the peaks one column per
-//! pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. Its scrollbar is drawn by
-//! hand: a thumb on the hover scrollbar, dragged or moved with the keys when focused.
+//! device pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. A column always
+//! covers the same stretch of the file and the picture moves by whole device pixels, so scrolling shifts it without
+//! changing it (it would flicker otherwise). Its scrollbar is drawn by hand: a thumb on the hover scrollbar, dragged
+//! or moved with the keys when focused.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -415,20 +417,27 @@ impl Timeline {
     }
 }
 
-/// The loudest peak under each pixel column of the view.
+/// The content's device pixel at the view's left edge, scrolled by `scroll_left`.
+fn first_column(scroll_left: f32, scale: f32) -> i64 {
+    (f64::from(scroll_left) * f64::from(scale)).round() as i64
+}
+
+/// The loudest peak under each of `count` columns from the content's column `first` on, `per_sec` of them a second.
+/// Columns are counted from the file's start, so one shows the same wherever the view is scrolled to.
 fn columns(
     overview: &Stretch,
     tiles: &Tiles,
     level: Option<i32>,
-    pps: f64,
-    scroll_left: f32,
-    width: usize,
+    per_sec: f64,
+    first: i64,
+    count: usize,
 ) -> Vec<f32> {
-    (0..width)
+    (first..)
+        .take(count)
         .map(|column| {
-            let since = (f64::from(scroll_left) + column as f64) / pps;
+            let since = column as f64 / per_sec;
             let detail = level.and_then(|level| tiles.at(level, since));
-            level_of(detail.unwrap_or(overview), since, since + 1.0 / pps) as f32
+            level_of(detail.unwrap_or(overview), since, (column + 1) as f64 / per_sec) as f32
         })
         .collect()
 }
@@ -492,21 +501,26 @@ impl Render for Timeline {
         let duration = overview.to;
         let pps = self.px_per_sec(cx);
         let width = self.view_width();
-        let left = self.scroll_left;
-        let level = (pps > 0.0 && (overview.peaks.len() as f32) < self.content_width())
-            .then(|| pps.log2().ceil() as i32);
+        let scale = window.scale_factor();
+        let first = first_column(self.scroll_left, scale);
+        // Where the content is drawn: scrolled by whole device pixels.
+        let left = first as f64 / f64::from(scale);
+        let columns_per_sec = pps * f64::from(scale);
+        let level = (pps > 0.0 && (overview.peaks.len() as f32) < self.content_width() * scale)
+            .then(|| columns_per_sec.log2().ceil() as i32);
         if let Some(level) = level.filter(|_| width > 0.0) {
             self.load_tiles(level, pps, duration, cx);
         }
         let times = self.dragged().cloned().unwrap_or_else(|| shown.times.clone());
         let end = times.end.unwrap_or(duration).min(duration);
         // Content x of a time (clamped to the content, as `px`), then in the view.
-        let content = self.content_width();
-        let x = move |secs: f64| (secs as f32 * pps as f32).clamp(0.0, content) - left;
+        let content = f64::from(self.content_width());
+        let x = move |secs: f64| ((secs * pps).clamp(0.0, content) - left) as f32;
         let at = move |secs: f64| px(x(secs));
 
         let picture = {
-            let peaks = columns(&overview, &self.tiles, level, pps, left, width.max(0.0).floor() as usize);
+            let count = (width.max(0.0) * scale).ceil() as usize;
+            let peaks = columns(&overview, &self.tiles, level, columns_per_sec, first, count);
             let fades = fade_segments(&times, end, shown.floor_db);
             let press = self.press.is_some();
             let dragging_handle = self.dragged().is_some();
@@ -541,7 +555,7 @@ impl Render for Timeline {
         };
 
         let ruler = {
-            let (step, ticks) = ruler_ticks(pps, f64::from(left), f64::from(left + width));
+            let (step, ticks) = ruler_ticks(pps, left, left + f64::from(width));
             div()
                 .absolute()
                 .top_0()
@@ -805,7 +819,7 @@ impl Render for Timeline {
     }
 }
 
-/// One column per pixel, mirrored around the middle of what lies below the ruler.
+/// One column per device pixel, mirrored around the middle of what lies below the ruler.
 fn paint_columns(peaks: &[f32], bounds: Bounds<Pixels>, window: &mut Window) {
     let height = f32::from(bounds.size.height) - RULER;
     if height <= 0.0 {
@@ -813,20 +827,23 @@ fn paint_columns(peaks: &[f32], bounds: Bounds<Pixels>, window: &mut Window) {
     }
     let middle = bounds.origin.y + px(RULER + height / 2.0);
     let reach = height / 2.0 - 4.0;
+    // From a whole device pixel on, so every column is exactly one wide.
+    let left = window.pixel_snap(bounds.origin.x);
+    let width = 1.0 / window.scale_factor();
     for (column, &peak) in peaks.iter().enumerate() {
         let half = (peak * reach).max(0.5);
-        let origin = point(bounds.origin.x + px(column as f32), middle - px(half));
-        window.paint_quad(fill(Bounds::new(origin, size(px(1.0), px(half * 2.0))), rgb(color::FG_2)));
+        let origin = point(left + px(column as f32 * width), middle - px(half));
+        window.paint_quad(fill(Bounds::new(origin, size(px(width), px(half * 2.0))), rgb(color::FG_2)));
     }
 }
 
 /// What a fade takes away is shaded, its curve drawn over it.
-fn paint_fades(fades: &[FadeSegment], pps: f64, left: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint_fades(fades: &[FadeSegment], pps: f64, left: f64, bounds: Bounds<Pixels>, window: &mut Window) {
     let height = f32::from(bounds.size.height) - RULER;
     if height <= 0.0 || pps <= 0.0 {
         return;
     }
-    let x = |secs: f64| bounds.origin.x + px(secs as f32 * pps as f32 - left);
+    let x = |secs: f64| bounds.origin.x + px((secs * pps - left) as f32);
     let y = |gain: f64| bounds.origin.y + px(RULER + (1.0 - gain as f32) * height);
     let top = bounds.origin.y + px(RULER);
     for fade in fades {
@@ -870,5 +887,28 @@ pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
     path.close();
     if let Ok(path) = path.build() {
         window.paint_path(path, rgb(color::PRIMARY));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Scrolled by any fraction of a pixel, the columns only move: each keeps its height.
+    #[test]
+    fn scrolling_moves_the_columns_without_changing_them() {
+        // Uneven peaks, between one and two of them a column.
+        let peaks = (0..8000u32).map(|i| (i * 7919 % 101) as f32 / 100.0).collect();
+        let overview = Stretch { from: 0.0, to: 40.0, peaks };
+        let tiles = Tiles::default();
+        for scale in [1.0, 1.25, 1.5, 1.75] {
+            let per_sec = 73.3 * f64::from(scale);
+            let whole = columns(&overview, &tiles, None, per_sec, 0, 2000);
+            for step in 0..200 {
+                let first = first_column(step as f32 * 0.37, scale);
+                let view = columns(&overview, &tiles, None, per_sec, first, 500);
+                assert_eq!(view, whole[first as usize..][..500], "scale {scale}, step {step}");
+            }
+        }
     }
 }
