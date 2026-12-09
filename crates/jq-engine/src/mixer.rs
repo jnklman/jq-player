@@ -425,7 +425,7 @@ impl Controller {
         self.send(Command::SetPan { id, pan, frames, curve })
     }
 
-    /// Ends a voice after [`STOP_FADE`] (a paused one at once).
+    /// Ends a voice after `STOP_FADE` (a paused one at once).
     pub fn stop(&mut self, id: VoiceId) -> Result<(), EngineError> {
         self.send(Command::Stop(id))
     }
@@ -440,7 +440,7 @@ impl Controller {
     }
 
     /// Leaves the voice's next loop; with `all` every loop after it as well.
-    /// With `stop` the voice ends at the exit after [`STOP_FADE`].
+    /// With `stop` the voice ends at the exit after `STOP_FADE`.
     pub fn exit_loop(
         &mut self,
         id: VoiceId,

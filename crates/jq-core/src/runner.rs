@@ -311,7 +311,7 @@ pub struct ActiveState {
     pub loop_gap: Option<LoopGapState>,
     pub paused: bool,
     /// Waits for its file's start to be read; plays once it is (at most
-    /// [`START_WAIT`] later).
+    /// `START_WAIT` later).
     pub loading: bool,
 }
 

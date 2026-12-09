@@ -882,7 +882,7 @@ fn device_id(device: &Device) -> String {
 }
 
 /// Short name and full description. cpal's `Display` appends manufacturer,
-/// type and connection ("… [Speaker] via S/PDIF"), too much for a label.
+/// type and connection ("… \[Speaker\] via S/PDIF"), too much for a label.
 fn describe(device: &Device) -> (String, String) {
     // PipeWire's default node follows the system default sink.
     if device_id(device) == "pipewire:output_default" {
