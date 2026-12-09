@@ -1,0 +1,6 @@
+dist/
+node_modules/
+package-lock.json
+coverage/
+src/lib/i18n/en.ts
+src/lib/i18n/de.ts

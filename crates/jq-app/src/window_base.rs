@@ -1,0 +1,300 @@
+//! What every window of the app has, the main window and each panel window ([`crate::panel_windows`]) alike: the
+//! window's own focus, which the global keys go through and which comes back whenever the focused element is gone, so
+//! they never stop working; the keys themselves (GO, the transport, the edit shortcuts: `shortcuts.ts`, which every
+//! window of the web UI runs as well); the dialog host, the notices, the tooltips' layer and the warning that the keys
+//! don't reach the program ([`crate::no_focus`]).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseDownEvent,
+    Subscription, Window, canvas,
+};
+use jq_core::{Action, EscapeMode};
+use jq_show::CueId;
+
+use crate::commands;
+use crate::keys::{Focused, Key, Press, Situation, global_key, hotkey_cues};
+use crate::no_focus;
+use crate::notices::Notices;
+use crate::store::{Store, StoreEvent};
+use crate::widgets::{self, DialogHost};
+use crate::workspace;
+
+pub struct WindowBase {
+    /// The window's own focus (see the module documentation).
+    pub focus: FocusHandle,
+    /// The open dialogs, inside the window's view so the global keys see every key while one is open.
+    pub dialogs: Entity<DialogHost>,
+    /// The notices, only in the main window: the backend's go there, as in the Tauri app.
+    pub notices: Option<Entity<Notices>>,
+    /// The last focus was placed by the pointer, not by Tab (`pointerFocus` of `shortcuts.ts`).
+    pub pointer: Rc<Cell<bool>>,
+    /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them
+    /// (`held`).
+    held: Rc<RefCell<HashMap<String, Vec<CueId>>>>,
+    /// The window's edge as last set on the system's side: alert, overlay ([`no_focus::set_border`]).
+    border: Cell<Option<(bool, bool)>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl WindowBase {
+    /// The base of the window `cx`'s view is the root of; takes the window's focus. `notices`: the window shows them.
+    pub fn new<V: 'static>(
+        store: &Entity<Store>,
+        notices: bool,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let dialogs = cx.new(|_| DialogHost::default());
+        let pointer = Rc::new(Cell::new(false));
+        let tabbing = pointer.clone();
+        let (fallback, host) = (focus.clone(), dialogs.clone());
+        let held = Rc::<RefCell<HashMap<String, Vec<CueId>>>>::default();
+        let (holding, releasing) = (held.clone(), store.clone());
+        let id = window.window_handle().window_id();
+        no_focus::changed(id, window.is_window_active(), cx);
+        let subscriptions = vec![
+            // Back to the window (or to the open dialog, so Tab stays in it) when what had the focus is gone.
+            cx.on_focus_lost(window, move |_, window, cx| {
+                let focus = host.read(cx).fallback_focus().unwrap_or_else(|| fallback.clone());
+                window.focus(&focus, cx);
+            }),
+            // Tab is bound (gpui-base's Root moves the focus), so no key listener sees it.
+            cx.intercept_keystrokes(move |e, _, _| {
+                if e.keystroke.key == "tab" {
+                    tabbing.set(false);
+                }
+            }),
+            // The window lost the keys: nothing will tell when a held key is let go (`releaseAllKeys`).
+            cx.observe_window_activation(window, move |_, window, cx| {
+                no_focus::changed(id, window.is_window_active(), cx);
+                window.refresh();
+                if !window.is_window_active() {
+                    release(&releasing, holding.borrow_mut().drain().flat_map(|(_, cues)| cues), cx);
+                }
+            }),
+            cx.on_release(move |_, cx| no_focus::changed(id, false, cx)),
+        ];
+        Self {
+            focus,
+            dialogs,
+            notices: notices.then(|| cx.new(|cx| Notices::new(store.clone(), cx))),
+            pointer,
+            held,
+            border: Cell::new(None),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
+    /// turn its release into a click, and kept from everything below. The keys that belong to the main window (save,
+    /// save as, new and open show) are returned for the window to run.
+    pub fn on_key(
+        &self,
+        store: &Entity<Store>,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) -> Option<Key> {
+        crate::key_labels::learn(&Press::of(&e.keystroke), cx);
+        // A key field records this press.
+        if widgets::capturing(cx) {
+            return None;
+        }
+        let current = store.read(cx);
+        // Without a show no key acts (`onKeydown`).
+        let show = current.show.as_ref()?;
+        let settings = &show.view.settings;
+        let in_menu = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("PopupMenu") || context.contains("PopoverContent"));
+        let modifiers = &e.keystroke.modifiers;
+        let escape =
+            e.keystroke.key == "escape" && !(modifiers.control || modifiers.platform || modifiers.alt);
+        let closes = escape && settings.escape == EscapeMode::CloseFirst;
+        // Esc closes an open menu or popover instead of panicking if the settings say so (`escapeCloses`).
+        if closes && in_menu {
+            window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return None;
+        }
+        let dialogs = self.dialogs.read(cx);
+        // So does the topmost dialog (`dialogEscape`), if Esc closes it (a question only with an answer for Esc).
+        if closes && let Some(close) = dialogs.escape(cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            if !e.is_held {
+                close(window, cx);
+            }
+            return None;
+        }
+        let in_dialog = dialogs.is_open();
+        let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
+        // A panel divider reached with Tab keeps its keys as a field does (`isTyping`); a clicked one leaves them.
+        let divider =
+            window.context_stack().iter().any(|context| context.contains(workspace::DIVIDER_CONTEXT));
+        let focused =
+            if divider && !self.pointer.get() { Focused::TextField } else { Focused::of(window, tabbed) };
+        let now = Situation {
+            mode: show.mode(),
+            focused,
+            keys: &settings.keys,
+            cues: &show.view.show.cues,
+            selected: current.selection.selected,
+            has_selection: !current.selected().is_empty(),
+            in_dialog,
+            dialog_undo: dialogs.undo().is_some(),
+            player: dialogs.space().is_some(),
+        };
+        let press = Press::of(&e.keystroke);
+        let key = global_key(&press, &now)?;
+        window.prevent_default();
+        cx.stop_propagation();
+        // A held key repeats: GO only once per press.
+        if e.is_held && !key.repeats() {
+            return None;
+        }
+        match key {
+            Key::Save | Key::SaveAs | Key::NewShow | Key::OpenShow => return Some(key),
+            Key::Nothing => return None,
+            _ => {}
+        }
+        // The topmost dialog's own keys: its player, its draft's history.
+        if key == Key::Hotkey {
+            self.start_hotkey(store, &press, cx);
+            return None;
+        }
+        let dialogs = self.dialogs.read(cx);
+        match key {
+            Key::Player => {
+                if let Some(space) = dialogs.space() {
+                    space(window, cx);
+                }
+                return None;
+            }
+            Key::Undo | Key::Redo if in_dialog => {
+                if let Some(undo) = dialogs.undo() {
+                    undo(key == Key::Redo, window, cx);
+                }
+                return None;
+            }
+            _ => {}
+        }
+        store.update(cx, |store, cx| match key {
+            Key::Act(action) | Key::Step(action) => store.act(action),
+            Key::Move(to, extend) => store.move_selection(to, extend, cx),
+            Key::Delete => commands::remove(store, false, cx),
+            Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
+            Key::CueMenu => cx.emit(StoreEvent::CueMenu),
+            Key::Copy => commands::copy(store, cx),
+            Key::Cut => commands::remove(store, true, cx),
+            Key::Paste(linked) => commands::paste(store, linked, cx),
+            Key::SelectAll => commands::select_every_cue(store, cx),
+            Key::Undo => commands::undo(store, false, cx),
+            Key::Redo => commands::undo(store, true, cx),
+            Key::Player
+            | Key::Hotkey
+            | Key::Save
+            | Key::SaveAs
+            | Key::NewShow
+            | Key::OpenShow
+            | Key::Nothing => {}
+        });
+        // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
+        if key == Key::Act(jq_core::Action::Panic) && focused == Focused::TextField {
+            window.focus(&self.focus, cx);
+        }
+        None
+    }
+
+    /// Starts the cues whose hotkey was pressed; those with a release trigger are released when the key goes up.
+    fn start_hotkey(&self, store: &Entity<Store>, press: &Press, cx: &gpui_kit::App) {
+        let store = store.read(cx);
+        let Some(show) = store.show.as_ref() else {
+            return;
+        };
+        let mut releasing = Vec::new();
+        for cue in hotkey_cues(&show.view.show.cues, press) {
+            store.act(Action::StartCue(cue.id));
+            if cue.release_trigger {
+                releasing.push(cue.id);
+            }
+        }
+        if !releasing.is_empty() {
+            self.held.borrow_mut().insert(press.id(), releasing);
+        }
+    }
+
+    /// A key went up: the cues its press started with a release trigger are released (`releaseKey`), whatever
+    /// happened to the modifiers meanwhile. Capture phase, so nothing focused keeps it.
+    pub fn on_key_up(&self, store: &Entity<Store>, e: &KeyUpEvent, cx: &gpui_kit::App) {
+        let cues = self.held.borrow_mut().remove(&Press::of(&e.keystroke).id());
+        if let Some(cues) = cues {
+            release(store, cues, cx);
+        }
+    }
+
+    /// Notes what kind of input came last, for the focus rings; before anything inside is built.
+    pub fn track(window: &mut Window, cx: &mut gpui_kit::App) {
+        widgets::track_input(window, cx);
+        widgets::track_focus_moves(window, cx);
+    }
+
+    /// What goes over the window's content: the notices, the dialogs, the tooltips, a listener for every press,
+    /// wherever it lands (also on a dialog's overlay, which hides the view from the pointer), and while the keys don't
+    /// reach the program its warning. `overlay`: the window is a panel's overlay.
+    pub fn layers(
+        &self,
+        store: &Entity<Store>,
+        overlay: bool,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) -> Vec<AnyElement> {
+        let lost = no_focus::lost(store.read(cx), window, cx);
+        if self.border.get() != Some((lost, overlay)) {
+            self.border.set(Some((lost, overlay)));
+            no_focus::set_border(window, lost, overlay);
+        }
+        let tips = widgets::tip_layer(window, cx);
+        let pointer = self.pointer.clone();
+        let presses = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        pointer.set(true);
+                        widgets::pointer_pressed(window, cx);
+                    }
+                })
+            },
+        )
+        .absolute()
+        .size_0();
+        let notices = self.notices.clone().map(IntoElement::into_any_element);
+        notices
+            .into_iter()
+            .chain([
+                self.dialogs.clone().into_any_element(),
+                tips.into_any_element(),
+                presses.into_any_element(),
+            ])
+            .chain(lost.then(|| no_focus::layer(self.notices.is_some(), window)))
+            .collect()
+    }
+}
+
+/// Releases the hotkey `cues` (fires their release trigger).
+fn release(store: &Entity<Store>, cues: impl IntoIterator<Item = CueId>, cx: &gpui_kit::App) {
+    let store = store.read(cx);
+    for cue in cues {
+        store.act(Action::ReleaseCue(cue));
+    }
+}

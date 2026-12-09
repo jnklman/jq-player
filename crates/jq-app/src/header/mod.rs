@@ -1,0 +1,724 @@
+//! The header (`app/src/components/Header.svelte`), which doubles as the title bar (the window has no system one).
+//! Row 1: the app menu, the show's name (its menu), undo/redo, save with the unsaved mark; the clock in the middle;
+//! the window's buttons. The row is the window's title bar ([`drag`]), the window buttons being the caption's
+//! buttons.
+//! Row 2: Edit/Show (or the lock), the stopwatches, the audio device, keep awake, the layout menu and settings.
+//! The app menu, the show menu (a popover), the audio menu (a popover), the layout menu and the stopwatches' popovers
+//! are modules of their own; the settings button opens the settings dialog.
+
+mod app_menu;
+mod audio;
+mod audio_menu;
+pub mod drag;
+mod layout_menu;
+mod show_menu;
+mod stopwatches;
+pub mod window_controls;
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::TestSupportExt;
+use gpui_kit::prelude::*;
+use gpui_kit::{Anchor, AnyElement, Context, Div, Entity, FontWeight, Stateful, Task, Window, div, px, rgb};
+use jq_backend::backend::Request;
+use jq_backend::session::EditOp;
+
+use crate::assets::Icon;
+use crate::dialogs::DialogKind;
+use crate::i18n::t;
+use crate::layout::Mode;
+use crate::model::{KeepAlive, RunState, View};
+use crate::stopwatches::watches;
+use crate::store::Store;
+use crate::theme::{StyleExt, color, radius, space, text};
+use crate::widgets::{
+    PopoverExt, Side, Tip, TipExt, Toggle, button, icon, icon_button, pill_button, switch, toggle_group,
+};
+use app_menu::app_menu;
+use audio::{AudioStatus, audio_status};
+use audio_menu::AudioMenu;
+use drag::{Moving, title_bar};
+use layout_menu::layout_menu;
+use show_menu::ShowMenu;
+use stopwatches::watch_button;
+use window_controls::window_controls;
+
+/// How long "Saved" stays after saving.
+const SAVED_FOR: Duration = Duration::from_secs(2);
+
+pub struct Header {
+    store: Entity<Store>,
+    /// Row 1 moves the window.
+    moving: Moving,
+    /// The last save that worked, for "Saved".
+    saved: Option<Instant>,
+    /// A save was asked for and has not been answered.
+    saving: bool,
+    /// Redraws the clock every second.
+    _ticker: Task<()>,
+}
+
+/// What row 1 offers beside the name, from the show's state (`Header.svelte`'s conditions).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Controls {
+    /// Undo and redo are shown (edit mode).
+    pub history: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Save is shown: in edit mode, and in show mode while there is something to save.
+    pub save: bool,
+    pub dirty: bool,
+    /// "Saved" is shown.
+    pub saved: bool,
+    /// Show mode is locked in the show: the lock in place of the Edit/Show switch.
+    pub locked: bool,
+    pub mode: Mode,
+}
+
+impl Controls {
+    /// `saving`: a save is under way. The unsaved mark waits for its answer: the field it sent first is an edit,
+    /// which the show reports as unsaved a moment before the save's answer.
+    pub fn of(view: &View, just_saved: bool, saving: bool) -> Self {
+        let show_mode = view.settings.show_mode;
+        Self {
+            history: !show_mode,
+            can_undo: view.can_undo,
+            can_redo: view.can_redo,
+            save: !show_mode || view.dirty,
+            dirty: view.dirty && !saving,
+            saved: just_saved && !view.dirty,
+            locked: view.show.show_mode_locked,
+            mode: if show_mode { Mode::Show } else { Mode::Edit },
+        }
+    }
+}
+
+impl Header {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                // At the turn of the second, so the clock ticks with the system's.
+                let into = chrono::Local::now().timestamp_subsec_millis();
+                let wait = Duration::from_millis(u64::from(1000 - into.min(999)));
+                cx.background_executor().timer(wait).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { store, moving: Moving::default(), saved: None, saving: false, _ticker: ticker }
+    }
+
+    fn just_saved(&self) -> bool {
+        self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
+    }
+
+    /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first and the
+    /// field keeps the focus, so typing goes on (`commitTyping`). "Saved" shows for a moment after.
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.saving = true;
+        crate::widgets::commit_typing_in_place(window, cx);
+        let answer = self.store.read(cx).request(Request::Save, cx);
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                cx.notify();
+            });
+            match answer {
+                Some(Ok(_)) => {}
+                Some(Err(e)) => {
+                    store.update(cx, |store, cx| store.fail(&e, cx));
+                    return;
+                }
+                None => return,
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.saved = Some(Instant::now());
+                cx.notify();
+            });
+            cx.background_executor().timer(SAVED_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn edit(&self, op: EditOp, cx: &Context<Self>) {
+        self.store.read(cx).send(|reply| Request::Edit(Box::new(op), reply), cx);
+    }
+
+    /// Row 1: menus, history and save; the clock; the window's buttons. `grid-cols-[1fr_auto_1fr] gap-4 px-5
+    /// pt-2.5 pb-1.5`.
+    fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
+        let controls = view.map(|view| Controls::of(view, self.just_saved(), self.saving));
+        let ctrl = t!("key.ctrl");
+        // A menu's trigger occludes the drag area through a wrapper: occluding the button itself would also hide it
+        // from the popover around it, which opens on a press of its own.
+        let menu =
+            div().flex().flex_none().occlude().child(app_menu(cx.entity().downgrade(), self.store.clone()));
+        let mut left = div().flex().flex_1().min_w_0().items_center().gap(space(2.5)).child(menu);
+        if let Some(view) = view {
+            left = left.child(div().text_color(rgb(color::MUTED_FOREGROUND)).child("·")).child(
+                div().flex().min_w_0().occlude().child(show_menu(view.name.clone(), self.store.clone())),
+            );
+        }
+        if let Some(controls) = controls {
+            left = left
+                .when(controls.history, |this| {
+                    this.child(
+                        icon_button("undo", Icon::ArrowUUpLeft, 16.8, controls.can_undo)
+                            .occlude()
+                            .accessibility_label(t!("header.undo"))
+                            .with_tip(
+                                Tip::new(t!("header.undo")).keys(format!("{ctrl} + Z")).side(Side::Bottom),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Undo, cx))),
+                    )
+                    .child(
+                        icon_button("redo", Icon::ArrowUUpRight, 16.8, controls.can_redo)
+                            .occlude()
+                            .accessibility_label(t!("header.redo"))
+                            .with_tip(
+                                Tip::new(t!("header.redo")).keys(format!("{ctrl} + Y")).side(Side::Bottom),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Redo, cx))),
+                    )
+                })
+                .when(controls.save, |this| {
+                    let (tip_text, label) = if controls.dirty {
+                        (t!("header.save_dirty"), t!("header.save_dirty_label"))
+                    } else {
+                        (t!("common.save"), t!("common.save"))
+                    };
+                    this.child(
+                        icon_button("save", Icon::FloppyDisk, 16.0, true)
+                            .occlude()
+                            .accessibility_label(label)
+                            .with_tip(Tip::new(tip_text).keys(format!("{ctrl} + S")).side(Side::Bottom))
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
+                            .when(controls.dirty, |this| {
+                                // `absolute top-0.5 right-0.5 size-1.5 rounded-full bg-fade ring-2 ring-panel`
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(0.0))
+                                        .right(px(0.0))
+                                        .size(px(10.0))
+                                        .rounded(radius::FULL)
+                                        .border_2()
+                                        .border_color(rgb(color::PANEL))
+                                        .bg(rgb(color::FADE)),
+                                )
+                            }),
+                    )
+                })
+                .when(controls.saved, |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .text(text::XS)
+                            .text_color(rgb(color::MUTED_FOREGROUND))
+                            .child(t!("header.saved")),
+                    )
+                });
+        }
+        let clock = crate::format::time_of_day(&chrono::Local::now());
+        title_bar(div().id("title"), &self.moving)
+            .flex()
+            .gap(space(4.0))
+            .px(space(5.0))
+            .pt(space(2.5))
+            .pb(space(1.5))
+            .child(left)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .mono()
+                    .text_size(text::XL.size)
+                    .line_height(text::XL.size)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(clock),
+            )
+            .child(div().flex().flex_1().min_w_0().items_center().justify_end().child(window_controls))
+    }
+
+    /// The web remote's devices, shown while one is connected or asks to join: `flex min-h-7 items-center gap-1.5
+    /// rounded-md px-1.5 text-xs hover:bg-hover`, in the fade colour while one waits, else muted; the tablet icon, the
+    /// connected count and "+n" waiting. It opens the settings at the web remote tab.
+    fn remote_badge(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        use jq_backend::remote::protocol::Role as ClientRole;
+        let clients = &self.store.read(cx).remote.clients;
+        let connected = clients.iter().filter(|client| client.connected > 0).count();
+        let waiting = clients.iter().filter(|client| client.role == ClientRole::Pending).count();
+        if connected == 0 && waiting == 0 {
+            return None;
+        }
+        let mut tip = t!("header.remote_connected", count = connected);
+        if waiting > 0 {
+            tip = format!(
+                "{tip}
+{}",
+                t!("header.remote_waiting", count = waiting)
+            );
+        }
+        let foreground = if waiting > 0 { color::FADE_SOFT } else { color::MUTED_FOREGROUND };
+        Some(
+            crate::widgets::button("remote-badge", foreground, Some(color::HOVER))
+                .min_h(space(7.0))
+                .px(space(1.5))
+                .gap(space(1.5))
+                .rounded(radius::MD)
+                .text(text::XS)
+                .accessibility_label(t!("header.remote_label"))
+                .with_tip(Tip::new(tip).side(Side::Bottom))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let tab = Some(crate::dialogs::settings::SettingsTab::Remote);
+                    this.store.update(cx, |store, cx| store.open_dialog(DialogKind::Settings(tab), cx))
+                }))
+                .child(icon(Icon::DeviceTablet, px(16.0)))
+                .child(connected.to_string())
+                .when(waiting > 0, |this| this.child(format!("+{waiting}"))),
+        )
+    }
+
+    /// Row 2: `flex min-h-12.5 flex-wrap items-center gap-4 px-5 pt-1.5 pb-2.5`.
+    fn tool_row(&self, view: Option<&View>, state: &RunState, parts: Parts, cx: &Context<Self>) -> Div {
+        let row = div().flex().flex_wrap().items_center().gap(space(4.0)).min_h(px(50.0)).px(space(5.0));
+        let row = row.pt(space(1.5)).pb(space(2.5));
+        let Some(view) = view else {
+            return row;
+        };
+        let controls = Controls::of(view, false, false);
+        let row = if controls.locked {
+            row.child(
+                div()
+                    .id("locked")
+                    .flex()
+                    .min_h(space(7.0))
+                    .items_center()
+                    .gap(space(1.5))
+                    .text(text::XS)
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .with_tip(Tip::new(t!("header.locked_tip")).side(Side::Bottom))
+                    .child(icon(Icon::LockSimple, px(16.0)).text_color(rgb(color::MUTED_FOREGROUND)))
+                    .child(t!("header.locked"))
+                    .test_support(),
+            )
+        } else {
+            row.children(parts.mode)
+        };
+        let row = row.children(
+            watches(view, state)
+                .into_iter()
+                .enumerate()
+                .map(|(i, watch)| watch_button(i, watch, &self.store)),
+        );
+        let row = row.children(self.remote_badge(cx));
+        let keep_alive = &view.keep_alive;
+        let (keep_label, keep_tip) = match keep_alive {
+            KeepAlive::Failed(error) => {
+                (t!("header.keep_awake_failed"), t!("header.keep_awake_error", error = error))
+            }
+            _ => (t!("header.keep_awake"), t!("header.keep_awake_tip")),
+        };
+        let enable = *keep_alive == KeepAlive::Off;
+        row.child(div().flex_1()).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(space(3.5))
+                .text(text::XS)
+                .text_color(rgb(color::MUTED_FOREGROUND))
+                .child({
+                    let store = self.store.clone();
+                    audio_status(AudioStatus::of(view)).popover(Anchor::TopRight, move |window, cx| {
+                        let store = store.clone();
+                        cx.new(|cx| AudioMenu::new(store, window, cx))
+                    })
+                })
+                .child(
+                    // `flex min-h-7 items-center gap-2 rounded-full border border-input bg-secondary pr-2.5 pl-1.5`
+                    div()
+                        .id("keep-awake")
+                        .flex()
+                        .flex_none()
+                        .min_h(space(7.0))
+                        .items_center()
+                        .gap(space(2.0))
+                        .pl(space(1.5))
+                        .pr(space(2.5))
+                        .rounded(radius::FULL)
+                        .border_1()
+                        .border_color(rgb(color::INPUT))
+                        .bg(rgb(color::SECONDARY))
+                        .text_color(rgb(color::FG))
+                        .cursor_pointer()
+                        .with_tip(Tip::new(keep_tip).side(Side::Bottom))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.store.read(cx).send(|reply| Request::SetKeepAwake(enable, reply), cx);
+                        }))
+                        .child(parts.switch)
+                        .child(keep_label)
+                        .test_support(),
+                )
+                .child(layout_menu(self.store.clone()))
+                .child(
+                    pill_button("settings", Icon::GearSix)
+                        .accessibility_label(t!("header.settings"))
+                        .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.store
+                                .update(cx, |store, cx| store.open_dialog(DialogKind::Settings(None), cx))
+                        })),
+                ),
+        )
+    }
+}
+
+/// The show menu's trigger, the show's name and a caret (`Header.svelte`: `flex max-w-full items-center gap-1
+/// rounded-md px-1.5 py-0.5 font-medium hover:bg-hover`), and its popover (`align="start"`).
+fn show_menu(name: String, store: Entity<Store>) -> impl IntoElement {
+    button("show-menu", color::FG, Some(color::HOVER))
+        .min_w_0()
+        .rounded(radius::MD)
+        // Named by its text in the web UI: the show's name.
+        .accessibility_label(name.clone())
+        .with_tip(Tip::new(t!("header.show_settings")).side(Side::Bottom))
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(space(1.0))
+                .px(space(1.5))
+                .py(space(0.5))
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().min_w_0().truncate().child(name))
+                .child(icon(Icon::CaretDown, px(16.0)).text_color(rgb(color::MUTED_FOREGROUND))),
+        )
+        .popover(Anchor::TopLeft, move |window, cx| {
+            let store = store.clone();
+            cx.new(|cx| ShowMenu::new(store, window, cx))
+        })
+}
+
+/// The parts of row 2 that keep state between frames (their transitions), built before the store is read.
+struct Parts {
+    mode: Option<AnyElement>,
+    switch: AnyElement,
+}
+
+impl Header {
+    fn parts(&self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let (mode, locked, keep_alive) = match self.store.read(cx).show.as_ref() {
+            Some(show) => {
+                let view = &show.view;
+                (show.mode(), view.show.show_mode_locked, view.keep_alive.clone())
+            }
+            None => (Mode::Show, false, KeepAlive::Off),
+        };
+        let store = self.store.clone();
+        let mode = (!locked).then(|| {
+            toggle_group(
+                "mode",
+                vec![
+                    Toggle { value: Mode::Edit, label: t!("header.edit").into() },
+                    Toggle { value: Mode::Show, label: t!("header.show").into() },
+                ],
+                mode,
+                move |mode, window, cx| {
+                    // What a field holds goes first: in show mode the backend would refuse it.
+                    crate::widgets::commit_typing(window, cx);
+                    store.read(cx).send(|reply| Request::SetShowMode(mode == Mode::Show, reply), cx);
+                },
+                window,
+                cx,
+            )
+            .test_support()
+            .into_any_element()
+        });
+        let failed = matches!(keep_alive, KeepAlive::Failed(_));
+        let label = if failed { t!("header.keep_awake_failed") } else { t!("header.keep_awake") };
+        // As the web UI: a failed keep-awake is switched off.
+        let enable = keep_alive == KeepAlive::Off;
+        let store = self.store.clone();
+        let switch = switch(
+            "keep-awake-switch",
+            keep_alive == KeepAlive::Active,
+            failed,
+            label.into(),
+            move |_, _, cx| store.read(cx).send(|reply| Request::SetKeepAwake(enable, reply), cx),
+            window,
+            cx,
+        )
+        .into_any_element();
+        Parts { mode, switch }
+    }
+}
+
+impl Render for Header {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let parts = self.parts(window, cx);
+        // Also keeps state (which button is hovered).
+        let controls = window_controls(&self.store, window.is_maximized(), window, cx);
+        let store = self.store.clone();
+        let store = store.read(cx);
+        let view = store.show.as_ref().map(|show| &show.view);
+        let title = self.title_row(view, controls, cx);
+        let tools = self.tool_row(view, &store.state, parts, cx);
+        div()
+            .id("header")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .bg(rgb(color::PANEL))
+            .border_b_1()
+            .border_color(rgb(color::LINE))
+            .child(title)
+            .child(tools)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_mode_offers_history_and_save() {
+        let mut view = View { can_undo: true, ..View::default() };
+        let controls = Controls::of(&view, false, false);
+        assert_eq!(
+            controls,
+            Controls {
+                history: true,
+                can_undo: true,
+                can_redo: false,
+                save: true,
+                dirty: false,
+                saved: false,
+                locked: false,
+                mode: Mode::Edit,
+            }
+        );
+        view.dirty = true;
+        assert!(!Controls::of(&view, true, false).saved, "no \"Saved\" over newer changes");
+        assert!(Controls::of(&view, false, false).dirty);
+        assert!(!Controls::of(&view, false, true).dirty, "not while a save is under way");
+        view.dirty = false;
+        assert!(Controls::of(&view, true, false).saved);
+    }
+
+    #[test]
+    fn show_mode_hides_history_and_saves_only_changes() {
+        let mut view = View::default();
+        view.settings.show_mode = true;
+        view.show.show_mode_locked = true;
+        let controls = Controls::of(&view, false, false);
+        assert!(!controls.history && !controls.save && controls.locked);
+        assert_eq!(controls.mode, Mode::Show);
+        view.dirty = true;
+        assert!(Controls::of(&view, false, false).save);
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use std::sync::mpsc::Receiver;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, TestAppContext};
+    use jq_backend::channel::Backend;
+
+    use super::*;
+    use crate::model::ShowModel;
+
+    fn header(cx: &mut TestAppContext, view: View) -> (gpui_kit::WindowHandle<Header>, Receiver<Request>) {
+        crate::theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        (cx.add_window(|_, cx| Header::new(store, cx)), rx)
+    }
+
+    /// The web remote's badge shows while a device asks to join or is connected, and opens the settings at the web
+    /// remote tab.
+    #[gpui_kit::test]
+    fn the_remote_badge_opens_the_remote_settings(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View::default());
+        let store = window.update(cx, |header, _, _| header.store.clone()).unwrap();
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = opened.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+                if let crate::store::StoreEvent::OpenDialog(DialogKind::Settings(tab)) = event {
+                    seen.borrow_mut().push(*tab);
+                }
+            })
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("remote-badge").is_none(), "no devices");
+        })
+        .unwrap();
+        let registry = jq_backend::remote::Registry::new(Vec::new(), |_| {}, |_| {}, |_| {});
+        registry.join("Tablet", None).unwrap();
+        store.update(cx, |store, cx| {
+            store.remote = registry.status();
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("remote-badge", cx);
+        })
+        .unwrap();
+        assert_eq!(*opened.borrow(), [Some(crate::dialogs::settings::SettingsTab::Remote)]);
+    }
+
+    /// Edit mode: undo, redo and save are there, undo sends its edit and a disabled redo nothing; the mode switch asks
+    /// for show mode.
+    #[gpui_kit::test]
+    fn edit_mode_controls_send_their_requests(cx: &mut TestAppContext) {
+        let view = View { name: "Show".into(), can_undo: true, ..View::default() };
+        let (window, requests) = header(cx, view);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in ["undo", "redo", "save", "keep-awake"] {
+                assert!(window.try_find(id).is_some(), "{id}");
+            }
+            // Redo is disabled (nothing to redo): its click goes nowhere.
+            window.click("redo", cx);
+            window.click("undo", cx);
+            window.within("mode").click(("toggle", 1usize), cx);
+        })
+        .unwrap();
+        // The replies' senders go with the requests, so nothing waits for them.
+        assert!(matches!(requests.try_recv(), Ok(Request::Edit(op, _)) if matches!(*op, EditOp::Undo)));
+        assert!(matches!(requests.try_recv(), Ok(Request::SetShowMode(true, _))));
+        cx.run_until_parked();
+    }
+
+    /// A window button shows its glyph while the pointer is over it, and only that one.
+    #[gpui_kit::test]
+    fn window_buttons_show_their_glyph_on_hover(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View { name: "Show".into(), ..View::default() });
+        let glyphs = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                (0..3usize).map(|i| window.try_find(("window-glyph", i)).is_some()).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        assert_eq!(glyphs(cx), [false, false, false]);
+        for (i, id) in ["window-Minimize", "window-Zoom", "window-Close"].into_iter().enumerate() {
+            cx.update_window(window.into(), |_, window, cx| window.hover(id, cx)).unwrap();
+            let shown = glyphs(cx);
+            assert!(shown.iter().enumerate().all(|(glyph, shown)| *shown == (glyph == i)), "{id}: {shown:?}");
+        }
+        cx.update_window(window.into(), |_, window, cx| window.hover("keep-awake", cx)).unwrap();
+        assert_eq!(glyphs(cx), [false, false, false], "the pointer left them");
+        cx.run_until_parked();
+    }
+
+    /// Show mode without changes: no history and no save; a locked show shows the lock instead of the switch.
+    #[gpui_kit::test]
+    fn show_mode_hides_editing(cx: &mut TestAppContext) {
+        let mut view = View { name: "Show".into(), ..View::default() };
+        view.settings.show_mode = true;
+        view.show.show_mode_locked = true;
+        let (window, requests) = header(cx, view);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in ["undo", "redo", "save"] {
+                assert!(window.try_find(id).is_none(), "{id}");
+            }
+            assert!(window.try_find("mode").is_none());
+            assert!(window.try_find("locked").is_some());
+            window.click("keep-awake", cx);
+        })
+        .unwrap();
+        assert!(matches!(requests.try_recv(), Ok(Request::SetKeepAwake(true, _))));
+        cx.run_until_parked();
+    }
+
+    /// In a short window the show menu stays below its trigger and scrolls, as bits-ui fits it to the room there.
+    #[gpui_kit::test]
+    fn the_show_menu_stays_below_its_trigger_in_a_short_window(cx: &mut TestAppContext) {
+        let (window, _requests) = header(cx, View { name: "Show".into(), ..View::default() });
+        // Where it rests, not where its opening slides it from.
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let height = px(300.0);
+        gpui_kit::VisualTestContext::from_window(window.into(), cx)
+            .simulate_resize(gpui_kit::size(px(1200.0), height));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("show-menu", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let trigger = window.find("show-menu").bounds();
+            let panel = window.find("show-panel").bounds();
+            assert!(panel.top() >= trigger.bottom(), "below the trigger: {panel:?} under {trigger:?}");
+            assert!(panel.bottom() <= height, "inside the window (the content scrolls): {panel:?}");
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// The stopwatch's popover opens on its pill and starts it; the show and audio menus open their popovers, the
+    /// app and layout menus their menus.
+    #[gpui_kit::test]
+    fn menus_and_popovers_open(cx: &mut TestAppContext) {
+        let mut view = View { name: "Show".into(), ..View::default() };
+        view.show.stopwatches =
+            vec![jq_show::Stopwatch { id: "w".into(), name: "Pause".into(), countdown: None }];
+        let (window, requests) = header(cx, view);
+        for (trigger, opened) in
+            [("app-menu", "menu"), ("show-menu", "show-panel"), ("audio", "audio-panel"), ("layout", "menu")]
+        {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click(trigger, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find(opened).is_some(), "{trigger} opens {opened}");
+                // Closed again, as Esc does.
+                window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            // Past its way out.
+            cx.executor().advance_clock(crate::widgets::MOTION);
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("watch", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("watch-popover").is_some(), "the popover is open");
+            window.click("watch-start", cx);
+            window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::Stopwatch(id, jq_show::StopwatchAction::Start)) if id == "w"
+        ));
+        // Taken out before parking: the audio menu's listing and the menus send nothing that waits.
+        while requests.try_recv().is_ok() {}
+        cx.run_until_parked();
+    }
+}

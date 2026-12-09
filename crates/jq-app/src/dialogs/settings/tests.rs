@@ -1,0 +1,591 @@
+use std::sync::mpsc::Receiver;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{TestAppContext, WindowHandle};
+use jq_backend::channel::Backend;
+
+use super::*;
+use crate::model::{ShowModel, View};
+
+fn dialog(
+    cx: &mut TestAppContext,
+    tab: Option<SettingsTab>,
+) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let window =
+        cx.add_window(|window, cx| SettingsDialog::new(store, WeakEntity::new_invalid(), tab, window, cx));
+    (window, rx)
+}
+
+fn sent(rx: &Receiver<Request>) -> Vec<LocalSettings> {
+    rx.try_iter()
+        .filter_map(|request| match request {
+            Request::SetSettings(settings, _) => Some(*settings),
+            _ => None,
+        })
+        .collect()
+}
+
+fn found(window: &mut Window, id: &str) -> bool {
+    window.try_find(gpui_kit::ElementId::Name(id.to_owned().into())).is_some()
+}
+
+/// The open tab shows; a click on another opens it. A change counts in the footer and marks its tab; "Apply" sends
+/// the settings and the dialog stays open.
+#[gpui_kit::test]
+fn edits_and_applies_the_settings(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, None);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-device"));
+        assert!(!found(window, "settings-panel-show"));
+        window.click("settings-tab-show", cx);
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-show"));
+        assert!(!found(window, "settings-changed-show"));
+        // Nothing changed: nothing to apply.
+        window.click("dialog-apply", cx);
+    })
+    .unwrap();
+    assert!(sent(&rx).is_empty());
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.draft.fade_all = 7.5;
+            dialog.draft.wheel = jq_core::WheelMode::Playhead;
+            assert!(dialog.draft_state(cx).can_apply());
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-changed-show") && found(window, "settings-changed-ui"));
+        assert!(!found(window, "settings-changed-media"));
+        window.click("dialog-apply", cx);
+    })
+    .unwrap();
+    let sent = sent(&rx);
+    let [settings] = &sent[..] else {
+        panic!("one change: {sent:?}");
+    };
+    assert_eq!((settings.fade_all, settings.wheel), (7.5, jq_core::WheelMode::Playhead));
+    assert!(window.update(cx, |dialog, _, _| dialog.saving).unwrap(), "waits for the answer, still open");
+}
+
+/// A search shows every tab with hits, only the rows it finds; Enter opens the first hit's tab, ends the search and
+/// focuses the row's first control; Esc clears it first.
+#[gpui_kit::test]
+fn the_search_finds_rows_in_every_tab(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog(cx, Some(SettingsTab::Device));
+    let peak_cache = format!("setting-{}", t!("media_tab.peak_cache"));
+    let watch = format!("setting-{}", t!("media_tab.watch"));
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| search.set_value(t!("media_tab.peak_cache"), window, cx));
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-media"));
+        assert!(!found(window, "settings-panel-device"));
+        assert!(found(window, &peak_cache));
+        assert!(!found(window, &watch), "a row the search leaves out");
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.open_first_hit(window, cx);
+            assert_eq!(dialog.tab, SettingsTab::Media);
+            assert!(dialog.query(cx).is_empty());
+        })
+        .unwrap();
+    // The frame that draws the tab marks the row; after it, the row is in the middle (as far as the tab scrolls) and
+    // its first control has the focus.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, &watch), "the whole tab again");
+    })
+    .unwrap();
+    let view = window.update(cx, |dialog, _, _| dialog.scroll.bounds()).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-clear-peaks").focused(), Some(true), "the found row's button");
+        let shown = window.find(gpui_kit::SharedString::from(peak_cache.clone())).bounds();
+        assert!(shown.top() >= view.top() && shown.bottom() <= view.bottom(), "{shown:?} in {view:?}");
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| {
+                search.set_value("nothing like this", window, cx);
+                search.focus(window, cx);
+            });
+            dialog.escape(window, cx);
+            assert!(dialog.query(cx).is_empty(), "Esc clears the search");
+        })
+        .unwrap();
+}
+
+/// The audio menu opens the dialog at the device tab.
+#[gpui_kit::test]
+fn opens_at_a_tab(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog(cx, Some(SettingsTab::Media));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-media"));
+    })
+    .unwrap();
+}
+
+fn dialog_with(
+    cx: &mut TestAppContext,
+    tab: SettingsTab,
+) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut view = View::default();
+    view.show.outputs = vec![jq_show::Output { id: "main".into(), name: "Main".into() }];
+    view.show.devices = vec![jq_show::NetDevice {
+        id: "desk".into(),
+        name: "Desk".into(),
+        host: "10.0.0.2".into(),
+        port: 8000,
+        template: None,
+    }];
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(tab), window, cx)
+    });
+    (window, rx)
+}
+
+/// Types `typed` into `input` after emptying it.
+fn type_into(
+    window: WindowHandle<SettingsDialog>,
+    cx: &mut TestAppContext,
+    input: impl Fn(&SettingsDialog) -> Entity<InputState>,
+    typed: &str,
+) {
+    window
+        .update(cx, |dialog, window, cx| {
+            let input = input(dialog);
+            input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.focus(window, cx);
+            });
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| window.input(typed, cx)).unwrap();
+}
+
+/// An output's pair and the preview's are written as typed; an emptied field writes nothing. The preview's device
+/// and channel rows show with the mode that has them.
+#[gpui_kit::test]
+fn routes_the_outputs_and_the_preview(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog_with(cx, SettingsTab::Routing);
+    let device_row = format!("setting-{}", t!("midi_fields.device"));
+    let channel_row = format!("setting-{}", t!("routing.first_channel"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "setting-Main"));
+        assert!(!found(window, &channel_row), "no preview");
+    })
+    .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.routing.outputs["main"].clone(), "5");
+    window
+        .update(cx, |dialog, window, cx| {
+            assert_eq!(dialog.draft.outputs.get("main"), Some(&5));
+            dialog.fields.routing.outputs["main"].update(cx, |input, cx| input.set_value("", window, cx));
+            let setup = dialog.setup.clone();
+            setup.set_preview_mode(&mut dialog.draft, crate::audio_setup::PreviewMode::Main);
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, &channel_row) && !found(window, &device_row));
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, _, _| assert_eq!(dialog.draft.outputs.get("main"), Some(&5), "kept while empty"))
+        .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.routing.preview.clone(), "7");
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7))).unwrap();
+}
+
+/// The MSC device ID and the OSC port are typed live; a device's address on this machine is set by typing and
+/// removed by emptying its field.
+#[gpui_kit::test]
+fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog_with(cx, SettingsTab::Midi);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-midi"));
+        assert!(found(window, "settings-midi-input"));
+    })
+    .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.msc.clone(), "12");
+    window
+        .update(cx, |dialog, window, cx| {
+            assert_eq!(dialog.draft.msc_device, Some(12));
+            dialog.open_tab(SettingsTab::Osc, window, cx);
+        })
+        .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.osc_listen.clone(), "9000");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "setting-Desk"));
+    })
+    .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.hosts["desk"].clone(), " 10.0.0.9:9000");
+    window
+        .update(cx, |dialog, _, _| {
+            assert_eq!(dialog.draft.osc_listen, Some(9000));
+            assert_eq!(dialog.draft.osc_hosts.get("desk").map(String::as_str), Some("10.0.0.9:9000"));
+        })
+        .unwrap();
+    type_into(window, cx, |dialog| dialog.fields.ports.hosts["desk"].clone(), " ");
+    window.update(cx, |dialog, _, _| assert!(dialog.draft.osc_hosts.is_empty())).unwrap();
+}
+
+fn keys_dialog(cx: &mut TestAppContext) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
+    use jq_core::keys::{ControlAction, default_keys, fixed_keys};
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut view = View { default_keys: default_keys(), fixed_keys: fixed_keys(), ..View::default() };
+    view.settings.keys = default_keys();
+    view.settings.midi = vec![jq_core::midi::MidiBinding {
+        trigger: jq_show::MidiTrigger::Note { channel: 0, note: 60 },
+        action: ControlAction::Go,
+    }];
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Keys), window, cx)
+    });
+    (window, rx)
+}
+
+/// A key taken from another action moves with a note; a reserved key is refused with one; the changed action gets
+/// its dot and reset; the filter shows only changed actions; "Keys to default" puts everything back.
+#[gpui_kit::test]
+fn binds_keys_to_actions(cx: &mut TestAppContext) {
+    use jq_core::keys::ControlAction as A;
+    let (window, _rx) = keys_dialog(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-panel-keys"));
+        assert!(found(window, "shortcut-go-row") && found(window, "shortcut-focus_goto-row"));
+        assert!(!found(window, "shortcut-go-changed"));
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, _, cx| {
+            // F, which fades all by default.
+            dialog.set_key(A::Go, 1, Some(jq_show::Chord::new("KeyF", "f")), cx);
+            let ctrl_s = jq_show::Chord { ctrl: true, ..jq_show::Chord::new("KeyS", "s") };
+            dialog.set_key(A::StopAll, 0, Some(ctrl_s), cx);
+            assert_eq!(key_rules::keys_of(&dialog.draft.keys, A::Go).len(), 2);
+            assert!(key_rules::keys_of(&dialog.draft.keys, A::FadeAll).is_empty());
+            assert!(key_rules::keys_of(&dialog.draft.keys, A::StopAll).is_empty(), "reserved");
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "shortcut-go-changed") && found(window, "shortcut-go-reset"));
+        assert!(found(window, "shortcut-fade_all-changed"));
+        assert!(found(window, "settings-changed-keys"));
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, _, cx| {
+            assert!(dialog.fields.keys.notes[&A::Go].displaced.len() == 1);
+            assert!(dialog.fields.keys.notes[&A::StopAll].fixed.is_some());
+            dialog.fields.keys.filter = keys_tab::Filter::Changed;
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "shortcut-go-row"));
+        assert!(!found(window, "shortcut-panic-row"), "unchanged, filtered out");
+        window.click("shortcut-go-reset", cx);
+        window.render_frame(cx);
+        window.click("shortcuts-reset-all", cx);
+    })
+    .unwrap();
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.keys, jq_core::keys::default_keys())).unwrap();
+}
+
+/// A learned control is removed at once (the settings as the backend has them, without it); "Learn" needs a MIDI
+/// input and asks the backend to learn for its action.
+#[gpui_kit::test]
+fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
+    let (window, rx) = keys_dialog(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "shortcut-go-unbind"), "a learned control");
+        assert!(!found(window, "shortcut-toggle_pause_cue-learn"), "keys only");
+        window.click("shortcut-go-unbind", cx);
+        // Without a MIDI input, learning is disabled.
+        window.click("shortcut-stop_all-learn", cx);
+    })
+    .unwrap();
+    let requests: Vec<Request> = rx.try_iter().collect();
+    let [Request::SetSettings(settings, _)] = &requests[..] else {
+        panic!("only the removal: {} requests", requests.len());
+    };
+    assert!(settings.midi.is_empty());
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.store.update(cx, |store, _| {
+                if let Some(show) = store.show.as_mut() {
+                    show.view.settings.midi_port = Some("Pad".into());
+                }
+            });
+            dialog.draft.midi_port = Some("Pad".into());
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("shortcut-stop_all-learn", cx);
+    })
+    .unwrap();
+    let learned = rx.try_iter().any(|request| {
+        matches!(
+            request,
+            Request::MidiLearn(
+                Some(jq_backend::session::LearnTarget::Action {
+                    action: jq_core::keys::ControlAction::StopAll
+                }),
+                _
+            )
+        )
+    });
+    assert!(learned);
+}
+
+/// Scrolled down, the table head sticks to the top of the scroll area; at the top, only the head in the table shows.
+#[gpui_kit::test]
+fn the_table_head_sticks_to_the_top(cx: &mut TestAppContext) {
+    let (window, _rx) = keys_dialog(cx);
+    let scroll_to = |window: WindowHandle<SettingsDialog>, cx: &mut TestAppContext, y: f32| {
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.scroll.set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-y)));
+                cx.notify();
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            // The places are measured in one frame and used in the next.
+            window.render_frame(cx);
+            window.refresh();
+            window.render_frame(cx);
+            found(window, "shortcuts-stuck-head")
+        })
+        .unwrap()
+    };
+    assert!(!scroll_to(window, cx, 0.0));
+    assert!(scroll_to(window, cx, 400.0));
+    assert!(!scroll_to(window, cx, 0.0));
+}
+
+/// An address's button puts its URL on the clipboard and shows a check for a moment.
+#[gpui_kit::test]
+fn copies_the_remote_address(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    let (window, _rx) = dialog(cx, Some(SettingsTab::Remote));
+    let url = "http://10.0.0.2:8080".to_owned();
+    window
+        .update(cx, |dialog, _, cx| {
+            let remote = &mut dialog.fields.remote;
+            // As if the server were off (nothing asked again) but had found an address.
+            remote.asked = Some(None);
+            remote.addresses = vec![remote_tab::Address {
+                url: url.clone(),
+                interface: "Ethernet".into(),
+                qr: Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Svg, Vec::new())),
+            }];
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(gpui_kit::ElementId::Name(format!("remote-copy-{url}").into()), cx);
+    })
+    .unwrap();
+    assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), Some(url.clone()));
+    let copied = |cx: &mut TestAppContext| {
+        window.read_with(cx, |dialog, _| dialog.fields.remote.copied.clone()).unwrap()
+    };
+    assert_eq!(copied(cx), Some(url));
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(copied(cx), None, "the check goes again");
+}
+
+/// A request is let in from its row and a device removed from its row, both at once; the port is typed into the
+/// draft; a server that should listen but does not marks the tab.
+#[gpui_kit::test]
+fn lets_remote_devices_in_and_removes_them(cx: &mut TestAppContext) {
+    use jq_backend::remote::{Registry, protocol::Role};
+    crate::theme::init_test(cx);
+    let registry = Registry::new(Vec::new(), |_| {}, |_| {}, |_| {});
+    let (_, lookup) = registry.join("Tablet", Some("10.0.0.5".into())).unwrap();
+    let id = lookup.id;
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_registry(registry.clone())
+    });
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(SettingsTab::Remote), window, cx)
+    });
+    // Only the device's row, so it is in view.
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| search.set_value("Tablet", window, cx));
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "setting-Tablet"), "the request");
+        window.click(gpui_kit::ElementId::Name(format!("remote-view-{id}").into()), cx);
+    })
+    .unwrap();
+    assert_eq!(registry.status().clients[0].role, Role::View);
+    store.update(cx, |store, cx| {
+        store.remote = registry.status();
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, &format!("remote-role-{id}")), "now a device with its role");
+        window.click(gpui_kit::ElementId::Name(format!("remote-remove-{id}").into()), cx);
+    })
+    .unwrap();
+    assert!(registry.status().clients.is_empty());
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| search.set_value("", window, cx))
+        })
+        .unwrap();
+
+    type_into(window, cx, |dialog| dialog.fields.remote.port.clone(), "9000");
+    window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.remote.port, 9000)).unwrap();
+
+    store.update(cx, |store, cx| {
+        store.remote.error = Some(jq_core::Notice::RemoteJoinRequest { name: "x".into() });
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "settings-problem-remote"));
+    })
+    .unwrap();
+}
+
+/// The libraries tab lists the bundled libraries with their badge; switching one off applies at once (not with
+/// "Apply"); "New library" makes one of the operator's own, listed as such, and opens it to edit.
+#[gpui_kit::test]
+fn lists_switches_and_makes_libraries(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("jq-app-library-tab-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
+    });
+    let opened = store.clone();
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(opened, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
+    });
+    let editor = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = editor.clone();
+    cx.update(|cx| {
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            if let crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::LibraryEditor(id)) = event
+            {
+                seen.set(Some(*id));
+            }
+        })
+        .detach()
+    });
+    let first = libraries.view().libraries[0].id.unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(found(window, "library-offer-0"));
+        window.click("library-offer-label-0", cx);
+        window.click("library-new", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let view = libraries.view();
+    assert!(!view.libraries.iter().find(|library| library.id == Some(first)).unwrap().enabled);
+    let own = view.libraries.iter().find(|library| library.own).expect("an own library");
+    assert_eq!(editor.get(), own.id, "opened to edit");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two libraries named alike are two rows with ids of their own: with an accessibility client connected (the system's
+/// file picker connects one on Windows), equal ids are a duplicate node, which ends a debug build.
+#[gpui_kit::test]
+fn libraries_named_alike_have_rows_of_their_own(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("jq-app-alike-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    for _ in 0..2 {
+        let name = jq_library::Text([("en".to_owned(), "My presets".to_owned())].into());
+        libraries.create(name, String::new()).unwrap();
+    }
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
+    });
+    let (_view, vcx) = cx.add_window_view(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
+    });
+    vcx.simulate_accessibility_activation();
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, _| window.is_a11y_active()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// "New library" adds a row above the "Add" rows; the area scrolls by as much, so the button stays under the pointer.
+#[gpui_kit::test]
+fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let dir = std::env::temp_dir().join(format!("jq-app-anchor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(Some(dir.clone()), None, None));
+    let store = cx.new(|_| {
+        Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))).with_libraries(libraries.clone())
+    });
+    let window = cx.add_window(|window, cx| {
+        SettingsDialog::new(store, WeakEntity::new_invalid(), Some(SettingsTab::Library), window, cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    window.update(cx, |dialog, _, _| dialog.scroll.set_offset(point(px(0.0), px(-10_000.0)))).unwrap();
+    let at = |window: &mut Window| window.find("library-new").bounds().origin.y;
+    let before = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let before = at(window);
+            window.click("library-new", cx);
+            before
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert_eq!(at(window), before);
+    })
+    .unwrap();
+    assert_eq!(libraries.view().libraries.iter().filter(|library| library.own).count(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

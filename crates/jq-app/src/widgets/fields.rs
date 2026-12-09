@@ -1,0 +1,1319 @@
+//! Form controls as the web UI's forms draw them: a labelled field (`field` in `lib/ui.ts`: `flex flex-col
+//! items-stretch gap-1 text-xs text-muted-foreground`), a hint (`hint`), the checkbox with its label (`check`:
+//! `flex items-center gap-2 text-[13px] text-fg-2`; `checkbox.svelte`), the select (`SimpleSelect.svelte` over
+//! `select-trigger.svelte`), the text input (`input.svelte`) and the number field (`fields/NumberField.svelte`).
+//!
+//! The select is the shared dropdown menu ([`super::Menu`]) with radio items under a trigger drawn as shadcn's: the
+//! menu has shadcn's select metrics (`py-1.5 pr-8 pl-3 text-[13px]` items with the check at the right), only its
+//! width is the menu's `min-w-40`, not the trigger's. Inputs are gpui-component's `Input` in the web UI's box.
+
+use std::rc::Rc;
+
+use gpui_kit::base::{A11yDisabledExt, Checkbox as BaseCheckbox};
+use gpui_kit::component::Disableable;
+
+use super::{Button, Colors};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Corners, Div, Edges, ElementId, Entity, EventEmitter, Focusable,
+    IntoElement, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription, TestSupportExt,
+    TextAlign, Window, div, px, rgb,
+};
+
+use super::controls::{clickable, focus_outline_bordered, focus_visible, scrim};
+use super::{MenuExt, MenuItem, MenuTrigger, icon, layered, reveal_focus, sends_on_blur, text_menu};
+use crate::assets::Icon;
+use crate::i18n::t;
+use crate::input::{clamp, parse_number, plain_number};
+use crate::theme::{StyleExt, color, radius, space, text};
+
+/// A field with its label above (`<Label class={field}>`).
+pub fn field(label: impl IntoElement, control: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_stretch()
+        .gap(space(1.0))
+        .text(text::XS)
+        .text_color(rgb(color::MUTED_FOREGROUND))
+        .child(label)
+        .child(control)
+}
+
+/// A hint under a field (`hint`: `text-xs text-muted-foreground`).
+pub fn hint(text_: impl Into<SharedString>) -> Div {
+    div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(text_.into())
+}
+
+/// A checkbox with its label, the whole row one control (as the web UI's `<Label class={check}>` around it):
+/// `size-4 rounded-sm border border-input bg-background`, checked `border-primary bg-primary` with a `size-3` check,
+/// disabled with the box faded (under a [`scrim`]) to [`DISABLED`] (the web UI: 60 %) and the label as it is, the not-allowed cursor over
+/// both. gpui-base's `Checkbox` gives it role, state, name, focus and Enter.
+pub fn checkbox(
+    id: impl Into<ElementId>,
+    checked: bool,
+    disabled: bool,
+    label: impl Into<SharedString>,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Check {
+    let label: SharedString = label.into();
+    checkbox_with(id, checked, disabled, label.clone(), label, on_change)
+}
+
+/// A [`checkbox`] whose label is `content` (a cue's number and title), `name` its accessible name.
+pub fn checkbox_with(
+    id: impl Into<ElementId>,
+    checked: bool,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    content: impl IntoElement,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Check {
+    let id: ElementId = id.into();
+    let indicator = div()
+        .flex()
+        .flex_none()
+        .size(space(4.0))
+        .items_center()
+        .justify_center()
+        .rounded(radius::SM)
+        .border_1()
+        .border_color(rgb(if checked { color::PRIMARY } else { color::INPUT }))
+        .bg(rgb(if checked { color::PRIMARY } else { color::BACKGROUND }))
+        .text_color(rgb(color::PRIMARY_FOREGROUND))
+        .when(checked, |this| this.child(icon(Icon::Check, px(12.0))))
+        .when(disabled, |this| this.child(scrim(Corners::all(radius::SM), Edges::all(px(1.0)))));
+    let base = BaseCheckbox::new(id.clone())
+        .checked(checked)
+        .disabled(disabled)
+        .accessibility_label(name.into())
+        .on_change(move |state, _, window, cx| {
+            on_change(state == gpui_kit::base::CheckboxState::Checked, window, cx);
+            cx.stop_propagation();
+        })
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .flex()
+        .items_center()
+        .gap(space(2.0))
+        .text_size(px(13.0))
+        .line_height(px(13.0 * 20.0 / 14.0))
+        .text_color(rgb(color::FG_2))
+        .map(|this| if disabled { this.cursor_not_allowed() } else { this.cursor_pointer() });
+    Check { id, base, indicator, disabled, content: content.into_any_element() }
+}
+
+/// The element of [`checkbox`]: gpui-base's, with a focus handle of its own that scrolls it into view
+/// ([`reveal_focus`]), and the focus ring around the box (the web UI's focusable element; `:focus-visible`, 1 px
+/// outside its border).
+#[derive(IntoElement)]
+pub struct Check {
+    id: ElementId,
+    base: BaseCheckbox,
+    indicator: Div,
+    disabled: bool,
+    content: AnyElement,
+}
+
+impl Styled for Check {
+    fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl RenderOnce for Check {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window
+            .use_keyed_state(ElementId::from((self.id, "focus")), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let ring = focus_visible(&focus, window, cx);
+        let indicator = self.indicator.when(ring, |this| {
+            this.child(focus_outline_bordered(radius::SM, 1.0).id("focus-ring").test_support())
+        });
+        let indicator =
+            if self.disabled { layered(indicator).into_any_element() } else { indicator.into_any_element() };
+        reveal_focus(&focus, self.base.track_focus(&focus).child(indicator).child(self.content))
+    }
+}
+
+/// An entry of a [`select`] (`Option` of `lib/options.ts`).
+#[derive(Clone)]
+pub struct Choice<T> {
+    pub value: T,
+    pub label: SharedString,
+    pub disabled: bool,
+}
+
+impl<T> Choice<T> {
+    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
+        Self { value, label: label.into(), disabled: false }
+    }
+}
+
+/// `withMissing`: a value the choices lack (a host no longer offered) is kept as a choice of its own, under `label`.
+pub fn with_missing<T: PartialEq + Clone>(
+    mut choices: Vec<Choice<T>>,
+    value: Option<&T>,
+    label: impl Into<SharedString>,
+) -> Vec<Choice<T>> {
+    if let Some(value) = value
+        && !choices.iter().any(|choice| choice.value == *value)
+    {
+        choices.push(Choice::new(value.clone(), label));
+    }
+    choices
+}
+
+/// A select (`SimpleSelect`): the chosen entry's label in a trigger `min-h-8 w-full justify-between gap-1.5
+/// rounded-lg border border-input bg-background pr-2 pl-2.5 text-sm` with a `size-3.5` caret, disabled in `text-fg-2`;
+/// a click opens the choices, the chosen one checked; picking one calls `on_change`. `name` is its accessible name.
+/// The choices (`min-w-36`, and as wide as the trigger at least) open below the trigger, centred on it and growing
+/// from the middle of their top edge, as bits-ui's `Select.Content` does with its default `align="center"`.
+pub fn select<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    choices: Vec<Choice<T>>,
+    value: &T,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> MenuTrigger {
+    select_or(id, choices, Some(value), SharedString::default(), disabled, name, on_change)
+}
+
+/// A [`select`] whose value may be none of the choices (`value=""`): the trigger shows `placeholder` then, in
+/// `text-muted-foreground` (several cues that differ: "mixed").
+pub fn select_or<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    choices: Vec<Choice<T>>,
+    value: Option<&T>,
+    placeholder: SharedString,
+    disabled: bool,
+    name: impl Into<SharedString>,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> MenuTrigger {
+    let name: SharedString = name.into();
+    let chosen =
+        choices.iter().find(|choice| Some(&choice.value) == value).map(|choice| choice.label.clone());
+    let placeholder = chosen.is_none().then_some(placeholder);
+    let trigger = Button::new(id)
+        .custom(
+            Colors::new()
+                // Also the border, which the hover keeps.
+                .color(rgb(color::INPUT).into())
+                .foreground(rgb(if disabled { color::FG_2 } else { color::FOREGROUND }).into())
+                .hover(rgb(color::BACKGROUND).into())
+                .active(rgb(color::BACKGROUND).into()),
+        )
+        .accessibility_label(name.clone())
+        .disabled(disabled)
+        .field()
+        .h_auto()
+        .min_h(space(8.0))
+        .w_full()
+        .min_w_0()
+        .p_0()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(rgb(color::INPUT))
+        // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
+        // is set here, so the trigger looks the same hovered or not (no `hover:` in `SimpleSelect`).
+        .bg(rgb(color::BACKGROUND))
+        .font_weight(gpui_kit::FontWeight::NORMAL)
+        .cursor_pointer()
+        .child(
+            div()
+                .flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .gap(space(1.5))
+                .pl(space(2.5))
+                .pr(space(2.0))
+                .text(text::SM)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(placeholder.is_some(), |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+                        .child(chosen.or(placeholder).unwrap_or_default()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .child(icon(Icon::CaretDown, px(14.0))),
+                ),
+        );
+    let value = value.cloned();
+    let on_change = Rc::new(on_change);
+    trigger
+        .menu(Anchor::TopCenter, move |menu, _, _| {
+            choices.iter().fold(
+                menu.accessibility_label(name.clone()).min_width(space(36.0)),
+                |menu, choice| {
+                    let on_change = on_change.clone();
+                    let picked = choice.value.clone();
+                    // The chosen one again changes nothing (bits-ui's `Select` ignores it): a handler that builds the
+                    // value anew (a control cue's targets, a jump's mark) would otherwise reset what goes with it.
+                    let current = Some(&choice.value) == value.as_ref();
+                    menu.item(
+                        MenuItem::new(choice.label.clone())
+                            .checked(current)
+                            .disabled(choice.disabled)
+                            .on_click(move |window, cx| {
+                                if !current {
+                                    on_change(picked.clone(), window, cx);
+                                }
+                            }),
+                    )
+                },
+            )
+        })
+        .stretch()
+        .fit_trigger()
+}
+
+/// The box of a text input (`input.svelte`): `min-h-8 w-full rounded-lg border border-input bg-background px-2.5
+/// text-sm`, disabled in `text-fg-2`. Style it like any element; see [`TextBox`].
+pub fn text_input(state: &Entity<InputState>, disabled: bool) -> TextBox {
+    TextBox {
+        state: state.clone(),
+        disabled,
+        readonly: false,
+        bordered: true,
+        style: StyleRefinement::default(),
+        label: None,
+        suffix: None,
+    }
+}
+
+/// A text input: gpui-component's `Input` while it can be changed; while disabled, a still box in the input's look
+/// with its value (or placeholder) in it.
+///
+/// Built by hand for the disabled state: gpui-base draws a disabled input's text, placeholder and suffix at half
+/// their alpha, which no colour given to it can undo, where the web UI's disabled input only turns its text
+/// `text-fg-2` (`disabled:text-fg-2`, a locked inspector or dialog reads at full strength). The still box is what a
+/// disabled `<input>` is: not focusable, its text not selectable (`select-none`), the not-allowed cursor over it,
+/// announced as a disabled text input.
+#[derive(IntoElement)]
+pub struct TextBox {
+    state: Entity<InputState>,
+    disabled: bool,
+    /// Focusable and selectable, not changeable (`readonly`).
+    readonly: bool,
+    /// The input's border and focus border (`border-0` turns both off).
+    bordered: bool,
+    style: StyleRefinement,
+    label: Option<SharedString>,
+    suffix: Option<AnyElement>,
+}
+
+impl Styled for TextBox {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl TextBox {
+    /// The accessible name.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Read-only (`<Input readonly>`): it looks and focuses as an input, but its text cannot be changed.
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.readonly = readonly;
+        self
+    }
+
+    /// Without the border and its focus colour (`border-0`, a filter that is part of its panel).
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.bordered = bordered;
+        self
+    }
+
+    /// What goes at the box's right end (a number field's arrows and unit).
+    pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.suffix = Some(suffix.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for TextBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.disabled {
+            let focus = self.state.focus_handle(cx);
+            let key = ("text-box-focus", self.state.entity_id().as_u64());
+            let ring = super::controls::field_focus_visible(key.into(), &focus, window, cx);
+            // The box's place in the layout goes to the menu round it, the rest to the input, which fills it.
+            let (outer, inner) = split_layout(self.style);
+            let tall = outer.size.height.is_some();
+            let mut input = Input::new(&self.state)
+                .readonly(self.readonly)
+                .bordered(self.bordered)
+                .focus_bordered(ring && self.bordered)
+                .map(|this| if tall { this.h_full() } else { this.h(space(8.0)) })
+                .w_full()
+                .rounded(radius::LG)
+                .px(space(2.5))
+                .bg(rgb(color::BACKGROUND))
+                .text_size(text::SM.size);
+            input.style().refine(&inner);
+            let input = match self.label {
+                Some(label) => input.aria_label(label),
+                None => input,
+            };
+            let input = match self.suffix {
+                Some(suffix) => input.suffix(suffix).into_any_element(),
+                None => input.into_any_element(),
+            };
+            let mut menu = text_menu(("text-menu", self.state.entity_id().as_u64()), &self.state, input, cx)
+                .flex()
+                .flex_col()
+                .w_full();
+            menu.style().refine(&outer);
+            return reveal_focus(&focus, menu).into_any_element();
+        }
+        let state = self.state.read(cx);
+        let value = state.value();
+        let shown = if value.is_empty() { state.presentation().placeholder().clone() } else { value.clone() };
+        let mut still = div()
+            .id(("text-box", self.state.entity_id().as_u64()))
+            .role(Role::TextInput)
+            .when_some(self.label, |this, label| this.aria_label(label))
+            .aria_value(value.clone())
+            .flex()
+            .items_center()
+            .h(space(8.0))
+            .w_full()
+            .overflow_hidden()
+            .rounded(radius::LG)
+            .when(self.bordered, |this| this.border_1().border_color(rgb(color::INPUT)))
+            .px(space(2.5))
+            .bg(rgb(color::BACKGROUND))
+            .text_size(text::SM.size)
+            .whitespace_nowrap()
+            .cursor_not_allowed();
+        still.style().refine(&self.style);
+        still
+            // `disabled:text-fg-2` wins over the field's own colour (the cue number's `text-primary`).
+            .text_color(rgb(color::FG_2))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    // `placeholder:font-sans placeholder:text-xs placeholder:text-dim`.
+                    .when(value.is_empty(), |this| {
+                        this.font_family(crate::theme::font::SANS).text(text::XS).text_color(rgb(color::DIM))
+                    })
+                    .child(shown),
+            )
+            .children(self.suffix)
+            .a11y_disabled(true)
+            .test_support()
+            .into_any_element()
+    }
+}
+
+/// A field for a whole number written as it is typed (`<Input type="number">` with `liveNumber`): only digits can be
+/// typed into `state`. With [`stepping`] round its box, Up and Down step it.
+pub fn digits_only(state: InputState) -> InputState {
+    state.validate(|text_, _| text_.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// `field`, the box of a [`digits_only`] `state`, stepped by one with Up and Down within `min..=max` as a browser's
+/// number input is (an empty one from 0). A step is announced as the input's own change, so what writes the typed
+/// text writes it too.
+pub fn stepping(state: &Entity<InputState>, min: u32, max: Option<u32>, field: impl IntoElement) -> Div {
+    let state = state.clone();
+    div().key_context(NUMBER_FIELD).w_full().child(field).on_key_down(
+        move |e: &gpui_kit::KeyDownEvent, window, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let direction = match e.keystroke.key.as_str() {
+                "up" => 1,
+                "down" => -1,
+                _ => return,
+            };
+            window.prevent_default();
+            cx.stop_propagation();
+            let typed = state.read(cx).value().parse::<i64>().unwrap_or(0);
+            let next = (typed + direction)
+                .clamp(i64::from(min), max.map_or(i64::MAX, i64::from).max(i64::from(min)));
+            state.update(cx, |input, cx| {
+                input.set_value(next.to_string(), window, cx);
+                cx.emit(InputEvent::Change);
+            });
+        },
+    )
+}
+
+/// `style` parted into where the box goes in the layout (size, flex, margin) and the rest.
+fn split_layout(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement) {
+    let outer = StyleRefinement {
+        size: std::mem::take(&mut style.size),
+        min_size: std::mem::take(&mut style.min_size),
+        max_size: std::mem::take(&mut style.max_size),
+        margin: std::mem::take(&mut style.margin),
+        flex_grow: style.flex_grow.take(),
+        flex_shrink: style.flex_shrink.take(),
+        flex_basis: style.flex_basis.take(),
+        align_self: style.align_self.take(),
+        ..StyleRefinement::default()
+    };
+    (outer, style)
+}
+
+/// A text input whose entry is sent when it is left or Enter is pressed (an `<Input onchange>`: only a changed
+/// text). The text shown follows [`TextField::show`] while the field is not being typed in. For a field kept in a
+/// keyed state, as the inspector's rows keep theirs.
+pub struct TextField {
+    input: Entity<InputState>,
+    /// The accessible name.
+    name: SharedString,
+    /// The text from outside.
+    value: String,
+    disabled: bool,
+    mono: bool,
+    /// `text-xs` instead of the input's `text-sm`.
+    small: bool,
+    readonly: bool,
+    placeholder: SharedString,
+    /// The text last put into the input (a different one was typed and not yet committed).
+    synced: String,
+    on_change: Option<Rc<TextHandler>>,
+    _subscription: Subscription,
+}
+
+/// What a [`TextField`] calls with a changed text.
+type TextHandler = dyn Fn(String, &mut Window, &mut App);
+
+impl TextField {
+    pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let subscription =
+            cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.commit(window, cx);
+                    window.blur(cx);
+                }
+                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
+                _ => {}
+            });
+        Self {
+            input,
+            name: name.into(),
+            value: String::new(),
+            disabled: false,
+            mono: false,
+            small: false,
+            readonly: false,
+            placeholder: SharedString::default(),
+            synced: String::new(),
+            on_change: None,
+            _subscription: subscription,
+        }
+    }
+
+    /// Calls `handler` with a changed text; replaces the handler set before. It runs inside this field's update.
+    pub fn on_change(&mut self, handler: impl Fn(String, &mut Window, &mut App) + 'static) {
+        self.on_change = Some(Rc::new(handler));
+    }
+
+    /// The placeholder and whether the text is in the monospaced font (`font-mono`).
+    pub fn configure(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        mono: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        }
+        if mono != self.mono {
+            self.mono = mono;
+            cx.notify();
+        }
+    }
+
+    /// A read-only field in `text-xs` (a file's path): it can be focused and its text selected and copied.
+    pub fn read_only_small(&mut self, cx: &mut Context<Self>) {
+        if !(self.readonly && self.small) {
+            self.readonly = true;
+            self.small = true;
+            cx.notify();
+        }
+    }
+
+    /// The text from outside, shown unless the field is being typed in.
+    pub fn show(&mut self, text_: &str, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.value = text_.to_owned();
+        if disabled != self.disabled {
+            self.disabled = disabled;
+            cx.notify();
+        }
+        let current = self.input.read(cx).value();
+        if self.input.focus_handle(cx).is_focused(window) || current.as_ref() != self.synced {
+            return;
+        }
+        if current.as_ref() != text_ {
+            self.synced = text_.to_owned();
+            self.input.update(cx, |input, cx| input.set_value(text_.to_owned(), window, cx));
+        }
+    }
+
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().to_string();
+        self.synced = typed.clone();
+        if typed != self.value
+            && let Some(handler) = self.on_change.clone()
+        {
+            handler(typed, window, cx);
+        }
+    }
+}
+
+impl Render for TextField {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w_full().child(
+            text_input(&self.input, self.disabled)
+                .readonly(self.readonly)
+                .aria_label(self.name.clone())
+                .when(self.mono, |this| this.font_family(crate::theme::font::MONO))
+                .when(self.small, |this| this.text_size(text::XS.size)),
+        )
+    }
+}
+
+/// What a [`NumberField`] says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NumberEvent {
+    /// A new value, clamped and rounded as the field says; `None`: emptied (only an optional field).
+    Changed(Option<f64>),
+}
+
+/// The bounds of a [`NumberField`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NumberSpec {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: f64,
+    pub integer: bool,
+    /// Emptying it sends `None`; otherwise it puts the value back.
+    pub optional: bool,
+}
+
+/// What an entry `text` in a field of `spec` that showed `value` comes to (`NumberField.svelte`'s `change`):
+/// `Ok(new value)` to send (clamped, rounded), `Err(text)` to show again.
+pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Option<f64>, String> {
+    let shown = || value.map(plain_number).unwrap_or_default();
+    match parse_number(text_) {
+        None if spec.optional && text_.trim().is_empty() => Ok(None),
+        None => Err(shown()),
+        Some(parsed) => {
+            let next = clamp(if spec.integer { parsed.round() } else { parsed }, spec.min, spec.max);
+            Ok(Some(next))
+        }
+    }
+}
+
+/// The key context round a [`NumberField`]'s input: Up and Down are freed from the input there
+/// (`keys::bind_overlay_keys`), so the field steps with them.
+pub const NUMBER_FIELD: &str = "NumberField";
+
+/// A number field (`NumberField.svelte` with `input.svelte`'s `type="number"`): an input whose entry is sent when
+/// it is left or Enter is pressed (clamped to `min`/`max`, rounded with `integer`; anything not a number puts the
+/// value back), and the step arrows at its right while it is hovered or focused; Up and Down step it as the arrows
+/// do (a number input sends its `change` at once then). The value shown follows [`NumberField::show`] while the
+/// field is not being typed in.
+pub struct NumberField {
+    input: Entity<InputState>,
+    spec: NumberSpec,
+    /// The accessible name.
+    name: SharedString,
+    value: Option<f64>,
+    disabled: bool,
+    hovered: bool,
+    /// After the number, where the arrows are while the field is not focused (`unit`).
+    unit: Option<SharedString>,
+    /// Without a unit, the value in `font-mono text-xs` (a mark's time).
+    mono: bool,
+    placeholder: SharedString,
+    /// Another height than `h-8` (`h-7` for a small one).
+    height: Option<Pixels>,
+    /// The text last put into the input (a different one was typed and not yet committed).
+    synced: String,
+    /// Called with every change besides the event (set by [`NumberField::on_change`]).
+    on_change: Option<Rc<NumberHandler>>,
+    _subscription: Subscription,
+}
+
+/// What a [`NumberField`] calls with a change.
+type NumberHandler = dyn Fn(Option<f64>, &mut Window, &mut App);
+
+impl EventEmitter<NumberEvent> for NumberField {}
+
+impl NumberField {
+    pub fn new(
+        name: impl Into<SharedString>,
+        spec: NumberSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let subscription =
+            cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.commit(window, cx);
+                    window.blur(cx);
+                }
+                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
+                // Emptied or no longer empty: the placeholder's font (see `render`).
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            });
+        Self {
+            input,
+            spec,
+            name: name.into(),
+            value: None,
+            disabled: false,
+            hovered: false,
+            unit: None,
+            mono: false,
+            placeholder: SharedString::default(),
+            height: None,
+            synced: String::new(),
+            on_change: None,
+            _subscription: subscription,
+        }
+    }
+
+    /// Calls `handler` with each change (for a field kept in a keyed state, which has no subscriber); replaces the
+    /// handler set before. It runs inside this field's update.
+    pub fn on_change(&mut self, handler: impl Fn(Option<f64>, &mut Window, &mut App) + 'static) {
+        self.on_change = Some(Rc::new(handler));
+    }
+
+    /// Bounds, unit and placeholder as of now (they may follow the edited cues: a mixed value is optional).
+    pub fn configure(
+        &mut self,
+        spec: NumberSpec,
+        unit: Option<SharedString>,
+        placeholder: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.spec = spec;
+        if unit != self.unit {
+            self.unit = unit;
+            let align = if self.unit.is_some() { TextAlign::Right } else { TextAlign::Left };
+            self.input.update(cx, |input, cx| input.set_text_align(align, cx));
+            cx.notify();
+        }
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        }
+    }
+
+    /// Another height than `h-8` (`h-7`).
+    pub fn set_height(&mut self, height: Pixels) {
+        self.height = Some(height);
+    }
+
+    /// The value in `font-mono text-xs` (a field without a unit).
+    pub fn set_mono(&mut self, mono: bool, cx: &mut Context<Self>) {
+        if self.mono != mono {
+            self.mono = mono;
+            cx.notify();
+        }
+    }
+
+    fn changed(&mut self, next: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
+        self.value = next;
+        cx.emit(NumberEvent::Changed(next));
+        if let Some(handler) = self.on_change.clone() {
+            handler(next, window, cx);
+        }
+    }
+
+    /// Takes the focus, its text selected (to type over it).
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
+    /// The value from the show, shown unless the field is being typed in; `disabled` takes the arrows away.
+    pub fn show(&mut self, value: Option<f64>, disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.value = value;
+        if disabled != self.disabled {
+            self.disabled = disabled;
+            cx.notify();
+        }
+        // Not while typed in, nor while what was typed waits for the field's blur, which comes after the frame that
+        // drew the field without the focus.
+        let current = self.input.read(cx).value();
+        if self.input.focus_handle(cx).is_focused(window) || current.as_ref() != self.synced {
+            return;
+        }
+        let text_ = value.map(plain_number).unwrap_or_default();
+        if current.as_ref() != text_ {
+            self.synced = text_.clone();
+            self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
+        }
+    }
+
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().to_string();
+        match commit(&typed, self.value, &self.spec) {
+            Ok(next) => {
+                let text_ = next.map(plain_number).unwrap_or_default();
+                self.synced = text_.clone();
+                if text_ != typed {
+                    self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
+                }
+                if next != self.value {
+                    self.changed(next, window, cx);
+                }
+            }
+            Err(text_) => {
+                self.synced = text_.clone();
+                self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
+            }
+        }
+    }
+
+    /// A step arrow: as the arrow keys of a number input, then sent.
+    fn step_by(&mut self, direction: f64, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().to_string();
+        let from = parse_number(&typed).or(self.value).unwrap_or(0.0);
+        let next = clamp(from + direction * self.spec.step, self.spec.min, self.spec.max);
+        let next = parse_number(&plain_number(next)).unwrap_or(next);
+        self.synced = plain_number(next);
+        self.input.update(cx, |input, cx| input.set_value(plain_number(next), window, cx));
+        if Some(next) != self.value {
+            self.changed(Some(next), window, cx);
+        }
+    }
+
+    fn arrow(&self, direction: f64, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, glyph, label) = if direction > 0.0 {
+            ("increase", Icon::CaretUp, t!("input.increase"))
+        } else {
+            ("decrease", Icon::CaretDown, t!("input.decrease"))
+        };
+        clickable(
+            div()
+                .id(id)
+                .role(gpui_kit::Role::Button)
+                .aria_label(label)
+                .flex()
+                .h(space(3.5))
+                .w(space(4.0))
+                .items_center()
+                .justify_center()
+                .rounded(radius::SM)
+                .text_color(rgb(color::MUTED_FOREGROUND))
+                .hover(|style| style.bg(rgb(color::ACCENT)).text_color(rgb(color::FG)))
+                .child(icon(glyph, px(12.0))),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.step_by(direction, window, cx);
+        }))
+    }
+}
+
+impl Render for NumberField {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        // With a unit the arrows take its place while the field has the focus; without, they show on hover too.
+        let shows_arrows = !self.disabled && (focused || (self.hovered && self.unit.is_none()));
+        let arrows = shows_arrows
+            .then(|| div().flex().flex_col().child(self.arrow(1.0, cx)).child(self.arrow(-1.0, cx)));
+        let unit = self.unit.clone().filter(|_| !shows_arrows).map(|unit| {
+            div().pr(space(0.5)).text(text::XS).text_color(rgb(color::DIM)).whitespace_nowrap().child(unit)
+        });
+        // The text's `pr-1` before the cell of the unit and the arrows (`grid shrink-0 place-items-center`).
+        let suffix =
+            div().flex().flex_none().items_center().justify_center().min_w(space(4.0)).ml(space(1.0));
+        div()
+            .id("number-field")
+            .key_context(NUMBER_FIELD)
+            .w_full()
+            .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
+                let direction = match e.keystroke.key.as_str() {
+                    "up" => 1.0,
+                    "down" => -1.0,
+                    _ => return,
+                };
+                if this.disabled || e.keystroke.modifiers.modified() {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                this.step_by(direction, window, cx);
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.hovered = *hovered;
+                cx.notify();
+            }))
+            .child(
+                text_input(&self.input, self.disabled)
+                    .aria_label(self.name.clone())
+                    .pr(space(1.0))
+                    .when_some(self.height, |this, height| this.h(height))
+                    .when(self.unit.is_some(), |this| {
+                        // The value in `font-mono text-[13px]`; empty, the placeholder in the input's `font-sans
+                        // text-xs` (gpui-base draws a placeholder in the input's own font, and "unchanged" in the
+                        // mono would run into the unit).
+                        let this = this.text_right();
+                        if self.input.read(cx).value().is_empty() {
+                            this.text(text::XS)
+                        } else {
+                            this.mono().text_size(px(13.0))
+                        }
+                    })
+                    .when(self.mono && self.unit.is_none(), |this| this.mono().text(text::XS))
+                    .suffix(suffix.children(arrows).children(unit)),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_clamped_rounded_or_put_back() {
+        let spec =
+            NumberSpec { min: Some(-40.0), max: Some(-6.0), step: 1.0, integer: true, optional: false };
+        assert_eq!(commit("-14,4", Some(-14.0), &spec), Ok(Some(-14.0)));
+        assert_eq!(commit("0", Some(-14.0), &spec), Ok(Some(-6.0)));
+        assert_eq!(commit("-99", Some(-14.0), &spec), Ok(Some(-40.0)));
+        assert_eq!(commit("abc", Some(-14.0), &spec), Err("-14".into()));
+        assert_eq!(commit("", Some(-14.0), &spec), Err("-14".into()));
+        let optional = NumberSpec { optional: true, ..spec };
+        assert_eq!(commit(" ", Some(-14.0), &optional), Ok(None));
+    }
+
+    #[test]
+    fn a_missing_value_stays_a_choice() {
+        let choices = vec![Choice::new(String::new(), "Default"), Choice::new("ALSA".to_owned(), "ALSA")];
+        assert_eq!(with_missing(choices.clone(), Some(&"ALSA".to_owned()), "gone").len(), 2);
+        let kept = with_missing(choices, Some(&"JACK".to_owned()), "JACK (gone)");
+        assert_eq!(kept.last().map(|choice| choice.label.as_ref()), Some("JACK (gone)"));
+    }
+
+    struct Checks;
+
+    impl Render for Checks {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            super::super::track_input(window, cx);
+            div()
+                .p(px(20.0))
+                .child(checkbox("box", true, false, "Box", |_, _, _| {}))
+                .child(super::super::outline("after", true).child("B"))
+        }
+    }
+
+    /// Tab brings the checkbox's ring round its box (`size-4`, 1 px border, the ring 1 px outside it), and only
+    /// while it has the focus.
+    #[gpui_kit::test]
+    fn a_checkbox_shows_its_ring_round_the_box(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|_| Checks);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ring = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.within("box").try_find("focus-ring").map(|ring| ring.bounds())
+            })
+            .unwrap()
+        };
+        assert_eq!(ring(cx), None);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+        let bounds = ring(cx).expect("Tab rings the checkbox");
+        assert_eq!(bounds.size, gpui_kit::size(px(22.0), px(22.0)));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+        assert_eq!(ring(cx), None, "the focus moved on");
+    }
+
+    struct Picker;
+
+    impl Render for Picker {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let choices = vec![Choice::new(1, "One"), Choice::new(2, "Two")];
+            div().size_full().p(px(40.0)).child(
+                div()
+                    .w(px(320.0))
+                    .child(select("picker", choices, &1, false, "Picker", |_, _, _| {}).stretch()),
+            )
+        }
+    }
+
+    /// A select's choices open below it centred on it (bits-ui's `align="center"`), so they grow from the middle of
+    /// their top edge, and at least as wide as it: the trigger's width inside their `p-1` and `border`.
+    #[gpui_kit::test]
+    fn a_selects_choices_open_centred_below_it(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let window = cx.add_window(|_, _| Picker);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("picker", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let (trigger, menu) = (window.find("picker").bounds(), window.find("menu").bounds());
+            assert_eq!(
+                menu.size.width,
+                trigger.size.width + px(10.0),
+                "as wide as the trigger inside: {menu:?}"
+            );
+            assert!(
+                (menu.center().x - trigger.center().x).abs() < px(1.0),
+                "centred: {menu:?} under {trigger:?}"
+            );
+            assert!(menu.top() > trigger.bottom(), "below it");
+        })
+        .unwrap();
+    }
+
+    struct Recorder(Rc<std::cell::RefCell<Vec<i32>>>);
+
+    impl Render for Recorder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picked = self.0.clone();
+            let choices = vec![Choice::new(1, "One"), Choice::new(2, "Two")];
+            div().size_full().p(px(40.0)).child(div().w(px(320.0)).child(select(
+                "picker",
+                choices,
+                &1,
+                false,
+                "Picker",
+                move |value, _, _| picked.borrow_mut().push(value),
+            )))
+        }
+    }
+
+    /// Picking the chosen one again changes nothing (bits-ui ignores it); another one is passed on.
+    #[gpui_kit::test]
+    fn picking_the_chosen_one_again_changes_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let picked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let picked = picked.clone();
+            move |window, cx| {
+                let view = cx.new(|_| Recorder(picked));
+                gpui_kit::base::Root::new(view, window, cx)
+            }
+        });
+        for item in [0usize, 1] {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("picker", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                window.click(("menu-item", item), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(*picked.borrow(), vec![2]);
+    }
+
+    struct Stepper(Entity<NumberField>);
+
+    impl Render for Stepper {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(200.0)).child(self.0.clone())
+        }
+    }
+
+    /// Up and Down step a focused number field and send it at once, within its bounds; with a modifier they don't.
+    #[gpui_kit::test]
+    fn up_and_down_step_a_number_field(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let seen = sent.clone();
+        let spec = NumberSpec { min: Some(0.0), max: Some(2.0), step: 1.0, integer: true, optional: false };
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut field = NumberField::new("Channels", spec, window, cx);
+                field.on_change(move |value, _, _| seen.borrow_mut().push(value));
+                field.show(Some(1.0), false, window, cx);
+                field
+            });
+            Stepper(field)
+        });
+        let field = window.read_entity(&view, |view, _| view.0.clone());
+        window.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+        for key in ["up", "up", "down", "ctrl-down"] {
+            window.update(|window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+            });
+        }
+        assert_eq!(*sent.borrow(), vec![Some(2.0), Some(1.0)], "the second Up stops at the maximum");
+    }
+
+    struct Boxes {
+        name: Entity<InputState>,
+        empty: Entity<InputState>,
+    }
+
+    impl Render for Boxes {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(text_input(&self.name, true).aria_label("Name"))
+                .child(text_input(&self.empty, true).aria_label("Empty"))
+        }
+    }
+
+    /// A disabled text input is a still box: announced as a disabled text input with its value, the placeholder shown
+    /// where it is empty, nothing to focus.
+    #[gpui_kit::test]
+    fn a_disabled_input_is_a_still_box(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::{TestQueryExt, TestWindowExt};
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| Boxes {
+            name: cx.new(|cx| InputState::new(window, cx).default_value("Show")),
+            empty: cx.new(|cx| InputState::new(window, cx).placeholder("none")),
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let name = window.find_by_label("Name");
+            assert_eq!(
+                (name.role(), name.disabled(), name.value()),
+                (Some(Role::TextInput), Some(true), Some("Show"))
+            );
+            assert_eq!(window.find_by_label("Empty").value(), Some(""));
+            assert!(window.focused(cx).is_none());
+        })
+        .unwrap();
+    }
+
+    /// `commit_typing` sends what the focused field holds at once, before the blur reaches it, and leaves it; the
+    /// blur then sends nothing more (the backend has not answered yet, so the field would send the same text again).
+    /// A field left the usual way still sends on its blur.
+    #[gpui_kit::test]
+    fn commit_typing_sends_before_the_blur_and_only_once(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let window = cx.add_window(|window, cx| {
+            let mut field = TextField::new("Title", window, cx);
+            field.on_change(move |text_, _, _| seen.borrow_mut().push(text_));
+            field.show("Cue", false, window, cx);
+            field
+        });
+        // Focus events need an active window.
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        let type_in = |text_: &'static str, cx: &mut gpui_kit::TestAppContext| {
+            window.update(cx, |field, window, cx| field.input.focus_handle(cx).focus(window, cx)).unwrap();
+            // The frame that tells the input it has the focus.
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |field, window, cx| {
+                    field.input.update(cx, |input, cx| input.set_value(text_, window, cx));
+                })
+                .unwrap();
+        };
+        type_in("Intro", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            crate::widgets::commit_typing(window, cx);
+            assert_eq!(*sent.borrow(), ["Intro"], "sent before the blur");
+            window.render_frame(cx);
+            assert!(window.focused(cx).is_none());
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro"], "the blur sends nothing more");
+        // Nothing typed into: nothing to send, and the next blur is the field's own again.
+        cx.update_window(window.into(), |_, window, cx| crate::widgets::commit_typing(window, cx)).unwrap();
+        type_in("Outro", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro", "Outro"]);
+    }
+
+    /// A whole-number field takes digits only; Up and Down step it within its limits, announced as changes.
+    #[gpui_kit::test]
+    fn a_whole_number_field_takes_digits_and_steps(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+
+        struct Port {
+            input: Entity<InputState>,
+            seen: Rc<RefCell<Vec<String>>>,
+            _changes: Subscription,
+        }
+        impl gpui_kit::Render for Port {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                stepping(&self.input, 1, Some(3), text_input(&self.input, false))
+            }
+        }
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let input = cx.new(|cx| digits_only(InputState::new(window, cx)));
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let record = seen.clone();
+            let _changes = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    record.borrow_mut().push(input.read(cx).value().to_string());
+                }
+            });
+            input.update(cx, |input, cx| input.focus(window, cx));
+            Port { input, seen, _changes }
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        for key in ["2", "x", "up", "up", "up", "down"] {
+            cx.update_window(window.into(), |_, window, cx| {
+                let mut stroke = gpui_kit::Keystroke::parse(key).unwrap();
+                if key.len() == 1 {
+                    stroke.key_char = Some(key.to_owned());
+                }
+                window.dispatch_keystroke(stroke, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        let seen = window.update(cx, |port, _, _| port.seen.borrow().clone()).unwrap();
+        assert_eq!(seen, ["2", "3", "3", "3", "2"], "no letter; up to 3 at most");
+    }
+
+    /// A right click opens our menu in the program's language (not the input's own); its items act on the field.
+    #[gpui_kit::test]
+    fn a_text_field_has_our_context_menu(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| {
+            let mut field = TextField::new("Title", window, cx);
+            field.show("Intro", false, window, cx);
+            field
+        });
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        let id = window.update(cx, |field, _, _| ("text-menu", field.input.entity_id().as_u64())).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(id, cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(("menu-item", 1usize)).label(), Some(t!("text_menu.copy").as_str()));
+            assert_eq!(window.find(("menu-item", 1usize)).disabled(), Some(true), "nothing selected to copy");
+            window.click(("menu-item", 4usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let selected = window.update(cx, |field, _, cx| field.input.read(cx).selected_value()).unwrap();
+        assert_eq!(selected.as_ref(), "Intro", "Select all");
+    }
+
+    /// A save sends what the focused field holds and leaves the focus in it (`commitTyping`): its blur sends nothing
+    /// more, unless more was typed after the save.
+    #[gpui_kit::test]
+    fn a_save_sends_the_field_and_leaves_the_focus_in_it(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let window = cx.add_window(|window, cx| {
+            let mut field = TextField::new("Title", window, cx);
+            field.on_change(move |text_, _, _| seen.borrow_mut().push(text_));
+            field.show("", false, window, cx);
+            field
+        });
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        window.update(cx, |field, window, cx| field.input.focus_handle(cx).focus(window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        let save_then_leave = |typed: &'static str, cx: &mut gpui_kit::TestAppContext| {
+            // Typed, then saved with a later key: the input's events of the typing come first.
+            cx.update_window(window.into(), |_, window, cx| window.input(typed, cx)).unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                crate::widgets::commit_typing_in_place(window, cx);
+                window.render_frame(cx);
+                assert!(window.focused(cx).is_some(), "the field keeps the focus");
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        save_then_leave("Intro", cx);
+        assert_eq!(*sent.borrow(), ["Intro"]);
+        // Typed on after the save: the blur sends it.
+        cx.update_window(window.into(), |_, window, cx| window.input(" 2", cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro", "Intro 2"]);
+        // Saved and left without typing: nothing more.
+        window.update(cx, |field, window, cx| field.input.focus_handle(cx).focus(window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        save_then_leave("!", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), ["Intro", "Intro 2", "Intro 2!"]);
+    }
+}

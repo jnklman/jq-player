@@ -1,0 +1,943 @@
+//! Modal dialogs as the web UI draws them (`app/src/lib/components/ui/dialog/*` and `alert-dialog/*`, our modified
+//! shadcn ones): a dimmed overlay (`bg-black/55`) over the window and a box in its middle (`max-w-110 rounded-xl
+//! border border-border bg-card text-sm shadow-2xl`, at most the window less 2 rem) with a header (title and the ×
+//! button, `border-b`), its content and a footer of buttons (`border-t`).
+//!
+//! Opening, the overlay fades in and the box fades in growing from 95 % about its middle, its shadow after it
+//! (`zoom-in-95`, `widgets::reveal`, 100 ms on `ease`); closing plays the same backwards (`zoom-out-95`), the dialog
+//! no longer taking input.
+//!
+//! The opening's clock starts once the dialog's first frame is drawn, not with GPUI's `with_animation`: that one
+//! starts before the dialog's view renders, and a large dialog's first frame (the settings) can take the whole
+//! 100 ms, so the dialog would appear at once. Both clocks are the executor's, which tests advance.
+//!
+//! How to use one:
+//!
+//! - A dialog is a view implementing [`DialogView`] (and `EventEmitter<DismissEvent>`): its accessible name, the
+//!   element the focus starts on, what a request to close does (×, Esc where the settings say so, a click on the
+//!   overlay; an edit dialog asks about unsaved changes first) and whether it is a question (`alert-dialog`: no ×,
+//!   no closing by the overlay).
+//! - It renders its box with [`dialog_box`] and the parts [`dialog_header`] (with [`close_button`]),
+//!   [`dialog_body`] (a scrolling area with the hover scrollbar), [`dialog_description`] and [`dialog_footer`].
+//! - It is opened with [`DialogHost::open`] on the window's host (`crate::dialogs::open` for the app's dialogs) and
+//!   closes itself by emitting `DismissEvent`; the host then gives the focus back to where it was.
+//!
+//! The host is a child of the main view, so its dialogs are inside the main view's dispatch path: the window's
+//! global keys (`main.rs`, `keys.rs`) still see every key, and GO and panic keep working while a dialog is open, as
+//! the web UI's `KeyboardScope` keeps them. Esc follows `dialogEscape()`: with `settings.escape = "close_first"` the
+//! window asks the topmost dialog to close ([`DialogHost::escape`]), otherwise Esc stays a panic and the dialog
+//! stays open; a question closes on Esc only when it names an answer for it.
+//!
+//! Drawn like gpui-base's unstyled `Dialog` / `AlertDialog` (role, modal flag, name, focus trap: Tab and Shift-Tab
+//! stay inside), but not with them: they paint at a fixed priority of 10 + their layer, under every popup (gpui-base's
+//! `POPUP_PRIORITY`, which no caller can change), so a popover or menu open under a dialog (the show menu under the
+//! level-limits question) was drawn over its overlay and kept taking presses. gpui-component's styled `Dialog` is
+//! not used either: it opens only in Root's own dialog layer, outside the main view (the window's keys would not see
+//! GO while it has the focus), lays out title, content and footer with its own paddings and gaps instead of shadcn's
+//! bordered header and footer, sits at a tenth of the window's height instead of its middle, and names its ×
+//! "Close" in English.
+//!
+//! Stacking, as bits-ui's layers stack: a dialog covers, dims and takes the pointer from all that was open before it,
+//! popovers and other dialogs, and what opens inside it lies above it. GPUI paints deferred elements by priority and,
+//! within one priority, in the order they were deferred; it lays out (and hit-tests, the last on top) one depth of
+//! nesting after the other. So a dialog paints at `POPUP_PRIORITY` too and is deferred once more for each dialog
+//! below it ([`nested`]): a popover in the dialog below (one deeper than that dialog) comes before it, a popover in
+//! the main view before the first. A menu does not stay open under a new dialog (bits-ui's dropdown closes when the
+//! focus leaves it), it closes ([`opened`]); a popover stays, inert, and is not closed by presses in the dialog over
+//! it ([`covers`]).
+
+use super::scroll_scope;
+use std::any::TypeId;
+use std::rc::Rc;
+use std::time::Instant;
+
+use super::Button;
+use gpui_kit::base::{FocusTrapElement, POPUP_PRIORITY};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter,
+    FocusHandle, FontWeight, Global, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, TestSupportExt, Window, anchored, deferred, div, point, px, rgb,
+};
+
+use super::menu::shadow_2xl;
+use super::{HoverBar, ghost, icon, reveal, smooth_wheel};
+use crate::assets::Icon;
+use crate::i18n::t;
+use crate::theme::{StyleExt, alpha, color, radius, space, text};
+
+/// `max-w-110`, the box's width unless a dialog asks for another.
+pub const WIDTH: Pixels = px(440.0);
+
+/// A dialog's view.
+pub trait DialogView: Render + EventEmitter<DismissEvent> {
+    /// The accessible name (the title).
+    fn label(&self, cx: &App) -> SharedString;
+
+    /// What has the focus when the dialog opens (bits-ui: its first control, the ×; a question: its default answer).
+    fn initial_focus(&self, cx: &App) -> FocusHandle;
+
+    /// The × button, Esc (where the settings say so) or a click on the overlay ask the dialog to close: it emits
+    /// `DismissEvent` when it does (after asking, say).
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>);
+
+    /// Whether Esc closes it (with `close_first`); a question only with an answer for Esc.
+    fn closes_on_escape(&self, _: &App) -> bool {
+        true
+    }
+
+    /// Esc with `close_first`, where [`DialogView::closes_on_escape`]: asks to close, unless the dialog has a use of
+    /// its own for it (the settings' search field clears its query first).
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_close(window, cx);
+    }
+
+    /// A question (`alert-dialog`): announced as an alert dialog, the overlay does not close it.
+    fn alert(&self) -> bool {
+        false
+    }
+
+    /// A focus that counts as the dialog itself, not as one of its controls (a dialog that takes the focus first,
+    /// `focusDialog`).
+    fn own_focus(&self) -> Option<FocusHandle> {
+        None
+    }
+
+    /// Whether undo and redo step through the dialog's own draft while it is on top (`claimUndo`); behind any other
+    /// dialog they do nothing.
+    fn claims_undo(&self) -> bool {
+        false
+    }
+
+    /// One step back (or forward, `redo`) in the draft; see [`DialogView::claims_undo`].
+    fn undo(&mut self, _redo: bool, _: &mut Window, _: &mut Context<Self>) {}
+
+    /// Whether Space goes to the dialog's player while it is on top (the waveform dialog's preview).
+    fn takes_space(&self) -> bool {
+        false
+    }
+
+    /// Space, for the player; see [`DialogView::takes_space`].
+    fn space(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+}
+
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Undo (`false`) or redo in a dialog's draft.
+type Undo = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+struct Shown {
+    view: AnyView,
+    id: EntityId,
+    /// The focus trap's container (gpui-base's dialog host).
+    container: FocusHandle,
+    /// Where the focus was before it opened, given back when it closes.
+    previous: Option<FocusHandle>,
+    alert: bool,
+    label: Rc<dyn Fn(&App) -> SharedString>,
+    close: Close,
+    /// What Esc does with `close_first`.
+    escape: Close,
+    escapes: Rc<dyn Fn(&App) -> bool>,
+    /// The focus that counts as the dialog itself.
+    own_focus: Option<FocusHandle>,
+    /// Where the dialog claims undo.
+    undo: Option<Undo>,
+    /// Where the dialog takes Space.
+    space: Option<Close>,
+    /// When its fade began: at the start of the frame after its first one (see the module documentation).
+    opened: Option<Instant>,
+    /// When it began to close: it is drawn until its fade is over, but is no longer one of the open dialogs.
+    closing: Option<Instant>,
+    _dismissed: Subscription,
+}
+
+/// The window's open dialogs, the last one on top. Rendered by the main view (see the module documentation).
+#[derive(Default)]
+pub struct DialogHost {
+    stack: Vec<Shown>,
+}
+
+/// What popups need to know of the dialogs over them (see the module documentation).
+#[derive(Clone, Default)]
+struct DialogLayers {
+    /// How many dialogs have been opened: a menu closes when it changes.
+    opened: u64,
+    /// The topmost open dialog's container.
+    top: Option<FocusHandle>,
+}
+
+impl Global for DialogLayers {}
+
+/// Counts the dialogs opened so far; observe [`DialogLayers`] changes with [`observe_opened`].
+pub fn opened(cx: &App) -> u64 {
+    cx.try_global::<DialogLayers>().map_or(0, |layers| layers.opened)
+}
+
+/// Calls `f` whenever a dialog opens or closes (a menu closes when [`opened`] has changed).
+pub fn observe_opened<T: 'static>(
+    cx: &mut Context<T>,
+    f: impl Fn(&mut T, &mut Context<T>) + 'static,
+) -> Subscription {
+    cx.observe_global::<DialogLayers>(f)
+}
+
+/// Whether a dialog is open (they open in the main window).
+pub fn any_open(cx: &App) -> bool {
+    cx.try_global::<DialogLayers>().is_some_and(|layers| layers.top.is_some())
+}
+
+/// Whether an open dialog lies over the popup or other content `focus` tracks: the topmost dialog does not contain it.
+pub fn covers(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    cx.try_global::<DialogLayers>()
+        .and_then(|layers| layers.top.as_ref())
+        .is_some_and(|top| !top.contains(focus, window))
+}
+
+/// How many times more a dialog is deferred for each one below it, at most: four, so its content's popups (a menu in
+/// a popover: three more) and a tooltip in them stay within GPUI's ten depths of nesting, past which it panics. A
+/// sixth stacked dialog shares the fifth's depth (a popover open in the fifth would draw over it).
+const MAX_NESTING: usize = 4;
+
+/// `element` deferred at `POPUP_PRIORITY`, once and then once more for each of the `layer` dialogs below it (at most
+/// [`MAX_NESTING`]), so it is laid out, hit-tested and drawn after all that was deferred inside the dialogs below.
+fn nested(element: impl IntoElement, layer: usize) -> AnyElement {
+    let mut element = deferred(element).with_priority(POPUP_PRIORITY).into_any_element();
+    for _ in 0..layer.min(MAX_NESTING) {
+        element = deferred(element).with_priority(POPUP_PRIORITY).into_any_element();
+    }
+    element
+}
+
+impl DialogHost {
+    /// Opens `view` on top of the open dialogs; the focus moves into it.
+    pub fn open<V: DialogView>(&mut self, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = view.entity_id();
+        let initial = view.read(cx).initial_focus(cx);
+        let alert = view.read(cx).alert();
+        let dismissed = cx.subscribe_in(&view, window, move |host, _, _: &DismissEvent, window, cx| {
+            host.close(id, window, cx)
+        });
+        let close: Close = {
+            let view = view.downgrade();
+            Rc::new(move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.request_close(window, cx));
+            })
+        };
+        let escape: Close = {
+            let view = view.downgrade();
+            Rc::new(move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.escape(window, cx));
+            })
+        };
+        let label = {
+            let view = view.downgrade();
+            Rc::new(move |cx: &App| view.upgrade().map(|view| view.read(cx).label(cx)).unwrap_or_default())
+        };
+        let escapes = {
+            let view = view.downgrade();
+            Rc::new(move |cx: &App| view.upgrade().is_some_and(|view| view.read(cx).closes_on_escape(cx)))
+        };
+        let undo: Option<Undo> = view.read(cx).claims_undo().then(|| {
+            let view = view.downgrade();
+            Rc::new(move |redo: bool, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.undo(redo, window, cx));
+            }) as Undo
+        });
+        let space: Option<Close> = view.read(cx).takes_space().then(|| {
+            let view = view.downgrade();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.space(window, cx));
+            }) as Close
+        });
+        let own_focus = view.read(cx).own_focus();
+        self.stack.push(Shown {
+            view: view.into(),
+            id,
+            container: cx.focus_handle(),
+            previous: None,
+            alert,
+            label,
+            close,
+            escape,
+            escapes,
+            own_focus,
+            undo,
+            space,
+            opened: None,
+            closing: None,
+            _dismissed: dismissed,
+        });
+        // Menus close now (they observe this), popovers know they are covered.
+        self.publish(true, cx);
+        // After what else this event does: a popover it came from gives the focus back when it closes, and so does
+        // a menu, once its closing (an effect of the line above) has run, which the second deferral waits for.
+        let host = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            window.defer(cx, move |window, cx| {
+                let previous = window.focused(cx);
+                let _ = host.update(cx, |host, _| {
+                    if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == id) {
+                        shown.previous = previous;
+                    }
+                });
+                window.focus(&initial, cx);
+            });
+        });
+        cx.notify();
+    }
+
+    /// Tells the popups what lies over them now ([`DialogLayers`]); `opening` counts one more opened dialog.
+    fn publish(&self, opening: bool, cx: &mut App) {
+        let mut layers = cx.try_global::<DialogLayers>().cloned().unwrap_or_default();
+        layers.opened += u64::from(opening);
+        layers.top = self.top().map(|top| top.container.clone());
+        cx.set_global(layers);
+    }
+
+    /// Closes the dialog of `view` and gives the focus back; it fades out (see the module documentation).
+    fn close(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.stack.iter().position(|shown| shown.id == view && shown.closing.is_none()) else {
+            return;
+        };
+        let previous = if cx.reduce_motion() {
+            self.stack.remove(at).previous
+        } else {
+            self.stack[at].closing = Some(cx.background_executor().now());
+            self.stack[at].previous.take()
+        };
+        match previous {
+            Some(previous) => window.focus(&previous, cx),
+            None => {
+                if let Some(top) = self.top() {
+                    window.focus(&top.container, cx);
+                }
+            }
+        }
+        self.publish(false, cx);
+        cx.notify();
+    }
+
+    /// The open dialogs, the last one on top (not those closing).
+    fn open_dialogs(&self) -> impl DoubleEndedIterator<Item = &Shown> {
+        self.stack.iter().filter(|shown| shown.closing.is_none())
+    }
+
+    /// The topmost open dialog.
+    fn top(&self) -> Option<&Shown> {
+        self.open_dialogs().next_back()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.top().is_some()
+    }
+
+    /// Whether a dialog of type `V` is open.
+    /// The open dialog of type `V`, the topmost if several are.
+    pub fn find<V: 'static>(&self) -> Option<Entity<V>> {
+        self.open_dialogs().rev().find_map(|shown| shown.view.clone().downcast::<V>().ok())
+    }
+
+    pub fn shows<V: 'static>(&self) -> bool {
+        self.open_dialogs().any(|shown| shown.view.entity_type() == TypeId::of::<V>())
+    }
+
+    /// What Esc does with `close_first`: asks the topmost dialog to close, if Esc closes it.
+    pub fn escape(&self, cx: &App) -> Option<impl Fn(&mut Window, &mut App) + use<>> {
+        let top = self.top()?;
+        (top.escapes)(cx).then(|| {
+            let escape = top.escape.clone();
+            move |window: &mut Window, cx: &mut App| escape(window, cx)
+        })
+    }
+
+    /// Undo and redo of the topmost dialog, if it claims them.
+    pub fn undo(&self) -> Option<Undo> {
+        self.top()?.undo.clone()
+    }
+
+    /// The topmost dialog's player, if it takes Space.
+    pub fn space(&self) -> Option<Close> {
+        self.top()?.space.clone()
+    }
+
+    /// Whether the focus is on a control in the topmost dialog (not on the dialog itself).
+    pub fn control_focused(&self, window: &Window, cx: &App) -> bool {
+        self.top().is_some_and(|top| {
+            top.container.contains_focused(window, cx)
+                && !top.container.is_focused(window)
+                && !top.own_focus.as_ref().is_some_and(|own| own.is_focused(window))
+        })
+    }
+
+    /// Where the focus goes when what had it is gone while a dialog is open: the topmost dialog, so Tab stays in it.
+    pub fn fallback_focus(&self) -> Option<FocusHandle> {
+        self.top().map(|top| top.container.clone())
+    }
+}
+
+impl Render for DialogHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        // Those whose closing fade is over are gone.
+        self.stack
+            .retain(|shown| shown.closing.is_none_or(|closing| reveal::progress(closing, now, cx) < 1.0));
+        let mut moving = false;
+        for shown in &self.stack {
+            match (shown.opened, shown.closing) {
+                (_, Some(_)) => moving = true,
+                (Some(opened), None) => moving |= reveal::progress(opened, now, cx) < 1.0,
+                (None, None) => {
+                    let (host, id) = (cx.entity().downgrade(), shown.id);
+                    window.on_next_frame(move |_, cx| {
+                        let now = cx.background_executor().now();
+                        let _ = host.update(cx, |host, cx| {
+                            if let Some(shown) =
+                                host.stack.iter_mut().find(|shown| shown.id == id && shown.opened.is_none())
+                            {
+                                shown.opened = Some(now);
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            }
+        }
+        if moving {
+            window.request_animation_frame();
+        }
+        let top = self.top().map(|top| top.id);
+        let viewport = window.viewport_size();
+        let dialogs: Vec<_> = self
+            .stack
+            .iter()
+            .enumerate()
+            .map(|(i, shown)| {
+                let topmost = top == Some(shown.id);
+                let close = shown.close.clone();
+                let closes = topmost && !shown.alert;
+                let key = shown.id.as_u64() as usize;
+                let delta = match (shown.opened, shown.closing) {
+                    (_, Some(closing)) => 1.0 - reveal::progress(closing, now, cx),
+                    _ if cx.reduce_motion() => 1.0,
+                    (Some(opened), None) => reveal::progress(opened, now, cx),
+                    (None, None) => 0.0,
+                };
+                // Covers the window: nothing behind it reacts to the pointer; a click on it closes (`onInteractOutside`).
+                let overlay = div()
+                    .id(("dialog-overlay", key))
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .bg(alpha(0x000000, 0.55))
+                    .opacity(delta)
+                    .on_any_mouse_down(move |e, window, cx| {
+                        cx.stop_propagation();
+                        if closes && e.button == MouseButton::Left {
+                            close(window, cx);
+                        }
+                    });
+                // The box's shadow is drawn here, to fade in after it (`reveal`). A press on the box stays in it (the
+                // overlay behind does not see it); one that no control inside took the focus with (they take it
+                // first, bubbling) gives the focus to the dialog itself, so a text field loses it as on the web.
+                let container = shown.container.clone();
+                let popup = div()
+                    .id(("dialog-popup", key))
+                    .relative()
+                    .rounded(radius::XL)
+                    .occlude()
+                    .on_any_mouse_down(move |_, window, cx| {
+                        if !window.default_prevented() {
+                            window.focus(&container, cx);
+                            window.prevent_default();
+                        }
+                    })
+                    .child(shown.view.clone());
+                let popup = reveal::zoom_in(popup, reveal::MIDDLE, &shadow_2xl(), delta);
+                if shown.closing.is_some() {
+                    // On its way out: drawn over what is below it, but no longer a dialog, and taking no input.
+                    let shield = div().absolute().inset_0().occlude();
+                    return nested(
+                        anchored().position(point(px(0.0), px(0.0))).child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .w(viewport.width)
+                                .h(viewport.height)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(overlay)
+                                .child(popup.child(shield)),
+                        ),
+                        i,
+                    );
+                }
+                // What gpui-base's `Dialog` host is (role, name, modal while topmost, focus trap), without its key
+                // context (the window decides Esc) and its fixed priority (see the module documentation).
+                let label = (shown.label)(cx);
+                let host = div()
+                    .id(("dialog-host", i))
+                    .test_support()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .role(if shown.alert { Role::AlertDialog } else { Role::Dialog })
+                    .aria_label(label)
+                    .when(topmost, |this| {
+                        this.a11y_synthetic_children(|builder| builder.parent_node().set_modal())
+                    })
+                    .track_focus(&shown.container)
+                    .focus_trap(format!("dialog-{i}"), &shown.container)
+                    .child(overlay)
+                    .child(popup);
+                nested(anchored().position(point(px(0.0), px(0.0))).child(host), i)
+            })
+            .collect();
+        div().children(dialogs)
+    }
+}
+
+/// The dialog's box (`dialog-content.svelte`): `w-[calc(100%-2rem)] max-w-110 max-h-[calc(100%-2rem)] flex flex-col
+/// overflow-hidden rounded-xl border border-border bg-card text-sm text-card-foreground`, `width` wide (its `max-w-*`).
+/// A press on it stays in it, and blurs a text field (the host's, around it: the box must not occlude it). Its
+/// `shadow-2xl` is the host's, which fades it in after the box.
+pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> Stateful<Div> {
+    let viewport = window.viewport_size();
+    let edge = space(4.0) * 2.0;
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .w(width.min(viewport.width - edge))
+        .max_h(viewport.height - edge)
+        .overflow_hidden()
+        .rounded(radius::XL)
+        .border_1()
+        .border_color(rgb(color::BORDER))
+        .bg(rgb(color::CARD))
+        .text(text::SM)
+        .text_color(rgb(color::FOREGROUND))
+}
+
+/// The width of a question whose footer holds buttons with these labels (semibold: the primary one's): [`WIDTH`],
+/// or wider where the buttons need it to stay in one row, as long German labels ("Ohne Speichern beenden",
+/// "Speichern und beenden") would wrap the last one to a row of its own. Its text wraps inside that width; a
+/// window too narrow for the row still wraps it ([`dialog_box`] keeps the box inside the window).
+pub fn fit_buttons<'a>(labels: impl IntoIterator<Item = (&'a str, bool)>, window: &Window) -> Pixels {
+    // Each outline or primary button: `px-3` and a 1 px border; `gap-2` between them; the footer's `px-4`; the box's
+    // border.
+    let (button, gap, footer) = (space(3.0) * 2.0 + px(2.0), space(2.0), space(4.0) * 2.0 + px(2.0));
+    let mut needed = footer;
+    for (i, (label, semibold)) in labels.into_iter().enumerate() {
+        let weight = if semibold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+        let run = gpui_kit::TextRun {
+            len: label.len(),
+            font: gpui_kit::Font { weight, ..gpui_kit::font(crate::theme::font::SANS) },
+            color: rgb(color::FOREGROUND).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = window.text_system().shape_line(label.to_owned().into(), text::SM.size, &[run], None);
+        // Rounded up, so a fraction of a pixel never wraps the row.
+        needed += shaped.width.ceil() + button + if i > 0 { gap } else { px(0.0) };
+    }
+    WIDTH.max(needed)
+}
+
+/// The header (`dialog-header.svelte`, with `dialog-title.svelte` in it): `flex min-h-12 shrink-0 items-center
+/// justify-between gap-3 border-b border-border px-4 py-3`, the title `text-sm font-semibold`. Add the
+/// [`close_button`] as a child.
+pub fn dialog_header(title: impl Into<SharedString>) -> Div {
+    dialog_header_with(title.into())
+}
+
+/// A [`dialog_header`] whose title is any element (a title with a note beside it).
+pub fn dialog_header_with(title: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .min_h(space(12.0))
+        .items_center()
+        .justify_between()
+        .gap(space(3.0))
+        .border_b_1()
+        .border_color(rgb(color::BORDER))
+        .px(space(4.0))
+        .py(space(3.0))
+        .child(div().min_w_0().text(text::SM).font_weight(FontWeight::SEMIBOLD).child(title))
+}
+
+/// The × of an edit dialog (`EditDialog.svelte`'s `Dialog.Close`: ghost, `icon-sm`, `size-7 rounded-md text-base`),
+/// named "Close"; `focus` is the dialog's [`DialogView::initial_focus`]. The caller makes a click request the close.
+pub fn close_button(focus: &FocusHandle) -> Button {
+    ghost("dialog-close", true)
+        .track_focus(focus)
+        .size(space(7.0))
+        .flex_none()
+        .rounded(radius::MD)
+        .accessibility_label(t!("common.close"))
+        .child(div().flex().child(icon(Icon::X, px(19.2))))
+}
+
+/// A question's text (`alert-dialog-description.svelte`): `m-0 p-4 text-[13px] text-fg-2`, its line breaks kept.
+pub fn dialog_description(text_: impl Into<SharedString>) -> Div {
+    div().p(space(4.0)).text(text::arbitrary(13.0)).text_color(rgb(color::FG_2)).child(text_.into())
+}
+
+/// The footer (`dialog-footer.svelte`): `flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-4 py-3`.
+pub fn dialog_footer() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .justify_end()
+        .gap(space(2.0))
+        .border_t_1()
+        .border_color(rgb(color::BORDER))
+        .px(space(4.0))
+        .py(space(3.0))
+}
+
+/// The scrolling content between header and footer (`ScrollArea`): as tall as `content`, at most what the box leaves
+/// it, scrolling with the hover scrollbar. `bar` picks the view's [`HoverBar`].
+pub fn dialog_body<V: 'static>(
+    scroll: &ScrollHandle,
+    bar: fn(&mut V) -> &mut HoverBar,
+    shown: &HoverBar,
+    content: impl IntoElement,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    div()
+        .id("dialog-body")
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .flex_shrink(1.0)
+        .overflow_hidden()
+        .child(smooth_wheel("dialog-wheel", scroll))
+        .child(scroll_scope(
+            scroll,
+            div()
+                .id("dialog-scroll")
+                .min_h_0()
+                .flex_shrink(1.0)
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(content),
+        ))
+        .children(shown.scrollbar(scroll, Instant::now()))
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| bar(this).hover(*hovered, cx)))
+        .capture_any_mouse_down(cx.listener(move |this, _, _, cx| bar(this).press(true, cx)))
+        .capture_any_mouse_up(cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt;
+
+    use super::*;
+    use gpui_kit::TestSupportExt;
+
+    use crate::widgets::MOTION;
+
+    struct Plain(FocusHandle);
+
+    impl EventEmitter<DismissEvent> for Plain {}
+
+    impl Render for Plain {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().id("plain").test_support().track_focus(&self.0)
+        }
+    }
+
+    impl DialogView for Plain {
+        fn label(&self, _: &App) -> SharedString {
+            "Plain".into()
+        }
+
+        fn initial_focus(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+
+        fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+            cx.emit(DismissEvent);
+        }
+    }
+
+    struct Main(Entity<DialogHost>);
+
+    impl Render for Main {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    /// The fade starts with the frame after the dialog's first one, so the time its first frame takes to build does
+    /// not use it up.
+    #[gpui_kit::test]
+    fn the_fade_starts_once_the_first_frame_is_drawn(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Main(cx.new(|_| DialogHost::default())));
+        let opened = |cx: &mut TestAppContext| {
+            window.update(cx, |main, _, cx| main.0.read(cx).stack.first().map(|shown| shown.opened)).unwrap()
+        };
+        window
+            .update(cx, |main, window, cx| {
+                let view = cx.new(|cx| Plain(cx.focus_handle()));
+                main.0.update(cx, |host, cx| host.open(view, window, cx));
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        assert_eq!(opened(cx), Some(None), "drawn once: the fade has not begun");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+        })
+        .unwrap();
+        assert!(matches!(opened(cx), Some(Some(_))), "the next frame starts it");
+    }
+
+    /// A field inside the box with a plain area beside it.
+    struct Form(FocusHandle);
+
+    impl EventEmitter<DismissEvent> for Form {}
+
+    impl Render for Form {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            dialog_box("form", WIDTH, window)
+                .child(div().id("field").test_support().track_focus(&self.0).h(px(20.0)).w_full())
+                .child(div().id("text").test_support().h(px(20.0)).w_full())
+        }
+    }
+
+    impl DialogView for Form {
+        fn label(&self, _: &App) -> SharedString {
+            "Form".into()
+        }
+
+        fn initial_focus(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+
+        fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+            cx.emit(DismissEvent);
+        }
+    }
+
+    /// A press in the box beside a focused field takes the focus from it to the dialog itself, which stays open.
+    #[gpui_kit::test]
+    fn a_press_beside_a_field_blurs_it(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Main(cx.new(|_| DialogHost::default())));
+        let view = window
+            .update(cx, |main, window, cx| {
+                let view = cx.new(|cx| Form(cx.focus_handle()));
+                main.0.update(cx, |host, cx| host.open(view.clone(), window, cx));
+                view
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let field = view.read_with(cx, |form, _| form.0.clone());
+        let state = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |main, window, cx| {
+                    let host = main.0.read(cx);
+                    (field.is_focused(window), host.control_focused(window, cx), host.is_open())
+                })
+                .unwrap()
+        };
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        assert_eq!(state(cx), (true, true, true));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click("text", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(state(cx), (false, false, true), "the dialog has the focus, and is still open");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click("field", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(state(cx), (true, true, true), "a press on the field still focuses it");
+    }
+
+    /// A closed dialog is no longer open at once and gives the focus back, but stays drawn, taking no input, until it
+    /// has faded out.
+    #[gpui_kit::test]
+    fn a_closed_dialog_fades_out(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Main(cx.new(|_| DialogHost::default())));
+        let view = window
+            .update(cx, |main, window, cx| {
+                let view = cx.new(|cx| Plain(cx.focus_handle()));
+                main.0.update(cx, |host, cx| host.open(view.clone(), window, cx));
+                view
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let drawn = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("plain").is_some()
+            })
+            .unwrap()
+        };
+        assert!(drawn(cx));
+        assert!(
+            cx.update_window(window.into(), |_, window, _| window.try_find("dialog-0").is_some()).unwrap()
+        );
+        view.update(cx, |_, cx| cx.emit(DismissEvent));
+        let open =
+            |cx: &mut TestAppContext| window.update(cx, |main, _, cx| main.0.read(cx).is_open()).unwrap();
+        assert!(!open(cx), "closed at once");
+        assert!(drawn(cx), "still fading out");
+        assert!(
+            cx.update_window(window.into(), |_, window, _| window.try_find("dialog-0").is_none()).unwrap(),
+            "no longer announced as a dialog"
+        );
+        cx.executor().advance_clock(MOTION);
+        assert!(!drawn(cx), "gone once faded");
+    }
+
+    /// A popover's content: a button that fills it and counts its presses.
+    struct Pop {
+        focus: FocusHandle,
+        presses: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl EventEmitter<DismissEvent> for Pop {}
+
+    impl Focusable for Pop {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Render for Pop {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let presses = self.presses.clone();
+            crate::widgets::popover_panel("pop", "Pop", &self.focus, cx).child(
+                Button::new("pop-button")
+                    .h(px(200.0))
+                    .w_full()
+                    .on_click(move |_, _, _| presses.set(presses.get() + 1)),
+            )
+        }
+    }
+
+    /// The main view's own popover and menu under the dialog host, as the header's are.
+    struct Covered {
+        host: Entity<DialogHost>,
+        presses: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use crate::widgets::{MenuExt, MenuItem, PopoverExt};
+            let presses = self.presses.clone();
+            let popover = Button::new("pop-trigger").child("Pop").popover(Anchor::TopLeft, move |_, cx| {
+                let presses = presses.clone();
+                cx.new(|cx| Pop { focus: cx.focus_handle(), presses })
+            });
+            let menu = Button::new("menu-trigger")
+                .child("Menu")
+                .menu(Anchor::TopLeft, |menu, _, _| menu.item(MenuItem::new("entry")));
+            div()
+                .size_full()
+                .flex()
+                .items_start()
+                .gap(px(300.0))
+                .child(popover)
+                .child(menu)
+                .child(self.host.clone())
+        }
+    }
+
+    use gpui_kit::{Anchor, Focusable};
+
+    fn covered(cx: &mut TestAppContext) -> (gpui_kit::WindowHandle<Covered>, Rc<std::cell::Cell<usize>>) {
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let presses = Rc::new(std::cell::Cell::new(0));
+        let window = cx.add_window({
+            let presses = presses.clone();
+            move |_, cx| Covered { host: cx.new(|_| DialogHost::default()), presses }
+        });
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        (window, presses)
+    }
+
+    fn open_plain(window: gpui_kit::WindowHandle<Covered>, cx: &mut TestAppContext) {
+        window
+            .update(cx, |main, window, cx| {
+                let view = cx.new(|cx| Plain(cx.focus_handle()));
+                main.host.update(cx, |host, cx| host.open(view, window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn frame(
+        window: gpui_kit::WindowHandle<Covered>,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Window, &mut App),
+    ) {
+        cx.update_window(window.into(), |_, window, cx| {
+            f(window, cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// A dialog opened over an open popover lies over it: the popover stays open, but a press on it reaches the
+    /// dialog's overlay (closing the dialog), not the popover, and does not close the popover.
+    #[gpui_kit::test]
+    fn a_dialog_covers_an_open_popover(cx: &mut TestAppContext) {
+        let (window, presses) = covered(cx);
+        frame(window, cx, |window, cx| window.click("pop-trigger", cx));
+        frame(window, cx, |window, cx| window.click("pop-button", cx));
+        assert_eq!(presses.get(), 1, "the popover takes presses while it is on top");
+        open_plain(window, cx);
+        frame(window, cx, |_, _| {});
+        // A press where the popover's button is drawn (the helper's `click` refuses a covered element).
+        frame(window, cx, |window, cx| {
+            let at = window.find("pop-button").bounds().center();
+            window.drag(at, at, cx);
+        });
+        assert_eq!(presses.get(), 1, "the dialog's overlay took the press");
+        let open = window.update(cx, |main, _, cx| main.host.read(cx).is_open()).unwrap();
+        assert!(!open, "the press on the overlay closed the dialog");
+        frame(window, cx, |window, cx| window.click("pop-button", cx));
+        assert_eq!(presses.get(), 2, "the popover is still open and on top again");
+    }
+
+    /// A menu does not stay open under a dialog that opens while it is open.
+    #[gpui_kit::test]
+    fn a_dialog_closes_an_open_menu(cx: &mut TestAppContext) {
+        let (window, _) = covered(cx);
+        frame(window, cx, |window, cx| window.click("menu-trigger", cx));
+        let menu_shown = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, _| window.try_find("menu").is_some()).unwrap()
+        };
+        assert!(menu_shown(cx));
+        open_plain(window, cx);
+        frame(window, cx, |_, _| {});
+        assert!(!menu_shown(cx), "closed by the dialog");
+        let focused = window
+            .update(cx, |main, window, cx| main.host.read(cx).stack[0].container.contains_focused(window, cx))
+            .unwrap();
+        assert!(focused, "the dialog has the focus");
+    }
+}

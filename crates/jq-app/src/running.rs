@@ -1,0 +1,152 @@
+//! The running cues as the "Running cues" panel lists them (`app/src/lib/running.ts`): each playing cue or playlist
+//! gap with the cues its chain waits to start under it.
+
+use jq_show::CueId;
+
+use crate::i18n::t;
+use crate::model::{Active, Follow, Gap, RunState, Waiting};
+
+/// A running cue (or playlist gap) with what its chain does next.
+pub struct Group<'a, T> {
+    pub state: &'a T,
+    /// Cues of its chain in their pre-wait.
+    pub pre_waits: Vec<&'a Waiting>,
+    /// Cues of its chain still to start.
+    pub following: Vec<&'a Follow>,
+}
+
+pub struct RunningList<'a> {
+    pub active: Vec<Group<'a, Active>>,
+    pub gaps: Vec<Group<'a, Gap>>,
+    /// Pre-waits of no running chain (their own GO started them).
+    pub pre_waits: Vec<&'a Waiting>,
+    /// Waiting cues of no running chain.
+    pub following: Vec<&'a Follow>,
+}
+
+impl RunningList<'_> {
+    /// Nothing runs: the panel says so.
+    pub fn idle(&self) -> bool {
+        self.active.is_empty()
+            && self.gaps.is_empty()
+            && self.pre_waits.is_empty()
+            && self.following.is_empty()
+    }
+}
+
+/// `runningList`: a waiting cue is listed under the running cue its chain started with, else under the one it waits
+/// for; cues in their pre-wait likewise under their chain's first cue, else on their own.
+pub fn running_list(state: &RunState) -> RunningList<'_> {
+    let running = |id: CueId| {
+        state.active.iter().any(|active| active.cue == id) || state.gaps.iter().any(|gap| gap.cue == id)
+    };
+    let anchor = |follow: &Follow| {
+        if running(follow.root) {
+            Some(follow.root)
+        } else if running(follow.after) {
+            Some(follow.after)
+        } else {
+            None
+        }
+    };
+    let group = |cue: CueId| {
+        let pre_waits = state.waiting.iter().filter(|wait| wait.root == cue && wait.cue != cue).collect();
+        let following = state.following.iter().filter(|follow| anchor(follow) == Some(cue)).collect();
+        (pre_waits, following)
+    };
+    RunningList {
+        active: state
+            .active
+            .iter()
+            .map(|active| {
+                let (pre_waits, following) = group(active.cue);
+                Group { state: active, pre_waits, following }
+            })
+            .collect(),
+        gaps: state
+            .gaps
+            .iter()
+            .map(|gap| {
+                let (pre_waits, following) = group(gap.cue);
+                Group { state: gap, pre_waits, following }
+            })
+            .collect(),
+        pre_waits: state.waiting.iter().filter(|wait| wait.root == wait.cue || !running(wait.root)).collect(),
+        following: state.following.iter().filter(|follow| anchor(follow).is_none()).collect(),
+    }
+}
+
+/// The panel's title row: "2 active · 1 in pre-wait"; the counts after the first only where there are some.
+pub fn count_line(state: &RunState) -> String {
+    let (gaps, pre_waits, following) = (state.gaps.len(), state.waiting.len(), state.following.len());
+    let mut parts = vec![t!("active.count_active", count = state.active.len())];
+    if gaps > 0 {
+        parts.push(t!("active.count_gaps", count = gaps));
+    }
+    if pre_waits > 0 {
+        parts.push(t!("active.count_pre_wait", count = pre_waits));
+    }
+    if following > 0 {
+        parts.push(t!("active.count_following", count = following));
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Item;
+
+    #[test]
+    fn empty_without_anything_running() {
+        let state = RunState::default();
+        assert!(running_list(&state).idle());
+        assert_eq!(count_line(&RunState::default()), t!("active.count_active", count = 0));
+    }
+
+    /// As `running.test.ts`.
+    #[test]
+    fn waiting_cues_go_under_their_chain_else_under_what_they_wait_for_else_alone() {
+        let [a, b, p, a2, own, orphan, gone, f1, f2, f3, f4, x, nothing] =
+            std::array::from_fn(|_| CueId::new());
+        let waiting = |cue, root| Waiting { cue, remaining: 1.0, paused: false, root };
+        let follow = |cue, after, root| Follow { cue, after, root, paused: false, remaining: Some(1.0) };
+        let state = RunState {
+            active: vec![Active { cue: a, ..Active::default() }, Active { cue: b, ..Active::default() }],
+            gaps: vec![Gap { cue: p, remaining: 1.0, next: Item { index: 1, count: 2 }, paused: false }],
+            waiting: vec![waiting(a2, a), waiting(own, own), waiting(orphan, gone)],
+            following: vec![
+                follow(f1, x, a),
+                follow(f2, b, gone),
+                follow(f3, p, p),
+                follow(f4, nothing, gone),
+            ],
+            ..RunState::default()
+        };
+        let list = running_list(&state);
+        let groups: Vec<_> = list
+            .active
+            .iter()
+            .map(|group| {
+                let waits: Vec<_> = group.pre_waits.iter().map(|wait| wait.cue).collect();
+                let follows: Vec<_> = group.following.iter().map(|follow| follow.cue).collect();
+                (group.state.cue, waits, follows)
+            })
+            .collect();
+        assert_eq!(groups, [(a, vec![a2], vec![f1]), (b, vec![], vec![f2])]);
+        assert_eq!(list.gaps[0].following.iter().map(|follow| follow.cue).collect::<Vec<_>>(), [f3]);
+        assert_eq!(list.pre_waits.iter().map(|wait| wait.cue).collect::<Vec<_>>(), [own, orphan]);
+        assert_eq!(list.following.iter().map(|follow| follow.cue).collect::<Vec<_>>(), [f4]);
+        assert!(!list.idle());
+        assert_eq!(
+            count_line(&state),
+            [
+                t!("active.count_active", count = 2),
+                t!("active.count_gaps", count = 1),
+                t!("active.count_pre_wait", count = 3),
+                t!("active.count_following", count = 4),
+            ]
+            .join(" · ")
+        );
+    }
+}

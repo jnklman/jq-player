@@ -10,7 +10,7 @@ authors.workspace = true
 cpal = "0.18.2"
 jq-engine = { path = "../jq-engine" }
 jq-i18n = { path = "../jq-i18n" }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 
 # Linux gets every host besides ALSA: PipeWire (needs libpipewire-0.3-dev and
 # clang to build, links libpipewire), JACK (needs libjack-jackd2-dev, loads

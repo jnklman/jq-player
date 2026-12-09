@@ -1,0 +1,174 @@
+//! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's default
+//! for that (`OthersGroup.svelte`): the choice for every edited cue, and for one cue with an effect its fade, scope
+//! and (ducking) reduction.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Entity, SharedString, Window, div};
+use jq_show::{Cue, OthersAction, OthersEffect, OthersScope};
+
+use super::edit::{CueEdit, patch};
+use super::rows::{FieldGroup, FieldRow, Rows, number_field, toggle_row};
+use crate::cue::others_label;
+use crate::i18n::t;
+use crate::options::others_choices;
+use crate::store::Store;
+use crate::theme::space;
+use crate::widgets::{Choice, NumberSpec, Toggle, hint, select_or};
+
+/// The choice of a cue: the show's default, or an effect of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OthersChoice {
+    Show,
+    Own(OthersAction),
+}
+
+/// A cue's choice (`cue.others?.effect ?? 'show'`).
+pub fn others_choice(cue: &Cue) -> OthersChoice {
+    cue.others.map_or(OthersChoice::Show, |others| OthersChoice::Own(others.effect))
+}
+
+/// The cue's own effect after choosing `next` (`setChoice`): none for the show's default, else its own settings (the
+/// show's if it had none) with the effect chosen.
+pub fn others_after(cue: &Cue, next: OthersChoice, show: OthersEffect) -> Option<OthersEffect> {
+    match next {
+        OthersChoice::Show => None,
+        OthersChoice::Own(effect) => Some(OthersEffect { effect, ..cue.others.unwrap_or(show) }),
+    }
+}
+
+/// The group; `top_level`: every edited cue is in the main list (inside a group the show's default does nothing).
+pub fn others_group(
+    edit: &CueEdit,
+    rows: &Rows,
+    store: &Entity<Store>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FieldGroup {
+    let (show_others, top_level) =
+        store.read(cx).show.as_ref().map_or((OthersEffect::default(), true), |show| {
+            (show.view.show.others, edit.cues().iter().all(|cue| show.position(cue.id).is_some()))
+        });
+    let show_label = if top_level {
+        t!("others_group.show_default", effect = others_label(show_others.effect))
+    } else {
+        t!("others_group.show_default_group")
+    };
+    let mut choices = vec![Choice::new(OthersChoice::Show, show_label)];
+    choices.extend(
+        others_choices().into_iter().map(|choice| Choice::new(OthersChoice::Own(choice.value), choice.label)),
+    );
+    let value = edit.value(others_choice).shown();
+    let setter = rows.setter.clone();
+    let select = select_or(
+        "select-others",
+        choices,
+        value.as_ref(),
+        t!("field.mixed").into(),
+        rows.locked,
+        t!("others_group.other_running"),
+        move |next, _, cx| {
+            setter.set(patch(move |cue| cue.others = others_after(cue, next, show_others)), false, cx)
+        },
+    );
+    let mut group = FieldGroup::new(t!("others_group.on_start")).row(
+        FieldRow::new(t!("others_group.other_cues"))
+            .own(true)
+            .child(select)
+            .child(hint(t!("others_group.hint"))),
+    );
+    let Some(others) =
+        edit.single().and_then(|cue| cue.others).filter(|others| others.effect != OthersAction::None)
+    else {
+        return group;
+    };
+    // `setOthers`: a change to the cue's own settings.
+    let set = |change: fn(&mut OthersEffect, f64)| {
+        let setter = rows.setter.clone();
+        move |value: Option<f64>, _: &mut Window, cx: &mut App| {
+            if let Some(value) = value {
+                setter.set(
+                    patch(move |cue| {
+                        if let Some(others) = cue.others.as_mut() {
+                            change(others, value);
+                        }
+                    }),
+                    false,
+                    cx,
+                )
+            }
+        }
+    };
+    let fade_label: SharedString = t!("type.fade").into();
+    let fade = number_field("number-others-fade", fade_label.clone(), window, cx);
+    fade.update(cx, |field, cx| {
+        field.on_change(set(|others, fade| others.fade = fade));
+        let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: false };
+        field.configure(spec, Some("s".into()), SharedString::default(), window, cx);
+        field.show(Some(others.fade), rows.locked, window, cx);
+    });
+    group = group.row(FieldRow::new(fade_label).sub().own(true).child(div().w(space(28.0)).child(fade)));
+    let scopes = vec![
+        Toggle { value: OthersScope::All, label: t!("options.others_scope.all").into() },
+        Toggle { value: OthersScope::Output, label: t!("options.others_scope.output").into() },
+    ];
+    let setter = rows.setter.clone();
+    let scope = toggle_row(
+        rows,
+        "others-scope",
+        t!("showmenu.scope").into(),
+        t!("showmenu.scope").into(),
+        scopes,
+        Some(others.scope),
+        move |scope, _, cx| {
+            setter.set(
+                patch(move |cue| {
+                    if let Some(others) = cue.others.as_mut() {
+                        others.scope = scope;
+                    }
+                }),
+                false,
+                cx,
+            )
+        },
+        window,
+        cx,
+    );
+    group = group.row(scope.sub().own(true));
+    if others.effect == OthersAction::Duck {
+        let duck_label: SharedString = t!("others_group.duck").into();
+        let duck = number_field("number-others-duck", duck_label.clone(), window, cx);
+        duck.update(cx, |field, cx| {
+            field.on_change(set(|others, duck| others.duck_db = duck));
+            let spec =
+                NumberSpec { min: Some(-60.0), max: Some(0.0), step: 1.0, integer: false, optional: false };
+            field.configure(spec, Some("dB".into()), SharedString::default(), window, cx);
+            field.show(Some(others.duck_db), rows.locked, window, cx);
+        });
+        group = group.row(FieldRow::new(duck_label).sub().own(true).child(div().w(space(28.0)).child(duck)));
+    }
+    group
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_show::{CueKind, SoundCue};
+
+    use super::*;
+
+    #[test]
+    fn a_choice_of_its_own_starts_from_the_show() {
+        let mut cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
+        let show = OthersEffect { duck_db: -6.0, ..OthersEffect::default() };
+        assert_eq!(others_choice(&cue), OthersChoice::Show);
+        let own = others_after(&cue, OthersChoice::Own(OthersAction::Duck), show).unwrap();
+        assert_eq!((own.effect, own.duck_db), (OthersAction::Duck, -6.0));
+        cue.others = Some(OthersEffect { duck_db: -20.0, ..own });
+        let changed = others_after(&cue, OthersChoice::Own(OthersAction::FadeStop), show).unwrap();
+        assert_eq!(
+            (changed.effect, changed.duck_db),
+            (OthersAction::FadeStop, -20.0),
+            "keeps its own settings"
+        );
+        assert_eq!(others_after(&cue, OthersChoice::Show, show), None);
+    }
+}

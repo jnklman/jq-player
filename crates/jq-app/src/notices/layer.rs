@@ -1,0 +1,251 @@
+//! The notices' layer (`Notices.svelte`): a column at the bottom right, above everything (also above a dialog, which
+//! an error often comes from), the newest at the bottom.
+//!
+//! Differences: the text cannot be selected (GPUI's text has no selection; gpui-component's selectable `TextView`
+//! reads markdown, which would change what a path or an error says).
+
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Entity, FontWeight, Render, Role, TestSupportExt, Window, deferred, div, px, rgb};
+
+use super::{Level, Link, Shown};
+use crate::assets::Icon;
+use crate::dialogs::DialogKind;
+use crate::i18n::{t, translate};
+use crate::store::Store;
+use crate::theme::text;
+use crate::theme::{color, space};
+use crate::widgets::{button, icon, link};
+
+/// Above tooltips (200), menus and dialogs.
+const PRIORITY: usize = 300;
+/// `w-[min(420px,calc(100%-40px))]`.
+const WIDTH: f32 = 420.0;
+/// `right-5`, and `bottom-14` (over the footer).
+const RIGHT: f32 = 20.0;
+const BOTTOM: f32 = 56.0;
+
+pub struct Notices {
+    store: Entity<Store>,
+}
+
+impl Notices {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self { store }
+    }
+
+    fn card(store: &Entity<Store>, notice: &Shown) -> impl IntoElement {
+        let (foreground, border) = match notice.level {
+            Level::Info => (color::FG, color::BORDER),
+            Level::Warning => (color::FADE_SOFT, color::FADE_LINE),
+            Level::Error => (color::STOP_SOFT, color::STOP_LINE),
+        };
+        let id = notice.id;
+        let store = store.clone();
+        let message = notice.text();
+        let dismiss = t!("notices.dismiss");
+        // Follows the link and takes the notice away: what it says is dealt with there.
+        let follow = notice.link.map(|(label, to)| {
+            let store = store.clone();
+            link(format!("notice-link-{id}"), translate(label, &[]), text::arbitrary(13.0), true).on_click(
+                move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.dismiss(id, cx);
+                        match to {
+                            Link::About => store.open_dialog(DialogKind::About, cx),
+                        }
+                    })
+                },
+            )
+        });
+        div()
+            .id(("notice", id))
+            .role(Role::Alert)
+            .aria_value(message.clone())
+            .occlude()
+            .flex()
+            .items_start()
+            .gap(space(2.5))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(rgb(border))
+            .bg(rgb(color::PANEL_2))
+            .px(space(3.0))
+            .py(space(2.5))
+            .text_size(px(13.0))
+            .line_height(px(13.0 * 20.0 / 14.0))
+            .text_color(rgb(foreground))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_grow(1.0)
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(space(1.0))
+                    .child(message)
+                    .children(follow),
+            )
+            .child(
+                button(("dismiss", id), foreground, Some(color::ACCENT))
+                    .size(space(6.0))
+                    .flex_none()
+                    .rounded(crate::theme::radius::MD)
+                    .accessibility_label(dismiss)
+                    .child(div().flex().child(icon(Icon::X, px(16.8))))
+                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.dismiss(id, cx))),
+            )
+            .test_support()
+    }
+}
+
+impl Render for Notices {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.store.read(cx).notices.shown().to_vec();
+        let width = px(WIDTH).min(window.viewport_size().width - px(2.0 * RIGHT));
+        let cards: Vec<_> = shown.iter().map(|notice| Self::card(&self.store, notice)).collect();
+        deferred(
+            div()
+                .id("notices")
+                .absolute()
+                .right(px(RIGHT))
+                .bottom(px(BOTTOM))
+                .w(width)
+                .flex()
+                .flex_col()
+                .gap(space(2.0))
+                .font_weight(FontWeight::NORMAL)
+                .children(cards),
+        )
+        .with_priority(PRIORITY)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, ElementId, TestAppContext, WindowHandle};
+    use jq_backend::backend::Request;
+    use jq_backend::channel::Backend;
+    use jq_backend::error::{AppError, Error};
+    use serde_json::json;
+
+    use super::*;
+    use crate::notices::WARNING_TIME;
+
+    /// The layer in a window-sized parent, as the main window holds it.
+    struct Host(Entity<Notices>);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    fn layer(
+        cx: &mut TestAppContext,
+    ) -> (WindowHandle<Host>, Entity<Store>, std::sync::mpsc::Receiver<Request>) {
+        crate::theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), None));
+        cx.update(|cx| Store::watch_failures(&store, cx));
+        let window = cx.add_window({
+            let store = store.clone();
+            |_, cx| Host(cx.new(|cx| Notices::new(store, cx)))
+        });
+        (window, store, rx)
+    }
+
+    fn shown(cx: &mut TestAppContext, window: WindowHandle<Host>, id: u64) -> bool {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(ElementId::from(("notice", id))).is_some()
+        })
+        .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_warning_goes_by_itself_an_error_stays_until_dismissed(cx: &mut TestAppContext) {
+        let (window, store, _rx) = layer(cx);
+        let (warning, error) = store.update(cx, |store, cx| {
+            store.notify(json!({ "level": "warning", "kind": "file_missing", "file": "a.wav" }), cx);
+            store.notify(json!({ "level": "error", "kind": "too_many_voices" }), cx);
+            let ids: Vec<u64> = store.notices.shown().iter().map(|notice| notice.id).collect();
+            (ids[0], ids[1])
+        });
+        assert!(shown(cx, window, warning) && shown(cx, window, error));
+        cx.executor().advance_clock(WARNING_TIME + Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(!shown(cx, window, warning), "the warning is gone after its time");
+        assert!(shown(cx, window, error));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(ElementId::from(("dismiss", error)), cx);
+        })
+        .unwrap();
+        assert!(!shown(cx, window, error), "the close button dismisses");
+    }
+
+    /// An info notice (the update found at start) stays past a warning's time; its link opens the About dialog and
+    /// takes the notice away.
+    #[gpui_kit::test]
+    fn an_info_notice_stays_and_its_link_leads_on(cx: &mut TestAppContext) {
+        let (window, store, _rx) = layer(cx);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _watch = cx.update({
+            let opened = opened.clone();
+            |cx| {
+                cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+                    if matches!(event, crate::store::StoreEvent::OpenDialog(DialogKind::About)) {
+                        opened.set(true);
+                    }
+                })
+            }
+        });
+        store.update(cx, |store, cx| {
+            store.inform(
+                "update.notice",
+                vec![("version", "9.9.9".into())],
+                ("update.notice_action", Link::About),
+                cx,
+            )
+        });
+        let notice = store.read_with(cx, |store, _| store.notices.shown()[0].clone());
+        assert_eq!(notice.level, Level::Info);
+        assert_eq!(notice.text(), t!("update.notice", version = "9.9.9"));
+        cx.executor().advance_clock(WARNING_TIME + Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(shown(cx, window, notice.id), "an info notice stays");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(ElementId::Name(format!("notice-link-{}", notice.id).into()), cx);
+        })
+        .unwrap();
+        assert!(opened.get(), "the link opens the About dialog");
+        assert!(!shown(cx, window, notice.id), "following the link dismisses");
+    }
+
+    /// A refused request is shown as an error notice, however it was sent.
+    #[gpui_kit::test]
+    fn a_refused_request_becomes_an_error_notice(cx: &mut TestAppContext) {
+        let (window, store, rx) = layer(cx);
+        store.update(cx, |store, cx| store.send(Request::RescanMedia, cx));
+        let Ok(Request::RescanMedia(reply)) = rx.recv() else {
+            panic!("the request was not sent");
+        };
+        reply.send(Err(Error::from(AppError::NoShow))).unwrap();
+        cx.executor().allow_parking();
+        for _ in 0..50 {
+            cx.run_until_parked();
+            if !store.read_with(cx, |store, _| store.notices.shown().is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let id = store.read_with(cx, |store, _| store.notices.shown().first().map(|notice| notice.id));
+        let id = id.expect("an error notice");
+        assert!(shown(cx, window, id));
+        let text = store.read_with(cx, |store, _| store.notices.shown()[0].text());
+        assert_eq!(text, t!("error.no_show"));
+    }
+}

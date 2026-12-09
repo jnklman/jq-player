@@ -3,13 +3,13 @@
 //
 //   node scripts/updater-manifest.mjs <artifact dir> <owner/repo> <tag> > latest.json
 //
-// Looks for the signed updater files in the artifact dir: the regular NSIS
-// installer (`*-setup.exe`, not the offline one, which has no signature) for
-// Windows, the English MSI for copies installed from an MSI (either language:
-// they upgrade each other), the AppImage for Linux and the deb package for
-// copies installed from it, each with its `.sig`. The updater looks for
+// Looks for the signed updater files (`cargo xtask bundle`) in the artifact
+// dir: the NSIS installer (`*-setup.exe`) for Windows, the English MSI for
+// copies installed from an MSI (either language: they upgrade each other), the
+// AppImage for Linux and the deb package for copies installed from it, each with its `.sig`. The updater looks for
 // `{os}-{arch}-{bundle type}` first, then `{os}-{arch}`: a deb or MSI install
-// must get its own package type. Pre-releases have no MSI (see build.yml). The URLs are those
+// must get its own package type (the program's `update/bundle.rs`, as Tauri's
+// updater did). Pre-releases have no MSI (see build.yml). The URLs are those
 // GitHub gives the release assets (spaces in file names become dots).
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';

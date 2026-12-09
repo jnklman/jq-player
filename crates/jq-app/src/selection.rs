@@ -1,0 +1,319 @@
+//! The cue list's selection, as `app/src/lib/store.svelte.ts` keeps it (`ui.selected`, `ui.marked`, `ui.rangeEnd`):
+//! view state of this window, not show state. One cue is *the* selected one (the inspector's, where new cues go);
+//! Ctrl- and Shift-clicks add further cues of the main list. How it goes together with the playhead is the machine's
+//! selection mode (`settings.selection_mode`): selecting may move the playhead, the playhead may move the
+//! selection. The functions here change the selection and say which action to send (moving the playhead); the
+//! store sends it.
+
+use jq_core::Action;
+use jq_core::SelectionMode;
+use jq_show::{Cue, CueId, CueKind};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    /// The cue the inspector shows and new cues go after.
+    pub selected: Option<CueId>,
+    /// Further selected cues of the main list (Ctrl/Shift-click).
+    pub marked: Vec<CueId>,
+    /// The moving end of a Shift range, which runs from `selected` to here.
+    pub range_end: Option<CueId>,
+}
+
+/// Where the selection moves (`moveSelection`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// By so many cues (up when negative).
+    By(i32),
+    Start,
+    End,
+    /// To the first cue of the scene before or after.
+    PrevScene,
+    NextScene,
+}
+
+/// Selecting moves the playhead there (`select`).
+fn playhead_follows(mode: SelectionMode) -> bool {
+    matches!(mode, SelectionMode::PlayheadFollows | SelectionMode::Linked)
+}
+
+/// The playhead moves the selection; the selection keys move the playhead.
+pub fn selection_follows(mode: SelectionMode) -> bool {
+    matches!(mode, SelectionMode::SelectionFollows | SelectionMode::Linked)
+}
+
+fn is_scene(cue: &Cue) -> bool {
+    matches!(cue.kind, CueKind::Scene(_))
+}
+
+impl Selection {
+    /// Whether `id` is selected.
+    pub fn contains(&self, id: CueId) -> bool {
+        self.selected == Some(id) || self.marked.contains(&id)
+    }
+
+    /// The selected cues of the main list, in list order (`selection()`).
+    pub fn ids(&self, list: &[Cue]) -> Vec<CueId> {
+        list.iter().map(|cue| cue.id).filter(|&id| self.contains(id)).collect()
+    }
+
+    /// Selects one cue (or none), ending a multi-selection; with the playhead following, it moves there
+    /// (`select`).
+    pub fn select(
+        &mut self,
+        id: Option<CueId>,
+        mode: SelectionMode,
+        playhead: Option<CueId>,
+    ) -> Option<Action> {
+        *self = Selection { selected: id, ..Selection::default() };
+        let id = id.filter(|&id| playhead_follows(mode) && Some(id) != playhead)?;
+        Some(Action::SetPlayhead(id))
+    }
+
+    /// Selects these cues; the first is the selected one (`selectAll`).
+    pub fn select_all(&mut self, ids: &[CueId]) {
+        *self = Selection {
+            selected: ids.first().copied(),
+            marked: ids.iter().skip(1).copied().collect(),
+            range_end: None,
+        };
+    }
+
+    /// Adds the cue or takes it out (Ctrl-click); an added one becomes the selected one (`toggleSelected`).
+    pub fn toggle(&mut self, id: CueId) {
+        self.range_end = None;
+        if self.selected == Some(id) {
+            self.selected = (!self.marked.is_empty()).then(|| self.marked.remove(0));
+        } else if self.marked.contains(&id) {
+            self.marked.retain(|&other| other != id);
+        } else {
+            if let Some(selected) = self.selected {
+                self.marked.push(selected);
+            }
+            self.selected = Some(id);
+        }
+    }
+
+    /// Selects the range from the selected cue to `to` (Shift-click, Shift+arrow); without a selection just `to`
+    /// (`extendSelection`).
+    pub fn extend(
+        &mut self,
+        to: CueId,
+        list: &[Cue],
+        mode: SelectionMode,
+        playhead: Option<CueId>,
+    ) -> Option<Action> {
+        let from = self.selected.and_then(|selected| list.iter().position(|cue| cue.id == selected));
+        let at = list.iter().position(|cue| cue.id == to);
+        let (Some(from), Some(at)) = (from, at) else {
+            return self.select(Some(to), mode, playhead);
+        };
+        self.range_end = Some(to);
+        let selected = self.selected;
+        self.marked = list[from.min(at)..=from.max(at)]
+            .iter()
+            .map(|cue| cue.id)
+            .filter(|&id| Some(id) != selected)
+            .collect();
+        None
+    }
+
+    /// Forgets selected cues that are gone (deleted, cut, undone), so no key acts on them (`pruneSelection`).
+    pub fn prune(&mut self, list: &[Cue]) {
+        let there = |id: &CueId| list.iter().any(|cue| cue.id == *id);
+        let kept: Vec<CueId> = self.selected.iter().chain(&self.marked).copied().filter(there).collect();
+        if kept.len() == self.marked.len() + usize::from(self.selected.is_some()) {
+            return;
+        }
+        if self.range_end.is_some_and(|end| !there(&end)) {
+            self.range_end = None;
+        }
+        self.selected = kept.first().copied();
+        self.marked = kept.into_iter().skip(1).collect();
+    }
+
+    /// Moves the selection (`moveSelection`); without one, down goes to the first cue and up to the last. With
+    /// `extend` the end of a range moves (Shift) and the selected cue stays. With the selection following the
+    /// playhead the keys move the playhead instead, stepping over scene markers. Returns the action to send and the
+    /// cue to scroll to.
+    pub fn move_by(
+        &mut self,
+        to: Move,
+        extend: bool,
+        list: &[Cue],
+        mode: SelectionMode,
+        playhead: Option<CueId>,
+    ) -> (Option<Action>, Option<CueId>) {
+        if list.is_empty() {
+            return (None, None);
+        }
+        let last = list.len() - 1;
+        let from = if extend { self.range_end.or(self.selected) } else { self.selected };
+        let at = from.and_then(|from| list.iter().position(|cue| cue.id == from));
+        let next = match to {
+            Move::Start => 0,
+            Move::End => last,
+            Move::PrevScene | Move::NextScene => {
+                // The first cue of each scene; cues before the first marker count as one.
+                let playable: Vec<usize> = (0..list.len()).filter(|&i| !is_scene(&list[i])).collect();
+                let starts: Vec<usize> =
+                    playable.iter().copied().filter(|&i| i == 0 || is_scene(&list[i - 1])).collect();
+                let Some(&first) = starts.first() else {
+                    return (None, None);
+                };
+                if to == Move::PrevScene {
+                    let before = at.unwrap_or(list.len());
+                    starts.iter().rev().copied().find(|&i| i < before).unwrap_or(first)
+                } else {
+                    let after = |i: usize| at.is_none_or(|at| i > at);
+                    match starts.iter().copied().find(|&i| after(i)) {
+                        Some(next) => next,
+                        None => *playable.last().unwrap_or(&first),
+                    }
+                }
+            }
+            Move::By(by) => match at {
+                None if by > 0 => 0,
+                None => last,
+                Some(at) => (at as i64 + i64::from(by)).clamp(0, last as i64) as usize,
+            },
+        };
+        if !extend && selection_follows(mode) {
+            let step: i64 = if to == Move::End || matches!(to, Move::By(by) if by < 0) { -1 } else { 1 };
+            let playable = |i: i64| i >= 0 && (i as usize) < list.len() && !is_scene(&list[i as usize]);
+            let walk = |step: i64| {
+                let mut i = next as i64;
+                while i >= 0 && (i as usize) < list.len() && !playable(i) {
+                    i += step;
+                }
+                playable(i).then_some(i as usize)
+            };
+            let found = walk(step).or_else(|| walk(-step));
+            return (found.map(|i| Action::SetPlayhead(list[i].id)), None);
+        }
+        let id = list[next].id;
+        let action = if extend {
+            self.extend(id, list, mode, playhead)
+        } else {
+            self.select(Some(id), mode, playhead)
+        };
+        (action, Some(id))
+    }
+
+    /// Jumps to the cue with this number (of the main list): selects it, or with the selection following the
+    /// playhead moves the playhead there (`gotoCue`). `None`: there is no such cue; else the action to send and the
+    /// cue to scroll to.
+    pub fn goto(
+        &mut self,
+        number: &str,
+        list: &[Cue],
+        mode: SelectionMode,
+        playhead: Option<CueId>,
+    ) -> Option<(Option<Action>, CueId)> {
+        let wanted = number.trim();
+        if wanted.is_empty() {
+            return None;
+        }
+        let following = selection_follows(mode);
+        let cue = list.iter().find(|cue| cue.number == wanted && !(following && is_scene(cue)))?;
+        if following {
+            return Some((Some(Action::SetPlayhead(cue.id)), cue.id));
+        }
+        Some((self.select(Some(cue.id), mode, playhead), cue.id))
+    }
+
+    /// Selects a scene marker with its cues, up to the next marker (`selectScene`).
+    pub fn select_scene(&mut self, id: CueId, list: &[Cue]) {
+        let Some(at) = list.iter().position(|cue| cue.id == id) else {
+            return;
+        };
+        let end = list.iter().skip(at + 1).position(is_scene).map_or(list.len(), |next| at + 1 + next);
+        let ids: Vec<CueId> = list[at..end].iter().map(|cue| cue.id).collect();
+        self.select_all(&ids);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_show::{SceneCue, WaitCue};
+
+    use super::*;
+
+    fn cue(number: &str) -> Cue {
+        let mut cue = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
+        cue.number = number.into();
+        cue
+    }
+
+    fn scene() -> Cue {
+        Cue::new(CueKind::Scene(SceneCue::default()))
+    }
+
+    const SEPARATE: SelectionMode = SelectionMode::Separate;
+
+    #[test]
+    fn click_ctrl_click_and_shift_click() {
+        let list = vec![cue("1"), cue("2"), cue("3"), cue("4")];
+        let id = |i: usize| list[i].id;
+        let mut selection = Selection::default();
+        assert_eq!(selection.select(Some(id(1)), SEPARATE, None), None);
+        selection.toggle(id(3));
+        assert_eq!(selection.selected, Some(id(3)));
+        assert_eq!(selection.ids(&list), [id(1), id(3)]);
+        selection.toggle(id(3));
+        assert_eq!((selection.selected, selection.ids(&list)), (Some(id(1)), vec![id(1)]));
+        selection.extend(id(3), &list, SEPARATE, None);
+        assert_eq!(selection.ids(&list), [id(1), id(2), id(3)]);
+        assert_eq!(selection.selected, Some(id(1)), "the selected cue stays");
+        // Shift+arrow moves the range's end.
+        selection.move_by(Move::By(-3), true, &list, SEPARATE, None);
+        assert_eq!(selection.ids(&list), [id(0), id(1)]);
+        selection.prune(&list[1..]);
+        assert_eq!(selection.ids(&list), [id(1)]);
+    }
+
+    #[test]
+    fn the_playhead_follows_selecting() {
+        let list = [cue("1"), cue("2")];
+        let mut selection = Selection::default();
+        let follows = SelectionMode::PlayheadFollows;
+        assert_eq!(selection.select(Some(list[1].id), follows, None), Some(Action::SetPlayhead(list[1].id)));
+        assert_eq!(selection.select(Some(list[1].id), follows, Some(list[1].id)), None, "already there");
+    }
+
+    #[test]
+    fn arrows_move_the_selection_or_the_playhead_past_scenes() {
+        let list = vec![scene(), cue("1"), cue("2"), scene(), cue("3")];
+        let mut selection = Selection::default();
+        let (action, reveal) = selection.move_by(Move::By(1), false, &list, SEPARATE, None);
+        assert_eq!((action, reveal, selection.selected), (None, Some(list[0].id), Some(list[0].id)));
+        selection.move_by(Move::NextScene, false, &list, SEPARATE, None);
+        assert_eq!(selection.selected, Some(list[1].id));
+        selection.move_by(Move::NextScene, false, &list, SEPARATE, None);
+        assert_eq!(selection.selected, Some(list[4].id));
+        selection.move_by(Move::PrevScene, false, &list, SEPARATE, None);
+        assert_eq!(selection.selected, Some(list[1].id));
+        selection.move_by(Move::End, false, &list, SEPARATE, None);
+        assert_eq!(selection.selected, Some(list[4].id));
+        // Following the playhead: the keys move it, never onto a marker.
+        let linked = SelectionMode::Linked;
+        let mut following = Selection { selected: Some(list[2].id), ..Selection::default() };
+        let (action, _) = following.move_by(Move::By(1), false, &list, linked, None);
+        assert_eq!(action, Some(Action::SetPlayhead(list[4].id)));
+        let (action, _) = following.move_by(Move::Start, false, &list, linked, None);
+        assert_eq!(action, Some(Action::SetPlayhead(list[1].id)));
+    }
+
+    #[test]
+    fn goto_and_scenes() {
+        let list = vec![cue("1"), scene(), cue("2"), cue("3"), scene()];
+        let mut selection = Selection::default();
+        assert_eq!(selection.goto(" 2 ", &list, SEPARATE, None), Some((None, list[2].id)));
+        assert_eq!(selection.selected, Some(list[2].id));
+        assert_eq!(selection.goto("9", &list, SEPARATE, None), None);
+        assert_eq!(selection.goto("", &list, SEPARATE, None), None);
+        let following = selection.goto("3", &list, SelectionMode::SelectionFollows, None);
+        assert_eq!(following, Some((Some(Action::SetPlayhead(list[3].id)), list[3].id)));
+        selection.select_scene(list[1].id, &list);
+        assert_eq!(selection.ids(&list), [list[1].id, list[2].id, list[3].id]);
+    }
+}

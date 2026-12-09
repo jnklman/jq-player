@@ -3380,7 +3380,7 @@ pub enum NoPreview {
 /// file, level with normalization and the show's limits, balance, speed and
 /// pitch), without fades, ducking, loops or the effect of other cues. The
 /// host's preview plays it, and a remote device's (rendered offline,
-/// `app/src-tauri/src/remote/render.rs`), so both sound the same.
+/// `crates/jq-backend/src/remote/render.rs`), so both sound the same.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewSound {
     pub path: PathBuf,

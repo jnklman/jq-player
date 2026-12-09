@@ -258,7 +258,7 @@ impl Editor {
         copy.midi_trigger = None;
         // The copy gets a number between the original and the next cue.
         if !copy.number.is_empty() {
-            copy.number = new_numbers(list, &prefix, index + 1, 1, &taken).remove(0);
+            copy.number = new_numbers(list, &prefix, index + 1, 1, &taken, self.show.numbering).remove(0);
         }
         let link = (linked && copy.can_link()).then(|| list[index].link.unwrap_or_default());
         copy.link = link;
@@ -344,7 +344,7 @@ impl Editor {
         let number = picked().any(|c| !c.number.is_empty()).then(|| {
             let taken = self.show.all().into_iter().map(|c| c.number.as_str()).collect();
             // Before the first cue, which keeps its number.
-            new_numbers(list, "", at, 1, &taken).remove(0)
+            new_numbers(list, "", at, 1, &taken, self.show.numbering).remove(0)
         });
         // What control cues acting on the entry before them hit now.
         let previous: Vec<(CueId, CueId)> = list

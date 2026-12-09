@@ -1,0 +1,495 @@
+diff --git a/src/direct_manipulation.rs b/src/direct_manipulation.rs
+index 4ad4cc7..a92f3eb 100644
+--- a/src/direct_manipulation.rs
++++ b/src/direct_manipulation.rs
+@@ -26,6 +26,7 @@ pub(crate) struct DirectManipulationHandler {
+     window: HWND,
+     scale_factor: Rc<Cell<f32>>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++    touch_point: Rc<Cell<Option<POINT>>>,
+ }
+ 
+ impl DirectManipulationHandler {
+@@ -65,12 +66,14 @@ impl DirectManipulationHandler {
+ 
+             let scale_factor = Rc::new(Cell::new(scale_factor));
+             let pending_events = Rc::new(RefCell::new(Vec::new()));
++            let touch_point = Rc::new(Cell::new(None));
+ 
+             let event_handler: IDirectManipulationViewportEventHandler =
+                 DirectManipulationEventHandler::new(
+                     window,
+                     Rc::clone(&scale_factor),
+                     Rc::clone(&pending_events),
++                    Rc::clone(&touch_point),
+                 )
+                 .into();
+ 
+@@ -86,6 +89,7 @@ impl DirectManipulationHandler {
+                 window,
+                 scale_factor,
+                 pending_events,
++                touch_point,
+             })
+         }
+     }
+@@ -100,11 +104,33 @@ impl DirectManipulationHandler {
+             let mut pointer_type = POINTER_INPUT_TYPE::default();
+             if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
+             {
++                self.touch_point.set(None);
+                 self.viewport.SetContact(pointer_id).log_err();
+             }
+         }
+     }
+ 
++    /// jq-player patch: touchscreen contacts pan too. Upstream hands only touchpad contacts
++    /// (`DM_POINTERHITTEST`, which Windows sends for those alone) to Direct Manipulation, so a
++    /// finger drag was a mouse drag and scrolled nothing. A finger arrives as `WM_POINTERDOWN`.
++    /// The cursor does not follow a finger Direct Manipulation has taken, so the gesture's
++    /// position is the touch point, kept until the next contact.
++    pub fn on_pointer_down(&self, wparam: WPARAM) {
++        unsafe {
++            let pointer_id = wparam.loword() as u32;
++            let mut pointer_type = POINTER_INPUT_TYPE::default();
++            if GetPointerType(pointer_id, &mut pointer_type).is_err() || pointer_type != PT_TOUCH {
++                return;
++            }
++            let mut info = POINTER_INFO::default();
++            if GetPointerInfo(pointer_id, &mut info).is_err() {
++                return;
++            }
++            self.touch_point.set(Some(info.ptPixelLocation));
++            self.viewport.SetContact(pointer_id).log_err();
++        }
++    }
++
+     pub fn update(&self) {
+         unsafe {
+             self.update_manager.Update(None).log_err();
+@@ -143,6 +169,7 @@ struct DirectManipulationEventHandler {
+     last_y_offset: Cell<f32>,
+     scroll_phase: Cell<TouchPhase>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++    touch_point: Rc<Cell<Option<POINT>>>,
+ }
+ 
+ impl DirectManipulationEventHandler {
+@@ -150,6 +177,7 @@ impl DirectManipulationEventHandler {
+         window: HWND,
+         scale_factor: Rc<Cell<f32>>,
+         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
++        touch_point: Rc<Cell<Option<POINT>>>,
+     ) -> Self {
+         Self {
+             window,
+@@ -160,6 +188,7 @@ impl DirectManipulationEventHandler {
+             last_y_offset: Cell::new(0.0),
+             scroll_phase: Cell::new(TouchPhase::Started),
+             pending_events,
++            touch_point,
+         }
+     }
+ 
+@@ -197,7 +226,12 @@ impl DirectManipulationEventHandler {
+         let scale_factor = self.scale_factor.get();
+         unsafe {
+             let mut point: POINT = std::mem::zeroed();
+-            let _ = GetCursorPos(&mut point);
++            match self.touch_point.get() {
++                Some(touch) => point = touch,
++                None => {
++                    let _ = GetCursorPos(&mut point);
++                }
++            }
+             let _ = ScreenToClient(self.window, &mut point);
+             logical_point(point.x as f32, point.y as f32, scale_factor)
+         }
+diff --git a/src/events.rs b/src/events.rs
+index b28715e..b9f2dea 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -158,6 +158,7 @@ impl WindowsWindowInner {
+             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
+             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
+             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
++            WM_POINTERDOWN => self.handle_pointer_down(wparam),
+             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
+             WM_GPUI_CURSOR_STYLE_CHANGED | WM_GPUI_FORCE_UPDATE_WINDOW => {
+@@ -418,6 +419,8 @@ impl WindowsWindowInner {
+         })?;
+         let mut func = self.state.callbacks.input.take()?;
+ 
++        // jq-player patch: the physical key (`gpui::physical_key`).
++        let _code = gpui::PhysicalKeyScope::new(&input, physical_key_code(lparam), current_modifiers());
+         func(input);
+         self.state.callbacks.input.set(Some(func));
+ 
+@@ -447,7 +450,10 @@ impl WindowsWindowInner {
+             return Some(1);
+         };
+ 
++        // jq-player patch: the physical key (`gpui::physical_key`).
++        let code = gpui::PhysicalKeyScope::new(&input, physical_key_code(lparam), current_modifiers());
+         let handled = !func(input).propagate;
++        drop(code);
+ 
+         self.state.callbacks.input.set(Some(func));
+ 
+@@ -465,7 +471,10 @@ impl WindowsWindowInner {
+             return Some(1);
+         };
+ 
++        // jq-player patch: the physical key (`gpui::physical_key`).
++        let code = gpui::PhysicalKeyScope::new(&input, physical_key_code(lparam), current_modifiers());
+         let handled = !func(input).propagate;
++        drop(code);
+         self.state.callbacks.input.set(Some(func));
+ 
+         if handled { Some(0) } else { Some(1) }
+@@ -1365,6 +1374,12 @@ impl WindowsWindowInner {
+         Some(0)
+     }
+ 
++    // jq-player patch: see `DirectManipulationHandler::on_pointer_down`.
++    fn handle_pointer_down(&self, wparam: WPARAM) -> Option<isize> {
++        self.state.direct_manipulation.on_pointer_down(wparam);
++        None
++    }
++
+     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
+         self.state.direct_manipulation.on_pointer_hit_test(wparam);
+         None
+@@ -1635,12 +1650,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
+             VK_F22 => "f22",
+             VK_F23 => "f23",
+             VK_F24 => "f24",
++            // jq-player patch: Pause and Scroll Lock type no character, so without a name here they were dropped.
++            VK_PAUSE => "pause",
++            VK_SCROLL => "scrolllock",
+             _ => return None,
+         }
+         .to_string(),
+     )
+ }
+ 
++// jq-player patch: the physical key of a key message, as the web's `KeyboardEvent.code` (`gpui::physical_key`), from
++// its scan code (bits 16-23 of `lparam`) and extended-key flag (bit 24), named as Chromium names them (the Windows
++// column of its `dom_code_data.inc`), so key bindings recorded by WebView2 match. `None` for a key without a scan
++// code (input synthesized by virtual key) or one not listed. Ctrl+Pause sends Scroll Lock's code, extended.
++fn physical_key_code(lparam: LPARAM) -> Option<&'static str> {
++    let scan = (lparam.0 >> 16) & 0xff;
++    let extended = (lparam.0 >> 24) & 1 == 1;
++    Some(match (extended, scan) {
++        (false, 0x01) => "Escape",
++        (false, 0x02) => "Digit1",
++        (false, 0x03) => "Digit2",
++        (false, 0x04) => "Digit3",
++        (false, 0x05) => "Digit4",
++        (false, 0x06) => "Digit5",
++        (false, 0x07) => "Digit6",
++        (false, 0x08) => "Digit7",
++        (false, 0x09) => "Digit8",
++        (false, 0x0a) => "Digit9",
++        (false, 0x0b) => "Digit0",
++        (false, 0x0c) => "Minus",
++        (false, 0x0d) => "Equal",
++        (false, 0x0e) => "Backspace",
++        (false, 0x0f) => "Tab",
++        (false, 0x10) => "KeyQ",
++        (false, 0x11) => "KeyW",
++        (false, 0x12) => "KeyE",
++        (false, 0x13) => "KeyR",
++        (false, 0x14) => "KeyT",
++        (false, 0x15) => "KeyY",
++        (false, 0x16) => "KeyU",
++        (false, 0x17) => "KeyI",
++        (false, 0x18) => "KeyO",
++        (false, 0x19) => "KeyP",
++        (false, 0x1a) => "BracketLeft",
++        (false, 0x1b) => "BracketRight",
++        (false, 0x1c) => "Enter",
++        (true, 0x1c) => "NumpadEnter",
++        (false, 0x1d) => "ControlLeft",
++        (true, 0x1d) => "ControlRight",
++        (false, 0x1e) => "KeyA",
++        (false, 0x1f) => "KeyS",
++        (false, 0x20) => "KeyD",
++        (false, 0x21) => "KeyF",
++        (false, 0x22) => "KeyG",
++        (false, 0x23) => "KeyH",
++        (false, 0x24) => "KeyJ",
++        (false, 0x25) => "KeyK",
++        (false, 0x26) => "KeyL",
++        (false, 0x27) => "Semicolon",
++        (false, 0x28) => "Quote",
++        (false, 0x29) => "Backquote",
++        (false, 0x2a) => "ShiftLeft",
++        (false, 0x2b) => "Backslash",
++        (false, 0x2c) => "KeyZ",
++        (false, 0x2d) => "KeyX",
++        (false, 0x2e) => "KeyC",
++        (false, 0x2f) => "KeyV",
++        (false, 0x30) => "KeyB",
++        (false, 0x31) => "KeyN",
++        (false, 0x32) => "KeyM",
++        (false, 0x33) => "Comma",
++        (false, 0x34) => "Period",
++        (false, 0x35) => "Slash",
++        (true, 0x35) => "NumpadDivide",
++        (false, 0x36) => "ShiftRight",
++        (false, 0x37) => "NumpadMultiply",
++        (true, 0x37) => "PrintScreen",
++        (false, 0x38) => "AltLeft",
++        (true, 0x38) => "AltRight",
++        (false, 0x39) => "Space",
++        (false, 0x3a) => "CapsLock",
++        (false, 0x3b) => "F1",
++        (false, 0x3c) => "F2",
++        (false, 0x3d) => "F3",
++        (false, 0x3e) => "F4",
++        (false, 0x3f) => "F5",
++        (false, 0x40) => "F6",
++        (false, 0x41) => "F7",
++        (false, 0x42) => "F8",
++        (false, 0x43) => "F9",
++        (false, 0x44) => "F10",
++        (false, 0x45) => "Pause",
++        (true, 0x45) => "NumLock",
++        (false, 0x46) => "ScrollLock",
++        (true, 0x46) => "Pause",
++        (false, 0x47) => "Numpad7",
++        (true, 0x47) => "Home",
++        (false, 0x48) => "Numpad8",
++        (true, 0x48) => "ArrowUp",
++        (false, 0x49) => "Numpad9",
++        (true, 0x49) => "PageUp",
++        (false, 0x4a) => "NumpadSubtract",
++        (false, 0x4b) => "Numpad4",
++        (true, 0x4b) => "ArrowLeft",
++        (false, 0x4c) => "Numpad5",
++        (false, 0x4d) => "Numpad6",
++        (true, 0x4d) => "ArrowRight",
++        (false, 0x4e) => "NumpadAdd",
++        (false, 0x4f) => "Numpad1",
++        (true, 0x4f) => "End",
++        (false, 0x50) => "Numpad2",
++        (true, 0x50) => "ArrowDown",
++        (false, 0x51) => "Numpad3",
++        (true, 0x51) => "PageDown",
++        (false, 0x52) => "Numpad0",
++        (true, 0x52) => "Insert",
++        (false, 0x53) => "NumpadDecimal",
++        (true, 0x53) => "Delete",
++        (false, 0x56) => "IntlBackslash",
++        (false, 0x57) => "F11",
++        (false, 0x58) => "F12",
++        (false, 0x59) => "NumpadEqual",
++        (true, 0x5b) => "MetaLeft",
++        (true, 0x5c) => "MetaRight",
++        (true, 0x5d) => "ContextMenu",
++        (false, 0x64) => "F13",
++        (false, 0x65) => "F14",
++        (false, 0x66) => "F15",
++        (false, 0x67) => "F16",
++        (false, 0x68) => "F17",
++        (false, 0x69) => "F18",
++        (false, 0x6a) => "F19",
++        (false, 0x6b) => "F20",
++        (false, 0x6c) => "F21",
++        (false, 0x6d) => "F22",
++        (false, 0x6e) => "F23",
++        (false, 0x70) => "KanaMode",
++        (false, 0x73) => "IntlRo",
++        (false, 0x76) => "F24",
++        (false, 0x79) => "Convert",
++        (false, 0x7b) => "NonConvert",
++        (false, 0x7d) => "IntlYen",
++        (false, 0x7e) => "NumpadComma",
++        _ => return None,
++    })
++}
++
+ fn parse_normal_key(
+     vkey: VIRTUAL_KEY,
+     lparam: LPARAM,
+@@ -1855,3 +2010,36 @@ fn notify_frame_changed(handle: HWND) {
+         .log_err();
+     }
+ }
++
++// jq-player patch: see `parse_immutable`.
++#[cfg(test)]
++mod pause_key_tests {
++    use super::{parse_immutable, physical_key_code};
++    use windows::Win32::Foundation::LPARAM;
++    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PAUSE, VK_SCROLL};
++
++    #[test]
++    fn pause_and_scroll_lock_have_names() {
++        assert_eq!(parse_immutable(VK_PAUSE).as_deref(), Some("pause"));
++        assert_eq!(parse_immutable(VK_SCROLL).as_deref(), Some("scrolllock"));
++    }
++
++    /// The `lparam` of a key message with this scan code and extended-key flag (and a repeat count of 1).
++    fn lparam(scan: isize, extended: bool) -> LPARAM {
++        LPARAM(1 | (scan << 16) | (isize::from(extended) << 24))
++    }
++
++    #[test]
++    fn keys_have_their_web_codes() {
++        assert_eq!(physical_key_code(lparam(0x1c, false)), Some("Enter"));
++        assert_eq!(physical_key_code(lparam(0x1c, true)), Some("NumpadEnter"));
++        assert_eq!(physical_key_code(lparam(0x02, false)), Some("Digit1"));
++        assert_eq!(physical_key_code(lparam(0x4f, false)), Some("Numpad1"));
++        assert_eq!(physical_key_code(lparam(0x4f, true)), Some("End"));
++        assert_eq!(physical_key_code(lparam(0x15, false)), Some("KeyY"));
++        assert_eq!(physical_key_code(lparam(0x45, false)), Some("Pause"));
++        assert_eq!(physical_key_code(lparam(0x45, true)), Some("NumLock"));
++        assert_eq!(physical_key_code(lparam(0x76, false)), Some("F24"));
++        assert_eq!(physical_key_code(lparam(0, false)), None, "synthesized by virtual key");
++    }
++}
+diff --git a/src/util.rs b/src/util.rs
+index 10e9034..f0c23b6 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -99,6 +99,7 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+     static SIZENWSE: OnceLock<SafeCursor> = OnceLock::new();
+     static SIZENESW: OnceLock<SafeCursor> = OnceLock::new();
+     static NO: OnceLock<SafeCursor> = OnceLock::new();
++    static SIZEALL: OnceLock<SafeCursor> = OnceLock::new();
+     let (lock, name) = match style {
+         CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
+         CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
+@@ -114,6 +115,8 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+         CursorStyle::ResizeUpLeftDownRight => (&SIZENWSE, IDC_SIZENWSE),
+         CursorStyle::ResizeUpRightDownLeft => (&SIZENESW, IDC_SIZENESW),
+         CursorStyle::OperationNotAllowed => (&NO, IDC_NO),
++        // jq-player patch: Windows has no grab cursors (browsers draw their own); the move cursor stands in.
++        CursorStyle::OpenHand | CursorStyle::ClosedHand => (&SIZEALL, IDC_SIZEALL),
+         _ => (&ARROW, IDC_ARROW),
+     };
+     Some(
+diff --git a/src/window.rs b/src/window.rs
+index 24677fa..af730d4 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -378,10 +378,13 @@ impl WindowsWindowInner {
+             return Ok(());
+         };
+         match open_status.state {
++            // jq-player patch: shown maximized at once, its normal place kept for restoring; first placed at its
++            // normal size and then maximized, it showed there for a few frames.
+             WindowOpenState::Maximized => unsafe {
+-                SetWindowPlacement(self.hwnd, &open_status.placement)
++                let mut placement = open_status.placement;
++                placement.showCmd = SW_SHOWMAXIMIZED.0 as u32;
++                SetWindowPlacement(self.hwnd, &placement)
+                     .context("failed to set window placement")?;
+-                ShowWindowAsync(self.hwnd, SW_MAXIMIZE).ok()?;
+             },
+             WindowOpenState::Fullscreen => {
+                 unsafe {
+@@ -1174,12 +1177,21 @@ impl accesskit::ActionHandler for A11yActionHandler {
+ struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
+ 
+ impl WindowsDragDropHandler {
+-    fn handle_drag_drop(&self, input: PlatformInput) {
++    fn handle_drag_drop(&self, input: PlatformInput) -> DispatchEventResult {
+         if let Some(mut func) = self.0.state.callbacks.input.take() {
+-            func(input);
++            let result = func(input);
+             self.0.state.callbacks.input.set(Some(func));
++            result
++        } else {
++            DispatchEventResult::default()
+         }
+     }
++
++    /// jq-player patch: the files may be dropped where the app took the drag's move or release and prevented its
++    /// default, as a web page does with `dragover`; elsewhere the cursor says no. Upstream offers a copy everywhere.
++    fn effect(result: DispatchEventResult) -> DROPEFFECT {
++        if result.default_prevented { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
++    }
+ }
+ 
+ #[allow(non_snake_case)]
+@@ -1230,7 +1242,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+                     ),
+                     paths: ExternalPaths(paths),
+                 });
+-                self.handle_drag_drop(input);
++                // jq-player patch: see `WindowsDragDropHandler::effect`.
++                *pdweffect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
+             } else {
+                 *pdweffect = DROPEFFECT_NONE;
+             }
+@@ -1248,13 +1261,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         pt: &POINTL,
+         pdweffect: *mut DROPEFFECT,
+     ) -> windows::core::Result<()> {
+-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
++        let screen_position = POINT { x: pt.x, y: pt.y };
++        let mut cursor_position = screen_position;
+         unsafe {
+-            *pdweffect = DROPEFFECT_COPY;
+-            self.0
+-                .drop_target_helper
+-                .DragOver(&cursor_position, *pdweffect)
+-                .log_err();
+             ScreenToClient(self.0.hwnd, &mut cursor_position)
+                 .ok()
+                 .log_err();
+@@ -1267,7 +1276,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+                 scale_factor,
+             ),
+         });
+-        self.handle_drag_drop(input);
++        // jq-player patch: the effect follows the app's answer (`WindowsDragDropHandler::effect`), so the move is
++        // dispatched before the helper hears of it.
++        let effect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
++        unsafe {
++            *pdweffect = effect;
++            self.0
++                .drop_target_helper
++                .DragOver(&screen_position, *pdweffect)
++                .log_err();
++        }
+ 
+         Ok(())
+     }
+@@ -1290,13 +1308,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         pdweffect: *mut DROPEFFECT,
+     ) -> windows::core::Result<()> {
+         let idata_obj = pdataobj.ok()?;
+-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
++        let screen_position = POINT { x: pt.x, y: pt.y };
++        let mut cursor_position = screen_position;
+         unsafe {
+-            *pdweffect = DROPEFFECT_COPY;
+-            self.0
+-                .drop_target_helper
+-                .Drop(idata_obj, &cursor_position, *pdweffect)
+-                .log_err();
+             ScreenToClient(self.0.hwnd, &mut cursor_position)
+                 .ok()
+                 .log_err();
+@@ -1309,7 +1323,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+                 scale_factor,
+             ),
+         });
+-        self.handle_drag_drop(input);
++        // jq-player patch: see `WindowsDragDropHandler::effect`.
++        let effect = WindowsDragDropHandler::effect(self.handle_drag_drop(input));
++        unsafe {
++            *pdweffect = effect;
++            self.0
++                .drop_target_helper
++                .Drop(idata_obj, &screen_position, *pdweffect)
++                .log_err();
++        }
+ 
+         Ok(())
+     }

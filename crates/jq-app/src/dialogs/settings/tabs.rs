@@ -1,0 +1,771 @@
+//! The tabs of the settings dialog: the audio device (`DeviceTab.svelte`), the flow (`ShowTab.svelte`), operation
+//! (`UiTab.svelte`) and media files (`MediaTab.svelte`) here, routing (`routing.rs`), MIDI and OSC (`ports.rs`); the
+//! fields they keep between frames, and the pieces they share.
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, BoxShadow, Context, Entity, Focusable, SharedString, Subscription, Window, div, point,
+    px, rgb,
+};
+use jq_backend::error::{AppError, Error};
+use jq_core::{EscapeMode, LocalSettings, OpenLast, WatchMode, WheelMode};
+
+use super::SettingsDialog;
+use super::keys_tab::KeysFields;
+use super::ports::PortFields;
+use super::remote_tab::RemoteFields;
+use super::routing::RoutingFields;
+use super::search::{Badge, Panel, SettingsTab};
+use crate::audio_setup::{AudioSetup, positive_or_none};
+use crate::errors::detail_text;
+use crate::format::{db, default_config, device_detail, megabytes};
+use crate::i18n::t;
+use crate::model::View;
+use crate::theme::{StyleExt, alpha, color, radius, space, text};
+use crate::waveform::peaks::Peaks;
+use crate::widgets::{
+    Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Tip, TipExt, checkbox,
+    digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select, stepping, text_input,
+};
+
+/// Levels offered for the keep-alive noise in dBFS, as the backend checks them (`KEEP_ALIVE_RANGE`).
+const KEEP_ALIVE: (f64, f64) = (-96.0, -50.0);
+/// The peak cache's limit (`LIMIT`): the bar's full width.
+const PEAK_LIMIT: u64 = 500 * 1024 * 1024;
+/// The languages offered, each named in itself (`LANGUAGES`), so it can be found in any.
+const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("de", "Deutsch")];
+/// `w-full max-w-90` of the selects.
+pub(super) const SELECT_WIDTH: f32 = 90.0;
+
+/// A seconds field of the flow tab.
+#[derive(Clone, Copy)]
+enum Seconds {
+    FadeAll,
+    PanicFade,
+    GoLockout,
+    EndWarning,
+}
+
+impl Seconds {
+    fn of(self, settings: &mut LocalSettings) -> &mut f64 {
+        match self {
+            Self::FadeAll => &mut settings.fade_all,
+            Self::PanicFade => &mut settings.panic_fade,
+            Self::GoLockout => &mut settings.go_lockout,
+            Self::EndWarning => &mut settings.end_warning,
+        }
+    }
+
+    /// The field's step (`step` of `seconds`).
+    fn step(self) -> f64 {
+        match self {
+            Self::FadeAll | Self::PanicFade => 0.5,
+            Self::GoLockout => 0.1,
+            Self::EndWarning => 1.0,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::FadeAll => t!("action.fade_all"),
+            Self::PanicFade => t!("settings.problem.panic_fade"),
+            Self::GoLockout => t!("settings.problem.go_lockout"),
+            Self::EndWarning => t!("show_tab.warning_time"),
+        }
+    }
+}
+
+const SECONDS: [Seconds; 4] = [Seconds::FadeAll, Seconds::PanicFade, Seconds::GoLockout, Seconds::EndWarning];
+
+/// What the tabs keep between frames: their number, text and slider fields, and the peak cache's size.
+pub struct Fields {
+    seconds: Vec<Entity<NumberField>>,
+    channels: Entity<InputState>,
+    keep_alive: Entity<SliderField>,
+    /// Bytes the peak cache takes; `None` until known.
+    peak_size: Option<u64>,
+    clearing: bool,
+    pub(super) routing: RoutingFields,
+    pub(super) ports: PortFields,
+    pub(super) keys: KeysFields,
+    pub(super) remote: RemoteFields,
+    /// Where the libraries tab's "Add" rows were last drawn ([`super::library_tab::ListAnchor`]).
+    pub(super) library_anchor: super::library_tab::ListAnchor,
+    /// Of the fields made when first shown (one per output or device of the show).
+    pub(super) subscriptions: Vec<Subscription>,
+}
+
+/// A text field for a number typed into the draft as it is typed (`liveNumber`): `write` takes every change; on
+/// Enter and on leaving it the field shows what the draft holds (`shown`), and so does [`show_live`] while it is not
+/// focused.
+pub(super) fn live_input(
+    placeholder: Option<String>,
+    write: impl Fn(&mut LocalSettings, &str) + 'static,
+    shown: impl Fn(&LocalSettings) -> String + 'static,
+    subscriptions: &mut Vec<Subscription>,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Entity<InputState> {
+    let input = cx.new(|cx| {
+        let input = digits_only(InputState::new(window, cx));
+        match placeholder {
+            Some(placeholder) => input.placeholder(placeholder),
+            None => input,
+        }
+    });
+    subscriptions.push(cx.subscribe_in(
+        &input,
+        window,
+        move |this, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                let typed = input.read(cx).value().to_string();
+                write(&mut this.draft, &typed);
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                let text_ = shown(&this.draft);
+                if input.read(cx).value().as_ref() != text_ {
+                    input.update(cx, |input, cx| input.set_value(text_, window, cx));
+                }
+            }
+            _ => {}
+        },
+    ));
+    input
+}
+
+/// Puts `text_` into `input` unless it is focused (where it is being typed into) or shows it already.
+pub(super) fn show_live(input: &Entity<InputState>, text_: String, window: &mut Window, cx: &mut App) {
+    if !input.focus_handle(cx).is_focused(window) && input.read(cx).value().as_ref() != text_ {
+        input.update(cx, |input, cx| input.set_value(text_, window, cx));
+    }
+}
+
+fn channels_text(channels: Option<u16>) -> String {
+    channels.map(|channels| channels.to_string()).unwrap_or_default()
+}
+
+impl Fields {
+    pub fn new(
+        subscriptions: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<SettingsDialog>,
+    ) -> Self {
+        let seconds = SECONDS
+            .iter()
+            .map(|&which| {
+                let spec = NumberSpec { min: Some(0.0), step: which.step(), ..NumberSpec::default() };
+                let name = format!("{} (s)", which.label());
+                let field = cx.new(|cx| NumberField::new(name, spec, window, cx));
+                subscriptions.push(cx.subscribe(&field, move |this, _, event: &NumberEvent, cx| {
+                    let NumberEvent::Changed(Some(value)) = *event else {
+                        return;
+                    };
+                    *which.of(&mut this.draft) = value;
+                    cx.notify();
+                }));
+                field
+            })
+            .collect();
+        let channels = live_input(
+            Some(t!("device.default")),
+            |draft, typed| draft.channels = positive_or_none(typed),
+            |draft| channels_text(draft.channels),
+            subscriptions,
+            window,
+            cx,
+        );
+        let (min, max) = KEEP_ALIVE;
+        let name = t!("device.keep_alive_level");
+        let keep_alive = cx.new(|cx| {
+            let spec = SliderSpec { min, max, step: 1.0, reset: Some(-80.0) };
+            let number =
+                NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false };
+            SliderField::new(name, spec, number, window, cx)
+        });
+        let dialog = cx.weak_entity();
+        keep_alive.update(cx, |slider, cx| {
+            let set = move |level: f64, cx: &mut App| {
+                let _ = dialog.update(cx, |this, cx| {
+                    this.draft.keep_alive_level = level.clamp(min, max);
+                    cx.notify();
+                });
+            };
+            let (live, commit, typed) = (set.clone(), set.clone(), set);
+            slider.on_change(move |level, _, cx| live(level, cx));
+            slider.on_commit(move |level, _, cx| commit(level, cx));
+            slider.on_number(move |level, _, cx| typed(level, cx), cx);
+            slider.number(
+                NumberSpec { min: Some(min), max: Some(max), step: 1.0, integer: false, optional: false },
+                Some("dBFS".into()),
+                window,
+                cx,
+            );
+            slider.format(|level| format!("{}FS", db(Some(level))));
+        });
+        let routing = RoutingFields::new(subscriptions, window, cx);
+        let ports = PortFields::new(subscriptions, window, cx);
+        let keys = KeysFields::new(subscriptions, window, cx);
+        let remote = RemoteFields::new(subscriptions, window, cx);
+        Self {
+            seconds,
+            channels,
+            keep_alive,
+            peak_size: None,
+            clearing: false,
+            routing,
+            ports,
+            keys,
+            remote,
+            library_anchor: Default::default(),
+            subscriptions: Vec::new(),
+        }
+    }
+
+    /// Reads the peak cache's size off the UI thread (`peakCacheSize`).
+    pub fn load_peak_size(&mut self, cx: &mut Context<SettingsDialog>) {
+        let cache = Peaks::cache(cx);
+        let size = cx.background_executor().spawn(async move { cache.size() });
+        cx.spawn(async move |this, cx| {
+            let size = size.await;
+            let _ = this.update(cx, |this, cx| {
+                this.fields.peak_size = Some(size);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// Empties the peak cache (`clearPeakCache`); waveforms are decoded again when next shown. What is left afterwards
+/// (peaks built meanwhile are stored) is the new size.
+fn clear_peak_cache(this: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) {
+    this.fields.clearing = true;
+    cx.notify();
+    let cache = Peaks::cache(cx);
+    let cleared = cx.background_executor().spawn(async move {
+        cache
+            .clear()
+            .map_err(|e| Error::from(AppError::PeakCacheNotCleared { error: e.to_string() }))
+            .map(|()| cache.size())
+    });
+    cx.spawn(async move |this, cx| {
+        let cleared = cleared.await;
+        let _ = this.update(cx, |this, cx| {
+            this.fields.clearing = false;
+            match cleared {
+                Ok(left) => this.fields.peak_size = Some(left),
+                Err(e) => this.store.update(cx, |store, cx| store.fail(&e, cx)),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Fills `panel` with its tab.
+pub fn fill(
+    this: &mut SettingsDialog,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
+    match panel.tab() {
+        SettingsTab::Device => device_tab(this, panel, window, cx),
+        SettingsTab::Show => show_tab(this, panel, window, cx),
+        SettingsTab::Ui => ui_tab(this, panel, cx),
+        SettingsTab::Media => media_tab(this, panel, cx),
+        SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
+        SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
+        SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
+        SettingsTab::Osc => super::ports::osc_tab(this, panel, window, cx),
+        SettingsTab::Remote => super::remote_tab::remote_tab(this, panel, window, cx),
+        SettingsTab::Library => super::library_tab::library_tab(this, panel, window, cx),
+    }
+}
+
+/// A select `w-full max-w-90` that writes into the draft.
+pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    choices: Vec<Choice<T>>,
+    value: &T,
+    disabled: bool,
+    name: String,
+    write: impl Fn(&mut SettingsDialog, T, &mut Context<SettingsDialog>) + 'static,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let this = cx.weak_entity();
+    let select = select(id, choices, value, disabled, name, move |value, _, cx| {
+        let _ = this.update(cx, |this, cx| {
+            write(this, value, cx);
+            cx.notify();
+        });
+    });
+    div().w_full().max_w(space(SELECT_WIDTH)).child(select).into_any_element()
+}
+
+/// A checkbox (`pt-1.5`) that writes into the draft.
+fn draft_checkbox(
+    id: &'static str,
+    checked: bool,
+    label: String,
+    write: impl Fn(&mut LocalSettings, bool) + 'static,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let this = cx.weak_entity();
+    div()
+        .pt(space(1.5))
+        .flex()
+        .child(checkbox(id, checked, false, label, move |checked, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                write(&mut this.draft, checked);
+                cx.notify();
+            });
+        }))
+        .into_any_element()
+}
+
+/// A control with hints under it (the row's `flex flex-col gap-1.5`).
+pub(super) fn with_hints(control: AnyElement, hints: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    div().flex().flex_col().gap(space(1.5)).child(control).children(hints).into_any_element()
+}
+
+/// The state a [`status_bar`] shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    Running,
+    Error,
+    Off,
+}
+
+/// `StatusBar`: a dot (green running, red failed, grey off) and the text, `flex flex-wrap items-center gap-2.5
+/// rounded-lg border bg-panel-2 px-3 py-2.5 text-xs text-fg-2`, the border `border-stop-line` on a failure. The dot
+/// is `size-2` with a `ring-3` of its colour at 15 %.
+pub(super) fn status_bar(status: Status, content: impl IntoElement) -> AnyElement {
+    let failed = status == Status::Error;
+    let dot = match status {
+        Status::Running => color::GO,
+        Status::Error => color::STOP_SOFT,
+        Status::Off => color::MUTED_FOREGROUND,
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(space(2.5))
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(rgb(if failed { color::STOP_LINE } else { color::LINE }))
+        .bg(rgb(color::PANEL_2))
+        .px(space(3.0))
+        .py(space(2.5))
+        .text(text::XS)
+        .text_color(rgb(color::FG_2))
+        .child(div().flex_none().size(space(2.0)).rounded(radius::FULL).bg(rgb(dot)).shadow(vec![
+            BoxShadow {
+                color: alpha(dot, 0.15),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(3.0),
+                inset: false,
+            },
+        ]))
+        .child(div().flex_1().min_w_0().child(content))
+        .into_any_element()
+}
+
+/// Host, device, channel count and buffer size; disk underruns and the keep-alive signal.
+fn device_tab(
+    this: &mut SettingsDialog,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
+    // What of the view the tab reads (the whole view, with every cue, is not copied).
+    let Some(view) = this.store.read(cx).show.as_ref().map(|show| View {
+        settings: show.view.settings.clone(),
+        audio: show.view.audio.clone(),
+        audio_frames: show.view.audio_frames,
+        audio_error: show.view.audio_error.clone(),
+        ..View::default()
+    }) else {
+        return;
+    };
+    panel.description(t!("device.description"));
+    panel.status(|| match &view.audio_error {
+        Some(error) => status_bar(
+            Status::Error,
+            div()
+                .text_color(rgb(color::STOP_SOFT))
+                .child(t!("device.unavailable", error = detail_text(error))),
+        ),
+        None => {
+            let mut running = format!(
+                "{} · {} Hz · {}",
+                t!("device.running"),
+                view.audio.sample_rate,
+                t!("header.channels", count = view.audio.channels)
+            );
+            let mut requested = None;
+            if let Some(frames) = view.audio_frames {
+                let latency = AudioSetup::latency(frames, &view);
+                running = format!("{running} · {}", t!("device.frames", frames = frames, latency = latency));
+                if let Some(wanted) = view.settings.buffer_frames
+                    && wanted != frames
+                    && view.audio.host != "JACK"
+                {
+                    requested = Some(
+                        div()
+                            .text_color(rgb(color::FADE_SOFT))
+                            .child(format!("· {}", t!("device.requested", frames = wanted))),
+                    );
+                }
+            }
+            status_bar(
+                Status::Running,
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(space(1.0))
+                    .child(div().max_w_full().min_w_0().child(running))
+                    .children(requested),
+            )
+        }
+    });
+    let draft = this.draft.clone();
+    panel.group(None);
+
+    let label = t!("device.host");
+    panel.row(label.clone(), t!("device.host_keywords"), || {
+        draft_select(
+            "settings-host",
+            this.setup.host_choices(&draft),
+            &draft.host.clone().unwrap_or_default(),
+            false,
+            label,
+            |this, host, cx| {
+                AudioSetup::set_host(&mut this.draft, &host);
+                this.load(cx);
+            },
+            cx,
+        )
+    });
+
+    let label = t!("midi_fields.device");
+    panel.row(label.clone(), t!("device.device_keywords"), || {
+        let device = draft_select(
+            "settings-device",
+            this.setup.device_choices(&draft, &view),
+            &draft.device.clone().unwrap_or_default(),
+            this.setup.loading,
+            label,
+            |this, device, _| {
+                let setup = this.setup.clone();
+                setup.set_device(&mut this.draft, &device);
+            },
+            cx,
+        );
+        let reload = ghost("settings-reload-devices", !this.setup.loading)
+            .accessibility_label(t!("device.reload"))
+            .size(space(7.0))
+            .flex_none()
+            .rounded(radius::MD)
+            .with_tip(Tip::new(t!("device.reload_tip")))
+            .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+            .child(icon(crate::assets::Icon::ArrowClockwise, px(16.0)));
+        div()
+            .flex()
+            .w_full()
+            .max_w(space(SELECT_WIDTH))
+            .items_center()
+            .gap(space(1.0))
+            // The selected device's full description (`tip` of the web UI's select).
+            .child(div().id("settings-device-tip").flex_1().min_w_0().child(device).when_some(
+                this.setup.selected_device(&draft).map(|device| device_detail(&device.description)),
+                |this, detail| this.with_tip(Tip::new(detail)),
+            ))
+            .child(reload)
+            .into_any_element()
+    });
+
+    let label = t!("device.channels");
+    panel.row(label.clone(), t!("device.channels_keywords"), || {
+        let input = &this.fields.channels;
+        show_live(input, channels_text(draft.channels), window, cx);
+        let note = if this.setup.too_many_channels(&draft, &view) {
+            let count = this.setup.main_max(&draft, &view).unwrap_or(0);
+            div()
+                .text(text::XS)
+                .text_color(rgb(color::STOP_SOFT))
+                .child(t!("device.only_channels", count = count))
+        } else {
+            let known = this
+                .setup
+                .selected_device(&draft)
+                .and_then(|device| device.default_config.as_ref())
+                .map(default_config)
+                .unwrap_or_else(|| t!("device.currently", count = view.audio.channels));
+            let max = this
+                .setup
+                .main_max(&draft, &view)
+                .map(|max| format!(" · {}", t!("device.up_to", count = max)));
+            hint(format!("{known}{}", max.unwrap_or_default()))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(space(2.5))
+            .child(div().w(space(24.0)).child(stepping(
+                input,
+                2,
+                this.setup.main_max(&draft, &view).map(u32::from),
+                text_input(input, false).aria_label(SharedString::from(label)),
+            )))
+            .child(note)
+            .into_any_element()
+    });
+
+    let label = t!("device.buffer");
+    panel.row(label.clone(), t!("device.buffer_keywords"), || {
+        let sets = this.setup.host_sets_buffer(&draft);
+        let select = draft_select(
+            "settings-buffer",
+            this.setup.buffer_choices(&draft, &view),
+            &this.setup.buffer_value(&draft),
+            sets,
+            label,
+            |this, frames, _| AudioSetup::set_buffer(&mut this.draft, &frames),
+            cx,
+        );
+        let note = if sets { t!("device.jack_buffer") } else { t!("device.buffer_hint") };
+        with_hints(select, [hint(note).into_any_element()])
+    });
+
+    panel.row(t!("device.underruns"), t!("device.underruns_keywords"), || {
+        let check = draft_checkbox(
+            "settings-underruns",
+            draft.underrun_warning,
+            t!("device.underrun_warning"),
+            |draft, on| draft.underrun_warning = on,
+            cx,
+        );
+        with_hints(check, [hint(t!("device.underruns_hint")).into_any_element()])
+    });
+
+    panel.row(t!("device.keep_alive"), t!("device.keep_alive_keywords"), || {
+        let check = draft_checkbox(
+            "settings-keep-alive",
+            draft.keep_alive_signal,
+            t!("device.keep_alive_signal"),
+            |draft, on| draft.keep_alive_signal = on,
+            cx,
+        );
+        let level = draft.keep_alive_level;
+        this.fields.keep_alive.update(cx, |slider, cx| {
+            slider.show(level, level, !draft.keep_alive_signal, window, cx);
+        });
+        let slider = div().w_full().max_w(space(SELECT_WIDTH)).child(this.fields.keep_alive.clone());
+        with_hints(check, [slider.into_any_element(), hint(t!("device.keep_alive_hint")).into_any_element()])
+    });
+}
+
+/// Times and safeguards during the performance.
+fn show_tab(
+    this: &mut SettingsDialog,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
+    panel.description(t!("show_tab.description"));
+    let mut seconds = |panel: &mut Panel, at: usize, keywords: String, note: Option<String>| {
+        let which = SECONDS[at];
+        let field = this.fields.seconds[at].clone();
+        let value = *which.of(&mut this.draft);
+        panel.row(which.label(), keywords, || {
+            field.update(cx, |field, cx| field.show(Some(value), false, window, cx));
+            let control = div()
+                .flex()
+                .items_center()
+                .gap(space(2.0))
+                .child(div().w(space(24.0)).child(field))
+                .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("s"))
+                .into_any_element();
+            with_hints(control, note.map(|note| hint(note).into_any_element()))
+        });
+    };
+    panel.group(Some(t!("show_tab.fade_panic")));
+    seconds(panel, 0, t!("show_tab.fade_keywords"), None);
+    seconds(panel, 1, t!("show_tab.panic_keywords"), Some(t!("show_tab.panic_hint")));
+    panel.group(Some(t!("show_tab.protection")));
+    seconds(panel, 2, t!("show_tab.lockout_keywords"), Some(t!("show_tab.lockout_hint")));
+    seconds(panel, 3, t!("show_tab.warning_keywords"), Some(t!("show_tab.warning_hint")));
+}
+
+/// How the program starts, reacts to the mouse and Esc and warns about a lost focus.
+fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<SettingsDialog>) {
+    let draft = this.draft.clone();
+    panel.group(None);
+
+    let label = t!("ui_tab.language");
+    panel.row(label.clone(), t!("ui_tab.language_keywords"), || {
+        let choices = std::iter::once(Choice::new(jq_i18n::AUTO.to_owned(), t!("ui_tab.language_auto")))
+            .chain(LANGUAGES.iter().map(|(code, name)| Choice::new((*code).to_owned(), *name)))
+            .collect();
+        let select = draft_select(
+            "settings-language",
+            choices,
+            &draft.language,
+            false,
+            label,
+            |this, language, _| this.draft.language = language,
+            cx,
+        );
+        with_hints(select, [hint(t!("ui_tab.language_hint")).into_any_element()])
+    });
+
+    let label = t!("ui_tab.startup");
+    panel.row(label.clone(), t!("ui_tab.startup_keywords"), || {
+        let choices = vec![
+            Choice::new(OpenLast::Off, t!("ui_tab.open_off")),
+            Choice::new(OpenLast::Last, t!("ui_tab.open_last")),
+            Choice::new(OpenLast::Ask, t!("ui_tab.open_ask")),
+        ];
+        draft_select(
+            "settings-startup",
+            choices,
+            &draft.open_last,
+            false,
+            label,
+            |this, open, _| this.draft.open_last = open,
+            cx,
+        )
+    });
+
+    let label = t!("ui_tab.wheel");
+    panel.row(label.clone(), t!("ui_tab.wheel_keywords"), || {
+        let choices = vec![
+            Choice::new(WheelMode::Scroll, t!("ui_tab.wheel_scroll")),
+            Choice::new(WheelMode::Selection, t!("ui_tab.wheel_selection")),
+            Choice::new(WheelMode::Playhead, t!("ui_tab.wheel_playhead")),
+        ];
+        draft_select(
+            "settings-wheel",
+            choices,
+            &draft.wheel,
+            false,
+            label,
+            |this, wheel, _| this.draft.wheel = wheel,
+            cx,
+        )
+    });
+
+    let label = t!("ui_tab.escape");
+    panel.row(label.clone(), t!("ui_tab.escape_keywords"), || {
+        let choices = vec![
+            Choice::new(EscapeMode::StopAll, t!("ui_tab.escape_panic")),
+            Choice::new(EscapeMode::CloseFirst, t!("ui_tab.escape_close")),
+        ];
+        let select = draft_select(
+            "settings-escape",
+            choices,
+            &draft.escape,
+            false,
+            label,
+            |this, escape, _| this.draft.escape = escape,
+            cx,
+        );
+        let keys = link("settings-open-keys", SettingsTab::Keys.title(), text::XS, true)
+            .on_click(cx.listener(|this, _, window, cx| this.open_tab(SettingsTab::Keys, window, cx)));
+        let note = div()
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .gap_x(space(1.0))
+            .text(text::XS)
+            .text_color(rgb(color::MUTED_FOREGROUND))
+            .child(div().max_w_full().min_w_0().child(t!("ui_tab.escape_hint")))
+            .child(div().flex().child(keys).child("."));
+        with_hints(select, [note.into_any_element()])
+    });
+
+    panel.row(t!("ui_tab.focus"), t!("ui_tab.focus_keywords"), || {
+        let check = draft_checkbox(
+            "settings-focus-warning",
+            draft.focus_warning,
+            t!("ui_tab.focus_warning"),
+            |draft, on| draft.focus_warning = on,
+            cx,
+        );
+        with_hints(check, [hint(t!("ui_tab.focus_hint")).into_any_element()])
+    });
+
+    panel.row(t!("ui_tab.updates"), t!("ui_tab.updates_keywords"), || {
+        let check = draft_checkbox(
+            "settings-check-updates",
+            draft.check_updates,
+            t!("ui_tab.check_updates"),
+            |draft, on| draft.check_updates = on,
+            cx,
+        );
+        with_hints(check, [hint(t!("ui_tab.updates_hint")).into_any_element()])
+    });
+}
+
+/// How the media files are watched for changes, and the waveform peak cache of this machine. The cache applies at
+/// once, not on "Apply": nothing of the draft is involved.
+fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<SettingsDialog>) {
+    let watch = this.draft.media_watch;
+    panel.group(Some(t!("media_tab.changes")));
+    let label = t!("media_tab.watch");
+    panel.row(label.clone(), t!("media_tab.watch_keywords"), || {
+        let choices = vec![
+            Choice::new(WatchMode::Events, t!("media_tab.events")),
+            Choice::new(WatchMode::Poll, t!("media_tab.poll")),
+        ];
+        let select = draft_select(
+            "settings-watch",
+            choices,
+            &watch,
+            false,
+            label,
+            |this, watch, _| this.draft.media_watch = watch,
+            cx,
+        );
+        with_hints(select, [hint(t!("media_tab.watch_hint")).into_any_element()])
+    });
+
+    panel.group(Some(t!("media_tab.waveforms")));
+    let (size, clearing) = (this.fields.peak_size, this.fields.clearing);
+    panel.row_with(t!("media_tab.peak_cache"), t!("media_tab.peak_keywords"), Some(Badge::Now), || {
+        let shown = size.map_or_else(|| "\u{2026}".to_owned(), megabytes);
+        let fraction = size.unwrap_or(0) as f64 / PEAK_LIMIT as f64;
+        let clear = outline("settings-clear-peaks", !clearing && size != Some(0))
+            .accessibility_label(t!("media_tab.clear"))
+            .min_h(space(7.0))
+            .px(space(2.5))
+            .rounded(radius::MD)
+            .on_click(cx.listener(|this, _, _, cx| clear_peak_cache(this, cx)))
+            .child(outline_content().text(text::XS).child(t!("media_tab.clear")));
+        div()
+            .flex()
+            .flex_col()
+            .gap(space(1.5))
+            .child(
+                div()
+                    .pt(space(1.5))
+                    .text(text::XS)
+                    .text_color(rgb(color::FG_2))
+                    .child(t!("media_tab.cache_size", size = shown)),
+            )
+            .child(
+                fill_bar(space(1.5), radius::FULL, [Part::fill(fraction, rgb(color::PRIMARY))])
+                    .w_full()
+                    .max_w(space(SELECT_WIDTH)),
+            )
+            .child(div().flex().child(clear))
+            .child(hint(t!("media_tab.cache_hint")))
+            .into_any_element()
+    });
+}

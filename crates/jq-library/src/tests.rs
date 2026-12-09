@@ -6,7 +6,7 @@ use serde_json::json;
 use super::*;
 
 fn bundled(name: &str) -> Library {
-    let path = format!("{}/../../app/src-tauri/libraries/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../jq-backend/libraries/{name}", env!("CARGO_MANIFEST_DIR"));
     parse(&std::fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("{name}: {e:?}"))
 }
 

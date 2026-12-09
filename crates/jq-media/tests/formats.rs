@@ -1,4 +1,4 @@
-//! Real files of every format the app offers (`app/src/lib/media.ts`), made
+//! Real files of every format the app offers (`AUDIO` in `crates/jq-app/src/media.rs`), made
 //! by ffmpeg with `tests/fixtures/formats/make.sh`: each one must decode to
 //! the signal it holds (left a 441 Hz sine at 0.5, right an 882 Hz sine at
 //! 0.25), at its own rate and resampled, from the start and after a seek,
@@ -348,7 +348,7 @@ fn aac_in_mp4_keeps_the_encoder_delay() {
 /// Matroska (`.mka`) is not offered: symphonia's reader states no length and
 /// seeks to the wrong samples, and MP3 in it plays about 2000 frames long.
 /// When this fails, it may have learned the length: move `flac.mka` into
-/// `FIXTURES` (and `mka` into `app/src/lib/media.ts`) if the rest passes.
+/// `FIXTURES` (and `mka` into `AUDIO` in `crates/jq-app/src/media.rs`) if the rest passes.
 #[test]
 fn matroska_still_has_no_length() {
     assert_eq!(probe_duration(&path("flac.mka")).unwrap(), None);
@@ -358,7 +358,7 @@ fn matroska_still_has_no_length() {
 /// reader, already when the file is added (`probe_duration`), naming the
 /// format, whether symphonia reads the container (AC-3 and 5.1 AAC in MP4)
 /// or not. When one plays after an upgrade, symphonia learned it: move the
-/// file into `FIXTURES` (its extension into `app/src/lib/media.ts`), and
+/// file into `FIXTURES` (its extension into `AUDIO` in `crates/jq-app/src/media.rs`), and
 /// drop its name from `codec_name` or `recognize` in `src/lib.rs` if no
 /// other file needs it.
 #[test]

@@ -44,8 +44,9 @@ pub enum FadingIgnores {
     Reset,
 }
 
-/// Something the operator should see. Keep `app/src/lib/api.ts` (`Notice`)
-/// and the texts in `app/src/lib/notices.ts` in step.
+/// Something the operator should see. Keep its wording in step: the native
+/// UI's (`crates/jq-app/src/notices/text.rs`) and the remote page's
+/// (`remote/src/lib/notices.ts`, `Notice` in its `lib/api.ts`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Notice {

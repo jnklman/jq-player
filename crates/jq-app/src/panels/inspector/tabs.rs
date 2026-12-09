@@ -1,0 +1,428 @@
+//! The inspector's tabs (which a cue type has, in a fixed order) and its notices (every problem of a cue, each
+//! pointing to the tab and field it concerns), as `app/src/lib/inspector.svelte.ts` has them; and the tab bar
+//! (`InspectorTabs.svelte`).
+//!
+//! The tab bar is gpui-base's `Tabs` (role tab list, one Tab stop on the selected tab, Left/Right/Home/End move the
+//! focus between the tabs) with the web UI's look; as in the web UI the arrow keys also open the tab they move to
+//! (gpui-base's list only moves the focus). The selected tab is scrolled into view.
+
+use std::rc::Rc;
+
+use gpui_kit::base::{Tab, Tabs};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, BoxShadow, ElementId, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, TestSupportExt,
+    Window, div, point, px, rgb,
+};
+use jq_show::{Cue, CueKind};
+
+use crate::control::is_control;
+use crate::format::db;
+use crate::i18n::t;
+use crate::model::CueInfo;
+use crate::problems::{problem_text, timing_text};
+use crate::theme::{StyleExt, color, radius, space, text};
+
+/// A tab of the inspector (`InspectorTab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InspectorTab {
+    #[default]
+    Main,
+    Sound,
+    Flow,
+    Trigger,
+    Notes,
+}
+
+impl InspectorTab {
+    /// The element id's part (`data-tab`).
+    pub fn key(self) -> &'static str {
+        match self {
+            InspectorTab::Main => "main",
+            InspectorTab::Sound => "sound",
+            InspectorTab::Flow => "flow",
+            InspectorTab::Trigger => "trigger",
+            InspectorTab::Notes => "notes",
+        }
+    }
+}
+
+/// A tab with its label (`TabDef`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabDef {
+    pub id: InspectorTab,
+    pub label: String,
+}
+
+/// Cues that play media: they have "Other cues on start" and a second trigger (`playsMedia`).
+pub fn plays_media(cue: &Cue) -> bool {
+    matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+}
+
+/// Cues with level, normalization and speed, the "Sound" tab (`hasAudio`).
+pub fn has_audio(cue: &Cue) -> bool {
+    matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_))
+}
+
+/// Types whose own fields can be edited for several cues at once (`MULTI_TYPES`, `EffectRows`).
+fn multi_type(kind: &CueKind) -> bool {
+    matches!(
+        kind,
+        CueKind::Volume(_)
+            | CueKind::Pan(_)
+            | CueKind::Rate(_)
+            | CueKind::Reset(_)
+            | CueKind::Pause(_)
+            | CueKind::ExitLoop(_)
+            | CueKind::Wait(_)
+            | CueKind::Group(_)
+    )
+}
+
+/// The first tab's name for one cue's type (`mainLabels`, controls: "Action").
+fn type_main_label(cue: &Cue) -> Option<String> {
+    Some(match cue.kind {
+        CueKind::Sound(_) | CueKind::Playlist(_) => t!("inspector.tab.playback"),
+        CueKind::Group(_) => t!("inspector.tab.group"),
+        CueKind::Wait(_) => t!("inspector.tab.wait"),
+        CueKind::GoTo(_) => t!("inspector.tab.goto"),
+        CueKind::Midi(_) | CueKind::Osc(_) => t!("inspector.tab.messages"),
+        _ if is_control(cue) => t!("inspector.tab.action"),
+        _ => return None,
+    })
+}
+
+/// Name of the first tab, which holds what the cue type itself does; `None`: several cues share nothing there
+/// (`mainLabel`).
+fn main_label(cues: &[Cue]) -> Option<String> {
+    let first = cues.first()?;
+    let type_name = first.kind.type_name();
+    let same = cues.iter().all(|cue| cue.kind.type_name() == type_name);
+    if cues.len() == 1 || (same && multi_type(&first.kind)) {
+        return type_main_label(first);
+    }
+    cues.iter().all(plays_media).then(|| t!("inspector.tab.playback"))
+}
+
+/// The tabs for the edited cues, always in the same order (`inspectorTabs`). `top_level`: the (single) cue is not
+/// inside a group.
+pub fn inspector_tabs(cues: &[Cue], top_level: bool) -> Vec<TabDef> {
+    if cues.is_empty() {
+        return Vec::new();
+    }
+    let tab = |id, label| TabDef { id, label };
+    // A scene marker is only a heading: title, colour and script in the head, the detail text below.
+    if cues.iter().any(|cue| matches!(cue.kind, CueKind::Scene(_))) {
+        return vec![tab(InspectorTab::Notes, t!("inspector.tab.notes"))];
+    }
+    let mut tabs = Vec::new();
+    if let Some(main) = main_label(cues) {
+        tabs.push(tab(InspectorTab::Main, main));
+    }
+    if cues.iter().all(has_audio) {
+        tabs.push(tab(InspectorTab::Sound, t!("inspector.tab.sound")));
+    }
+    tabs.push(tab(InspectorTab::Flow, t!("inspector.tab.flow")));
+    // Hotkey and MIDI trigger: one top-level cue; the second trigger: cues with media.
+    if (cues.len() == 1 && top_level) || cues.iter().all(plays_media) {
+        tabs.push(tab(InspectorTab::Trigger, t!("inspector.tab.trigger")));
+    }
+    tabs.push(tab(InspectorTab::Notes, t!("inspector.tab.notes")));
+    tabs
+}
+
+/// The tab to show: the one chosen last (`remembered`) if the cues have it, else the first (`shownTab`).
+pub fn shown_tab(tabs: &[TabDef], remembered: InspectorTab) -> InspectorTab {
+    if tabs.iter().any(|tab| tab.id == remembered) {
+        remembered
+    } else {
+        tabs.first().map_or(InspectorTab::Main, |tab| tab.id)
+    }
+}
+
+/// A problem of the cue in the notice box (`InspectorNotice`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    /// Where it can be fixed; none for the backend's general problems.
+    pub tab: Option<InspectorTab>,
+    /// The row to reveal (`data-field`).
+    pub field: Option<&'static str>,
+}
+
+/// Everything wrong with `cue`, for the notice box at the top of the inspector (`noticesOf`); `max_db` is the show's
+/// level ceiling.
+pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice> {
+    let Some(info) = info else {
+        return Vec::new();
+    };
+    let at = |text: String, tab: InspectorTab, field: &'static str| Notice {
+        text,
+        tab: Some(tab),
+        field: Some(field),
+    };
+    let mut notices: Vec<Notice> = info
+        .problems
+        .iter()
+        .filter_map(problem_text)
+        .map(|text| Notice { text, tab: None, field: None })
+        .collect();
+    if info.missing {
+        notices.push(at(t!("inspector.notice.missing"), InspectorTab::Main, "file"));
+    }
+    if let Some(name) = &info.case_mismatch {
+        notices.push(at(t!("inspector.notice.case_mismatch", name = name), InspectorTab::Main, "file"));
+    }
+    for issue in &info.timing {
+        if let Some(text) = timing_text(issue) {
+            notices.push(at(text, InspectorTab::Main, "range"));
+        }
+    }
+    if info.normalize_stale {
+        notices.push(at(t!("inspector.notice.normalize_stale"), InspectorTab::Sound, "normalize"));
+    }
+    if info.level_silenced {
+        notices.push(at(t!("inspector.notice.level_silenced"), InspectorTab::Sound, "volume"));
+    }
+    if info.level_capped {
+        let level = db(Some(max_db));
+        notices.push(at(t!("inspector.notice.level_capped", level = level), InspectorTab::Sound, "volume"));
+    }
+    if info.target_missing {
+        match cue.kind {
+            CueKind::GoTo(_) => {
+                notices.push(at(t!("inspector.notice.goto_target"), InspectorTab::Main, "target"))
+            }
+            CueKind::Stopwatch(_) => {
+                notices.push(at(t!("inspector.notice.stopwatch_deleted"), InspectorTab::Main, "watch"))
+            }
+            CueKind::ExitLoop(_) => {
+                notices.push(at(t!("inspector.notice.exit_not_target"), InspectorTab::Flow, "next"))
+            }
+            _ => {}
+        }
+    }
+    if info.repeat_blocked {
+        notices.push(at(t!("inspector.notice.repeat_blocked"), InspectorTab::Flow, "repeat"));
+    }
+    notices
+}
+
+/// The tabs with a notice (`problems`).
+pub fn problem_tabs(notices: &[Notice]) -> Vec<InspectorTab> {
+    let mut tabs: Vec<InspectorTab> = Vec::new();
+    for tab in notices.iter().filter_map(|notice| notice.tab) {
+        if !tabs.contains(&tab) {
+            tabs.push(tab);
+        }
+    }
+    tabs
+}
+
+/// The tab after (`step` 1) or before (−1) `active` in `tabs`, round (the arrow keys).
+pub fn step_tab(tabs: &[TabDef], active: InspectorTab, step: isize) -> Option<InspectorTab> {
+    let count = tabs.len() as isize;
+    if count == 0 {
+        return None;
+    }
+    let at = tabs.iter().position(|tab| tab.id == active).unwrap_or(0) as isize;
+    Some(tabs[(at + step).rem_euclid(count) as usize].id)
+}
+
+/// Opens a tab.
+type Select = Rc<dyn Fn(InspectorTab, &mut Window, &mut App)>;
+
+/// The tab bar (`InspectorTabs.svelte`): `flex gap-0.5 overflow-x-auto border-b border-line px-2.5`, each tab
+/// `-mb-px border-b-2 px-2 py-1.5 text-[13px]`, the selected one `border-primary text-fg`, the others
+/// `text-muted-foreground hover:text-fg-2`; a red dot (`size-1.5 bg-stop-soft`, named "with notice") on a tab with a
+/// notice; the keyboard's focus ring (`focus-visible:ring-2 ring-ring`) inside the tab. `scroll` keeps the bar's
+/// sideways position; the selected tab is scrolled into view by the caller (`ScrollHandle::scroll_to_item`).
+pub fn tab_bar(
+    tabs: &[TabDef],
+    active: InspectorTab,
+    problems: &[InspectorTab],
+    scroll: &ScrollHandle,
+    select: impl Fn(InspectorTab, &mut Window, &mut App) + 'static,
+    keyboard: bool,
+) -> Tabs {
+    let select: Select = Rc::new(select);
+    let count = tabs.len();
+    let items: Vec<_> = tabs
+        .iter()
+        .enumerate()
+        .map(|(i, tab)| {
+            let selected = tab.id == active;
+            let id = tab.id;
+            let select = select.clone();
+            let dot = problems.contains(&tab.id).then(|| {
+                div()
+                    .id(("tab-notice", i))
+                    .role(Role::Image)
+                    .aria_label(t!("inspector.tab_notice"))
+                    .size(space(1.5))
+                    .rounded(radius::FULL)
+                    .bg(rgb(color::STOP_SOFT))
+                    .test_support()
+            });
+            Tab::new(ElementId::Name(format!("inspector-tab-{}", tab.id.key()).into()))
+                .selected(selected)
+                .set_position(i + 1, count)
+                .accessibility_label(SharedString::from(tab.label.clone()))
+                .on_click(move |_, window, cx| select(id, window, cx))
+                .flex_none()
+                .gap(space(1.5))
+                .mb(px(-1.0))
+                .px(space(2.0))
+                .py(space(1.5))
+                .border_b_2()
+                .border_color(if selected {
+                    rgb(color::PRIMARY)
+                } else {
+                    gpui_kit::transparent_black().into()
+                })
+                .text(text::arbitrary(13.0))
+                .line_height(px(20.0))
+                .font_weight(FontWeight::NORMAL)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .text_color(rgb(if selected { color::FG } else { color::MUTED_FOREGROUND }))
+                .when(!selected, |this| this.hover(|style| style.text_color(rgb(color::FG_2))))
+                .when(keyboard, |this| {
+                    // An inset shadow: a border would widen the tab, and the bar would clip an outer ring.
+                    this.focus(|style| {
+                        style.shadow(vec![BoxShadow {
+                            color: rgb(color::RING).into(),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(0.0),
+                            spread_radius: px(2.0),
+                            inset: true,
+                        }])
+                    })
+                })
+                .child(tab.label.clone())
+                .children(dot)
+        })
+        .collect();
+    let tabs: Vec<TabDef> = tabs.to_vec();
+    Tabs::new("inspector-tabs")
+        .aria_label(t!("inspector.tabs_label"))
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let step = match e.keystroke.key.as_str() {
+                "right" => 1,
+                "left" => -1,
+                _ => return,
+            };
+            if let Some(next) = step_tab(&tabs, active, step) {
+                select(next, window, cx);
+            }
+        })
+        .flex()
+        .flex_none()
+        .gap(space(0.5))
+        .border_b_1()
+        .border_color(rgb(color::LINE))
+        .px(space(2.5))
+        .overflow_x_scroll()
+        .track_scroll(scroll)
+        .children(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use jq_show::{GroupCue, SceneCue, WaitCue};
+
+    use super::*;
+    use crate::problems::Timing;
+
+    fn cue(kind: CueKind) -> Cue {
+        Cue::new(kind)
+    }
+
+    fn sound() -> Cue {
+        cue(CueKind::Sound(serde_json::from_value(serde_json::json!({ "file": "a.wav" })).unwrap()))
+    }
+
+    fn ids(tabs: &[TabDef]) -> Vec<InspectorTab> {
+        tabs.iter().map(|tab| tab.id).collect()
+    }
+
+    use InspectorTab::*;
+
+    #[test]
+    fn every_type_has_its_tabs_in_order() {
+        assert_eq!(ids(&inspector_tabs(&[sound()], true)), [Main, Sound, Flow, Trigger, Notes]);
+        let wait = cue(CueKind::Wait(WaitCue { duration: 1.0 }));
+        assert_eq!(
+            ids(&inspector_tabs(&[sound()], false)),
+            [Main, Sound, Flow, Trigger, Notes],
+            "second trigger"
+        );
+        assert_eq!(
+            ids(&inspector_tabs(std::slice::from_ref(&wait), false)),
+            [Main, Flow, Notes],
+            "inside a group"
+        );
+        assert_eq!(ids(&inspector_tabs(&[cue(CueKind::Scene(SceneCue::default()))], true)), [Notes]);
+        let group = cue(CueKind::Group(GroupCue::default()));
+        assert_eq!(ids(&inspector_tabs(std::slice::from_ref(&group), true)), [Main, Flow, Trigger, Notes]);
+        assert_eq!(inspector_tabs(std::slice::from_ref(&wait), true)[0].label, t!("inspector.tab.wait"));
+        assert!(inspector_tabs(&[], true).is_empty());
+        // Several: a sound and a playlist share playback and sound; a wait and a group only the flow.
+        let playlist =
+            cue(CueKind::Playlist(serde_json::from_value(serde_json::json!({ "items": [] })).unwrap()));
+        assert_eq!(ids(&inspector_tabs(&[sound(), playlist], true)), [Main, Sound, Flow, Trigger, Notes]);
+        assert_eq!(ids(&inspector_tabs(&[wait.clone(), group], true)), [Flow, Notes]);
+        // Two waits share their type's fields; no trigger tab for several cues without media.
+        assert_eq!(ids(&inspector_tabs(&[wait.clone(), wait], true)), [Main, Flow, Notes]);
+    }
+
+    #[test]
+    fn the_remembered_tab_is_shown_where_the_cues_have_it() {
+        let tabs = inspector_tabs(&[sound()], true);
+        assert_eq!(shown_tab(&tabs, Sound), Sound);
+        let scene = inspector_tabs(&[cue(CueKind::Scene(SceneCue::default()))], true);
+        assert_eq!(shown_tab(&scene, Sound), Notes);
+        assert_eq!(shown_tab(&[], Sound), Main);
+    }
+
+    #[test]
+    fn the_arrows_go_round() {
+        let tabs = inspector_tabs(&[sound()], true);
+        assert_eq!(step_tab(&tabs, Main, 1), Some(Sound));
+        assert_eq!(step_tab(&tabs, Main, -1), Some(Notes));
+        assert_eq!(step_tab(&tabs, Notes, 1), Some(Main));
+        assert_eq!(step_tab(&[], Main, 1), None);
+    }
+
+    #[test]
+    fn notices_point_to_their_tab_and_field() {
+        let info = CueInfo {
+            missing: true,
+            timing: vec![Timing::FadeInTooLong],
+            level_capped: true,
+            repeat_blocked: true,
+            target_missing: true,
+            ..CueInfo::default()
+        };
+        let notices = notices_of(&sound(), Some(&info), 6.0);
+        let places: Vec<_> = notices.iter().map(|notice| (notice.tab, notice.field)).collect();
+        assert_eq!(
+            places,
+            [
+                (Some(Main), Some("file")),
+                (Some(Main), Some("range")),
+                (Some(Sound), Some("volume")),
+                (Some(Flow), Some("repeat")),
+            ]
+        );
+        assert!(notices[2].text.contains(&db(Some(6.0))));
+        assert_eq!(problem_tabs(&notices), [Main, Sound, Flow]);
+        assert!(notices_of(&sound(), None, 6.0).is_empty());
+        // A missing target means something else per type.
+        let goto = notices_of(&cue(CueKind::GoTo(Default::default())), Some(&info), 6.0);
+        assert!(goto.iter().any(|notice| notice.field == Some("target")));
+    }
+}

@@ -1,0 +1,1098 @@
+//! The inspector in a window: what it shows for the selection, what it sends, how its rows lay out.
+
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, ElementId, Focusable, TestAppContext, WindowHandle, px, size};
+use jq_backend::backend::Request;
+use jq_backend::channel::Backend;
+use jq_backend::error::{AppError, Error};
+use jq_backend::session::EditOp;
+use jq_show::{Cue, CueId, CueKind, GroupCue, Show, WaitCue};
+
+use crate::i18n::t;
+
+use super::edit::patch;
+use super::*;
+use crate::model::{CueInfo, Preview, ShowModel, View};
+
+fn sound(number: &str, title: &str, output: &str) -> Cue {
+    let kind = serde_json::json!({ "file": "a.wav", "output": output });
+    let mut cue = Cue::new(CueKind::Sound(serde_json::from_value(kind).unwrap()));
+    cue.number = number.into();
+    cue.title = title.into();
+    cue
+}
+
+fn wait(number: &str) -> Cue {
+    let mut cue = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
+    cue.number = number.into();
+    cue
+}
+
+type Harness = (WindowHandle<Inspector>, Entity<Store>, Receiver<Request>);
+
+fn harness(cues: Vec<Cue>, change: impl FnOnce(&mut View), cx: &mut TestAppContext) -> Harness {
+    harness_with(cues, change, None, cx)
+}
+
+/// [`harness`] with cue libraries in the store.
+fn harness_with(
+    cues: Vec<Cue>,
+    change: impl FnOnce(&mut View),
+    libraries: Option<std::sync::Arc<jq_backend::library::Libraries>>,
+    cx: &mut TestAppContext,
+) -> Harness {
+    crate::theme::init_test(cx);
+    let mut view = View { name: "Show".into(), show: Show { cues, ..Show::default() }, ..View::default() };
+    change(&mut view);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| {
+        let store = Store::new(Backend::new(tx), Some(ShowModel::new(view)));
+        match libraries {
+            Some(libraries) => store.with_libraries(libraries),
+            None => store,
+        }
+    });
+    let window = cx.add_window({
+        let store = store.clone();
+        |window, cx| Inspector::new(store, window, cx)
+    });
+    // Focus changes are told to an active window only.
+    cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+    cx.run_until_parked();
+    (window, store, rx)
+}
+
+fn select(store: &Entity<Store>, ids: &[CueId], cx: &mut TestAppContext) {
+    store.update(cx, |store, cx| store.select_all(ids, cx));
+}
+
+fn frame(window: WindowHandle<Inspector>, cx: &mut TestAppContext) {
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+fn body(window: WindowHandle<Inspector>, cx: &mut TestAppContext) -> Entity<InspectorBody> {
+    window.read_with(cx, |inspector, _| inspector.body.clone()).unwrap().expect("a body")
+}
+
+/// The edits sent so far (their reply channels dropped).
+fn edits(rx: &Receiver<Request>) -> Vec<EditOp> {
+    rx.try_iter()
+        .filter_map(|request| match request {
+            Request::Edit(op, _) => Some(*op),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Types `text` into the title field, as if it had been typed (the field has the focus).
+fn type_title(window: WindowHandle<Inspector>, text: &str, cx: &mut TestAppContext) {
+    let body = body(window, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        let title = body.read(cx).title.clone();
+        title.focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        assert!(title.focus_handle(cx).is_focused(window), "focused");
+        title.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+    })
+    .unwrap();
+}
+
+/// Takes the focus away; the next frame tells the field.
+fn blur(window: WindowHandle<Inspector>, cx: &mut TestAppContext) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.blur(cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn asks_for_a_cue_without_a_selection(cx: &mut TestAppContext) {
+    let (window, store, _rx) = harness(vec![wait("1")], |_| {}, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("inspector-empty").is_some());
+        assert!(window.try_find("inspector-tab-main").is_none());
+    })
+    .unwrap();
+    let id = store.read_with(cx, |store, _| store.show.as_ref().unwrap().cues()[0].id);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("inspector-empty").is_none());
+        assert!(window.try_find("inspector-tab-main").is_some());
+        // A wait cue has no preview.
+        assert!(window.try_find("preview").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_sound_cue_has_its_tabs_and_previews(cx: &mut TestAppContext) {
+    let cue = sound("1", "Rain", "main");
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for tab in ["main", "sound", "flow", "trigger", "notes"] {
+            let id = ElementId::Name(format!("inspector-tab-{tab}").into());
+            assert!(window.try_find(id).is_some(), "{tab}");
+        }
+        assert_eq!(window.find("inspector-tab-main").selected(), Some(true));
+        // The output row of the main tab.
+        assert!(window.try_find("select-output").is_some());
+        window.click("preview", cx);
+    })
+    .unwrap();
+    let previews: Vec<_> = rx
+        .try_iter()
+        .filter(|request| matches!(request, Request::Action(Action::Preview(cue)) if *cue == id))
+        .collect();
+    assert_eq!(previews.len(), 1);
+    // While it plays: the progress under the head.
+    store.update(cx, |store, cx| {
+        store.state.preview = Some(Preview { cue: id, playing: true, progress: 0.25, ..Preview::default() });
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("preview-progress").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_changed_title_is_written_and_a_refusal_puts_it_back(cx: &mut TestAppContext) {
+    let cue = sound("1", "Rain", "main");
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    frame(window, cx);
+    type_title(window, "Storm", cx);
+    blur(window, cx);
+    let reply = rx.try_iter().find_map(|request| match request {
+        Request::Edit(op, reply) => match *op {
+            EditOp::UpdateCue { cue } => {
+                assert_eq!((cue.id, cue.title.as_str()), (id, "Storm"));
+                Some(reply)
+            }
+            _ => None,
+        },
+        _ => None,
+    });
+    reply.expect("the title is sent").send(Err(Error::from(AppError::NoShow))).unwrap();
+    cx.executor().allow_parking();
+    let body = body(window, cx);
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if body.read_with(cx, |body, _| body.edit.single().map(|cue| cue.title.clone()))
+            == Some("Rain".into())
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    frame(window, cx);
+    let shown = cx.update(|cx| body.read(cx).title.read(cx).value().to_string());
+    assert_eq!(shown, "Rain", "the field shows the cue again");
+}
+
+#[gpui_kit::test]
+fn a_field_commits_to_its_cue_when_the_selection_moves_on(cx: &mut TestAppContext) {
+    let (first, second) = (sound("1", "Rain", "main"), wait("2"));
+    let (one, two) = (first.id, second.id);
+    let (window, store, rx) = harness(vec![first, second], |_| {}, cx);
+    select(&store, &[one], cx);
+    frame(window, cx);
+    type_title(window, "Storm", cx);
+    select(&store, &[two], cx);
+    frame(window, cx);
+    // The sent edits first: their replies are awaited (dropped here, so nothing waits).
+    let titles: Vec<_> = edits(&rx)
+        .into_iter()
+        .filter_map(|op| match op {
+            EditOp::UpdateCue { cue } => Some((cue.id, cue.title)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(titles, [(one, "Storm".to_owned())]);
+    cx.run_until_parked();
+    assert!(
+        window.read_with(cx, |inspector, _| inspector.retired.is_none()).unwrap(),
+        "the old body is gone"
+    );
+}
+
+#[gpui_kit::test]
+fn several_cues_are_edited_together(cx: &mut TestAppContext) {
+    let (first, second) = (sound("1", "A", "main"), sound("2", "B", "side"));
+    let ids = [first.id, second.id];
+    let (window, store, rx) = harness(vec![first, second], |_| {}, cx);
+    select(&store, &ids, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("type-count", 0usize)).is_some());
+        assert!(window.try_find(("type-count", 1usize)).is_none(), "one type");
+        assert!(window.try_find("swatch").is_some());
+        assert!(window.try_find("select-output").is_some());
+    })
+    .unwrap();
+    let body = body(window, cx);
+    let output = body.read_with(cx, |body, _| body.edit.value(super::main_tab::output));
+    assert!(output.is_mixed());
+    body.update(cx, |body, cx| {
+        let change = patch(|cue| {
+            if let CueKind::Sound(sound) = &mut cue.kind {
+                sound.output = "main".into();
+            }
+        });
+        body.set(change, false, cx);
+    });
+    let sent: Vec<_> = edits(&rx)
+        .into_iter()
+        .filter_map(|op| match op {
+            EditOp::UpdateCues { cues } => Some(cues.iter().map(|cue| cue.id).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [ids.to_vec()]);
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_open_the_next_tab(cx: &mut TestAppContext) {
+    let cue = sound("1", "Rain", "main");
+    let id = cue.id;
+    let (window, store, _rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-main", cx);
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("inspector-tab-sound").selected(), Some(true));
+        assert_eq!(window.find("inspector-tab-sound").focused(), Some(true));
+        window.press("left", cx);
+        window.press("left", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("inspector-tab-notes").selected(), Some(true), "round");
+    })
+    .unwrap();
+    // The tab is remembered for the next cue that has it.
+    assert_eq!(window.read_with(cx, |inspector, _| inspector.remembered.get()).unwrap(), InspectorTab::Notes);
+}
+
+#[gpui_kit::test]
+fn a_notice_opens_its_tab(cx: &mut TestAppContext) {
+    let cue = sound("1", "Rain", "main");
+    let id = cue.id;
+    let info = CueInfo { level_capped: true, ..CueInfo::default() };
+    let (window, store, _rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // The sound tab has the notice's dot.
+        assert!(window.try_find(("tab-notice", 1usize)).is_some());
+        assert_eq!(window.find("inspector-tab-main").selected(), Some(true));
+        window.click(("notice", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("inspector-tab-sound").selected(), Some(true));
+        // The box closes and opens.
+        window.click("notices-summary", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("notice", 0usize)).is_none());
+        window.click("notices-summary", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("notice", 0usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn show_mode_says_locked(cx: &mut TestAppContext) {
+    let cue = wait("1");
+    let id = cue.id;
+    let (window, store, _rx) = harness(vec![cue], |view| view.settings.show_mode = true, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("inspector-locked").is_some());
+    })
+    .unwrap();
+    assert!(body(window, cx).read_with(cx, |body, _| body.edit.locked));
+}
+
+/// A group's cues are listed; the label sits beside its control, or on top of it in a narrow panel.
+#[gpui_kit::test]
+fn rows_put_the_label_on_top_when_narrow(cx: &mut TestAppContext) {
+    let group = Cue::new(CueKind::Group(GroupCue { cues: vec![wait("1.1")], ..GroupCue::default() }));
+    let id = group.id;
+    let (window, store, _rx) = harness(vec![group], |_| {}, cx);
+    select(&store, &[id], cx);
+    let name = t!("control_main.cues");
+    let label_id = ElementId::Name(format!("field-label-{name}").into());
+    let control_id = ElementId::Name(format!("field-control-{name}").into());
+    let layout = |cx: &mut TestAppContext, width: f32| {
+        cx.simulate_window_resize(window.into(), size(px(width), px(700.0)));
+        cx.update_window(window.into(), |_, window, cx| {
+            // The first frame measures the width, the second lays out by it.
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("edit-group").is_some());
+            (window.find(label_id.clone()).bounds(), window.find(control_id.clone()).bounds())
+        })
+        .unwrap()
+    };
+    let (label, control) = layout(cx, 700.0);
+    assert_eq!(label.size.width, px(112.0));
+    assert_eq!(control.left(), label.right() + px(12.0), "beside it");
+    assert_eq!(control.top(), label.top(), "the label's text a little lower, by its padding");
+    let (label, control) = layout(cx, 360.0);
+    assert_eq!(control.left(), label.left(), "under it");
+    assert!(control.top() >= label.bottom());
+}
+
+/// A cue of `kind` as the show file has it (`{"type": …}` with its fields).
+fn cue_of(number: &str, kind: serde_json::Value) -> Cue {
+    let mut cue = Cue::new(serde_json::from_value(kind).expect("a cue kind"));
+    cue.number = number.into();
+    cue
+}
+
+/// The cues sent with `update_cue`, in order.
+fn updated(rx: &Receiver<Request>) -> Vec<Cue> {
+    edits(rx)
+        .into_iter()
+        .filter_map(|op| match op {
+            EditOp::UpdateCue { cue } => Some(*cue),
+            _ => None,
+        })
+        .collect()
+}
+
+fn row(label: impl std::fmt::Display) -> ElementId {
+    ElementId::Name(format!("field-control-{label}").into())
+}
+
+#[gpui_kit::test]
+fn a_fade_picks_its_cues_and_shows_its_effect(cx: &mut TestAppContext) {
+    let music = sound("1", "Rain", "main");
+    let fade = cue_of("2", serde_json::json!({ "type": "volume", "targets": [], "action": "fade_stop" }));
+    let (music_id, fade_id) = (music.id, fade.id);
+    let (window, store, rx) = harness(vec![music, fade], |_| {}, cx);
+    select(&store, &[fade_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("targets")).is_some(), "revealed by its notice");
+        for id in ["select-targets", "select-action", "select-curve", "target-area"] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+        // Fade-out and stop: no target level.
+        assert!(window.try_find(row(t!("effect.target_level"))).is_none());
+        // The sound cue is the only one a fade can act on.
+        assert!(window.try_find(("target", 1usize)).is_none());
+        window.click(("target", 0usize), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Volume(volume) = &cue.kind else { panic!("a fade") };
+    assert_eq!(volume.targets, jq_show::Targets::Cues(vec![music_id]));
+}
+
+#[gpui_kit::test]
+fn a_stopwatch_cue_links_to_the_stopwatches(cx: &mut TestAppContext) {
+    let watch = cue_of("1", serde_json::json!({ "type": "stopwatch", "watch": "gone", "action": "start" }));
+    let id = watch.id;
+    let (window, store, _rx) = harness(vec![watch], |_| {}, cx);
+    select(&store, &[id], cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _subscription = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            opened
+                .set(*event == crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::Stopwatches));
+        })
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("watch")).is_some());
+        assert!(window.try_find("select-watch-action").is_some());
+        // No target cues for a stopwatch cue.
+        assert!(window.try_find("select-targets").is_none());
+        window.click("open-stopwatches", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(opened.get());
+}
+
+/// Without network devices an OSC cue offers to create them, which opens the devices dialog.
+#[gpui_kit::test]
+fn an_osc_cue_without_devices_links_to_the_devices(cx: &mut TestAppContext) {
+    let osc = cue_of("1", serde_json::json!({ "type": "osc" }));
+    let id = osc.id;
+    let (window, store, _rx) = harness(vec![osc], |_| {}, cx);
+    select(&store, &[id], cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _subscription = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            opened.set(*event == crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::Devices));
+        })
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("osc-create-devices", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(opened.get());
+}
+
+/// The number field chosen instead of a slider is chosen on the next cue as well.
+#[gpui_kit::test]
+fn the_number_field_chosen_holds_for_the_next_cue(cx: &mut TestAppContext) {
+    let first = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));
+    let second = cue_of("2", serde_json::json!({ "type": "pan", "targets": "previous", "pan": 0.5 }));
+    let ids = [first.id, second.id];
+    let (window, store, _rx) = harness(vec![first, second], |_| {}, cx);
+    select(&store, &[ids[0]], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("slider-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_none());
+    })
+    .unwrap();
+    select(&store, &[ids[1]], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_none(), "still the number field");
+        assert_eq!(window.find("slider-mode").label(), Some(t!("field.use_slider").as_str()));
+        // Back to the slider: so on the next.
+        window.click("slider-mode", cx);
+    })
+    .unwrap();
+    select(&store, &[ids[0]], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_pan_slider_sends_where_it_is_let_go(cx: &mut TestAppContext) {
+    let pan = cue_of("1", serde_json::json!({ "type": "pan", "targets": "previous", "pan": -0.5 }));
+    let id = pan.id;
+    let (window, store, rx) = harness(vec![pan], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        // A press in the middle of the slider: pan 0, sent on release only (`onValueCommit`), nothing live.
+        window.click("slider", cx);
+    })
+    .unwrap();
+    let requests: Vec<_> = rx.try_iter().collect();
+    let pans: Vec<_> = requests
+        .iter()
+        .filter_map(|request| match request {
+            Request::LiveCue(cue) => Some(("live", cue.clone())),
+            Request::Edit(op, _) => match op.as_ref() {
+                EditOp::UpdateCue { cue } => Some(("update", cue.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .map(|(kind, cue)| match cue.kind {
+            CueKind::Pan(pan) => (kind, (pan.pan * 100.0).round() / 100.0),
+            _ => panic!("a pan cue"),
+        })
+        .collect();
+    assert_eq!(pans, [("update", 0.0)]);
+    // The button swaps the slider for a number field.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("slider-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("slider").is_none());
+        assert_eq!(window.find("slider-mode").label(), Some(t!("field.use_slider").as_str()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_goto_starts_its_target_when_told(cx: &mut TestAppContext) {
+    let goto = cue_of("2", serde_json::json!({ "type": "goto" }));
+    let id = goto.id;
+    let (window, store, rx) = harness(vec![wait("1"), goto], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("target")).is_some());
+        window.within("toggle-goto-start").click(("toggle", 1usize), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    assert!(matches!(sent.as_slice(), [cue] if matches!(&cue.kind, CueKind::GoTo(goto) if goto.start)));
+}
+
+#[gpui_kit::test]
+fn midi_and_osc_messages_are_added(cx: &mut TestAppContext) {
+    let midi = cue_of(
+        "1",
+        serde_json::json!({ "type": "midi", "messages": [{ "kind": "note_on", "channel": 3, "note": 60, "velocity": 9 }] }),
+    );
+    let osc = cue_of("2", serde_json::json!({ "type": "osc" }));
+    let (midi_id, osc_id) = (midi.id, osc.id);
+    let (window, store, rx) = harness(vec![midi, osc], |_| {}, cx);
+    select(&store, &[midi_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("midi-kind", 0usize)).is_some());
+        assert!(window.try_find(("midi-remove", 0usize)).is_some());
+        window.click("midi-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update") };
+    let CueKind::Midi(midi) = &cue.kind else { panic!("a MIDI cue") };
+    // The new one keeps the channel of the last.
+    assert_eq!(midi.messages[1], jq_show::MidiMessage::ProgramChange { channel: 3, program: 0 });
+
+    select(&store, &[osc_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("select-osc-device").is_some());
+        // No network devices yet: the link to create them.
+        assert!(window.try_find("osc-create-devices").is_some());
+        window.click("osc-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update") };
+    let CueKind::Osc(osc) = &cue.kind else { panic!("an OSC cue") };
+    assert_eq!(osc.messages.len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_main_tab_arranges_each_kind(cx: &mut TestAppContext) {
+    let playlist = cue_of("3", serde_json::json!({ "type": "playlist", "items": [] }));
+    let (first, second) = (wait("1"), wait("2"));
+    let sound_cue = sound("4", "Rain", "main");
+    let group = Cue::new(CueKind::Group(GroupCue::default()));
+    let ids = [first.id, second.id, playlist.id, sound_cue.id, group.id];
+    let (window, store, _rx) = harness(vec![first, second, playlist, sound_cue, group], |_| {}, cx);
+    // Two waits: their shared duration, without a title.
+    select(&store, &ids[..2], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("field.duration"))).is_some());
+    })
+    .unwrap();
+    // A sound cue and a playlist: their fades, without the end fade of sound cues.
+    select(&store, &ids[2..4], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("check.field.fade_in"))).is_some());
+        assert!(window.try_find(row(t!("check.field.fade_out"))).is_some());
+        assert!(window.try_find("switch-row-end_fade").is_none());
+        assert!(window.try_find("select-output").is_some());
+    })
+    .unwrap();
+    // A group: its start mode and its cues.
+    select(&store, &ids[4..], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("type.start"))).is_some());
+        assert!(window.try_find("edit-group").is_some());
+    })
+    .unwrap();
+}
+
+/// One sound cue: its file, range, loop, vamps and marks; "+ Vamp" and "+ Mark" add after the last one.
+#[gpui_kit::test]
+fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
+    let cue = cue_of(
+        "1",
+        serde_json::json!({ "type": "sound", "file": "music/rain.wav", "end": 20.0, "marks": [2.0],
+            "vamps": [{ "start": 4.0, "end": 8.0 }] }),
+    );
+    let id = cue.id;
+    let info = CueInfo {
+        file_duration: Some(30.0),
+        missing: true,
+        timing: vec![crate::problems::Timing::EndPastFile],
+        ..CueInfo::default()
+    };
+    let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for id in ["sound-file-tip", "sound-replace", "vamp-add", "sound-mark-add"] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+        assert!(window.try_find(row("file")).is_some());
+        assert!(window.try_find(row(t!("sound_main.vamps"))).is_some());
+        assert!(window.try_find(("vamp-remove", 0usize)).is_some());
+        // With vamps the loop does not apply.
+        assert!(window.try_find(row(t!("sound_main.loop_delay"))).is_none());
+        assert!(window.try_find("select-others").is_some(), "other cues on start");
+        window.click("vamp-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!(sound.vamps.last(), Some(&jq_show::Vamp { start: 8.0, end: 12.0 }));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("sound-mark-add", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!(sound.marks, [2.0, 3.0]);
+}
+
+/// The waveform under the file: its handles once the peaks are read; dragging the end sends one update, a
+/// double-click sets a mark, a plain click on a handle sends nothing; in show mode there are no handles.
+#[gpui_kit::test]
+fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
+    use crate::waveform::Stretch;
+    use crate::waveform::peaks::{Load, Peaks};
+
+    let cue =
+        cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "end": 20.0, "marks": [2.0] }));
+    let id = cue.id;
+    let info = CueInfo { file_duration: Some(40.0), file_version: 3, ..CueInfo::default() };
+    let (window, store, rx) = harness(
+        vec![cue],
+        |view| {
+            view.media_dir = "media".into();
+            view.cue_info = HashMap::from([(id, info)]);
+        },
+        cx,
+    );
+    let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 400] };
+    cx.update(|cx| {
+        Peaks::put(
+            "media",
+            "rain.wav",
+            3,
+            crate::waveform::peaks::OVERVIEW_BUCKETS,
+            Load::Ready(std::sync::Arc::new(peaks)),
+            cx,
+        )
+    });
+    select(&store, &[id], cx);
+    let time_x = |area: gpui_kit::Bounds<gpui_kit::Pixels>, secs: f32| {
+        // Inside the 1 px border.
+        area.origin.x + px(1.0) + (area.size.width - px(2.0)) * (secs / 40.0)
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("wave-start").label(), Some(t!("check.field.start").as_str()));
+        assert_eq!(window.find("wave-end").label(), Some(t!("overrides.end").as_str()));
+        assert!(window.try_find(("wave-mark", 0usize)).is_some());
+        assert!(window.try_find("wave-expand").is_some());
+        window.click("wave-end", cx);
+    })
+    .unwrap();
+    assert!(updated(&rx).is_empty(), "a click on a handle moves nothing");
+    cx.update_window(window.into(), |_, window, cx| {
+        let area = window.find("waveform").bounds();
+        let from = window.find("wave-end").bounds().center();
+        window.drag(from, gpui_kit::point(time_x(area, 10.0), from.y), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert!(sound.end.is_some_and(|end| (end - 10.0).abs() < 0.2), "{:?}", sound.end);
+    assert_eq!(sound.marks, [2.0]);
+    cx.update_window(window.into(), |_, window, cx| {
+        // In the middle: 20 s.
+        window.double_click("waveform", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert_eq!(sound.marks.len(), 2, "{:?}", sound.marks);
+    assert!((sound.marks[1] - 20.0).abs() < 0.2, "{:?}", sound.marks);
+    // Show mode: the waveform shows, without handles or the hint.
+    store.update(cx, |store, cx| {
+        if let Some(show) = store.show.as_mut() {
+            show.view.settings.show_mode = true;
+        }
+        cx.notify();
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("waveform").is_some());
+        assert!(window.try_find("wave-start").is_none());
+        assert!(window.try_find("wave-expand").is_none());
+    })
+    .unwrap();
+}
+
+/// A placeholder offers to choose a file; several sound cues share range, fades and loop only.
+#[gpui_kit::test]
+fn a_placeholder_chooses_a_file_and_several_share_the_range(cx: &mut TestAppContext) {
+    let placeholder = cue_of("1", serde_json::json!({ "type": "sound" }));
+    let (one, two) = (sound("2", "A", "main"), sound("3", "B", "main"));
+    let ids = [placeholder.id, one.id, two.id];
+    let (window, store, _rx) = harness(vec![placeholder, one, two], |_| {}, cx);
+    select(&store, &ids[..1], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("sound-choose-file").is_some());
+        assert!(window.try_find("sound-replace").is_none());
+    })
+    .unwrap();
+    select(&store, &ids[1..], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(row("file")).is_none());
+        assert!(window.try_find(row("range")).is_some());
+        assert!(window.try_find(row(t!("sound_main.loop"))).is_some());
+        assert!(window.try_find(row(t!("sound_main.vamps"))).is_none());
+        assert!(window.try_find(row(t!("sound_main.marks"))).is_none());
+    })
+    .unwrap();
+}
+
+/// A playlist's items: a missing one is marked, moving one down swaps it with the next, and its own settings (of the
+/// item as moved) open in a popover whose "like the playlist" takes them back.
+#[gpui_kit::test]
+fn a_playlist_moves_its_items_and_edits_their_own_settings(cx: &mut TestAppContext) {
+    let list = cue_of(
+        "1",
+        serde_json::json!({ "type": "playlist", "items": [{ "file": "a.wav", "rate": 90.0 }, { "file": "b.wav" }] }),
+    );
+    let id = list.id;
+    let info = CueInfo { missing_items: vec![false, true], ..CueInfo::default() };
+    let (window, store, rx) = harness(vec![list], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("item-missing", 1usize)).is_some());
+        assert!(window.try_find(("item-missing", 0usize)).is_none());
+        assert!(window.try_find("playlist-add").is_some());
+        assert!(window.try_find(row(t!("playlist.gap"))).is_some());
+        assert!(window.try_find("select-shuffle").is_some());
+        assert!(window.try_find(row(t!("playlist.at_end"))).is_some());
+        window.click(("item-down", 0usize), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Playlist(playlist) = &cue.kind else { panic!("a playlist") };
+    let files: Vec<&str> = playlist.items.iter().map(|item| item.file.as_str()).collect();
+    assert_eq!(files, ["b.wav", "a.wav"]);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("item-overrides", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("item-overrides-panel").is_some());
+        window.click("overrides-reset", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Playlist(playlist) = &cue.kind else { panic!("a playlist") };
+    assert!(playlist.items.iter().all(|item| !crate::cue::has_overrides(item)));
+}
+
+/// One cue that ducks the others: its fade, scope and reduction.
+#[gpui_kit::test]
+fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {
+    let mut cue = sound("1", "Rain", "main");
+    cue.others = Some(jq_show::OthersEffect { effect: jq_show::OthersAction::Duck, ..Default::default() });
+    let id = cue.id;
+    let (window, store, _rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("select-others").is_some());
+        assert!(window.within("toggle-others-scope").try_find(("toggle", 1usize)).is_some());
+        assert!(window.try_find(row(t!("others_group.duck"))).is_some());
+        assert!(window.try_find(row(t!("type.fade"))).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_sound_tab_sets_the_level_on_the_fader_and_normalizes(cx: &mut TestAppContext) {
+    let cue = cue_of("1", serde_json::json!({ "type": "sound", "file": "rain.wav", "rate": 90.0 }));
+    let id = cue.id;
+    let loudness =
+        crate::model::FileLoudness { lufs: Some(-18.0), peak_db: Some(-1.0), suggested_db: Some(-5.0) };
+    let info = CueInfo { loudness: vec![Some(loudness)], ..CueInfo::default() };
+    let (window, store, rx) = harness(vec![cue], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-sound", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        for label in ["volume".to_owned(), t!("control.pan"), t!("control.rate"), t!("effect.transposition")]
+        {
+            assert!(window.try_find(row(&label)).is_some(), "{label}");
+        }
+        assert!(window.try_find(row("normalize")).is_some());
+        assert!(window.try_find("switch-row-preserve_pitch").is_some());
+        // Nothing to remove yet.
+        assert_eq!(window.find("normalize-remove").disabled(), Some(true));
+        window.click("normalize-cue", cx);
+        // The middle of the fader is −10 dB at the default limits.
+        window.within(row("volume")).click("slider", cx);
+    })
+    .unwrap();
+    let ops = edits(&rx);
+    assert!(ops.iter().any(|op| matches!(op, EditOp::Normalize { ids } if ids == &[id])), "{ops:?}");
+    let levels: Vec<f64> = ops
+        .iter()
+        .filter_map(|op| match op {
+            EditOp::UpdateCue { cue } => match &cue.kind {
+                CueKind::Sound(sound) => Some(sound.volume_db),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(levels.last(), Some(&-10.0), "{levels:?}");
+}
+
+#[gpui_kit::test]
+fn the_flow_tab_starts_the_next_cue_at_a_point(cx: &mut TestAppContext) {
+    let mut first = wait("1");
+    first.advance = jq_show::Advance::new(jq_show::AdvanceAt::After { secs: 3.0 });
+    let second = wait("2");
+    let (first_id, second_id) = (first.id, second.id);
+    let (window, store, rx) = harness(vec![first, second], |_| {}, cx);
+    select(&store, &[second_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-flow", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(row(t!("check.field.pre_wait"))).is_some());
+        assert!(window.try_find(row("repeat")).is_some(), "a top-level cue repeats");
+        // Off: no point to choose.
+        assert!(window.try_find("select-advance").is_none());
+        window.click("switch-row-next", cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert!(cue.advance.start_next);
+    select(&store, &[first_id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("select-advance").is_some());
+        assert!(window.try_find("select-exit-of").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_trigger_tab_records_a_hotkey_and_offers_the_second_trigger(cx: &mut TestAppContext) {
+    let cue = sound("1", "Rain", "main");
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |view| view.midi.port = Some("In".into()), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-trigger", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("select-second-trigger").is_some());
+        assert!(window.try_find("switch-row-release").is_some(), "a sound cue plays media");
+        assert!(window.try_find("midi-learn").is_some());
+        window.click("key-capture", cx);
+        window.render_frame(cx);
+        // Not `simulate_keystrokes`: running until parked would wait for the edit's answer.
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("f5").unwrap(), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert_eq!(cue.hotkey.as_ref().map(|chord| chord.code.as_str()), Some("F5"));
+    // The learn button asks for a control for this cue.
+    cx.update_window(window.into(), |_, window, cx| window.click("midi-learn", cx)).unwrap();
+    let learns: Vec<_> = rx
+        .try_iter()
+        .filter_map(|request| match request {
+            Request::MidiLearn(target, _) => Some(target),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(learns, [Some(jq_backend::session::LearnTarget::Cue { cue: id })]);
+}
+
+#[gpui_kit::test]
+fn leaving_the_trigger_tab_ends_a_learn(cx: &mut TestAppContext) {
+    let cue = sound("1", "Rain", "main");
+    let id = cue.id;
+    let learning = Some(jq_backend::session::LearnTarget::Cue { cue: id });
+    let (window, store, rx) = harness(vec![cue], |view| view.midi.learning = learning, cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-trigger", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("midi-learn-cancel").is_some(), "learning");
+        window.click("inspector-tab-main", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let learns: Vec<_> = rx
+        .try_iter()
+        .filter_map(|request| match request {
+            Request::MidiLearn(target, _) => Some(target),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(learns, [None]);
+}
+
+#[gpui_kit::test]
+fn the_notes_tab_formats_the_detail_text_and_sends_it_when_left(cx: &mut TestAppContext) {
+    let mut cue = wait("1");
+    cue.notes = "a word".into();
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    let field = format!("rich-text-{}", t!("inspector.tab.notes"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-notes", cx);
+        window.render_frame(cx);
+        window.click(field.clone(), cx);
+        window.render_frame(cx);
+        for keys in ["ctrl-a", "ctrl-b"] {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse(keys).unwrap(), cx);
+        }
+        window.render_frame(cx);
+        // The button keeps the focus in the field and switches the format for the selection.
+        window.click("richtext-italic", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(updated(&rx).is_empty(), "nothing sent while it has the focus");
+    blur(window, cx);
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert_eq!(cue.notes, "***a word***");
+}
+
+#[gpui_kit::test]
+fn the_notes_tab_is_locked_in_show_mode(cx: &mut TestAppContext) {
+    let mut cue = wait("1");
+    cue.notes = "a word".into();
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |view| view.settings.show_mode = true, cx);
+    select(&store, &[id], cx);
+    let field = format!("rich-text-{}", t!("inspector.tab.notes"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("inspector-tab-notes", cx);
+        window.render_frame(cx);
+        window.click(field.clone(), cx);
+        window.render_frame(cx);
+        for keys in ["ctrl-a", "ctrl-b"] {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse(keys).unwrap(), cx);
+        }
+        window.click("richtext-italic", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    blur(window, cx);
+    assert!(updated(&rx).is_empty(), "nothing changes in show mode");
+}
+
+/// A cue made from the bundled X32 library's "ch-mute" preset, compared as `state` says; the store has the bundled
+/// libraries.
+fn preset_harness(state: Option<crate::model::PresetState>, cx: &mut TestAppContext) -> (Harness, CueId) {
+    let libraries = std::sync::Arc::new(jq_backend::library::Libraries::load(None, None, None));
+    let view = libraries.view();
+    let x32 =
+        view.libraries.iter().find(|summary| summary.file == "x32.jqlibrary").and_then(|summary| summary.id);
+    let mut cue = wait("1");
+    cue.preset = Some(jq_show::PresetRef {
+        library: x32.expect("the bundled X32 library"),
+        preset: "ch-mute".into(),
+        revision: 1,
+        params: Default::default(),
+    });
+    let id = cue.id;
+    let info = CueInfo { preset: state, ..CueInfo::default() };
+    let harness = harness_with(vec![cue], |view| drop(view.cue_info.insert(id, info)), Some(libraries), cx);
+    select(&harness.1, &[id], cx);
+    frame(harness.0, cx);
+    (harness, id)
+}
+
+/// The preset box opens on its summary; without the library it says so.
+#[gpui_kit::test]
+fn the_preset_box_without_its_library(cx: &mut TestAppContext) {
+    let ((window, _, _), _) = preset_harness(Some(crate::model::PresetState::Missing), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("preset-box").is_some());
+        assert!(window.try_find("preset-missing").is_none(), "closed at first");
+        window.click("preset-summary", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preset-missing").is_some());
+    })
+    .unwrap();
+}
+
+/// A changed field is reset on its own or with all the others; detaching forgets the preset; the parameters apply
+/// only once changed.
+#[gpui_kit::test]
+fn the_preset_box_resets_and_detaches(cx: &mut TestAppContext) {
+    let library = jq_library::Text(Default::default());
+    let state = crate::model::PresetState::Linked {
+        library: library.clone(),
+        title: library,
+        modified: vec!["title".into()],
+        update: None,
+    };
+    let ((window, _, requests), id) = preset_harness(Some(state), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("preset-summary", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("preset-apply").disabled(), Some(true), "nothing changed");
+        assert!(window.try_find(("preset-param", 1usize)).is_some(), "the choice of the preset's form");
+        window.click(("preset-reset-field", 0usize), cx);
+        window.click("preset-reset-all", cx);
+        window.click("preset-detach", cx);
+    })
+    .unwrap();
+    let ops = edits(&requests);
+    assert!(
+        matches!(&ops[..], [
+            EditOp::ResetToPreset { ids: a, fields: Some(fields) },
+            EditOp::ResetToPreset { ids: b, fields: None },
+            EditOp::DetachPreset { ids: c },
+        ] if a == &[id] && b == &[id] && c == &[id] && fields == &["title".to_owned()]),
+        "{ops:?}"
+    );
+    cx.run_until_parked();
+}

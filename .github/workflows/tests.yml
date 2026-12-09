@@ -1,4 +1,4 @@
-# Formatting, lints, type checks and tests of the backend and the UI.
+# Formatting, lints, type checks and tests of the program and the remote page.
 #
 # Runs on every pull request and as the first stage of the Build workflow.
 # A successful run leaves a small artifact named after the git tree it tested
@@ -28,36 +28,54 @@ env:
 
 jobs:
   tests:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - name: System libraries (ALSA, JACK, PipeWire, WebKitGTK)
+      # libxkbcommon-x11-dev, libfontconfig-dev, libwayland-dev: the UI (crates/jq-app, GPUI).
+      - name: System libraries (ALSA, JACK, PipeWire, xkbcommon, fontconfig, Wayland)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libxkbcommon-x11-dev libfontconfig-dev libwayland-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: remote/package-lock.json
       - name: Version numbers in sync
         run: node scripts/version.mjs --check
       - name: CHANGELOG.md well-formed
         run: node scripts/changelog.mjs --check
       - run: npm ci
-        working-directory: app
+        working-directory: remote
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       - run: npm run check && npm run lint && npm run format && npm test
-        working-directory: app
+        working-directory: remote
       - name: License files up to date
-        run: npm run licenses -- --check
-        working-directory: app
+        run: node scripts/licenses.mjs --check
+
+  # The UI (crates/jq-app) is built on Windows too: GPUI uses DirectX and
+  # DirectWrite there.
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p jq-app --all-targets -- -D warnings
+
+  passed:
+    needs: [tests, native-windows]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
       # On a pull request the checkout is the merge with the base branch, so
       # this is the tree main gets when the pull request is merged as it is.
       - name: Tree hash

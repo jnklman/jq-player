@@ -1,0 +1,4 @@
+# Jobs of the background writer (`jq_backend::writer::Writer::submit`) fail with
+# the `Notice` they report (some 140 bytes), which is passed on by value anyway;
+# they run off the show thread, now and then, so the size does not matter.
+large-error-threshold = 256

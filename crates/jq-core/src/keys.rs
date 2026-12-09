@@ -123,17 +123,30 @@ pub fn default_keys() -> Vec<KeyBinding> {
 }
 
 /// Letters that with Ctrl are the app's own commands (save, open, undo,
-/// clipboard …), by the letter on the key, whatever its position.
-const FIXED_CTRL_LETTERS: [&str; 9] = ["s", "n", "o", "z", "y", "c", "x", "v", "a"];
-/// Panic and the keys of the list and of focus, with or without Shift.
-const FIXED_CODES: [&str; 9] =
-    [PANIC_KEY, "ArrowUp", "ArrowDown", "Home", "End", "Delete", "Tab", "Enter", "NumpadEnter"];
+/// clipboard, the settings' search …), by the letter on the key, whatever its position.
+const FIXED_CTRL_LETTERS: [&str; 10] = ["s", "n", "o", "z", "y", "c", "x", "v", "a", "f"];
+/// Panic and the keys of the list, of focus and of the context menu, with or without Shift.
+const FIXED_CODES: [&str; 10] = [
+    PANIC_KEY,
+    "ArrowUp",
+    "ArrowDown",
+    "Home",
+    "End",
+    "Delete",
+    "Tab",
+    "Enter",
+    "NumpadEnter",
+    "ContextMenu",
+];
+/// Keys fixed only with Shift: Shift+F10 opens the context menu, as the Menu key does.
+const FIXED_SHIFTED_CODES: [&str; 1] = ["F10"];
 
 /// Keys the app keeps for itself (Esc always panics); they cannot be bound.
 pub fn fixed_keys() -> Vec<Chord> {
     let ctrl = FIXED_CTRL_LETTERS.iter().map(|l| Chord::new(&format!("Key{}", l.to_uppercase()), l).ctrl());
     let plain = FIXED_CODES.iter().map(|c| Chord::new(c, ""));
-    ctrl.chain(plain).collect()
+    let shifted = FIXED_SHIFTED_CODES.iter().map(|c| Chord::new(c, "").shift());
+    ctrl.chain(plain).chain(shifted).collect()
 }
 
 /// True if the app keeps `chord` for itself (see [`fixed_keys`]).
@@ -149,7 +162,10 @@ pub fn is_fixed(chord: &Chord) -> bool {
             return true;
         }
     }
-    !chord.ctrl && !chord.alt && FIXED_CODES.contains(&chord.code.as_str())
+    let code = chord.code.as_str();
+    !chord.ctrl
+        && !chord.alt
+        && (FIXED_CODES.contains(&code) || (chord.shift && FIXED_SHIFTED_CODES.contains(&code)))
 }
 
 /// The global action on `chord`, if any.
@@ -319,6 +335,12 @@ mod tests {
         // A Ctrl key whose recorded label is no single letter goes by its code.
         assert!(is_fixed(&Chord::new("KeyV", "").ctrl()));
         assert!(!is_fixed(&Chord::new("Digit1", "").ctrl()));
+        // Ctrl+F searches the settings.
+        assert!(is_fixed(&Chord::new("KeyF", "f").ctrl()));
+        // The context menu's keys: the Menu key, and F10 only with Shift.
+        assert!(is_fixed(&Chord::new("ContextMenu", "")));
+        assert!(is_fixed(&Chord::new("F10", "").shift()));
+        assert!(!is_fixed(&Chord::new("F10", "")), "plain F10 is free");
     }
 
     #[test]
