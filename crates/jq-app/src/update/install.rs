@@ -47,16 +47,14 @@ fn io(error: std::io::Error) -> Detail {
     Detail::text(error.to_string())
 }
 
-/// Installs `bytes` (the release `version`'s file for `bundle`) and ends this program, which the new version
-/// replaces; returns only if that failed.
-pub fn run(bundle: Bundle, version: &str, bytes: &[u8]) -> Detail {
+/// Installs `bytes` (the release `version`'s file for `bundle`) and starts the new version; the caller then ends
+/// this program, from the main thread: `exit` here, on a background thread, tore down the graphics driver under a
+/// frame the main thread was still drawing (a crash on the way out, seen with NVIDIA's on Linux).
+pub fn run(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<(), Detail> {
     if !looks_like(bundle, bytes) {
-        return detail!("update_wrong_format");
+        return Err(detail!("update_wrong_format"));
     }
-    match platform::install(bundle, version, bytes) {
-        Ok(()) => std::process::exit(0),
-        Err(error) => error,
-    }
+    platform::install(bundle, version, bytes)
 }
 
 #[cfg(windows)]
@@ -199,6 +197,6 @@ mod tests {
         assert!(looks_like(Bundle::AppImage, b"\x7fELF\x02"));
         assert!(looks_like(Bundle::Deb, b"!<arch>\ndebian-binary"));
         assert!(!looks_like(Bundle::Deb, b"\x7fELF"));
-        assert_eq!(run(Bundle::Msi, "9.9.9", b"MZ"), detail!("update_wrong_format"));
+        assert_eq!(run(Bundle::Msi, "9.9.9", b"MZ"), Err(detail!("update_wrong_format")));
     }
 }

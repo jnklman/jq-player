@@ -269,8 +269,13 @@ async fn install_steps(
         }
     }
     let version = release.version.clone();
-    let error = cx.background_executor().spawn(async move { install::run(bundle, &version, &bytes) }).await;
-    Err(failed(error))
+    cx.background_executor()
+        .spawn(async move { install::run(bundle, &version, &bytes) })
+        .await
+        .map_err(failed)?;
+    // The new version waits for this one to end (`wait_for_previous`); ended as a quit does, from the main thread.
+    cx.update(|cx| cx.quit());
+    Ok(())
 }
 
 /// Both futures to their end (the download, and showing its progress until its sender is gone).

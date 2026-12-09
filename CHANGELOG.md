@@ -12,6 +12,11 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Fixed
+
+- After installing an update, the old version no longer crashes on its way out (seen on Linux with NVIDIA
+  graphics; the update itself was not affected).
+
 ## 0.6.0 – 2026-12-09
 
 ### Added
