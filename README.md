@@ -165,7 +165,7 @@ changed in the settings.
 Prerequisites: Rust ([rustup](https://rustup.rs)) and Node.js. On Linux additionally:
 
 ```sh
-sudo apt install libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev clang cmake pkg-config libxkbcommon-x11-dev
+sudo apt install libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev clang cmake pkg-config libxkbcommon-x11-dev libfontconfig-dev libwayland-dev
 ```
 
 Rust 1.100 or later. On Windows: Rust with MSVC, LLVM and [CMake](https://cmake.org) on the `PATH` (it builds

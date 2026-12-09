@@ -135,9 +135,9 @@
   send events); `test/fixtures.ts` builds cues and views, `loadShow` puts a show into the store, `asControl` makes
   the device one that operates, `renderUi` mounts a component inside the tooltip provider. Mark class strings
   outside `class=` with the `tw` tag from `remote/src/lib/ui.ts`.
-- Linux needs `libasound2-dev` (cpal/midir: `jq-audio`, `jq-midi`, `jq-app`) and `libxkbcommon-x11-dev` for
-  `jq-app`; `jq-engine`, `jq-media`, `jq-show`, `jq-core` build without them but need
-  clang and a C++ compiler (Signalsmith Stretch in `jq-stretch`, via bindgen) and CMake (libopus, built
+- Linux needs `libasound2-dev` (cpal/midir: `jq-audio`, `jq-midi`, `jq-app`) and `libxkbcommon-x11-dev`,
+  `libfontconfig-dev` and `libwayland-dev` for `jq-app` (GPUI); `jq-engine`, `jq-media`, `jq-show`, `jq-core`
+  build without them but need clang and a C++ compiler (Signalsmith Stretch in `jq-stretch`, via bindgen) and CMake (libopus, built
   by `opusic-sys` for `jq-media`; on Windows as well, on the `PATH`, e.g. the one in the VS Build Tools).
 - On Linux the audio hosts PipeWire, JACK and PulseAudio are additionally built in; for that
   `libjack-jackd2-dev`, `libpipewire-0.3-dev` and clang. ASIO (Windows) is the feature `asio`

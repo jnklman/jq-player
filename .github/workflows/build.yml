@@ -128,11 +128,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: System libraries (ALSA, JACK, PipeWire, xkbcommon)
+      - name: System libraries (ALSA, JACK, PipeWire, xkbcommon, fontconfig, Wayland)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libxkbcommon-x11-dev
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libxkbcommon-x11-dev libfontconfig-dev libwayland-dev
       # bindgen in asio-sys needs LLVM, which the Windows runner has.
       - name: ASIO SDK
         if: runner.os == 'Windows'
