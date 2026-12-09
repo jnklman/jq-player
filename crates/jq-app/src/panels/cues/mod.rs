@@ -885,7 +885,6 @@ impl CueList {
             .w(viewport.width)
             .h(viewport.height)
             .occlude()
-            .cursor(CursorStyle::ClosedHand)
             .child(
                 div()
                     .absolute()
@@ -896,7 +895,9 @@ impl CueList {
                     .opacity(0.8)
                     .child(row)
                     .children(chains),
-            );
+            )
+            // Over the copy, whose handle stays under the pointer and would show its open hand.
+            .child(div().id("drag-cursor").absolute().inset_0().occlude().cursor(CursorStyle::ClosedHand));
         Some(
             deferred(anchored().position(point(px(0.0), px(0.0))).child(layer))
                 .with_priority(DRAG_PRIORITY)
