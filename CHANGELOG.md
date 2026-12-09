@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.6.0 – 2026-12-09
+
 ### Added
 
 - The show menu sets how cue numbers read: as decimals, as before (1.10 is 1.1; between 2 and 3 a new cue
