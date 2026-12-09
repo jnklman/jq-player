@@ -43,15 +43,6 @@ export type AdvanceAt =
   | { at: 'before_end'; secs: number }
   | { at: 'loop_exit'; of: CueId | null };
 
-/** Repeat: GOs the playhead stays on a top-level cue for; 0 (and 1) = off, "forever" = until moved on. */
-export type Repeat = number | 'forever';
-
-/** In dB, to and from silence via the show's `level_limits.min_db`: decibel evenly, decibel_s with a gentle
- * start and end (smoothstep), decibel_slow_top (default) slow near the louder level (a
- * fade-out holds, then falls; a fade-in settles gently), decibel_slow_bottom slow near the quieter one. linear and
- * s_curve: in amplitude. */
-export type FadeCurve = 'decibel' | 'decibel_s' | 'decibel_slow_top' | 'decibel_slow_bottom' | 'linear' | 's_curve';
-/** 0 = off, n = n repeats, "forever" = until stopped. */
 /** Passes through start–end: 0 (and 1) = off, n ≥ 2 = n passes, "forever" = until stopped or devamped. */
 export type LoopMode = number | 'forever';
 
@@ -63,66 +54,12 @@ interface CueBase {
   notes: string;
   color: string | null;
   advance: Advance;
-  /** Repeat (named so because playlists have `repeat`); only top-level cues. A GO on the cue while it runs with
-   * second trigger "ignore" is no pass (`CueInfo.repeat_blocked` if it never ends by itself). */
-  passes: Repeat;
-  /** Seconds between GO and start. */
-  pre_wait: number;
-  /** Key that starts the cue regardless of the playhead (top-level cues only); several cues may share one, a press
-   * starts them all (`CueInfo.hotkey_shared`). Refused on a fixed key (`ShowView.fixed_keys`) or a global shortcut. */
-  hotkey: Chord | null;
-  /** MIDI control that starts the cue like its hotkey (top-level cues only; velocity is ignored). Learned with
-   * `midiLearn({ kind: "cue", cue })`; refused if bound globally (`settings.midi`). */
-  midi_trigger: MidiTrigger | null;
-  /** What a GO or direct start (hotkey, MIDI, OSC) does while the cue runs. */
-  second_trigger: SecondTrigger;
-  /** Releasing the hotkey or MIDI control fires `second_trigger` (send `release_cue` on keyup); with "stop" the cue
-   * plays while the key is held. A press while it runs is an ordinary second trigger (while it fades out: a restart). */
-  release_trigger: boolean;
-  /** Effect on the other running cues when this one starts; null = the show's `others`. Only for cues with media
-   * (sound, playlist, group); inside a group only a setting of its own applies. */
-  others: OthersEffect | null;
-  /** Cues with the same link are instances of each other: the backend keeps everything but
-   * id, number, title, script_ref, notes, color, hotkey, midi_trigger, advance, passes, second_trigger,
-   * release_trigger and others identical (pre_wait included). Absent = not linked. Only changed by link_cues/unlink_cues, duplicate and paste. */
-  link?: string;
-  /** The library preset the cue was made from (shared by linked cues). Only a note of its origin: the cue holds all
-   * its data and works the same without the library; `CueInfo.preset` compares it with the preset installed. */
-  preset: PresetRef | null;
 }
-
-/** ignore: swallowed silently; pause: pause/resume in turn; fade_out: own fade-out time (FADE ALL time if 0);
- * restart: from the top; exit_loop: like a loop exit cue on it; next_item (playlists only, refused on other cues):
- * like the `next_item` action. A chain starting a running cue is no second trigger (it warns). stop and fade_out also
- * end the cue's post-wait. A GO or direct start on a cue that is fading out to a stop (fade_out, FADE ALL, panic,
- * exclusive) is no second trigger: it breaks the fade off and starts the cue again. */
-export type SecondTrigger =
-  | { action: 'ignore' }
-  | { action: 'pause' }
-  | { action: 'stop' }
-  | { action: 'fade_out' }
-  | { action: 'restart' }
-  | { action: 'exit_loop'; exit: ExitLoop }
-  | { action: 'next_item' };
 
 /** How a loop is left (loop exit cue, second trigger). innermost: the next loop/vamp not left yet; all: all at once. */
 export interface ExitLoop {
   mode: DevampMode;
   level: 'innermost' | 'all';
-  /** The cue ends at the exit (10 ms blend) instead of playing on past the loop. */
-  stop: boolean;
-}
-
-/** none: others play on; fade_stop: they fade out over `fade` and stop (exclusive); duck: they are lowered by
- * `duck_db` (−60…0) over `fade` while this cue runs, then come back (only cues running at its start; the
- * strongest duck wins). scope "output": only cues on the same output. Cues started by the same GO are never
- * affected. */
-export interface OthersEffect {
-  effect: 'none' | 'fade_stop' | 'duck';
-  duck_db: number;
-  /** Seconds, 0…600. */
-  fade: number;
-  scope: 'all' | 'output';
 }
 
 export interface SoundFields extends SpeedFields {
@@ -131,28 +68,18 @@ export interface SoundFields extends SpeedFields {
    * a GO plays nothing (warning „Platzhalter ohne Datei“) and its chain goes on as if it had ended at once. Give it a
    * file with `set_file`. Not `missing`, no `file_duration`. */
   file: string;
-  output: string;
   /** A changed volume is capped at `show.level_limits.max_db`; at or below `min_db` silent; −120 = silence. */
   volume_db: number;
-  /** Normalization offset added to `volume_db` when playing (not shown on the fader); absent = not normalized. */
-  normalize_db?: number | null;
   pan: number;
   start: number;
   end: number | null;
   /** Ignored while the cue has vamps. */
   loop: LoopMode;
-  /** Seconds (file time, like start and end) between two passes of the loop: silence after each pass; negative: the
-   * next pass starts that long before the current one ends and both play over each other (by at most half the
-   * range, else a timing warning). Counted in `CueInfo.duration` and the remaining time. */
-  loop_delay: number;
   /** Regions (seconds in the file) repeated until a loop exit cue releases them, in order. */
   vamps: Vamp[];
-  /** Seconds in the file where a loop exit "next_mark" may leave a vamp; targets of position cues. */
-  marks: number[];
   fade_in: number;
   fade_out: number;
   end_fade: boolean;
-  curve: FadeCurve;
 }
 
 /**
@@ -197,7 +124,6 @@ export interface VolumeFields {
   volume_db: number | null;
   /** null = the target cue's own fade-out time. */
   duration: number | null;
-  curve: FadeCurve;
 }
 
 /** Starts its targets (not running: with pre-wait and chain, playhead untouched; paused: resumes them; running:
@@ -217,8 +143,6 @@ export interface PauseFields {
   action: 'pause' | 'resume' | 'toggle';
 }
 
-export type PanCurve = 'linear' | 's_curve';
-
 /** Moves the balance of its targets over `duration` (0 = at once, smoothed); pausing it holds the move. The next
  * playlist item keeps the pan. */
 export interface PanFields {
@@ -227,8 +151,6 @@ export interface PanFields {
   /** −1 (left) … +1 (right). */
   pan: number;
   duration: number;
-  /** Default s_curve. */
-  curve: PanCurve;
 }
 
 /** Moves rate and transposition of its targets over `duration` (0 = at once, smoothed); pausing it holds the move.
@@ -243,8 +165,6 @@ export interface RateFields {
   /** Semitones; null leaves the transposition as it is. Default null. */
   transpose: number | null;
   duration: number;
-  /** Default s_curve. */
-  curve: PanCurve;
 }
 
 /**
@@ -265,8 +185,6 @@ export interface PositionFields {
   type: 'position';
   targets: Targets;
   to: PositionTo;
-  /** Crossfade of the jump, ms (default 20; 0 = hard cut with the 10 ms stop blend). */
-  crossfade_ms: number;
 }
 
 /** Brings level, pan, rate and transposition of its targets back to their cues' own (fade_to, pan and rate cues
@@ -300,13 +218,9 @@ export interface StopwatchFields {
 /** loop_end: finish the pass; next_mark: at the next mark; immediate: 50 ms crossfade now. */
 export type DevampMode = 'loop_end' | 'next_mark' | 'immediate';
 
-/** Tagged, so a float 1.0 stays a float although JavaScript has no such number. */
-export type OscArg = { int: number } | { float: number } | { string: string };
-
 export interface OscMessage {
   /** e.g. "/pb/1/go". */
   address: string;
-  args: OscArg[];
 }
 
 export interface OscFields {
@@ -329,7 +243,7 @@ export type MidiMessage =
 
 export interface MidiFields {
   type: 'midi';
-  /** Sent to `settings.midi_out`. */
+  /** Sent to the host's MIDI output (setting `midi_out`). */
   messages: MidiMessage[];
 }
 
@@ -338,7 +252,6 @@ export interface PlaylistFields extends SpeedFields {
   type: 'playlist';
   /** In playing order. */
   items: PlaylistItem[];
-  output: string;
   volume_db: number;
   /** −1 (left) … +1 (right), for every item. */
   pan: number;
@@ -347,8 +260,6 @@ export interface PlaylistFields extends SpeedFields {
   /** Silence between items, seconds. */
   gap: number;
   repeat: boolean;
-  shuffle: Shuffle;
-  curve: FadeCurve;
 }
 
 /** One entry of a playlist: its file, its normalization and what it plays with instead of the playlist's settings
@@ -357,18 +268,12 @@ export interface PlaylistFields extends SpeedFields {
 export interface PlaylistItem extends ItemOverrides {
   /** Relative to the media folder, `/`-separated. */
   file: string;
-  /** Normalization offset added to the volume; absent = not normalized. Dropped when the entry gets another file
-   * (`set_file`, `relink_file`); kept when a search relinks the same file. */
-  normalize_db?: number | null;
 }
 
 /** What one playlist item plays with instead of the playlist's settings; a field left out (or null) keeps the
  * playlist's. Live edits move the item playing; a pan, rate or fade cue's value goes on to the next item as before.
  * Values out of range are clamped and reported in `checks` („Titel 2: …“). */
 export interface ItemOverrides {
-  /** dB added to the playlist's `volume_db` like a normalization offset, so the item stays this much louder or quieter
-   * when the playlist's volume is changed or faded. Default 0. */
-  gain_db?: number;
   /** Start position in the file, seconds (the playlist has none of its own: 0 = file start). Applies on the item's
    * next start, not to the item playing. Default 0. */
   start?: number;
@@ -386,16 +291,11 @@ export interface ItemOverrides {
   fade_out?: number | null;
 }
 
-/** Random playing order of a playlist. off: the list's; per_start: drawn anew at every start, a repeating playlist
- * keeps it for all passes; per_pass: drawn anew for every pass (a pass never starts with the item just played),
- * without repeat like per_start. The first item of the next start is drawn ahead, so it is armed. */
-export type Shuffle = 'off' | 'per_start' | 'per_pass';
-
 /** all: every cue starts on the group's GO (their advance settings do not apply);
  * sequence: the first starts, the others follow by their advance settings. */
 export type GroupMode = 'all' | 'sequence';
 
-/** Cues that run as one, edited in a dialog. Its advance "end" waits until all are done. */
+/** Cues that run as one. Its advance "end" waits until all are done. */
 export interface GroupFields {
   type: 'group';
   mode: GroupMode;
@@ -406,12 +306,6 @@ export interface GroupFields {
 export interface NetDevice {
   id: string;
   name: string;
-  /** Empty for a device a library preset added: the operator sets it (until then its cues fail with
-   * `runner_osc_no_address`). `set_devices` refuses an empty host. */
-  host: string;
-  port: number;
-  /** The library device template it was made from; cues from that library's presets go to it. Keep it when editing. */
-  template: DeviceTemplateRef | null;
 }
 
 /** Leaves the loop or vamp of running targets (each one releases the next vamp); none running = no-op. */
@@ -484,24 +378,13 @@ export type Cue =
 export type ControlCue = VolumeCue | ExitLoopCue | StartStopCue | PauseCue | PanCue | RateCue | PositionCue | ResetCue;
 
 export interface Show {
-  format: string;
-  version: number;
   /** Stable identity; the machine settings for this show are filed under it. */
   id: string;
   /** Name shown in the app, independent of the file and folder names. */
   name: string;
-  media_root: string;
   outputs: Output[];
-  /** What a top-level cue with media does to the others when it starts, unless it has `others` of its own. */
-  others: OthersEffect;
-  /** Keeps the show in show mode until unlocked; the mode switch is hidden meanwhile. */
-  show_mode_locked: boolean;
   /** Set with `set_level_limits`. */
   level_limits: LevelLimits;
-  /** LUFS that `normalize` brings files to (−40…−6). Set with `set_normalization`. */
-  loudness_target: number;
-  /** New sound and playlist cues are normalized as soon as their files are measured. */
-  normalize_on_import: boolean;
   devices: NetDevice[];
   /** Set with `set_stopwatches`. */
   stopwatches: Stopwatch[];
@@ -523,36 +406,13 @@ export interface Output {
   name: string;
 }
 
-export interface OutputInfo {
-  host: string;
-  /** Short device name (see `SILENT_DEVICE`). */
-  device: string;
-  /** Full description (manufacturer, type, connection) for tooltips. */
-  device_detail: string;
-  sample_rate: number;
-  channels: number;
-  /** Most channels the device takes; null if it cannot tell. Outputs and the preview pair must stay below. */
-  max_channels: number | null;
-  sample_format: string;
-  /** Fixed callback buffer in frames (`settings.buffer_frames`, or the host fallback); null = the host's default. */
-  buffer_frames: number | null;
-}
-
-export type KeepAliveState = { state: 'off' } | { state: 'active' } | { state: 'failed'; error: string };
-
 /**
- * Machine-specific, stored in the app's config folder, never in the show folder.
- * `outputs` and `osc_hosts` are kept per show, everything else applies to all shows.
+ * Machine-specific, stored in the program's config folder, never in the show folder.
+ * `outputs` is kept per show, everything else applies to all shows.
  */
 export interface LocalSettings {
-  keep_awake: boolean;
-  /** Editing is locked; edit commands fail. */
-  show_mode: boolean;
-  /** Audio host ("ALSA", "JACK", "WASAPI" …); null = system default. */
-  host: string | null;
   /** Part of the device description or its id; null = system default. */
   device: string | null;
-  channels: number | null;
   /** Output id → first channel (1-based). */
   outputs: Record<string, number>;
   /** FADE ALL time in seconds. */
@@ -563,95 +423,11 @@ export interface LocalSettings {
   jump_end: number;
   /** Seconds before its end from which a running cue shows the warning colour (≥ 0; 0 = never). */
   end_warning: number;
-  /** What the mouse wheel does over the cue list, in edit and show mode alike. */
-  wheel: WheelMode;
-  /**
-   * Fixed callback buffer of the audio device in frames: a power of two, 32–4096, within the device's
-   * `buffer_range`; null = the host's default. Changing it opens the device again (refused while cues run).
-   * Ignored by JACK, whose server sets the size for all clients.
-   */
-  buffer_frames: number | null;
   /** What Esc does while a dialog, menu or list is open. */
   escape: EscapeMode;
-  /** Fade time of a panic (Esc) in seconds (≥ 0); 0 = stop at once. A second panic during the fade stops at once. */
-  panic_fade: number;
-  /** Shortest time between two GOs in seconds (≥ 0; 0 = off); a GO sooner is dropped (`go_rejected`). */
-  go_lockout: number;
-  /** Whether the last show is opened when the app starts. */
-  open_last: OpenLast;
-  /** The show opened last; set by the backend, `setSettings` leaves it alone. */
-  last_show: string | null;
-  /** Separate preview device (e.g. headphones); null with a preview_channel = main device. */
-  preview_device: string | null;
-  /** Display names of `device` and `preview_device` by their stored value, from when they were last opened (an
-   * unplugged one shows by name); set by the backend, `setSettings` leaves it alone. */
-  device_names: Record<string, string>;
-  /** First channel (1-based) of the preview pair; both null = no preview. */
-  preview_channel: number | null;
-  /** MIDI input (part of its name); null = no MIDI. */
-  midi_port: string | null;
-  /** Learned with `midiLearn`; saved by the backend right away. */
-  midi: MidiBinding[];
-  /** MIDI Show Control device id (0–126) answered to, besides the all call (127); null = MSC off. Received: GO
-   * (with a cue number: playhead to it, then GO), STOP (pauses), RESUME (each for one cue or all), ALL_OFF. */
-  msc_device: number | null;
-  /** Global shortcuts; at most two keys per action, no key twice, no fixed key (`setSettings` refuses). Esc is
+  /** Global shortcuts; at most two keys per action, no key twice, no fixed key (the backend refuses others). Esc is
    * always panic (fixed); keys bound to `panic` come on top of it. */
   keys: KeyBinding[];
-  /** Steps of the +/− actions on the selected cue: dB, pan (−1…1), rate points (> 0 each). */
-  volume_step: number;
-  pan_step: number;
-  rate_step: number;
-  /** Show a clear warning while the window has no keyboard focus. */
-  focus_warning: boolean;
-  /** MIDI output for MIDI cues (part of its name); null = none. */
-  midi_out: string | null;
-  /**
-   * UDP port for incoming OSC; null = off. Addresses: /go, /stop, /panic, /fade, /pause, /resume, /pausetoggle,
-   * /playhead/next|previous (also /select/…), /select/{Q#}, /cue/{Q#}/start|stop|fade|playhead|pause|resume|
-   * pausetoggle|restart|exitloop, /cue/{Q#}/reset [s], /cue/{Q#}/volume dB [s], /cue/{Q#}/volume/relative dB [s],
-   * /cue/{Q#}/pan −1…1 [s], /cue/{Q#}/position s, /cue/{Q#}/position/relative s, /cue/{Q#}/mark n,
-   * /cue/{Q#}/rate % [s], /cue/{Q#}/rate/relative points [s], /cue/{Q#}/transpose semitones [s],
-   * /stopwatch/{name}/start|stop|reset|restart.
-   */
-  osc_listen: number | null;
-  /** Show device id → "host:port" on this machine, overriding the show. */
-  osc_hosts: Record<string, string>;
-  /** How changes of media files on disk are noticed. */
-  media_watch: WatchMode;
-  /**
-   * Language of the program: "auto" (the system language, English if that is not offered) or the code of an offered
-   * language ("en", "de"). The backend's messages follow it at once; the UI takes `getLanguage` / `language_changed`.
-   */
-  language: string;
-  /** Look for a newer release shortly after the start (`update_available` event); off by default. */
-  check_updates: boolean;
-  /** Warn about silence because a streamed file came too late from the disk. Default false. */
-  underrun_warning: boolean;
-  /** Mix inaudible noise into the outputs so devices that power down in silence stay awake; applies without reopening
-   * the device. Default false. */
-  keep_alive_signal: boolean;
-  /** Peak of that noise in dBFS, −96 … −50 (`KEEP_ALIVE_RANGE` in `lib/settings.ts`). Default −80. */
-  keep_alive_level: number;
-  /** Folder the audio file picker starts in; null = the show's media folder. Set with `setAudioDir`. */
-  audio_dir: string | null;
-  /** Arrangement of the panels per mode (`{ edit, show }`, see `lib/layout.svelte.ts`; with the panel windows), stored as
-   * sent; null = default.
-   * Set with `setLayout`; `setSettings` leaves it alone. */
-  layout: unknown;
-  /** Set with `setSelectionMode`. */
-  selection_mode: SelectionMode;
-  /** The remote control: a web page for other devices on the network (see `RemoteStatus`). */
-  remote: RemoteSettings;
-}
-
-/** The remote-control server; it runs without a show too, as last set. Port 1–65535 (`setSettings` refuses 0); a port
- * taken by another program gives a warning and `RemoteStatus.error`. Default off, port 8642. */
-export interface RemoteSettings {
-  enabled: boolean;
-  port: number;
-  /** Devices allowed to preview (`RemoteClient.preview`) may do so only while no cue runs. Default true. */
-  preview_idle_only: boolean;
 }
 
 /** A cue's preview for a remote device, rendered as it is played (`localPreview`). */
@@ -675,37 +451,8 @@ export interface PreviewProgress {
   failed: boolean;
 }
 
-/** Mouse wheel over the cue list: scrolls it, moves the selection or moves the playhead. */
-export type WheelMode = 'scroll' | 'selection' | 'playhead';
-
-/**
- * Media files changing on disk: the system's file events (`events`, no load while idle, but blind to changes other
- * machines make on a network share) or looking at the files every second (`poll`). Either way `rescanMedia` looks
- * at them on request.
- */
-export type WatchMode = 'events' | 'poll';
-
 /** Esc while a dialog, menu or list is open: panics and leaves it open (`stop_all`) or only closes it (`close_first`). */
 export type EscapeMode = 'stop_all' | 'close_first';
-
-/**
- * On startup: nothing, open the last show right away (`last`), or offer it on the start screen (`ask`, see
- * `startupShow`). A show that crashed the app on the last start is only offered.
- */
-export type OpenLast = 'off' | 'last' | 'ask';
-
-/**
- * How the cue list's selection and the playhead go together: each on its own,
- * selecting a cue moves the playhead, the playhead's cue gets selected, or both.
- */
-export type SelectionMode = 'separate' | 'playhead_follows' | 'selection_follows' | 'linked';
-
-/** Channels are 0-based. A note is pressed by Note On and released by Note Off; a CC is pressed rising to ≥ 64 and
- * released falling below; a program change is only pressed. */
-export type MidiTrigger =
-  | { kind: 'note'; channel: number; note: number }
-  | { kind: 'cc'; channel: number; controller: number }
-  | { kind: 'program'; channel: number; program: number };
 
 /** A key by its physical position (`KeyboardEvent.code`) and modifiers; Cmd counts as Ctrl. `label` is the key's text
  * when recorded (`KeyboardEvent.key`), shown where the current layout cannot be asked. Compared without the label. */
@@ -719,7 +466,7 @@ export interface Chord {
 
 /**
  * Global actions for keys and MIDI. The ones from `preview` on work on the selected cue: keys only (the UI sends the
- * matching `Action` with the selection); `midiLearn` refuses them. `focus_goto` is the UI's own (keys only, too): it
+ * matching `Action` with the selection). `focus_goto` is the UI's own (keys only, too): it
  * focuses the "Go to" field and sends nothing.
  */
 export type ControlAction =
@@ -756,17 +503,9 @@ export interface KeyBinding {
   action: ControlAction;
 }
 
-export interface MidiBinding {
-  trigger: MidiTrigger;
-  action: ControlAction;
-}
-
-/** What the next MIDI control is learned for: a global action or a cue's `midi_trigger` (an undoable edit). */
-export type LearnTarget = { kind: 'action'; action: ControlAction } | { kind: 'cue'; cue: CueId };
-
 /**
  * A device name (and description) the program gives itself: the silent output that stands in when no device opens,
- * and PipeWire's default output. `deviceName`/`deviceDetail` (lib/format.ts) word them; any other is the system's.
+ * and PipeWire's default output. `deviceName` (lib/format.ts) words them; any other is the system's.
  */
 export const SILENT_DEVICE = '@silent';
 export const DEFAULT_DEVICE = '@default';
@@ -776,15 +515,9 @@ export interface CueInfo {
   /** Including loops, real time at the cue's rate; null if unknown or endless. */
   duration: number | null;
   missing: boolean;
-  /** Per playlist item, in order: its file is missing (empty for other cues). */
-  missing_items: boolean[];
   case_mismatch: string | null;
-  /** Grows when the file changes on disk; reload views of it (waveform). */
-  file_version: number;
   /** Positions and fade times that do not fit the file (sound cues). */
   timing: TimingWarning[];
-  /** Per playlist item, in order: its `start`/`end` that do not fit its file (empty for other cues). */
-  item_timing: TimingWarning[][];
   /** The file's length is still being read in the background; `file_duration` and `duration` follow. */
   probing: boolean;
   /** The file is still being copied into the media folder (progress: `RuntimeState.imports`); not `missing` meanwhile, it plays once done. */
@@ -802,32 +535,10 @@ export interface CueInfo {
    * themselves without a pre-wait, and position jumps a target cannot make (past its end, a mark it lacks, anything
    * but a relative jump on a playlist). */
   problems: Problem[];
-  /** Per file (a playlist's in order); null until measured. */
-  loudness: (FileLoudness | null)[];
-  /** Some file's loudness is still being measured in the background (waits while cues play). */
-  measuring: boolean;
-  /** A stored offset is more than 0.5 dB off what the file needs now (file or target changed); `normalize` again. */
-  normalize_stale: boolean;
   /** Go-to cue: its target was deleted or moved into a group. Control cue: no target left (all deleted).
    * Stopwatch cue: its stopwatch was removed. Loop exit cue: its loop_exit `of` is no longer in its target (it then
    * waits for the first exit). */
   target_missing: boolean;
-  /** Repeat can never apply: second trigger "ignore" and the cue never ends by itself (endless loop, vamps,
-   * repeating playlist). */
-  repeat_blocked: boolean;
-  /** Other top-level cues with the same hotkey (a hint: a press starts them all). */
-  hotkey_shared: CueId[];
-  /** For a cue made from a library preset (`preset` set): how it compares with the preset installed now. */
-  preset: PresetState | null;
-}
-
-export interface FileLoudness {
-  /** Integrated loudness (EBU R128), LUFS; null for a silent file. */
-  lufs: number | null;
-  /** True peak, dBTP. */
-  peak_db: number | null;
-  /** Offset that brings it to `show.loudness_target`, keeping the true peak at −1 dBTP; null for a silent file. */
-  suggested_db: number | null;
 }
 
 /** Playback clamps these on its own; they say what will sound different. */
@@ -1009,7 +720,7 @@ export type CommandError =
   | { kind: 'remote_name_missing' }
   | { kind: 'remote_bad_role' }
   | { kind: 'remote_unknown_client' }
-  /** Previews only while no cue runs (`RemoteSettings.preview_idle_only`). */
+  /** Previews only while no cue runs (the host's remote setting `preview_idle_only`). */
   | { kind: 'remote_preview_busy' }
   | { kind: 'remote_preview_slow' }
   /** A device's own keys are only for the actions of the whole show. */
@@ -1119,13 +830,7 @@ export type LayerMessage =
   /** The device (by name) has no address yet (added by a library preset). */
   | { kind: 'runner_osc_no_address'; device: string }
   | { kind: 'runner_osc_unavailable' }
-  | { kind: 'runner_no_midi_output' }
-  // Windows and the keyboard
-  | { kind: 'panels_locked' }
-  | { kind: 'panels_not_opened'; panels: string[] }
-  | { kind: 'keylabels_no_display' }
-  | { kind: 'keylabels_no_layout' }
-  | { kind: 'keylabels_unavailable' };
+  | { kind: 'runner_no_midi_output' };
 
 /** What the UI words (`errorText`): a message of a kind, or a system's text shown as it is. */
 export type Detail = string | CommandError;
@@ -1145,62 +850,11 @@ export interface ShowEvent {
 }
 
 export interface ShowView {
-  path: string;
   name: string;
-  media_dir: string;
-  media_dir_exists: boolean;
   show: Show;
-  dirty: boolean;
-  can_undo: boolean;
-  can_redo: boolean;
-  /** The clipboard holds cues (`paste`). */
-  can_paste: boolean;
-  audio: OutputInfo;
-  /** Frames per callback as the device runs it (latency = frames / sample_rate); null before the first. */
-  audio_frames: number | null;
-  audio_error: Detail | null;
-  /**
-   * Why the open device stopped playing (unplugged, driver reset, …). Cues
-   * run silently meanwhile; the device is opened again as soon as it can be.
-   */
-  audio_lost: Detail | null;
-  keep_alive: KeepAliveState;
   settings: LocalSettings;
   /** Sound, playlist and group cues have an entry, others only with `target_missing` or `repeat_blocked`. */
   cue_info: Record<CueId, CueInfo>;
-  /**
-   * Time (ms since 1970) of an autosave holding changes lost in a crash;
-   * ask whether to restore it (`recoverAutosave`). Nothing is autosaved
-   * until then.
-   */
-  recovery: number | null;
-  osc: {
-    /** UDP port incoming OSC is received on. */
-    listening: number | null;
-    error: Detail | null;
-  };
-  preview: {
-    /** Name of the separate preview device, if open. */
-    device: string | null;
-    error: Detail | null;
-    /** Like `audio_lost`, for the preview device. */
-    lost: Detail | null;
-  };
-  midi: {
-    /** Name of the open input port. */
-    port: string | null;
-    error: Detail | null;
-    /** Waiting for a control to learn for this. */
-    learning: LearnTarget | null;
-    /** Name of the open output port (MIDI cues). */
-    out: string | null;
-    out_error: Detail | null;
-  };
-  /** Keys the app keeps for itself (Ctrl+S/N/O/Z/Y/C/X/V/A by the letter on the key, Esc for panic, arrows, Home,
-   * End, Delete, Tab, Enter); they cannot be bound. */
-  fixed_keys: Chord[];
-  /** Global shortcuts of a new machine (for "Standard"). */
-  default_keys: KeyBinding[];
 }
 
 export interface ActiveState {
@@ -1295,8 +949,6 @@ export interface RuntimeState {
   fading: FadingState[];
   /** Playlist cues between two items; not part of `active`. */
   gaps: GapState[];
-  /** The cue on the preview output; `playing` is false while its file loads. `position`: seconds in the file. */
-  preview: { cue: CueId; playing: boolean; elapsed: number; progress: number; position: number } | null;
   playhead_armed: boolean;
   /** GOs dropped by the GO lockout so far; flash GO when it changes. */
   go_rejected: number;
@@ -1307,21 +959,19 @@ export interface RuntimeState {
   following: FollowState[];
   /** Files being copied into the media folder, in copy order; `file` is the stored path the cues use. */
   imports: { file: string; progress: number }[];
-  /** A search for missing files (`relink`) is under way; its repairs arrive as a new `show`. */
-  searching: boolean;
   /** The show's stopwatches in its order, in whole seconds as shown (so the state changes only once a second while
    * one runs): `elapsed` since the last reset (rounded down), `remaining` a countdown's time left (rounded up, 0 for
    * the second it runs out, negative in overtime; null for one counting up). */
   stopwatches: { id: string; elapsed: number; remaining: number | null; running: boolean }[];
 }
 
-/** How a notice names a cue (`lib/notices.ts` builds the label). */
+/** How an error names a cue (`cueName` in lib/format.ts builds the label). */
 export type CueName = { number: string; title: string };
 
 export type Action =
   | { action: 'go' }
   | { action: 'stop_all' }
-  /** Esc: fades everything over `settings.panic_fade`; a second panic during the fade stops at once. */
+  /** Esc: fades everything over the host's setting `panic_fade`; a second panic during the fade stops at once. */
   | { action: 'panic' }
   | { action: 'fade_all' }
   | { action: 'playhead_next' }
@@ -1363,196 +1013,13 @@ export type Action =
   | { action: 'release_cue'; cue: CueId }
   /** Breaks off what a running cue (a group: anything in it) would still start by its advance; it plays on. */
   | { action: 'cancel_follow'; cue: CueId }
-  /** Moves a running cue's level, pan or rate by `settings.volume_step` / `pan_step` / `rate_step`. */
+  /** Moves a running cue's level, pan or rate by the host's settings `volume_step` / `pan_step` / `rate_step`. */
   | { action: 'volume_up'; cue: CueId }
   | { action: 'volume_down'; cue: CueId }
   | { action: 'pan_left'; cue: CueId }
   | { action: 'pan_right'; cue: CueId }
   | { action: 'rate_up'; cue: CueId }
   | { action: 'rate_down'; cue: CueId };
-
-/** What to do with a copied file whose name is taken in the media folder. */
-export type OnClash = 'rename' | 'use_existing' | 'skip';
-
-/** How picked files are stored. */
-export interface Import {
-  /** Copy files outside the media folder into it; otherwise linked by absolute path. */
-  copy_outside: boolean;
-  /** Per picked path, for the clashes `checkImport` found; without a choice the copy is renamed. */
-  on_clash?: Record<string, OnClash>;
-}
-
-export type EditOp =
-  /** Also for cues inside a group. */
-  | { op: 'update_cue'; cue: Cue }
-  /** Several cues as one undo step (multi-selection in the inspector); all must exist. */
-  | { op: 'update_cues'; cues: Cue[] }
-  // The add_* ops insert into the group `group` (index within it) if given.
-  // Files to copy get their cues at once (`CueInfo.importing`); the copying runs in the background.
-  | ({ op: 'add_sounds'; paths: string[]; index: number | null; group?: CueId } & Import)
-  /** A control cue with defaults, titled after its type (and its one target, e.g. „Fade-Out Musik“). `targets: null`
-   * = the entry before the new cue ("previous"). A stopwatch cue gets the show's first stopwatch. */
-  | { op: 'add_control'; kind: ControlKind; index: number | null; targets: CueId[] | null; group?: CueId }
-  /** Turns control cues into another control type, one undo step; targets, duration and curve stay where both have
-   * them ("all"/output become "previous" for start_stop). Fails for other cues. */
-  | { op: 'set_cue_type'; ids: CueId[]; kind: ControlKind }
-  /** Ids unique and not empty, names given, countdowns > 0 and at most 100 h. */
-  | { op: 'set_stopwatches'; stopwatches: Stopwatch[] }
-  /** With advance { start_next: true, at: "end" }. */
-  | { op: 'add_wait'; index: number | null; group?: CueId }
-  /** Titled „Gehe zu“, without a target. */
-  | { op: 'add_goto'; index: number | null; group?: CueId }
-  /** Scene marker titled „Szene“, in the main list only, without a number. */
-  | { op: 'add_scene'; index: number | null }
-  /** Sound cue without a file titled „Platzhalter“ (`file` ""). */
-  | { op: 'add_placeholder'; index: number | null; group?: CueId }
-  | { op: 'add_group'; index: number | null }
-  | { op: 'add_osc'; index: number | null; group?: CueId }
-  | { op: 'add_midi'; index: number | null; group?: CueId }
-  | ({ op: 'add_playlist'; paths: string[]; index: number | null; group?: CueId } & Import)
-  | ({ op: 'add_to_playlist'; id: CueId; paths: string[] } & Import)
-  /** Another file for this one sound cue only; `retitle` names the cue after the new file. With `item`, replaces
-   * that item of a playlist cue instead (`retitle` is ignored). */
-  | ({ op: 'set_file'; id: CueId; path: string; item?: number; retitle?: boolean } & Import)
-  | { op: 'set_devices'; devices: NetDevice[] }
-  /** Output "main" must stay (renaming is fine); outputs used by cues cannot be removed. */
-  | { op: 'set_outputs'; outputs: Output[] }
-  /** The show's default effect of a starting cue on the others. */
-  | { op: 'set_others'; others: OthersEffect }
-  /** Max −100…+24 dB, min at least 6 dB below it. Volumes outside are brought in at once, in the same undo step
-   * (see `checkLevelLimits`, to warn first). */
-  | { op: 'set_level_limits'; limits: LevelLimits }
-  /** Loudness target (−40…−6 LUFS) and automatic normalization of new cues; offsets already set stay. */
-  | { op: 'set_normalization'; target: number; on_import: boolean }
-  /** Sets the offsets of these cues (and a group's cues) from their measured files, one undo step; files not measured
-   * yet are left out (with a notice). To remove an offset, update the cue with `normalize_db` null (playlist: on its items). */
-  | { op: 'normalize'; ids: CueId[] }
-  /** Locking also enters show mode; the only edit allowed in show mode. */
-  | { op: 'lock_show_mode'; locked: boolean }
-  /** delete, move (within its list) and duplicate also work inside groups. */
-  | { op: 'delete'; ids: CueId[] }
-  /** Moves `ids` (siblings) as a block, in list order; `to` is the index among the cues that stay. */
-  | { op: 'move'; ids: CueId[]; to: number }
-  /** `linked`: the copy is an instance of the original (not for groups). */
-  | { op: 'duplicate'; id: CueId; linked?: boolean }
-  /** `ids` take the settings of `source` and stay in sync with it; links they are in are merged.
-   * Only cues of one type, no groups. */
-  | { op: 'link_cues'; source: CueId; ids: CueId[] }
-  /** Takes cues out of their links; they keep their settings. */
-  | { op: 'unlink_cues'; ids: CueId[] }
-  /** Copies onto the backend's clipboard (kept while the show is open); no undo step. */
-  | { op: 'copy'; ids: CueId[] }
-  /** copy, then delete. */
-  | { op: 'cut'; ids: CueId[] }
-  /** Inserts the clipboard after `after` (in its list, also a group's), or at the end of the main list.
-   * Copies get new ids and no hotkey; outside groups they keep their numbers if those are free.
-   * `linked`: each copy is an instance of its original, if that is still in the show. */
-  | { op: 'paste'; after: CueId | null; linked?: boolean }
-  /** Deletes `ids` and inserts the clipboard where the first of them was (list order), one undo step; copies as with paste.
-   * `swap`: the deleted cues are on the clipboard afterwards (as by copy). */
-  | { op: 'paste_replace'; ids: CueId[]; swap?: boolean }
-  /** Repairs missing files from same-named files found in `dir`. Searches in the background
-   * (`RuntimeState.searching`); the repairs arrive as one undo step in a later `show`. */
-  | { op: 'relink'; dir: string; copy_outside: boolean }
-  /** Replaces every use of one stored media path with the selected file. */
-  | ({ op: 'relink_file'; old_path: string; path: string } & Import)
-  /** 1, 2, 3 … through the main list; scene markers get no number. */
-  | { op: 'renumber' }
-  /** Puts cues of the main list (no scene markers or groups: groups don't nest) into a new group in sequence,
-   * at the place of the first, so they
-   * play as before: the group continues like the last cue and takes the first one's hotkey, MIDI trigger and passes. */
-  | { op: 'group'; ids: CueId[] }
-  /** Dissolves the groups among `ids`: their cues take each group's place and play as before as far as possible
-   * (advance, pre-wait, hotkey; control and go-to cues aiming at the group aim at its cues). */
-  | { op: 'ungroup'; ids: CueId[] }
-  /** A cue made from a library preset with `params` (missing ones at their defaults; checked, `preset` error). OSC
-   * cues go to the show's device made from the library's device template; one is added in the same step (empty host,
-   * notice `library_device_added`) if the show has none. Notes the preset as recently used. */
-  | {
-      op: 'add_preset';
-      library: string;
-      preset: string;
-      params?: Record<string, ParamValue>;
-      index: number | null;
-      group?: CueId;
-    }
-  /** Takes the listed fields (`PresetState.modified` names; null = all) of cues made from presets from their preset
-   * as installed now, which also brings them to its revision (an update). Number, hotkey, MIDI trigger and link stay. */
-  | { op: 'reset_to_preset'; ids: CueId[]; fields?: string[] | null }
-  /** Fills a preset cue in again with other parameters: the fields that use them follow, the others stay. */
-  | { op: 'set_preset_params'; id: CueId; params: Record<string, ParamValue> }
-  /** Forgets which preset the cues came from (they keep everything else). */
-  | { op: 'detach_preset'; ids: CueId[] }
-  /** Saves cue `id` as a preset to the operator's own library `library` (`LibrarySummary.own`; others fail with
-   * `library_not_own`). The library file is written at once and stays when the edit is undone. With `link`, the cue
-   * is linked to the preset (its values are the preset's defaults) and the show's devices it sends to are marked as
-   * made from the library's device templates, one undo step. */
-  | { op: 'save_preset'; id: CueId; library: string; draft: PresetDraft; link?: boolean }
-  | { op: 'undo' }
-  | { op: 'redo' };
-
-/** A text by language code ("en", "de"); pick one with `localized` (`lib/library.ts`). */
-export type LocalizedText = Record<string, string>;
-
-/** A preset parameter's value: numbers for int/float (and numeric choices), text for text (and text choices). */
-export type ParamValue = number | string;
-
-export interface PresetRef {
-  library: string;
-  preset: string;
-  /** The preset's revision the cue was made from or last updated to. */
-  revision: number;
-  /** Absent when the preset has none. */
-  params?: Record<string, ParamValue>;
-}
-
-export interface DeviceTemplateRef {
-  library: string;
-  device: string;
-}
-
-export interface Library {
-  format: 'jqlibrary';
-  version: number;
-  id: string;
-  revision: number;
-  name: LocalizedText;
-  description: LocalizedText;
-  author: string;
-  homepage: string;
-  min_app: string;
-  devices: { id: string; name: LocalizedText; port: number }[];
-  categories: { id: string; name: LocalizedText }[];
-  presets: LibraryPreset[];
-}
-
-export interface LibraryPreset {
-  id: string;
-  revision: number;
-  category: string | null;
-  /** May hold placeholders such as `{ch}`; `presetTitle` fills them in. */
-  title: LocalizedText;
-  description: LocalizedText;
-  keywords: Record<string, string[]>;
-  params: LibraryParam[];
-  /** The cue as in a show file, with placeholders; its `type` tells the kind. */
-  cue: { type: Cue['type'] } & Record<string, unknown>;
-}
-
-export type LibraryParam = { id: string; label: LocalizedText } & (
-  | { type: 'int'; min: number; max: number; default: number; unit?: string; map?: [number, number][] }
-  | {
-      type: 'float';
-      min: number;
-      max: number;
-      default: number;
-      step?: number;
-      unit?: string;
-      map?: [number, number][];
-    }
-  | { type: 'text'; default: string; max_len?: number; pattern?: string; required: boolean }
-  | { type: 'choice'; values: { value: ParamValue; label: LocalizedText }[]; default: ParamValue }
-);
 
 /** What is wrong with a library file or a preset's parameters; worded by `lib/errors.ts`. */
 export type LibraryError =
@@ -1578,32 +1045,6 @@ export type DraftProblem =
   | { kind: 'no_segment'; pointer: string; segment: number }
   | { kind: 'taken'; pointer: string }
   | { kind: 'no_preset'; preset: string };
-
-/** What the operator chose when saving a cue as a preset (`save_preset`). */
-export interface PresetDraft {
-  /** The preset of the library this one replaces (its revision goes up); absent: a new preset. */
-  replace?: string | null;
-  /** An existing category of the library. */
-  category?: string | null;
-  /** A category to add for it (instead of `category`); its id comes from the English (else first) name. */
-  new_category?: LocalizedText | null;
-  /** May use the parameters' placeholders (`{id}`); the cue's own title is not kept. */
-  title: LocalizedText;
-  description?: LocalizedText;
-  keywords?: Record<string, string[]>;
-  params?: ParamDraft[];
-}
-
-/** A parameter, and the values of the cue it stands for (none: used in the title only). Its default should be the
- * cue's value, so a linked cue matches its preset. */
-export type ParamDraft = LibraryParam & { targets: ParamTarget[] };
-
-/** A value of the cue by its JSON pointer into the cue as the show has it (`/messages/0/args/1/int`); with `segment`,
- * that part of a slash-separated text (an OSC address `/ch/05/mix/on` has the parts 1–4; "05" keeps two digits). */
-export interface ParamTarget {
-  pointer: string;
-  segment?: number | null;
-}
 
 export type ParamProblem =
   | { kind: 'range' }
@@ -1631,87 +1072,15 @@ export type PresetCueProblem =
   | { kind: 'outside_target' }
   | { kind: 'unknown_device'; device: string };
 
-/** A cue made from a preset compared with the preset installed now. Only for reset and update: the cue plays the same
- * either way. */
-export type PresetState =
-  /** The library or the preset is not installed on this machine. */
-  | { status: 'missing' }
-  /** The preset does not take the cue's parameters any more. */
-  | { status: 'broken'; library: LocalizedText; title: LocalizedText; error: LibraryError }
-  | {
-      status: 'linked';
-      library: LocalizedText;
-      /** The preset's title with the cue's parameters, by language. */
-      title: LocalizedText;
-      /** Fields (keys of the cue, its type's fields included) that differ from what the preset makes now. */
-      modified: string[];
-      /** The installed preset's revision when it is newer than the cue's: `reset_to_preset` updates. */
-      update: number | null;
-    };
-
-export interface PresetKey {
-  library: string;
-  preset: string;
-}
-
-export interface LibrarySummary {
-  /** null for a file that cannot be read (`error`). */
-  id: string | null;
-  /** Bundled ones come with the program: they can be disabled, not removed. */
-  source: 'bundled' | 'installed';
-  file: string;
-  error: LibraryError | null;
-  name: LocalizedText;
-  description: LocalizedText;
-  author: string;
-  homepage: string;
-  revision: number;
-  presets: number;
-  languages: string[];
-  /** Offered when adding cues. */
-  enabled: boolean;
-  /** The one in use among files with the same id (newest revision; the installed one of equal ones). */
-  active: boolean;
-  /** One of the operator's own libraries (made on this machine): it can be edited (`saveLibrary`, `save_preset`). */
-  own: boolean;
-}
-
-export interface LibrariesView {
-  libraries: LibrarySummary[];
-  prefs: {
-    /** Libraries not offered when adding cues (cues from them still reset and update). */
-    disabled: string[];
-    /** Most recent first, at most 20. */
-    recent: PresetKey[];
-    favorites: PresetKey[];
-    /** The operator's own libraries. */
-    own: string[];
-  };
-  /** Folder of installed libraries; null without a config folder. */
-  folder: string | null;
-}
-
 /** The language setting and what it resolves to; the language in use is always one of the offered. */
 export interface LanguageInfo {
-  /** "auto" or a language code, as in `LocalSettings.language`. */
+  /** "auto" or a language code, as in the host's setting `language`. */
   setting: string;
   resolved: string;
 }
 
-// Edits sent and not answered yet. Tauri runs async commands concurrently, so a save sent right after an edit (Ctrl+S
-// committing the field being typed in) could reach the backend first: it would save without the edit, and its show
-// event would bring back the old value. Saves wait for these.
-const pendingEdits = new Set<Promise<Revision | undefined>>();
-
-function trackEdit(promise: Promise<Revision>): Promise<Revision> {
-  const done = promise.catch(() => undefined);
-  pendingEdits.add(done);
-  void done.then(() => pendingEdits.delete(done));
-  return promise;
-}
-
 export const api = {
-  /** The language setting and the language in use; works without a show (start screen). */
+  /** The language setting and the language in use; works without a show. */
   getLanguage: () => invoke<LanguageInfo>('get_language'),
   /** Also sends the current `state` event first; listen to it before calling (on start, after a reload). */
   getShow: () => invoke<ShowEvent>('get_show'),
@@ -1719,36 +1088,25 @@ export const api = {
   action: (action: Action) => invoke<void>('action', { action }),
   /** Fire-and-forget: starts, stops or resets a stopwatch of the show (by id). */
   stopwatch: (id: string, action: StopwatchAction) => invoke<void>('stopwatch', { id, action }),
-  edit: (op: EditOp) => trackEdit(invoke<Revision>('edit', { op })),
-  /**
-   * Peak levels (0…1) of `buckets` (at most 200 000) equal slices of a media
-   * file, from the machine's peak cache; a file not cached yet (or changed)
-   * is decoded in the background first.
-   */
-  waveform: (mediaDir: string, file: string, buckets: number) =>
-    invoke<{ duration: number; peaks: number[] }>('waveform', { mediaDir, file, buckets }),
-  /** Remote page only, role `control`: the device's own keys, which replace the host's there; only for the show's
+  /** Role `control`: the device's own keys, which replace the host's there; only for the show's
    * global actions (`REMOTE_ACTIONS` in `src/keys.ts`) and by the rules of `settings.keys`, else refused
    * with the reason. null = the host's again. */
   setOwnKeys: (keys: KeyBinding[] | null) => invoke<void>('set_own_keys', { keys }),
-  /** Remote page only, if the host lets the device preview (`RemoteClient.preview`): a sound cue rendered as the
+  /** If the host lets the device preview (`RemoteClient.preview`): a sound cue rendered as the
    * host's preview plays it (part, level, balance, speed, pitch; no fades, loops or other cues), at most 20 minutes.
-   * Refused while cues run if `RemoteSettings.preview_idle_only`. A new one replaces the device's last. */
+   * Refused while cues run if the host's remote setting `preview_idle_only` is on. A new one replaces the device's last. */
   localPreview: (cue: CueId) => invoke<LocalPreview>('local_preview', { cue }),
-  libraries: () => invoke<LibrariesView>('libraries'),
-  /** The library in use with this id, enabled or not, with all its texts. */
-  library: (id: string) => invoke<Library>('library', { id }),
 };
 
 export const events = {
-  /** The language setting changed (`setSettings`); sent to all windows. */
+  /** The language setting changed on the host. */
   onLanguageChanged: (handler: (info: LanguageInfo) => void): Promise<UnlistenFn> =>
     listen<LanguageInfo>('language_changed', handler),
-  /** To every window after every change; see `ShowEvent`. */
+  /** After every change; see `ShowEvent`. */
   onShow: (handler: (event: ShowEvent) => void): Promise<UnlistenFn> => listen<ShowEvent>('show', handler),
   /** Sent only when the state changed (up to 20 times a second), and with `getShow`. */
   onState: (handler: (state: RuntimeState) => void): Promise<UnlistenFn> => listen<RuntimeState>('state', handler),
-  /** Remote page only: how far the device's preview is rendered. */
+  /** How far the device's preview is rendered. */
   onPreviewProgress: (handler: (progress: PreviewProgress) => void): Promise<UnlistenFn> =>
     listen<PreviewProgress>('preview_progress', handler),
 };

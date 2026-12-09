@@ -189,11 +189,6 @@ const errors: Data<CommandError> = {
   runner_osc_no_address: { device: 'X32' },
   runner_osc_unavailable: {},
   runner_no_midi_output: {},
-  panels_locked: {},
-  panels_not_opened: { panels: ['cues', 'stopwatches'] },
-  keylabels_no_display: {},
-  keylabels_no_layout: {},
-  keylabels_unavailable: {},
 };
 
 const problems: Data<CueProblem> = {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Mounts a component as the app does: inside the tooltip provider (`App.svelte`, `PanelWindow.svelte`).
+  // Mounts a component as the page does: inside the tooltip provider (`RemoteApp.svelte`).
   import type { Component } from 'svelte';
 
   import * as Tooltip from '$lib/components/ui/tooltip';

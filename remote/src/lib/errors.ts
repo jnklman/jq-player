@@ -406,16 +406,6 @@ function layerText(e: LayerMessage): string {
       return t('error.runner_osc_unavailable');
     case 'runner_no_midi_output':
       return t('error.runner_no_midi_output');
-    case 'panels_locked':
-      return t('error.panels_locked');
-    case 'panels_not_opened':
-      return t('error.panels_not_opened', { panels: e.panels.join(', ') });
-    case 'keylabels_no_display':
-      return t('error.keylabels_no_display');
-    case 'keylabels_no_layout':
-      return t('error.keylabels_no_layout');
-    case 'keylabels_unavailable':
-      return t('error.keylabels_unavailable');
     default:
       // A kind this UI does not know yet (a newer backend): its data says the most.
       return JSON.stringify(e);

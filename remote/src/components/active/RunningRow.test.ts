@@ -13,7 +13,7 @@ const fill = (container: HTMLElement) => container.querySelector<HTMLElement>('[
 
 describe('RunningRow', () => {
   it('fills the bar with the silence between two loop passes', async () => {
-    await loadShow(view([sound('s', { loop: 3, loop_delay: 2 })]), runtime());
+    await loadShow(view([sound('s', { loop: 3 })]), runtime());
     const pass = { pass: 1, count: 3, vamp: null };
     const playing = active('s', { progress: 0.5, pass, looping: true });
     const first = await renderUi(RunningRow, { running: playing });
