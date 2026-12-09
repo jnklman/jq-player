@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 pub struct Detail(Value);
 
 impl Detail {
-    /// A message of `kind` with `data` (see [`detail!`](crate::detail)).
+    /// A message of `kind` with `data` (see [`detail!`](macro@crate::detail)).
     pub fn new(kind: &str, data: Vec<(&str, Value)>) -> Self {
         let mut map = Map::new();
         map.insert("kind".into(), kind.into());
@@ -50,7 +50,7 @@ impl Detail {
     }
 }
 
-/// A value of a [`detail!`](crate::detail) field.
+/// A value of a [`detail!`](macro@crate::detail) field.
 pub fn value(value: impl Serialize) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }

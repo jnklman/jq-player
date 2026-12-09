@@ -522,7 +522,7 @@ pub struct CueInfo {
     pub loudness: Vec<Option<FileLoudness>>,
     /// Some file is still being measured.
     pub measuring: bool,
-    /// A stored normalization offset is more than [`STALE_OFFSET`] dB off
+    /// A stored normalization offset is more than `STALE_OFFSET` dB off
     /// what the file needs now (it changed, or the target did).
     pub normalize_stale: bool,
     /// A go-to cue's target was deleted or is no longer at the top level;
@@ -1426,7 +1426,7 @@ impl Session {
 
     /// Applies and saves machine settings. A changed audio device is opened
     /// again, which is refused while cues run; a failed or lost one is tried
-    /// again only while none run (see [`audio_reopen`]). The layout is left
+    /// again only while none run (see `audio_reopen`). The layout is left
     /// as it is: only `set_layout` changes it.
     pub fn set_settings(
         &mut self,

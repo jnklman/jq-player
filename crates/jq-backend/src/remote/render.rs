@@ -7,7 +7,7 @@
 //! the cue's rate), so the WAV is served while it is rendered; a request
 //! for a part not rendered yet waits for it; the device hears how far it got
 //! ([`Report`]). Rendering runs on a thread of its own, one preview at a
-//! time, as fast as it goes while no cue runs and else at most [`PACE`]
+//! time, as fast as it goes while no cue runs and else at most `PACE`
 //! times faster than real time, and reads the file itself: the show's
 //! buffers, its streams and its audio thread are never touched. A rendering goes into a file of its own
 //! in a folder of the app's cache (about 11 MB a minute), not into memory;
@@ -265,7 +265,7 @@ impl Previews {
 
     /// Opens the file of `sound` and queues its rendering for device
     /// `client`, replacing the device's last preview; `paced` (cues run): at
-    /// most [`PACE`] times real time. Reads the disk: call it off the async
+    /// most `PACE` times real time. Reads the disk: call it off the async
     /// runtime.
     pub fn start(&self, client: &str, sound: PreviewSound, paced: bool) -> Result<Arc<Render>, Error> {
         let buffer = Arc::new(jq_media::load(&sound.path, RATE).map_err(|e| e.detail())?);
