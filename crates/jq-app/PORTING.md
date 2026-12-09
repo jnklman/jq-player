@@ -83,8 +83,8 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
   apply in the desktop app (its windows are at least 900 px wide; they serve narrow web pages); no "Use host keys" in
   the remote tab (on purpose); no native fallback question when the UI hangs on quitting (the UI and quitting run on
   the same thread, so a hang stops both; the Tauri app asks natively when its WebView hangs); no error boundary (a
-  panic ends the process — native code must not panic); the red edge without keyboard focus is square on Linux (the
-  window draws no rounded edge of its own there).
+  panic ends the process — native code must not panic); the window and the red edge without keyboard focus are
+  square on Linux (GPUI cannot clip what the window paints to rounded corners).
 - **Platform/GPUI limits:** keys are matched by their physical key only where the backend tells it (Windows and
   Linux, through the vendored GPUI; not on macOS, nor for input synthesized without a scan code), else by name or
   character as before; GPUI's `opacity` fades layers separately (follow rows,

@@ -290,7 +290,10 @@ pub fn style_components(cx: &mut App) {
         colors.warning = paint(color::FADE);
         colors.switch = paint(color::LINE_STRONG);
         colors.window_border = paint(color::LINE_STRONG);
-        theme.window_radius = px(10.0);
+        // The window's frame (drawn by gpui-component only on Linux, with client-side decorations) is square: GPUI clips
+        // to rectangles, so whatever paints into a rounded corner (the header, a panel window's rows, the red edge
+        // without keyboard focus) would show past the curve.
+        theme.window_radius = px(0.0);
         // Root's overlays (dialogs, notifications) take the fonts from here. `font_size` stays 16 px: Root makes it
         // the window's rem, which is Tailwind's.
         theme.font_family = font::SANS.into();
