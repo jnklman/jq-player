@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use jq_show::ShowPreset;
 use serde::{Deserialize, Serialize};
 
 use crate::keys::{KeyBinding, default_keys};
@@ -115,6 +116,57 @@ pub struct LocalSettings {
     pub keep_alive_level: f64,
     /// The remote-control server for other devices on the network.
     pub remote: RemoteSettings,
+    /// How the last new show was created: what the next one starts from. Set
+    /// by the backend, not by `set_settings`.
+    pub new_show: NewShowOptions,
+    /// How a show was last saved as a new one; likewise.
+    pub save_as: SaveAsOptions,
+}
+
+/// Where and how a new show is created.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewShowOptions {
+    /// The folder chosen; `None` = none yet.
+    pub dir: Option<PathBuf>,
+    /// The show gets a folder of its own in `dir`, named after it; otherwise
+    /// its file goes directly into `dir`.
+    pub create_folder: bool,
+    /// A new media folder next to the show file; otherwise `media_dir`.
+    pub create_media: bool,
+    /// The existing media folder chosen, kept while a new one is created.
+    pub media_dir: Option<PathBuf>,
+    /// The show's settings.
+    pub show: ShowPreset,
+}
+
+impl Default for NewShowOptions {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            create_folder: true,
+            create_media: true,
+            media_dir: None,
+            show: ShowPreset::default(),
+        }
+    }
+}
+
+/// How a show is saved as a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SaveAsOptions {
+    /// Like [`NewShowOptions::create_folder`].
+    pub create_folder: bool,
+    /// The files the show uses are copied into a media folder of its own;
+    /// otherwise it uses the old show's media folder.
+    pub copy_media: bool,
+}
+
+impl Default for SaveAsOptions {
+    fn default() -> Self {
+        Self { create_folder: true, copy_media: true }
+    }
 }
 
 /// The remote-control server: devices on the network (a tablet at the
@@ -260,6 +312,8 @@ impl Default for LocalSettings {
             keep_alive_signal: false,
             keep_alive_level: -80.0,
             remote: RemoteSettings::default(),
+            new_show: NewShowOptions::default(),
+            save_as: SaveAsOptions::default(),
         }
     }
 }

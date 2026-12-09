@@ -23,8 +23,8 @@ pub use runner::{
     Runner, State, StopwatchState, WaitingState,
 };
 pub use settings::{
-    DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, RemoteSettings,
-    SelectionMode, Startup, WatchMode, WheelMode,
+    DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
+    RemoteSettings, SaveAsOptions, SelectionMode, Startup, WatchMode, WheelMode,
 };
 pub use watch::{MediaWatcher, Stamps};
 

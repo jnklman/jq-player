@@ -76,8 +76,8 @@ mod tests {
 
     #[test]
     fn escapes_are_resolved() {
-        let text = translate_in(Lang::En, "shows.media_text", &[]);
-        assert!(text.contains("\n\n") && !text.contains("\\n"), "{text:?}");
+        let text = translate_in(Lang::En, "header.audio_lost", &[("reason", &"")]);
+        assert!(text.contains('\n') && !text.contains("\\n"), "{text:?}");
         let narrow = entries(Lang::De).iter().any(|(_, text)| text.contains('\u{202f}'));
         assert!(narrow, "the narrow no-break spaces of de.txt arrive as characters");
     }

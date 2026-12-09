@@ -232,6 +232,46 @@ impl Default for Show {
     }
 }
 
+/// The settings a new show can start with: how the show behaves, apart from
+/// its outputs, devices and cues.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShowPreset {
+    pub others: OthersEffect,
+    pub numbering: Numbering,
+    pub level_limits: LevelLimits,
+    pub loudness_target: f64,
+    pub normalize_on_import: bool,
+}
+
+impl Default for ShowPreset {
+    fn default() -> Self {
+        Self::of(&Show::default())
+    }
+}
+
+impl ShowPreset {
+    /// The settings `show` has.
+    pub fn of(show: &Show) -> Self {
+        Self {
+            others: show.others,
+            numbering: show.numbering,
+            level_limits: show.level_limits,
+            loudness_target: show.loudness_target,
+            normalize_on_import: show.normalize_on_import,
+        }
+    }
+
+    /// Gives a new `show` these settings (cues in it are left as they are).
+    pub fn apply(self, show: &mut Show) {
+        show.others = self.others;
+        show.numbering = self.numbering;
+        show.level_limits = self.level_limits;
+        show.loudness_target = self.loudness_target;
+        show.normalize_on_import = self.normalize_on_import;
+    }
+}
+
 impl Show {
     /// The cue with `id`, also inside groups.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {

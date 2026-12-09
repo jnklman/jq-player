@@ -12,8 +12,16 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- A new show is set up in a dialog: its name and folder, whether it gets a subfolder of its own, a new or an
+  existing media folder, and under "More settings" those of the show menu (effect on other cues, cue numbers,
+  level limits, normalization). The next new show starts from the same choices.
+
 ### Changed
 
+- "Save as" asks for everything in one dialog: the name and folder, whether the copy gets a subfolder of its
+  own (it can now also go directly into the chosen folder) and whether the media are copied or linked.
 - Progress bars move smoothly instead of in small steps.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
 

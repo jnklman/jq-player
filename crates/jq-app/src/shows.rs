@@ -14,7 +14,8 @@ use std::time::Duration;
 use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::{CloseCheck, Request};
 use jq_backend::error::{AppError, Error};
-use jq_backend::save_as::{MediaChoice, save_as};
+use jq_backend::save_as::save_as;
+use jq_core::{NewShowOptions, SaveAsOptions};
 use jq_show::SHOW_FILE_EXTENSION;
 
 use crate::dialogs::question::{Answer, Ask};
@@ -91,18 +92,6 @@ pub fn shows_dir(path: &str) -> Option<PathBuf> {
 
 fn store_shows_dir(store: &Entity<Store>, cx: &App) -> Option<PathBuf> {
     store.read(cx).show.as_ref().and_then(|show| shows_dir(&show.view.path))
-}
-
-/// The show's name for a path chosen in a save dialog: its file name without a show file's extension.
-pub fn show_name(path: &Path) -> String {
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let suffix = format!(".{SHOW_FILE_EXTENSION}");
-    match name.len().checked_sub(suffix.len()) {
-        Some(cut) if name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(&suffix) => {
-            name[..cut].to_owned()
-        }
-        _ => name,
-    }
 }
 
 /// Runs `task` unless another one is under way (`exclusive`), so a slow load cannot be started twice. What is typed
@@ -210,111 +199,48 @@ pub fn open_show_file(store: &Entity<Store>, path: PathBuf, window: &mut Window,
     });
 }
 
-/// Picks a folder with the system's picker and creates the show `name` in a show folder of its own there
-/// (`create_folder`) or directly there (the start screen).
-pub fn new_show(store: &Entity<Store>, name: String, create_folder: bool, window: &mut Window, cx: &mut App) {
-    exclusive(store, window, cx, |window, cx| {
-        let title = if create_folder { t!("shows.pick_dir_folder") } else { t!("shows.pick_dir_files") };
-        let pick = Pick { title: Some(title), filter: None, start: store_shows_dir(store, cx) };
-        let chosen = pick::folder(store, pick, window, cx);
+/// Creates the show `name` as `options` say, in place of the open show.
+pub fn create_show(
+    store: &Entity<Store>,
+    name: String,
+    options: NewShowOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    exclusive(store, window, cx, |_, cx| {
+        let new = load(store, move |reply| Request::New {
+            name: name.clone(),
+            options: Box::new(options.clone()),
+            reply,
+        });
         let store = store.clone();
-        cx.spawn(async move |cx| {
-            let Some(dir) = chosen.await else {
-                return;
-            };
-            let new = load(&store, move |reply| Request::New {
-                dir: dir.clone(),
-                name: name.clone(),
-                create_folder,
-                reply,
-            });
-            replace_show(store, new, cx).await;
-        })
+        cx.spawn(async move |cx| replace_show(store, new, cx).await)
     });
 }
 
-/// Asks for the new show's place and name in one save dialog, then whether it gets a show folder of its own, and
-/// creates it in place of the open show.
-pub fn create_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
-    exclusive(store, window, cx, |window, cx| {
-        let start = store_shows_dir(store, cx);
-        let pick = Pick { title: Some(t!("shows.new_title")), filter: None, start };
-        let chosen = pick::save(store, pick, t!("shows.new_name"), window, cx);
-        let store = store.clone();
-        cx.spawn(async move |cx| {
-            let Some(path) = chosen.await else {
-                return;
-            };
-            let ask = Ask {
-                title: t!("shows.new_title"),
-                text: t!("shows.new_where"),
-                answers: vec![
-                    Answer::new(t!("common.cancel")),
-                    Answer::new(t!("shows.new_here")),
-                    Answer::focused(t!("shows.new_folder")),
-                ],
-                escape: Some(0),
-            };
-            let create_folder = match store.update(cx, |store, cx| store.ask(ask, cx)).await {
-                Some(1) => false,
-                Some(2) => true,
-                _ => return,
-            };
-            let (dir, name) = (path.parent().map(Path::to_path_buf).unwrap_or_default(), show_name(&path));
-            let new = load(&store, move |reply| Request::New {
-                dir: dir.clone(),
-                name: name.clone(),
-                create_folder,
-                reply,
-            });
-            replace_show(store, new, cx).await;
-        })
-    });
-}
-
-/// Saves the open show in a new show folder, asked for like a new show, after asking whether its media are copied along
-/// or the current media folder is linked. Not in show mode.
-pub fn save_show_as(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
-    let Some(show) = store.read(cx).show.as_ref() else {
-        return;
-    };
-    if show.view.settings.show_mode {
+/// Saves the open show as the new show `name` in `dir`, as `options` say, and goes on there. Not in show mode.
+pub fn save_show_as(
+    store: &Entity<Store>,
+    dir: PathBuf,
+    name: String,
+    options: SaveAsOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if store.read(cx).show.as_ref().is_none_or(|show| show.view.settings.show_mode) {
         return;
     }
-    let suggested = t!("shows.copy_name", name = show.view.name.clone());
-    exclusive(store, window, cx, |window, cx| {
-        let start = store_shows_dir(store, cx);
-        let pick = Pick { title: Some(t!("shows.save_as_title")), filter: None, start };
-        let chosen = pick::save(store, pick, suggested, window, cx);
+    exclusive(store, window, cx, |_, cx| {
+        let backend = store.update(cx, |store, cx| {
+            store.saving_as = true;
+            cx.notify();
+            store.backend().clone()
+        });
+        // Copying may take long: off the UI thread.
+        let saving = cx.background_executor().spawn(async move { save_as(&backend, &dir, &name, options) });
         let store = store.clone();
         cx.spawn(async move |cx| {
-            let Some(path) = chosen.await else {
-                return;
-            };
-            let ask = Ask {
-                title: t!("shows.media_title"),
-                text: t!("shows.media_text"),
-                answers: vec![
-                    Answer::new(t!("common.cancel")),
-                    Answer::new(t!("shows.media_link")),
-                    Answer::focused(t!("shows.media_copy")),
-                ],
-                escape: Some(0),
-            };
-            let media = match store.update(cx, |store, cx| store.ask(ask, cx)).await {
-                Some(1) => MediaChoice::Link,
-                Some(2) => MediaChoice::Copy,
-                _ => return,
-            };
-            let (dir, name) = (path.parent().map(Path::to_path_buf).unwrap_or_default(), show_name(&path));
-            let backend = store.update(cx, |store, cx| {
-                store.saving_as = true;
-                cx.notify();
-                store.backend().clone()
-            });
-            // Copying may take long: off the UI thread.
-            let saved =
-                cx.background_executor().spawn(async move { save_as(&backend, &dir, &name, media) }).await;
+            let saved = saving.await;
             store.update(cx, |store, cx| {
                 store.saving_as = false;
                 if let Err(e) = saved {
@@ -403,15 +329,6 @@ mod tests {
         assert_eq!(shows_dir("/shows/Hamlet/Hamlet.jqshow"), Some(PathBuf::from("/shows")));
         assert_eq!(shows_dir("/shows/Hamlet/old.jqshow"), Some(PathBuf::from("/shows/Hamlet")));
         assert_eq!(shows_dir(""), None);
-    }
-
-    #[test]
-    fn a_new_show_is_named_after_the_chosen_file_without_its_extension() {
-        assert_eq!(show_name(Path::new("/shows/Hamlet")), "Hamlet");
-        assert_eq!(show_name(Path::new("/shows/Hamlet.jqshow")), "Hamlet");
-        assert_eq!(show_name(Path::new("/shows/Hamlet.JQSHOW")), "Hamlet");
-        assert_eq!(show_name(Path::new("/shows/Hamlet 2.0")), "Hamlet 2.0");
-        assert_eq!(show_name(Path::new("/shows/Ü.jqshow")), "Ü");
     }
 
     #[test]

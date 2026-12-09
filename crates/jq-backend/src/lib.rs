@@ -12,6 +12,7 @@ pub mod error;
 pub mod jobs;
 pub mod language;
 pub mod library;
+pub mod new_show;
 pub mod remote;
 pub mod save_as;
 pub mod session;

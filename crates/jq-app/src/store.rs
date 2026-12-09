@@ -11,7 +11,7 @@ use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
-use jq_core::{Action, SelectionMode};
+use jq_core::{Action, NewShowOptions, SelectionMode};
 use jq_show::CueId;
 
 use crate::bridge::Inbox;
@@ -64,6 +64,9 @@ pub struct Store {
     pub quitting: bool,
     /// The show the start screen offers to open (`startup_show`); taken when it asks.
     pub startup_offer: Option<std::path::PathBuf>,
+    /// How the last new show was created, as the program started; once a show is open its settings say it
+    /// ([`Store::new_show_options`]).
+    pub new_show: NewShowOptions,
     /// A cue library file to show to be installed (`ui.libraryImport`), taken by its dialog
     /// ([`DialogKind::LibraryImport`]).
     pub library_import: Option<std::path::PathBuf>,
@@ -135,6 +138,7 @@ impl Store {
             saving_as: false,
             quitting: false,
             startup_offer: None,
+            new_show: NewShowOptions::default(),
             library_import: None,
             writer: None,
             libraries: None,
@@ -537,6 +541,11 @@ impl Store {
     pub fn import_library(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         self.library_import = Some(path);
         self.open_dialog(DialogKind::LibraryImport, cx);
+    }
+
+    /// What a new show starts from: how the last one was created.
+    pub fn new_show_options(&self) -> NewShowOptions {
+        self.show.as_ref().map_or(&self.new_show, |show| &show.view.settings.new_show).clone()
     }
 
     /// Opens a dialog (`ui.*Open = true`).

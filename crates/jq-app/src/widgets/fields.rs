@@ -192,57 +192,12 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
     let chosen =
         choices.iter().find(|choice| Some(&choice.value) == value).map(|choice| choice.label.clone());
     let placeholder = chosen.is_none().then_some(placeholder);
-    let trigger = Button::new(id)
-        .custom(
-            Colors::new()
-                // Also the border, which the hover keeps.
-                .color(rgb(color::INPUT).into())
-                .foreground(rgb(if disabled { color::FG_2 } else { color::FOREGROUND }).into())
-                .hover(rgb(color::BACKGROUND).into())
-                .active(rgb(color::BACKGROUND).into()),
-        )
-        .accessibility_label(name.clone())
-        .disabled(disabled)
-        .field()
-        .h_auto()
-        .min_h(space(8.0))
-        .w_full()
+    let shown = div()
         .min_w_0()
-        .p_0()
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(rgb(color::INPUT))
-        // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
-        // is set here, so the trigger looks the same hovered or not (no `hover:` in `SimpleSelect`).
-        .bg(rgb(color::BACKGROUND))
-        .font_weight(gpui_kit::FontWeight::NORMAL)
-        .cursor_pointer()
-        .child(
-            div()
-                .flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .justify_between()
-                .gap(space(1.5))
-                .pl(space(2.5))
-                .pr(space(2.0))
-                .text(text::SM)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .when(placeholder.is_some(), |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
-                        .child(chosen.or(placeholder).unwrap_or_default()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .text_color(rgb(color::MUTED_FOREGROUND))
-                        .child(icon(Icon::CaretDown, px(14.0))),
-                ),
-        );
+        .truncate()
+        .when(placeholder.is_some(), |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+        .child(chosen.or(placeholder).unwrap_or_default());
+    let trigger = field_button(id, name.clone(), disabled, shown, icon(Icon::CaretDown, px(14.0)));
     let value = value.cloned();
     let on_change = Rc::new(on_change);
     trigger
@@ -270,6 +225,79 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
         })
         .stretch()
         .fit_trigger()
+}
+
+/// A button in the app's field box: `shown` at its left, `glyph` in `muted_foreground` at its right; disabled in
+/// `fg_2`.
+fn field_button(
+    id: impl Into<ElementId>,
+    name: SharedString,
+    disabled: bool,
+    shown: Div,
+    glyph: impl IntoElement,
+) -> Button {
+    Button::new(id)
+        .custom(
+            Colors::new()
+                // Also the border, which the hover keeps.
+                .color(rgb(color::INPUT).into())
+                .foreground(rgb(if disabled { color::FG_2 } else { color::FOREGROUND }).into())
+                .hover(rgb(color::BACKGROUND).into())
+                .active(rgb(color::BACKGROUND).into()),
+        )
+        .accessibility_label(name)
+        .disabled(disabled)
+        .field()
+        .h_auto()
+        .min_h(space(8.0))
+        .w_full()
+        .min_w_0()
+        .p_0()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(rgb(color::INPUT))
+        // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
+        // is set here, so the button looks the same hovered or not (no `hover:` in `SimpleSelect`).
+        .bg(rgb(color::BACKGROUND))
+        .font_weight(gpui_kit::FontWeight::NORMAL)
+        .cursor_pointer()
+        .child(
+            div()
+                .flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .gap(space(1.5))
+                .pl(space(2.5))
+                .pr(space(2.0))
+                .text(text::SM)
+                .child(shown)
+                .child(div().flex().flex_none().text_color(rgb(color::MUTED_FOREGROUND)).child(glyph)),
+        )
+}
+
+/// A folder to choose: its path in the field box, cut off at its start where it has no room, a folder at its right;
+/// without one "Choose folder …" in `muted_foreground`. The caller makes a click open the picker. `name` is what the
+/// folder is for; its accessible name says the path too.
+pub fn folder_input(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    dir: Option<&std::path::Path>,
+) -> Button {
+    let path = dir.map(|dir| dir.display().to_string());
+    let name: SharedString = match &path {
+        Some(path) => format!("{}: {path}", name.into()).into(),
+        None => name.into(),
+    };
+    let shown = div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .when(path.is_none(), |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+        .child(path.unwrap_or_else(|| t!("input.choose_folder")));
+    field_button(id, name, false, shown, icon(Icon::FolderOpen, px(16.0)))
 }
 
 /// The box of a text input, the app's field box: at least `space(8)` high and full width, [`radius::LG`], bordered in

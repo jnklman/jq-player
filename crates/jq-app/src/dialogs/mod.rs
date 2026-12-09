@@ -9,6 +9,7 @@ pub mod edit;
 pub mod group;
 pub mod leave;
 pub mod library;
+pub mod new_show;
 pub mod outputs;
 pub mod question;
 pub mod recovery;
@@ -31,6 +32,7 @@ use library::LibraryDialog;
 use library::editor::LibraryEditorDialog;
 use library::import::LibraryImportDialog;
 use library::save_preset::SavePresetDialog;
+use new_show::{NewShowDialog, SaveAsDialog};
 use outputs::OutputsDialog;
 use recovery::RecoveryDialog;
 use relink::RelinkDialog;
@@ -43,6 +45,10 @@ use waveform::WaveformDialog;
 pub enum DialogKind {
     /// `AboutDialog` (`ui.aboutOpen`), also without a show.
     About,
+    /// Creates a show, also without one open; not while a show is being opened.
+    NewShow,
+    /// Saves the show as a new one; not in show mode nor while a show is being opened.
+    SaveAs,
     /// `Settings` (`ui.settingsOpen`), at a tab or the first.
     Settings(Option<SettingsTab>),
     /// `OutputsDialog` (`ui.outputsOpen`).
@@ -142,7 +148,8 @@ pub fn ask_recovery(store: &Entity<Store>, host: &Entity<DialogHost>, window: &m
     host.update(cx, |host, cx| host.open(view, window, cx));
 }
 
-/// Opens the dialog `kind` on `host`, unless it is open already or (but About and a library to install) no show is.
+/// Opens the dialog `kind` on `host`, unless it is open already or (but About, a new show and a library to
+/// install) no show is.
 pub fn open(
     kind: DialogKind,
     store: &Entity<Store>,
@@ -150,7 +157,7 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let without_show = matches!(kind, DialogKind::About | DialogKind::LibraryImport);
+    let without_show = matches!(kind, DialogKind::About | DialogKind::NewShow | DialogKind::LibraryImport);
     if !without_show && store.read(cx).show.is_none() {
         return;
     }
@@ -160,6 +167,22 @@ pub fn open(
                 return;
             }
             let view = cx.new(|cx| AboutDialog::new(store.clone(), window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::NewShow => {
+            if host.read(cx).shows::<NewShowDialog>() || store.read(cx).opening {
+                return;
+            }
+            let view = cx.new(|cx| NewShowDialog::new(store.clone(), window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::SaveAs => {
+            let now = store.read(cx);
+            let locked = now.show.as_ref().is_some_and(|show| show.view.settings.show_mode);
+            if host.read(cx).shows::<SaveAsDialog>() || now.opening || locked {
+                return;
+            }
+            let view = cx.new(|cx| SaveAsDialog::new(store.clone(), window, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Settings(tab) => {

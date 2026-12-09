@@ -104,57 +104,60 @@ impl ShowFile {
         crate::paths::resolve(self.dir(), &self.show.media_root)
     }
 
-    /// Creates a show in `<dir>/<name>/` or directly in `dir`, with an empty
-    /// media folder. The initial file name uses `name`; later renames only
-    /// change the display name stored in the show.
-    pub fn create(dir: &Path, name: &str, create_folder: bool) -> Result<Self, ShowFileError> {
-        let name = name.trim();
-        if !valid_folder_name(name) {
-            return Err(ShowFileError::InvalidName(name.into()));
-        }
-        let folder = if create_folder { dir.join(name) } else { dir.to_owned() };
+    /// Saves the new `show` in `<dir>/<name>/` (`create_folder`) or directly
+    /// in `dir`, the initial file name being its name; later renames only
+    /// change the display name stored in the show. `create_media` creates its
+    /// media folder, which must not exist yet; otherwise it uses the one its
+    /// `media_root` names. On failure nothing is left behind.
+    pub fn create(
+        dir: &Path,
+        mut show: Show,
+        create_folder: bool,
+        create_media: bool,
+    ) -> Result<Self, ShowFileError> {
+        show.name = show.name.trim().to_owned();
         let path = if create_folder {
-            named_path(&folder)
+            Self::create_folder(dir, &show.name)?
         } else {
-            dir.join(format!("{name}.{SHOW_FILE_EXTENSION}"))
+            Self::path_in(dir, &show.name)?
         };
-        let media_dir = folder.join("media");
-        if create_folder {
-            match fs::create_dir(&folder) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    return Err(ShowFileError::Exists(folder));
-                }
-                Err(source) => return Err(ShowFileError::Io { path: folder, source }),
-                Ok(()) => {}
-            }
-        }
-        if path.exists() {
+        let file = Self { path, show };
+        if let Err(error) = file.write_new(create_media) {
             if create_folder {
-                let _ = fs::remove_dir(&folder);
+                let _ = fs::remove_dir(file.dir());
             }
-            return Err(ShowFileError::Exists(path));
+            return Err(error);
         }
-        if let Err(source) = fs::create_dir(&media_dir) {
-            if create_folder {
-                let _ = fs::remove_dir(&folder);
-            }
+        Ok(file)
+    }
+
+    /// Creates the media folder (`create_media`) and saves the show; if that
+    /// fails, the folder goes again.
+    fn write_new(&self, create_media: bool) -> Result<(), ShowFileError> {
+        let media_dir = self.media_dir();
+        if create_media && let Err(source) = fs::create_dir(&media_dir) {
             return Err(if source.kind() == std::io::ErrorKind::AlreadyExists {
                 ShowFileError::Exists(media_dir)
             } else {
                 ShowFileError::Io { path: media_dir, source }
             });
         }
-        let show = Show { name: name.into(), ..Show::default() };
-        let file = Self { path, show };
-        if let Err(error) = file.save() {
-            if create_folder {
-                let _ = fs::remove_dir_all(&folder);
-            } else {
+        self.save().inspect_err(|_| {
+            if create_media {
                 let _ = fs::remove_dir(&media_dir);
             }
-            return Err(error);
+        })
+    }
+
+    /// The path of a new show file `name` directly in `dir`. Refuses a name
+    /// that is taken.
+    pub fn path_in(dir: &Path, name: &str) -> Result<PathBuf, ShowFileError> {
+        let name = name.trim();
+        if !valid_folder_name(name) {
+            return Err(ShowFileError::InvalidName(name.into()));
         }
-        Ok(file)
+        let path = dir.join(format!("{name}.{SHOW_FILE_EXTENSION}"));
+        if path.exists() { Err(ShowFileError::Exists(path)) } else { Ok(path) }
     }
 
     /// Creates the empty show folder `<dir>/<name>/` for saving a show
@@ -248,6 +251,11 @@ mod tests {
     use crate::model::*;
     use crate::paths::tests::tempdir;
 
+    /// A new show `name` with a media folder of its own.
+    fn create(dir: &Path, name: &str, create_folder: bool) -> Result<ShowFile, ShowFileError> {
+        ShowFile::create(dir, Show { name: name.into(), ..Show::default() }, create_folder, true)
+    }
+
     #[test]
     fn write_atomic_leaves_no_temp_files_and_replaces() {
         let dir = tempdir("atomic");
@@ -266,7 +274,7 @@ mod tests {
     #[test]
     fn changing_display_name_keeps_file_and_folder_paths() {
         let dir = tempdir("rename");
-        let mut file = ShowFile::create(&dir, "Alt", true).unwrap();
+        let mut file = create(&dir, "Alt", true).unwrap();
         fs::write(file.media_dir().join("a.wav"), b"x").unwrap();
         file.write_autosave(&file.show).unwrap();
         file.show.name = "Neu".into();
@@ -282,18 +290,38 @@ mod tests {
     #[test]
     fn creates_show_in_folder_or_selected_directory() {
         let dir = tempdir("create-show");
-        let folder_show = ShowFile::create(&dir, "Show", true).unwrap();
+        let folder_show = create(&dir, "Show", true).unwrap();
         assert_eq!(folder_show.path, dir.join("Show/Show.jqshow"));
         assert_eq!(folder_show.show.name, "Show");
         assert!(folder_show.media_dir().is_dir());
-        assert!(matches!(ShowFile::create(&dir, "Show", true), Err(ShowFileError::Exists(_))));
+        assert!(matches!(create(&dir, "Show", true), Err(ShowFileError::Exists(_))));
 
         let direct = dir.join("Direkt");
         fs::create_dir(&direct).unwrap();
-        let direct_show = ShowFile::create(&direct, "Name", false).unwrap();
+        let direct_show = create(&direct, "Name", false).unwrap();
         assert_eq!(direct_show.path, direct.join("Name.jqshow"));
         assert_eq!(direct_show.media_dir(), direct.join("media"));
         assert_eq!(ShowFile::load(&direct_show.path).unwrap().show.name, "Name");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_show_can_use_an_existing_media_folder() {
+        let dir = tempdir("create-existing-media");
+        let sounds = dir.join("sounds");
+        fs::create_dir(&sounds).unwrap();
+        let show = |name: &str, media_root: &str| Show {
+            name: name.into(),
+            media_root: media_root.into(),
+            ..Show::default()
+        };
+        let direct = ShowFile::create(&dir, show("A", "sounds"), false, false).unwrap();
+        assert_eq!(direct.media_dir(), sounds);
+        assert!(!dir.join("media").exists());
+        let absolute = sounds.to_str().unwrap().replace('\\', "/");
+        let own = ShowFile::create(&dir, show("B", &absolute), true, false).unwrap();
+        assert_eq!(own.path, dir.join("B/B.jqshow"));
+        assert!(!dir.join("B/media").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -321,7 +349,7 @@ mod tests {
     #[test]
     fn autosave_is_offered_only_when_newer_and_different() {
         let dir = tempdir("autosave");
-        let mut file = ShowFile::create(&dir, "Show", true).unwrap();
+        let mut file = create(&dir, "Show", true).unwrap();
         assert!(file.load_autosave().unwrap().is_none());
 
         let mut changed = file.show.clone();
@@ -687,7 +715,7 @@ mod tests {
     #[test]
     fn create_save_load() {
         let dir = tempdir("file");
-        let mut file = ShowFile::create(&dir, "Meine-Show", true).unwrap();
+        let mut file = create(&dir, "Meine-Show", true).unwrap();
         assert!(dir.join("Meine-Show/media").is_dir());
         file.show.cues.push(Cue::new(CueKind::Sound(SoundCue::new("a.wav"))));
         file.save().unwrap();
@@ -737,7 +765,7 @@ mod tests {
             ShowError::FileTooNew { path: shown, found: 99, current: VERSION }
         );
         assert_eq!(
-            error(ShowFile::create(&dir, "a/b", true).unwrap_err()),
+            error(create(&dir, "a/b", true).unwrap_err()),
             ShowError::InvalidName { name: "a/b".into() }
         );
         fs::remove_dir_all(dir).unwrap();
@@ -746,12 +774,12 @@ mod tests {
     #[test]
     fn a_second_show_in_the_same_folder_is_refused() {
         let dir = tempdir("same-folder");
-        let first = ShowFile::create(&dir, "Eins", false).unwrap();
-        let again = ShowFile::create(&dir, "Eins", false).unwrap_err();
+        let first = create(&dir, "Eins", false).unwrap();
+        let again = create(&dir, "Eins", false).unwrap_err();
         assert!(matches!(&again, ShowFileError::Exists(p) if *p == first.path));
         // Its media folder is taken by the first show.
         assert!(matches!(
-            ShowFile::create(&dir, "Zwei", false),
+            create(&dir, "Zwei", false),
             Err(ShowFileError::Exists(p)) if p == dir.join("media")
         ));
         assert!(!dir.join("Zwei.jqshow").exists(), "nothing is left behind");

@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use jq_core::{Action, LocalSettings, Notice, PeakCache, SelectionMode, Startup, State};
+use jq_core::{
+    Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
+};
 use jq_show::{Cue, CueId, LevelLimits, ShowFile, StopwatchAction};
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -18,7 +20,9 @@ use crate::channel::Backend;
 use crate::error::{AppError, Error};
 use crate::language::{self, LanguageInfo};
 use crate::library;
+use crate::new_show;
 use crate::remote::{Hub, Remote};
+use crate::save_as::Prepared;
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView};
 use crate::writer::{Key, Writer};
 
@@ -98,10 +102,10 @@ pub type Reply<T = serde_json::Value> = Sender<Result<T, Error>>;
 
 pub enum Request {
     Open(PathBuf, Reply),
+    /// Creates a show and opens it; `options` are remembered for the next one.
     New {
-        dir: PathBuf,
         name: String,
-        create_folder: bool,
+        options: Box<NewShowOptions>,
         reply: Reply,
     },
     Save(Reply),
@@ -123,14 +127,11 @@ pub enum Request {
     /// The media folder and the stored paths to copy for "save as"
     /// (see [`Session::save_as_plan`]).
     SaveAsPlan(Sender<Result<(PathBuf, Vec<String>), Error>>),
-    /// Goes on in a new show folder (see [`Session::save_as`]); `warnings`
-    /// from preparing it are shown once it worked.
+    /// Goes on as a new show (see [`Session::save_as`]), prepared as
+    /// `options` say, which are remembered for the next time.
     SaveAs {
-        path: PathBuf,
-        media_root: String,
-        /// The files copied into the new media folder (`None`: linked).
-        copied: Option<Vec<String>>,
-        warnings: Vec<Notice>,
+        prepared: Prepared,
+        options: SaveAsOptions,
         reply: Reply,
     },
     /// Restore (`true`) or discard the autosave found on opening.
@@ -340,9 +341,12 @@ fn handle<S: EventSink>(
             });
             let _ = reply.send(result.and_then(|()| publish(out, session)));
         }
-        Request::New { dir, name, create_folder, reply } => {
-            let result = ShowFile::create(&dir, &name, create_folder).map_err(Error::from).map(|file| {
+        Request::New { name, options, reply } => {
+            let result = new_show::create(&name, &options).map(|file| {
                 replace(out, session, file, false, midi_tx, notices);
+                if let Some(s) = session.as_mut() {
+                    s.remember_new_show(*options);
+                }
             });
             let _ = reply.send(result.and_then(|()| publish(out, session)));
         }
@@ -458,13 +462,20 @@ fn handle<S: EventSink>(
                 session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).and_then(Session::save_as_plan),
             );
         }
-        Request::SaveAs { path, media_root, copied, warnings, reply } => {
+        Request::SaveAs { mut prepared, options, reply } => {
+            let warnings = std::mem::take(&mut prepared.warnings);
             let result = match session.as_mut() {
                 Some(s) => s
-                    .save_as(path, media_root, copied.as_deref())
-                    .map(|()| s.remember_path(notices))
+                    .save_as(prepared)
+                    .map(|()| {
+                        s.remember_path(notices);
+                        s.remember_save_as(options);
+                    })
                     .and_then(|()| publish(out, session)),
-                None => no_show(),
+                None => {
+                    prepared.undo();
+                    no_show()
+                }
             };
             if result.is_ok() {
                 notices.extend(warnings);

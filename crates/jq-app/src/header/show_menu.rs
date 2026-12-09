@@ -10,12 +10,12 @@ use crate::widgets::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render,
-    ScrollHandle, SharedString, Subscription, TestSupportExt, Window, div, font, px, rgb,
+    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    ScrollHandle, SharedString, Subscription, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
-use jq_show::{CueId, LevelLimits, Numbering, OthersAction, OthersEffect, OthersScope};
+use jq_show::{CueId, LevelLimits, ShowPreset};
 
 use crate::assets::Icon;
 use crate::cue::cue_label;
@@ -23,28 +23,19 @@ use crate::dialogs::DialogKind;
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
 use crate::model::LevelChanges;
+use crate::show_settings::{Change, SettingsFields, SettingsOwner, heading, section};
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font as fonts, space, text};
+use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Choice, NumberEvent, NumberField, NumberSpec, Tip, TipExt, checkbox, field, ghost, hint, icon, outline,
-    outline_content, popover_panel, primary, scrolling_panel, select, text_input, tracked,
+    Tip, TipExt, checkbox, field, ghost, hint, icon, outline, outline_content, popover_panel, primary,
+    scrolling_panel, text_input,
 };
-
-/// Which number field of the menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Number {
-    Fade,
-    Duck,
-    MinDb,
-    MaxDb,
-    Target,
-}
 
 pub struct ShowMenu {
     store: Entity<Store>,
     focus: FocusHandle,
     name: Entity<InputState>,
-    fields: Vec<(Number, Entity<NumberField>)>,
+    fields: SettingsFields,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -98,11 +89,28 @@ pub fn limits_question(store: &Store, limits: LevelLimits, changes: &LevelChange
     })
 }
 
+impl SettingsOwner for ShowMenu {
+    fn settings(&self, cx: &App) -> Option<ShowPreset> {
+        self.store.read(cx).show.as_ref().map(|show| ShowPreset::of(&show.view.show))
+    }
+
+    fn change(&mut self, change: Change, cx: &mut Context<Self>) {
+        match change {
+            Change::Others(others) => self.edit(EditOp::SetOthers { others }, cx),
+            Change::Numbering(numbering) => self.edit(EditOp::SetNumbering { numbering }, cx),
+            Change::Limits(limits) => self.set_limits(limits, cx),
+            Change::Normalization { target, on_import } => {
+                self.edit(EditOp::SetNormalization { target, on_import }, cx);
+            }
+        }
+    }
+}
+
 impl ShowMenu {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let current = store.read(cx).show.as_ref().map(|show| show.view.name.clone()).unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(current));
-        let mut subscriptions = vec![
+        let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&name, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::PressEnter { .. } => this.rename(cx),
@@ -110,36 +118,7 @@ impl ShowMenu {
                 _ => {}
             }),
         ];
-        let specs = [
-            (
-                Number::Fade,
-                t!("showmenu.fade_secs"),
-                NumberSpec { min: Some(0.0), step: 0.5, ..NumberSpec::default() },
-            ),
-            (
-                Number::Duck,
-                t!("showmenu.duck_db"),
-                NumberSpec { min: Some(-60.0), max: Some(0.0), step: 1.0, ..NumberSpec::default() },
-            ),
-            (Number::MinDb, t!("showmenu.min_db"), NumberSpec { step: 1.0, ..NumberSpec::default() }),
-            (Number::MaxDb, t!("showmenu.max_db"), NumberSpec { step: 1.0, ..NumberSpec::default() }),
-            (
-                Number::Target,
-                t!("showmenu.target_loudness"),
-                NumberSpec { min: Some(-40.0), max: Some(-6.0), step: 1.0, ..NumberSpec::default() },
-            ),
-        ];
-        let mut fields = Vec::new();
-        for (which, label, spec) in specs {
-            let field = cx.new(|cx| NumberField::new(label, spec, window, cx));
-            subscriptions.push(cx.subscribe(&field, move |this, _, event: &NumberEvent, cx| {
-                let NumberEvent::Changed(Some(value)) = *event else {
-                    return;
-                };
-                this.set_number(which, value, cx);
-            }));
-            fields.push((which, field));
-        }
+        let fields = SettingsFields::new(window, cx);
         Self {
             store,
             focus: cx.focus_handle(),
@@ -150,38 +129,8 @@ impl ShowMenu {
         }
     }
 
-    fn field(&self, which: Number) -> Entity<NumberField> {
-        self.fields
-            .iter()
-            .find(|(number, _)| *number == which)
-            .map(|(_, field)| field.clone())
-            .expect("a field")
-    }
-
     fn edit(&self, op: EditOp, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
-    }
-
-    fn set_others(&self, change: impl FnOnce(&mut OthersEffect), cx: &mut Context<Self>) {
-        let Some(mut others) = self.store.read(cx).show.as_ref().map(|show| show.view.show.others) else {
-            return;
-        };
-        change(&mut others);
-        self.edit(EditOp::SetOthers { others }, cx);
-    }
-
-    fn set_number(&mut self, which: Number, value: f64, cx: &mut Context<Self>) {
-        let Some(show) = self.store.read(cx).show.as_ref().map(|show| &show.view.show) else {
-            return;
-        };
-        let (limits, on_import) = (show.level_limits, show.normalize_on_import);
-        match which {
-            Number::Fade => self.set_others(|others| others.fade = value, cx),
-            Number::Duck => self.set_others(|others| others.duck_db = value, cx),
-            Number::MinDb => self.set_limits(LevelLimits { min_db: value, ..limits }, cx),
-            Number::MaxDb => self.set_limits(LevelLimits { max_db: value, ..limits }, cx),
-            Number::Target => self.edit(EditOp::SetNormalization { target: value, on_import }, cx),
-        }
     }
 
     /// Sets the level limits, at once when no cue changes by it; otherwise it asks first, naming the cues that would be
@@ -258,27 +207,6 @@ impl ShowMenu {
             .into_any_element()
     }
 
-    /// A section's heading: `flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.07em]
-    /// text-muted-foreground uppercase`, with the lock in show mode.
-    fn heading(label: String, lock: Option<AnyElement>, window: &Window) -> AnyElement {
-        let size = px(10.5);
-        let font = gpui_kit::Font { weight: FontWeight::SEMIBOLD, ..font(fonts::SANS) };
-        let caps = label.to_uppercase();
-        div()
-            .flex()
-            .items_center()
-            .gap(space(1.5))
-            .text_color(rgb(color::MUTED_FOREGROUND))
-            .child(tracked(&caps, font, size, px(15.0), size * 0.07, window))
-            .children(lock)
-            .into_any_element()
-    }
-
-    /// A section below a line in `line`.
-    fn section(gap: f32) -> gpui_kit::Div {
-        div().flex().flex_col().gap(space(gap)).border_t_1().border_color(rgb(color::LINE)).pt(space(3.0))
-    }
-
     /// A row that opens a dialog (a ghost button in `fg`, its content at the start, with its icon, a count and a caret,
     /// or the lock where show mode keeps it shut). The caller makes a click open it ([`Self::open`]).
     fn row(
@@ -331,18 +259,8 @@ impl Render for ShowMenu {
         let locked = view.settings.show_mode;
         let show = view.show.clone();
         let (name, path) = (view.name.clone(), view.path.clone());
-        let others = show.others;
-        let limits = show.level_limits;
-        let values = [
-            (Number::Fade, others.fade),
-            (Number::Duck, others.duck_db),
-            (Number::MinDb, limits.min_db),
-            (Number::MaxDb, limits.max_db),
-            (Number::Target, show.loudness_target),
-        ];
-        for (which, value) in values {
-            self.field(which).update(cx, |field, cx| field.show(Some(value), locked, window, cx));
-        }
+        let settings = ShowPreset::of(&show);
+        self.fields.show(&settings, locked, window, cx);
         let typed = self.name.read(cx).value().to_string();
         let renamable = can_rename(&typed, &name, locked);
         let lock = |id: &'static str, tip: Option<String>| {
@@ -399,12 +317,8 @@ impl Render for ShowMenu {
                     .child(hint(t!("showmenu.lock_mode_hint"))),
             );
 
-        let setup = Self::section(1.0)
-            .child(Self::heading(
-                t!("showmenu.setup"),
-                lock("setup-lock", Some(t!("showmenu.view_only"))),
-                window,
-            ))
+        let setup = section(1.0)
+            .child(heading(t!("showmenu.setup"), lock("setup-lock", Some(t!("showmenu.view_only"))), window))
             .child(
                 div()
                     .flex()
@@ -445,109 +359,13 @@ impl Render for ShowMenu {
                     ),
             );
 
-        let effects = vec![
-            Choice::new(OthersAction::None, t!("others.none")),
-            Choice::new(OthersAction::FadeStop, t!("others.fade_stop")),
-            Choice::new(OthersAction::Duck, t!("others.duck")),
-        ];
-        let scopes = vec![
-            Choice::new(OthersScope::All, t!("options.others_scope.all")),
-            Choice::new(OthersScope::Output, t!("options.others_scope.output")),
-        ];
-        let set_effect = cx.entity().downgrade();
-        let set_scope = cx.entity().downgrade();
-        let cue_start = Self::section(2.5)
-            .child(Self::heading(t!("showmenu.cue_start"), lock("start-lock", None), window))
-            .child(field(
-                t!("showmenu.other_cues"),
-                select(
-                    "others",
-                    effects,
-                    &others.effect,
-                    locked,
-                    t!("showmenu.other_cues"),
-                    move |effect, _, cx| {
-                        let _ = set_effect
-                            .update(cx, |this, cx| this.set_others(|others| others.effect = effect, cx));
-                    },
-                ),
-            ))
-            .when(others.effect != OthersAction::None, |this| {
-                this.child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap(space(2.0))
-                        .child(field(t!("showmenu.fade_secs"), self.field(Number::Fade)))
-                        .when(others.effect == OthersAction::Duck, |this| {
-                            this.child(field(t!("showmenu.duck_db"), self.field(Number::Duck)))
-                        })
-                        .child(
-                            field(
-                                t!("showmenu.scope"),
-                                select(
-                                    "scope",
-                                    scopes,
-                                    &others.scope,
-                                    locked,
-                                    t!("showmenu.scope"),
-                                    move |scope, _, cx| {
-                                        let _ = set_scope.update(cx, |this, cx| {
-                                            this.set_others(|others| others.scope = scope, cx)
-                                        });
-                                    },
-                                ),
-                            )
-                            .col_span(2),
-                        ),
-                )
-            })
-            .child(hint(t!("showmenu.others_hint")).mt(space(-1.0)));
-
-        let schemes = vec![
-            Choice::new(Numbering::Decimal, t!("showmenu.numbering.decimal")),
-            Choice::new(Numbering::Parts, t!("showmenu.numbering.parts")),
-        ];
-        let numbers = Self::section(2.5)
-            .child(Self::heading(t!("showmenu.numbers"), lock("numbers-lock", None), window))
-            .child(field(
-                t!("showmenu.numbering"),
-                select("numbering", schemes, &show.numbering, locked, t!("showmenu.numbering"), {
-                    let menu = cx.entity().downgrade();
-                    move |numbering, _, cx| {
-                        let _ = menu.update(cx, |this, cx| this.edit(EditOp::SetNumbering { numbering }, cx));
-                    }
-                }),
-            ))
-            .child(hint(t!("showmenu.numbering_hint")).mt(space(-1.0)));
-
-        let level_limits = Self::section(2.5)
-            .child(Self::heading(t!("showmenu.limits"), lock("limits-lock", None), window))
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(2)
-                    .gap(space(2.0))
-                    .child(field(t!("showmenu.min_db"), self.field(Number::MinDb)))
-                    .child(field(t!("showmenu.max_db"), self.field(Number::MaxDb))),
-            )
-            .child(hint(t!("showmenu.limits_hint")).mt(space(-1.0)));
+        let cue_start = self.fields.cue_start(&settings, locked, lock("start-lock", None), window, cx);
+        let numbers = self.fields.numbering(&settings, locked, lock("numbers-lock", None), window, cx);
+        let level_limits = self.fields.limits(lock("limits-lock", None), window);
 
         let ids: Vec<_> = show.cues.iter().map(|cue| cue.id).collect();
-        let (target, on_import) = (show.loudness_target, show.normalize_on_import);
-        let normalization = Self::section(2.5)
-            .child(Self::heading(t!("showmenu.normalization"), lock("normalization-lock", None), window))
-            .child(field(t!("showmenu.target_loudness"), self.field(Number::Target)))
-            .child(checkbox("normalize-new", on_import, locked, t!("showmenu.normalize_new"), {
-                let store = self.store.clone();
-                move |checked, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.edit(EditOp::SetNormalization { target, on_import: checked }, |_, _| {}, cx)
-                    })
-                }
-            }))
-            .child(hint(t!("showmenu.normalize_hint")).mt(space(-1.0)))
-            .child(
+        let normalization =
+            self.fields.normalization(&settings, locked, lock("normalization-lock", None), window, cx).child(
                 outline("normalize-all", !locked)
                     .accessibility_label(t!("showmenu.normalize_all"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -593,6 +411,7 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
     use jq_backend::channel::Backend;
+    use jq_show::OthersAction;
 
     use crate::model::{ShowModel, View};
 

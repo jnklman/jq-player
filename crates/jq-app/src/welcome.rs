@@ -1,10 +1,9 @@
-//! The start screen while no show is open: the app's name and icon, "Open show …" in GO's look, a new show's name with
-//! "a folder of its own" and "Create new show …", and the link to About. A strip at the top is the title bar with the
+//! The start screen while no show is open: the app's name and icon, "Open show …" in GO's look, "Create new
+//! show …" (its dialog asks for the rest) and the link to About. A strip at the top is the title bar with the
 //! window's buttons. On start it asks once whether to open the last show, if the start offers it (`startup_show`: the
 //! settings ask, the last start crashed with it, or it could not be opened).
 
 use gpui_kit::component::Disableable;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Entity, Font, FontWeight, SharedString, StyledText, Subscription, TestSupportExt, TextRun,
@@ -21,24 +20,16 @@ use crate::i18n::t;
 use crate::shows;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{Look, baseline, checkbox, field, ledge_button, link, primary, text_input, tracked};
+use crate::widgets::{Look, baseline, ledge_button, link, primary, tracked};
 
 /// The panel's width.
 const WIDTH: f32 = 460.0;
 
 pub struct Welcome {
     store: Entity<Store>,
-    name: Entity<InputState>,
-    /// The new show gets a folder of its own.
-    create_folder: bool,
     /// The strip at the top moves the window.
     moving: Moving,
-    _subscriptions: Vec<Subscription>,
-}
-
-/// The new show can be created: a name, and no show being opened.
-pub fn can_create(name: &str, opening: bool) -> bool {
-    !name.trim().is_empty() && !opening
+    _observe: Subscription,
 }
 
 /// The intro's text before and after the show file's extension (`welcome.intro` split at `{ext}`).
@@ -52,25 +43,11 @@ fn intro() -> (String, String) {
 
 impl Welcome {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("welcome.show_name")));
-        let subscriptions = vec![
-            cx.observe_in(&store, window, |this, _, window, cx| {
-                this.offer_last(window, cx);
-                cx.notify();
-            }),
-            cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.create(window, cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            }),
-        ];
-        let mut this = Self {
-            store,
-            name,
-            create_folder: true,
-            moving: Moving::default(),
-            _subscriptions: subscriptions,
-        };
+        let observe = cx.observe_in(&store, window, |this, _, window, cx| {
+            this.offer_last(window, cx);
+            cx.notify();
+        });
+        let mut this = Self { store, moving: Moving::default(), _observe: observe };
         this.offer_last(window, cx);
         this
     }
@@ -98,13 +75,6 @@ impl Welcome {
             }
         })
         .detach();
-    }
-
-    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).value().trim().to_owned();
-        if can_create(&name, self.store.read(cx).opening) {
-            shows::new_show(&self.store, name, self.create_folder, window, cx);
-        }
     }
 
     /// The 80 px icon beside the name ("jQ" in extra bold 40 px, "Player" in 28 px `fg_2`, both tracked tight, on one
@@ -175,8 +145,6 @@ impl Welcome {
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let opening = self.store.read(cx).opening;
-        let typed = self.name.read(cx).value().to_string();
-        let creatable = can_create(&typed, opening);
         let open_label = if opening { t!("appmenu.opening") } else { t!("appmenu.open") };
         // A GO-coloured button, 44 px high, bold `text::SM`.
         let open = ledge_button(
@@ -200,25 +168,15 @@ impl Render for Welcome {
             move |_, window, cx| shows::open_show(&store, window, cx)
         })
         .child(open_label);
-        let name =
-            field(t!("shows.new_title"), text_input(&self.name, false).aria_label(t!("shows.new_title")));
-        let own_folder =
-            checkbox("welcome-own-folder", self.create_folder, false, t!("welcome.own_folder"), {
-                let this = cx.entity().downgrade();
-                move |checked, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.create_folder = checked;
-                        cx.notify();
-                    });
-                }
-            });
         let create = primary("welcome-create")
             .min_h(space(10.0))
             .px(space(3.0))
             .text_size(px(13.0))
             .accessibility_label(t!("welcome.create"))
-            .disabled(!creatable)
-            .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)))
+            .disabled(opening)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.store.update(cx, |store, cx| store.open_dialog(DialogKind::NewShow, cx))
+            }))
             .child(t!("welcome.create"));
         let about = div().flex().justify_center().child(
             link("welcome-about", t!("welcome.about"), text::XS, true).on_click(cx.listener(
@@ -239,18 +197,7 @@ impl Render for Welcome {
             .child(self.title(window))
             .child(self.intro())
             .child(open)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(space(2.0))
-                    .pt(space(4.0))
-                    .border_t_1()
-                    .border_color(rgb(color::LINE))
-                    .child(name)
-                    .child(own_folder)
-                    .child(create),
-            )
+            .child(create)
             .child(about);
         // The title bar along the top, empty but for the window's buttons.
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);
@@ -283,13 +230,6 @@ impl Render for Welcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_show_needs_a_name_and_no_other_being_opened() {
-        assert!(can_create("Hamlet", false));
-        assert!(!can_create("  ", false));
-        assert!(!can_create("Hamlet", true));
-    }
 
     #[test]
     fn the_intro_is_split_at_the_extension() {

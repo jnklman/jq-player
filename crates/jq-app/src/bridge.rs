@@ -14,7 +14,7 @@ use jq_backend::library::{Libraries, LibrariesView};
 use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
-use jq_core::{LocalSettings, Notice, PeakCache};
+use jq_core::{LocalSettings, NewShowOptions, Notice, PeakCache};
 use serde_json::value::RawValue;
 
 /// What arrived since the UI last looked.
@@ -97,6 +97,8 @@ pub struct Started {
     pub config: Option<PathBuf>,
     /// The setting to look for an update a while after the start.
     pub check_updates: bool,
+    /// How the last new show was created, for a new one before any show is open.
+    pub new_show: NewShowOptions,
     /// The remote devices' rendered previews, deleted when the program ends.
     pub previews: Arc<remote::render::Previews>,
 }
@@ -221,6 +223,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         libraries,
         config,
         check_updates: general.check_updates,
+        new_show: general.new_show,
         previews,
     }
 }

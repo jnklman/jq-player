@@ -12,7 +12,7 @@ use jq_core::midi::{self, MidiDecoder, MidiSink};
 use jq_core::osc::{self, OscListener, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
-    Notice, PeakCache, Prewarmer, Runner, SelectionMode, Stamps,
+    NewShowOptions, Notice, PeakCache, Prewarmer, Runner, SaveAsOptions, SelectionMode, Stamps,
 };
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
@@ -23,8 +23,8 @@ use jq_show::{
     Advance, AdvanceAt, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Editor, GoToCue,
     GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
     OscMessage, OthersEffect, Output, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword,
-    Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, SoundCue, StartStopAction, Stopwatch,
-    Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
+    Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction,
+    Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,7 @@ use crate::backend::{CloseCheck, Request};
 use crate::error::{AppError, Error, Setting};
 use crate::jobs::{self, Copier, Copy, Found, Prober};
 use crate::library::{Libraries, PresetKey};
+use crate::save_as::Prepared;
 use crate::writer::{Key, Writer};
 
 const MAX_VOICES: usize = 64;
@@ -978,15 +979,9 @@ impl Session {
         if self.recovery.is_some() {
             return Err(AppError::DecideRecovery.into());
         }
-        let dir = real_path(&dir)
-            .map_err(|e| Error::from(AppError::MediaDirUnreachable { error: e.to_string() }))?;
-        if !dir.is_dir() {
-            return Err(AppError::NotAFolder { path: dir.display().to_string() }.into());
-        }
         let show_dir = real_path(self.file.dir())
             .map_err(|e| Error::from(AppError::ShowDirUnreachable { error: e.to_string() }))?;
-        let media_root = paths::media_root(&show_dir, &dir)
-            .ok_or_else(|| Error::from(AppError::MediaDirNotStorable { path: dir.display().to_string() }))?;
+        let media_root = stored_media_root(&show_dir, &dir)?;
         if self.editor.show().media_root == media_root {
             return Ok(());
         }
@@ -1477,6 +1472,9 @@ impl Session {
         // Set by the backend on opening a show.
         settings.last_show = self.settings.last_show.clone();
         settings.device_names = self.settings.device_names.clone();
+        // Set as shows are created.
+        settings.new_show = self.settings.new_show.clone();
+        settings.save_as = self.settings.save_as;
         if settings.osc_listen == Some(0) {
             return Err(AppError::OscPort.into());
         }
@@ -1621,10 +1619,22 @@ impl Session {
         }
     }
 
-    /// Queues the settings for writing; the show thread never waits for the
-    /// disk here (layout, selection mode and the like change mid-show too).
-    /// Only the newest of several queued states is written; a failure comes
-    /// back as a notice from the writer.
+    /// Notes how this show was created, for the next new one.
+    pub fn remember_new_show(&mut self, options: NewShowOptions) {
+        if self.settings.new_show != options {
+            self.settings.new_show = options;
+            self.save_settings();
+        }
+    }
+
+    /// Notes how the show was saved as a new one, for the next time.
+    pub fn remember_save_as(&mut self, options: SaveAsOptions) {
+        if self.settings.save_as != options {
+            self.settings.save_as = options;
+            self.save_settings();
+        }
+    }
+
     pub fn settings(&self) -> &LocalSettings {
         &self.settings
     }
@@ -1640,6 +1650,10 @@ impl Session {
         Ok((self.runner.preview_sound(id)?, busy))
     }
 
+    /// Queues the settings for writing; the show thread never waits for the
+    /// disk here (layout, selection mode and the like change mid-show too).
+    /// Only the newest of several queued states is written; a failure comes
+    /// back as a notice from the writer.
     fn save_settings(&self) {
         let (settings, path, show) =
             (self.settings.clone(), self.settings_path.clone(), self.file.show.id.to_string());
@@ -1688,40 +1702,31 @@ impl Session {
         Ok(())
     }
 
-    /// Saves the show as `path` in a new show folder (made by
-    /// [`ShowFile::create_folder`], media already copied if wanted) with the
-    /// media folder `media_root`, and goes on there. The old show stays as
-    /// last saved; its autosave goes, its changes are in the new show.
-    /// `copied`: the files copied into its media folder, from
-    /// [`Session::save_as_plan`]; refused if the show has started using
-    /// another one meanwhile (the new folder would lack it). On failure the
-    /// new folder is removed again.
-    pub fn save_as(
-        &mut self,
-        path: PathBuf,
-        media_root: String,
-        copied: Option<&[String]>,
-    ) -> Result<(), Error> {
-        let folder = path.parent().map(Path::to_path_buf);
+    /// Saves the show in the place `prepared` for it (media already copied if
+    /// wanted) and goes on there. The old show stays as last saved; its
+    /// autosave goes, its changes are in the new show. Refused if files were
+    /// copied and the show has started using another one meanwhile (the new
+    /// media folder would lack it). On failure what was prepared is removed
+    /// again.
+    pub fn save_as(&mut self, prepared: Prepared) -> Result<(), Error> {
         let result = self.check_save_as().and_then(|()| {
-            if let Some(copied) = copied {
+            if let Some(copied) = &prepared.copied {
                 let copied: HashSet<&String> = copied.iter().collect();
                 if media_in(self.editor.history(), &self.clipboard).iter().any(|f| !copied.contains(f)) {
                     return Err(AppError::SaveAsChanged.into());
                 }
             }
+            let path = prepared.path.clone();
             let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
-            let show = Show { name, media_root: media_root.clone(), ..self.editor.show().clone() };
-            let file = ShowFile { path, show };
+            let media_root = prepared.media_root.clone();
+            let file = ShowFile { path, show: Show { name, media_root, ..self.editor.show().clone() } };
             file.save().map_err(Error::from)?;
             Ok(file)
         });
         let file = match result {
             Ok(file) => file,
             Err(e) => {
-                if let Some(folder) = folder {
-                    let _ = std::fs::remove_dir_all(folder);
-                }
+                prepared.undo();
                 return Err(e);
             }
         };
@@ -1736,7 +1741,7 @@ impl Session {
         let show_name = self.file.show.name.clone();
         self.editor.change_history(|s| {
             s.name = show_name.clone();
-            s.media_root = media_root.clone();
+            s.media_root = prepared.media_root.clone();
         });
         self.editor.mark_saved();
         self.autosaved = self.editor.revision();
@@ -2372,13 +2377,7 @@ impl Session {
                 }
             }
             EditOp::SetNormalization { target, on_import } => {
-                if !LOUDNESS_TARGETS.contains(&target) {
-                    return Err(AppError::LoudnessRange {
-                        min: *LOUDNESS_TARGETS.start(),
-                        max: *LOUDNESS_TARGETS.end(),
-                    }
-                    .into());
-                }
+                check_loudness_target(target)?;
                 self.editor.change(|s| (s.loudness_target, s.normalize_on_import) = (target, on_import));
             }
             EditOp::SetLevelLimits { limits } => {
@@ -2989,6 +2988,18 @@ fn media_in<'a>(shows: impl Iterator<Item = &'a Show>, clipboard: &[Cue]) -> Vec
     files.into_iter().cloned().collect()
 }
 
+/// The existing media folder `dir` as a show file in `show_dir` (a real path)
+/// stores it.
+pub(crate) fn stored_media_root(show_dir: &Path, dir: &Path) -> Result<String, Error> {
+    let dir =
+        real_path(dir).map_err(|e| Error::from(AppError::MediaDirUnreachable { error: e.to_string() }))?;
+    if !dir.is_dir() {
+        return Err(AppError::NotAFolder { path: dir.display().to_string() }.into());
+    }
+    paths::media_root(show_dir, &dir)
+        .ok_or_else(|| AppError::MediaDirNotStorable { path: dir.display().to_string() }.into())
+}
+
 /// `Path::canonicalize` without Windows' verbatim prefix (`\\?\C:\…`
 /// becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`), so
 /// paths stored in the show (a media folder or file outside it) stay
@@ -3344,6 +3355,21 @@ fn probe_of(output: &AudioOutput) -> DeviceProbe {
 }
 
 /// Level limits must lie in the range offered and leave room between them.
+/// Whether a new show can have these settings.
+pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
+    check_others(&preset.others)?;
+    check_limits(preset.level_limits)?;
+    check_loudness_target(preset.loudness_target)
+}
+
+fn check_loudness_target(target: f64) -> Result<(), Error> {
+    if LOUDNESS_TARGETS.contains(&target) {
+        return Ok(());
+    }
+    let (min, max) = LOUDNESS_TARGETS.into_inner();
+    Err(AppError::LoudnessRange { min, max }.into())
+}
+
 fn check_limits(LevelLimits { max_db, min_db }: LevelLimits) -> Result<(), Error> {
     if !(max_db.is_finite() && min_db.is_finite()) || max_db > MAX_LEVEL_DB || min_db < MIN_LEVEL_DB {
         return Err(AppError::LevelLimits { min: MIN_LEVEL_DB, max: MAX_LEVEL_DB }.into());
@@ -3698,7 +3724,7 @@ mod tests {
     /// [`open_session`] with these cue libraries.
     fn open_session_with(dir: &Path, writer: &Writer, libraries: Libraries) -> Session {
         let file = ShowFile::load(&dir.join("Show.jqshow"))
-            .or_else(|_| ShowFile::create(dir, "Show", false))
+            .or_else(|_| ShowFile::create(dir, Show { name: "Show".into(), ..Show::default() }, false, true))
             .unwrap();
         let (midi_tx, _) = std::sync::mpsc::channel();
         let peaks = Arc::new(PeakCache::disabled());
@@ -3752,6 +3778,56 @@ mod tests {
         writer.flush_all();
         let failed: Vec<Notice> = notices.try_iter().collect();
         assert!(matches!(&failed[..], [Notice::SettingsNotSaved { .. }]), "{failed:?}");
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn how_shows_are_created_is_remembered() {
+        let dir = tempdir("remember");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let new_show = NewShowOptions { dir: Some(dir.clone()), create_media: false, ..Default::default() };
+        let save_as = SaveAsOptions { create_folder: false, copy_media: false };
+        session.remember_new_show(new_show.clone());
+        session.remember_save_as(save_as);
+        // Settings sent by the UI leave them alone.
+        session.set_settings(LocalSettings::default(), &mut Vec::new()).unwrap();
+        writer.flush_all();
+        let saved = LocalSettings::load_general(&dir.join("settings.json")).unwrap();
+        assert_eq!((saved.new_show, saved.save_as), (new_show, save_as));
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Saving directly in a folder the operator chose: if it is refused, only
+    /// what was made for the new show goes, never the folder.
+    #[test]
+    fn a_refused_save_as_leaves_the_chosen_folder_alone() {
+        let dir = tempdir("save-as-refused");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let target = dir.join("Other");
+        std::fs::create_dir_all(target.join("media")).unwrap();
+        std::fs::write(target.join("notes.txt"), b"x").unwrap();
+        let prepared = || Prepared {
+            path: target.join("Copy.jqshow"),
+            media_root: "media".into(),
+            created: Some(target.join("media")),
+            copied: Some(Vec::new()),
+            warnings: Vec::new(),
+        };
+        session.settings.show_mode = true;
+        assert!(session.save_as(prepared()).is_err());
+        assert!(!target.join("media").exists());
+        assert!(target.join("notes.txt").is_file());
+
+        session.settings.show_mode = false;
+        std::fs::create_dir(target.join("media")).unwrap();
+        session.save_as(prepared()).unwrap();
+        assert_eq!(session.file.path, target.join("Copy.jqshow"));
+        assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Copy");
+        assert!(target.join("notes.txt").is_file());
         drop(session);
         std::fs::remove_dir_all(dir).unwrap();
     }

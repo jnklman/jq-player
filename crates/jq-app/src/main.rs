@@ -46,6 +46,7 @@ mod problems;
 mod rich_text;
 mod running;
 mod selection;
+mod show_settings;
 mod shows;
 mod single_instance;
 mod sound_times;
@@ -108,6 +109,7 @@ impl Root {
             libraries,
             config,
             check_updates,
+            new_show,
             ..
         } = started;
         main_window::keep(config.map(|dir| dir.join(main_window::FILE)), writer.clone(), cx);
@@ -126,6 +128,7 @@ impl Root {
                 .with_libraries(libraries);
             store.startup_offer = offer;
             store.library_import = library;
+            store.new_show = new_show;
             store
         });
         update::check_at_startup(check_updates, store.clone(), cx);
@@ -213,8 +216,12 @@ impl Root {
     fn main_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             Key::Save => self.header.update(cx, |header, cx| header.save(window, cx)),
-            Key::SaveAs => shows::save_show_as(&self.store, window, cx),
-            Key::NewShow => shows::create_show(&self.store, window, cx),
+            Key::SaveAs => {
+                self.store.update(cx, |store, cx| store.open_dialog(dialogs::DialogKind::SaveAs, cx))
+            }
+            Key::NewShow => {
+                self.store.update(cx, |store, cx| store.open_dialog(dialogs::DialogKind::NewShow, cx))
+            }
             Key::OpenShow => shows::open_show(&self.store, window, cx),
             _ => {}
         }
@@ -469,7 +476,8 @@ mod tests {
         (opened.unwrap().0, store, rx)
     }
 
-    /// Without a show the start screen stands in for header, panels and footer; a new show needs a name.
+    /// Without a show the start screen stands in for header, panels and footer; "Create new show" opens its
+    /// dialog.
     #[gpui_kit::test]
     fn without_a_show_the_start_screen_is_shown(cx: &mut TestAppContext) {
         let (window, _store, rx) = open_empty(cx, None);
@@ -477,10 +485,16 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("header").is_none());
             assert!(window.try_find("welcome").is_some());
-            assert_eq!(window.find("welcome-create").disabled(), Some(true));
             assert!(window.try_find("answer").is_none(), "nothing offered, nothing asked");
             // Keys do nothing without a show.
             window.press("space", cx);
+            window.click("welcome-create", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("new-show-dialog").is_some());
         })
         .unwrap();
         assert!(requests(&rx).is_empty());

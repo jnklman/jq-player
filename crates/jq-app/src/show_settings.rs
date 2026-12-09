@@ -1,0 +1,323 @@
+//! The fields for how a show behaves ([`ShowPreset`]): what a starting cue does to the others, how cue numbers read, the
+//! level limits and normalization. The show menu changes the open show with them, the new show dialog what the next one
+//! starts with; what a change does is the owner's ([`SettingsOwner`]).
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FontWeight, Subscription, WeakEntity, Window, div, font, px, rgb,
+};
+use jq_show::{LevelLimits, Numbering, OthersAction, OthersEffect, OthersScope, ShowPreset};
+
+use crate::i18n::t;
+use crate::theme::{color, font as fonts, space};
+use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, tracked};
+
+/// A view with these fields.
+pub trait SettingsOwner: Sized + 'static {
+    /// The settings as they are now; `None` without a show.
+    fn settings(&self, cx: &App) -> Option<ShowPreset>;
+
+    /// One of them was changed.
+    fn change(&mut self, change: Change, cx: &mut Context<Self>);
+}
+
+/// What was changed, with its new value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Others(OthersEffect),
+    Numbering(Numbering),
+    Limits(LevelLimits),
+    Normalization { target: f64, on_import: bool },
+}
+
+impl Change {
+    /// Makes it in `settings`.
+    pub fn apply(self, settings: &mut ShowPreset) {
+        match self {
+            Self::Others(others) => settings.others = others,
+            Self::Numbering(numbering) => settings.numbering = numbering,
+            Self::Limits(limits) => settings.level_limits = limits,
+            Self::Normalization { target, on_import } => {
+                (settings.loudness_target, settings.normalize_on_import) = (target, on_import);
+            }
+        }
+    }
+}
+
+/// Which number field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Number {
+    Fade,
+    Duck,
+    MinDb,
+    MaxDb,
+    Target,
+}
+
+impl Number {
+    const ALL: [Self; 5] = [Self::Fade, Self::Duck, Self::MinDb, Self::MaxDb, Self::Target];
+
+    fn label(self) -> String {
+        match self {
+            Self::Fade => t!("showmenu.fade_secs"),
+            Self::Duck => t!("showmenu.duck_db"),
+            Self::MinDb => t!("showmenu.min_db"),
+            Self::MaxDb => t!("showmenu.max_db"),
+            Self::Target => t!("showmenu.target_loudness"),
+        }
+    }
+
+    fn spec(self) -> NumberSpec {
+        let (min, max, step) = match self {
+            Self::Fade => (Some(0.0), None, 0.5),
+            Self::Duck => (Some(-60.0), Some(0.0), 1.0),
+            Self::MinDb | Self::MaxDb => (None, None, 1.0),
+            Self::Target => (Some(-40.0), Some(-6.0), 1.0),
+        };
+        NumberSpec { min, max, step, ..NumberSpec::default() }
+    }
+
+    fn value(self, settings: &ShowPreset) -> f64 {
+        match self {
+            Self::Fade => settings.others.fade,
+            Self::Duck => settings.others.duck_db,
+            Self::MinDb => settings.level_limits.min_db,
+            Self::MaxDb => settings.level_limits.max_db,
+            Self::Target => settings.loudness_target,
+        }
+    }
+
+    fn change(self, value: f64, settings: ShowPreset) -> Change {
+        let (others, limits) = (settings.others, settings.level_limits);
+        match self {
+            Self::Fade => Change::Others(OthersEffect { fade: value, ..others }),
+            Self::Duck => Change::Others(OthersEffect { duck_db: value, ..others }),
+            Self::MinDb => Change::Limits(LevelLimits { min_db: value, ..limits }),
+            Self::MaxDb => Change::Limits(LevelLimits { max_db: value, ..limits }),
+            Self::Target => Change::Normalization { target: value, on_import: settings.normalize_on_import },
+        }
+    }
+}
+
+/// The number fields, kept by the owner; the rest is drawn from the settings. Every section is a [`section`] under its
+/// [`heading`], with `lock` (what keeps it from being changed) in the heading.
+pub struct SettingsFields {
+    numbers: Vec<(Number, Entity<NumberField>)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SettingsFields {
+    pub fn new<V: SettingsOwner>(window: &mut Window, cx: &mut Context<V>) -> Self {
+        let mut subscriptions = Vec::new();
+        let numbers = Number::ALL
+            .into_iter()
+            .map(|which| {
+                let field = cx.new(|cx| NumberField::new(which.label(), which.spec(), window, cx));
+                subscriptions.push(cx.subscribe(&field, move |this: &mut V, _, event: &NumberEvent, cx| {
+                    if let NumberEvent::Changed(Some(value)) = *event {
+                        edit(this, |settings| which.change(value, settings), cx);
+                    }
+                }));
+                (which, field)
+            })
+            .collect();
+        Self { numbers, _subscriptions: subscriptions }
+    }
+
+    /// Puts the numbers of `settings` into their fields; call it before drawing the sections.
+    pub fn show(&self, settings: &ShowPreset, locked: bool, window: &mut Window, cx: &mut App) {
+        for (which, field) in &self.numbers {
+            let value = which.value(settings);
+            field.update(cx, |field, cx| field.show(Some(value), locked, window, cx));
+        }
+    }
+
+    /// A number with its label above.
+    fn number(&self, which: Number) -> Div {
+        let (_, input) = self.numbers.iter().find(|(number, _)| *number == which).expect("a field");
+        field(which.label(), input.clone())
+    }
+
+    /// What a starting cue does to the others.
+    pub fn cue_start<V: SettingsOwner>(
+        &self,
+        settings: &ShowPreset,
+        locked: bool,
+        lock: Option<AnyElement>,
+        window: &Window,
+        cx: &Context<V>,
+    ) -> Div {
+        let others = settings.others;
+        let effects = vec![
+            Choice::new(OthersAction::None, t!("others.none")),
+            Choice::new(OthersAction::FadeStop, t!("others.fade_stop")),
+            Choice::new(OthersAction::Duck, t!("others.duck")),
+        ];
+        let scopes = vec![
+            Choice::new(OthersScope::All, t!("options.others_scope.all")),
+            Choice::new(OthersScope::Output, t!("options.others_scope.output")),
+        ];
+        let (set_effect, set_scope) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let effect = select(
+            "others",
+            effects,
+            &others.effect,
+            locked,
+            t!("showmenu.other_cues"),
+            move |effect, _, cx| {
+                edit_from(
+                    &set_effect,
+                    |settings| Change::Others(OthersEffect { effect, ..settings.others }),
+                    cx,
+                );
+            },
+        );
+        let scope =
+            select("scope", scopes, &others.scope, locked, t!("showmenu.scope"), move |scope, _, cx| {
+                edit_from(
+                    &set_scope,
+                    |settings| Change::Others(OthersEffect { scope, ..settings.others }),
+                    cx,
+                );
+            });
+        section(2.5)
+            .child(heading(t!("showmenu.cue_start"), lock, window))
+            .child(field(t!("showmenu.other_cues"), effect))
+            .when(others.effect != OthersAction::None, |this| {
+                this.child(
+                    div()
+                        .grid()
+                        .grid_cols(2)
+                        .gap(space(2.0))
+                        .child(self.number(Number::Fade))
+                        .when(others.effect == OthersAction::Duck, |this| {
+                            this.child(self.number(Number::Duck))
+                        })
+                        .child(field(t!("showmenu.scope"), scope).col_span(2)),
+                )
+            })
+            .child(hint(t!("showmenu.others_hint")).mt(space(-1.0)))
+    }
+
+    /// How cue numbers read.
+    pub fn numbering<V: SettingsOwner>(
+        &self,
+        settings: &ShowPreset,
+        locked: bool,
+        lock: Option<AnyElement>,
+        window: &Window,
+        cx: &Context<V>,
+    ) -> Div {
+        let schemes = vec![
+            Choice::new(Numbering::Decimal, t!("showmenu.numbering.decimal")),
+            Choice::new(Numbering::Parts, t!("showmenu.numbering.parts")),
+        ];
+        let owner = cx.entity().downgrade();
+        let label = t!("showmenu.numbering");
+        let scheme = select(
+            "numbering",
+            schemes,
+            &settings.numbering,
+            locked,
+            label.clone(),
+            move |numbering, _, cx| edit_from(&owner, |_| Change::Numbering(numbering), cx),
+        );
+        section(2.5)
+            .child(heading(t!("showmenu.numbers"), lock, window))
+            .child(field(label, scheme))
+            .child(hint(t!("showmenu.numbering_hint")).mt(space(-1.0)))
+    }
+
+    pub fn limits(&self, lock: Option<AnyElement>, window: &Window) -> Div {
+        section(2.5)
+            .child(heading(t!("showmenu.limits"), lock, window))
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap(space(2.0))
+                    .child(self.number(Number::MinDb))
+                    .child(self.number(Number::MaxDb)),
+            )
+            .child(hint(t!("showmenu.limits_hint")).mt(space(-1.0)))
+    }
+
+    pub fn normalization<V: SettingsOwner>(
+        &self,
+        settings: &ShowPreset,
+        locked: bool,
+        lock: Option<AnyElement>,
+        window: &Window,
+        cx: &Context<V>,
+    ) -> Div {
+        let owner = cx.entity().downgrade();
+        let normalize_new = checkbox(
+            "normalize-new",
+            settings.normalize_on_import,
+            locked,
+            t!("showmenu.normalize_new"),
+            move |on_import, _, cx| {
+                edit_from(
+                    &owner,
+                    |settings| Change::Normalization { target: settings.loudness_target, on_import },
+                    cx,
+                );
+            },
+        );
+        section(2.5)
+            .child(heading(t!("showmenu.normalization"), lock, window))
+            .child(self.number(Number::Target))
+            .child(normalize_new)
+            .child(hint(t!("showmenu.normalize_hint")).mt(space(-1.0)))
+    }
+}
+
+/// Makes the change `make` gives for the settings as they are now.
+fn edit<V: SettingsOwner>(owner: &mut V, make: impl FnOnce(ShowPreset) -> Change, cx: &mut Context<V>) {
+    if let Some(settings) = owner.settings(cx) {
+        owner.change(make(settings), cx);
+    }
+}
+
+fn edit_from<V: SettingsOwner>(owner: &WeakEntity<V>, make: impl FnOnce(ShowPreset) -> Change, cx: &mut App) {
+    let _ = owner.update(cx, |owner, cx| edit(owner, make, cx));
+}
+
+/// A section's heading: capitals in semibold 10.5 px, tracked by 0.07 em, `muted_foreground`; `lock` after it.
+pub fn heading(label: String, lock: Option<AnyElement>, window: &Window) -> AnyElement {
+    let size = px(10.5);
+    let font = gpui_kit::Font { weight: FontWeight::SEMIBOLD, ..font(fonts::SANS) };
+    let caps = label.to_uppercase();
+    div()
+        .flex()
+        .items_center()
+        .gap(space(1.5))
+        .text_color(rgb(color::MUTED_FOREGROUND))
+        .child(tracked(&caps, font, size, px(15.0), size * 0.07, window))
+        .children(lock)
+        .into_any_element()
+}
+
+/// A section below a line in `line`.
+pub fn section(gap: f32) -> Div {
+    div().flex().flex_col().gap(space(gap)).border_t_1().border_color(rgb(color::LINE)).pt(space(3.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_changes_only_its_own_setting() {
+        let settings = ShowPreset { normalize_on_import: true, ..ShowPreset::default() };
+        for which in Number::ALL {
+            let mut changed = settings;
+            which.change(-12.0, settings).apply(&mut changed);
+            assert_eq!(which.value(&changed), -12.0);
+            for other in Number::ALL.into_iter().filter(|other| *other != which) {
+                assert_eq!(other.value(&changed), other.value(&settings), "{which:?} changed {other:?}");
+            }
+            assert!(changed.normalize_on_import);
+        }
+    }
+}

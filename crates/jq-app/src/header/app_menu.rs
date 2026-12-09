@@ -1,8 +1,8 @@
 //! The menu behind the app name: everything about switching shows. Its entries: new show, open, save, save as, about,
 //! quit.
 //!
-//! New show, Open, Save as and Quit are [`crate::shows`]' flows (asking first where leaving the show would interrupt
-//! something); About opens its dialog.
+//! Open and Quit are [`crate::shows`]' flows (asking first where leaving the show would interrupt something); New show,
+//! Save as and About open their dialogs.
 
 use crate::widgets::Button;
 use gpui_kit::prelude::*;
@@ -10,6 +10,7 @@ use gpui_kit::{Anchor, Entity, FontWeight, WeakEntity, div, img, px, rgb};
 
 use super::Header;
 use crate::assets::{APP_ICON, Icon};
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::shows;
 use crate::store::Store;
@@ -58,7 +59,9 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                     .icon(Icon::FilePlus)
                     .keys(format!("{ctrl} + N"))
                     .disabled(now.opening)
-                    .on_click(move |window, cx| shows::create_show(&new_store, window, cx)),
+                    .on_click(move |_, cx| {
+                        new_store.update(cx, |store, cx| store.open_dialog(DialogKind::NewShow, cx))
+                    }),
             )
             .item(
                 MenuItem::new(open_label)
@@ -80,11 +83,13 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                     .icon(if now.show_mode { Icon::Lock } else { Icon::FloppyDiskBack })
                     .keys(format!("{ctrl} + {} + S", t!("key.shift")))
                     .disabled(!now.save_as_enabled())
-                    .on_click(move |window, cx| shows::save_show_as(&save_as_store, window, cx)),
+                    .on_click(move |_, cx| {
+                        save_as_store.update(cx, |store, cx| store.open_dialog(DialogKind::SaveAs, cx))
+                    }),
             )
             .separator()
             .item(MenuItem::new(t!("about.title")).icon(Icon::Info).on_click(move |_, cx| {
-                about_store.update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::About, cx))
+                about_store.update(cx, |store, cx| store.open_dialog(DialogKind::About, cx))
             }))
             .item(
                 MenuItem::new(t!("leave.quit"))
