@@ -746,7 +746,8 @@ pub struct Session {
     midi_decoder: MidiDecoder,
     learning: Option<LearnTarget>,
     osc_in: Option<OscListener>,
-    osc_error: Option<Detail>,
+    /// The port that could not be opened, and why.
+    osc_error: Option<(u16, Detail)>,
     /// The port itself belongs to the runner.
     midi_out_name: Option<String>,
     midi_out_error: Option<Detail>,
@@ -804,7 +805,7 @@ impl Session {
                 notices.push(Notice::LinkSynced { cue: CueName::of(cue) });
             }
         }
-        let (output, controller, audio_error) = open_output(&settings, notices);
+        let (output, controller, audio_error) = open_output(&settings, None, notices);
         let mut keep_alive = KeepAlive::new();
         if let jq_core::KeepAliveState::Failed(e) = keep_alive.set_enabled(settings.keep_awake) {
             notices.push(Notice::KeepAwakeFailed { error: e.to_string().into() });
@@ -1807,7 +1808,7 @@ impl Session {
     fn open_preview(&mut self, notices: &mut Vec<Notice>) {
         self.runner.set_preview_engine(None);
         self.preview_output = None;
-        self.preview_error = None;
+        let previous = self.preview_error.take();
         let Some(spec) = preview_spec(&self.settings, self.output.info().sample_rate) else { return };
         match AudioOutput::open(&spec, PREVIEW_VOICES) {
             Ok((output, controller)) => {
@@ -1817,7 +1818,9 @@ impl Session {
             }
             Err(e) => {
                 let error = e.detail();
-                notices.push(Notice::PreviewUnavailable { error: error.clone() });
+                if is_new(previous.as_ref(), &error) {
+                    notices.push(Notice::PreviewUnavailable { error: error.clone() });
+                }
                 self.preview_error = Some(error);
             }
         }
@@ -1850,7 +1853,7 @@ impl Session {
     /// Listens for OSC on the configured port (closing the old one first).
     fn listen_osc(&mut self, notices: &mut Vec<Notice>) {
         self.osc_in = None;
-        self.osc_error = None;
+        let previous = self.osc_error.take();
         let Some(port) = self.settings.osc_listen else { return };
         let tx = self.midi_tx.clone();
         match OscListener::start(port, move |packet| {
@@ -1858,8 +1861,10 @@ impl Session {
         }) {
             Ok(listener) => self.osc_in = Some(listener),
             Err(e) => {
-                let error = Detail::text(e.to_string());
-                notices.push(Notice::OscListenFailed { port, error: error.clone() });
+                let error = (port, Detail::text(e.to_string()));
+                if is_new(previous.as_ref(), &error) {
+                    notices.push(Notice::OscListenFailed { port, error: error.1.clone() });
+                }
                 self.osc_error = Some(error);
             }
         }
@@ -1868,7 +1873,8 @@ impl Session {
     /// Opens the MIDI output for MIDI cues and hands it to the runner.
     fn connect_midi_out(&mut self, notices: &mut Vec<Notice>) {
         self.runner.set_midi_out(None);
-        (self.midi_out_name, self.midi_out_error) = (None, None);
+        self.midi_out_name = None;
+        let previous = self.midi_out_error.take();
         self.midi_out_setting = self.settings.midi_out.clone();
         let Some(port) = self.settings.midi_out.clone() else { return };
         match MidiOut::connect(&port) {
@@ -1877,7 +1883,9 @@ impl Session {
                 self.runner.set_midi_out(Some(Box::new(MidiOutSink(out))));
             }
             Err(e) => {
-                notices.push(Notice::MidiOutFailed { error: e.clone() });
+                if is_new(previous.as_ref(), &e) {
+                    notices.push(Notice::MidiOutFailed { error: e.clone() });
+                }
                 self.midi_out_error = Some(e);
             }
         }
@@ -1898,7 +1906,7 @@ impl Session {
     /// Opens the configured MIDI input (closing the old one first).
     fn connect_midi(&mut self, notices: &mut Vec<Notice>) {
         self.midi = None;
-        self.midi_error = None;
+        let previous = self.midi_error.take();
         let Some(port) = self.settings.midi_port.clone() else { return };
         let tx = self.midi_tx.clone();
         match MidiIn::connect(&port, move |message| {
@@ -1906,7 +1914,9 @@ impl Session {
         }) {
             Ok(input) => self.midi = Some(input),
             Err(e) => {
-                notices.push(Notice::MidiInFailed { error: e.clone() });
+                if is_new(previous.as_ref(), &e) {
+                    notices.push(Notice::MidiInFailed { error: e.clone() });
+                }
                 self.midi_error = Some(e);
             }
         }
@@ -1984,7 +1994,8 @@ impl Session {
         let playhead = self.runner.playhead_cue();
         // Release the old device first; some drivers allow only one stream.
         self.output = AudioOutput::null(48_000, 2, 1).0;
-        let (output, controller, audio_error) = open_output(&self.settings, notices);
+        let previous = self.audio_error.as_ref().map(AudioError::detail);
+        let (output, controller, audio_error) = open_output(&self.settings, previous.as_ref(), notices);
         (self.output, self.audio_error) = (output, audio_error);
         // The view sent now may precede the first callback; the next tick
         // publishes the size once it is known.
@@ -2478,7 +2489,7 @@ impl Session {
                 .map(|(_, at)| at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)),
             osc: OscView {
                 listening: self.osc_in.as_ref().map(OscListener::port),
-                error: self.osc_error.as_ref(),
+                error: self.osc_error.as_ref().map(|(_, error)| error),
             },
             preview: PreviewView {
                 device: self.preview_output.as_ref().map(|o| o.info().device.as_str()),
@@ -3254,6 +3265,15 @@ fn attach_osc_out(runner: &mut Runner, notices: &mut Vec<Notice>) {
     }
 }
 
+/// Whether a device's failure is worth a notice: not when it failed before
+/// for the same reason. Every settings change (switching modes, say) tries a
+/// failed device again; one still missing must not bring back the notice the
+/// operator already saw (Settings keep showing the error). The error names
+/// the device or port, so one set anew is told.
+fn is_new<E: PartialEq>(previous: Option<&E>, error: &E) -> bool {
+    previous != Some(error)
+}
+
 /// Whether applying settings opens the audio output again: always when the
 /// audio settings `changed` (refused while cues run, `idle` false), and to
 /// try a `failed` or lost device again only while nothing runs. Otherwise a
@@ -3267,9 +3287,11 @@ fn audio_reopen(changed: bool, failed: bool, idle: bool) -> Result<bool, Error> 
 }
 
 /// Opens the configured device; on failure a silent output takes its place
-/// and the error is returned for display.
+/// and the error is returned for display (and told unless it is `previous`,
+/// see [`is_new`]).
 fn open_output(
     settings: &LocalSettings,
+    previous: Option<&Detail>,
     notices: &mut Vec<Notice>,
 ) -> (AudioOutput, Controller, Option<AudioError>) {
     match AudioOutput::open(&main_spec(settings), MAX_VOICES) {
@@ -3278,7 +3300,9 @@ fn open_output(
             (output, controller, None)
         }
         Err(e) => {
-            notices.push(Notice::AudioUnavailable { error: e.detail() });
+            if is_new(previous, &e.detail()) {
+                notices.push(Notice::AudioUnavailable { error: e.detail() });
+            }
             let (output, controller) = AudioOutput::null(48_000, 2, MAX_VOICES);
             (output, controller, Some(e))
         }
@@ -3755,6 +3779,53 @@ mod tests {
         settings.device_names.insert("x".into(), "y".into());
         session.set_settings(settings, &mut Vec::new()).ok();
         assert!(!session.settings.device_names.contains_key("x"));
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_device_failing_again_is_not_told_again() {
+        let dir = tempdir("failing-again");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        session.output = AudioOutput::null(48_000, 2, 1).0;
+        session.audio_error = None;
+        let busy = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = busy.local_addr().unwrap().port();
+        let failures = |notices: &[Notice]| {
+            notices
+                .iter()
+                .filter(|n| matches!(n, Notice::MidiInFailed { .. } | Notice::OscListenFailed { .. }))
+                .count()
+        };
+        let mut notices = Vec::new();
+        let settings = LocalSettings {
+            midi_port: Some("no such port".into()),
+            osc_listen: Some(port),
+            ..session.settings.clone()
+        };
+        session.set_settings(settings, &mut notices).unwrap();
+        assert_eq!(failures(&notices), 2, "{notices:?}");
+
+        // Switching modes tries both again, quietly.
+        for show_mode in [true, false] {
+            let mut notices = Vec::new();
+            let settings = LocalSettings { show_mode, ..session.settings.clone() };
+            session.set_settings(settings, &mut notices).unwrap();
+            assert_eq!(failures(&notices), 0, "{notices:?}");
+            assert!(session.midi_error.is_some() && session.osc_error.is_some());
+        }
+
+        // Another port failing for the same reason is told.
+        let other = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let mut notices = Vec::new();
+        let port = other.local_addr().unwrap().port();
+        let settings = LocalSettings { osc_listen: Some(port), ..session.settings.clone() };
+        session.set_settings(settings, &mut notices).unwrap();
+        assert!(
+            matches!(&notices[..], [Notice::OscListenFailed { port: p, .. }] if *p == port),
+            "{notices:?}"
+        );
         drop(session);
         std::fs::remove_dir_all(dir).unwrap();
     }

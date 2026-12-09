@@ -60,8 +60,7 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 
 ## Outside the UI — open
 
-- Linux: most of the port was built and tried on Windows; Linux (file drop, pickers, keys, overlays, the
-  single-instance socket) is less tried or not at all.
+- Linux: file drop, pickers, keys, overlay windows and the single-instance socket tried on Wayland; X11 not yet.
 - Packaging (`cargo xtask bundle`), the updater (`src/update/`), the portable build (`src/paths.rs`) and the remote
   page in the release program file are done; untried: installing the packages over a Tauri install, an update end to
   end (needs two packaged releases), the deb and AppImage (built only on Linux). Changelog lines once it ships. The
