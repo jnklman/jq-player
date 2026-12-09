@@ -12,6 +12,47 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- The show menu sets how cue numbers read: as decimals, as before (1.10 is 1.1; between 2 and 3 a new cue
+  gets 2.5), or as parts, each counted on its own (1.10 comes after 1.9; between 2 and 3 a new cue gets 2.1,
+  between 1.9 and 1.10 it gets 1.9.1).
+- The Menu key and Shift+F10 open the cue list's context menu at the selected cue (in edit mode).
+- Text fields have a menu with Cut, Copy, Paste and Select all in jQ Player's language.
+- The About dialog's link to the source code opens it in the browser.
+- The group dialog takes audio files dropped onto it and has a back button to the group around it.
+- While files are dragged over the cue list, a placeholder row shows where they will go.
+- A stop cue can also stop all running cues, or all cues on one output.
+- Settings › Web remote has a copy button next to each address.
+- In the inspector, a slider switched to its number field stays a number field for the next cues (for each
+  field on its own: volume, pan, rate, …).
+
+### Changed
+
+- jQ Player is now a native program instead of a web page in a built-in browser. It looks and works as before,
+  starts faster and needs far less memory and processor time, also while cues run. On Linux it no longer needs
+  WebKitGTK and GTK, and the AppImage is about a quarter of its former size.
+- Ctrl+F (the settings' search), the Menu key and Shift+F10 can no longer be bound to actions or cues.
+- The colour field has a colour picker of its own instead of the system's colour dialog.
+- In the cue library dialog, the preset list is one stop for Tab: Up, Down, Home and End pick a preset, Enter
+  inserts it.
+- A question that comes up while another one is open waits until that one is answered instead of replacing it.
+- Messages from a panel in its own window appear in the main window.
+- Dates follow the language set in jQ Player rather than the system's.
+- An update found at start is shown as a message that stays until you close it, with a link to the About
+  dialog.
+- The main window opens at its default size and place once after updating; from then on it keeps them again.
+
+### Removed
+
+- Settings › Web remote can no longer switch a device back from its own keys to the jQ Player computer's keys;
+  the device itself still can.
+
+### Fixed
+
+- A missing MIDI, OSC or audio device no longer brings its message back each time the settings change, such
+  as on switching between edit and show mode; it is told again only when it fails for another reason.
+
 ## 0.5.0 – 2026-12-02
 
 ### Added

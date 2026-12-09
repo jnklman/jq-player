@@ -56,9 +56,9 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 
 - Linux: file drop, pickers, keys, overlay windows and the single-instance socket tried on Wayland; X11 not yet.
 - Packaging (`cargo xtask bundle`), the updater (`src/update/`), the portable build (`src/paths.rs`) and the remote
-  page in the release program file are done; untried: installing the packages over a Tauri install, an update end to
-  end (needs two packaged releases), the deb and AppImage (built only on Linux). Changelog lines once it ships. The
-  licence list is jq-app's own (`scripts/licenses.mjs`).
+  page in the release program file are done. On Windows the NSIS installer and the MSI install over a Tauri install.
+  On Linux the deb and AppImage build, the AppImage starts (KDE, Wayland) and apt resolves the deb as an upgrade of a
+  Tauri install; untried: installing the deb for real, an update end to end (needs two packaged releases). The licence list is jq-app's own (`scripts/licenses.mjs`).
 - Accessibility beyond names and roles (screen reader check).
 - Re-measure resources with `jq-bench` (procedure in `spike/README.md`) every few regions.
 - Compare on screen with the web UI: most regions since the waveform were checked in tests only.
@@ -70,12 +70,13 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
 - **Not in the web UI:** the colour field draws its own picker (not the system dialog); the group dialog takes
   dropped audio files and has a back button to the outer group; file-drop shows a placeholder row where files would
   go; the remote tab has a copy button per URL; a stop cue also offers "all running" / "on an output"; the show
-  menu sets how cue numbers read (`Show::numbering`: decimals or parts).
+  menu sets how cue numbers read (`Show::numbering`: decimals or parts); text fields have a context menu of
+  our own in the program's language (the WebView's was the system's); the About dialog's source address is a link.
 - **Keyboard path of the library dialog:** the preset list is one Tab stop (Up, Down, Home, End move the pick, Enter
   inserts, the picked row shows the ring) and only the picked row's star follows it; the web UI stops at every row's
   hidden star and never at the list.
 - **Menu key:** the Menu key (also with Shift) and Shift+F10 open the cue list's context menu at the selected cue
-  (edit mode, no dialog open); they are fixed keys (`jq_core::keys::fixed_keys`), so nothing can be bound to them.
+  (edit mode, no dialog open); they are fixed keys (`jq_core::keys::fixed_keys`), so nothing can be bound to them. Ctrl+F (the settings' search) became a fixed key as well.
   The web UI's settings were left as they are: they still treat F10 without Shift as fixed.
 - **Rich-text editor:** its grip only makes the box taller, never shorter than it starts.
 - **Missing vs. the web UI:** the narrow (`max-sm`/`max-md`) layouts of settings and library dialogs, which never
