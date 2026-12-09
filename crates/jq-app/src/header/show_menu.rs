@@ -1,7 +1,7 @@
 //! The popover under the show's name (`Header.svelte`'s `Popover.Content` `w-80`, filled by `ShowMenu.svelte`):
 //! settings of the open show. Its name (renamed with Enter or the check button) and folder, the show-mode lock; the
-//! setup rows (outputs, devices, stopwatches with their counts); what a starting cue does to the others; the level
-//! limits; normalization; tidying the media folder. Every change is an edit of the show, sent at once; show mode
+//! setup rows (outputs, devices, stopwatches with their counts); what a starting cue does to the others; how cue
+//! numbers read; the level limits; normalization; tidying the media folder. Every change is an edit of the show, sent at once; show mode
 //! locks all but the lock.
 //!
 //! The setup rows open their dialogs (outputs, devices, stopwatches); "clean up media folder" and new level limits
@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
-use jq_show::{CueId, LevelLimits, OthersAction, OthersEffect, OthersScope};
+use jq_show::{CueId, LevelLimits, Numbering, OthersAction, OthersEffect, OthersScope};
 
 use crate::assets::Icon;
 use crate::cue::cue_label;
@@ -505,6 +505,23 @@ impl Render for ShowMenu {
             })
             .child(hint(t!("showmenu.others_hint")).mt(space(-1.0)));
 
+        let schemes = vec![
+            Choice::new(Numbering::Decimal, t!("showmenu.numbering.decimal")),
+            Choice::new(Numbering::Parts, t!("showmenu.numbering.parts")),
+        ];
+        let numbers = Self::section(2.5)
+            .child(Self::heading(t!("showmenu.numbers"), lock("numbers-lock", None), window))
+            .child(field(
+                t!("showmenu.numbering"),
+                select("numbering", schemes, &show.numbering, locked, t!("showmenu.numbering"), {
+                    let menu = cx.entity().downgrade();
+                    move |numbering, _, cx| {
+                        let _ = menu.update(cx, |this, cx| this.edit(EditOp::SetNumbering { numbering }, cx));
+                    }
+                }),
+            ))
+            .child(hint(t!("showmenu.numbering_hint")).mt(space(-1.0)));
+
         let level_limits = Self::section(2.5)
             .child(Self::heading(t!("showmenu.limits"), lock("limits-lock", None), window))
             .child(
@@ -551,6 +568,7 @@ impl Render for ShowMenu {
             identity.into_any_element(),
             setup.into_any_element(),
             cue_start.into_any_element(),
+            numbers.into_any_element(),
             level_limits.into_any_element(),
             normalization.into_any_element(),
             clean.into_any_element(),
@@ -588,9 +606,13 @@ mod tests {
         view.show.others.effect = OthersAction::Duck;
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         let window = cx.add_window(|window, cx| ShowMenu::new(store, window, cx));
+        // Tall enough for the whole menu.
+        gpui_kit::VisualTestContext::from_window(window.into(), cx)
+            .simulate_resize(gpui_kit::size(px(800.0), px(1400.0)));
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("scope").is_some());
+            assert!(window.try_find("numbering").is_some());
             window.click("lock-mode", cx);
             window.click("normalize-all", cx);
         })

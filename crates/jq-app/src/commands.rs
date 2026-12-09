@@ -600,7 +600,7 @@ pub fn new_number(show: &ShowModel, group: Option<CueId>, at: usize) -> Option<S
     let all = show.all_cues();
     let mut taken: HashSet<&str> = all.iter().map(|cue| cue.number.as_str()).collect();
     taken.insert("");
-    jq_show::new_numbers(list, &prefix, at, 1, &taken).pop()
+    jq_show::new_numbers(list, &prefix, at, 1, &taken, show.view.show.numbering).pop()
 }
 
 /// Picks files and appends them to a playlist cue (`addToPlaylist`).
@@ -711,6 +711,32 @@ mod tests {
 
     fn wait() -> Cue {
         Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+    }
+
+    /// The number shown for a cue about to be added (a dropped file, the group dialog) reads as the show says.
+    #[test]
+    fn a_new_number_follows_the_shows_numbering() {
+        let numbered = |number: &str| Cue { number: number.into(), ..wait() };
+        let mut group = numbered("1");
+        group.kind =
+            CueKind::Group(GroupCue { cues: vec![numbered("1.9"), numbered("1.10")], ..GroupCue::default() });
+        let id = group.id;
+        let show = |numbering| {
+            let mut view = crate::model::View::default();
+            view.show.cues = vec![group.clone(), numbered("2"), numbered("3")];
+            view.show.numbering = numbering;
+            ShowModel::new(view)
+        };
+        let decimal = show(jq_show::Numbering::Decimal);
+        assert_eq!(new_number(&decimal, None, 2).as_deref(), Some("2.5"));
+        assert_eq!(
+            new_number(&decimal, Some(id), 1).as_deref(),
+            Some("1.9.5"),
+            "in group 1: between 9 and 10"
+        );
+        let parts = show(jq_show::Numbering::Parts);
+        assert_eq!(new_number(&parts, None, 2).as_deref(), Some("2.1"));
+        assert_eq!(new_number(&parts, Some(id), 1).as_deref(), Some("1.9.1"));
     }
 
     #[test]

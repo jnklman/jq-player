@@ -52,12 +52,6 @@ system file/folder pickers (`pick.rs`), Phosphor icons in `icons/` (only those u
 - Overlay windows on Linux (X11, `_NET_WM_STATE` above and skip-taskbar) are written but untried; on Wayland and
   macOS panel windows open as normal ones, as the web UI's do on Wayland.
 
-## After the merge
-
-- Cue numbers (`jq_show::new_numbers`, shared with the Tauri app): each part of a number is a whole number of its own
-  (1.10 comes after 1.9, never reads as 1.1). Today a cue added between 1.9 and 1.10 gets the next whole number after
-  the list's largest. Decided to change once the native UI is merged.
-
 ## Outside the UI — open
 
 - Linux: file drop, pickers, keys, overlay windows and the single-instance socket tried on Wayland; X11 not yet.
@@ -75,7 +69,8 @@ Deliberate or accepted; small layout deviations (1–3 px, flex instead of grid)
 
 - **Not in the web UI:** the colour field draws its own picker (not the system dialog); the group dialog takes
   dropped audio files and has a back button to the outer group; file-drop shows a placeholder row where files would
-  go; the remote tab has a copy button per URL; a stop cue also offers "all running" / "on an output".
+  go; the remote tab has a copy button per URL; a stop cue also offers "all running" / "on an output"; the show
+  menu sets how cue numbers read (`Show::numbering`: decimals or parts).
 - **Keyboard path of the library dialog:** the preset list is one Tab stop (Up, Down, Home, End move the pick, Enter
   inserts, the picked row shows the ring) and only the picked row's star follows it; the web UI stops at every row's
   hidden star and never at the list.

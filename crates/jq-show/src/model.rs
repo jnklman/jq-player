@@ -69,6 +69,9 @@ pub struct Show {
     /// Loudness that normalized cues are brought to, LUFS.
     #[serde(default = "default_loudness_target", skip_serializing_if = "omit_default_loudness_target")]
     pub loudness_target: f64,
+    /// How cue numbers read, and so which number a new cue gets.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub numbering: Numbering,
     /// New sound and playlist cues are normalized as soon as their files are
     /// measured.
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -220,6 +223,7 @@ impl Default for Show {
             show_mode_locked: false,
             level_limits: LevelLimits::default(),
             loudness_target: default_loudness_target(),
+            numbering: Numbering::default(),
             normalize_on_import: false,
             devices: Vec::new(),
             stopwatches: Vec::new(),
@@ -784,6 +788,18 @@ pub enum OthersAction {
     FadeStop,
     /// Others are lowered by `duck_db` while this cue runs, then come back.
     Duck,
+}
+
+/// How cue numbers read (see [`crate::new_numbers`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Numbering {
+    /// A decimal number: 1.10 is 1.1, and between 2 and 3 is room for 2.5.
+    #[default]
+    Decimal,
+    /// Whole numbers joined by dots, each counted on its own: 1.10 comes
+    /// after 1.9, and between 2 and 3 a cue gets 2.1.
+    Parts,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

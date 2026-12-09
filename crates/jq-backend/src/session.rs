@@ -21,10 +21,10 @@ use jq_midi::{MidiIn, MidiOut};
 use jq_show::paths::{self, FileStamp, MediaIssue, NameCheck};
 use jq_show::{
     Advance, AdvanceAt, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Editor, GoToCue,
-    GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice, OscCue, OscMessage,
-    OthersEffect, Output, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SceneCue,
-    SecondTrigger, Show, ShowError, ShowFile, SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue,
-    ValueIssue, WaitCue, check_timing, check_values, new_numbers,
+    GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
+    OscMessage, OthersEffect, Output, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword,
+    Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, SoundCue, StartStopAction, Stopwatch,
+    Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
 };
 use serde::{Deserialize, Serialize};
 
@@ -240,6 +240,11 @@ pub enum EditOp {
     /// setting of their own.
     SetOthers {
         others: OthersEffect,
+    },
+    /// How cue numbers read, and so which number a new cue gets. Numbers
+    /// already given stay.
+    SetNumbering {
+        numbering: Numbering,
     },
     /// Sets the normalization offsets of these cues (and a group's cues)
     /// from their files' measurements; files not measured yet are left out.
@@ -2359,6 +2364,7 @@ impl Session {
                 check_others(&others)?;
                 self.editor.change(|s| s.others = others);
             }
+            EditOp::SetNumbering { numbering } => self.editor.change(|s| s.numbering = numbering),
             EditOp::Normalize { ids } => {
                 let waiting = self.normalize(&ids, false);
                 if waiting > 0 {
@@ -2923,7 +2929,8 @@ impl Session {
 
     /// Inserts new cues (one undo step) into the main list or a group, at
     /// `index` (default: end), numbering those without a number by
-    /// [`new_numbers`]: between 2 and 3 as 2.5, at the end of group 7 as 7.3 …
+    /// [`new_numbers`] as the show's numbering reads them: between 2 and 3 as 2.5
+    /// (decimal) or 2.1 (parts), at the end of group 7 as 7.3 …
     fn place(&mut self, group: Option<CueId>, index: Option<usize>, new: Vec<Cue>) -> Result<(), Error> {
         self.place_with(group, index, new, |_| {})
     }
@@ -2955,7 +2962,7 @@ impl Session {
         // Scene markers get no number.
         let unnumbered = |c: &Cue| c.number.is_empty() && !c.is_scene();
         let count = new.iter().filter(|c| unnumbered(c)).count();
-        let numbers = new_numbers(list, &prefix, at, count, &taken);
+        let numbers = new_numbers(list, &prefix, at, count, &taken, show.numbering);
         for (cue, n) in new.iter_mut().filter(|c| unnumbered(c)).zip(numbers) {
             cue.number = n;
         }
@@ -4493,6 +4500,24 @@ mod tests {
     fn add_wait(session: &mut Session) -> CueId {
         edit(session, EditOp::AddWait { index: None, group: None }).unwrap();
         session.editor.show().cues.last().unwrap().id
+    }
+
+    #[test]
+    fn new_cues_are_numbered_as_the_show_reads_numbers() {
+        let dir = tempdir("numbering");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        add_wait(&mut session);
+        add_wait(&mut session);
+        edit(&mut session, EditOp::AddWait { index: Some(1), group: None }).unwrap();
+        edit(&mut session, EditOp::SetNumbering { numbering: Numbering::Parts }).unwrap();
+        edit(&mut session, EditOp::AddWait { index: Some(1), group: None }).unwrap();
+        assert_eq!(numbers(&session.editor.show().cues), ["1", "1.1", "1.5", "2"], "numbers given stay");
+        edit(&mut session, EditOp::Undo).unwrap();
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(session.editor.show().numbering, Numbering::Decimal, "an undo step of its own");
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
