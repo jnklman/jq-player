@@ -27,10 +27,6 @@ impl Editor {
         &self.show
     }
 
-    pub fn into_show(self) -> Show {
-        self.show
-    }
-
     /// True if the show differs from the last [`Editor::mark_saved`].
     pub fn is_dirty(&self) -> bool {
         self.show != self.saved

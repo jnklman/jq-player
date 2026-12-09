@@ -152,13 +152,6 @@ impl LocalSettings {
     }
 }
 
-impl LocalSettings {
-    /// The language the program speaks with these settings.
-    pub fn resolved_language(&self) -> jq_i18n::Lang {
-        jq_i18n::resolve(&self.language)
-    }
-}
-
 /// How changes of media files on disk are noticed (see [`crate::MediaWatcher`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
