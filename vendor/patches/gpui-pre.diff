@@ -1,3 +1,17 @@
+diff --git a/src/color.rs b/src/color.rs
+index 3bd893f..245d1e8 100644
+--- a/src/color.rs
++++ b/src/color.rs
+@@ -783,7 +783,8 @@ pub struct Background {
+     pub(crate) gradient_angle_or_pattern_height: f32,
+     pub(crate) colors: [LinearColorStop; 2],
+     /// Padding for alignment for repr(C) layout.
+-    pad: u32,
++    /// jq-player patch: the scene keeps a moving fill's number here (see `crate::FillMotion`).
++    pub(crate) pad: u32,
+ }
+ 
+ impl std::fmt::Debug for Background {
 diff --git a/src/elements/div.rs b/src/elements/div.rs
 index 217e337..e27fc79 100644
 --- a/src/elements/div.rs
@@ -186,23 +200,36 @@ index 0000000..fb6b97a
 +
 +static LAYOUT_LABELS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
 diff --git a/src/scene.rs b/src/scene.rs
-index b9f2d82..2871e4f 100644
+index b9f2d82..636f17b 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
-@@ -65,6 +65,9 @@ pub struct Scene {
+@@ -11,7 +11,8 @@ use crate::{
+ };
+ use smallvec::SmallVec;
+ use std::{
+-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
++    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice,
++    time::{Duration, Instant}, // jq-player patch: `Instant`
+ };
+ 
+ #[expect(missing_docs)]
+@@ -65,6 +66,11 @@ pub struct Scene {
      pub surfaces: Vec<PaintSurface>,
      pub native_views: Vec<PaintNativeView>,
      animations: Vec<SpriteAnimation>,
++    /// jq-player patch: the quads filled up to an edge that moves between redraws (see [`FillMotion`]).
++    fills: Vec<MovingFill>,
 +    /// jq-player patch: the scale of the element being painted, applied to every primitive
 +    /// inserted through [`Self::insert_primitive`] (see [`ElementTransform`]).
 +    pub(crate) transform: ElementTransform,
  }
  
  #[expect(missing_docs)]
-@@ -84,11 +87,24 @@ impl Scene {
+@@ -84,11 +90,25 @@ impl Scene {
          self.surfaces.clear();
          self.native_views.clear();
          self.animations.clear();
++        self.fills.clear(); // jq-player patch
 +        self.transform = ElementTransform::IDENTITY;
      }
  
@@ -224,7 +251,61 @@ index b9f2d82..2871e4f 100644
          &mut self,
          mut sprite: MonochromeSprite,
          mut animation: SpriteAnimation,
-@@ -123,7 +139,9 @@ impl Scene {
+@@ -100,6 +120,33 @@ impl Scene {
+         }
+     }
+ 
++    /// jq-player patch: inserts a quad filled with `color` up to the edge `motion` gives, which
++    /// [`Self::advance_animations`] keeps moving. The quad's background is replaced.
++    pub(crate) fn insert_moving_fill(&mut self, mut quad: Quad, color: Hsla, motion: FillMotion) {
++        quad.background = crate::linear_gradient(
++            90.,
++            crate::linear_color_stop(color, 0.),
++            crate::linear_color_stop(color.opacity(0.), 0.),
++        );
++        motion.fill(&mut quad, motion.since);
++        if let Primitive::Quad(quad) = self.transform.apply(quad.into()) {
++            self.insert_moving_fill_untransformed(quad, motion);
++        }
++    }
++
++    /// jq-player patch: inserts a moving fill whose transform was applied already, as a replay does.
++    fn insert_moving_fill_untransformed(&mut self, mut quad: Quad, motion: FillMotion) {
++        quad.background.pad = self.fills.len() as u32 + 1;
++        let width = quad.bounds.size.width;
++        if self.try_insert_primitive(quad.into()) {
++            self.fills.push(MovingFill {
++                motion,
++                width,
++                quad_index: usize::MAX,
++            });
++        }
++    }
++
+     /// How long the window may wait between presents of this scene while only
+     /// its animations need a frame: `None` when nothing in it animates, and
+     /// zero when an animation wants every frame.
+@@ -112,18 +159,28 @@ impl Scene {
+                     .min_frame_interval()
+                     .unwrap_or_default()
+             })
++            // jq-player patch
++            .chain(self.fills.iter().filter_map(MovingFill::frame_interval))
+             .min()
+     }
+ 
+     /// Moves every animated sprite to its pose at `elapsed` time on the app's
+     /// synced animation clock, without the scene being rebuilt.
+-    pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
++    /// jq-player patch: and every moving fill to where it is at `now`.
++    pub(crate) fn advance_animations(&mut self, elapsed: Duration, now: Instant) {
++        for fill in &self.fills {
++            if let Some(quad) = self.quads.get_mut(fill.quad_index) {
++                fill.motion.fill(quad, now);
++            }
++        }
+         for animation in &self.animations {
+             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                  continue;
              };
              let pose = animation.transformation.at(elapsed);
@@ -235,7 +316,7 @@ index b9f2d82..2871e4f 100644
              sprite.color = animation.base_color.opacity(pose.alpha_factor());
          }
      }
-@@ -218,7 +236,9 @@ impl Scene {
+@@ -218,7 +275,9 @@ impl Scene {
      }
  
      pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
@@ -246,12 +327,19 @@ index b9f2d82..2871e4f 100644
      }
  
      /// Returns whether the primitive was kept, rather than clipped away.
-@@ -292,9 +312,10 @@ impl Scene {
+@@ -292,9 +351,17 @@ impl Scene {
                          && let Some(animation) =
                              prev_scene.animations.get(sprite.animation.0 as usize)
                      {
 -                        self.insert_animated_sprite(*sprite, *animation);
 +                        self.insert_animated_sprite_untransformed(*sprite, *animation);
++                    } else if let Primitive::Quad(quad) = primitive
++                        && let Some(fill) = (quad.background.pad as usize)
++                            .checked_sub(1)
++                            .and_then(|index| prev_scene.fills.get(index))
++                    {
++                        // jq-player patch: as an animated sprite.
++                        self.insert_moving_fill_untransformed(*quad, fill.motion);
                      } else {
 -                        self.insert_primitive(primitive.clone());
 +                        // jq-player patch: replayed as painted, its transform applied already.
@@ -259,7 +347,25 @@ index b9f2d82..2871e4f 100644
                      }
                  }
                  PaintOperation::StartLayer => self.push_layer(),
-@@ -1101,6 +1122,8 @@ pub(crate) struct SpriteAnimation {
+@@ -332,6 +399,17 @@ impl Scene {
+                 }
+             }
+         }
++        // jq-player patch: as the animations above.
++        if !self.fills.is_empty() {
++            for (index, quad) in self.quads.iter().enumerate() {
++                if let Some(fill) = (quad.background.pad as usize)
++                    .checked_sub(1)
++                    .and_then(|number| self.fills.get_mut(number))
++                {
++                    fill.quad_index = index;
++                }
++            }
++        }
+     }
+ 
+     /// Drops every occurrence of a native view but the one painted first,
+@@ -1101,6 +1179,8 @@ pub(crate) struct SpriteAnimation {
      scale_factor: f32,
      base_color: Hsla,
      sprite_index: usize,
@@ -268,7 +374,7 @@ index b9f2d82..2871e4f 100644
  }
  
  impl SpriteAnimation {
-@@ -1115,6 +1138,7 @@ impl SpriteAnimation {
+@@ -1115,10 +1195,63 @@ impl SpriteAnimation {
              scale_factor,
              base_color: Hsla::default(),
              sprite_index: usize::MAX,
@@ -276,7 +382,63 @@ index b9f2d82..2871e4f 100644
          }
      }
  }
-@@ -1208,6 +1232,200 @@ impl From<PaintNativeView> for Primitive {
+ 
++/// jq-player patch: how far a fill reaches across its quad, and how fast its edge moves: the window
++/// moves it right before every present, so a progress bar runs smoothly without a redraw (see
++/// [`crate::Window::paint_moving_fill`]).
++#[derive(Copy, Clone, Debug, PartialEq)]
++pub struct FillMotion {
++    /// The share of the width filled at `since`, from the left.
++    pub fraction: f32,
++    /// What the share grows by per second (0: it stands).
++    pub per_second: f32,
++    /// When `fraction` was right.
++    pub since: Instant,
++}
++
++impl FillMotion {
++    /// The share filled at `now`, within 0 … 1.
++    pub fn at(&self, now: Instant) -> f32 {
++        let elapsed = now.saturating_duration_since(self.since).as_secs_f32();
++        (self.fraction + self.per_second * elapsed).clamp(0., 1.)
++    }
++
++    /// Puts the edge where it is at `now`. The fill is a gradient to transparent across the one
++    /// device pixel the edge lies in, so it moves by parts of a pixel.
++    fn fill(&self, quad: &mut Quad, now: Instant) {
++        let edge = self.at(now);
++        // An empty bar shows nothing, not half a pixel of its edge.
++        let half = if edge > 0. {
++            0.5 / quad.bounds.size.width.0.max(1.)
++        } else {
++            0.
++        };
++        let [from, to] = &mut quad.background.colors;
++        (from.percentage, to.percentage) = (edge - half, edge + half);
++    }
++}
++
++/// jq-player patch: a [`FillMotion`] and the quad it moves.
++#[derive(Copy, Clone, Debug)]
++struct MovingFill {
++    motion: FillMotion,
++    width: ScaledPixels,
++    quad_index: usize,
++}
++
++impl MovingFill {
++    /// How long the edge takes for a quarter of a device pixel: a slow fill needs few presents.
++    /// `None` for one that stands.
++    fn frame_interval(&self) -> Option<Duration> {
++        let speed = self.motion.per_second.abs() * self.width.0;
++        (speed > 0.).then(|| Duration::from_secs_f32((0.25 / speed).min(1.)))
++    }
++}
++
+ impl From<MonochromeSprite> for Primitive {
+     fn from(sprite: MonochromeSprite) -> Self {
+         Primitive::MonochromeSprite(sprite)
+@@ -1208,6 +1341,200 @@ impl From<PaintNativeView> for Primitive {
      }
  }
  
@@ -477,6 +639,76 @@ index b9f2d82..2871e4f 100644
  #[derive(Clone, Copy, Debug, PartialEq)]
  #[repr(C)]
  #[expect(missing_docs)]
+@@ -1348,6 +1675,69 @@ mod tests {
+         scene.batches().map(|batch| batch.label()).collect()
+     }
+ 
++    /// jq-player patch: the share of its width a moving fill's quad is filled to.
++    fn filled(scene: &Scene) -> Vec<f32> {
++        let fills = scene.quads.iter().filter(|quad| quad.background.pad != 0);
++        fills
++            .map(|quad| {
++                let [from, to] = quad.background.colors;
++                (from.percentage + to.percentage) / 2.
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_moving_fill_advances_without_a_redraw_also_once_replayed() {
++        let since = Instant::now();
++        let motion = FillMotion {
++            fraction: 0.5,
++            per_second: 0.1,
++            since,
++        };
++        let mut scene = Scene::default();
++        // Inserted before a quad it is drawn over, so sorting moves it.
++        scene.insert_primitive(quad(40.));
++        scene.insert_moving_fill(quad(0.), crate::black(), motion);
++        scene.insert_primitive(quad(20.));
++        scene.finish();
++        let close = |scene: &Scene, expected: f32| {
++            let filled = filled(scene);
++            assert!(
++                matches!(filled[..], [fill] if (fill - expected).abs() < 1e-4),
++                "{filled:?}"
++            );
++        };
++        close(&scene, 0.5);
++        scene.advance_animations(Duration::ZERO, since + Duration::from_secs(2));
++        close(&scene, 0.7);
++        // 10 px wide, 1 px a second.
++        assert_eq!(
++            scene.animation_frame_interval(),
++            Some(Duration::from_millis(250))
++        );
++
++        let mut next = Scene::default();
++        next.replay(0..scene.len(), &scene);
++        next.finish();
++        next.advance_animations(Duration::ZERO, since + Duration::from_secs(1));
++        close(&next, 0.6);
++        next.advance_animations(Duration::ZERO, since + Duration::from_secs(60));
++        close(&next, 1.0);
++    }
++
++    #[test]
++    fn a_fill_that_stands_asks_for_no_frames() {
++        let mut scene = Scene::default();
++        let motion = FillMotion {
++            fraction: 0.5,
++            per_second: 0.,
++            since: Instant::now(),
++        };
++        scene.insert_moving_fill(quad(0.), crate::black(), motion);
++        scene.finish();
++        assert_eq!(scene.animation_frame_interval(), None);
++    }
++
+     #[test]
+     fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+         let mut scene = Scene::default();
 diff --git a/src/style.rs b/src/style.rs
 index 7ec12d3..7fe124a 100644
 --- a/src/style.rs
@@ -630,7 +862,7 @@ index 8173b28..e6e47ee 100644
                          }
                      }
 diff --git a/src/window.rs b/src/window.rs
-index 929e5bf..99d19e5 100644
+index 929e5bf..bef7f9d 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -27,6 +27,7 @@ use crate::{
@@ -641,7 +873,19 @@ index 929e5bf..99d19e5 100644
  };
  
  use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
-@@ -4965,6 +4966,39 @@ impl Window {
+@@ -3325,8 +3326,9 @@ impl Window {
+     }
+ 
+     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
+-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+-        self.rendered_frame.scene.advance_animations(elapsed);
++        let now = cx.background_executor().now();
++        let elapsed = now - cx.synced_animation_epoch;
++        self.rendered_frame.scene.advance_animations(elapsed, now); // jq-player patch: `now`
+     }
+ 
+     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
+@@ -4965,6 +4967,39 @@ impl Window {
          result
      }
  
@@ -681,7 +925,42 @@ index 929e5bf..99d19e5 100644
      /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
      /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
      /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
-@@ -5535,9 +5569,22 @@ impl Window {
+@@ -5438,6 +5473,34 @@ impl Window {
+         self.insert_quad(quad);
+     }
+ 
++    /// jq-player patch: paints `bounds`, rounded by `corner_radii`, filled with `color` from the
++    /// left up to the edge `motion` gives. The edge keeps moving without a redraw: the window moves
++    /// it right before each present.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_moving_fill(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        corner_radii: impl Into<Corners<Pixels>>,
++        color: impl Into<Hsla>,
++        motion: crate::FillMotion,
++    ) {
++        self.invalidator.debug_assert_paint();
++        let quad = Quad {
++            bounds: self.snap_bounds(bounds),
++            content_mask: self.snapped_content_mask(),
++            corner_radii: corner_radii
++                .into()
++                .clamp_radii_for_quad_size(bounds.size)
++                .scale(self.scale_factor()),
++            ..Default::default()
++        };
++        let color = color.into().opacity(self.element_opacity());
++        self.next_frame
++            .scene
++            .insert_moving_fill(quad, color, motion);
++    }
++
+     fn insert_quad(&mut self, quad: Quad) {
+         let has_background = !quad.background.is_transparent();
+         let has_border =
+@@ -5535,9 +5598,22 @@ impl Window {
          self.invalidator.debug_assert_paint();
  
          let scale_factor = self.scale_factor();

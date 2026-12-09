@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use jq_backend::backend::{self, EventSink, Services};
 use jq_backend::channel::Backend;
@@ -20,7 +21,8 @@ use serde_json::value::RawValue;
 #[derive(Default)]
 pub struct Inbox {
     pub show: Option<Box<RawValue>>,
-    pub state: Option<serde_json::Value>,
+    /// The newest state and when it came, which is when it was right.
+    pub state: Option<(serde_json::Value, Instant)>,
     /// Notices as the UI would get them (`Notice::sent`), as JSON.
     pub notices: Vec<serde_json::Value>,
     /// The language changed (`jq_i18n::language` has the new one).
@@ -62,8 +64,9 @@ impl EventSink for Sink {
     }
 
     fn state(&self, state: &serde_json::Value) {
+        let at = Instant::now();
         let owned = state.clone();
-        self.0.put(|inbox| inbox.state = Some(owned));
+        self.0.put(|inbox| inbox.state = Some((owned, at)));
     }
 
     fn notice(&self, notice: &Notice) {

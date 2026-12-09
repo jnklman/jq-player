@@ -17,7 +17,7 @@ read `CLAUDE.md` ("The program") first. Everything here was checked against the 
 
 | Path | Crate | What it is |
 | --- | --- | --- |
-| `gpui_kit::*` | gpui-pre 0.3.16 (Zed's GPUI snapshot, patched with an element `scale` and the physical key of key events, `physical_key`: `vendor/README.md`) | runtime, entities, elements, layout, text, windows |
+| `gpui_kit::*` | gpui-pre 0.3.16 (Zed's GPUI snapshot, patched with an element `scale`, a fill that moves without a redraw and the physical key of key events, `physical_key`: `vendor/README.md`) | runtime, entities, elements, layout, text, windows |
 | `gpui_kit::base` | gpui-base | **unstyled** behaviour: Switch, Toggle, ToggleGroup, Tooltip(Overlay), Positioner, Popover, Select, Tabs, Slider, VirtualList, Motion (`transition`, `spring`, `Presence`), `Root`, `TestSupportExt` |
 | `gpui_kit::component` | gpui-component | **styled** shadcn-like components (Button, Kbd, Icon, Input, Select, PopupMenu, Dialog, Notification, Theme, ...) built on base |
 | `gpui_kit::assets` | gpui-kit-assets | gpui-component's icon bundle |

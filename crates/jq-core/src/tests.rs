@@ -3832,6 +3832,74 @@ fn progress(rig: &Rig) -> f32 {
     rig.runner.state(rig.now()).active[0].progress
 }
 
+/// The progress bar of the only cue playing, and where it says it will be in `ahead` ms.
+fn bar(rig: &Rig, ahead: u64) -> (f32, f32) {
+    let a = &rig.runner.state(rig.now()).active[0];
+    (a.progress, a.progress + a.progress_per_sec * ahead as f32 / 1000.0)
+}
+
+/// Asserts that the bar moves on as it said, also between two position reports.
+fn assert_steady(rig: &mut Rig) {
+    for ms in [3, 7, 20, 40] {
+        let (now, then) = bar(rig, ms);
+        let later = rig.runner.state(rig.now() + Duration::from_millis(ms)).active[0].progress;
+        assert!((later - then).abs() < 1e-4, "{ms} ms on: {later}, not {then}");
+        assert!(later > now);
+        let (_, then) = bar(rig, 50);
+        rig.run(50);
+        assert!((progress(rig) - then).abs() < 0.003, "{}, not {then}", progress(rig));
+    }
+}
+
+#[test]
+fn the_progress_moves_on_steadily_between_position_reports() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav")]);
+    rig.act(Action::Go);
+    rig.run(500);
+    assert!((progress(&rig) - 0.1).abs() < 0.005, "{}", progress(&rig));
+    assert_steady(&mut rig);
+    let id = cue_id(&rig, "1");
+    rig.act(Action::PauseCue(id));
+    rig.run(50);
+    let (now, then) = bar(&rig, 1000);
+    assert_eq!(now, then, "paused, the bar stands");
+    rig.act(Action::ResumeCue(id));
+    rig.run(50);
+    assert_steady(&mut rig);
+    // A jump shows at once, not with the next report.
+    rig.act(Action::JumpForward(id));
+    assert!(progress(&rig) > 0.99, "{}", progress(&rig));
+}
+
+#[test]
+fn the_progress_of_a_loop_moves_on_steadily_in_each_pass() {
+    let mut rig = Rig::new(vec![counted("1", 3)]);
+    rig.act(Action::Go);
+    rig.run(1200);
+    assert!((progress(&rig) - 0.2).abs() < 0.03, "the second pass: {}", progress(&rig));
+    assert_steady(&mut rig);
+}
+
+/// Reports read now and then later than others do not shake the bar (a loop's goes by the reports).
+#[test]
+fn positions_read_late_do_not_shake_the_progress() {
+    let mut rig = Rig::new(vec![counted("1", 2)]);
+    rig.act(Action::Go);
+    rig.run(100);
+    let mut last = progress(&rig);
+    let mut out = vec![0.0; 10 * 2];
+    for late in [0, 8, 0, 5, 9, 0, 7, 3, 0, 8] {
+        rig.mixer.process(&mut out);
+        rig.ms += 10;
+        let read = rig.now() + Duration::from_millis(late);
+        rig.runner.tick(read);
+        let shown = rig.runner.state(rig.now() + Duration::from_millis(9)).active[0].progress;
+        let step = if last < 0.105 { 0.019 } else { 0.01 };
+        assert!((shown - last - step).abs() < 0.0015, "{late} ms late: {last} to {shown}");
+        last = shown;
+    }
+}
+
 fn paused(rig: &Rig) -> Vec<bool> {
     rig.runner.state(rig.now()).active.iter().map(|a| a.paused).collect()
 }

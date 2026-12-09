@@ -615,10 +615,10 @@ impl Store {
                 Err(e) => eprintln!("show event: {e}"),
             }
         }
-        if let Some(state) = inbox.state {
+        if let Some((state, at)) = inbox.state {
             let before = self.state.playhead;
             match serde_json::from_value::<RunState>(state) {
-                Ok(state) => self.state = state,
+                Ok(state) => self.state = RunState { at: Some(at), ..state },
                 Err(e) => eprintln!("state event: {e}"),
             }
             let playhead = self.state.playhead;

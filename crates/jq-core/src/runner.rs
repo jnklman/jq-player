@@ -39,6 +39,13 @@ const JUMP_CROSSFADE: Duration = Duration::from_millis(20);
 /// A position cue to the previous mark within this many seconds after a
 /// mark goes to the one before it.
 const PREVIOUS_MARK_GRACE: f64 = 0.5;
+/// Longest a reported position is carried on without a newer one (a stalled
+/// device reports none), and how far it may be from the clock for the clock
+/// to count (see [`Runner::position`]).
+const POSITION_SLACK: f64 = 0.1;
+/// A position this far (seconds) behind the expected one is a jump, not one
+/// read late (see [`reported_at`]).
+const READ_LATE: f64 = 0.04;
 /// Longest time a show value is taken as (about 115 days): anything longer
 /// is a typo, and must neither panic nor overflow `Instant`.
 const MAX_SECS: f64 = 1e7;
@@ -159,7 +166,7 @@ pub enum Control {
     },
 }
 
-/// Snapshot for the UI, sent about 30 times per second.
+/// Snapshot for the UI, sent up to 20 times a second. Bars move on between two by their `progress_per_sec`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct State {
     pub playhead: Option<CueId>,
@@ -264,6 +271,8 @@ pub struct PreviewState {
     /// 0…1 within start–end (from the position played from to the file's
     /// end for [`Runner::preview_at`]).
     pub progress: f32,
+    /// What `progress` grows by per second; 0 while the file loads.
+    pub progress_per_sec: f32,
     /// Seconds in the file.
     pub position: f64,
 }
@@ -280,6 +289,9 @@ struct Preview {
     start_frame: usize,
     end_frame: usize,
     frame: usize,
+    /// When `frame` was right (see [`reported_at`]), and the rate then.
+    frame_at: Option<Instant>,
+    rate: f32,
     started: Option<Instant>,
 }
 
@@ -291,6 +303,8 @@ pub struct ActiveState {
     pub remaining: Option<f64>,
     /// Position within the start–end range, 0…1.
     pub progress: f32,
+    /// What `progress` grows by per second as it plays now; 0 while it stands.
+    pub progress_per_sec: f32,
     pub level_db: f32,
     /// Balance as it plays now (−1 … +1), also while a pan cue moves it.
     pub pan: f32,
@@ -332,6 +346,8 @@ pub struct LoopGapState {
     pub remaining: f64,
     /// How much of the silence is over, 0…1.
     pub progress: f32,
+    /// What `progress` grows by per second; 0 while paused.
+    pub progress_per_sec: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -369,6 +385,8 @@ pub struct FadingState {
     pub remaining: f64,
     /// 0…1.
     pub progress: f32,
+    /// What `progress` grows by per second; 0 while paused.
+    pub progress_per_sec: f32,
     pub paused: bool,
 }
 
@@ -442,7 +460,7 @@ struct Active {
     /// The rate changed while playing: times are counted from the position
     /// instead of the clock.
     speed_moved: bool,
-    /// When `frame` was reported.
+    /// When `frame` was right (see [`reported_at`]).
     frame_at: Option<Instant>,
     /// Fading out to a stop (fade out, FADE ALL, panic, exclusive): a reset
     /// leaves it alone, or it would undo the stop.
@@ -1317,10 +1335,14 @@ impl Runner {
                     self.preview_event(&Event::Started(v), now);
                 }
                 Event::Position { id, frame, gain, looping, pass, gap, pan, rate, pitch } => {
+                    let per_sec = self.engine.config().sample_rate as f64 * (rate as f64).max(0.01);
                     if let Some(a) = self.active.iter_mut().find(|a| a.voice == id) {
+                        let expected = (a.paused_at.is_none() && gap.is_none())
+                            .then(|| a.frame as f64 + carried_on(a.frame_at, now) * per_sec);
+                        let at = reported_at(expected, frame, per_sec, now);
                         (a.frame, a.gain, a.looping, a.pass, a.gap, a.pan_now) =
                             (frame, gain, looping, pass, gap, pan);
-                        (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(now));
+                        (a.rate_now, a.pitch_now, a.frame_at) = (rate, pitch, Some(at));
                     }
                     self.preview_event(&event, now);
                 }
@@ -1485,6 +1507,26 @@ impl Runner {
         a.started.map_or(0.0, |s| until.saturating_duration_since(s).as_secs_f64())
     }
 
+    /// The file frame a voice plays at `now`, and the frames it moves per
+    /// second (0 while it stands). The engine reports positions some 30
+    /// times a second and they are read a little late, so a bar drawn from
+    /// them alone would stutter: a voice playing straight through follows
+    /// the clock, as its times do; any other goes on from the last report.
+    fn position(&self, a: &Active, now: Instant) -> (f64, f64) {
+        let rate = self.engine.config().sample_rate as f64;
+        let moves = a.started.is_some() && a.paused_at.is_none() && a.gap.is_none();
+        let per_sec = if moves { rate * (a.rate_now as f64).max(0.01) } else { 0.0 };
+        let reported = a.frame as f64 + carried_on(a.frame_at, now) * per_sec;
+        let straight = a.started.is_some() && a.loops.is_empty() && !a.speed_moved;
+        let clock = a.start_frame as f64 + self.elapsed(a, now) * rate * (a.rate_now as f64).max(0.01);
+        // Apart after a gap in the sound (a slow disk, a lost device).
+        let frame = match straight && (clock - reported).abs() < POSITION_SLACK * rate {
+            true => clock,
+            false => reported,
+        };
+        (frame, per_sec)
+    }
+
     /// Seconds (real time, at the rate of now) until a voice ends; `None`
     /// while a vamp or endless loop is open. A counted loop counts all its
     /// passes, or up to the end of the one it is on once it was left early.
@@ -1587,13 +1629,15 @@ impl Runner {
             .iter()
             .map(|a| {
                 let elapsed = self.elapsed(a, now);
-                let range = a.end_frame.saturating_sub(a.start_frame).max(1) as f64 / rate;
-                let progress = a.frame.saturating_sub(a.start_frame) as f64 / (range * rate);
+                let range = a.end_frame.saturating_sub(a.start_frame).max(1) as f64;
+                let (frame, per_sec) = self.position(a, now);
+                let progress = (frame - a.start_frame as f64) / range;
                 ActiveState {
                     cue: a.cue,
                     elapsed,
                     remaining: self.remaining(a, now),
                     progress: progress.clamp(0.0, 1.0) as f32,
+                    progress_per_sec: (per_sec / range) as f32,
                     level_db: gain_to_db(a.gain),
                     pan: a.pan_now,
                     rate: a.rate_now * 100.0,
@@ -1633,6 +1677,10 @@ impl Runner {
                         Some(LoopGapState {
                             remaining,
                             progress: (done / total as f64).clamp(0.0, 1.0) as f32,
+                            progress_per_sec: match a.paused_at {
+                                None => (rate * speed / total as f64) as f32,
+                                Some(_) => 0.0,
+                            },
                         })
                     }),
                     paused: a.paused_at.is_some(),
@@ -1682,18 +1730,26 @@ impl Runner {
                     remaining: (f.duration - elapsed).as_secs_f64(),
                     progress: (elapsed.as_secs_f64() / f.duration.as_secs_f64().max(f64::MIN_POSITIVE))
                         as f32,
+                    progress_per_sec: match f.paused_at {
+                        None => f.duration.as_secs_f64().max(f64::MIN_POSITIVE).recip() as f32,
+                        Some(_) => 0.0,
+                    },
                     paused: f.paused_at.is_some(),
                 }
             })
             .collect();
         let preview = self.preview.as_ref().map(|p| {
             let range = p.end_frame.saturating_sub(p.start_frame).max(1) as f64;
+            let per_sec = if p.started.is_some() { rate * (p.rate as f64).max(0.01) } else { 0.0 };
+            let frame =
+                (p.frame as f64 + carried_on(p.frame_at, now) * per_sec).min(p.end_frame.max(p.frame) as f64);
             PreviewState {
                 cue: p.cue,
                 playing: p.voice.is_some(),
                 elapsed: p.started.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f64()),
-                progress: (p.frame.saturating_sub(p.start_frame) as f64 / range).clamp(0.0, 1.0) as f32,
-                position: p.frame as f64 / rate,
+                progress: ((frame - p.start_frame as f64) / range).clamp(0.0, 1.0) as f32,
+                progress_per_sec: (per_sec / range) as f32,
+                position: frame / rate,
             }
         });
         State {
@@ -2967,7 +3023,7 @@ impl Runner {
             // A counted loop left early holds again for the passes it had
             // left (the engine keeps its pass).
             a.cut_short &= !back;
-            a.frame = target;
+            (a.frame, a.frame_at) = (target, Some(now));
             sends.push((a.voice, target, back));
         }
         for (v, frame, back) in sends {
@@ -3075,6 +3131,8 @@ impl Runner {
             start_frame: start,
             end_frame: 0,
             frame: start,
+            frame_at: None,
+            rate: 1.0,
             started: None,
         });
         self.hint_streams();
@@ -3123,10 +3181,16 @@ impl Runner {
 
     /// Follows the preview voice's events (from either engine).
     fn preview_event(&mut self, event: &Event, now: Instant) {
+        let sample_rate = self.preview_engine.as_ref().unwrap_or(&self.engine).config().sample_rate as f64;
         let Some(p) = self.preview.as_mut() else { return };
         match *event {
             Event::Started(id) if Some(id) == p.voice => p.started = Some(now),
-            Event::Position { id, frame, .. } if Some(id) == p.voice => p.frame = frame,
+            Event::Position { id, frame, rate, .. } if Some(id) == p.voice => {
+                let per_sec = sample_rate * (rate as f64).max(0.01);
+                let expected = p.frame as f64 + carried_on(p.frame_at, now) * per_sec;
+                let at = reported_at(Some(expected), frame, per_sec, now);
+                (p.frame, p.rate, p.frame_at) = (frame, rate, Some(at));
+            }
             Event::Finished { id, .. } | Event::Rejected { id, .. } if Some(id) == p.voice => {
                 self.preview = None
             }
@@ -3413,6 +3477,24 @@ impl PreviewSound {
         params.end_blend_frames = end_blend_frames;
         (params.rate, params.pitch) = (self.rate, self.pitch);
         params
+    }
+}
+
+/// Seconds a position reported at `at` is carried on to be right at `now`
+/// (see [`Runner::position`]).
+fn carried_on(at: Option<Instant>, now: Instant) -> f64 {
+    at.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64().min(POSITION_SLACK))
+}
+
+/// When a position read at `now` was right. Reports are read up to some 15 ms
+/// late (the wait between two ticks), which shows as one a little behind the
+/// position `expected` by now: it is as old as it is behind. A little less, so
+/// that the expectation, if it was ahead, comes back to the reports.
+fn reported_at(expected: Option<f64>, frame: usize, per_sec: f64, now: Instant) -> Instant {
+    let late = expected.map_or(0.0, |expected| (expected - frame as f64) / per_sec);
+    match late > 0.0 && late < READ_LATE {
+        true => now.checked_sub(secs(late * 0.95)).unwrap_or(now),
+        false => now,
     }
 }
 

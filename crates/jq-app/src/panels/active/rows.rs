@@ -17,16 +17,17 @@ use crate::control::pan_label;
 use crate::cue::{loop_label, pass_label, rate_label, transpose_label, vamp_spans};
 use crate::format;
 use crate::i18n::t;
-use crate::model::{Active, Follow, Gap, ShowModel, Waiting};
+use crate::model::{Active, Follow, Gap, RunState, ShowModel, Waiting};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
     Part, Tip, TipExt, badge, clear_outline, clear_outline_content, fill_bar, grouped, icon, timed_badge,
 };
 
-/// What the rows read: the show (cues, settings) and the store to send actions to.
+/// What the rows read: the show (cues, settings), the state they are of and the store to send actions to.
 pub struct Rows<'a> {
     pub show: Option<&'a ShowModel>,
+    pub state: &'a RunState,
     pub store: &'a Entity<Store>,
 }
 
@@ -227,7 +228,6 @@ impl Rows<'_> {
         let settings = self.show.map(|show| &show.view.settings);
         let warn = format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
         let (elapsed, remaining) = format::running(active.elapsed, active.remaining);
-        let progress = active.loop_gap.map_or(active.progress, |gap| gap.progress);
         let spans = match (cue, self.show) {
             (Some(cue), Some(show)) => vamp_spans(cue, show.info(id)),
             _ => Vec::new(),
@@ -253,7 +253,7 @@ impl Rows<'_> {
                 fill_bar(
                     px(6.0),
                     radius::FULL,
-                    std::iter::once(Part::fill(progress, bar_fill(active, warn)))
+                    std::iter::once(Part::fill(self.state.active_progress(active), bar_fill(active, warn)))
                         .chain(spans.into_iter().map(Part::vamp)),
                 )
                 .flex_1(),
@@ -289,7 +289,7 @@ impl Rows<'_> {
                 fill_bar(
                     space(1.0),
                     radius::SM,
-                    [Part::fill(format::meter(active.level_db, limits), rgb(color::GO))],
+                    [Part::standing(format::meter(active.level_db, limits), rgb(color::GO))],
                 )
                 .flex_1()
                 .min_w_0(),
@@ -518,7 +518,8 @@ mod tests {
         assert_eq!(bar_fill(&playing, true), rgb(color::FADE).into());
         let looping = Active { looping: true, ..Active::default() };
         assert_eq!(bar_fill(&looping, true), rgb(color::VAMP).into());
-        let silent = Active { loop_gap: Some(LoopGap { remaining: 1.0, progress: 0.25 }), ..looping.clone() };
+        let silent =
+            Active { loop_gap: Some(LoopGap { remaining: 1.0, ..LoopGap::default() }), ..looping.clone() };
         assert_eq!(bar_fill(&silent, true), alpha(color::VAMP_SOFT, 0.5));
         let paused = Active { paused: true, ..silent };
         assert_eq!(bar_fill(&paused, true), rgb(color::PAUSE).into());
@@ -534,7 +535,7 @@ mod tests {
             |active: &Active| badges(active, None).into_iter().map(|look| look.text).collect::<Vec<_>>();
         assert_eq!(texts(&playing), [pass_label(&pass)]);
         assert_eq!(badges(&playing, None)[0].color, color::VAMP_SOFT);
-        let silent = Active { loop_gap: Some(LoopGap { remaining: 1.5, progress: 0.25 }), ..playing };
+        let silent = Active { loop_gap: Some(LoopGap { remaining: 1.5, ..LoopGap::default() }), ..playing };
         let look = &badges(&silent, None)[0];
         assert_eq!(look.text, t!("active.loop_gap", pass = 2));
         assert_eq!(look.time.as_deref().map(|time| time.replace(',', ".")), Some("1.5 s".to_owned()));

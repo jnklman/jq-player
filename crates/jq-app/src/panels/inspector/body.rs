@@ -384,7 +384,8 @@ impl InspectorBody {
     /// The preview's progress under the head, with its tooltip.
     fn preview_bar(&self, cx: &App) -> Option<AnyElement> {
         let cue = self.edit.single()?;
-        let preview = self.store.read(cx).state.preview.clone().filter(|preview| preview.cue == cue.id)?;
+        let state = &self.store.read(cx).state;
+        let preview = state.preview.as_ref().filter(|preview| preview.cue == cue.id)?;
         let tip =
             if preview.playing { t!("inspector.preview_playing") } else { t!("inspector.preview_loading") };
         let bar = div()
@@ -393,7 +394,11 @@ impl InspectorBody {
             .aria_label(tip.clone())
             .mx(space(4.0))
             .mb(space(2.5))
-            .child(fill_bar(space(1.5), radius::FULL, [Part::fill(preview.progress, rgb(color::PRIMARY))]))
+            .child(fill_bar(
+                space(1.5),
+                radius::FULL,
+                [Part::fill(state.preview_progress(preview), rgb(color::PRIMARY))],
+            ))
             .with_tip(Tip::new(tip))
             .test_support();
         Some(bar.into_any_element())

@@ -757,7 +757,7 @@ fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Sett
                     .child(t!("media_tab.cache_size", size = shown)),
             )
             .child(
-                fill_bar(space(1.5), radius::FULL, [Part::fill(fraction, rgb(color::PRIMARY))])
+                fill_bar(space(1.5), radius::FULL, [Part::standing(fraction, rgb(color::PRIMARY))])
                     .w_full()
                     .max_w(space(SELECT_WIDTH)),
             )

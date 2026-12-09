@@ -27,8 +27,11 @@ use crate::writer::{Key, Writer};
 pub const EVENT_STATE: &str = "state";
 pub const EVENT_SHOW: &str = "show";
 
-/// 20 times a second: smooth enough for times (to a tenth) and bars, and
-/// every changed state costs the UI and the remote pages a rendered frame.
+/// 20 times a second: smooth enough for times (to a tenth). Every changed
+/// state makes the program render its whole window (some 10 ms of work) and
+/// the remote pages theirs, so it is not raised for smooth bars: the state
+/// says how fast each bar moves (`progress_per_sec`), and the program moves
+/// them on between two states without rendering.
 const STATE_INTERVAL: Duration = Duration::from_millis(50);
 /// Longest wait for a request between ticks while cues run or wait: engine
 /// events and timers (follow-ons, pre-waits) are handled this precisely.

@@ -3,6 +3,7 @@
 //! are replaced by every event.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use jq_core::LocalSettings;
 use jq_show::{Cue, CueId, CueKind, Show};
@@ -306,6 +307,8 @@ pub struct Active {
     pub elapsed: f64,
     pub remaining: Option<f64>,
     pub progress: f64,
+    /// What `progress` grows by per second; 0 while it stands (here and below).
+    pub progress_per_sec: f64,
     /// Level as it plays now, dB; `None` for silence.
     pub level_db: Option<f64>,
     /// Balance as it plays now (−1 … +1).
@@ -336,6 +339,7 @@ impl Default for Active {
             elapsed: 0.0,
             remaining: None,
             progress: 0.0,
+            progress_per_sec: 0.0,
             level_db: None,
             pan: 0.0,
             rate: 100.0,
@@ -368,9 +372,11 @@ pub struct Pass {
 
 /// `LoopGapState`.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct LoopGap {
     pub remaining: f64,
     pub progress: f64,
+    pub progress_per_sec: f64,
 }
 
 /// `FadingState`: a volume, pan, reset or wait cue in progress.
@@ -381,6 +387,7 @@ pub struct Fading {
     pub elapsed: f64,
     pub remaining: f64,
     pub progress: f64,
+    pub progress_per_sec: f64,
     pub paused: bool,
 }
 
@@ -460,6 +467,27 @@ pub struct RunState {
     pub searching: bool,
     /// The cue on the preview output.
     pub preview: Option<Preview>,
+    /// When it was right (`None` in tests): bars move on from then.
+    #[serde(skip)]
+    pub at: Option<Instant>,
+}
+
+/// How far a progress bar is and how it moves on until the next state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Progress {
+    /// 0…1 at `at`.
+    pub fraction: f64,
+    /// What it grows by per second.
+    pub per_sec: f64,
+    /// `None`: it stands.
+    pub at: Option<Instant>,
+}
+
+impl Progress {
+    /// A bar that only moves with a new state (files being copied).
+    pub fn standing(fraction: f64) -> Self {
+        Self { fraction, ..Self::default() }
+    }
 }
 
 /// `RuntimeState.preview`: the cue on the preview output; `playing` is false while its file loads.
@@ -469,6 +497,7 @@ pub struct Preview {
     pub cue: CueId,
     pub playing: bool,
     pub progress: f64,
+    pub progress_per_sec: f64,
     /// Where in the file it plays, seconds.
     pub position: f64,
 }
@@ -485,6 +514,24 @@ pub struct WatchState {
 }
 
 impl RunState {
+    /// The bar of a running cue: where it plays, or how much of the silence between two loop passes is over.
+    pub fn active_progress(&self, active: &Active) -> Progress {
+        let (fraction, per_sec) = active
+            .loop_gap
+            .map_or((active.progress, active.progress_per_sec), |gap| (gap.progress, gap.progress_per_sec));
+        Progress { fraction, per_sec, at: self.at }
+    }
+
+    /// The bar of a fade or wait.
+    pub fn fading_progress(&self, fading: &Fading) -> Progress {
+        Progress { fraction: fading.progress, per_sec: fading.progress_per_sec, at: self.at }
+    }
+
+    /// The preview's bar.
+    pub fn preview_progress(&self, preview: &Preview) -> Progress {
+        Progress { fraction: preview.progress, per_sec: preview.progress_per_sec, at: self.at }
+    }
+
     pub fn active(&self, cue: CueId) -> Option<&Active> {
         self.active.iter().find(|active| active.cue == cue)
     }

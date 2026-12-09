@@ -27,7 +27,7 @@ use crate::cue::{cue_label, is_placeholder, linked_cues, second_trigger_label, v
 use crate::format::midi_trigger;
 use crate::i18n::t;
 use crate::keys::key_text;
-use crate::model::{RunState, ShowModel};
+use crate::model::{Progress, RunState, ShowModel};
 use crate::selection::Selection;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, radius, shadow, space, text};
@@ -660,11 +660,11 @@ fn handle(editing: bool, id: CueId, phase: &Phase, hooks: &Hooks) -> Stateful<Di
 }
 
 /// The progress bar (`bar`): the fill and the vamp regions over it.
-fn bar(fraction: f64, fill: Hsla, spans: &[(f32, f32)]) -> Div {
+fn bar(progress: Progress, fill: Hsla, spans: &[(f32, f32)]) -> Div {
     fill_bar(
         px(6.0),
         radius::FULL,
-        std::iter::once(Part::fill(fraction, fill)).chain(spans.iter().copied().map(Part::vamp)),
+        std::iter::once(Part::fill(progress, fill)).chain(spans.iter().copied().map(Part::vamp)),
     )
     .w_full()
 }

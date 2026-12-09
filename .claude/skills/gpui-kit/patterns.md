@@ -231,5 +231,9 @@ fn sends_undo(cx: &mut TestAppContext) {
   the area's `on_hover` and capture-phase presses and add `bar.scrollbar(&handle, now)` as a child of the area's
   relative container (`panels/cues/mod.rs`). `theme::style_components` sets every scrollbar's timing to the web
   UI's (`style_scrollbars`, after gpui-component's theme, which projects its own).
+- A redraw rebuilds the whole window (some 6-15 ms of CPU with the main window), a present alone costs well under 1 ms.
+  The show's state therefore stays at 20 a second (`STATE_INTERVAL` in jq-backend), and what must move smoothly moves
+  between redraws: progress bars through `window.paint_moving_fill` (our patch, `widgets/bar.rs`), from a position, a
+  speed and the time the position was right.
 - No unconditional `cx.notify()` / `window.refresh()` / `request_animation_frame()` in `render`.
 - Blocking waits (`std::sync::mpsc::Receiver::recv`) only on the background executor, never in a foreground task.

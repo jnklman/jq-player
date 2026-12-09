@@ -14,6 +14,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- Progress bars move smoothly instead of in small steps.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
 
 ### Fixed

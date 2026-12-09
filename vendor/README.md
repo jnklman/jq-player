@@ -45,6 +45,13 @@ layout in use, by the same codes, so jq-app names a key by what is printed on it
 A backend that reads the layout itself sets it (`set_layout_labels`); Linux does (below); Windows leaves it empty, as
 jq-app asks the system there.
 
+A fill whose edge moves without a redraw (`Window::paint_moving_fill` with a `FillMotion`, in `src/window.rs` and
+`src/scene.rs`), for progress bars (`crates/jq-app/src/widgets/bar.rs`): redrawing the window at the display's rate
+costs far more than presenting it. The scene keeps the fills as it keeps its animated sprites, moves their edges in
+`Scene::advance_animations` right before each present and asks for the next one when the fastest edge has moved a
+quarter of a device pixel. A fill is one rounded quad with a gradient to transparent across the pixel its edge lies in,
+so no shader changes; its number is in the `pad` of the quad's `Background` (`src/color.rs`), which the shaders ignore.
+
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen

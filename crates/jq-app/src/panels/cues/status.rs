@@ -7,7 +7,7 @@ use crate::control::control_status;
 use crate::cue::{advance_badge, effective_at, is_placeholder, loop_label, loops, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
-use crate::model::{RunState, ShowModel};
+use crate::model::{Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
 
 /// `CueStatus`: the status column of a cue.
@@ -16,8 +16,8 @@ pub struct Status {
     pub text: String,
     /// Shown to the right of `text`: "Paused", "2/5", "Loop".
     pub info: Option<String>,
-    /// 0…1 for a progress bar.
-    pub progress: Option<f64>,
+    /// For a progress bar.
+    pub progress: Option<Progress>,
     /// In a loop or vamp.
     pub vamp: bool,
     /// Cannot play as set (no file, no target).
@@ -96,7 +96,7 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
         return Some(Status {
             text: format!("{elapsed} / \u{2212}{remaining}"),
             info,
-            progress: Some(active.loop_gap.map_or(active.progress, |gap| gap.progress)),
+            progress: Some(state.active_progress(active)),
             silent: active.loop_gap.is_some(),
             vamp: active.looping,
             warn: near_end(active.remaining, show.view.settings.end_warning),
@@ -108,7 +108,7 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
         let (elapsed, remaining) = running(fading.elapsed, Some(fading.remaining));
         return Some(Status {
             text: format!("{elapsed} / \u{2212}{remaining}"),
-            progress: Some(fading.progress),
+            progress: Some(state.fading_progress(fading)),
             info: fading.paused.then(|| t!("status.paused")),
             paused: fading.paused,
             ..Status::default()
@@ -164,7 +164,7 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
                 return Status {
                     text: t!("status.copying"),
                     info: Some(format!("{} %", (progress * 100.0).round())),
-                    progress: Some(progress),
+                    progress: Some(Progress::standing(progress)),
                     copying: true,
                     ..Status::default()
                 };
@@ -364,14 +364,21 @@ mod tests {
                 progress: 0.5,
                 ..Active::default()
             }],
-            fading: vec![Fading { cue: fade.id, elapsed: 1.0, remaining: 4.0, progress: 0.2, paused: true }],
+            fading: vec![Fading {
+                cue: fade.id,
+                elapsed: 1.0,
+                remaining: 4.0,
+                progress: 0.2,
+                paused: true,
+                ..Fading::default()
+            }],
             ..RunState::default()
         };
         let show = model(vec![music.clone(), fade.clone()], HashMap::new());
         let status = cue_status(&show, &state, &music, is_running(&music, &state));
         assert_eq!(status.text.replace(',', "."), "5.0 s / \u{2212}4.0 s");
         assert!(status.warn, "within the end warning");
-        assert_eq!(status.progress, Some(0.5));
+        assert_eq!(status.progress, Some(Progress::standing(0.5)));
         let paused = cue_status(&show, &state, &fade, true);
         assert!(paused.paused && paused.info == Some(t!("status.paused")));
         assert!(row_running(&fade, &state));

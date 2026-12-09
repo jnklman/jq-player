@@ -3326,8 +3326,9 @@ impl Window {
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
-        self.rendered_frame.scene.advance_animations(elapsed);
+        let now = cx.background_executor().now();
+        let elapsed = now - cx.synced_animation_epoch;
+        self.rendered_frame.scene.advance_animations(elapsed, now); // jq-player patch: `now`
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -5470,6 +5471,34 @@ impl Window {
             border_style: quad.border_style,
         };
         self.insert_quad(quad);
+    }
+
+    /// jq-player patch: paints `bounds`, rounded by `corner_radii`, filled with `color` from the
+    /// left up to the edge `motion` gives. The edge keeps moving without a redraw: the window moves
+    /// it right before each present.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_moving_fill(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: impl Into<Corners<Pixels>>,
+        color: impl Into<Hsla>,
+        motion: crate::FillMotion,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let quad = Quad {
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: corner_radii
+                .into()
+                .clamp_radii_for_quad_size(bounds.size)
+                .scale(self.scale_factor()),
+            ..Default::default()
+        };
+        let color = color.into().opacity(self.element_opacity());
+        self.next_frame
+            .scene
+            .insert_moving_fill(quad, color, motion);
     }
 
     fn insert_quad(&mut self, quad: Quad) {

@@ -3,31 +3,42 @@
 //!
 //! The fill and the marks are cut to the track's rounded ends. GPUI clips to rectangles only, and the background behind
 //! a bar changes with its row (running, paused, hover, selection), so the corners can't be painted over as the panel
-//! frame does. Instead each part is painted as a path cut to the track's outline.
+//! frame does. Instead a mark is painted as a path cut to the track's outline, and the fill as the whole rounded track
+//! shown up to an edge (GPUI's moving fill, our patch: `vendor/README.md`). The edge runs on by itself: the window moves
+//! it with every frame it presents, without rendering anything again, so a bar is smooth though the state behind it
+//! comes 20 times a second only.
+
+use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Bounds, Div, Hsla, PathBuilder, Pixels, Window, canvas, div, point, px, rgb};
+use gpui_kit::{Bounds, Div, FillMotion, Hsla, PathBuilder, Pixels, Window, canvas, div, point, px, rgb};
 
+use crate::model::Progress;
 use crate::theme::{alpha, color};
 
-/// One part of a bar: from `left` over `width`, both shares of the track's width, in `colour`. Later parts are drawn
-/// over earlier ones.
+/// One part of a bar; later parts are drawn over earlier ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Part {
-    pub left: f32,
-    pub width: f32,
-    pub colour: Hsla,
+pub enum Part {
+    /// From the left end to where `progress` is.
+    Fill { progress: Progress, colour: Hsla },
+    /// From `left` over `width`, both shares of the track's width.
+    Mark { left: f32, width: f32, colour: Hsla },
 }
 
 impl Part {
-    /// The fill from the left end to `fraction` (clamped to 0 … 1).
-    pub fn fill(fraction: f64, colour: impl Into<Hsla>) -> Self {
-        Self { left: 0.0, width: fraction.clamp(0.0, 1.0) as f32, colour: colour.into() }
+    /// The fill up to `progress` (shown within 0 … 1), moving on as it does.
+    pub fn fill(progress: Progress, colour: impl Into<Hsla>) -> Self {
+        Self::Fill { progress, colour: colour.into() }
+    }
+
+    /// The fill up to `fraction`, standing.
+    pub fn standing(fraction: f64, colour: impl Into<Hsla>) -> Self {
+        Self::fill(Progress::standing(fraction), colour)
     }
 
     /// A vamp region over the fill (`vamp_soft` at 35 %), from `vamp_spans` as (left, width).
     pub fn vamp((left, width): (f32, f32)) -> Self {
-        Self { left, width, colour: alpha(color::VAMP_SOFT, 0.35) }
+        Self::Mark { left, width, colour: alpha(color::VAMP_SOFT, 0.35) }
     }
 }
 
@@ -45,8 +56,15 @@ pub fn fill_bar(height: Pixels, corner: Pixels, parts: impl IntoIterator<Item = 
 fn paint(bounds: Bounds<Pixels>, corner: Pixels, parts: &[Part], window: &mut Window) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     for part in parts {
-        let start = part.left * width;
-        let outline = outline(start, start + part.width * width, width, height, f32::from(corner));
+        let (left, share, colour) = match *part {
+            Part::Fill { progress, colour } => {
+                window.paint_moving_fill(bounds, corner, colour, motion(progress));
+                continue;
+            }
+            Part::Mark { left, width, colour } => (left, width, colour),
+        };
+        let start = left * width;
+        let outline = outline(start, start + share * width, width, height, f32::from(corner));
         let Some((first, rest)) = outline.split_first() else { continue };
         let at = |(x, y): (f32, f32)| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
         let mut path = PathBuilder::fill();
@@ -56,8 +74,18 @@ fn paint(bounds: Bounds<Pixels>, corner: Pixels, parts: &[Part], window: &mut Wi
         }
         path.close();
         if let Ok(path) = path.build() {
-            window.paint_path(path, part.colour);
+            window.paint_path(path, colour);
         }
+    }
+}
+
+/// `progress` as the window moves the fill's edge; one without a time stands.
+fn motion(progress: Progress) -> FillMotion {
+    let per_second = if progress.at.is_some() { progress.per_sec as f32 } else { 0.0 };
+    FillMotion {
+        fraction: progress.fraction.clamp(0.0, 1.0) as f32,
+        per_second,
+        since: progress.at.unwrap_or_else(Instant::now),
     }
 }
 
@@ -97,7 +125,22 @@ fn outline(start: f32, end: f32, width: f32, height: f32, corner: f32) -> Vec<(f
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    #[test]
+    fn a_fill_moves_on_from_when_its_progress_was_right() {
+        let at = Instant::now();
+        let running = motion(Progress { fraction: 0.5, per_sec: 0.1, at: Some(at) });
+        assert!((running.at(at + Duration::from_secs(2)) - 0.7).abs() < 1e-6);
+        assert_eq!(running.at(at + Duration::from_secs(60)), 1.0, "not past the end");
+        let standing = motion(Progress::standing(0.5));
+        assert_eq!(standing.at(Instant::now() + Duration::from_secs(60)), 0.5);
+        // Without knowing when it was right, it can't move on.
+        let unknown = motion(Progress { fraction: 0.5, per_sec: 0.1, at: None });
+        assert_eq!(unknown.per_second, 0.0);
+    }
 
     #[test]
     fn a_part_in_the_middle_is_a_rectangle() {

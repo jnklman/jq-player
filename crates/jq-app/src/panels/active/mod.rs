@@ -40,7 +40,7 @@ impl Render for ActiveCues {
         let store = self.store.read(cx);
         let state = &store.state;
         let list = running_list(state);
-        let rows = Rows { show: store.show.as_ref(), store: &self.store };
+        let rows = Rows { show: store.show.as_ref(), state, store: &self.store };
         // Findable in tests by their keys (a no-op outside tests).
         let found = |row: Stateful<Div>| row.test_support().into_any_element();
         let mut content = Vec::new();
