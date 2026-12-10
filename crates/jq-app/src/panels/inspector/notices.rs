@@ -46,7 +46,7 @@ pub fn notices(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(t!("inspector.notices", count = notices.len())),
         )
-        // The caret turns over while open (`group-open:rotate-180`).
+        // The caret turns over while open.
         .child(
             div()
                 .flex()

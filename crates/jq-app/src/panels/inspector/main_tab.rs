@@ -133,7 +133,7 @@ pub fn main_tab(
     groups
 }
 
-/// A group's start mode and, for one group, its cues (`GroupFields`); the cues are edited in the group dialog.
+/// A group's start mode and, for one group, its cues; the cues are edited in the group dialog.
 fn group_fields(
     edit: &CueEdit,
     rows: &Rows,

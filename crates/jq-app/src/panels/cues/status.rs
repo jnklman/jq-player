@@ -10,7 +10,7 @@ use crate::i18n::t;
 use crate::model::{Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
 
-/// `CueStatus`: the status column of a cue.
+/// The status column of a cue.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub text: String,

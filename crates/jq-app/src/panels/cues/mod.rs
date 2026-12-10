@@ -59,9 +59,9 @@ use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duratio
 
 /// The dragged row and the cover over the window: above menus, tooltips and notices.
 const DRAG_PRIORITY: usize = 400;
-/// How many rows after the playhead's the list keeps in view (`ROW_OFFSET`).
+/// How many rows after the playhead's the list keeps in view.
 const FOLLOW_ROWS: usize = 3;
-/// Wheel travel per step in the wheel's selection and playhead modes (`WHEEL_STEP_PX`).
+/// Wheel travel per step in the wheel's selection and playhead modes.
 const WHEEL_STEP: f32 = 40.0;
 /// What the list keeps free under a row it shows for the selection, and above it.
 const REVEAL_BELOW: f32 = 12.0;
@@ -230,14 +230,12 @@ pub struct CueList {
     toolbar: Entity<Toolbar>,
     list: VirtualListScrollHandle,
     places: Option<Places>,
-    /// The playhead the list last followed (`followed`).
+    /// The playhead the list last followed.
     followed: Option<CueId>,
     /// A row to show once the list has been laid out, and how.
     reveal: Option<(CueId, Scroll)>,
     /// The smooth scroll in progress; shared with the wheel's handler.
     glider: Rc<RefCell<Glider>>,
-    /// How far the list can be scrolled, for the wheel's handler.
-    most: Rc<Cell<f32>>,
     /// Wheel travel not yet a step.
     wheel: Rc<Cell<f32>>,
     /// When the scrollbars show.
@@ -312,7 +310,6 @@ impl CueList {
             followed: None,
             reveal: None,
             glider: Rc::default(),
-            most: Rc::default(),
             wheel: Rc::default(),
             bar: HoverBar::default(),
             sideways,
@@ -631,7 +628,7 @@ impl CueList {
         }
     }
 
-    /// Scrolls while a drag is near the list's top or bottom edge (rows: SortableJS's auto-scroll; files: faster
+    /// Scrolls while a drag is near the list's top or bottom edge (rows: evenly; files: faster
     /// closer to the edge), every frame, also while the pointer holds still; rows sliding ask for frames too.
     fn drag_frame(&mut self, now: Instant, window: &mut Window, cx: &Context<Self>) {
         if self.shifts.settle(now) {
@@ -714,12 +711,13 @@ impl CueList {
         }
         let viewport = f32::from(self.list.bounds().size.height);
         if viewport <= 0.0 {
-            // Not laid out yet: next frame.
-            window.request_animation_frame();
+            // Not laid out yet: next frame. A panel without height shows it once it has some.
+            if self.list.bounds() == Bounds::default() {
+                window.request_animation_frame();
+            }
             return;
         }
         let most = (places.total() - viewport).max(0.0);
-        self.most.set(most);
         // Relative to where the list is heading, so a new target adds to a glide in progress.
         let heading = self.glider.borrow().target().unwrap_or(current);
         let mut target = heading;
@@ -736,7 +734,7 @@ impl CueList {
                 (at + 1..=(at + FOLLOW_ROWS).min(places.count)).map(|row| places.height(row)).sum::<f32>();
             // The end row counts as one, without the room under it.
             let below = if at + FOLLOW_ROWS >= places.count { below - BOTTOM } else { below };
-            // A move of no more than a row is instant (`behavior: 'smooth'` only beyond `CUE_ROW_HEIGHT`).
+            // A move of no more than a row is instant.
             smooth |= apply(at, below, 0.0).abs() > CUE_ROW;
         }
         if let Some((at, how)) = reveal {
@@ -930,13 +928,12 @@ impl CueList {
     }
 
     /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the
-    /// selection and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px, as the browser's smooth
-    /// scrolling does), a touchpad's pixels go straight through and end a glide.
+    /// selection and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's pixels go straight through and end a glide.
     fn wheel_modes(&self) -> impl IntoElement {
         let store = self.store.clone();
         let pending = self.wheel.clone();
         let glider = self.glider.clone();
-        let most = self.most.clone();
+        let total = self.places.as_ref().map_or(0.0, Places::total);
         let list = self.list.clone();
         canvas(
             // Its own hitbox, so the wheel is left alone where a dialog or popover covers the list.
@@ -945,7 +942,6 @@ impl CueList {
                 let store = store.clone();
                 let pending = pending.clone();
                 let glider = glider.clone();
-                let most = most.clone();
                 let list = list.clone();
                 let view = window.current_view();
                 window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
@@ -957,7 +953,8 @@ impl CueList {
                         .show
                         .as_ref()
                         .map_or(WheelMode::Scroll, |show| show.view.settings.wheel);
-                    // Sideways (a notch with nothing up or down, a touchpad's mostly so) is left to the area that scrolls sideways; `signum` of 0 is 1.
+                    // Sideways (a notch with nothing up or down, a touchpad's mostly so) is left to the area that
+                    // scrolls sideways; `signum` of 0 is 1.
                     let delta = match e.delta {
                         ScrollDelta::Pixels(delta) if delta.y.abs() < delta.x.abs() => 0.0,
                         ScrollDelta::Pixels(delta) => -f32::from(delta.y),
@@ -975,7 +972,8 @@ impl CueList {
                                 let mut glider = glider.borrow_mut();
                                 let heading = glider.target().unwrap_or(current);
                                 // One notch is one step, however many lines the platform reports for it (X11: three).
-                                let target = (heading - lines.y.signum() * NOTCH).clamp(0.0, most.get());
+                                let most = (total - f32::from(list.bounds().size.height)).max(0.0);
+                                let target = (heading - lines.y.signum() * NOTCH).clamp(0.0, most);
                                 glider.glide_to(current, target, Instant::now(), WHEEL_GLIDE);
                                 cx.notify(view);
                             }
@@ -1007,8 +1005,8 @@ impl CueList {
         .size_full()
     }
 
-    /// While audio files are over the window, the outline and the hint (not under a dialog of the window), the
-    /// outline's bottom corners rounded (11 px) but in a panel window.
+    /// While audio files are over the window, the outline and the hint, the outline's bottom corners rounded (11 px)
+    /// but in a panel window.
     fn drop_zone(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         // Not under a dialog of the window (the group dialog takes the files there).
         let shown =
@@ -1265,6 +1263,66 @@ mod tests {
             px(MIN_WIDTH)
                 - window.read_entity(&view, |view, cx| view.0.read(cx).sideways.bounds().size.width)
         );
+    }
+
+    /// The wheel scrolls also where nothing was followed or revealed yet, and as far as the list goes at its size now.
+    #[gpui_kit::test]
+    fn the_wheel_scrolls_to_the_end(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let cues = (1..=30).map(|n| cue(&n.to_string(), "Cue")).collect();
+        let store = store_with(cues, cx);
+        let (view, window) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| CueList::new(store, window, cx))));
+        window.update(|window, cx| window.render_frame(cx));
+        let at = window.update(|window, _| window.find(("cue", 0usize)).bounds().center());
+        window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+        let mut notch = || {
+            window.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Lines(point(0.0, -1.0)),
+                ..Default::default()
+            });
+            window.read_entity(&view, |view, cx| view.0.read(cx).glider.borrow().target())
+        };
+        assert_eq!(notch(), Some(NOTCH));
+        let last = (0..20).filter_map(|_| notch()).last().unwrap();
+        let most = window.read_entity(&view, |view, cx| {
+            let list = view.0.read(cx);
+            list.places.as_ref().unwrap().total() - f32::from(list.list.bounds().size.height)
+        });
+        assert_eq!(last, most);
+    }
+
+    /// A playhead to follow in a list without height (a panel made that low) asks for no frames.
+    #[gpui_kit::test]
+    fn a_list_without_height_asks_for_no_frames(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let second = cues[1].id;
+        let store = store_with(cues, cx);
+        let first = store.clone();
+        let (_view, window) =
+            cx.add_window_view(|window, cx| Low(cx.new(|cx| CueList::new(first, window, cx))));
+        let frame = |window: &mut gpui_kit::VisualTestContext| {
+            window.update(|window, cx| {
+                window.render_frame(cx);
+                window.simulate_next_frame(cx)
+            })
+        };
+        frame(window);
+        store.update(window, |store, cx| {
+            store.state.playhead = Some(second);
+            cx.notify();
+        });
+        assert!((0..10).any(|_| frame(window) == 0), "it settles");
+    }
+
+    struct Low(Entity<CueList>);
+
+    impl gpui_kit::Render for Low {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(900.0)).h(px(40.0)).flex().flex_col().child(self.0.clone())
+        }
     }
 
     /// Moved into a panel window (a new list there), the list comes back where it was scrolled to.

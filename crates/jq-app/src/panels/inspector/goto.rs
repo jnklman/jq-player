@@ -9,7 +9,7 @@ use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::widgets::{Choice, Toggle, hint, select};
 
-/// The choices of a go-to cue's target (`options`): none, every top-level cue but the go-to itself (a group as a
+/// The choices of a go-to cue's target: none, every top-level cue but the go-to itself (a group as a
 /// whole), and a target that is no longer valid under what became of it (inside a group, or gone).
 pub fn target_choices(show: &ShowModel, cue: &Cue, target: Option<CueId>) -> Vec<Choice<Option<CueId>>> {
     let targets = show.cues().iter().filter(|other| other.id != cue.id);

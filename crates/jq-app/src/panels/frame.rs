@@ -94,7 +94,7 @@ impl PanelFrame {
         }
     }
 
-    /// Actions on the right of the title row (`actions` snippet).
+    /// Actions on the right of the title row.
     pub fn actions(mut self, actions: impl IntoElement) -> Self {
         self.actions.push(actions.into_any_element());
         self
@@ -189,7 +189,7 @@ impl RenderOnce for PanelFrame {
             head
         };
         let body = div().flex().flex_col().min_h_0().min_w_0().children(self.content);
-        // GPUI clips to the border's outer edge, the browser inside the border: the clipping box sits inside it, so
+        // GPUI clips to the border's outer edge: the clipping box sits inside it, so
         // content never draws over the border.
         let inside = div().flex().flex_col().size_full().min_h_0().min_w_0().overflow_hidden();
         // A panel window's panel takes the window's height, whatever it reports.

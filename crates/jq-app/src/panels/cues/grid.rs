@@ -1,7 +1,6 @@
-//! The columns of the cue list, shared by its header, rows and end row: `grid-cols-[44px_28px_52px_
-//! minmax(0,1.4fr)_minmax(0,1.2fr)_70px_200px_16px] gap-3 pr-4 pl-2 min-w-175`. The first column holds the chain
-//! arrows, the second the playhead mark, the last the drag handle (edit mode). As a flex row: fixed columns keep their
-//! width, the two `fr` columns share the rest from a zero basis, as the grid does.
+//! The columns of the cue list, shared by its header, rows and end row ([`Col`]). The first column holds the
+//! chain arrows, the second the playhead mark, the last the drag handle (edit mode). As a flex row: fixed columns keep
+//! their width, the two others share the rest by weight from a zero basis.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, Stateful, TestSupportExt, px};
@@ -38,7 +37,7 @@ impl Col {
     pub const ALL: [Col; 8] =
         [Col::Chain, Col::Mark, Col::Number, Col::Title, Col::Script, Col::Type, Col::Status, Col::Handle];
 
-    /// Fixed width or the share (`fr`) of the room left.
+    /// Fixed width or the share of the room left.
     fn width(self) -> Result<f32, f32> {
         match self {
             Col::Chain => Ok(44.0),

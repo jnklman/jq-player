@@ -83,7 +83,6 @@ pub fn normalization(
             store.update(cx, |store, cx| store.edit(EditOp::Normalize { ids: vec![id] }, |_, _| {}, cx));
         }
     });
-    // `variant="ghost" size="sm"`.
     let label = t!("normalization.remove");
     let setter = rows.setter.clone();
     let remove = ghost("normalize-remove", normalized && !rows.locked)

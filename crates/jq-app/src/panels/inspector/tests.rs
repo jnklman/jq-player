@@ -324,7 +324,7 @@ fn show_mode_says_locked(cx: &mut TestAppContext) {
         assert!(window.try_find("inspector-locked").is_some());
     })
     .unwrap();
-    assert!(body(window, cx).read_with(cx, |body, _| body.edit.locked));
+    assert!(body(window, cx).read_with(cx, |body, _| body.edit.locked()));
 }
 
 /// A group's cues are listed; the label sits beside its control, or on top of it in a narrow panel.
@@ -1098,4 +1098,166 @@ fn the_preset_box_resets_and_detaches(cx: &mut TestAppContext) {
         "{ops:?}"
     );
     cx.run_until_parked();
+}
+
+/// Draws a frame; how many more it asked for.
+fn frames_asked(window: WindowHandle<Inspector>, cx: &mut TestAppContext) -> usize {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.simulate_next_frame(cx)
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn a_new_width_is_drawn_again(cx: &mut TestAppContext) {
+    let cue = wait("1");
+    let id = cue.id;
+    let (window, store, _rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    assert!((0..10).any(|_| frames_asked(window, cx) == 0), "it settles");
+    cx.simulate_window_resize(window.into(), size(px(360.0), px(700.0)));
+    assert!(frames_asked(window, cx) > 0, "another frame is asked for");
+    assert!((0..10).any(|_| frames_asked(window, cx) == 0), "it settles");
+}
+
+/// Changed from elsewhere while the title field has the focus: Enter writes nothing without typing, and the field shows
+/// the new one once it is left.
+#[gpui_kit::test]
+fn a_title_not_typed_in_does_not_overwrite_a_newer_one(cx: &mut TestAppContext) {
+    let cue = wait("1");
+    let mut later = cue.clone();
+    later.title = "Later".into();
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    frame(window, cx);
+    let body = body(window, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        body.read(cx).title.focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    store.update(cx, |store, cx| {
+        let view = View { show: Show { cues: vec![later], ..Show::default() }, ..View::default() };
+        store.set_show(Some(ShowModel::new(view)), cx);
+        cx.notify();
+    });
+    frame(window, cx);
+    cx.update_window(window.into(), |_, window, cx| window.press("enter", cx)).unwrap();
+    assert!(updated(&rx).is_empty(), "nothing typed, nothing sent");
+    blur(window, cx);
+    assert!(updated(&rx).is_empty(), "nothing typed, nothing sent");
+    frame(window, cx);
+    assert_eq!(cx.update(|cx| body.read(cx).title.read(cx).value().to_string()), "Later");
+}
+
+/// A group has no row for its missing file: revealing it ends with the frame that drew the tab.
+#[gpui_kit::test]
+fn a_notice_without_a_row_asks_for_no_more_frames(cx: &mut TestAppContext) {
+    let group = Cue::new(CueKind::Group(GroupCue { cues: vec![wait("1.1")], ..GroupCue::default() }));
+    let id = group.id;
+    let info = CueInfo { missing: true, ..CueInfo::default() };
+    let (window, store, _rx) = harness(vec![group], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("notice", 0usize), cx);
+    })
+    .unwrap();
+    assert!((0..10).any(|_| frames_asked(window, cx) == 0), "it settles");
+}
+
+#[gpui_kit::test]
+fn a_playlists_missing_file_shows_its_items(cx: &mut TestAppContext) {
+    let list = cue_of("1", serde_json::json!({ "type": "playlist", "items": [{ "file": "a.wav" }] }));
+    let id = list.id;
+    let info = CueInfo { missing: true, missing_items: vec![true], ..CueInfo::default() };
+    let (window, store, _rx) = harness(vec![list], |view| view.cue_info = HashMap::from([(id, info)]), cx);
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("notice", 0usize), cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let shown = body(window, cx).read_with(cx, |body, _| body.reveal.map(|reveal| reveal.field));
+    assert_eq!(shown, Some("files"));
+}
+
+/// Clicks into the text field left of the button `id`, empties it and types `typed`.
+fn type_left_of(
+    window: WindowHandle<Inspector>,
+    id: impl Into<ElementId>,
+    typed: &str,
+    cx: &mut TestAppContext,
+) {
+    let id = id.into();
+    let button = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.find(id).bounds()
+        })
+        .unwrap();
+    let at = gpui_kit::point(button.left() - px(30.0), button.center().y);
+    let mut visual = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_click(at, gpui_kit::Modifiers::default());
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("ctrl-a").unwrap(), cx);
+        window.input(typed, cx);
+    });
+    visual.run_until_parked();
+}
+
+/// The button does not take the focus: the text typed in the second message is the second's, although it is the first
+/// one now.
+#[gpui_kit::test]
+fn a_removed_message_leaves_the_text_typed_in_another(cx: &mut TestAppContext) {
+    let mut osc = cue_of("1", serde_json::json!({ "type": "osc" }));
+    if let CueKind::Osc(osc) = &mut osc.kind {
+        osc.messages = ["/a", "/b", "/c"]
+            .map(|address| jq_show::OscMessage { address: address.into(), args: Vec::new() })
+            .to_vec();
+    }
+    let id = osc.id;
+    let (window, store, rx) = harness(vec![osc], |_| {}, cx);
+    select(&store, &[id], cx);
+    type_left_of(window, ("osc-remove", 1usize), "7", cx);
+    cx.update_window(window.into(), |_, window, cx| window.click(("osc-remove", 0usize), cx)).unwrap();
+    blur(window, cx);
+    let sent = updated(&rx);
+    let CueKind::Osc(osc) = &sent.last().expect("an update").kind else { panic!("an OSC cue") };
+    let left: Vec<_> =
+        osc.messages.iter().map(|message| (message.address.as_str(), message.args.len())).collect();
+    assert_eq!(left, [("/b", 1), ("/c", 0)]);
+}
+
+/// A time typed in a vamp or mark stays when another is removed, and the removed one does not come back.
+#[gpui_kit::test]
+fn a_removed_vamp_or_mark_stays_removed(cx: &mut TestAppContext) {
+    let cue = cue_of(
+        "1",
+        serde_json::json!({ "type": "sound", "file": "rain.wav", "marks": [1.0, 2.0, 3.0],
+            "vamps": [{ "start": 4.0, "end": 8.0 }, { "start": 10.0, "end": 12.0 }] }),
+    );
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    cx.simulate_window_resize(window.into(), size(px(900.0), px(1600.0)));
+    select(&store, &[id], cx);
+    type_left_of(window, ("vamp-remove", 1usize), "15", cx);
+    cx.update_window(window.into(), |_, window, cx| window.click(("vamp-remove", 0usize), cx)).unwrap();
+    blur(window, cx);
+    let sent = updated(&rx);
+    let CueKind::Sound(sound) = &sent.last().expect("an update").kind else { panic!("a sound cue") };
+    assert_eq!(sound.vamps, [jq_show::Vamp { start: 10.0, end: 15.0 }]);
+
+    type_left_of(window, "sound-mark-remove-1", "5", cx);
+    cx.update_window(window.into(), |_, window, cx| window.click("sound-mark-remove-0", cx)).unwrap();
+    blur(window, cx);
+    let sent = updated(&rx);
+    let CueKind::Sound(sound) = &sent.last().expect("an update").kind else { panic!("a sound cue") };
+    assert_eq!(sound.marks, [3.0, 5.0]);
 }

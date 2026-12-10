@@ -12,9 +12,9 @@ use crate::i18n::t;
 use crate::osc::{format_osc_args, parse_osc_args};
 use crate::store::Store;
 use crate::theme::{space, text};
-use crate::widgets::{Choice, hint, link, select};
+use crate::widgets::{Choice, commit_typing, hint, link, select};
 
-/// The devices to send to (`options`): none, then each as "name (host:port)".
+/// The devices to send to: none, then each as "name (host:port)".
 pub fn device_choices(devices: &[NetDevice]) -> Vec<Choice<String>> {
     [Choice::new(String::new(), t!("osc_fields.no_device"))]
         .into_iter()
@@ -110,7 +110,9 @@ pub fn osc_fields(
             let setter = rows.setter.clone();
             let remove =
                 remove_button(ElementId::NamedInteger("osc-remove".into(), i as u64), i, rows.locked)
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
+                        // What is typed in another message belongs to it, not to the one that takes its place.
+                        commit_typing(window, cx);
                         setter.set(
                             patch(move |cue| {
                                 if let CueKind::Osc(osc) = &mut cue.kind

@@ -41,13 +41,20 @@ use crate::widgets::{
     Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur, smooth_wheel,
 };
 
-/// The fieldset's padding on both sides together, which the rows' width query leaves out.
+/// The panel's padding on both sides together, which the rows' width query leaves out.
 const PADDING: Pixels = px(32.0);
+
+/// A field a notice reveals, and whether its tab has been drawn since it was asked for.
+#[derive(Clone, Copy)]
+struct Pending {
+    field: &'static str,
+    drawn: bool,
+}
 
 pub struct InspectorBody {
     pub(super) store: Entity<Store>,
     pub(super) edit: CueEdit,
-    /// The tab chosen last, shared by every body (`inspectorView.tab`).
+    /// The tab chosen last, shared by every body.
     remembered: Rc<Cell<InspectorTab>>,
     pub(super) number: Entity<InputState>,
     pub(super) title: Entity<InputState>,
@@ -56,7 +63,7 @@ pub struct InspectorBody {
     synced: [String; 3],
     /// Whether the script field shows "mixed".
     script_mixed: Option<bool>,
-    /// The notice box is open (`<details open>`).
+    /// The notice box is open.
     pub(super) notices_open: bool,
     scroll: ScrollHandle,
     bar: HoverBar,
@@ -67,13 +74,13 @@ pub struct InspectorBody {
     width: Option<Pixels>,
     places: Places,
     /// A field to reveal once its row was drawn.
-    pending: Option<&'static str>,
-    reveal: Option<Reveal>,
+    pending: Option<Pending>,
+    pub(super) reveal: Option<Reveal>,
     serial: usize,
     glider: Glider,
     /// The cue a MIDI control is learned for while its trigger tab shows.
     learning_for: Option<CueId>,
-    /// Where a cue made from a library preset came from (`PresetBox`), made once one is shown.
+    /// Where a cue made from a library preset came from, made once one is shown.
     preset_box: Option<Entity<super::preset_box::PresetBox>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -106,8 +113,8 @@ impl InspectorBody {
                 state,
                 window,
                 move |this, input, event: &InputEvent, window, cx| {
-                    let commit = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                        this.commit_text(which, window, cx);
+                    let commit = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                        this.commit_text(which, cx);
                     };
                     if matches!(event, InputEvent::PressEnter { .. })
                         || sends_on_blur(input.entity_id(), event, commit, cx)
@@ -151,7 +158,7 @@ impl InspectorBody {
         let Some(show) = store.show.as_ref() else {
             return;
         };
-        self.edit.locked = show.mode() == Mode::Show;
+        self.edit.lock(show.mode() == Mode::Show);
         let cues: Option<Vec<&Cue>> = self.edit.ids().iter().map(|&id| show.cue(id)).collect();
         if let Some(cues) = cues {
             self.edit.refresh(&cues);
@@ -171,7 +178,7 @@ impl InspectorBody {
         }
     }
 
-    /// Writes into the edited cues (`edit.set`); see [`CueEdit::set`].
+    /// Writes into the edited cues; see [`CueEdit::set`].
     pub fn set(&mut self, change: Patch, live: bool, cx: &mut Context<Self>) {
         let outcome = self.edit.set(change, live);
         let this = cx.entity().downgrade();
@@ -182,7 +189,6 @@ impl InspectorBody {
             });
         };
         match outcome {
-            Outcome::Nothing => {}
             Outcome::Update(cue) => {
                 // The cue may be gone when a field commits as the body goes.
                 if self.store.read(cx).show.as_ref().and_then(|show| show.cue(cue.id)).is_none() {
@@ -255,9 +261,14 @@ impl InspectorBody {
         }
     }
 
-    /// A text field was left or Enter pressed: a changed text is written (`onchange`).
-    fn commit_text(&mut self, which: Text, _: &mut Window, cx: &mut Context<Self>) {
+    /// A text field was left or Enter pressed: a text typed there is written. One left as it was shows what the cue
+    /// has by now.
+    fn commit_text(&mut self, which: Text, cx: &mut Context<Self>) {
         let typed = self.input(which).read(cx).value().to_string();
+        if typed == self.synced[which as usize] {
+            cx.notify();
+            return;
+        }
         self.synced[which as usize] = typed.clone();
         if typed == self.text_value(which) {
             return;
@@ -289,8 +300,7 @@ impl InspectorBody {
         notices_of(cue, show.info(cue.id), show.view.show.level_limits.max_db)
     }
 
-    /// What the backend found out about the one cue edited.
-    /// The preset box of a single cue made from a library preset (`{#if single?.preset}`).
+    /// The preset box of a single cue made from a library preset.
     fn preset_box(&mut self, cx: &mut Context<Self>) -> Option<Entity<super::preset_box::PresetBox>> {
         use super::preset_box::{PresetBox, Shown};
         let cue = self.edit.single()?;
@@ -299,7 +309,7 @@ impl InspectorBody {
             cue: cue.id,
             reference,
             state: self.info(cx).and_then(|info| info.preset),
-            locked: self.edit.locked,
+            locked: self.edit.locked(),
         };
         let store = self.store.clone();
         let preset_box =
@@ -308,6 +318,7 @@ impl InspectorBody {
         Some(preset_box)
     }
 
+    /// What the backend found out about the one cue edited.
     fn info(&self, cx: &App) -> Option<CueInfo> {
         let cue = self.edit.single()?;
         self.store.read(cx).show.as_ref()?.info(cue.id).cloned()
@@ -326,13 +337,13 @@ impl InspectorBody {
         cx.notify();
     }
 
-    /// Opens the notice's tab and shows its field, briefly highlighted (`reveal`).
+    /// Opens the notice's tab and shows its field, briefly highlighted.
     pub(super) fn reveal(&mut self, notice: &Notice, cx: &mut Context<Self>) {
         if let Some(tab) = notice.tab {
             self.remembered.set(tab);
         }
         self.places.borrow_mut().clear();
-        self.pending = notice.field;
+        self.pending = notice.field.map(|field| Pending { field, drawn: false });
         cx.notify();
     }
 
@@ -353,15 +364,14 @@ impl InspectorBody {
         if self.glider.active() {
             window.request_animation_frame();
         }
-        let Some(field) = self.pending else {
+        let Some(Pending { field, drawn }) = self.pending else {
             return;
         };
         let Some(row) = self.places.borrow().get(field).copied() else {
-            // Not drawn yet (or not on this tab: nothing more to do once it was drawn without it).
-            if self.places.borrow().is_empty() {
+            // The next frame knows where this one drew it; a tab without the field shows nothing.
+            self.pending = (!drawn).then_some(Pending { field, drawn: true });
+            if !drawn {
                 window.request_animation_frame();
-            } else {
-                self.pending = None;
             }
             return;
         };
@@ -406,7 +416,7 @@ impl InspectorBody {
 }
 
 /// How far to scroll (from the top) so a row at `top` (in the content) of `height` sits in the middle of a
-/// `viewport` (`scrollIntoView({ block: 'center' })`), within 0 … `most`.
+/// `viewport`, within 0 … `most`.
 pub fn reveal_target(top: Pixels, height: Pixels, viewport: Pixels, most: f32) -> f32 {
     let target = f32::from(top + height / 2.0 - viewport / 2.0);
     target.clamp(0.0, most)
@@ -438,7 +448,7 @@ impl Render for InspectorBody {
         let rows = Rows {
             narrow: self.width.is_some_and(|width| Rows::narrow_at(width - PADDING)),
             linked: !linked.is_empty(),
-            locked: self.edit.locked,
+            locked: self.edit.locked(),
             setter: Self::setter(cx),
             reveal: self.reveal,
             places: self.places.clone(),
@@ -487,12 +497,13 @@ impl Render for InspectorBody {
         let measure = {
             let this = cx.entity().downgrade();
             canvas(
-                move |bounds, _, cx| {
+                move |bounds, window, cx| {
                     let width = bounds.size.width;
-                    let _ = this.update(cx, |this, cx| {
+                    let _ = this.update(cx, |this, _| {
                         if this.width != Some(width) {
                             this.width = Some(width);
-                            cx.notify();
+                            // `notify` does nothing while drawing.
+                            window.request_animation_frame();
                         }
                     });
                 },
@@ -542,7 +553,7 @@ impl Render for InspectorBody {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(self.header(&linked, window, cx))
+            .child(self.header(&linked, cx))
             .children(self.preview_bar(cx))
             .children(notices::notices(self, &notices, &tabs, cx))
             .children(self.preset_box(cx))

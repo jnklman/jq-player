@@ -109,6 +109,16 @@ different in the app, not how the code changed). The Release workflow turns
 - The colour picker's handles are in their place as soon as it opens, and leaving its text field unchanged no longer
   adds a step to undo.
 - A dialog that closes while a question is open over it no longer takes the keyboard focus from the question.
+- The mouse wheel scrolls the cue list also before a playhead is set, and always as far as its end after the
+  window or the list changed its size.
+- The transport panel and the inspector take the layout for a new width at once instead of with the next change.
+- With several cues selected, two changes made in quick succession in the inspector are both kept.
+- Removing an OSC or MIDI message, a vamp or a mark while another one's field is being typed in no longer puts the
+  text into the wrong one or brings the removed one back.
+- "Like the playlist" in a playlist item's own settings also takes back a value still being typed.
+- Clicking the notice about a missing file of a playlist shows its items, and the one of a group no longer keeps the
+  program busy drawing.
+- Screen readers read a cue's number along with its title in the cue list.
 
 ## 0.6.0 – 2026-12-09
 

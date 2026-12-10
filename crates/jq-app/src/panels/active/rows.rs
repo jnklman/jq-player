@@ -1,7 +1,6 @@
-//! The rows of the running cues: a playing cue (`RunningRow`), a playlist between two items (`GapRow`), a cue in its
-//! pre-wait (`PreWaitRow`) and a cue a chain starts next (`FollowRow`), with their buttons (`CueButtons`,
-//! `NextItemButton`) and meters (`PanMeter`). Every button is fire-and-forget through the store. What a row shows is
-//! worked out apart from drawing it ([`badges`], [`bar_fill`], [`Speed`]), so it can be tested without a window.
+//! The rows of the running cues: a playing cue, a playlist between two items, a cue in its pre-wait and a cue a chain
+//! starts next, with their buttons and meters. Every button is fire-and-forget through the store. What a row shows is
+//! worked out apart from drawing it ([`badges`], [`bar_fill`], [`speed_label`]), so it can be tested without a window.
 
 use crate::widgets::{Button, layered};
 use gpui_kit::prelude::*;
@@ -58,21 +57,17 @@ impl BadgeLook {
 
 /// Rate in whole percent and transposition in tenths as a cue plays now ("80 % · +3 st"); `None` at the original
 /// speed and pitch.
-pub struct Speed;
-
-impl Speed {
-    pub fn label(active: &Active) -> Option<String> {
-        let rate = f64::from(active.rate).round();
-        let transpose = (f64::from(active.transpose) * 10.0).round() / 10.0;
-        let mut parts = Vec::new();
-        if rate != 100.0 {
-            parts.push(rate_label(rate));
-        }
-        if transpose != 0.0 {
-            parts.push(transpose_label(transpose));
-        }
-        (!parts.is_empty()).then(|| parts.join(" · "))
+pub fn speed_label(active: &Active) -> Option<String> {
+    let rate = f64::from(active.rate).round();
+    let transpose = (f64::from(active.transpose) * 10.0).round() / 10.0;
+    let mut parts = Vec::new();
+    if rate != 100.0 {
+        parts.push(rate_label(rate));
     }
+    if transpose != 0.0 {
+        parts.push(transpose_label(transpose));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// The badges after a running cue's title: playlist item, loop (or the silence before the next pass), speed,
@@ -98,7 +93,7 @@ pub fn badges(active: &Active, cue: Option<&Cue>) -> Vec<BadgeLook> {
         }
         _ => {}
     }
-    if let Some(speed) = Speed::label(active) {
+    if let Some(speed) = speed_label(active) {
         badges.push(BadgeLook::new(speed, color::FADE));
     }
     if active.loading {
@@ -171,7 +166,7 @@ impl Rows<'_> {
         self.cue(id).map_or_else(Default::default, |cue| (cue.number.clone(), cue.title.clone()))
     }
 
-    /// Pause or resume, fade (optional) and stop of one running cue (`CueButtons`).
+    /// Pause or resume, fade (optional) and stop of one running cue.
     fn cue_buttons(&self, cue: CueId, number: &str, paused: bool, fade: bool) -> Vec<AnyElement> {
         let small = |id: &'static str, foreground: u32, border: u32| {
             clear_outline(id, foreground, border, true).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
@@ -209,7 +204,7 @@ impl Rows<'_> {
         buttons
     }
 
-    /// Goes on to a playlist's next item; stays, disabled, while none can follow (`NextItemButton`).
+    /// Goes on to a playlist's next item; stays, disabled, while none can follow.
     fn next_item(&self, cue: CueId, number: &str, enabled: bool) -> Button {
         clear_outline("next-item", color::FG_2, color::INPUT, enabled)
             .px(space(2.0))
@@ -219,7 +214,7 @@ impl Rows<'_> {
             .on_click(send(self.store, Action::NextItem(cue)))
     }
 
-    /// A playing cue (`RunningRow`): times and progress, level and pan as they play now, rehearsal jumps and its
+    /// A playing cue: times and progress, level and pan as they play now, rehearsal jumps and its
     /// buttons.
     pub fn running(&self, active: &Active) -> Stateful<Div> {
         let id = active.cue;
@@ -375,7 +370,7 @@ impl Rows<'_> {
             .child(actions)
     }
 
-    /// A playlist between two items (`GapRow`): nothing plays, but it still runs until the next item.
+    /// A playlist between two items: nothing plays, but it still runs until the next item.
     pub fn gap(&self, gap: &Gap) -> Stateful<Div> {
         let (number, title) = self.names(gap.cue);
         let item = t!("active.item", index = gap.next.index + 1, count = gap.next.count);
@@ -396,7 +391,7 @@ impl Rows<'_> {
             .children(self.cue_buttons(gap.cue, &number, gap.paused, false))
     }
 
-    /// A cue counting down its pre-wait (`PreWaitRow`); `nested` under the running cue of its chain.
+    /// A cue counting down its pre-wait; `nested` under the running cue of its chain.
     pub fn pre_wait(&self, wait: &Waiting, nested: bool) -> Stateful<Div> {
         let (number, title) = self.names(wait.cue);
         let left = if wait.paused {
@@ -415,8 +410,7 @@ impl Rows<'_> {
             .children(self.cue_buttons(wait.cue, &number, wait.paused, false))
     }
 
-    /// A cue a chain starts next, dimmed, with the time until then; its button breaks the chain off here
-    /// (`FollowRow`).
+    /// A cue a chain starts next, dimmed, with the time until then; its button breaks the chain off here.
     pub fn follow(&self, follow: &Follow) -> Stateful<Div> {
         let (number, title) = self.names(follow.cue);
         let after = self.cue(follow.after).map(|cue| cue.number.clone());
@@ -571,9 +565,9 @@ mod tests {
             ]
         );
         assert_eq!(looks[1].color, color::FADE);
-        assert_eq!(Speed::label(&Active::default()), None);
+        assert_eq!(speed_label(&Active::default()), None);
         let both = Active { rate: 120.0, transpose: -1.5, ..Active::default() };
-        assert_eq!(Speed::label(&both), Some(format!("{} · {}", rate_label(120.0), transpose_label(-1.5))));
+        assert_eq!(speed_label(&both), Some(format!("{} · {}", rate_label(120.0), transpose_label(-1.5))));
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn choice_of(trigger: &SecondTrigger) -> SecondTrigger {
     }
 }
 
-/// The cue a MIDI control is being learned for, if any (`view.midi.learning`).
+/// The cue a MIDI control is being learned for, if any.
 pub fn learning_cue(store: &Store) -> Option<CueId> {
     match store.show.as_ref()?.view.midi.learning? {
         LearnTarget::Cue { cue } => Some(cue),

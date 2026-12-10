@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use jq_show::{Cue, CueId};
 
-/// A change to a cue: what `set` writes into it (`Patch`, or the function form `(cue) => Patch`).
+/// A change to a cue: what [`CueEdit::set`] writes into it.
 pub type Patch = Rc<dyn Fn(&mut Cue)>;
 
 /// Makes a [`Patch`].
@@ -20,7 +20,7 @@ pub fn patch(change: impl Fn(&mut Cue) + 'static) -> Patch {
     Rc::new(change)
 }
 
-/// A field's value over the edited cues: the one they share, or `Mixed` (`MIXED`) where they differ.
+/// A field's value over the edited cues: the one they share, or `Mixed` where they differ.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shared<T> {
     Same(T),
@@ -33,7 +33,7 @@ impl<T> Shared<T> {
         matches!(self, Shared::Mixed)
     }
 
-    /// `shown`: the value, or `None` when mixed (what an input shows).
+    /// What an input shows: the value, or `None` when mixed.
     pub fn shown(self) -> Option<T> {
         match self {
             Shared::Same(value) => Some(value),
@@ -42,14 +42,14 @@ impl<T> Shared<T> {
     }
 }
 
-/// The value `read` gives for every cue of `cues`, or `Mixed` (`shared`). `None` without cues.
+/// The value `read` gives for every cue of `cues`, or `Mixed`. `None` without cues.
 pub fn shared<T: PartialEq>(cues: &[Cue], read: impl Fn(&Cue) -> T) -> Option<Shared<T>> {
     let (first, rest) = cues.split_first()?;
     let value = read(first);
     Some(if rest.iter().all(|cue| read(cue) == value) { Shared::Same(value) } else { Shared::Mixed })
 }
 
-/// Tells a set of cues apart from another: their ids and types, in order (the inspector's `key`). A new body is made
+/// Tells a set of cues apart from another: their ids and types, in order. A new body is made
 /// for another key, so its fields always edit the cues they were made for.
 pub fn key_of<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> String {
     cues.into_iter().map(|cue| format!("{:?}:{}", cue.id, cue.kind.type_name())).collect::<Vec<_>>().join(",")
@@ -58,17 +58,15 @@ pub fn key_of<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> String {
 /// What a [`CueEdit::set`] asks the inspector to send.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    /// Nothing (no draft).
-    Nothing,
     /// The draft as one edit (`update_cue`); a refusal calls [`CueEdit::refused`].
     Update(Box<Cue>),
     /// The draft while a slider is dragged (`live_cue`): running cues follow, no undo step.
     Live(Box<Cue>),
-    /// The changed cues as one edit (`update_cues`); a refusal resets the fields.
+    /// The changed cues as one edit (`update_cues`); a refusal calls [`CueEdit::refused`].
     UpdateAll(Vec<Cue>),
 }
 
-/// The cues an inspector body edits (`CueEdit` with the body's draft).
+/// The cues an inspector body edits.
 pub struct CueEdit {
     /// The key of the cues it was made for.
     key: String,
@@ -79,8 +77,10 @@ pub struct CueEdit {
     draft: Option<Cue>,
     /// What a slider drag has changed so far, applied again over every new draft until the drag ends.
     dragged: Vec<Patch>,
+    /// Several cues as last sent, until the show has them: the next change goes on top of them.
+    sent: Option<Vec<Cue>>,
     /// Show mode: nothing can be changed.
-    pub locked: bool,
+    locked: bool,
 }
 
 impl CueEdit {
@@ -89,7 +89,7 @@ impl CueEdit {
         let key = key_of(&cues);
         let ids = cues.iter().map(|cue| cue.id).collect();
         let draft = (cues.len() == 1).then(|| cues[0].clone());
-        Self { key, ids, current: cues, draft, dragged: Vec::new(), locked }
+        Self { key, ids, current: cues, draft, dragged: Vec::new(), sent: None, locked }
     }
 
     /// The key it was made for.
@@ -103,8 +103,8 @@ impl CueEdit {
         &self.ids
     }
 
-    /// More than one cue: per-cue fields (file, hotkey, …) are left out.
-    #[allow(dead_code, reason = "the fields of later steps of the inspector")]
+    /// More than one cue.
+    #[cfg(test)]
     pub fn multi(&self) -> bool {
         self.draft.is_none()
     }
@@ -117,12 +117,37 @@ impl CueEdit {
         }
     }
 
-    /// The one cue's draft (`single`).
+    /// The one cue's draft; `None` with several cues.
     pub fn single(&self) -> Option<&Cue> {
         self.draft.as_ref()
     }
 
-    /// The value all cues share, or `Mixed` (`value`).
+    /// Show mode: nothing can be changed.
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Show mode begins (`true`) or ends. It ends a drag, whose slider no longer tells: the draft is the show's cue
+    /// again.
+    pub fn lock(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked && !self.dragged.is_empty() {
+            self.dragged.clear();
+            self.redraft();
+        }
+    }
+
+    /// The draft anew: the show's cue with a drag's changes over it.
+    fn redraft(&mut self) {
+        if let Some(draft) = &mut self.draft {
+            draft.clone_from(&self.current[0]);
+            for change in &self.dragged {
+                change(draft);
+            }
+        }
+    }
+
+    /// The value all cues share, or `Mixed`.
     pub fn value<T: PartialEq>(&self, read: impl Fn(&Cue) -> T) -> Shared<T> {
         shared(self.cues(), read).unwrap_or(Shared::Mixed)
     }
@@ -137,33 +162,19 @@ impl CueEdit {
             return false;
         }
         self.current = cues.iter().map(|&cue| cue.clone()).collect();
-        if self.draft.is_some() {
-            let mut draft = self.current[0].clone();
-            for change in &self.dragged {
-                change(&mut draft);
-            }
-            self.draft = Some(draft);
-        }
+        self.sent = None;
+        self.redraft();
         true
     }
 
-    /// Writes `patch` into every edited cue as one undo step (`set`). `live` (a slider being dragged, one cue only):
+    /// Writes `patch` into every edited cue as one undo step. `live` (a slider being dragged, one cue only):
     /// running cues follow without an undo step; the drag ends with a `set` that is not live (an empty patch).
     pub fn set(&mut self, patch: Patch, live: bool) -> Outcome {
-        if self.draft.is_none() {
-            let changed = self
-                .current
-                .iter()
-                .map(|cue| {
-                    let mut copy = cue.clone();
-                    patch(&mut copy);
-                    copy
-                })
-                .collect();
-            return Outcome::UpdateAll(changed);
-        }
-        let Some(draft) = self.draft.as_mut() else {
-            return Outcome::Nothing;
+        let Some(draft) = &mut self.draft else {
+            let mut cues = self.sent.take().unwrap_or_else(|| self.current.clone());
+            cues.iter_mut().for_each(|cue| patch(cue));
+            self.sent = Some(cues.clone());
+            return Outcome::UpdateAll(cues);
         };
         patch(draft);
         if live {
@@ -175,11 +186,10 @@ impl CueEdit {
         }
     }
 
-    /// The backend refused the one cue's change: the fields show the show's cue again.
+    /// The backend refused a change: the fields show the show's cues again.
     pub fn refused(&mut self) {
-        if self.draft.is_some() {
-            self.draft = self.current.first().cloned();
-        }
+        self.sent = None;
+        self.redraft();
     }
 }
 
@@ -249,6 +259,52 @@ mod tests {
         later.title = "Later".into();
         assert!(edit.refresh(&[&later]));
         assert_eq!(edit.single().unwrap().pre_wait, 0.0);
+    }
+
+    #[test]
+    fn show_mode_ends_a_drag() {
+        let cue = wait("A");
+        let mut edit = CueEdit::new(vec![cue.clone()], false);
+        edit.set(patch(|cue| cue.pre_wait = 2.0), true);
+        edit.lock(true);
+        assert_eq!(edit.single().unwrap().pre_wait, 0.0, "never committed");
+        edit.lock(false);
+        let mut later = cue;
+        later.pre_wait = 1.0;
+        assert!(edit.refresh(&[&later]));
+        assert_eq!(edit.single().unwrap().pre_wait, 1.0, "the drag's value is gone");
+    }
+
+    #[test]
+    fn a_refusal_keeps_a_drag_under_way() {
+        let mut edit = CueEdit::new(vec![wait("A")], false);
+        edit.set(titled("Refused"), false);
+        edit.set(patch(|cue| cue.pre_wait = 2.0), true);
+        edit.refused();
+        let draft = edit.single().unwrap();
+        assert_eq!((draft.title.as_str(), draft.pre_wait), ("A", 2.0));
+    }
+
+    #[test]
+    fn several_cues_keep_a_change_the_show_does_not_have_yet() {
+        let (first, second) = (wait("A"), wait("B"));
+        let mut edit = CueEdit::new(vec![first.clone(), second.clone()], false);
+        edit.set(titled("Both"), false);
+        let Outcome::UpdateAll(sent) = edit.set(patch(|cue| cue.pre_wait = 2.0), false) else {
+            panic!("update all")
+        };
+        assert!(sent.iter().all(|cue| cue.title == "Both" && cue.pre_wait == 2.0), "{sent:?}");
+        // Refused, or changed in the show: the next change starts from the show again.
+        edit.refused();
+        let Outcome::UpdateAll(sent) = edit.set(patch(|cue| cue.pre_wait = 3.0), false) else {
+            panic!("update all")
+        };
+        assert_eq!(sent[0].title, "A");
+        let mut later = first;
+        later.title = "Later".into();
+        assert!(edit.refresh(&[&later, &second]));
+        let Outcome::UpdateAll(sent) = edit.set(patch(|_| {}), false) else { panic!("update all") };
+        assert_eq!((sent[0].title.as_str(), sent[0].pre_wait), ("Later", 0.0));
     }
 
     #[test]

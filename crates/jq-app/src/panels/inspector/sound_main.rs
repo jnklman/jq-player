@@ -30,7 +30,9 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::waveform::Times;
 use crate::waveform::view::{OnChange, OnExpand, Shown, Waveform};
-use crate::widgets::{NumberSpec, Tip, TipExt, ghost, hint, icon, mark_list, outline, outline_content};
+use crate::widgets::{
+    NumberSpec, Tip, TipExt, commit_typing, ghost, hint, icon, mark_list, outline, outline_content,
+};
 
 fn sound(cue: &Cue) -> Option<&SoundCue> {
     match &cue.kind {
@@ -356,6 +358,7 @@ fn vamp_rows(
             let start = edge(true, vamp.start, window, cx);
             let end = edge(false, vamp.end, window, cx);
             let setter = rows.setter.clone();
+            let vamp = *vamp;
             let rest: Vec<Vamp> =
                 vamps.iter().enumerate().filter(|(at, _)| *at != i).map(|(_, vamp)| *vamp).collect();
             let remove = ghost(ElementId::NamedInteger("vamp-remove".into(), i as u64), !rows.locked)
@@ -363,9 +366,18 @@ fn vamp_rows(
                 .flex_none()
                 .rounded(radius::MD)
                 .accessibility_label(t!("sound_main.vamp_remove", number = number))
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
+                    // What is typed in another vamp stays, also where it sorts them anew.
+                    commit_typing(window, cx);
                     let rest = rest.clone();
-                    setter.set(sound_patch(move |sound| sound.vamps = rest.clone()), false, cx)
+                    let remove = sound_patch(move |sound| {
+                        match sound.vamps.iter().position(|other| *other == vamp) {
+                            Some(at) => _ = sound.vamps.remove(at),
+                            // The text was typed in this one.
+                            None => sound.vamps.clone_from(&rest),
+                        }
+                    });
+                    setter.set(remove, false, cx)
                 })
                 .child(div().flex().child(icon(Icon::X, px(19.2))));
             div()
@@ -386,13 +398,15 @@ fn vamp_rows(
                 .child(remove)
         })
         .collect();
-    let added = next_vamp(&vamps, sound.start, play_end);
+    let room = next_vamp(&vamps, sound.start, play_end).is_some();
     let setter = rows.setter.clone();
-    let add = small_button("vamp-add", t!("sound_main.add_vamp"), !rows.locked && added.is_some()).on_click(
-        move |_, _, cx| {
-            if let Some(added) = added {
-                setter.set(sound_patch(move |sound| sound.vamps.push(added)), false, cx);
-            }
+    let add = small_button("vamp-add", t!("sound_main.add_vamp"), !rows.locked && room).on_click(
+        move |_, window, cx| {
+            // After the last one as it is typed.
+            commit_typing(window, cx);
+            let add =
+                sound_patch(move |sound| sound.vamps.extend(next_vamp(&sound.vamps, sound.start, play_end)));
+            setter.set(add, false, cx);
         },
     );
     FieldRow::new(t!("sound_main.vamps"))
@@ -401,7 +415,7 @@ fn vamp_rows(
         .child(hint(t!("sound_main.vamp_hint")))
 }
 
-/// The marks (`MarkList`): "+ Mark" puts one where the preview plays, else 1 s after the last one.
+/// The marks: "+ Mark" puts one where the preview plays, else 1 s after the last one.
 fn mark_row(
     edit: &CueEdit,
     sound: &SoundCue,

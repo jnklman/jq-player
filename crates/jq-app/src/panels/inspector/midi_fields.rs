@@ -10,7 +10,7 @@ use crate::assets::Icon;
 use crate::i18n::t;
 use crate::midi::{MidiKind, kind_of, midi_kinds, midi_message_of, msc_commands};
 use crate::theme::{color, radius, space};
-use crate::widgets::{NumberSpec, Tip, TipExt, field, ghost, icon, select};
+use crate::widgets::{NumberSpec, Tip, TipExt, commit_typing, field, ghost, icon, select};
 
 /// Changes the message `at` of the edited MIDI cue.
 fn set_message(setter: &Setter, at: usize, change: impl Fn(&mut MidiMessage) + 'static, cx: &mut App) {
@@ -296,7 +296,9 @@ fn message_box(
     }
     let setter = rows.setter.clone();
     let remove = remove_button(ElementId::NamedInteger("midi-remove".into(), at as u64), at, rows.locked)
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
+            // What is typed in another message belongs to it, not to the one that takes its place.
+            commit_typing(window, cx);
             setter.set(
                 patch(move |cue| {
                     if let CueKind::Midi(midi) = &mut cue.kind

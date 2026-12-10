@@ -1,4 +1,4 @@
-//! Where a cue made from a library preset came from, a `<details>` box under the notices, closed at first: its summary
+//! Where a cue made from a library preset came from, a box under the notices, closed at first: its summary
 //! says from which preset and how the cue compares with it (as in the preset, n fields changed, a newer revision, the
 //! preset no longer fits, the library not installed). Open, it shows the library and revision, the problem of a preset
 //! that no longer fits, the parameters to change ("Apply parameters"), the fields that differ from the preset (each

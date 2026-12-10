@@ -72,8 +72,7 @@ pub fn fade_rows(
     )
     .children(fade_in_hint.map(hint));
 
-    // The fade-out field and, for sound cues, the end fade beside it (`flex flex-wrap items-center gap-x-3
-    // gap-y-1.5`).
+    // The fade-out field and, for sound cues, the end fade beside it, wrapping under it where it is narrow.
     let label: SharedString = t!("check.field.fade_out").into();
     let fade_out = edit.value(|cue| fades(cue).map(|(_, fade_out, _)| fade_out));
     let mixed = fade_out.is_mixed();

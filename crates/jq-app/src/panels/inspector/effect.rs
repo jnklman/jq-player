@@ -234,7 +234,7 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
     }
 }
 
-/// A shared `Option` read from cues that all have it (`EffectRows` only shows cues of one type) as the value.
+/// A shared `Option` read from cues that all have it (the rows are only shown for cues of one type) as the value.
 fn lift<T>(value: super::edit::Shared<Option<T>>) -> super::edit::Shared<T> {
     use super::edit::Shared;
     match value {
@@ -324,7 +324,7 @@ fn volume_rows(
     found
 }
 
-/// The pan of one cue as a slider (`SliderField`: the live set while dragged), of several as a number; duration and
+/// The pan of one cue as a slider (heard live while dragged), of several as a number; duration and
 /// curve.
 fn pan_rows(
     edit: &CueEdit,
@@ -604,7 +604,7 @@ fn position_rows(
     found
 }
 
-/// How a loop is left, in three rows (`ExitLoopFields`): when (a select), which loops (segments) and whether the
+/// How a loop is left, in three rows: when (a select), which loops (segments) and whether the
 /// cue ends there (a switch with what that means below it). `key` tells the controls apart; `sub` indents the rows.
 #[allow(clippy::too_many_arguments)]
 pub fn exit_loop_fields(

@@ -93,7 +93,7 @@ pub enum Phase {
     /// The gap in the list where the dragged cues would go: tinted, its content faded to 30 %; for several cues only
     /// their count.
     Gap(Option<String>),
-    /// The copy following the pointer (`sortable-drag`): on `panel-2`, rounded, ringed and shadowed; for several cues
+    /// The copy following the pointer: on `panel_2`, rounded, ringed and shadowed; for several cues
     /// a stack of cards showing only their count.
     Float(Option<String>),
 }
@@ -210,8 +210,8 @@ pub struct Arrow {
     pub waiting: bool,
 }
 
-/// The arrow the row of list index `i` draws down into the row below it in the list (`CueRow`'s `arrow` when the next
-/// row is no scene marker, which carries a chain on itself): none from a scene marker.
+/// The arrow the row of list index `i` draws down into the row below it in the list: none from a scene marker, nor into
+/// one, which carries a chain on itself.
 pub fn arrow_below(i: usize, now: &Context) -> Option<Arrow> {
     let cues = now.cues();
     let (from, to) = (cues.get(i)?, cues.get(i + 1)?);
@@ -388,7 +388,7 @@ impl SceneLook {
     }
 }
 
-/// A click on a row (`onclick`): in edit mode Ctrl adds or removes the cue, Shift selects the range; a double click
+/// A click on a row: in edit mode Ctrl adds or removes the cue, Shift selects the range; a double click
 /// moves the playhead there (a cue) or selects the scene with its cues (a marker, in edit mode).
 fn on_click(
     store: &Entity<Store>,
@@ -445,7 +445,7 @@ fn row_box(id: ElementId, height: f32) -> Stateful<Div> {
     grid(div()).id(id).relative().w_full().h(px(height)).flex_none().pt(space(1.5)).pb(space(1.5) + px(1.0))
 }
 
-/// A row's lines: the bottom one (`row_line`) and, for a scene marker, the top one (`line_strong`). Not borders: GPUI
+/// A row's lines: the bottom one (`ROW_LINE`) and, for a scene marker, the top one (`line_strong`). Not borders: GPUI
 /// paints those after the children, over the chain lines that run across them; these go in after the row's backgrounds
 /// and before its content.
 fn row_lines(top: bool) -> impl Iterator<Item = Div> {
@@ -455,7 +455,7 @@ fn row_lines(top: bool) -> impl Iterator<Item = Div> {
         .chain(std::iter::once(at(div().bottom_0(), color::ROW_LINE)))
 }
 
-/// The cue colour as a stripe on the left (`from-(--cue-color) from-[8px]`), under everything else.
+/// The cue colour as a stripe on the left, under everything else.
 fn stripe(colour: Option<u32>) -> Option<Div> {
     colour.map(|colour| div().absolute().top_0().bottom_0().left_0().w(px(8.0)).bg(rgb(colour)))
 }
@@ -469,11 +469,11 @@ fn chain_colour(waiting: bool) -> Hsla {
     rgb(if waiting { color::PRIMARY } else { color::DIM }).into()
 }
 
-/// The x of a chain line's middle in a row: the column's left plus the SVG's 6 px.
+/// The x of a chain line's middle in a row: 6 px from the column's left.
 const CHAIN_X: f32 = LEFT + 6.0;
 
-/// A vertical chain line from `top` to `bottom`, stroked 1.5 px wide as the SVG does: a path, smoothed like the
-/// browser's stroke (a 1.5 px quad comes out a pixel thin).
+/// A vertical chain line from `top` to `bottom`, stroked 1.5 px wide: a path, which is smoothed (a 1.5 px quad comes
+/// out a pixel thin).
 fn line(top: f32, bottom: f32, colour: Hsla) -> AnyElement {
     canvas(
         |_, _, _| {},
@@ -495,12 +495,12 @@ fn line(top: f32, bottom: f32, colour: Hsla) -> AnyElement {
     .into_any_element()
 }
 
-/// The dot a chain starts at (`<circle r="2.5">`).
+/// The dot a chain starts at.
 fn dot(y: f32, colour: Hsla) -> Div {
     div().absolute().left(px(CHAIN_X - 2.5)).top(px(y - 2.5)).size(px(5.0)).rounded(radius::FULL).bg(colour)
 }
 
-/// An arrowhead with its tip at `tip` (`M3 41 L6 46 L9 41`).
+/// An arrowhead with its tip at `tip`, 6 px wide and 5 px high.
 fn head(tip: f32, colour: Hsla) -> AnyElement {
     canvas(
         |_, _, _| {},
@@ -771,7 +771,7 @@ pub fn cue_row(
         .children(look.badges.iter().enumerate().map(|(i, each)| badge(i, each)));
     let row = row_box(id, CUE_ROW)
         .role(Role::Row)
-        .aria_label(look.title.clone())
+        .aria_label(format!("{} {}", look.number, look.title).trim().to_owned())
         .aria_selected(look.selected)
         .when_some(background, |this, background| this.bg(background))
         .children(stripe(look.color))
@@ -889,7 +889,7 @@ pub fn files_row(look: &FilesLook, incoming: Option<(Arrow, f32)>) -> impl IntoE
         .test_support()
 }
 
-/// `color-mix(in oklab, colour 22%, base)`: a scene marker's tint.
+/// A scene marker's tint: 22 % of `colour` over `base`, mixed in OKLab.
 pub fn tint(colour: u32, base: u32) -> u32 {
     fn linear(channel: f32) -> f32 {
         if channel <= 0.04045 { channel / 12.92 } else { ((channel + 0.055) / 1.055).powf(2.4) }
@@ -923,7 +923,7 @@ pub fn tint(colour: u32, base: u32) -> u32 {
 }
 
 /// Where a scene marker's chain line starts: it draws back from the top as the cue below slides under the stuck
-/// marker (`--chain-cut`), 0 where the marker is in its place.
+/// marker, 0 where the marker is in its place.
 pub const THROUGH_LINE: f32 = SCENE_ROW + 14.0;
 /// How far below a cue row's top the arrowhead of a chain coming in through a marker ends.
 pub const INCOMING_TIP: f32 = 17.0;
@@ -1025,8 +1025,8 @@ pub fn end_row(at_end: bool) -> impl IntoElement {
         .test_support()
 }
 
-/// The header of column titles: `h-8 border-b border-line bg-panel py-2 text-[11px] font-semibold
-/// tracking-[0.8px] text-muted-foreground uppercase`.
+/// The header of column titles: semibold 11 px capitals, tracked wide, in `muted_foreground` on `panel`, `line` under
+/// them.
 pub fn header(window: &Window) -> impl IntoElement + use<> {
     let font = gpui_kit::Font { weight: FontWeight::SEMIBOLD, ..gpui_kit::font(font::SANS) };
     let title = |key: String| tracked(&key.to_uppercase(), font.clone(), px(11.0), px(16.0), px(0.8), window);
@@ -1073,7 +1073,7 @@ mod tests {
 
     #[test]
     fn scene_tints_mix_like_css() {
-        // `color-mix(in oklab, #ff0000 22%, #16191e)`, as the browser computes it.
+        // CSS: `color-mix(in oklab, #ff0000 22%, #16191e)`.
         let mixed = tint(0xff0000, color::PANEL_2);
         let red = (mixed >> 16) & 0xff;
         assert!(red > 0x40 && red < 0x70, "{mixed:06x}");

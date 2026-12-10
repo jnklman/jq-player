@@ -22,7 +22,7 @@ use crate::model::CueInfo;
 use crate::problems::{problem_text, timing_text};
 use crate::theme::{StyleExt, color, radius, space, text};
 
-/// A tab of the inspector (`InspectorTab`).
+/// A tab of the inspector.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InspectorTab {
     #[default]
@@ -46,7 +46,7 @@ impl InspectorTab {
     }
 }
 
-/// A tab with its label (`TabDef`).
+/// A tab with its label.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabDef {
     pub id: InspectorTab,
@@ -63,7 +63,7 @@ pub fn has_audio(cue: &Cue) -> bool {
     matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_))
 }
 
-/// Types whose own fields can be edited for several cues at once (`MULTI_TYPES`, `EffectRows`).
+/// Types whose own fields can be edited for several cues at once.
 fn multi_type(kind: &CueKind) -> bool {
     matches!(
         kind,
@@ -137,7 +137,7 @@ pub fn shown_tab(tabs: &[TabDef], remembered: InspectorTab) -> InspectorTab {
     }
 }
 
-/// A problem of the cue in the notice box (`InspectorNotice`).
+/// A problem of the cue in the notice box.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub text: String,
@@ -159,11 +159,12 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
     };
     let mut notices: Vec<Notice> =
         info.problems.iter().map(problem_text).map(|text| Notice { text, tab: None, field: None }).collect();
+    let file = if matches!(cue.kind, CueKind::Playlist(_)) { "files" } else { "file" };
     if info.missing {
-        notices.push(at(t!("inspector.notice.missing"), InspectorTab::Main, "file"));
+        notices.push(at(t!("inspector.notice.missing"), InspectorTab::Main, file));
     }
     if let Some(name) = &info.case_mismatch {
-        notices.push(at(t!("inspector.notice.case_mismatch", name = name), InspectorTab::Main, "file"));
+        notices.push(at(t!("inspector.notice.case_mismatch", name = name), InspectorTab::Main, file));
     }
     for issue in &info.timing {
         notices.push(at(timing_text(issue), InspectorTab::Main, "range"));
@@ -198,7 +199,7 @@ pub fn notices_of(cue: &Cue, info: Option<&CueInfo>, max_db: f64) -> Vec<Notice>
     notices
 }
 
-/// The tabs with a notice (`problems`).
+/// The tabs with a notice.
 pub fn problem_tabs(notices: &[Notice]) -> Vec<InspectorTab> {
     let mut tabs: Vec<InspectorTab> = Vec::new();
     for tab in notices.iter().filter_map(|notice| notice.tab) {

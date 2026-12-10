@@ -38,7 +38,7 @@ pub fn matches_filter(cue: &Cue, filter: &str) -> bool {
     filter.to_lowercase().split_whitespace().all(|word| text_.contains(word))
 }
 
-/// The cues a control cue `cue` of `kind` can act on (`candidates`): every cue of the show but itself, by type.
+/// The cues a control cue `cue` of `kind` can act on: every cue of the show but itself, by type.
 pub fn candidates<'a>(show: &'a ShowModel, cue: &Cue, kind: ControlKind) -> Vec<&'a Cue> {
     show.all_cues().into_iter().filter(|other| other.id != cue.id && targetable(kind, other)).collect()
 }

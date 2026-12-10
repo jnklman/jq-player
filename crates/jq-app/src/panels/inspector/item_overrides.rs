@@ -21,8 +21,8 @@ use crate::problems::timing_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, field, ghost_with, hint, icon, popover_panel,
-    select,
+    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, commit_typing, field, ghost_with, hint, icon,
+    popover_panel, select,
 };
 
 /// Writes `value` with `change` into the own settings of item `at` of the edited playlist (no `change`: all of them
@@ -267,7 +267,7 @@ impl Render for OverridesPanel {
             });
             let mut cell = field(which.label(), number_field.clone()).flex_1().min_w_0();
             if which == Own::Gain {
-                // `tip` on the input.
+                // The tooltip is on the input's cell.
                 cell = div().flex_1().min_w_0().child(
                     div()
                         .id("overrides-gain-tip")
@@ -315,7 +315,11 @@ impl Render for OverridesPanel {
         let setter = self.setter.clone();
         let reset =
             small_button("overrides-reset", t!("overrides.like_playlist"), has_overrides(item) && !locked)
-                .on_click(move |_, _, cx| set_item(&setter, at, None, None, cx));
+                .on_click(move |_, window, cx| {
+                    // A text still being typed is taken back too.
+                    commit_typing(window, cx);
+                    set_item(&setter, at, None, None, cx)
+                });
         panel
             .child(
                 div()

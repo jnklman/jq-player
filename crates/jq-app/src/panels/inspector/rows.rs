@@ -29,14 +29,14 @@ use crate::widgets::{
     outline_content, select_or, switch, toggle_group_with,
 };
 
-/// The width of the label column (`7rem`).
+/// The width of the label column.
 pub const LABEL_WIDTH: Pixels = px(112.0);
-/// Below this width of the rows (`@max-[22rem]`, the fieldset's content box) the label goes on top.
+/// Below this width of the rows (without the padding beside them) the label goes on top.
 pub const NARROW: Pixels = px(352.0);
-/// How long a revealed row is highlighted (`duration: 1400`).
+/// How long a revealed row is highlighted.
 const FLASH: Duration = Duration::from_millis(1400);
 
-/// Writes a change into the edited cues (`edit.set`); `live` while a slider is dragged. Safe from any listener
+/// Writes a change into the edited cues; `live` while a slider is dragged. Safe from any listener
 /// that is not the inspector body's own. It also reads the one cue's draft as it is now, for a view of its own (a
 /// popover) that shows what the rows show.
 #[derive(Clone)]
@@ -65,7 +65,7 @@ impl Setter {
         (self.1)(cx)
     }
 
-    /// A control's change handler that writes the value it is given with `write` (`edit.set({ [key]: next })`).
+    /// A control's change handler that writes the value it is given with `write`.
     pub fn write<T: 'static>(
         &self,
         write: impl Fn(&mut Cue, &T) + 'static,
@@ -113,7 +113,7 @@ impl Rows {
     }
 }
 
-/// One field of the inspector (`FieldRow`): its label left, the control (with hints below it) right; in a narrow
+/// One field of the inspector: its label left, the control (with hints below it) right; in a narrow
 /// panel the label goes on top. `sub` indents a field that depends on the one above it. Without a label the
 /// control takes the whole row. A group of its label for accessibility clients.
 pub struct FieldRow {
@@ -153,7 +153,7 @@ impl FieldRow {
     }
 
     /// The label (13 px, `fg_2`) in a 112 px column (`sub`: indented `space(3.5)`, the column that much narrower), the
-    /// control beside it; a `row_line` under every row but the last.
+    /// control beside it; a `ROW_LINE` under every row but the last.
     pub fn render(self, last: bool, rows: &Rows, cx: &App) -> AnyElement {
         let name = self.field.map(SharedString::from).or(self.label.clone()).unwrap_or_default();
         let id = |part: &str| ElementId::Name(format!("field-{part}-{name}").into());
@@ -320,7 +320,7 @@ pub fn own_mark(label: SharedString, linked: bool) -> impl IntoElement {
     })
 }
 
-/// A choice of the edited cues as a row (`SelectRow`); "mixed" when they differ. `key` tells the select apart.
+/// A choice of the edited cues as a row; "mixed" when they differ. `key` tells the select apart.
 pub fn select_row<T: Clone + PartialEq + 'static>(
     rows: &Rows,
     key: &'static str,
@@ -361,8 +361,7 @@ pub fn switch_row(
     FieldRow::new(label).child(line)
 }
 
-/// A switch with its sentence, the whole line a label around it (`<Label class="min-h-8 font-normal
-/// text-fg-2"><Switch />sentence</Label>`): `name` is the switch's accessible name; " (mixed)" when the cues differ.
+/// A switch with its sentence, the whole line a label around it: `name` is the switch's accessible name; " (mixed)" when the cues differ.
 #[allow(clippy::too_many_arguments)]
 pub fn switch_line(
     rows: &Rows,
@@ -438,8 +437,8 @@ pub fn warning(text_: impl Into<SharedString>) -> Div {
     div().text(text::XS).text_color(rgb(color::STOP_SOFT)).child(text_.into())
 }
 
-/// A row with a single-choice toggle group of `items` (`ToggleGroup.Root type="single" variant="outline"
-/// size="sm"`) named `name`, the group as wide as its items. `key` tells it apart.
+/// A row with a single-choice toggle group of `items`
+/// named `name`, the group as wide as its items. `key` tells it apart.
 #[allow(clippy::too_many_arguments)]
 pub fn toggle_row<T: Copy + PartialEq + 'static>(
     rows: &Rows,
@@ -458,7 +457,7 @@ pub fn toggle_row<T: Copy + PartialEq + 'static>(
     FieldRow::new(label).child(div().flex().child(group))
 }
 
-/// A number field's settings in a [`number_row`] (`NumberRow`'s props).
+/// A number field's settings in a [`number_row`].
 #[derive(Clone)]
 pub struct NumberRow {
     pub key: &'static str,
@@ -492,7 +491,7 @@ impl NumberRow {
     }
 }
 
-/// A number field of the edited cues as a row (`NumberRow`); "mixed" (empty) when they differ, and an empty mixed
+/// A number field of the edited cues as a row; "mixed" (empty) when they differ, and an empty mixed
 /// field keeps each cue's value. The field lives as long as the inspector's body draws it.
 pub fn number_row(
     rows: &Rows,
@@ -549,8 +548,8 @@ pub fn shared_kind(cues: &[Cue], read: &dyn Fn(&Cue) -> Repeat) -> Option<CountK
     (kinds.len() == 1).then(|| kinds.into_iter().next()).flatten()
 }
 
-/// A count of the edited cues (loop passes, repeat GOs) as a row (`CountRow`): off, a number or endless, as
-/// segments (`size="sm"`), with the number next to them while it is a number of times (`unit` after it: "×",
+/// A count of the edited cues (loop passes, repeat GOs) as a row: off, a number or endless, as
+/// segments, with the number next to them while it is a number of times (`unit` after it: "×",
 /// "GOs"). Choosing a kind keeps each cue's number where it is one already.
 #[allow(clippy::too_many_arguments)]
 pub fn count_row(

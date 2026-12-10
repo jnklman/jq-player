@@ -63,7 +63,7 @@ pub struct Inspector {
     key: String,
     /// The body that went last frame, until its fields have committed.
     retired: Option<Entity<InspectorBody>>,
-    /// The tab chosen last, shared by every body of every inspector (`inspectorView.tab`).
+    /// The tab chosen last, shared by every body of every inspector.
     remembered: Rc<Cell<InspectorTab>>,
     /// The one cue it shows (the group dialog's), instead of following the selection.
     pinned: Option<CueId>,
@@ -113,7 +113,7 @@ impl Inspector {
     }
 
     /// The cues to inspect: the pinned cue; else the selection of the main list if it has several, else the
-    /// selected cue (`cues`).
+    /// selected cue.
     fn cues(&self, store: &Store) -> Vec<Cue> {
         let Some(show) = store.show.as_ref() else {
             return Vec::new();
@@ -131,7 +131,7 @@ impl Inspector {
         store.selection.selected.and_then(|id| show.cue(id)).cloned().into_iter().collect()
     }
 
-    /// A new body when the cues changed (`{#key key}`).
+    /// A new body when the cues changed.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cues = self.cues(self.store.read(cx));
         let key = edit::key_of(&cues);

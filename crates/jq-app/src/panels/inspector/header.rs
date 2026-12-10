@@ -31,7 +31,7 @@ impl InspectorBody {
     fn swatch(&self, cx: &mut Context<Self>) -> AnyElement {
         let value = self.edit.value(|cue| cue.color.clone());
         let fill = value.clone().shown().flatten().as_deref().and_then(parse_hex);
-        let locked = self.edit.locked;
+        let locked = self.edit.locked();
         let this = cx.entity().downgrade();
         let setter = Self::setter(cx);
         // The swatch keeps its look under the pointer and while pressed: the button's hover and press fill is the
@@ -67,7 +67,7 @@ impl InspectorBody {
                     .upgrade()
                     .map(|body| {
                         let body = body.read(cx);
-                        (body.edit.value(|cue| cue.color.clone()), body.edit.locked)
+                        (body.edit.value(|cue| cue.color.clone()), body.edit.locked())
                     })
                     .unwrap_or((value.clone(), locked));
                 let mixed = value.is_mixed();
@@ -91,7 +91,7 @@ impl InspectorBody {
     /// "Script" (`text::XS`, `muted_foreground`) with its field (144 px, `space(7)` high, `text::XS`).
     fn script_field(&self) -> impl IntoElement {
         // `Input::h` sizes only a multi-line input; the frame's own height is the style's.
-        let input = text_input(&self.script, self.edit.locked)
+        let input = text_input(&self.script, self.edit.locked())
             .aria_label(t!("header_cue.script_ref"))
             .w(space(36.0))
             .py_0()
@@ -107,9 +107,9 @@ impl InspectorBody {
     }
 
     /// The head and the linked-cues box or the hint for several cues.
-    pub(super) fn header(&self, linked: &[Cue], _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn header(&self, linked: &[Cue], cx: &mut Context<Self>) -> impl IntoElement {
         let swatch = self.swatch(cx);
-        let locked = self.edit.locked;
+        let locked = self.edit.locked();
         let head = div().flex().flex_col().gap(space(2.0)).px(space(4.0)).pt(space(3.0)).pb(space(2.5));
         let line = || div().flex().flex_wrap().items_center().gap_x(space(3.0)).gap_y(space(1.5));
         let head = match self.edit.single() {
@@ -202,14 +202,13 @@ impl InspectorBody {
         div().flex().flex_col().flex_none().child(head).children(below)
     }
 
-    /// The cues the edited one is linked with and Unlink (`mx-4 mb-2.5 flex items-center gap-2.5 rounded-lg border
-    /// border-line bg-panel-2 px-3 py-2 text-xs text-fg-2`).
+    /// The cues the edited one is linked with and Unlink, in a box on `panel_2` bordered in `line`.
     fn linked_box(&self, cue: &Cue, linked: &[Cue]) -> impl IntoElement {
         let names = linked.iter().map(cue_label).collect::<Vec<_>>().join(", ");
         let text_ = t!("header_cue.linked", cues = names, count = linked.len() + 1);
         let store = self.store.clone();
         let id = cue.id;
-        let unlink = outline("unlink", !self.edit.locked)
+        let unlink = outline("unlink", !self.edit.locked())
             .accessibility_label(t!("header_cue.unlink"))
             .min_h(space(7.0))
             .px(space(2.5))
@@ -264,8 +263,7 @@ pub fn type_counts(cues: &[Cue]) -> Vec<(&CueKind, usize)> {
     counts
 }
 
-/// `repeating-linear-gradient(135deg, line 0 3px, transparent 3px 6px)`: 3 px stripes rising to the right, 6 px
-/// apart across them.
+/// Stripes in `line` rising to the right, 3 px wide and 6 px apart across them.
 fn stripes(bounds: Bounds<Pixels>, window: &mut Window) {
     let across = std::f32::consts::SQRT_2;
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));

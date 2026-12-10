@@ -43,13 +43,13 @@ use crate::widgets::eased;
 
 /// How far the pointer travels before a press on a handle is a drag.
 pub const TOLERANCE: f32 = 3.0;
-/// How long rows take to slide to their new places (`animation`).
+/// How long rows take to slide to their new places.
 pub const SHIFT: Duration = Duration::from_millis(150);
-/// SortableJS's auto-scroll: how close to an edge (either side of it) and how fast (px per ms: 10 px every 24 ms).
+/// The auto-scroll: how close to an edge (either side of it) and how fast (px per ms: 10 px every 24 ms).
 const AUTO_EDGE: f32 = 30.0;
 const AUTO_SPEED: f32 = 10.0 / 24.0;
 
-/// The cues a drag of `id` moves (`dragged`): the selected ones of the list, in list order, if `id` is one of them
+/// The cues a drag of `id` moves: the selected ones of the list, in list order, if `id` is one of them
 /// and there are more; otherwise just `id`.
 pub fn dragged(list: &[Cue], selection: &Selection, id: CueId) -> Vec<CueId> {
     if !selection.contains(id) {
@@ -61,9 +61,8 @@ pub fn dragged(list: &[Cue], selection: &Selection, id: CueId) -> Vec<CueId> {
 
 /// Where among the rows that stay (their heights, in order) the moving cues go for a pointer at `y` (from the top of
 /// the rows), the gap being `gap` high: after each row the pointer is past the middle of the row and the gap
-/// together. Where both are as high, the gap goes where the pointer is, as SortableJS swaps the gap with a row the
-/// pointer enters (`swapThreshold: 1`); for rows of other heights (scene markers are lower) the middle keeps it from
-/// swapping back and forth, which SortableJS does with its "last target" rule.
+/// together. Where both are as high, the gap goes where the pointer is: it swaps with the row the pointer
+/// enters. For rows of other heights (scene markers are lower) the middle keeps it from swapping back and forth.
 pub fn slot_at(stay: impl IntoIterator<Item = f32>, gap: f32, y: f32) -> usize {
     let (mut top, mut slot) = (0.0, 0);
     for height in stay {
@@ -169,7 +168,7 @@ impl FileDrag {
 /// GPUI turns a platform's file drag into a drag of [`ExternalPaths`] with mouse moves and a release. The list takes
 /// the moves ([`FileDrop::watch`] on its element) and the release ([`FileDrop::listeners`]); where it would take the
 /// files it prevents the move's or release's default, which tells the platform the drop is welcome there (the cursor
-/// shows a copy; elsewhere it says no; Windows: our patched backend, `vendor/README.md`).
+/// shows a copy; elsewhere it says no; our patched backends on Windows and Linux do that, `vendor/README.md`).
 #[derive(Default)]
 pub struct FileDrop {
     pub drag: Option<FileDrag>,

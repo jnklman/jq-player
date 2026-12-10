@@ -21,7 +21,7 @@ pub enum OthersChoice {
     Own(OthersAction),
 }
 
-/// A cue's choice (`cue.others?.effect ?? 'show'`).
+/// A cue's choice, or the show's.
 pub fn others_choice(cue: &Cue) -> OthersChoice {
     cue.others.map_or(OthersChoice::Show, |others| OthersChoice::Own(others.effect))
 }

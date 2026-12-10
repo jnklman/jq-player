@@ -390,7 +390,7 @@ impl Toolbar {
     }
 }
 
-/// Buttons sharing their borders (`ButtonGroup`), painted in a layer so that each one's focus ring is drawn above
+/// Buttons sharing their borders, painted in a layer so that each one's focus ring is drawn above
 /// its neighbours ([`layered`]).
 fn button_group(buttons: Vec<AnyElement>) -> Layered {
     layered(div().flex().items_stretch().children(buttons))

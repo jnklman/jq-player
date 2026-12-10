@@ -224,8 +224,7 @@ impl Transport {
         self.store.read(cx).act(action);
     }
 
-    /// The next-cue box: `flex flex-col justify-center gap-1.5 rounded-xl border border-input bg-secondary px-4.5
-    /// py-3.5`.
+    /// The next-cue box: its rows in the middle, on `secondary` with a rounded border in `input`.
     fn next_box(&self, next: &Next, window: &Window) -> Stateful<Div> {
         // The caller sizes the box and makes it findable (`test_support` comes after the sizing).
         let heading = t!("transport.next_cue").to_uppercase();
@@ -462,10 +461,7 @@ impl Render for Transport {
                 div()
                     .flex()
                     .gap(space(3.0))
-                    .child(go.flex_grow(2.0).flex_basis(px(0.0)).min_w(px(200.0)).map(|mut this| {
-                        this.style().flex_grow = Some(2.0);
-                        this
-                    }))
+                    .child(go.flex_grow(2.0).flex_basis(px(0.0)).min_w(px(200.0)))
                     .child(fade)
                     .child(pause)
                     .child(stop),
@@ -479,12 +475,13 @@ impl Render for Transport {
 
         let this = cx.entity().downgrade();
         let measure = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let width = bounds.size.width;
-                let _ = this.update(cx, |this, cx| {
+                let _ = this.update(cx, |this, _| {
                     if this.width != Some(width) {
                         this.width = Some(width);
-                        cx.notify();
+                        // `notify` does nothing while drawing.
+                        window.request_animation_frame();
                     }
                 });
             },
@@ -736,5 +733,22 @@ mod tests {
         assert_eq!([pause.top(), stop.top()], [fade.top(); 2]);
         assert!((fade.size.width - stop.size.width).abs() < px(1.0), "equally wide");
         assert_eq!(fade.size.height, px(64.0));
+    }
+
+    /// Drawn at a new width, it is drawn again by itself, laid out for that width.
+    #[gpui_kit::test]
+    fn a_new_width_is_drawn_again(cx: &mut TestAppContext) {
+        let (window, _store, _rx) = transport(cx, show(vec![cue("1", "One")]));
+        let frame = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.simulate_next_frame(cx)
+            })
+            .unwrap()
+        };
+        assert!((0..10).any(|_| frame(cx) == 0), "it settles");
+        cx.simulate_window_resize(window.into(), gpui_kit::size(px(500.0), px(800.0)));
+        assert!(frame(cx) > 0, "another frame is asked for");
+        assert!((0..10).any(|_| frame(cx) == 0), "it settles");
     }
 }
