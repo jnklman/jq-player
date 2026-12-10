@@ -134,8 +134,8 @@ pub enum Action {
 /// not a cue in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
-    /// To `db`, or by `db` from the current level if `relative`, over
-    /// `fade` seconds.
+    /// To `db`, or by `db` from the current level if `relative` (not below
+    /// the show's minimum, where silence counts from), over `fade` seconds.
     Volume {
         cue: CueId,
         db: f64,
@@ -3029,7 +3029,7 @@ impl Runner {
     }
 
     /// Applies a volume cue (`relative`: its level is added to each target's
-    /// current one) and returns how long it takes and the voices it fades.
+    /// current one, between the show's limits) and returns how long it takes and the voices it fades.
     /// No running target counts as success. `by`: the cue that does it.
     fn apply_volume(
         &mut self,
@@ -3086,7 +3086,10 @@ impl Runner {
                 VolumeAction::FadeTo => {
                     // The target is absolute, so the envelope compensates the trim.
                     let volume = f.volume_db.unwrap_or(f64::NEG_INFINITY);
-                    let volume = if relative { current + volume } else { volume };
+                    // From silence, a step up starts at the minimum; below it
+                    // nothing is counted that steps up would have to undo.
+                    let min = self.show.level_limits.min_db;
+                    let volume = if relative { (current.max(min) + volume).max(min) } else { volume };
                     let volume = volume.min(self.show.level_limits.max_db);
                     let level = self.show.level_limits.level(volume, normalize_db);
                     let gain = level.map_or(0.0, |db| db_to_gain((db - trim_db) as f32));

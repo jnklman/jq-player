@@ -4445,6 +4445,39 @@ fn step_actions_move_level_pan_and_rate_by_the_settings() {
 }
 
 #[test]
+fn volume_steps_count_from_the_minimum_level() {
+    let target = sound("1", "len10000.wav");
+    let id = target.id;
+    let mut rig = Rig::new(vec![target]);
+    rig.runner.set_settings(LocalSettings { volume_step: 3.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.run(20);
+    let volume = |rig: &mut Rig, db: f64, relative: bool| {
+        let now = rig.now();
+        rig.runner.control(Control::Volume { cue: id, db, fade: 0.0, relative }, now);
+        rig.run(50);
+        level_db(rig)
+    };
+    // Faded to silence: the first step up is heard, the minimum being −60 dB.
+    assert!(volume(&mut rig, f64::NEG_INFINITY, false) < -100.0);
+    rig.act(Action::VolumeUp(id));
+    rig.run(50);
+    assert!((level_db(&rig) + 57.0).abs() < 0.1, "{}", level_db(&rig));
+    // Further down than the minimum: silent, and one step up is heard again.
+    for _ in 0..5 {
+        rig.act(Action::VolumeDown(id));
+    }
+    rig.run(50);
+    assert!(level_db(&rig) < -100.0, "{}", level_db(&rig));
+    rig.act(Action::VolumeUp(id));
+    rig.run(50);
+    assert!((level_db(&rig) + 57.0).abs() < 0.1, "{}", level_db(&rig));
+    // The same for remote control, also in one large step.
+    assert!(volume(&mut rig, -200.0, true) < -100.0);
+    assert!((volume(&mut rig, 10.0, true) + 50.0).abs() < 0.1);
+}
+
+#[test]
 fn restart_starts_a_running_cue_from_the_top() {
     let target = sound("1", "len5000.wav");
     let id = target.id;
