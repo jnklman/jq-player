@@ -1536,6 +1536,7 @@ notice.osc_send_unavailable = OSC sending is not possible: {error}
 notice.writes_pending = Earlier settings or an autosave are still being written (the disk does not respond); what was read may be out of date.
 notice.settings_ignored = Settings ignored: {error}
 notice.link_synced = Linked cue {cue} differed and was aligned
+notice.level_limits_corrected = The show's level limits were outside the allowed range and are now {min} to {max} dB
 notice.library_device_added = Network device “{name}” (port {port}) was added for the new cue: set its address under Show › Network devices
 notice.autosave_unreadable = Autosave not readable: {error}
 notice.autosave_not_deleted = Autosave not deleted: {error}

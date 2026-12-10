@@ -32,6 +32,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Level limits outside the allowed range in a show file edited by hand are corrected when the show opens, with a
+  notice, so a cue can no longer play far louder than intended.
 - Cues that are over as soon as they fire (MIDI, OSC, jumps, …), and rate cues, no longer show an empty choice for when
   the next cue starts after "start following cue" is switched on, and rate cues offer their end for it.
 - The cue list no longer sometimes scrolls slowly instead of jumping when the playhead moves by a single row.

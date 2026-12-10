@@ -174,6 +174,19 @@ impl Default for LevelLimits {
 }
 
 impl LevelLimits {
+    /// The range the limits may be set in, dB.
+    pub const RANGE: std::ops::RangeInclusive<f64> = -100.0..=24.0;
+    /// The minimum is at least this far below the maximum, dB.
+    pub const MIN_GAP: f64 = 6.0;
+
+    /// The limits brought into [`Self::RANGE`] and [`Self::MIN_GAP`] apart;
+    /// valid ones stay as they are.
+    pub fn in_range(self) -> Self {
+        let (lowest, highest) = Self::RANGE.into_inner();
+        let max_db = self.max_db.clamp(lowest + Self::MIN_GAP, highest);
+        Self { max_db, min_db: self.min_db.clamp(lowest, max_db - Self::MIN_GAP) }
+    }
+
     /// True if a volume is below the minimum without being set to silence
     /// ([`SILENCE_DB`]): silent, though it was hardly meant to be.
     pub fn silences(&self, volume_db: f64) -> bool {

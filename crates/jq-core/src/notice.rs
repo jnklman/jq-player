@@ -184,6 +184,11 @@ pub enum Notice {
     LinkSynced {
         cue: CueName,
     },
+    /// The show file's level limits were outside the range allowed; they are these now.
+    LevelLimitsCorrected {
+        min_db: f64,
+        max_db: f64,
+    },
     /// A cue from a library preset needed a network device the show did
     /// not have; it was added without an address, which the operator sets.
     LibraryDeviceAdded {

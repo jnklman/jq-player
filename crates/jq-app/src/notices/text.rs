@@ -3,7 +3,7 @@
 use jq_core::{DeviceRole, FadingIgnores, Notice};
 
 use crate::errors::{detail_text, error_text};
-use crate::format::device_name;
+use crate::format::{device_name, number};
 use crate::i18n::t;
 use crate::problems::{cue_name, timing_text};
 
@@ -92,6 +92,9 @@ pub fn notice_text(notice: &Notice) -> String {
         N::WritesPending => t!("notice.writes_pending"),
         N::SettingsIgnored { error } => t!("notice.settings_ignored", error = detail_text(error)),
         N::LinkSynced { cue } => t!("notice.link_synced", cue = cue_name(cue)),
+        N::LevelLimitsCorrected { min_db, max_db } => {
+            t!("notice.level_limits_corrected", min = number(*min_db, None), max = number(*max_db, None))
+        }
         N::LibraryDeviceAdded { name, port } => t!("notice.library_device_added", name = name, port = port),
         N::AutosaveUnreadable { error } => t!("notice.autosave_unreadable", error = detail_text(error)),
         N::AutosaveNotDeleted { error } => t!("notice.autosave_not_deleted", error = detail_text(error)),

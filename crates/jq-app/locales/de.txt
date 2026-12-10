@@ -1534,6 +1534,7 @@ notice.osc_send_unavailable = OSC-Senden nicht möglich: {error}
 notice.writes_pending = Frühere Einstellungen oder ein Autosave werden noch geschrieben (der Datenträger antwortet nicht); das Gelesene ist womöglich nicht aktuell.
 notice.settings_ignored = Einstellungen ignoriert: {error}
 notice.link_synced = Verknüpfter Cue {cue} wich ab und wurde angeglichen
+notice.level_limits_corrected = Die Pegelgrenzen der Show lagen außerhalb des erlaubten Bereichs und sind jetzt {min} bis {max} dB
 notice.library_device_added = Für den neuen Cue wurde das Netzwerkgerät „{name}“ (Port {port}) angelegt: Adresse unter Show › Netzwerkgeräte eintragen
 notice.autosave_unreadable = Autosave nicht lesbar: {error}
 notice.autosave_not_deleted = Autosave nicht gelöscht: {error}

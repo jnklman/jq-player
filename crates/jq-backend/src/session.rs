@@ -60,9 +60,6 @@ const NORMALIZE_CEILING: f64 = -1.0;
 const STALE_OFFSET: f64 = 0.5;
 /// Range of the loudness target, LUFS.
 const LOUDNESS_TARGETS: std::ops::RangeInclusive<f64> = -40.0..=-6.0;
-/// Range the level limits may be set in, dB.
-const MAX_LEVEL_DB: f64 = 24.0;
-const MIN_LEVEL_DB: f64 = -100.0;
 /// Longest fade a cue's effect on others takes, s.
 const MAX_FADE: f64 = 600.0;
 
@@ -783,6 +780,7 @@ impl Session {
                 LocalSettings::default()
             });
         settings.show_mode = show_mode || file.show.show_mode_locked;
+        limits_in_range(&mut file.show, notices);
         for id in file.show.sync_links(None) {
             if let Some(cue) = file.show.cue(id) {
                 notices.push(Notice::LinkSynced { cue: CueName::of(cue) });
@@ -1397,8 +1395,9 @@ impl Session {
     /// Restores (one undo step) or discards the autosave found on opening.
     /// Allowed in show mode too: it is a deliberate decision after a crash.
     pub fn recover(&mut self, apply: bool, notices: &mut Vec<Notice>) -> Result<(), Error> {
-        let Some((show, _)) = self.recovery.take() else { return Ok(()) };
+        let Some((mut show, _)) = self.recovery.take() else { return Ok(()) };
         if apply {
+            limits_in_range(&mut show, notices);
             self.editor.change(|s| *s = show);
             self.show_changed();
             self.update_lock(notices);
@@ -3399,13 +3398,24 @@ fn check_loudness_target(target: f64) -> Result<(), Error> {
 
 /// Level limits must lie in the range offered and leave room between them.
 fn check_limits(LevelLimits { max_db, min_db }: LevelLimits) -> Result<(), Error> {
-    if !(max_db.is_finite() && min_db.is_finite()) || max_db > MAX_LEVEL_DB || min_db < MIN_LEVEL_DB {
-        return Err(AppError::LevelLimits { min: MIN_LEVEL_DB, max: MAX_LEVEL_DB }.into());
+    let (min, max) = LevelLimits::RANGE.into_inner();
+    if !(max_db.is_finite() && min_db.is_finite()) || max_db > max || min_db < min {
+        return Err(AppError::LevelLimits { min, max }.into());
     }
-    if min_db >= max_db - 6.0 {
+    if min_db > max_db - LevelLimits::MIN_GAP {
         return Err(AppError::LevelGap.into());
     }
     Ok(())
+}
+
+/// Brings level limits only a show file edited by hand can have into the
+/// range offered; says so if they were outside.
+fn limits_in_range(show: &mut Show, notices: &mut Vec<Notice>) {
+    let limits = show.level_limits.in_range();
+    if limits != show.level_limits {
+        show.level_limits = limits;
+        notices.push(Notice::LevelLimitsCorrected { min_db: limits.min_db, max_db: limits.max_db });
+    }
 }
 
 /// The offsets to set when normalizing the cues `ids` (and a group's
@@ -3746,11 +3756,16 @@ mod tests {
 
     /// A new show in `dir` with the settings file next to it.
     fn open_session(dir: &Path, writer: &Writer) -> Session {
-        open_session_with(dir, writer, Libraries::bundled())
+        open_session_with(dir, writer, Libraries::bundled(), &mut Vec::new())
     }
 
-    /// [`open_session`] with these cue libraries.
-    fn open_session_with(dir: &Path, writer: &Writer, libraries: Libraries) -> Session {
+    /// [`open_session`] with these cue libraries; `notices` as given on opening.
+    fn open_session_with(
+        dir: &Path,
+        writer: &Writer,
+        libraries: Libraries,
+        notices: &mut Vec<Notice>,
+    ) -> Session {
         let file = ShowFile::load(&dir.join("Show.jqshow"))
             .or_else(|_| ShowFile::create(dir, Show { name: "Show".into(), ..Show::default() }, false, true))
             .unwrap();
@@ -3765,7 +3780,7 @@ mod tests {
             writer.clone(),
             midi_tx,
             libraries,
-            &mut Vec::new(),
+            notices,
         )
     }
 
@@ -3807,6 +3822,7 @@ mod tests {
         let failed: Vec<Notice> = notices.try_iter().collect();
         assert!(matches!(&failed[..], [Notice::SettingsNotSaved { .. }]), "{failed:?}");
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3825,6 +3841,45 @@ mod tests {
         let saved = LocalSettings::load_general(&dir.join("settings.json")).unwrap();
         assert_eq!((saved.new_show, saved.save_as), (new_show, save_as));
         drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn level_limits_of_a_show_edited_by_hand_are_brought_into_range() {
+        let dir = tempdir("limits");
+        let (writer, _notices) = Writer::spawn();
+        let show = |max_db, min_db| Show {
+            name: "Show".into(),
+            level_limits: LevelLimits { max_db, min_db },
+            ..Show::default()
+        };
+        let path = dir.join("Show.jqshow");
+        let open = |show: Show| {
+            std::fs::create_dir_all(dir.join("media")).unwrap();
+            ShowFile { path: path.clone(), show }.save().unwrap();
+            let mut notices = Vec::new();
+            let session = open_session_with(&dir, &writer, Libraries::bundled(), &mut notices);
+            let corrected = notices.iter().any(|n| matches!(n, Notice::LevelLimitsCorrected { .. }));
+            (session, corrected)
+        };
+        let (mut session, corrected) = open(show(100.0, -60.0));
+        let limits = LevelLimits { max_db: 24.0, min_db: -60.0 };
+        assert_eq!((session.editor.show().level_limits, corrected), (limits, true));
+        assert_eq!(session.runner.show().level_limits, limits);
+        // So are those of a restored autosave.
+        session.recovery = Some((show(3.0, 3.0), SystemTime::now()));
+        let mut notices = Vec::new();
+        session.recover(true, &mut notices).unwrap();
+        let limits = LevelLimits { max_db: 3.0, min_db: -3.0 };
+        assert_eq!(session.editor.show().level_limits, limits);
+        assert!(matches!(notices[..], [Notice::LevelLimitsCorrected { min_db: -3.0, max_db: 3.0 }]));
+        assert!(session.check_level_limits(limits).is_ok(), "as the settings accept them");
+
+        let (session, corrected) = open(show(24.0, -100.0));
+        assert_eq!((session.editor.show().level_limits.max_db, corrected), (24.0, false));
+        drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3857,6 +3912,7 @@ mod tests {
         assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Copy");
         assert!(target.join("notes.txt").is_file());
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3891,6 +3947,7 @@ mod tests {
         session.set_settings(settings, &mut Vec::new()).ok();
         assert!(!session.settings.device_names.contains_key("x"));
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3938,6 +3995,7 @@ mod tests {
             "{notices:?}"
         );
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3967,6 +4025,7 @@ mod tests {
         assert!(session.set_settings(settings, &mut Vec::new()).is_err());
         assert_eq!(session.settings.preview_channel, Some(3));
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4032,6 +4091,7 @@ mod tests {
         let cue = session.editor.show().cues[0].id;
         assert_eq!(session.runner.preview_sound(cue).unwrap().path, sounds.join("a.wav"), "playback too");
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4054,6 +4114,7 @@ mod tests {
         assert_eq!(session.file.show.cues.len(), 1, "as last saved");
         assert!(session.editor.is_dirty());
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4072,6 +4133,7 @@ mod tests {
         session.set_show_mode(true, &mut Vec::new()).unwrap();
         assert!(session.learning.is_some());
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4099,6 +4161,7 @@ mod tests {
         session.set_show_mode(false, &mut Vec::new()).unwrap();
         std::fs::write(&copied, b"y").unwrap();
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4662,6 +4725,7 @@ mod tests {
         edit(&mut session, EditOp::Undo).unwrap();
         assert_eq!(session.editor.show().numbering, Numbering::Decimal, "an undo step of its own");
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4718,6 +4782,7 @@ mod tests {
         assert_eq!(session.runner.show().cues.len(), count - 1);
         assert!(edit(&mut session, EditOp::AddWait { index: None, group: Some(CueId::new()) }).is_err());
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4744,6 +4809,7 @@ mod tests {
         edit(&mut session, EditOp::Undo).unwrap();
         assert!(session.editor.show().show_mode_locked && session.settings.show_mode);
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4801,6 +4867,7 @@ mod tests {
             Err(AppError::SceneMainOnly.into())
         );
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4836,6 +4903,7 @@ mod tests {
         edit(&mut session, EditOp::PasteReplace { ids: vec![], swap: false }).unwrap();
         assert_eq!(titles(&session), ["A", "Wait"], "nothing to replace");
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4890,6 +4958,7 @@ mod tests {
         let fade = OthersEffect { duck_db: 5.0, ..OthersEffect::default() };
         assert!(edit(&mut session, EditOp::SetOthers { others: fade }).is_err(), "ducking lowers");
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4947,6 +5016,7 @@ mod tests {
         edit(&mut session, EditOp::SetCueType { ids: vec![fade], kind: ControlKind::Pan }).unwrap();
         assert!(matches!(session.editor.show().cue(fade).unwrap().kind, CueKind::Pan(_)));
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -5027,6 +5097,7 @@ mod tests {
         let error = edit(&mut session, gone).unwrap_err();
         assert!(error.to_string().contains("gone.wav"), "{error}");
         drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -5169,7 +5240,7 @@ mod tests {
         session.save().unwrap();
         drop(session);
         // Another machine: no libraries at all.
-        let mut elsewhere = open_session_with(&dir, &writer, Libraries::none());
+        let mut elsewhere = open_session_with(&dir, &writer, Libraries::none(), &mut Vec::new());
         let show = elsewhere.editor.show();
         assert_eq!(show.cues, made.cues, "the cue is all in the show file");
         assert_eq!(show.devices, made.devices);
@@ -5191,7 +5262,12 @@ mod tests {
         let dir = tempdir("preset-save");
         let libraries_dir = dir.join("libraries");
         let (writer, _) = Writer::spawn();
-        let mut session = open_session_with(&dir, &writer, Libraries::load(Some(libraries_dir), None, None));
+        let mut session = open_session_with(
+            &dir,
+            &writer,
+            Libraries::load(Some(libraries_dir), None, None),
+            &mut Vec::new(),
+        );
         edit(
             &mut session,
             EditOp::SetDevices {
