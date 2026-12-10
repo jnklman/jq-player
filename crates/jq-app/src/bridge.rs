@@ -176,6 +176,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
                 instance: remote::clients::random_hex(8),
                 language: Arc::new(language::current),
                 previews,
+                limits: remote::connections::Limits::default(),
             };
             remote::Remote::new(shared, notify)
         }

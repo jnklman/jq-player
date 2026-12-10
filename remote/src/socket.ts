@@ -99,8 +99,19 @@ export class RemoteSocket implements Transport {
 
   stop() {
     this.#stopped = true;
-    clearTimeout(this.#retryTimer);
+    this.#cancelRetry();
     this.#close();
+  }
+
+  /** The page is in use again (device unlocked, network back): looks after the connection at once, not when its timers
+   * come round. */
+  wake() {
+    if (this.#stopped) return;
+    if (this.#socket && this.#silent()) this.#lost(false);
+    if (this.#retryTimer === undefined) return;
+    this.#cancelRetry();
+    this.#retry = RETRY_FIRST;
+    void this.#reconnect();
   }
 
   invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -194,8 +205,17 @@ export class RemoteSocket implements Transport {
   #watch() {
     clearInterval(this.#heartbeat);
     this.#heartbeat = setInterval(() => {
-      if (Date.now() - this.#lastFrame > HEARTBEAT_TIMEOUT) this.#lost(false);
+      if (this.#silent()) this.#lost(false);
     }, HEARTBEAT_TIMEOUT / 6);
+  }
+
+  #silent(): boolean {
+    return Date.now() - this.#lastFrame > HEARTBEAT_TIMEOUT;
+  }
+
+  #cancelRetry() {
+    clearTimeout(this.#retryTimer);
+    this.#retryTimer = undefined;
   }
 
   #close() {
@@ -222,8 +242,11 @@ export class RemoteSocket implements Transport {
       this.#setStatus({ role: null, unknown: true, keys: null, preview: false });
       return;
     }
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#retry);
+    this.#cancelRetry();
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = undefined;
+      void this.#reconnect();
+    }, this.#retry);
     this.#retry = Math.min(this.#retry * 2, RETRY_MAX);
   }
 

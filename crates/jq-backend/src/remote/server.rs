@@ -3,9 +3,8 @@
 //! previews (`/media/…`, see `render.rs`). It runs on a thread with a runtime
 //! of its own, apart from the UI and the show thread, which it only reaches
 //! through the request queue; whatever goes wrong in here ends at most the
-//! server.
+//! server. How many connections it keeps and for how long: `connections.rs`.
 
-use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
@@ -14,14 +13,16 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Path, Request as HttpRequest, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use super::clients::{Lookup, Registry};
+use super::connections::{Gate, Limits, Peer};
 use super::hub::{Frame, Hub};
 use super::protocol::{self, Call, ClientMessage, Role};
 use super::render::{Previews, Progress};
@@ -105,6 +106,7 @@ pub struct Shared {
     /// The devices' previews, rendered on a thread of their own (also held
     /// by the app, which clears them when it ends).
     pub previews: Arc<Previews>,
+    pub limits: Limits,
 }
 
 /// A running server; dropping it stops it.
@@ -176,9 +178,10 @@ fn serve(
                 sweeping.previews.sweep(|client| registry.may_preview(client));
             }
         });
-        let app = router(shared).into_make_service_with_connect_info::<SocketAddr>();
+        let gate = Gate::new(listener, shared.limits);
+        let app = router(shared).into_make_service_with_connect_info::<Peer>();
         tokio::select! {
-            served = axum::serve(listener, app) => served.map_err(|e| e.to_string()),
+            served = axum::serve(gate, app) => served.map_err(|e| e.to_string()),
             _ = stopped => Ok(()),
         }
     });
@@ -189,6 +192,7 @@ fn serve(
 }
 
 fn router(shared: Arc<Shared>) -> Router {
+    let limit = shared.limits.request;
     Router::new()
         .route("/", get(page))
         .route("/api/me", get(me))
@@ -196,7 +200,20 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/ws", get(socket))
         .route("/media/{file}", get(media))
         .fallback(get(asset))
+        .layer(from_fn(move |ConnectInfo(peer): ConnectInfo<Peer>, request: HttpRequest, next: Next| {
+            answer(peer, request, next, limit)
+        }))
         .with_state(shared)
+}
+
+/// Has a request answered, within `limit` (its body may come slowly or not
+/// at all).
+async fn answer(peer: Peer, request: HttpRequest, next: Next, limit: Duration) -> Response {
+    let _answering = peer.link.answering();
+    match tokio::time::timeout(limit, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 /// The page itself; whoever opens it is asked for a name first.
@@ -269,14 +286,14 @@ struct JoinRequest {
 /// A new request to join; sets the cookie with the device's token.
 async fn join(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     headers: HeaderMap,
     axum::Json(request): axum::Json<JoinRequest>,
 ) -> Response {
     if !same_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match shared.registry.join(&request.name, Some(address.to_string())) {
+    match shared.registry.join(&request.name, Some(peer.address.to_string())) {
         Ok((token, found)) => {
             let cookie = format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_AGE}");
             let mut response = axum::Json(identity(&found)).into_response();
@@ -295,7 +312,7 @@ fn identity(found: &Lookup) -> serde_json::Value {
 
 async fn socket(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
@@ -310,14 +327,15 @@ async fn socket(
     upgrade
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| client(socket, shared, found, address))
+        .on_upgrade(move |socket| client(socket, shared, found, peer))
 }
 
 /// One open page: sends what its role lets it see and runs its calls.
-async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, address: SocketAddr) {
-    let _open = shared.registry.connect(&found.id, address.to_string());
+async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer: Peer) {
+    let _open = shared.registry.connect(&found.id, peer.address.to_string());
     let (id, mut roles, mut options) = (found.id, found.role, found.options);
     let Some(mut role) = *roles.borrow_and_update() else { return };
+    peer.link.socket(role != Role::Pending);
     let mut feeds = shared.hub.subscribe();
     let mut previews = shared.previews.follow(&id);
     // Replies that come later, and how many are still to come.
@@ -325,6 +343,11 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
     let mut waiting = 0;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Asks whether the device is still there, whatever else is sent, and how many of these it left unanswered.
+    let limits = shared.limits;
+    let mut probe = tokio::time::interval_at(tokio::time::Instant::now() + limits.ping, limits.ping);
+    probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut missed = 0;
 
     let hello = protocol::hello(&shared.instance, &id, &found.name, role, &options.borrow_and_update());
     if !send(&mut socket, hello).await {
@@ -335,17 +358,21 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
     }
     loop {
         let frame: Option<String> = tokio::select! {
-            message = socket.recv(), if waiting < MAX_WAITING => match message {
-                Some(Ok(Message::Text(text))) => {
-                    // The role as it is now: a change may not have been taken below yet.
-                    let now = (*roles.borrow()).unwrap_or(Role::Pending);
-                    let reply = call(&shared, &id, now, &text, &replies);
-                    waiting += usize::from(reply.is_none());
-                    reply
+            message = socket.recv(), if waiting < MAX_WAITING => {
+                missed = 0;
+                peer.link.heard();
+                match message {
+                    Some(Ok(Message::Text(text))) => {
+                        // The role as it is now: a change may not have been taken below yet.
+                        let now = (*roles.borrow()).unwrap_or(Role::Pending);
+                        let reply = call(&shared, &id, now, &text, &replies);
+                        waiting += usize::from(reply.is_none());
+                        reply
+                    }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                    Some(Ok(_)) => None,
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
-                Some(Ok(_)) => None,
-            },
+            }
             Ok(()) = feeds.state.changed() => seen(role, &mut feeds.state),
             Ok(()) = feeds.show.changed() => seen(role, &mut feeds.show),
             Ok(()) = feeds.language.changed() => seen(role, &mut feeds.language),
@@ -353,10 +380,11 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
                 let now = if changed.is_ok() { *roles.borrow_and_update() } else { None };
                 let Some(now) = now else {
                     let close = CloseFrame { code: CLOSE_REMOVED, reason: "removed".into() };
-                    let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(Some(close)))).await;
+                    deliver(&mut socket, Message::Close(Some(close))).await;
                     return;
                 };
                 let was = std::mem::replace(&mut role, now);
+                peer.link.socket(now != Role::Pending);
                 if !send(&mut socket, protocol::role(now)).await {
                     return;
                 }
@@ -376,6 +404,18 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
                 Some(reply)
             }
             _ = ping.tick() => Some(protocol::PING.to_owned()),
+            _ = probe.tick() => {
+                if waiting < MAX_WAITING {
+                    missed += 1;
+                } else {
+                    // Nothing is read meanwhile, its pongs neither.
+                    peer.link.heard();
+                }
+                if missed > limits.missed_pings || !deliver(&mut socket, Message::Ping(Bytes::new())).await {
+                    return;
+                }
+                None
+            }
         };
         if let Some(frame) = frame {
             if !send(&mut socket, frame).await {
@@ -413,7 +453,12 @@ async fn send_latest(
 }
 
 async fn send(socket: &mut WebSocket, frame: String) -> bool {
-    matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(frame.into()))).await, Ok(Ok(())))
+    deliver(socket, Message::Text(frame.into())).await
+}
+
+/// Sends `message`; `false` if the connection is gone or too slow.
+async fn deliver(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(message)).await, Ok(Ok(())))
 }
 
 /// Runs a call; the reply at once, or (`None`) later through `replies` for
@@ -486,7 +531,12 @@ fn reply_later<T: Serialize>(
 
 /// A device's preview (`/media/<id>.wav`), whole or the part a `Range`
 /// asks for; a part not rendered yet comes as it is rendered.
-async fn media(State(shared): State<Arc<Shared>>, Path(file): Path<String>, headers: HeaderMap) -> Response {
+async fn media(
+    State(shared): State<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let Some(found) = token(&headers).and_then(|token| shared.registry.lookup(&token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -510,7 +560,10 @@ async fn media(State(shared): State<Arc<Shared>>, Path(file): Path<String>, head
         }
     };
     let end = range.end;
+    // Until the last part was handed out: waiting for the rest to be rendered is not idling.
+    let answering = peer.link.answering();
     let chunks = futures_util::stream::unfold((range.start, render.progress()), move |(at, mut progress)| {
+        let _answering = &answering;
         let render = render.clone();
         async move {
             if at >= end {

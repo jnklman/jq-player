@@ -40,6 +40,11 @@ fn test_previews() -> Arc<Previews> {
 }
 
 fn fixture() -> Fixture {
+    limited(Limits::default())
+}
+
+/// The same with limits of the test's own.
+fn limited(limits: Limits) -> Fixture {
     let (tx, rx) = std_mpsc::channel::<Request>();
     let (seen, actions) = std_mpsc::channel();
     std::thread::spawn(move || {
@@ -81,6 +86,7 @@ fn fixture() -> Fixture {
         instance: "instance".into(),
         language: Arc::new(|| LanguageInfo { setting: "auto".into(), resolved: "en" }),
         previews: test_previews(),
+        limits,
     };
     let server = Server::start(0, Arc::new(shared), |e| panic!("server failed: {e}")).unwrap();
     Fixture { server, hub, registry, actions }
@@ -324,6 +330,7 @@ fn shared(backend: std_mpsc::Sender<Request>) -> Arc<Shared> {
         instance: String::new(),
         language: Arc::new(crate::language::current),
         previews: test_previews(),
+        limits: Limits::default(),
     })
 }
 
@@ -379,4 +386,125 @@ async fn calls_are_answered_again_once_others_are_done_and_huge_ones_end_the_con
         }
     };
     tokio::time::timeout(Duration::from_secs(5), ended).await.expect("cut off");
+}
+
+/// Long enough for whatever must happen in a test.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+async fn raw(port: u16) -> tokio::net::TcpStream {
+    tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap()
+}
+
+/// Waits until the server ended the connection.
+async fn ended(stream: &mut tokio::net::TcpStream) {
+    let mut bytes = Vec::new();
+    // Cut off with bytes still unread it is reset instead of closed.
+    let _ =
+        tokio::time::timeout(PATIENCE, stream.read_to_end(&mut bytes)).await.expect("ended by the server");
+}
+
+#[tokio::test]
+async fn a_connection_that_asks_nothing_or_never_to_the_end_is_closed() {
+    let limits =
+        Limits { idle: Duration::from_millis(50), request: Duration::from_millis(50), ..Limits::default() };
+    let f = limited(limits);
+    let port = f.server.port();
+    ended(&mut raw(port).await).await;
+
+    // Kept open after its answer, for the next request, but not for ever.
+    let mut kept = raw(port).await;
+    kept.write_all(b"GET /api/me HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
+    ended(&mut kept).await;
+
+    // A byte now and then does not keep a request going.
+    let mut slow = raw(port).await;
+    slow.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nX-Slow: ").await.unwrap();
+    let trickle = async {
+        while slow.write_all(b"x").await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, trickle).await.expect("ended by the server");
+
+    // Nor one whose body never comes.
+    let mut body = raw(port).await;
+    let head = format!(
+        "POST /api/join HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {}\r\n\
+         Content-Type: application/json\r\nContent-Length: 20\r\n\r\n{{",
+        origin(port)
+    );
+    body.write_all(head.as_bytes()).await.unwrap();
+    ended(&mut body).await;
+    assert!(f.registry.status().clients.is_empty());
+}
+
+#[tokio::test]
+async fn idle_connections_make_room_for_a_device() {
+    let f = limited(Limits { per_address: 3, ..Limits::default() });
+    let port = f.server.port();
+    let (cookie, _) = join(port, "Phone").await;
+    let mut idle = Vec::new();
+    for _ in 0..5 {
+        idle.push(raw(port).await);
+    }
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.expect("let in");
+    assert_eq!(next(&mut socket).await["type"], "hello");
+    // The three longest open ones had to go: two for the others, one for the device.
+    for stream in &mut idle[..3] {
+        ended(stream).await;
+    }
+}
+
+/// Until the device has `count` open connections.
+async fn connected(registry: &Registry, count: usize) {
+    let reached = async {
+        while registry.status().clients[0].connected != count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, reached).await.expect("the connections counted");
+}
+
+#[tokio::test]
+async fn a_silent_page_stays_connected_and_a_vanished_one_is_closed() {
+    let limits = Limits { ping: Duration::from_millis(10), missed_pings: 100, ..Limits::default() };
+    let f = limited(limits);
+    let port = f.server.port();
+    let (cookie, id) = join(port, "Phone").await;
+    f.registry.set_role(&id, Role::View).unwrap();
+    // Nobody reads this one any more, so its pings stay unanswered.
+    let _vanished = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    let mut page = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    connected(&f.registry, 2).await;
+    // The browser answers the pings while the page itself says nothing.
+    let mut pings = 0;
+    while pings <= 2 * limits.missed_pings {
+        let message = tokio::time::timeout(PATIENCE, page.next()).await.unwrap();
+        pings += u32::from(matches!(message.expect("still open").unwrap(), tungstenite::Message::Ping(_)));
+    }
+    assert_eq!(call(&mut page, 1, "get_show", serde_json::json!({})).await["ok"]["revision"], 1);
+    connected(&f.registry, 1).await;
+}
+
+#[tokio::test]
+async fn dead_connections_of_a_device_do_not_keep_it_out() {
+    // They are never closed for their missing answers here, only to make room.
+    let limits = Limits {
+        per_address: 3,
+        ping: Duration::from_millis(20),
+        missed_pings: u32::MAX,
+        ..Limits::default()
+    };
+    let f = limited(limits);
+    let port = f.server.port();
+    let (cookie, id) = join(port, "Phone").await;
+    f.registry.set_role(&id, Role::Control).unwrap();
+    let mut dead = Vec::new();
+    for _ in 0..limits.per_address {
+        dead.push(connect(port, Some(&cookie), &origin(port)).await.unwrap());
+    }
+    tokio::time::sleep(limits.ping * 4).await;
+    let mut back = connect(port, Some(&cookie), &origin(port)).await.expect("let in again");
+    assert_eq!(next(&mut back).await["role"], "control");
+    connected(&f.registry, limits.per_address).await;
 }

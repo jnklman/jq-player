@@ -51,9 +51,12 @@ export function setLocked(locked: boolean) {
   }
 }
 
+/** The host counts as out of reach if it does not say within this time who the device is. */
+const ANSWER_TIMEOUT = 5000;
+
 /** Fetches `/api/me`: who the host takes this device for. Throws if the host does not answer. */
 export async function whoAmI(): Promise<Identity | null> {
-  const response = await fetch('/api/me', { cache: 'no-store' });
+  const response = await fetch('/api/me', { cache: 'no-store', signal: AbortSignal.timeout(ANSWER_TIMEOUT) });
   if (!response.ok) throw new Error(response.statusText);
   return (await response.json()) as Identity | null;
 }
@@ -74,6 +77,10 @@ export async function start(options: { WebSocket?: typeof WebSocket } = {}) {
     WebSocket: options.WebSocket,
   });
   useTransport(socket);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') socket?.wake();
+  });
+  window.addEventListener('online', () => socket?.wake());
   void events.onPreviewProgress((progress) => (remote.progress = progress));
   await identify();
 }

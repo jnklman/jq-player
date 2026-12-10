@@ -98,7 +98,9 @@
   and a refused join are the same typed `Error` as a command's rejection (worded by `lib/errors.ts`). What a role may
   call is a whitelist in `protocol.rs`, checked on the server: never edits, never the host's preview. Devices and
   roles live in `clients.rs` (`remote-clients.json` in the config folder, only token hashes, plus a device's own
-  keys, set by `set_own_keys` and limited to `REMOTE_ACTIONS`); the token is an HttpOnly cookie, WebSocket and join
+  keys, set by `set_own_keys` and limited to `REMOTE_ACTIONS`). `connections.rs` limits how many connections are open
+  and how long one may do nothing; a full server ends the one that matters least, never that of a device that still
+  answers. The token is an HttpOnly cookie, WebSocket and join
   check `Origin`. The page reaches the backend only through `lib/transport.ts` (its `socket.ts`, put in place with
   `useTransport`; tests put the fake backend there). Buttons take `disabled={!canControl()}`. A device's own preview
   (`render.rs`): the show thread only says how the cue sounds (`PreviewSound`, the same as the host's preview); a

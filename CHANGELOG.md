@@ -34,6 +34,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Duplicating or pasting a group numbers the cues in the copy after its new number (3.1, 3.2, … in group 3) instead of
   keeping those of the original. Cues without a number stay without one.
 - Progress bars move smoothly instead of in small steps.
+- The web remote keeps a limited number of connections open and closes those of devices that are gone, so nothing on the
+  network can use up what the show needs. A phone that was locked or lost its Wi-Fi reconnects at once when it is
+  used again.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
 - Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;
   before, the change went on to its end. A fade-out stopped this way leaves the sound playing at the level reached.

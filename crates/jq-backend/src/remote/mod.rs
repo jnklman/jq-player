@@ -4,10 +4,12 @@
 //!
 //! - [`hub`]: the show thread's events for the clients, never blocking it.
 //! - [`server`]: web page, join request and WebSocket, on a thread of its own.
+//! - [`connections`]: how many connections it keeps, and for how long.
 //! - [`protocol`]: the frames, and which role may call what.
 //! - [`clients`]: the devices and their roles; kept in `remote-clients.json`.
 
 pub mod clients;
+pub mod connections;
 pub mod hub;
 pub mod protocol;
 pub mod render;

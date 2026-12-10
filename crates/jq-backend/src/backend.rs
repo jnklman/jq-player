@@ -768,6 +768,7 @@ mod tests {
                 instance: String::new(),
                 language: Arc::new(language::current),
                 previews,
+                limits: remote::connections::Limits::default(),
             };
             Remote::new(shared, Arc::new(|_| {}))
         });

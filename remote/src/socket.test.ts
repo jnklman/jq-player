@@ -116,6 +116,36 @@ describe('RemoteSocket', () => {
     expect(statuses.at(-1)?.connected).toBe(true);
   });
 
+  it('reconnects at once when the device is used again', async () => {
+    const { socket, whoAmI } = setup();
+    MockSocket.last.frame(hello());
+    socket.wake();
+    expect(MockSocket.all, 'the connection lives').toHaveLength(1);
+
+    // Asleep: no timer ran, and no frame came.
+    vi.setSystemTime(Date.now() + 60_000);
+    socket.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockSocket.all).toHaveLength(2);
+
+    // Out of reach for long, so the next try would be seconds away.
+    whoAmI.mockRejectedValue(new Error('network'));
+    MockSocket.last.drop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    whoAmI.mockResolvedValue({ id: 'c1', name: 'Tablet', role: 'view' });
+    socket.wake();
+    socket.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockSocket.all).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(MockSocket.all, 'connected once, not once more by the timer').toHaveLength(3);
+
+    socket.stop();
+    socket.wake();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(MockSocket.all).toHaveLength(3);
+  });
+
   it('tells a restarted host from the same one', async () => {
     const { hellos } = setup();
     MockSocket.last.frame(hello('run-1'));
