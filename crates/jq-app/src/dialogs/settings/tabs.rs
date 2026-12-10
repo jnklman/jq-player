@@ -26,8 +26,8 @@ use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
     Button, Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Tip, TipExt,
-    checkbox, digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select, stepping,
-    text_input,
+    checkbox, digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select,
+    show_placeholder, stepping, text_input,
 };
 
 /// The languages offered, each named in itself, so it can be found in any.
@@ -82,6 +82,11 @@ impl Seconds {
             Self::EndWarning => t!("show_tab.warning_time"),
         }
     }
+
+    /// The field's accessible name.
+    fn name(self) -> String {
+        format!("{} (s)", self.label())
+    }
 }
 
 const SECONDS: [Seconds; 4] = [Seconds::FadeAll, Seconds::PanicFade, Seconds::GoLockout, Seconds::EndWarning];
@@ -107,20 +112,13 @@ pub struct Fields {
 /// A text field for a number typed into the draft as it is typed: `write` takes every change; on Enter and on leaving
 /// it the field shows what the draft holds (`shown`), and so does [`show_live`] while it is not focused.
 pub(super) fn live_input(
-    placeholder: Option<String>,
     write: impl Fn(&mut LocalSettings, &str) + 'static,
     shown: impl Fn(&LocalSettings) -> String + 'static,
     subscriptions: &mut Vec<Subscription>,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Entity<InputState> {
-    let input = cx.new(|cx| {
-        let input = digits_only(InputState::new(window, cx));
-        match placeholder {
-            Some(placeholder) => input.placeholder(placeholder),
-            None => input,
-        }
-    });
+    let input = cx.new(|cx| digits_only(InputState::new(window, cx)));
     subscriptions.push(cx.subscribe_in(
         &input,
         window,
@@ -163,8 +161,7 @@ impl Fields {
             .iter()
             .map(|&which| {
                 let spec = NumberSpec { min: Some(0.0), step: which.step(), ..NumberSpec::default() };
-                let name = format!("{} (s)", which.label());
-                let field = cx.new(|cx| NumberField::new(name, spec, window, cx));
+                let field = cx.new(|cx| NumberField::new(which.name(), spec, window, cx));
                 subscriptions.push(cx.subscribe(&field, move |this, _, event: &NumberEvent, cx| {
                     let NumberEvent::Changed(Some(value)) = *event else {
                         return;
@@ -176,7 +173,6 @@ impl Fields {
             })
             .collect();
         let channels = live_input(
-            Some(t!("device.default")),
             |draft, typed| draft.channels = typed_channels(typed),
             |draft| channels_text(draft.channels),
             subscriptions,
@@ -498,6 +494,7 @@ fn device_tab(
     let label = t!("device.channels");
     panel.row(label.clone(), t!("device.channels_keywords"), || {
         let input = &this.fields.channels;
+        show_placeholder(input, t!("device.default"), window, cx);
         show_live(input, channels_text(draft.channels), window, cx);
         let note = if this.setup.too_many_channels(&draft, &view) {
             let count = this.setup.main_max(&draft, &view).unwrap_or(0);
@@ -571,6 +568,7 @@ fn device_tab(
         );
         let level = draft.keep_alive_level;
         this.fields.keep_alive.update(cx, |slider, cx| {
+            slider.set_name(t!("device.keep_alive_level"), cx);
             slider.show(level, level, !draft.keep_alive_signal, window, cx);
         });
         let slider = div().w_full().max_w(space(SELECT_WIDTH)).child(this.fields.keep_alive.clone());
@@ -591,7 +589,10 @@ fn show_tab(
         let field = this.fields.seconds[at].clone();
         let value = *which.of(&mut this.draft);
         panel.row(which.label(), keywords, || {
-            field.update(cx, |field, cx| field.show(Some(value), false, window, cx));
+            field.update(cx, |field, cx| {
+                field.set_name(which.name(), cx);
+                field.show(Some(value), false, window, cx);
+            });
             let control = div()
                 .flex()
                 .items_center()

@@ -71,6 +71,11 @@ impl Step {
         }
     }
 
+    /// The field's accessible name.
+    fn name(self) -> String {
+        format!("{} ({})", self.label(), self.unit())
+    }
+
     fn unit(self) -> &'static str {
         match self {
             Self::Back | Self::Forward | Self::End => "s",
@@ -138,6 +143,16 @@ pub struct KeysFields {
     table_bottom: Rc<Cell<Option<Pixels>>>,
 }
 
+/// The accessible name of `action`'s first or second key field.
+fn key_name(action: ControlAction, index: usize) -> String {
+    let label = action_name(action);
+    if index == 0 {
+        t!("shortcuts.first_key", label = label)
+    } else {
+        t!("shortcuts.second_key", label = label)
+    }
+}
+
 impl KeysFields {
     pub fn new(
         subscriptions: &mut Vec<Subscription>,
@@ -147,14 +162,8 @@ impl KeysFields {
         let dialog = cx.weak_entity();
         let mut captures = HashMap::new();
         for action in ACTION_GROUPS.iter().flat_map(|group| group.actions.iter().copied()) {
-            let label = action_name(action);
             for index in 0..2 {
-                let name = if index == 0 {
-                    t!("shortcuts.first_key", label = label.as_str())
-                } else {
-                    t!("shortcuts.second_key", label = label.as_str())
-                };
-                let capture = cx.new(|cx| KeyCapture::new(name, window, cx));
+                let capture = cx.new(|cx| KeyCapture::new(key_name(action, index), window, cx));
                 let dialog = dialog.clone();
                 capture.update(cx, |capture, _| {
                     capture.on_change(move |chord, _, cx| {
@@ -167,9 +176,8 @@ impl KeysFields {
         let steps = STEPS
             .iter()
             .map(|&step| {
-                let name = format!("{} ({})", step.label(), step.unit());
                 let field = cx.new(|cx| {
-                    let mut field = NumberField::new(name, step.spec(), window, cx);
+                    let mut field = NumberField::new(step.name(), step.spec(), window, cx);
                     field.set_height(space(7.0));
                     field
                 });
@@ -486,7 +494,10 @@ pub fn keys_tab(
                         let step = STEPS[at];
                         let field = this.fields.keys.steps[at].clone();
                         let value = step.get(&draft);
-                        field.update(cx, |field, cx| field.show(Some(value), false, window, cx));
+                        field.update(cx, |field, cx| {
+                            field.set_name(step.name(), cx);
+                            field.show(Some(value), false, window, cx);
+                        });
                         div()
                             .flex()
                             .items_center()
@@ -660,6 +671,11 @@ fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDi
     let captures = &this.fields.keys.captures;
     let first = captures.get(&(action, 0)).cloned();
     let second = captures.get(&(action, 1)).cloned();
+    for (index, capture) in [&first, &second].into_iter().enumerate() {
+        if let Some(capture) = capture {
+            capture.update(cx, |capture, cx| capture.set_name(key_name(action, index), cx));
+        }
+    }
     let placeholder: SharedString =
         if row.fixed_key.is_some() { t!("shortcuts.no_other") } else { t!("trigger.unassigned") }.into();
     let mut capture = |entity: Option<Entity<KeyCapture>>,

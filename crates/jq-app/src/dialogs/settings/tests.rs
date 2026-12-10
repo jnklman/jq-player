@@ -610,3 +610,16 @@ fn applies_what_is_being_typed_and_keeps_later_edits(cx: &mut TestAppContext) {
         })
         .unwrap();
 }
+
+/// Applying another language leaves the dialog open: its fields' names and placeholders follow, in every tab.
+#[gpui_kit::test]
+fn the_fields_follow_the_language(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    for &tab in GROUPS.iter().flat_map(|(_, tabs)| *tabs) {
+        crate::i18n::testing::follows_the_language(cx, |window, cx| {
+            SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(tab), window, cx)
+        });
+    }
+}

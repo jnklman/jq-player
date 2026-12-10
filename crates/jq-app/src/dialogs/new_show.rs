@@ -29,7 +29,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     DialogView, HoverBar, Toggle, close_button, commit_typing, dialog_body, dialog_box, dialog_header, field,
-    folder_input, hint, icon, text_input, toggle_group,
+    folder_input, hint, icon, show_placeholder, text_input, toggle_group,
 };
 
 /// The dialogs' width.
@@ -191,7 +191,7 @@ impl NewShowDialog {
             });
         })
         .detach();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("shows.new_name")));
+        let name = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             close_with_show(&store, cx),
             cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -331,6 +331,7 @@ impl Render for NewShowDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.options.show;
         self.fields.show(&settings, false, window, cx);
+        show_placeholder(&self.name, t!("shows.new_name"), window, cx);
         let place = place(
             &self.name,
             self.options.dir.as_deref(),

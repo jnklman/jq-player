@@ -26,7 +26,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Tip, TipExt, field, ghost, hint, icon, outline, outline_content, popover_panel, scrolling_panel, select,
-    text_input,
+    show_placeholder, text_input,
 };
 
 pub struct AudioMenu {
@@ -77,11 +77,7 @@ fn channels_text(channels: Option<u16>) -> String {
 impl AudioMenu {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let draft = store.read(cx).show.as_ref().map(|show| show.view.settings.clone()).unwrap_or_default();
-        let channels = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t!("device.default"))
-                .default_value(channels_text(draft.channels))
-        });
+        let channels = cx.new(|cx| InputState::new(window, cx).default_value(channels_text(draft.channels)));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&channels, window, |this, input, event: &InputEvent, window, cx| match event {
@@ -237,6 +233,7 @@ impl Render for AudioMenu {
         let Some(locks) = self.locks(cx) else {
             return panel.test_support();
         };
+        show_placeholder(&self.channels, t!("device.default"), window, cx);
         // The channels field shows the draft whenever it is not being typed in (a host change clears it).
         if !self.channels.focus_handle(cx).is_focused(window) {
             self.reset_channels_field(window, cx);
@@ -443,6 +440,21 @@ mod tests {
         view.show.show_mode_locked = true;
         let locks = Locks::of(&view, false, false);
         assert!(!locks.locked && locks.fields_locked, "retry still works");
+    }
+
+    /// The channels field, made once, reads as the language now is.
+    #[gpui_kit::test]
+    fn the_field_follows_the_language(cx: &mut gpui_kit::TestAppContext) {
+        use jq_backend::channel::Backend;
+
+        use crate::model::ShowModel;
+
+        crate::theme::init_test(cx);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        crate::i18n::testing::follows_the_language(cx, |window, cx| {
+            AudioMenu::new(store.clone(), window, cx)
+        });
     }
 
     /// One channel typed is told to be too few, and sent as two, which the backend takes.

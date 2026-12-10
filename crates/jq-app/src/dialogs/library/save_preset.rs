@@ -36,8 +36,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, button, checkbox,
-    checkbox_with, close_button, dialog_body, dialog_box, dialog_header, field, hint, select, text_area,
-    text_area_state, text_input,
+    checkbox_with, close_button, dialog_body, dialog_box, dialog_header, field, hint, select,
+    show_placeholder, text_area, text_area_state, text_input,
 };
 
 /// The dialog's width.
@@ -395,6 +395,7 @@ impl SavePresetDialog {
         let invalid = matches!(&slot, Slot::Id(key) if !self.chosen.get(key).is_some_and(|param| is_param_id(&param.id)));
         match &self.fields[&slot].0 {
             Field::Line(line) => {
+                show_placeholder(line, self.text_of(&slot).1, window, cx);
                 let input = text_input(line, false).aria_label(SharedString::from(label));
                 let input = if matches!(slot, Slot::Id(_)) { input.font_family(font::MONO) } else { input };
                 // An invalid entry is bordered in `destructive`.
@@ -430,7 +431,7 @@ impl SavePresetDialog {
             .numbers
             .entry(bound.clone())
             .or_insert_with(|| {
-                let field = cx.new(|cx| NumberField::new(name, spec, window, cx));
+                let field = cx.new(|cx| NumberField::new(name.clone(), spec, window, cx));
                 cx.subscribe(&field, move |this, _, event: &NumberEvent, cx| {
                     if let NumberEvent::Changed(Some(value)) = *event {
                         this.set_bound(&bound, value, cx);
@@ -440,7 +441,10 @@ impl SavePresetDialog {
                 field
             })
             .clone();
-        field.update(cx, |field, cx| field.show(Some(value), false, window, cx));
+        field.update(cx, |field, cx| {
+            field.set_name(name, cx);
+            field.show(Some(value), false, window, cx);
+        });
         field.into_any_element()
     }
 

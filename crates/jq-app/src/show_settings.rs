@@ -129,7 +129,10 @@ impl SettingsFields {
     pub fn show(&self, settings: &ShowPreset, locked: bool, window: &mut Window, cx: &mut App) {
         for (which, field) in &self.numbers {
             let value = which.value(settings);
-            field.update(cx, |field, cx| field.show(Some(value), locked, window, cx));
+            field.update(cx, |field, cx| {
+                field.set_name(which.label(), cx);
+                field.show(Some(value), locked, window, cx);
+            });
         }
     }
 

@@ -531,16 +531,20 @@ pub fn number_row(
 
 /// The number field `key` names, kept with the element tree (made the first time it is drawn).
 pub fn number_field(key: &str, name: SharedString, window: &mut Window, cx: &mut App) -> Entity<NumberField> {
-    window.use_keyed_state(ElementId::Name(key.to_owned().into()), cx, |window, cx| {
-        NumberField::new(name, NumberSpec { step: 1.0, ..NumberSpec::default() }, window, cx)
-    })
+    let field = window.use_keyed_state(ElementId::Name(key.to_owned().into()), cx, |window, cx| {
+        NumberField::new(name.clone(), NumberSpec { step: 1.0, ..NumberSpec::default() }, window, cx)
+    });
+    field.update(cx, |field, cx| field.set_name(name, cx));
+    field
 }
 
 /// The text field `key` names, kept with the element tree (made the first time it is drawn).
 pub fn text_field(key: &str, name: SharedString, window: &mut Window, cx: &mut App) -> Entity<TextField> {
-    window.use_keyed_state(ElementId::Name(key.to_owned().into()), cx, |window, cx| {
-        TextField::new(name, window, cx)
-    })
+    let field = window.use_keyed_state(ElementId::Name(key.to_owned().into()), cx, |window, cx| {
+        TextField::new(name.clone(), window, cx)
+    });
+    field.update(cx, |field, cx| field.set_name(name, cx));
+    field
 }
 
 /// The kind all `cues` share of the count `read` gives; `None` when they differ.

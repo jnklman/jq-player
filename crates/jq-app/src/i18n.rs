@@ -41,9 +41,18 @@ pub fn translate_in(lang: Lang, key: &str, args: &[(&str, &dyn Display)]) -> Str
     jq_i18n::render(|key| lookup(lang, key), key, args)
 }
 
+/// The language the UI's texts are in right now (in a test what `testing::speak` says).
+pub fn language() -> Lang {
+    #[cfg(test)]
+    if let Some(lang) = testing::spoken() {
+        return lang;
+    }
+    jq_i18n::language()
+}
+
 /// The text of `key` in the current language.
 pub fn translate(key: &str, args: &[(&str, &dyn Display)]) -> String {
-    translate_in(jq_i18n::language(), key, args)
+    translate_in(language(), key, args)
 }
 
 /// The UI text of a key in the current language; see the module documentation.
@@ -56,6 +65,68 @@ macro_rules! t {
     };
 }
 pub(crate) use t;
+
+#[cfg(test)]
+pub mod testing {
+    use std::cell::Cell;
+
+    use gpui_kit::{Context, Render, TestAppContext, VisualTestContext, Window};
+    use jq_i18n::Lang;
+
+    thread_local! {
+        static SPOKEN: Cell<Option<Lang>> = const { Cell::new(None) };
+    }
+
+    /// The UI's language for the rest of this test alone: the program's is shared with the tests running beside it.
+    pub fn speak(lang: Lang) {
+        SPOKEN.set(Some(lang));
+    }
+
+    pub fn spoken() -> Option<Lang> {
+        SPOKEN.get()
+    }
+
+    /// What a screen reader is told of the window as it is drawn now: every name, placeholder, description and value.
+    fn texts(cx: &mut VisualTestContext) -> Vec<String> {
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json()).expect("a tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let mut texts = Vec::new();
+        for node in tree["nodes"].as_object().unwrap().values() {
+            for part in ["label", "placeholder", "description", "value", "tooltip"] {
+                if let Some(text) = node["aria"][part].as_str() {
+                    texts.push(format!("{part}: {text}"));
+                }
+            }
+        }
+        texts.sort();
+        texts
+    }
+
+    /// The view `build` makes, made in English and then shown in German, reads as one made in German: no text is kept
+    /// from when a field was made. Returns the texts.
+    pub fn follows_the_language<V: Render>(
+        cx: &mut TestAppContext,
+        build: impl Fn(&mut Window, &mut Context<V>) -> V,
+    ) -> Vec<String> {
+        let mut made_in = |made: Lang| {
+            speak(made);
+            let (_view, cx) = cx.add_window_view(|window, cx| build(window, cx));
+            cx.simulate_accessibility_activation();
+            let before = texts(cx);
+            speak(Lang::De);
+            (before, texts(cx))
+        };
+        let (english, switched) = made_in(Lang::En);
+        let (_, german) = made_in(Lang::De);
+        assert_ne!(english, german);
+        assert_eq!(switched, german);
+        german
+    }
+}
 
 #[cfg(test)]
 mod tests {

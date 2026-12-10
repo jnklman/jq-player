@@ -60,6 +60,7 @@ pub fn mark_list(
                     NumberSpec { min: Some(0.0), max: None, step: 0.01, integer: false, optional: false };
                 field.configure(spec, None, SharedString::default(), window, cx);
                 field.set_mono(true, cx);
+                field.set_name(name, cx);
                 field.show(Some(round_ms(mark)), disabled, window, cx);
             });
             let rest: Vec<f64> =

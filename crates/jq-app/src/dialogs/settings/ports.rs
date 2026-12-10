@@ -14,7 +14,7 @@ use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
-use crate::widgets::{Choice, hint, kbd, link, stepping, text_input, with_missing};
+use crate::widgets::{Choice, hint, kbd, link, show_placeholder, stepping, text_input, with_missing};
 
 /// The addresses OSC takes, shown as they are typed.
 const OSC_COMMANDS: [&str; 7] = [
@@ -58,7 +58,6 @@ impl PortFields {
         cx: &mut Context<SettingsDialog>,
     ) -> Self {
         let msc = live_input(
-            Some(t!("common.off")),
             |draft, typed| draft.msc_device = id_or_none(typed),
             |draft| number_text(draft.msc_device),
             subscriptions,
@@ -66,7 +65,6 @@ impl PortFields {
             cx,
         );
         let osc_listen = live_input(
-            Some(t!("common.off")),
             |draft, typed| draft.osc_listen = positive_or_none(typed),
             |draft| number_text(draft.osc_listen),
             subscriptions,
@@ -207,6 +205,7 @@ pub fn midi_tab(
     });
     panel.row(t!("midi_tab.msc_id"), "MIDI Show Control".into(), || {
         let input = &this.fields.ports.msc;
+        show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.msc_device), window, cx);
         with_hints(
             short_field(input, t!("midi_tab.msc_id"), (0, 126)),
@@ -255,6 +254,7 @@ pub fn osc_tab(
     panel.group(Some(t!("osc_tab.receive")));
     panel.row(t!("midi_tab.port"), t!("osc_tab.port_keywords"), || {
         let input = &this.fields.ports.osc_listen;
+        show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.osc_listen), window, cx);
         short_field(input, t!("osc_tab.port_label"), (1, 65535))
     });
@@ -300,9 +300,7 @@ pub fn osc_tab(
             };
             let placeholder =
                 t!("osc_tab.from_show", address = format!("{}:{}", device.host, device.port).as_str());
-            if input.read(cx).presentation().placeholder().as_ref() != placeholder {
-                input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
-            }
+            show_placeholder(&input, placeholder, window, cx);
             show_live(&input, draft.osc_hosts.get(&device.id).cloned().unwrap_or_default(), window, cx);
             let label = t!("osc_tab.address_on_machine", name = device.name.as_str());
             div()

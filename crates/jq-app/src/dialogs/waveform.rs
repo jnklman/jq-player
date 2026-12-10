@@ -526,6 +526,7 @@ impl WaveformDialog {
             });
             let spec = NumberSpec { min: Some(0.0), max: None, step: 0.01, integer: false, optional: true };
             field.configure(spec, None, SharedString::default(), window, cx);
+            field.set_name(name, cx);
             field.show(value.map(round_ms), locked, window, cx);
         });
         field

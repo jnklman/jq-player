@@ -413,12 +413,14 @@ fn pan_rows(
 
 /// The pan slider (−1 … +1 in hundredths, back to the middle on a double click), kept with the element tree.
 fn pan_slider(label: SharedString, window: &mut Window, cx: &mut App) -> Entity<SliderField> {
-    window.use_keyed_state("pan-slider", cx, |window, cx| {
+    let slider = window.use_keyed_state("pan-slider", cx, |window, cx| {
         let spec = SliderSpec { min: -1.0, max: 1.0, step: 0.01, reset: Some(0.0) };
         let number =
             NumberSpec { min: Some(-1.0), max: Some(1.0), step: 0.01, integer: false, optional: false };
-        SliderField::new(label, spec, number, window, cx).remembered("pan-slider", cx)
-    })
+        SliderField::new(label.clone(), spec, number, window, cx).remembered("pan-slider", cx)
+    });
+    slider.update(cx, |slider, cx| slider.set_name(label, cx));
+    slider
 }
 
 /// Rate and transposition (empty: unchanged), duration, curve and the hint of rate cues.

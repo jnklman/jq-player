@@ -287,7 +287,7 @@ fn volume_slider(
     cx: &mut App,
 ) -> Entity<SliderField> {
     let key = format!("volume-slider-{}-{}", limits.min_db, limits.max_db);
-    window.use_keyed_state(gpui_kit::ElementId::Name(key.into()), cx, |window, cx| {
+    let slider = window.use_keyed_state(gpui_kit::ElementId::Name(key.into()), cx, |window, cx| {
         let spec =
             SliderSpec { min: limits.min_db, max: limits.max_db, step: FADER_STEP_DB, reset: Some(0.0) };
         let mapping = ValueMapping::custom(
@@ -296,8 +296,11 @@ fn volume_slider(
         );
         let number =
             NumberSpec { min: None, max: Some(limits.max_db), step: 0.5, integer: false, optional: false };
-        SliderField::mapped(label, spec, Some(mapping), number, window, cx).remembered("volume-slider", cx)
-    })
+        SliderField::mapped(label.clone(), spec, Some(mapping), number, window, cx)
+            .remembered("volume-slider", cx)
+    });
+    slider.update(cx, |slider, cx| slider.set_name(label, cx));
+    slider
 }
 
 /// A slider over `(min, max, step, reset)`, kept with the element tree under `key`, its choice of the number field
@@ -309,9 +312,11 @@ fn keyed_slider(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SliderField> {
-    window.use_keyed_state(key, cx, |window, cx| {
+    let slider = window.use_keyed_state(key, cx, |window, cx| {
         let spec = SliderSpec { min, max, step, reset: Some(reset) };
         let number = NumberSpec { min: Some(min), max: Some(max), step, integer: false, optional: false };
-        SliderField::new(label, spec, number, window, cx).remembered(key, cx)
-    })
+        SliderField::new(label.clone(), spec, number, window, cx).remembered(key, cx)
+    });
+    slider.update(cx, |slider, cx| slider.set_name(label, cx));
+    slider
 }

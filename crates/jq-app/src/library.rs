@@ -23,7 +23,7 @@ pub type Values = BTreeMap<String, ParamValue>;
 
 /// The language the texts are shown in.
 pub fn lang() -> &'static str {
-    jq_i18n::language().code()
+    crate::i18n::language().code()
 }
 
 /// `text` in the current language, else English, else its first language; "" if it has none.

@@ -148,6 +148,15 @@ impl RichTextField {
         }
     }
 
+    /// The accessible name as of now: set when drawing, it follows the language.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let name = name.into();
+        if self.name != name {
+            self.name = name;
+            cx.notify();
+        }
+    }
+
     /// Calls `handler` with a changed text when the field is left; replaces the handler set before. It runs inside
     /// this field's update.
     pub fn on_change(&mut self, handler: impl Fn(String, &mut Window, &mut App) + 'static) {

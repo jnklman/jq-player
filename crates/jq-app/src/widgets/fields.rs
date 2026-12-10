@@ -449,6 +449,19 @@ pub fn digits_only(state: InputState) -> InputState {
     state.validate(|text_, _| text_.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// The placeholder of `input` as of now: set when drawing rather than when the input is made, it follows the language.
+pub fn show_placeholder(
+    input: &Entity<InputState>,
+    placeholder: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let placeholder = placeholder.into();
+    if *input.read(cx).presentation().placeholder() != placeholder {
+        input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+    }
+}
+
 /// `field`, the box of a [`digits_only`] `state`, stepped by one with Up and Down within `min..=max` as a browser's
 /// number input is (an empty one from 0). A step is announced as the input's own change, so what writes the typed
 /// text writes it too.
@@ -549,6 +562,15 @@ impl TextField {
             synced: String::new(),
             on_change: None,
             _subscription: subscription,
+        }
+    }
+
+    /// The accessible name as of now: set when drawing, it follows the language.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let name = name.into();
+        if self.name != name {
+            self.name = name;
+            cx.notify();
         }
     }
 
@@ -738,6 +760,15 @@ impl NumberField {
             synced: String::new(),
             on_change: None,
             _subscription: subscription,
+        }
+    }
+
+    /// The accessible name as of now: set when drawing, it follows the language.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let name = name.into();
+        if self.name != name {
+            self.name = name;
+            cx.notify();
         }
     }
 

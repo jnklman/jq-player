@@ -52,7 +52,6 @@ impl RemoteFields {
     ) -> Self {
         // An entry that is not a port keeps the one before.
         let port = live_input(
-            None,
             |draft, typed| draft.remote.port = positive_or_none(typed).unwrap_or(draft.remote.port),
             |draft| draft.remote.port.to_string(),
             subscriptions,

@@ -159,6 +159,7 @@ fn keys_row(
     });
     let setter = rows.setter.clone();
     capture.update(cx, |field, cx| {
+        field.set_name(label.clone(), cx);
         field.on_change(move |hotkey, _, cx| {
             setter.set(patch(move |cue| cue.hotkey = hotkey.clone()), false, cx);
         });

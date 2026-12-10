@@ -45,7 +45,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, Tip, TipExt, button, close_button, dialog_box, dialog_header, focus_outline, ghost,
-    hint, icon, keyboard_input, outline_content, primary, scroll_scope, smooth_wheel, text_input,
+    hint, icon, keyboard_input, outline_content, primary, scroll_scope, show_placeholder, smooth_wheel,
+    text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
 
@@ -143,7 +144,7 @@ impl Shown {
 
 impl LibraryDialog {
     pub fn new(store: Entity<Store>, place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t!("library.search")));
+        let query = cx.new(|cx| InputState::new(window, cx));
         let params = cx.new(|_| PresetParams::new("library-param"));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
@@ -803,6 +804,7 @@ impl Render for LibraryDialog {
                 .map(|(at, entry)| self.row(at, entry, &shown, plain, window, cx))
                 .collect()
         };
+        show_placeholder(&self.query, t!("library.search"), window, cx);
         let search_field = div()
             .relative()
             .flex_none()

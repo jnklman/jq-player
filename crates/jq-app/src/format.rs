@@ -9,7 +9,7 @@ use crate::i18n::t;
 
 /// `value` in the current language, with `digits` decimals (as many as needed if `None`), no grouping.
 pub fn number(value: f64, digits: Option<usize>) -> String {
-    number_in(jq_i18n::language(), value, digits)
+    number_in(crate::i18n::language(), value, digits)
 }
 
 fn number_in(lang: Lang, value: f64, digits: Option<usize>) -> String {
@@ -178,7 +178,7 @@ pub fn time_of_day(now: &impl Timelike) -> String {
 pub fn date_time(millis: u64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_millis_opt(millis as i64).single() {
-        Some(at) => date_time_in(jq_i18n::language(), &at.naive_local()),
+        Some(at) => date_time_in(crate::i18n::language(), &at.naive_local()),
         None => String::new(),
     }
 }
@@ -188,7 +188,7 @@ pub fn date_time(millis: u64) -> String {
 pub fn date_time_short(millis: u64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_millis_opt(millis as i64).single() {
-        Some(at) => date_time_short_in(jq_i18n::language(), &at.naive_local()),
+        Some(at) => date_time_short_in(crate::i18n::language(), &at.naive_local()),
         None => String::new(),
     }
 }

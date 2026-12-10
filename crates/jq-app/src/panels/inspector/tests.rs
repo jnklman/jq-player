@@ -1261,3 +1261,54 @@ fn a_removed_vamp_or_mark_stays_removed(cx: &mut TestAppContext) {
     let CueKind::Sound(sound) = &sent.last().expect("an update").kind else { panic!("a sound cue") };
     assert_eq!(sound.marks, [3.0, 5.0]);
 }
+
+/// The inspector's fields are kept with what it draws, also over a change of the language: names and placeholders are
+/// those of the new one.
+#[gpui_kit::test]
+fn the_fields_follow_the_language(cx: &mut TestAppContext) {
+    let first = sound("1", "Rain", "main");
+    let mut cues = vec![
+        wait("2"),
+        cue_of(
+            "3",
+            serde_json::json!({
+                "type": "sound",
+                "file": "a.wav",
+                "rate": 90.0,
+                "marks": [1.0],
+                "vamps": [{ "start": 1.0, "end": 2.0 }],
+            }),
+        ),
+        cue_of("4", serde_json::json!({ "type": "playlist", "items": [{ "file": "a.wav" }] })),
+        cue_of("5", serde_json::json!({ "type": "osc" })),
+        cue_of("6", serde_json::json!({ "type": "midi" })),
+    ];
+    for kind in ["volume", "pan", "rate", "position", "reset", "start_stop"] {
+        let mut control = serde_json::json!({ "type": kind, "targets": [first.id] });
+        match kind {
+            "volume" => control["action"] = "fade_to".into(),
+            "start_stop" => control["action"] = "start".into(),
+            "pan" => control["pan"] = 0.5.into(),
+            "position" => control["to"] = serde_json::json!({ "to": "absolute", "secs": 1.0 }),
+            _ => {}
+        }
+        cues.push(cue_of("7", control));
+    }
+    cues.push(first);
+    let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+    let (_window, store, _rx) = harness(cues, |_| {}, cx);
+    for id in ids {
+        for tab in [
+            InspectorTab::Main,
+            InspectorTab::Sound,
+            InspectorTab::Flow,
+            InspectorTab::Trigger,
+            InspectorTab::Notes,
+        ] {
+            REMEMBERED.with(|remembered| remembered.set(tab));
+            crate::i18n::testing::follows_the_language(cx, |window, cx| {
+                Inspector::pinned(store.clone(), id, window, cx)
+            });
+        }
+    }
+}

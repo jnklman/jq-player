@@ -170,6 +170,16 @@ impl SliderField {
         }
     }
 
+    /// The accessible name, also of the number field, as of now: set when drawing, it follows the language.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let name = name.into();
+        if self.name != name {
+            self.name = name.clone();
+            self.number.update(cx, |number, cx| number.set_name(name, cx));
+            cx.notify();
+        }
+    }
+
     /// Called with each value while the slider is dragged; replaces the handler set before.
     pub fn on_change(&mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) {
         self.on_change = Some(Rc::new(handler));

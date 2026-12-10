@@ -131,7 +131,10 @@ impl Render for WindowMenu {
             .aria_label(t!("layout.kind"))
         });
         let slider = overlay.then(|| {
-            self.opacity.update(cx, |slider, cx| slider.show(opacity, opacity, false, window, cx));
+            self.opacity.update(cx, |slider, cx| {
+                slider.set_name(t!("layout.opacity"), cx);
+                slider.show(opacity, opacity, false, window, cx);
+            });
             div()
                 .flex()
                 .flex_col()

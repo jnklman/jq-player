@@ -154,3 +154,5 @@
 - Never keep `&mut Window`/`&mut App`/`&mut Context`; keep `Entity`, `WeakEntity`, `FocusHandle`, window handles.
 - `window.request_animation_frame()` must be called while a view renders (it captures the current view).
 - Changing a locale or other global read in `render` needs `cx.refresh_windows()` (and a notify for cached views).
+  What a field keeps from when it was made is not read again: set placeholders and names while drawing
+  (`widgets::show_placeholder`, the fields' `set_name`); `i18n::testing::follows_the_language` checks a view.

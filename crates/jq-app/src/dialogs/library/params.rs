@@ -198,7 +198,10 @@ impl PresetParams {
                     Some(ParamValue::Number(number)) => Some(number),
                     _ => None,
                 };
-                number.update(cx, |field, cx| field.show(shown, disabled, window, cx));
+                number.update(cx, |field, cx| {
+                    field.set_name(label, cx);
+                    field.show(shown, disabled, window, cx);
+                });
                 number.clone().into_any_element()
             }
             Control::Text(input) => {

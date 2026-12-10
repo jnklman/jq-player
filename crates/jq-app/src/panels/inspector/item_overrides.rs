@@ -262,6 +262,7 @@ impl Render for OverridesPanel {
         for (which, number_field) in &self.fields {
             let which = *which;
             number_field.update(cx, |field, cx| {
+                field.set_name(which.label(), cx);
                 field.configure(which.spec(), which.unit(), which.placeholder(&playlist).into(), window, cx);
                 field.show(which.value(&own), locked, window, cx);
             });

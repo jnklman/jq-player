@@ -38,8 +38,8 @@ use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, close_button, dialog_box, dialog_header, icon, kbd, smooth_wheel,
-    text_input,
+    DialogHost, DialogView, HoverBar, close_button, dialog_box, dialog_header, icon, kbd, show_placeholder,
+    smooth_wheel, text_input,
 };
 
 /// The dialog's width.
@@ -86,7 +86,7 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let initial = store.read(cx).show.as_ref().map(|show| show.view.settings.clone()).unwrap_or_default();
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("common.search")));
+        let search = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -608,6 +608,7 @@ impl Render for SettingsDialog {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+        show_placeholder(&self.search, t!("common.search"), window, cx);
         let nav = self.nav(&hits, &search, cx);
         let draft = self.draft_state(cx);
         let changes: usize = changed_fields(&self.draft, &self.initial).iter().map(|(_, count)| count).sum();

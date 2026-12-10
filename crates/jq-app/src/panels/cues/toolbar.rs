@@ -28,7 +28,7 @@ use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Layered, Menu, MenuExt, MenuItem, Tip, TipExt, field_focus_visible, grouped, icon, layered, outline,
-    outline_content, outline_icon, pinned,
+    outline_content, outline_icon, pinned, show_placeholder,
 };
 
 /// The selection modes in the picker's order, with their names.
@@ -135,8 +135,7 @@ pub struct Toolbar {
 impl Toolbar {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // No context menu: the input's own speaks only its catalogue's languages, and a cue number needs none.
-        let goto =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("goto.placeholder")).context_menu(false));
+        let goto = cx.new(|cx| InputState::new(window, cx).context_menu(false));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&goto, window, Self::on_input),
@@ -466,6 +465,7 @@ pub(crate) fn link_entries(store: &Entity<Store>, cx: &App) -> (Vec<MenuItem>, M
 
 impl Render for Toolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        show_placeholder(&self.goto, t!("goto.placeholder"), window, cx);
         let focus = self.goto.focus_handle(cx);
         let goto_ring = field_focus_visible("goto-focus".into(), &focus, window, cx);
         let store = self.store.read(cx);
@@ -514,6 +514,18 @@ mod tests {
 
     use super::*;
     use crate::model::{ShowModel, View};
+
+    /// The "Go to" field, made once, reads as the language now is.
+    #[gpui_kit::test]
+    fn the_field_follows_the_language(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let texts = crate::i18n::testing::follows_the_language(cx, |window, cx| {
+            Toolbar::new(store.clone(), window, cx)
+        });
+        assert!(texts.contains(&format!("placeholder: {}", t!("goto.placeholder"))), "{texts:?}");
+    }
 
     /// Enter marks a number no cue has, but does nothing in a field left empty.
     #[gpui_kit::test]

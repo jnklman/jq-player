@@ -33,7 +33,7 @@ use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, Tip, TipExt,
     close_button, dialog_body, dialog_box, dialog_header, field, ghost, hint, icon, outline_content, select,
-    text_area, text_area_state, text_input,
+    show_placeholder, text_area, text_area_state, text_input,
 };
 
 /// The dialog's width.
@@ -400,6 +400,7 @@ impl LibraryEditorDialog {
         let mono = target == Target::Homepage;
         match &self.fields[&target].0 {
             Field::Line(line) => {
+                show_placeholder(line, self.text_of(&target).1, window, cx);
                 let input = text_input(line, false).aria_label(SharedString::from(label));
                 if mono { input.font_family(font::MONO).into_any_element() } else { input.into_any_element() }
             }
@@ -489,7 +490,7 @@ impl LibraryEditorDialog {
             .numbers
             .entry(number.clone())
             .or_insert_with(|| {
-                let field = cx.new(|cx| NumberField::new(name, spec, window, cx));
+                let field = cx.new(|cx| NumberField::new(name.clone(), spec, window, cx));
                 cx.subscribe(&field, move |this, _, event: &NumberEvent, cx| {
                     let NumberEvent::Changed(Some(value)) = *event else {
                         return;
@@ -500,7 +501,10 @@ impl LibraryEditorDialog {
                 field
             })
             .clone();
-        field.update(cx, |field, cx| field.show(Some(value), disabled, window, cx));
+        field.update(cx, |field, cx| {
+            field.set_name(name, cx);
+            field.show(Some(value), disabled, window, cx);
+        });
         field.into_any_element()
     }
 

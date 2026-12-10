@@ -28,8 +28,8 @@ use crate::options::output_choices;
 use crate::store::Store;
 use crate::theme::{color, font, radius, space, text};
 use crate::widgets::{
-    Choice, HoverBar, checkbox_with, hint, icon, link, scroll_scope, select, smooth_wheel, text_input,
-    with_missing,
+    Choice, HoverBar, checkbox_with, hint, icon, link, scroll_scope, select, show_placeholder, smooth_wheel,
+    text_input, with_missing,
 };
 
 /// Words of `filter` each found in a cue's "number title", ignoring case.
@@ -230,11 +230,8 @@ fn chosen_row(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldRow {
-    let filter = window.use_keyed_state("target-filter", cx, |window, cx| {
-        let mut input = InputState::new(window, cx);
-        input.set_placeholder(t!("control_main.filter"), window, cx);
-        input
-    });
+    let filter = window.use_keyed_state("target-filter", cx, InputState::new);
+    show_placeholder(&filter, t!("control_main.filter"), window, cx);
     let scroll = window.use_keyed_state("target-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
     let bar = window.use_keyed_state("target-bar", cx, |_, _| HoverBar::default());
     let typed = filter.read(cx).value().to_string();

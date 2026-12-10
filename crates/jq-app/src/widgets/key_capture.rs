@@ -90,6 +90,15 @@ impl KeyCapture {
         }
     }
 
+    /// The accessible name as of now: set when drawing, it follows the language.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let name = name.into();
+        if self.label != name {
+            self.label = name;
+            cx.notify();
+        }
+    }
+
     /// Calls `handler` with a key pressed or removed; replaces the handler set before. It runs inside this field's
     /// update.
     pub fn on_change(&mut self, handler: impl Fn(Option<Chord>, &mut Window, &mut App) + 'static) {

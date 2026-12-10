@@ -21,6 +21,7 @@ pub fn notes_tab(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App)
     });
     field.update(cx, |field, cx| {
         field.on_change(rows.setter.write(|cue, text: &String| cue.notes = text.clone()));
+        field.set_name(t!("inspector.tab.notes"), cx);
         field.show(&value, placeholder, rows.locked, window, cx);
     });
     div().mt(space(3.0)).child(field).into_any_element()
