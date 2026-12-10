@@ -109,6 +109,10 @@ pub enum Detail {
         name: String,
         error: String,
     },
+    /// The port takes nothing (any more).
+    MidiOutputHangs {
+        name: String,
+    },
     MidiMscNoCue {
         number: String,
     },

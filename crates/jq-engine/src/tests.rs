@@ -995,6 +995,101 @@ fn a_new_fade_releases_a_held_one() {
     assert!(close(left(&mut mix, 1)[0], 1.0));
 }
 
+/// Envelope, pan and rate of the `Frozen` events among the pending ones.
+fn frozen(ctl: &mut Controller) -> Vec<(Held, f32, f32, f32)> {
+    ctl.poll_events()
+        .filter_map(|e| match e {
+            Event::Frozen { ramp, envelope, pan, rate, .. } => Some((ramp, envelope, pan, rate)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_frozen_fade_to_a_stop_plays_on_at_its_level_without_a_jump() {
+    let (mut ctl, mut mix) = setup(2);
+    let id = ctl.play(VoiceParams::new(constant_buffer(100, 1.0))).unwrap();
+    ctl.fade_out(id, Duration::from_millis(10), Curve::Linear).unwrap();
+    assert!(close(left(&mut mix, 4)[3], 0.7));
+    ctl.freeze(id, Held::Gain).unwrap();
+    // The value the fade had for the next frame, from then on.
+    let held = left(&mut mix, 30);
+    assert!(held.iter().all(|s| close(*s, 0.6)), "{held:?}");
+    assert!(matches!(frozen(&mut ctl)[..], [(Held::Gain, level, ..)] if close(level, 0.6)));
+    // Nothing is left to go on.
+    ctl.hold_fade(id, false).unwrap();
+    assert!(close(left(&mut mix, 20)[19], 0.6));
+}
+
+#[test]
+fn freezing_leaves_the_end_fade_alone() {
+    for rate in [1.0, 0.5] {
+        let (mut ctl, mut mix) = setup(2);
+        let mut p = VoiceParams::new(constant_buffer(100, 1.0));
+        (p.end_fade_frames, p.rate, p.pitch) = (20, rate, rate);
+        let id = ctl.play(p).unwrap();
+        left(&mut mix, (95.0 / rate) as usize);
+        ctl.freeze(id, Held::Gain).unwrap();
+        let rest = left(&mut mix, 30);
+        assert!(rest[19] < 0.1, "{rate}: {rest:?}");
+        assert!(frozen(&mut ctl).is_empty());
+    }
+}
+
+#[test]
+fn a_frozen_level_is_where_the_end_fade_starts() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 1.0));
+    p.end_fade_frames = 20;
+    let id = ctl.play(p).unwrap();
+    ctl.ramp(id, 0.0, Duration::from_millis(40), Curve::Linear, false).unwrap();
+    left(&mut mix, 20);
+    ctl.freeze(id, Held::Gain).unwrap();
+    let rest = left(&mut mix, 70);
+    assert!(close(rest[59], 0.5) && close(rest[69], 0.275), "{rest:?}");
+    // Back before the end fade: at the level held again.
+    ctl.seek(id, 10, 0).unwrap();
+    assert!(close(left(&mut mix, 5)[4], 0.5));
+}
+
+#[test]
+fn frozen_pan_and_speed_moves_stay_where_they_are() {
+    let (mut ctl, mut mix) = setup(2);
+    let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
+    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.speed_to(id, 0.5, 0.5, Duration::from_millis(100), Curve::Linear).unwrap();
+    right(&mut mix, 50);
+    ctl.freeze(id, Held::Pan).unwrap();
+    ctl.freeze(id, Held::Speed).unwrap();
+    let held = right(&mut mix, 200);
+    assert!(held.iter().all(|s| close(*s, 0.5)), "{held:?}");
+    let events = frozen(&mut ctl);
+    assert!(
+        matches!(events[..], [(Held::Pan, _, pan, _), (Held::Speed, _, _, rate)]
+            if close(pan, -0.5) && close(rate, 0.75)),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_speed_move_frozen_before_the_stretcher_takes_over_never_begins() {
+    let (mut ctl, mut mix) = setup_hz(1);
+    let id = ctl.play(VoiceParams::new(sine_buffer(440.0, 2.0))).unwrap();
+    let mut out = vec![0.0; 256 * 2];
+    mix.process(&mut out);
+    ctl.speed_to(id, 0.5, 1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    mix.process(&mut out);
+    ctl.freeze(id, Held::Speed).unwrap();
+    for _ in 0..100 {
+        mix.process(&mut out);
+    }
+    let rates = ctl.poll_events().filter_map(|e| match e {
+        Event::Position { rate, .. } => Some(rate),
+        _ => None,
+    });
+    assert_eq!(rates.last(), Some(1.0));
+}
+
 /// Kinds of the notifications among the pending events, in order: `N` for
 /// `NearEnd`, `X` for a loop exit, `L` for the last one, `F` for `Finished`.
 fn notifications(ctl: &mut Controller) -> String {
@@ -2138,6 +2233,7 @@ fn the_audio_thread_never_allocates() {
     ctl.pause(varispeed).unwrap();
     total += process(&mut mix, 40);
     ctl.resume(varispeed).unwrap();
+    ctl.freeze(varispeed, Held::Speed).unwrap();
     ctl.exit_loop(stretched, LoopExit::Immediate { crossfade_frames: 480 }, true, true).unwrap();
     ctl.exit_loop(varispeed, LoopExit::AtLoopEnd, true, false).unwrap();
     total += process(&mut mix, 400);

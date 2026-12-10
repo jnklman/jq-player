@@ -376,6 +376,8 @@ function layerText(e: LayerMessage): string {
       return t('error.midi_no_output', { name: e.name });
     case 'midi_output_error':
       return t('error.midi_output_error', { name: e.name, error: e.error });
+    case 'midi_output_hangs':
+      return t('error.midi_output_hangs', { name: e.name });
     case 'midi_msc_no_cue':
       return t('error.midi_msc_no_cue', { number: e.number });
     case 'midi_out_of_range':

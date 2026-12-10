@@ -10,9 +10,6 @@ different in the app, not how the code changed). The Release workflow turns
 "Unreleased" into the new version's section (see scripts/changelog.mjs).
 -->
 
-- Cues that are over as soon as they fire (MIDI, OSC, jumps, …), and rate cues, no longer show an empty choice for when
-  the next cue starts after "start following cue" is switched on, and rate cues offer their end for it.
-- The cue list no longer sometimes scrolls slowly instead of jumping when the playhead moves by a single row.
 ## Unreleased
 
 ### Added
@@ -28,9 +25,16 @@ different in the app, not how the code changed). The Release workflow turns
   own (it can now also go directly into the chosen folder) and whether the media are copied or linked.
 - Progress bars move smoothly instead of in small steps.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
+- Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;
+  before, the change went on to its end. A fade-out stopped this way leaves the sound playing at the level reached.
+- Stopping or fading out the only cue still running in a group no longer starts the cue after the group. A stop or
+  fade cue inside the group itself still lets the group go on.
 
 ### Fixed
 
+- Cues that are over as soon as they fire (MIDI, OSC, jumps, …), and rate cues, no longer show an empty choice for when
+  the next cue starts after "start following cue" is switched on, and rate cues offer their end for it.
+- The cue list no longer sometimes scrolls slowly instead of jumping when the playhead moves by a single row.
 - Scrolling with a mouse wheel over the zoomed-in waveform in the waveform dialog no longer crashes the program.
 - A damaged or malicious OSC message from the network can no longer crash the program.
 - A long chain of cues that all start at once (several hundred, or fewer in an endless loop of "go to" cues) no
@@ -63,6 +67,10 @@ different in the app, not how the code changed). The Release workflow turns
 - A GO or hotkey on a cue that fades out because of an exclusive cue starts it again, as it does during other
   fades to a stop.
 - Pre-waits and follow times that run out at the same moment start their cues in the right order.
+- The times in a long chain of waits, pre-waits and follow times no longer add up to a delay.
+- Pausing a volume, pan or rate cue no longer also holds a newer fade or move of the same sound.
+- A MIDI output that hangs no longer holds up GO, stops and fades. A MIDI cue that cannot be sent is reported a moment
+  later, and one that waited more than 5 seconds for a hanging output is not sent any more.
 - A playlist that finds no free voice for its next item goes on to the cue after it.
 - A start cue with a position reports the sound as failed, instead of an internal error, if the sound's start lies
   behind the end of its file.

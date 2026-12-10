@@ -746,6 +746,8 @@ pub(crate) struct Voice {
     end_fade: u32,
     /// Envelope level the end fade started from; `None` until it starts.
     end_fade_from: Option<f32>,
+    /// The envelope is in the end fade (no other fade took over since).
+    end_fading: bool,
     end_blend: u32,
     pan: Ramp,
     out_ch: usize,
@@ -821,6 +823,7 @@ impl Voice {
             curve: p.fade_curve,
             end_fade: p.end_fade_frames,
             end_fade_from: None,
+            end_fading: false,
             end_blend: p.end_blend_frames,
             pan: Ramp::constant(sane_pan(p.pan)),
             out_ch: p.output_channel,
@@ -923,6 +926,11 @@ impl Voice {
         self.gain.value() * self.trim.value() * self.duck.value()
     }
 
+    /// Fade envelope alone.
+    pub(crate) fn envelope(&self) -> f32 {
+        self.gain.value()
+    }
+
     /// Balance as it is now (−1 … +1).
     pub(crate) fn pan(&self) -> f32 {
         self.pan.value()
@@ -1010,6 +1018,7 @@ impl Voice {
         }
         self.gain.start(sane_gain(gain), frames, curve);
         self.envelope_held = false;
+        self.end_fading = false;
         self.stop_after_ramp = stop;
     }
 
@@ -1081,6 +1090,34 @@ impl Voice {
     /// Holds the pan move where it is, or lets it go on.
     pub(crate) fn hold_pan(&mut self, held: bool) {
         self.pan_held = held;
+    }
+
+    /// Ends a running fade where it is, also one to a stop; not the end
+    /// fade, which is the voice's own (false then).
+    pub(crate) fn freeze_envelope(&mut self) -> bool {
+        if self.end_fading {
+            return false;
+        }
+        self.gain = Ramp::constant(self.gain.value());
+        (self.envelope_held, self.stop_after_ramp) = (false, false);
+        true
+    }
+
+    /// Ends the pan move where it is.
+    pub(crate) fn freeze_pan(&mut self) -> bool {
+        self.pan = Ramp::constant(self.pan.value());
+        self.pan_held = false;
+        true
+    }
+
+    /// Ends the move of rate and pitch where it is; one still waiting for the
+    /// stretcher does not begin.
+    pub(crate) fn freeze_speed(&mut self) -> bool {
+        self.pending = None;
+        self.rate = Ramp::constant(self.rate.value());
+        self.pitch = Ramp::constant(self.pitch.value());
+        self.speed_held = false;
+        true
     }
 
     /// Blends out over `frames`, then stands still: position, loops, fades,
@@ -1239,6 +1276,7 @@ impl Voice {
             && !self.stop_after_ramp
         {
             self.end_fade_from = None;
+            self.end_fading = false;
             self.gain.start(level, crossfade, Curve::Linear);
         }
     }
@@ -1255,6 +1293,7 @@ impl Voice {
             self.end_fade_from = Some(self.gain.target());
             self.gain.start(0.0, left as u32, self.curve);
             self.envelope_held = false;
+            self.end_fading = true;
         }
     }
 
@@ -1454,6 +1493,7 @@ impl Voice {
                 self.end_fade_from = Some(self.gain.target());
                 self.gain.start(0.0, (self.feed.head.end - self.feed.head.pos) as u32, self.curve);
                 self.envelope_held = false;
+                self.end_fading = true;
             }
             let head = &self.feed.head;
             let left = (!head.loop_ahead(&self.loops)).then(|| head.end.saturating_sub(head.pos));

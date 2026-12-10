@@ -132,6 +132,13 @@ pub enum Command {
         ramp: Held,
         held: bool,
     },
+    /// Ends a move where it is (a stopped volume, pan or rate cue): the value
+    /// stays, and a fade to a stop stops nothing any more. A voice's own end
+    /// fade goes on. Answered by [`Event::Frozen`].
+    Freeze {
+        id: VoiceId,
+        ramp: Held,
+    },
     Seek {
         id: VoiceId,
         frame: usize,
@@ -170,7 +177,7 @@ pub enum Command {
     },
 }
 
-/// Which of a voice's moves [`Command::Hold`] holds.
+/// Which of a voice's moves [`Command::Hold`] holds and [`Command::Freeze`] ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// The fade envelope.
@@ -212,6 +219,17 @@ pub enum Event {
         /// Balance as it is now (−1 … +1), also while a pan move runs.
         pan: f32,
         /// Rate and pitch as they are now (1 = original).
+        rate: f32,
+        pitch: f32,
+    },
+    /// A move was ended where it was ([`Controller::freeze`]), with the
+    /// voice's values from then on: the fade envelope (without trim and
+    /// duck), balance, rate and pitch.
+    Frozen {
+        id: VoiceId,
+        ramp: Held,
+        envelope: f32,
+        pan: f32,
         rate: f32,
         pitch: f32,
     },
@@ -445,6 +463,13 @@ impl Controller {
     /// Holds the voice's running pan move (a paused pan cue), or lets it go on.
     pub fn hold_pan(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError> {
         self.send(Command::Hold { id, ramp: Held::Pan, held })
+    }
+
+    /// Ends a move of the voice where it is (a stopped volume, pan or rate
+    /// cue); the voice plays on at the value reached, which
+    /// [`Event::Frozen`] tells.
+    pub fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError> {
+        self.send(Command::Freeze { id, ramp })
     }
 
     /// Lowers a voice to `gain` (linear) on top of its fades and trim, over `d`.
@@ -695,6 +720,20 @@ impl Mixer {
                         Held::Pan => v.hold_pan(held),
                         Held::Speed => v.hold_speed(held),
                     }
+                }
+            }
+            Command::Freeze { id, ramp } => {
+                // The answer leaves the events that must not be lost their room.
+                let room = self.events.slots() > self.reserve;
+                let Some(v) = self.voice(id) else { return };
+                let frozen = match ramp {
+                    Held::Gain => v.freeze_envelope(),
+                    Held::Pan => v.freeze_pan(),
+                    Held::Speed => v.freeze_speed(),
+                };
+                let (envelope, pan, (rate, pitch)) = (v.envelope(), v.pan(), v.speed());
+                if frozen && room {
+                    let _ = self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch });
                 }
             }
             Command::SetDuck { id, gain, frames, curve } => {

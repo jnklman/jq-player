@@ -253,6 +253,7 @@ pub fn detail_text(detail: &Detail) -> String {
         D::MidiInputError { name, error } => t!("error.midi_input_error", name = name, error = error),
         D::MidiNoOutput { name } => t!("error.midi_no_output", name = name),
         D::MidiOutputError { name, error } => t!("error.midi_output_error", name = name, error = error),
+        D::MidiOutputHangs { name } => t!("error.midi_output_hangs", name = name),
         D::MidiMscNoCue { number } => t!("error.midi_msc_no_cue", number = number),
         D::MidiOutOfRange { what, value } => {
             t!("error.midi_out_of_range", what = midi_value_name(*what), value = value)

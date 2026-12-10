@@ -809,6 +809,7 @@ export type LayerMessage =
   | { kind: 'midi_input_error'; name: string; error: string }
   | { kind: 'midi_no_output'; name: string }
   | { kind: 'midi_output_error'; name: string; error: string }
+  | { kind: 'midi_output_hangs'; name: string }
   | { kind: 'midi_msc_no_cue'; number: string }
   | {
       kind: 'midi_out_of_range';

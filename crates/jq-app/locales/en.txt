@@ -1465,6 +1465,7 @@ error.midi_no_input = no MIDI input matches “{name}”
 error.midi_input_error = MIDI input “{name}”: {error}
 error.midi_no_output = no MIDI output matches “{name}”
 error.midi_output_error = MIDI output “{name}”: {error}
+error.midi_output_hangs = MIDI output “{name}” does not respond
 error.copy_no_file_name = no file name
 error.copy_cancelled = cancelled
 error.outside_media = is not in the media folder

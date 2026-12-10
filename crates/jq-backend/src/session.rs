@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jq_audio::{AudioError, AudioOutput, DeviceProbe, OutputInfo, OutputSpec};
 use jq_core::keys::{self, ControlAction};
-use jq_core::midi::{self, MidiDecoder, MidiSink};
+use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
@@ -17,7 +17,7 @@ use jq_core::{
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
 use jq_media::loudness::Loudness;
-use jq_midi::{MidiIn, MidiOut};
+use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, MediaIssue, NameCheck};
 use jq_show::{
     Advance, AdvanceAt, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Editor, GoToCue,
@@ -28,10 +28,11 @@ use jq_show::{
 };
 use serde::Serialize;
 
-use crate::backend::{CloseCheck, Request};
+use crate::backend::{CloseCheck, Reply, Request};
 use crate::error::{AppError, Error, Setting};
 use crate::jobs::{self, Copier, Copy, Found, Prober};
 use crate::library::{Libraries, PresetKey};
+use crate::midi_out::{MidiOutput, Opened};
 use crate::save_as::Prepared;
 use crate::writer::{Key, Writer};
 
@@ -725,7 +726,12 @@ pub struct Session {
     osc_in: Option<OscListener>,
     /// The port that could not be opened, and why.
     osc_error: Option<(u16, Detail)>,
-    /// The port itself belongs to the runner.
+    /// The runner sends to it.
+    midi_out: Option<MidiOutput>,
+    /// Until the port is open, and the failure told before.
+    midi_out_opening: Option<(Opened, Option<Detail>)>,
+    /// MIDI cues that failed after they were sent off.
+    midi_out_failed: (Sender<Notice>, Receiver<Notice>),
     midi_out_name: Option<String>,
     midi_out_error: Option<Detail>,
     /// The `midi_out` setting the current port was opened for.
@@ -828,6 +834,9 @@ impl Session {
             learning: None,
             osc_in: None,
             osc_error: None,
+            midi_out: None,
+            midi_out_opening: None,
+            midi_out_failed: mpsc::channel(),
             midi_out_name: None,
             midi_out_error: None,
             midi_out_setting: None,
@@ -840,7 +849,7 @@ impl Session {
             prewarmer: Prewarmer::new(peaks, PREWARM_QUIET),
         };
         session.listen_osc(notices);
-        session.connect_midi_out(notices);
+        session.connect_midi_out();
         session.connect_midi(notices);
         session.open_preview(notices);
         session.recovery = session.file.load_autosave().unwrap_or_else(|e| {
@@ -1517,7 +1526,7 @@ impl Session {
         }
         // After reopening, the new runner was connected already.
         if !reopen && (self.midi_out_error.is_some() || self.settings.midi_out != self.midi_out_setting) {
-            self.connect_midi_out(notices);
+            self.connect_midi_out();
         }
         if self.osc_error.is_some() || self.settings.osc_listen != self.osc_in.as_ref().map(OscListener::port)
         {
@@ -1880,24 +1889,56 @@ impl Session {
         }
     }
 
-    /// Opens the MIDI output for MIDI cues and hands it to the runner.
-    fn connect_midi_out(&mut self, notices: &mut Vec<Notice>) {
+    /// Opens the MIDI output for MIDI cues (closing the old one first) and
+    /// hands it to the runner. Both happen in the background; whether it
+    /// worked comes in with [`Self::midi_out_tick`].
+    fn connect_midi_out(&mut self) {
         self.runner.set_midi_out(None);
-        self.midi_out_name = None;
-        let previous = self.midi_out_error.take();
+        (self.midi_out, self.midi_out_name) = (None, None);
+        let opening = self.midi_out_opening.take().and_then(|(_, previous)| previous);
+        let previous = self.midi_out_error.take().or(opening);
         self.midi_out_setting = self.settings.midi_out.clone();
         let Some(port) = self.settings.midi_out.clone() else { return };
-        match MidiOut::connect(&port) {
-            Ok(out) => {
-                self.midi_out_name = Some(out.name().to_string());
-                self.runner.set_midi_out(Some(Box::new(MidiOutSink(out))));
+        let (out, opened) = MidiOutput::connect(&port, self.midi_out_failed.0.clone());
+        self.runner.set_midi_out(Some(Box::new(out.clone())));
+        self.midi_out = Some(out);
+        self.midi_out_opening = Some((opened, previous));
+    }
+
+    /// Reports MIDI cues that could not be sent, and takes whether the MIDI
+    /// output could be opened. Returns true if the show view changed.
+    pub fn midi_out_tick(&mut self, notices: &mut Vec<Notice>) -> bool {
+        notices.extend(self.midi_out_failed.1.try_iter());
+        let Some((opened, previous)) = &self.midi_out_opening else { return false };
+        let result = match opened.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            // Its thread panicked.
+            Err(TryRecvError::Disconnected) => {
+                let name = self.midi_out_setting.clone().unwrap_or_default();
+                Err(Detail::MidiOutputHangs { name })
             }
+        };
+        match result {
+            Ok(name) => self.midi_out_name = Some(name),
             Err(e) => {
                 if is_new(previous.as_ref(), &e) {
                     notices.push(Notice::MidiOutFailed { error: e.clone() });
                 }
                 self.midi_out_error = Some(e);
+                self.midi_out = None;
+                self.runner.set_midi_out(None);
             }
+        }
+        self.midi_out_opening = None;
+        true
+    }
+
+    /// Answers `done` once the MIDI cues fired so far are sent; at once
+    /// without an output.
+    pub fn flush_midi(&self, done: Reply<()>) {
+        if let Some(out) = &self.midi_out {
+            out.flush(done);
         }
     }
 
@@ -2017,7 +2058,7 @@ impl Session {
         self.runner.carry_over(&mut runner);
         self.runner = runner;
         attach_osc_out(&mut self.runner, notices);
-        self.connect_midi_out(notices);
+        self.connect_midi_out();
         self.remember_device_names();
     }
 
@@ -3259,15 +3300,6 @@ fn replace_media_path(cue: &mut Cue, old: &str, new: &str, auto_normalize: bool)
             }
         }
         _ => {}
-    }
-}
-
-/// A MIDI output port as the runner's sink.
-struct MidiOutSink(MidiOut);
-
-impl MidiSink for MidiOutSink {
-    fn send(&mut self, message: &[u8]) -> Result<(), Detail> {
-        self.0.send(message)
     }
 }
 

@@ -26,6 +26,8 @@ use crate::widgets::commit_typing;
 
 /// How long the show thread has to say what closing would interrupt, and to answer what quitting still asks of it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long quitting waits for MIDI cues still to be sent.
+const MIDI_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the writes still queued may take on quitting.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -300,12 +302,15 @@ fn quit_proceed(store: Entity<Store>) -> Proceed {
     })
 }
 
-/// Queues what still waits to be stored before the program ends: a resize of the layout and the main window's place.
-/// A show thread that does not answer in time loses the resize.
+/// Queues what still waits to be stored before the program ends: a resize of the layout and the main window's place,
+/// and lets MIDI cues just fired go out. A show thread that does not answer in time loses the resize, a hanging MIDI
+/// output its cues.
 pub async fn queue_pending(store: &Entity<Store>, cx: &mut AsyncApp) {
     let layout = store.update(cx, |store, cx| store.flush_layout(cx));
     let executor = cx.background_executor().clone();
     let _ = layout.with_timeout(CHECK_TIMEOUT, &executor).await;
+    let midi = store.read_with(cx, |store, cx| store.request(Request::FlushMidi, cx));
+    let _ = midi.with_timeout(MIDI_TIMEOUT, &executor).await;
     cx.update(crate::main_window::flush);
 }
 

@@ -1463,6 +1463,7 @@ error.midi_no_input = kein MIDI-Eingang passt zu „{name}“
 error.midi_input_error = MIDI-Eingang „{name}“: {error}
 error.midi_no_output = kein MIDI-Ausgang passt zu „{name}“
 error.midi_output_error = MIDI-Ausgang „{name}“: {error}
+error.midi_output_hangs = MIDI-Ausgang „{name}“ reagiert nicht
 error.copy_no_file_name = kein Dateiname
 error.copy_cancelled = abgebrochen
 error.outside_media = liegt nicht im Medienordner

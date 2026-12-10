@@ -174,6 +174,7 @@ const errors: Data<CommandError> = {
   midi_input_error: { name: 'Keys', error },
   midi_no_output: { name: 'Desk' },
   midi_output_error: { name: 'Desk', error },
+  midi_output_hangs: { name: 'Desk' },
   midi_msc_no_cue: { number: '4' },
   midi_out_of_range: { what: 'velocity', value: 200 },
   midi_bad_channel: { channel: 17 },

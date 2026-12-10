@@ -139,6 +139,9 @@ pub enum Request {
     Recover(bool, Reply),
     /// Leaving without saving: delete the autosave.
     DiscardAutosave(Reply<()>),
+    /// Before the program ends: answered once the MIDI cues fired so far are
+    /// sent (dropped without a show or a working output).
+    FlushMidi(Reply<()>),
     /// A message from the MIDI input.
     Midi(Vec<u8>),
     /// A packet from the OSC listener.
@@ -289,6 +292,7 @@ fn run<S: EventSink>(
                 if media.due(now) {
                     view_changed |= s.media_tick(&mut notices);
                     view_changed |= s.audio_tick(&mut notices);
+                    view_changed |= s.midi_out_tick(&mut notices);
                 }
                 notices.extend(s.runner.take_notices());
                 state_pending = now.duration_since(last_state) < STATE_INTERVAL;
@@ -443,6 +447,11 @@ fn handle<S: EventSink>(
                 None => Ok(()),
             };
             let _ = reply.send(result);
+        }
+        Request::FlushMidi(reply) => {
+            if let Some(s) = session {
+                s.flush_midi(reply);
+            }
         }
         Request::StartupSurvived => {
             let path = out.services.settings_file.clone();

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub use jq_show::MidiTrigger;
 
 use crate::keys::ControlAction;
+use crate::notice::CueName;
 use crate::runner::Action;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +156,10 @@ pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> 
 
 /// Where MIDI cues send to; a trait so tests can record.
 pub trait MidiSink: Send {
-    fn send(&mut self, message: &[u8]) -> Result<(), Detail>;
+    /// Sends the messages of cue `cue` in order, after those given before.
+    /// Never waits for the port; what fails later is reported elsewhere, with
+    /// the cue's name.
+    fn send(&mut self, cue: &CueName, messages: Vec<Vec<u8>>) -> Result<(), Detail>;
 }
 
 /// Raw bytes of an outgoing message; values out of range are refused.

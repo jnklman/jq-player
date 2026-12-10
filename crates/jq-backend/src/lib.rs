@@ -11,6 +11,7 @@ pub mod clean_media;
 pub mod jobs;
 pub mod language;
 pub mod library;
+pub mod midi_out;
 pub mod new_show;
 pub mod remote;
 pub mod save_as;
