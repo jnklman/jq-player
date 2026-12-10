@@ -5440,6 +5440,66 @@ fn stopping_a_pan_rate_or_reset_cue_holds_the_value() {
 }
 
 #[test]
+fn moves_taken_over_by_newer_cues_end_and_keep_what_follows() {
+    let target = sound("1", "len9000.wav");
+    let hit = || Targets::Cues(vec![target.id]);
+    let level = |number: &str, secs: f64| {
+        let mut cue = fade(number, hit(), VolumeAction::FadeTo, Some(secs));
+        if let CueKind::Volume(v) = &mut cue.kind {
+            v.volume_db = Some(-20.0);
+        }
+        cue
+    };
+    let fading = |rig: &Rig| -> Vec<String> {
+        let state = rig.runner.state(rig.now());
+        state.fading.iter().map(|f| rig.runner.show().cue(f.cue).unwrap().number.clone()).collect()
+    };
+    let start = |rig: &mut Rig, number: &str| {
+        rig.act(Action::StartCue(id_of(rig, number)));
+        rig.run(50);
+    };
+    let reset = control("reset", CueKind::Reset(ResetCue { targets: hit(), duration: 0.3 }));
+    let mut rig = Rig::new(vec![
+        target.clone(),
+        with_advance(level("down", 1.0), AdvanceAt::End),
+        sound("next", "len9000.wav"),
+        pan_cue("pan", hit(), -1.0, 1.0),
+        rate_cue("rate", hit(), Some(120.0), None, 1.0),
+        level("newer", 1.0),
+        reset,
+    ]);
+    for number in ["1", "down", "pan", "rate"] {
+        start(&mut rig, number);
+    }
+    assert_eq!(fading(&rig), ["down", "pan", "rate"]);
+    start(&mut rig, "newer");
+    assert_eq!(fading(&rig), ["pan", "rate", "newer"], "only the older volume cue ends");
+    start(&mut rig, "reset");
+    assert_eq!(fading(&rig), ["reset"], "a reset takes over everything");
+    rig.run(600);
+    assert_eq!(rig.active(), ["1"], "what follows does not come early");
+    assert!(level_of(&rig, "1").abs() < 0.1);
+    rig.run(300);
+    assert_eq!(rig.active(), ["1", "next"], "but when the fade would have ended");
+}
+
+#[test]
+fn a_fade_goes_on_while_it_still_moves_something() {
+    let (a, b) = (with_advance(sound("a", "len9000.wav"), AdvanceAt::Start), sound("b", "len9000.wav"));
+    let a_id = a.id;
+    let down = fade("down", Targets::All(AllKeyword::All), VolumeAction::FadeTo, Some(1.0));
+    let down_id = down.id;
+    let mut rig = Rig::new(vec![a, b, down]);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.runner.control(Control::Reset { cue: a_id, fade: 0.1 }, rig.now());
+    rig.run(50);
+    assert_eq!(rig.runner.state(rig.now()).fading[0].cue, down_id, "b still fades");
+}
+
+#[test]
 fn stopping_a_fade_leaves_a_newer_one_alone() {
     let target = sound("1", "len9000.wav");
     let mut down = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeTo, Some(2.0));

@@ -1491,15 +1491,16 @@ impl Runner {
             active.iter().any(|a| a.cue == *id && a.continues)
                 || timers.iter().any(|t| t.cue == *id && matches!(t.kind, TimerKind::Item { .. }))
         });
-        // A volume, pan, rate or reset cue whose voices have all ended has
-        // nothing left to move; wait cues (no voices) run their time.
+        // A volume, pan, rate or reset cue whose voices have all ended, or
+        // are all moved by something newer, has nothing left to move; wait
+        // cues (no voices) run their time. What follows one keeps its time.
         let active = &self.active;
         let mut ended = Vec::new();
         self.fading.retain(|f| {
             let end = f.started + f.duration;
             let runs = f.paused_at.is_some() || now < end;
-            let moves =
-                f.moves.is_empty() || f.moves.iter().any(|m| active.iter().any(|a| a.voice == m.voice));
+            let moves = f.moves.is_empty()
+                || f.moves.iter().any(|m| !m.over && active.iter().any(|a| a.voice == m.voice));
             if !(runs && moves) {
                 ended.push((f.cue, if runs { now } else { end }));
             }
@@ -2925,7 +2926,7 @@ impl Runner {
                 || self.group_follows.iter().any(|f| inside.contains(&f.group))
                 // A fade ends with the voices it moves.
                 || self.fading.iter().any(|f| {
-                    let moved = |a: &Active| f.moves.iter().any(|m| m.voice == a.voice);
+                    let moved = |a: &Active| f.moves.iter().any(|m| !m.over && m.voice == a.voice);
                     inside.contains(&f.cue)
                         && (f.moves.is_empty() || self.active.iter().any(|a| moved(a) && plays_on(a)))
                 });
