@@ -77,6 +77,15 @@ different in the app, not how the code changed). The Release workflow turns
 - A playlist that finds no free voice for its next item goes on to the cue after it.
 - The MIDI port chosen in the settings is the one opened, also if another port's name contains its name.
 - OSC finds stopwatches whose names have umlauts or accents regardless of upper and lower case.
+- Restoring the automatically saved version after the media folder was changed looks for the files in that folder
+  instead of the one before.
+- Starting show mode ends waiting for a cue's MIDI control, so the first press of a pedal or pad is no longer lost.
+- Files still being copied into the media folder when show mode starts are protected against changes too (Windows).
+- Changing the port of the web remote or of OSC, or switching one off, no longer holds up the show for a moment.
+- Previews on remote devices no longer have gaps when a long file with changed speed and kept pitch loads slowly.
+- A remote device that sends huge or very many requests no longer slows the program down.
+- A damaged file can no longer stop the lengths of other files from being read.
+- A favorite set while the libraries are read from disk is kept.
 
 ## 0.6.0 – 2026-12-09
 

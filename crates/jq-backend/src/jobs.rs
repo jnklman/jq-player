@@ -2,13 +2,13 @@
 //! copying files into the media folder and searching for missing files.
 //! Each runs on a thread of its own; the session collects the results.
 
-use std::path::PathBuf;
-
-use jq_i18n::Detail;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use jq_i18n::Detail;
 use jq_show::Show;
 use jq_show::paths::{self, FileStamp, FoundOutside, NameCheck, Relinked};
 
@@ -35,6 +35,12 @@ impl Prober {
     // Starts a thread, so no `Default`.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
+        Self::with(|path| jq_media::probe_duration(path).map_err(|e| e.reason()))
+    }
+
+    /// A prober that reads a file's length with `read`; one that makes it
+    /// panic is unreadable like any other damaged one.
+    fn with(read: impl Fn(&Path) -> Result<Option<f64>, Detail> + Send + 'static) -> Self {
         let (requests, jobs) = mpsc::channel::<(String, PathBuf, u32)>();
         let (done, results) = mpsc::channel();
         std::thread::Builder::new()
@@ -42,10 +48,11 @@ impl Prober {
             .spawn(move || {
                 for (stored, path, version) in jobs {
                     let stamp = paths::stamp(&path);
-                    let (duration, unreadable) = match jq_media::probe_duration(&path) {
+                    let probed = catch_unwind(AssertUnwindSafe(|| read(&path)));
+                    let (duration, unreadable) = match probed.unwrap_or(Err(Detail::MediaCorrupt)) {
                         Ok(duration) => (duration, None),
                         // A missing file is reported as such elsewhere.
-                        Err(e) => (None, stamp.is_some().then(|| e.reason())),
+                        Err(reason) => (None, stamp.is_some().then_some(reason)),
                     };
                     if done.send(Probed { stored, version, stamp, duration, unreadable }).is_err() {
                         break;
@@ -253,6 +260,23 @@ mod tests {
         let probed = wait(|| prober.poll());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(probed[0].stamp.is_some());
-        assert_eq!(probed[0].unreadable, Some(jq_i18n::Detail::MediaUnsupported));
+        assert_eq!(probed[0].unreadable, Some(Detail::MediaUnsupported));
+    }
+
+    #[test]
+    fn a_file_that_breaks_the_decoder_does_not_end_the_prober() {
+        let dir = tempdir("prober-panic");
+        let (bad, good) = (dir.join("bad.wav"), dir.join("good.wav"));
+        std::fs::write(&bad, b"x").unwrap();
+        std::fs::write(&good, b"x").unwrap();
+        let prober = Prober::with(|path| match path.ends_with("bad.wav") {
+            true => panic!("bug in a decoder"),
+            false => Ok(Some(2.0)),
+        });
+        prober.request("bad.wav", bad, 0);
+        assert_eq!(wait(|| prober.poll())[0].unreadable, Some(Detail::MediaCorrupt));
+        prober.request("good.wav", good, 0);
+        assert_eq!(wait(|| prober.poll())[0].duration, Some(2.0));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

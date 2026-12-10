@@ -133,10 +133,10 @@ pub type OnChange = Box<dyn Fn(LibrariesView) + Send + Sync>;
 impl Libraries {
     /// Reads the bundled libraries and those installed in `dir`.
     pub fn load(dir: Option<PathBuf>, writer: Option<Writer>, on_change: Option<OnChange>) -> Self {
-        let libraries = Self { dir, store: RwLock::default(), writer, on_change };
-        let prefs =
-            libraries.dir.as_ref().and_then(|dir| read_prefs(&dir.join(PREFS_FILE))).unwrap_or_default();
-        libraries.rescan_with(prefs);
+        let prefs = dir.as_ref().and_then(|dir| read_prefs(&dir.join(PREFS_FILE))).unwrap_or_default();
+        let store = RwLock::new(Store { entries: Vec::new(), prefs });
+        let libraries = Self { dir, store, writer, on_change };
+        libraries.reread();
         libraries
     }
 
@@ -166,7 +166,8 @@ impl Libraries {
         self.store.write().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn rescan_with(&self, prefs: Prefs) {
+    /// Reads the libraries again; the preferences stay as they are.
+    fn reread(&self) {
         let mut entries: Vec<Entry> = BUNDLED
             .iter()
             .map(|(name, bytes)| Entry {
@@ -190,15 +191,12 @@ impl Libraries {
                 path,
             }));
         }
-        let mut store = self.write();
-        store.entries = entries;
-        store.prefs = prefs;
+        self.write().entries = entries;
     }
 
     /// Reads the folder again (a file was copied in by hand).
     pub fn rescan(&self) {
-        let prefs = self.read().prefs.clone();
-        self.rescan_with(prefs);
+        self.reread();
         self.changed();
     }
 
@@ -292,11 +290,8 @@ impl Libraries {
             }
         }
         jq_show::write_atomic(&target, &bytes).map_err(io)?;
-        let mut prefs = self.read().prefs.clone();
-        prefs.disabled.retain(|id| *id != library.id);
-        self.rescan_with(prefs);
-        self.save_prefs();
-        self.changed();
+        self.reread();
+        self.change_prefs(|prefs| prefs.disabled.retain(|id| *id != library.id));
         Ok(())
     }
 
@@ -411,13 +406,12 @@ impl Libraries {
         std::fs::create_dir_all(dir).map_err(io)?;
         let target = dir.join(format!("{}.{}", library.id, jq_library::EXTENSION));
         jq_show::write_atomic(&target, &library_json(library)).map_err(io)?;
-        let mut prefs = self.read().prefs.clone();
-        if !prefs.own.contains(&library.id) {
-            prefs.own.push(library.id);
-        }
-        self.rescan_with(prefs);
-        self.save_prefs();
-        self.changed();
+        self.reread();
+        self.change_prefs(|prefs| {
+            if !prefs.own.contains(&library.id) {
+                prefs.own.push(library.id);
+            }
+        });
         Ok(())
     }
 

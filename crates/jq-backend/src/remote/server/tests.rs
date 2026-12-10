@@ -314,19 +314,69 @@ async fn the_page_is_served_but_nothing_outside_its_folder() {
     assert_eq!(me.body, "null", "unknown without a cookie");
 }
 
-#[test]
-fn a_taken_port_is_an_error_not_a_crash() {
-    let f = fixture();
-    let taken = f.server.port();
-    let shared = Shared {
-        backend: Backend::new(std_mpsc::channel().0),
+/// What a server needs, with its requests going to `backend`.
+fn shared(backend: std_mpsc::Sender<Request>) -> Arc<Shared> {
+    Arc::new(Shared {
+        backend: Backend::new(backend),
         hub: Hub::default(),
         registry: Registry::detached(),
         assets: Arc::new(|_: &str| None),
         instance: String::new(),
         language: Arc::new(crate::language::current),
         previews: test_previews(),
-    };
+    })
+}
+
+#[test]
+fn a_taken_port_is_an_error_not_a_crash() {
+    let f = fixture();
+    let taken = f.server.port();
     // Windows lets a second socket bind to 0.0.0.0 next to a specific one, but not twice to the same.
-    assert!(Server::start(taken, Arc::new(shared), |_| {}).is_err());
+    assert!(Server::start(taken, shared(std_mpsc::channel().0), |_| {}).is_err());
+}
+
+/// The show thread stops the server (another port, switched off), maybe while
+/// a page waits for an answer of that very thread.
+#[tokio::test]
+async fn stopping_does_not_wait_for_calls_under_way() {
+    let (backend, requests) = std_mpsc::channel();
+    let shared = shared(backend);
+    let server = Server::start(0, shared.clone(), |e| panic!("server failed: {e}")).unwrap();
+    let port = server.port();
+    let (cookie, id) = join(port, "Tablet").await;
+    shared.registry.set_role(&id, Role::View).unwrap();
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    for id in 0..10 {
+        let frame = serde_json::json!({ "type": "call", "id": id, "cmd": "get_show" }).to_string();
+        socket.send(tungstenite::Message::Text(frame.into())).await.unwrap();
+    }
+    let taken: Vec<Request> =
+        std::iter::from_fn(|| requests.recv_timeout(Duration::from_millis(300)).ok()).collect();
+    assert_eq!(taken.len(), MAX_WAITING, "the others wait until one is answered");
+
+    let began = std::time::Instant::now();
+    drop(server);
+    assert!(began.elapsed() < STOP_WAIT / 2, "took {:?}", began.elapsed());
+    // Its port is free again at once.
+    Server::start(port, shared, |_| {}).unwrap();
+}
+
+#[tokio::test]
+async fn calls_are_answered_again_once_others_are_done_and_huge_ones_end_the_connection() {
+    let f = fixture();
+    let port = f.server.port();
+    let (cookie, id) = join(port, "Tablet").await;
+    f.registry.set_role(&id, Role::View).unwrap();
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    for id in 0..3 * MAX_WAITING as u64 {
+        assert_eq!(call(&mut socket, id, "get_show", serde_json::json!({})).await["ok"]["revision"], 1);
+    }
+    let huge = "x".repeat(MAX_MESSAGE + 1);
+    socket.send(tungstenite::Message::Text(huge.into())).await.unwrap();
+    let ended = async {
+        while let Some(Ok(message)) = socket.next().await {
+            assert!(!message.to_string().contains("reply"), "not answered");
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), ended).await.expect("cut off");
 }

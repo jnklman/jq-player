@@ -708,7 +708,7 @@ pub struct Session {
     /// The files the watcher was given last.
     watched: Vec<PathBuf>,
     /// Held in show mode; see [`MediaLock`].
-    lock: Option<MediaLock>,
+    locks: Vec<MediaLock>,
     /// Autosave found on opening, until the operator decides; meanwhile
     /// nothing is autosaved, so it cannot be overwritten.
     recovery: Option<(Show, SystemTime)>,
@@ -813,7 +813,7 @@ impl Session {
             issues: Vec::new(),
             watcher,
             watched: Vec::new(),
-            lock: None,
+            locks: Vec::new(),
             recovery: None,
             autosaved: 0,
             seen: (0, Instant::now()),
@@ -877,7 +877,7 @@ impl Session {
                     .map(|e| Notice::StreamError { device: DeviceRole::Preview, error: e }),
             );
         }
-        // A device opened again may be another one: "Standardgerät" follows the system default.
+        // A device opened again may be another one: the default device follows the system's.
         let switched =
             (self.output.refresh(), self.preview_output.as_mut().is_some_and(AudioOutput::refresh));
         let frames = self.output.callback_frames();
@@ -936,7 +936,8 @@ impl Session {
         self.watcher.rescan();
     }
 
-    /// Selects and immediately saves an existing media folder.
+    /// Makes an existing folder the show's media folder, one undo step.
+    /// Refused in show mode, and while anything still uses the old one.
     pub fn set_media_dir(&mut self, dir: PathBuf) -> Result<(), Error> {
         if self.settings.show_mode {
             return Err(AppError::ShowModeLocked.into());
@@ -958,12 +959,22 @@ impl Session {
         }
 
         self.editor.change(|show| show.media_root = media_root);
-        self.file.show.media_root = self.editor.show().media_root.clone();
-        self.runner.set_media_dir(self.file.media_dir());
-        self.media.clear();
-        self.refresh_media(false);
+        self.show_changed();
         self.watcher.rescan();
         Ok(())
+    }
+
+    /// Hands the show as edited now to the runner and looks at its files,
+    /// in its media folder if that changed too (also by an undo or a
+    /// recovery).
+    fn show_changed(&mut self) {
+        self.runner.set_show(self.editor.show().clone());
+        if self.file.show.media_root != self.editor.show().media_root {
+            self.file.show.media_root = self.editor.show().media_root.clone();
+            self.runner.set_media_dir(self.file.media_dir());
+            self.media.clear();
+        }
+        self.refresh_media(false);
     }
 
     /// Lets background reading (peaks) know whether it must wait. Cheap;
@@ -1137,7 +1148,11 @@ impl Session {
             // Seen as it is now, so the watcher reports no change.
             if let Some(file) = self.media.get_mut(&copy.stored) {
                 let version = file.reread(paths::stamp(&target));
-                self.prober.request(&copy.stored, target, version);
+                self.prober.request(&copy.stored, target.clone(), version);
+            }
+            // It was not there yet when show mode began.
+            if self.settings.show_mode {
+                self.lock_files([target], notices);
             }
         }
         self.issues = paths::check_media(self.editor.show(), &self.file.media_dir());
@@ -1190,8 +1205,7 @@ impl Session {
             });
         }
         self.start_copies();
-        self.runner.set_show(self.editor.show().clone());
-        self.refresh_media(false);
+        self.show_changed();
         let importing = self.importing_paths();
         let media = self.file.media_dir();
         let missing = self
@@ -1286,15 +1300,21 @@ impl Session {
     /// In show mode, locks the media files against changes (where the
     /// platform can); outside of it releases them.
     fn update_lock(&mut self, notices: &mut Vec<Notice>) {
-        if !self.settings.show_mode {
-            self.lock = None;
-            return;
+        let before = std::mem::take(&mut self.locks);
+        if self.settings.show_mode {
+            self.lock_files(self.watched.clone(), notices);
         }
+        // Released only now: no file is open to changes in between.
+        drop(before);
+    }
+
+    /// Locks `files` until show mode ends.
+    fn lock_files(&mut self, files: impl IntoIterator<Item = PathBuf>, notices: &mut Vec<Notice>) {
         if !MediaLock::SUPPORTED {
             return;
         }
-        let (lock, failed) = MediaLock::new(self.watched.iter().cloned());
-        self.lock = Some(lock);
+        let (lock, failed) = MediaLock::new(files);
+        self.locks.push(lock);
         if let Some((path, e)) = failed.first() {
             notices.push(Notice::LockFailed {
                 count: failed.len(),
@@ -1308,17 +1328,17 @@ impl Session {
     /// thread, after an autosave still queued, so that one cannot land after
     /// the autosave is removed here.
     pub fn save(&mut self) -> Result<(), Error> {
-        self.file.show = self.editor.show().clone();
-        let (file, remove_autosave) = (self.file.clone(), self.recovery.is_none());
+        let file = ShowFile { path: self.file.path.clone(), show: self.editor.show().clone() };
+        let remove_autosave = self.recovery.is_none();
         let (saved, removed) = self.writer.wait(move || {
             let saved = file.save().map_err(Error::from);
             let removed = match (&saved, remove_autosave) {
                 (Ok(()), true) => file.remove_autosave().map_err(Error::from),
                 _ => Ok(()),
             };
-            (saved, removed)
+            (saved.map(|()| file), removed)
         })?;
-        saved?;
+        self.file = saved?;
         self.editor.mark_saved();
         self.autosaved = self.editor.revision();
         removed
@@ -1371,8 +1391,7 @@ impl Session {
         let Some((show, _)) = self.recovery.take() else { return Ok(()) };
         if apply {
             self.editor.change(|s| *s = show);
-            self.runner.set_show(self.editor.show().clone());
-            self.refresh_media(false);
+            self.show_changed();
             self.update_lock(notices);
             self.enforce_show_mode_lock(notices);
         } else {
@@ -1509,6 +1528,7 @@ impl Session {
             self.open_preview(notices);
         }
         if show_mode_changed {
+            self.end_cue_learning();
             self.update_lock(notices);
             // Cues measured during the performance get their offsets now.
             if self.run_auto_normalize() {
@@ -1549,7 +1569,7 @@ impl Session {
     /// Remembers where the audio file picker was last used. Unlike
     /// `set_settings` it touches nothing else, so it works while cues run
     /// or the audio device has failed.
-    pub fn set_audio_dir(&mut self, dir: Option<PathBuf>, _notices: &mut Vec<Notice>) {
+    pub fn set_audio_dir(&mut self, dir: Option<PathBuf>) {
         if self.settings.audio_dir != dir {
             self.settings.audio_dir = dir;
             self.save_settings();
@@ -1558,7 +1578,7 @@ impl Session {
 
     /// Stores the UI's panel layout; like `set_audio_dir` it touches nothing
     /// else.
-    pub fn set_layout(&mut self, layout: Option<serde_json::Value>, _notices: &mut Vec<Notice>) {
+    pub fn set_layout(&mut self, layout: Option<serde_json::Value>) {
         if self.settings.layout != layout {
             self.settings.layout = layout;
             self.save_settings();
@@ -1567,7 +1587,7 @@ impl Session {
 
     /// Stores the cue list's selection mode; like `set_audio_dir` it
     /// touches nothing else.
-    pub fn set_selection_mode(&mut self, mode: SelectionMode, _notices: &mut Vec<Notice>) {
+    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         if self.settings.selection_mode != mode {
             self.settings.selection_mode = mode;
             self.save_settings();
@@ -1583,7 +1603,7 @@ impl Session {
     }
 
     /// Notes this show as the one opened last (for opening it on startup).
-    pub fn remember_path(&mut self, _notices: &mut Vec<Notice>) {
+    pub fn remember_path(&mut self) {
         if self.settings.last_show.as_ref() != Some(&self.file.path) {
             self.settings.last_show = Some(self.file.path.clone());
             self.save_settings();
@@ -1735,8 +1755,17 @@ impl Session {
     fn enforce_show_mode_lock(&mut self, notices: &mut Vec<Notice>) {
         if self.editor.show().show_mode_locked && !self.settings.show_mode {
             self.settings.show_mode = true;
+            self.end_cue_learning();
             self.runner.set_settings(self.settings.clone());
             self.update_lock(notices);
+        }
+    }
+
+    /// In show mode no cue learns a MIDI control (the show cannot change): the
+    /// next one pressed does what it is there for.
+    fn end_cue_learning(&mut self) {
+        if self.settings.show_mode && matches!(self.learning, Some(LearnTarget::Cue { .. })) {
+            self.learning = None;
         }
     }
 
@@ -2407,13 +2436,7 @@ impl Session {
         self.run_auto_normalize();
         // The runner learns about copies before it sees their cues.
         self.start_copies();
-        self.runner.set_show(self.editor.show().clone());
-        if self.file.show.media_root != self.editor.show().media_root {
-            self.file.show.media_root = self.editor.show().media_root.clone();
-            self.runner.set_media_dir(self.file.media_dir());
-            self.media.clear();
-        }
-        self.refresh_media(false);
+        self.show_changed();
         self.enforce_show_mode_lock(notices);
         Ok(())
     }
@@ -3238,6 +3261,7 @@ fn replace_media_path(cue: &mut Cue, old: &str, new: &str, auto_normalize: bool)
         _ => {}
     }
 }
+
 /// A MIDI output port as the runner's sink.
 struct MidiOutSink(MidiOut);
 
@@ -3316,7 +3340,7 @@ fn preview_spec(settings: &LocalSettings, sample_rate: u32) -> Option<OutputSpec
         host: settings.host.clone(),
         device: Some(settings.preview_device.clone()?),
         sample_rate: Some(sample_rate),
-        min_channels: settings.preview_first_channel() as u16 + 2,
+        min_channels: u16::try_from(settings.preview_first_channel().saturating_add(2)).unwrap_or(u16::MAX),
         buffer_frames: settings.buffer_frames,
         ..Default::default()
     })
@@ -3326,7 +3350,6 @@ fn probe_of(output: &AudioOutput) -> DeviceProbe {
     DeviceProbe { name: output.info().device.clone(), max_channels: output.info().max_channels }
 }
 
-/// Level limits must lie in the range offered and leave room between them.
 /// Whether a new show can have these settings.
 pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
     check_others(&preset.others)?;
@@ -3342,6 +3365,7 @@ fn check_loudness_target(target: f64) -> Result<(), Error> {
     Err(AppError::LoudnessRange { min, max }.into())
 }
 
+/// Level limits must lie in the range offered and leave room between them.
 fn check_limits(LevelLimits { max_db, min_db }: LevelLimits) -> Result<(), Error> {
     if !(max_db.is_finite() && min_db.is_finite()) || max_db > MAX_LEVEL_DB || min_db < MIN_LEVEL_DB {
         return Err(AppError::LevelLimits { min: MIN_LEVEL_DB, max: MAX_LEVEL_DB }.into());
@@ -3727,9 +3751,9 @@ mod tests {
         let (writer, notices) = Writer::spawn();
         let mut session = open_session(&dir, &writer);
         let release = writer.hold();
-        session.set_layout(Some(serde_json::json!({ "root": "cues" })), &mut Vec::new());
-        session.set_selection_mode(SelectionMode::PlayheadFollows, &mut Vec::new());
-        session.set_audio_dir(Some(dir.clone()), &mut Vec::new());
+        session.set_layout(Some(serde_json::json!({ "root": "cues" })));
+        session.set_selection_mode(SelectionMode::PlayheadFollows);
+        session.set_audio_dir(Some(dir.clone()));
         // The show thread went on without waiting for the disk.
         let path = dir.join("settings.json");
         assert_eq!(LocalSettings::load(&path, "x").unwrap().layout, None);
@@ -3746,7 +3770,7 @@ mod tests {
         // A failed write is reported, not lost silently.
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        session.set_audio_dir(None, &mut Vec::new());
+        session.set_audio_dir(None);
         writer.flush_all();
         let failed: Vec<Notice> = notices.try_iter().collect();
         assert!(matches!(&failed[..], [Notice::SettingsNotSaved { .. }]), "{failed:?}");
@@ -3949,6 +3973,100 @@ mod tests {
         assert_eq!(reopened.recovery.as_ref().map(|(show, _)| show.name.as_str()), Some("Absturz"));
         assert!(notices.try_iter().next().is_none());
         drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_restored_autosave_brings_its_media_folder() {
+        let dir = tempdir("recover-media");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let sounds = dir.join("sounds");
+        std::fs::create_dir(&sounds).unwrap();
+        std::fs::write(sounds.join("a.wav"), b"x").unwrap();
+        session.set_media_dir(sounds.clone()).unwrap();
+        let import = Import { copy_outside: false, ..Import::default() };
+        let add = EditOp::AddSounds { paths: vec![sounds.join("a.wav")], index: None, import, group: None };
+        edit(&mut session, add).unwrap();
+        // File times can be coarse; make the autosave clearly newer.
+        std::thread::sleep(Duration::from_millis(20));
+        edit_and_autosave(&mut session, "Absturz");
+        drop(session);
+
+        let mut session = open_session(&dir, &writer);
+        session.recover(true, &mut Vec::new()).unwrap();
+        assert_eq!(session.media_dir(), sounds);
+        assert!(session.issues.is_empty(), "its file is there: {:?}", session.issues);
+        let cue = session.editor.show().cues[0].id;
+        assert_eq!(session.runner.preview_sound(cue).unwrap().path, sounds.join("a.wav"), "playback too");
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What is on disk still needs its files if saving the show without them
+    /// failed.
+    #[test]
+    fn a_failed_save_keeps_the_saved_shows_files_in_use() {
+        let dir = tempdir("failed-save");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
+        let id = cue.id;
+        session.editor.change(|show| show.cues.push(cue));
+        session.save().unwrap();
+        edit(&mut session, EditOp::Delete { ids: vec![id] }).unwrap();
+        let path = session.file.path.clone();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(session.save().is_err());
+        assert_eq!(session.file.show.cues.len(), 1, "as last saved");
+        assert!(session.editor.is_dirty());
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn show_mode_ends_learning_a_cues_midi_control() {
+        let dir = tempdir("learning");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cue = add_wait(&mut session);
+        session.learning = Some(LearnTarget::Cue { cue });
+        session.set_show_mode(true, &mut Vec::new()).unwrap();
+        assert_eq!(session.learning, None, "the next control pressed acts");
+        // A global action can be learned in show mode too.
+        session.learning = Some(LearnTarget::Action { action: ControlAction::Go });
+        session.set_show_mode(false, &mut Vec::new()).unwrap();
+        session.set_show_mode(true, &mut Vec::new()).unwrap();
+        assert!(session.learning.is_some());
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_copied_in_during_show_mode_is_locked_too() {
+        let dir = tempdir("lock-copied");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let picked = dir.join("picked.wav");
+        std::fs::write(&picked, b"x").unwrap();
+        let import = Import { copy_outside: true, ..Import::default() };
+        edit(&mut session, EditOp::AddSounds { paths: vec![picked], index: None, import, group: None })
+            .unwrap();
+        // Show mode as it began before the copy was there.
+        session.settings.show_mode = true;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !session.copies.is_empty() {
+            assert!(Instant::now() < deadline, "not copied in time");
+            std::thread::sleep(Duration::from_millis(5));
+            session.media_tick(&mut Vec::new());
+        }
+        let copied = session.media_dir().join("picked.wav");
+        assert!(std::fs::write(&copied, b"y").is_err(), "held like the others");
+        session.set_show_mode(false, &mut Vec::new()).unwrap();
+        std::fs::write(&copied, b"y").unwrap();
+        drop(session);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

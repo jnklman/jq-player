@@ -272,11 +272,13 @@ fn run<S: EventSink>(
                 catch_unwind(AssertUnwindSafe(|| handle(&out, &mut session, r, &midi_tx, &mut notices)));
             failed |= handled.is_err();
         }
-        if let Some(s) = session.as_ref() {
-            remote.apply(&s.settings().remote, &mut notices);
-        }
+        // What a request changed before it failed is shown: the program must
+        // not go on with a view of something else.
+        let mut view_changed = failed;
         let ticked = catch_unwind(AssertUnwindSafe(|| {
-            let mut view_changed = false;
+            if let Some(s) = session.as_ref() {
+                remote.apply(&s.settings().remote, &mut notices);
+            }
             state_pending = false;
             if let Some(s) = session.as_mut() {
                 let now = Instant::now();
@@ -286,7 +288,7 @@ fn run<S: EventSink>(
                 }
                 s.update_busy();
                 if media.due(now) {
-                    view_changed = s.media_tick(&mut notices);
+                    view_changed |= s.media_tick(&mut notices);
                     view_changed |= s.audio_tick(&mut notices);
                 }
                 notices.extend(s.runner.take_notices());
@@ -452,7 +454,7 @@ fn handle<S: EventSink>(
         }
         Request::Rename(name, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.rename(&name).map(|()| s.remember_path(notices)).map(|()| publish(out, session)),
+                Some(s) => s.rename(&name).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);
@@ -476,7 +478,7 @@ fn handle<S: EventSink>(
                 Some(s) => s
                     .save_as(prepared)
                     .map(|()| {
-                        s.remember_path(notices);
+                        s.remember_path();
                         s.remember_save_as(options);
                     })
                     .map(|()| publish(out, session)),
@@ -528,7 +530,7 @@ fn handle<S: EventSink>(
         Request::SetAudioDir(dir, reply) => {
             let result = match session.as_mut() {
                 Some(s) => {
-                    s.set_audio_dir(dir, notices);
+                    s.set_audio_dir(dir);
                     Ok(publish(out, session))
                 }
                 None => no_show(),
@@ -545,7 +547,7 @@ fn handle<S: EventSink>(
         Request::SetLayout(layout, reply) => {
             let result = match session.as_mut() {
                 Some(s) => {
-                    s.set_layout(layout, notices);
+                    s.set_layout(layout);
                     Ok(publish(out, session))
                 }
                 None => no_show(),
@@ -562,7 +564,7 @@ fn handle<S: EventSink>(
         Request::SetSelectionMode(mode, reply) => {
             let result = match session.as_mut() {
                 Some(s) => {
-                    s.set_selection_mode(mode, notices);
+                    s.set_selection_mode(mode);
                     Ok(publish(out, session))
                 }
                 None => no_show(),
@@ -613,7 +615,7 @@ fn replace<S: EventSink>(
         services.libraries.clone(),
         notices,
     );
-    opened.remember_path(notices);
+    opened.remember_path();
     *session = Some(opened);
 }
 

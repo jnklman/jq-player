@@ -36,18 +36,4 @@ impl Backend {
         self.send(make(tx))?;
         rx.recv_timeout(timeout).map_err(|_| Error::from(AppError::NoReply))?
     }
-
-    /// Sends a request and waits for its reply off the async runtime's own
-    /// threads; call it inside a tokio runtime (the remote server's handlers run in one).
-    pub async fn ask<T: Send + 'static>(
-        &self,
-        make: impl FnOnce(backend::Reply<T>) -> Request,
-    ) -> Result<T, Error> {
-        let (tx, rx) = mpsc::channel();
-        self.send(make(tx))?;
-        tokio::task::spawn_blocking(move || rx.recv_timeout(REPLY_TIMEOUT))
-            .await
-            .map_err(|e| Error::from(e.to_string()))?
-            .map_err(|_| Error::from(AppError::NoReply))?
-    }
 }

@@ -18,7 +18,7 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use super::clients::{Lookup, Registry};
@@ -39,6 +39,13 @@ const COOKIE_AGE: u64 = 365 * 24 * 60 * 60;
 const PING_INTERVAL: Duration = Duration::from_secs(2);
 /// A client that takes longer than this for one frame is cut off.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest message taken from a client, bytes: its longest call, keys of its
+/// own, is far shorter. A longer one ends the connection.
+const MAX_MESSAGE: usize = 64 * 1024;
+/// Calls of a connection the show thread or the disk may be answering at
+/// once; the next ones are read when one is done, so a page that asks faster
+/// than it is answered piles up nothing.
+const MAX_WAITING: usize = 4;
 /// Close code telling the page it was removed (not to reconnect).
 const CLOSE_REMOVED: u16 = 4001;
 /// How long stopping waits for the server's thread to end.
@@ -158,7 +165,7 @@ fn serve(
 ) -> Result<(), String> {
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    runtime.block_on(async move {
+    let served = runtime.block_on(async move {
         let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
         let sweeping = shared.clone();
         tokio::spawn(async move {
@@ -174,8 +181,11 @@ fn serve(
             served = axum::serve(listener, app) => served.map_err(|e| e.to_string()),
             _ = stopped => Ok(()),
         }
-    })
-    // Dropping the runtime ends the connections still open.
+    });
+    // Ends the connections still open. Without waiting for calls under way:
+    // they may wait for the show thread, which waits for this one to end.
+    runtime.shutdown_background();
+    served
 }
 
 fn router(shared: Arc<Shared>) -> Router {
@@ -297,7 +307,10 @@ async fn socket(
     let Some(found) = token(&headers).and_then(|token| shared.registry.lookup(&token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    upgrade.on_upgrade(move |socket| client(socket, shared, found, address))
+    upgrade
+        .max_message_size(MAX_MESSAGE)
+        .max_frame_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| client(socket, shared, found, address))
 }
 
 /// One open page: sends what its role lets it see and runs its calls.
@@ -307,7 +320,9 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
     let Some(mut role) = *roles.borrow_and_update() else { return };
     let mut feeds = shared.hub.subscribe();
     let mut previews = shared.previews.follow(&id);
+    // Replies that come later, and how many are still to come.
     let (replies, mut replied) = mpsc::unbounded_channel::<String>();
+    let mut waiting = 0;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -320,8 +335,14 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
     }
     loop {
         let frame: Option<String> = tokio::select! {
-            message = socket.recv() => match message {
-                Some(Ok(Message::Text(text))) => call(&shared, &id, role, &text, &replies),
+            message = socket.recv(), if waiting < MAX_WAITING => match message {
+                Some(Ok(Message::Text(text))) => {
+                    // The role as it is now: a change may not have been taken below yet.
+                    let now = (*roles.borrow()).unwrap_or(Role::Pending);
+                    let reply = call(&shared, &id, now, &text, &replies);
+                    waiting += usize::from(reply.is_none());
+                    reply
+                }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 Some(Ok(_)) => None,
             },
@@ -350,7 +371,10 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, addre
                 let report = previews.borrow_and_update().clone();
                 report.and_then(|r| serde_json::to_string(&r).ok()).map(|r| protocol::event(PREVIEW_PROGRESS, &r))
             }
-            Some(reply) = replied.recv() => Some(reply),
+            Some(reply) = replied.recv() => {
+                waiting -= 1;
+                Some(reply)
+            }
             _ = ping.tick() => Some(protocol::PING.to_owned()),
         };
         if let Some(frame) = frame {
@@ -392,8 +416,8 @@ async fn send(socket: &mut WebSocket, frame: String) -> bool {
     matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(frame.into()))).await, Ok(Ok(())))
 }
 
-/// Runs a call; the reply at once, or later through `replies` for one the
-/// show thread answers.
+/// Runs a call; the reply at once, or (`None`) later through `replies` for
+/// one the show thread answers.
 fn call(
     shared: &Arc<Shared>,
     client: &str,
@@ -419,38 +443,45 @@ fn call(
         // Fire-and-forget, as from the app's own buttons.
         Call::Action(action) => done(shared.backend.send(Request::Action(action))),
         Call::Stopwatch(watch, action) => done(shared.backend.send(Request::Stopwatch(watch, action))),
-        // Its open pages hear of it through the registry (a `keys` frame).
+        // Its open pages hear of it through the registry (an `options` frame).
         Call::SetOwnKeys(keys) => done(shared.registry.set_keys(client, keys)),
         Call::GetLanguage => Some(protocol::reply(id, Ok((shared.language)()))),
         Call::LocalPreview(cue) => {
             if !shared.registry.may_preview(client) {
                 return Some(protocol::reply::<()>(id, Err(AppError::RemoteNotAllowed.into())));
             }
-            let (shared, client, replies) = (shared.clone(), client.to_owned(), replies.clone());
+            let (shared, client) = (shared.clone(), client.to_owned());
             // The show thread says how the cue sounds; the file is opened here, off the show thread.
-            tokio::task::spawn_blocking(move || {
-                let result = shared
-                    .backend
-                    .ask_blocking(|reply| Request::RemotePreview(cue, reply), REPLY_TIMEOUT)
-                    .and_then(|(sound, busy)| shared.previews.start(&client, sound, busy))
-                    .map(|render| {
-                        let url = format!("/media/{}.wav", render.id);
-                        serde_json::json!({ "id": render.id, "url": url, "duration": render.duration })
-                    });
-                let _ = replies.send(protocol::reply(id, result));
+            reply_later(id, replies, move || {
+                let (sound, busy) =
+                    shared.backend.ask_blocking(|reply| Request::RemotePreview(cue, reply), REPLY_TIMEOUT)?;
+                let render = shared.previews.start(&client, sound, busy)?;
+                let url = format!("/media/{}.wav", render.id);
+                Ok(serde_json::json!({ "id": render.id, "url": url, "duration": render.duration }))
             });
             None
         }
         Call::GetShow => {
             let backend = shared.backend.clone();
-            let replies = replies.clone();
-            tokio::task::spawn_blocking(move || {
-                let result = backend.ask_blocking(Request::View, REPLY_TIMEOUT);
-                let _ = replies.send(protocol::reply(id, result));
-            });
+            reply_later(id, replies, move || backend.ask_blocking(Request::View, REPLY_TIMEOUT));
             None
         }
     }
+}
+
+/// Answers call `id` with what `work` returns, on a thread where it may
+/// block; always exactly one reply, also if it panics.
+fn reply_later<T: Serialize>(
+    id: u64,
+    replies: &mpsc::UnboundedSender<String>,
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) {
+    let replies = replies.clone();
+    tokio::task::spawn_blocking(move || {
+        let reply = catch_unwind(AssertUnwindSafe(|| protocol::reply(id, work())))
+            .unwrap_or_else(|_| protocol::reply::<()>(id, Err(AppError::RemoteCrashed.into())));
+        let _ = replies.send(reply);
+    });
 }
 
 /// A device's preview (`/media/<id>.wav`), whole or the part a `Range`

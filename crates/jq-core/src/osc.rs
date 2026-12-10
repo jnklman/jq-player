@@ -331,6 +331,8 @@ impl OscListener {
             let mut buf = vec![0; MAX_PACKET];
             while !flag.load(Ordering::Relaxed) {
                 match socket.recv_from(&mut buf) {
+                    // Empty: the wake-up of `drop` (no OSC packet is).
+                    Ok((0, _)) => {}
                     Ok((len, _)) => on_packet(&buf[..len]),
                     // The read timeout, or a Windows ICMP "port unreachable" echo.
                     Err(e)
@@ -358,6 +360,10 @@ impl OscListener {
 impl Drop for OscListener {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // Wakes the thread; should this not arrive, it looks after `LISTEN_POLL`.
+        if let Ok(socket) = UdpSocket::bind("127.0.0.1:0") {
+            let _ = socket.send_to(&[], ("127.0.0.1", self.port));
+        }
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -380,6 +386,18 @@ mod tests {
             show.cues.push(cue);
         }
         show
+    }
+
+    #[test]
+    fn a_listener_stops_at_once() {
+        // Several, as one alone could happen to be looking right then.
+        let began = Instant::now();
+        for _ in 0..5 {
+            let listener = OscListener::start(0, |_| panic!("nothing was sent")).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+            drop(listener);
+        }
+        assert!(began.elapsed() < LISTEN_POLL * 2, "took {:?}", began.elapsed());
     }
 
     #[test]

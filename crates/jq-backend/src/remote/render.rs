@@ -9,12 +9,13 @@
 //! ([`Report`]). Rendering runs on a thread of its own, one preview at a
 //! time, as fast as it goes while no cue runs and else at most `PACE`
 //! times faster than real time, and reads the file itself: the show's
-//! buffers, its streams and its audio thread are never touched. A rendering goes into a file of its own
-//! in a folder of the app's cache (about 11 MB a minute), not into memory;
-//! there is one per device: a new one replaces it, and it is dropped after
-//! [`IDLE`] without a request. A dropped rendering's file is deleted, the
-//! whole folder when the program ends ([`Previews::clear`]) and, after a
-//! crash, when it starts again ([`Previews::new`]).
+//! buffers, its streams and its audio thread are never touched. A rendering
+//! goes into a file of its own in a folder of the app's cache (about 11 MB a
+//! minute), not into memory; there is one per device: a new one replaces it,
+//! and it is dropped after [`IDLE`] without a request. A dropped rendering's
+//! file is deleted, the whole folder when the program ends
+//! ([`Previews::clear`]) and, after a crash, when it starts again
+//! ([`Previews::new`]).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -44,6 +45,9 @@ const PACE: f64 = 4.0;
 const REPORT_STEP: f64 = 1.0;
 /// Output frames per block.
 const BLOCK: usize = 1024;
+/// What a voice reads ahead of its output at most, seconds of output: keeping
+/// the pitch at another rate needs some 0.3 s.
+const READ_AHEAD: f64 = 0.5;
 /// A streamed file whose next part takes longer than this to load fails.
 const LOAD_WAIT: Duration = Duration::from_secs(10);
 /// A rendering nobody asked for for this long is dropped.
@@ -379,7 +383,7 @@ fn render(job: &Job) -> Result<(), Error> {
         if !finished {
             // The file frames this block reads, loaded first (a streamed file).
             let last = part.end.saturating_sub(1);
-            let ahead = part.start + ((done + n) as f64 * rate).ceil() as usize;
+            let ahead = part.start + (((done + n) as f64 + READ_AHEAD * RATE as f64) * rate).ceil() as usize;
             wait_loaded(render, buffer, (part.start + (done as f64 * rate) as usize).min(last))?;
             wait_loaded(render, buffer, ahead.min(last))?;
             mixer.process(out);
@@ -541,6 +545,36 @@ pub(crate) mod tests {
         std::fs::write(dir.join("previews").join("left.wav"), b"x").unwrap();
         let _again = Previews::new(dir.join("previews"));
         assert!(!dir.join("previews").exists(), "left over from a crash: deleted on the next start");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A long file is read while it is rendered, here from a slow disk: each
+    /// part is waited for, also what a changed rate or a kept pitch reads
+    /// ahead of the output.
+    #[test]
+    fn a_streamed_file_is_rendered_without_gaps() {
+        use jq_engine::stream::{CHUNK_FRAMES, StreamData};
+
+        let dir = std::env::temp_dir().join(format!("jq-render-stream-{}", std::process::id()));
+        const CHUNKS: usize = 4;
+        for (rate, pitch) in [(1.0, 1.0), (0.83, 0.83), (3.7, 3.7), (0.8, 1.0), (1.9, 1.0)] {
+            let data = Arc::new(StreamData::new(CHUNKS * CHUNK_FRAMES));
+            let disk = data.clone();
+            let reading = std::thread::spawn(move || {
+                for chunk in 0..CHUNKS {
+                    std::thread::sleep(Duration::from_millis(150));
+                    disk.store(chunk, vec![0.1; CHUNK_FRAMES * 2]);
+                }
+            });
+            let buffer = Arc::new(AudioBuffer::streamed(RATE, data.clone()));
+            let sound = PreviewSound { pitch, ..sound(PathBuf::new(), rate) };
+            let part = part(&sound, buffer.frames());
+            let output = Render::new("tablet", output_frames(&part, rate), &dir, Reports::default()).unwrap();
+            render(&Job { render: Arc::new(output), sound, buffer, part, paced: false }).unwrap();
+            reading.join().unwrap();
+            let missed = data.underruns();
+            assert_eq!(missed, 0, "frames played before they were loaded, rate {rate}, pitch {pitch}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
