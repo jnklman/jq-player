@@ -259,9 +259,9 @@ export function gapFor(id: CueId): GapState | undefined {
   return ui.runtime?.gaps.find((gap) => gap.cue === id);
 }
 
-/** Copy progress (0…1) of a file being copied into the media folder, by stored path. */
-export function importFor(file: string): number | undefined {
-  return ui.runtime?.imports.find((copy) => copy.file === file)?.progress;
+/** How far a sound cue's file is copied into the media folder (0…1), while it is. */
+export function importFor(id: CueId): number | undefined {
+  return ui.runtime?.imports.find((copy) => copy.cue === id)?.progress;
 }
 
 export function waitingFor(id: CueId): number | undefined {

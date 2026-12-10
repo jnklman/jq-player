@@ -27,7 +27,6 @@ use jq_show::{
     Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
     number_inside,
 };
-use serde::Serialize;
 
 use crate::backend::{CloseCheck, Reply, Request};
 use crate::error::{AppError, Error, Setting};
@@ -398,7 +397,7 @@ pub fn check_import(media_dir: &Path, paths: &[PathBuf]) -> Result<ImportCheck, 
 }
 
 /// Everything the UI needs to show the cue list; sent after every change.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct ShowView {
     /// The show file.
     pub path: PathBuf,
@@ -434,14 +433,14 @@ pub struct ShowView {
     pub osc: OscView,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct OscView {
     /// UDP port incoming OSC is received on.
     pub listening: Option<u16>,
     pub error: Option<Detail>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct PreviewView {
     /// Name of the separate preview device, if one is open.
     pub device: Option<String>,
@@ -450,7 +449,7 @@ pub struct PreviewView {
     pub lost: Option<Detail>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct MidiView {
     /// Name of the open input port.
     pub port: Option<String>,
@@ -463,14 +462,13 @@ pub struct MidiView {
 }
 
 /// What the next MIDI control is learned for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LearnTarget {
     Action { action: ControlAction },
     Cue { cue: CueId },
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct CueInfo {
     /// Length of the file in seconds.
     pub file_duration: Option<f64>,
@@ -526,8 +524,7 @@ pub struct CueInfo {
 
 /// A cue made from a library preset, compared with the preset as installed
 /// now. Only for resetting and updating it: the cue works the same either way.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PresetState {
     /// The library or the preset is not installed here.
     Missing,
@@ -544,7 +541,7 @@ pub enum PresetState {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FileLoudness {
     /// Integrated loudness, LUFS; `None` for a silent file.
     pub lufs: Option<f64>,
@@ -557,15 +554,13 @@ pub struct FileLoudness {
 /// A further problem of a cue (the UI words it): values only a hand-edited
 /// show file has, a trigger that never fires, a target it cannot act on, a
 /// file that is no audio. `time`, `end` and `start` are seconds.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Problem {
     Value(ValueIssue),
     Cue(CueProblem),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CueProblem {
     StartFromSoundOnly {
         cue: CueName,
@@ -2742,6 +2737,11 @@ impl Session {
         self.file.media_dir()
     }
 
+    /// The show as edited.
+    pub fn show(&self) -> &Show {
+        self.editor.show()
+    }
+
     pub fn view(&self) -> ShowView {
         let show = self.editor.show();
         let cue_info = show.all().into_iter().filter_map(|c| Some((c.id, self.cue_info(c)?))).collect();
@@ -3984,7 +3984,7 @@ fn check_others(others: &OthersEffect) -> Result<(), Error> {
 }
 
 /// A file being copied into the media folder.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImportState {
     /// Stored path, as the cues use it.
     pub file: String,

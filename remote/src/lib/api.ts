@@ -2,10 +2,10 @@
 // what it receives and sends commands. Commands and events go over the page's WebSocket (`lib/transport.ts`,
 // `socket.ts`); the server lets only `get_show`, `get_language`, `action`, `stopwatch`, `set_own_keys` and
 // `local_preview` through, by the device's role (`crates/jq-backend/src/remote/protocol.rs`), and sends `show`,
-// `state`, `language_changed` and `preview_progress`. Only what the page uses is mirrored here.
+// `state`, `language_changed` and `preview_progress`.
 //
-// Types mirror the Rust serde types in crates/jq-show/src/model.rs,
-// crates/jq-core/src/runner.rs and crates/jq-backend/src/session.rs.
+// Show and state mirror crates/jq-backend/src/remote/view.rs, which sends nothing but what stands here: a field the page
+// needs besides is added there, here and in that file's tests. No paths, file names or device names reach the page.
 
 import { invoke, listen, type UnlistenFn } from './transport';
 
@@ -64,13 +64,9 @@ export interface ExitLoop {
 
 export interface SoundFields extends SpeedFields {
   type: 'sound';
-  /** Relative to the media folder, `/`-separated. "" = placeholder (`add_placeholder`): a cue without a sound yet;
-   * a GO plays nothing (warning „Platzhalter ohne Datei“) and its chain goes on as if it had ended at once. Give it a
-   * file with `set_file`. Not `missing`, no `file_duration`. */
-  file: string;
-  /** A changed volume is capped at `show.level_limits.max_db`; at or below `min_db` silent; −120 = silence. */
-  volume_db: number;
-  pan: number;
+  /** Without a file yet: a GO plays nothing and its chain goes on as if it had ended at once. Not `missing`, no
+   * `file_duration`. */
+  placeholder: boolean;
   start: number;
   end: number | null;
   /** Ignored while the cue has vamps. */
@@ -82,18 +78,13 @@ export interface SoundFields extends SpeedFields {
   end_fade: boolean;
 }
 
-/**
- * How fast and at what pitch a sound or playlist cue plays (fields of `SoundFields` and `PlaylistFields`). Absent
- * fields have their default; the backend leaves defaults out. Start, end, vamps, marks and position cues stay in file
- * time; fades, "n s before the end" and remaining times are real time at the rate.
- */
+/** How fast and at what pitch a sound or playlist cue plays. Start, end, vamps and position cues stay in file time;
+ * fades, "n s before the end" and remaining times are real time at the rate. */
 export interface SpeedFields {
-  /** Percent of the original speed, 50–150 (outside: clamped, reported in `checks`). Default 100. */
-  rate?: number;
-  /** The pitch stays when the rate changes; false: it follows the rate like a tape (varispeed). Default true. */
-  preserve_pitch?: boolean;
-  /** Semitones up or down, −12…+12, fractions allowed. Default 0. */
-  transpose?: number;
+  /** Percent of the original speed. */
+  rate: number;
+  /** Semitones up or down, fractions allowed. */
+  transpose: number;
 }
 
 export interface Vamp {
@@ -153,10 +144,7 @@ export interface PanFields {
   duration: number;
 }
 
-/** Moves rate and transposition of its targets over `duration` (0 = at once, smoothed); pausing it holds the move.
- * Whether the pitch follows the rate stays each target's own `preserve_pitch`. The next playlist item keeps what it
- * set; a reset cue takes it back. A change to a cue keeping its pitch is heard about 0.15 s later (the stretcher's
- * latency). */
+/** Moves rate and transposition of its targets over `duration` (0 = at once, smoothed); pausing it holds the move. */
 export interface RateFields {
   type: 'rate';
   targets: Targets;
@@ -218,16 +206,12 @@ export interface StopwatchFields {
 /** loop_end: finish the pass; next_mark: at the next mark; immediate: 50 ms crossfade now. */
 export type DevampMode = 'loop_end' | 'next_mark' | 'immediate';
 
-export interface OscMessage {
-  /** e.g. "/pb/1/go". */
-  address: string;
-}
-
 export interface OscFields {
   type: 'osc';
   /** Id of a show device; null = not set. */
   device: string | null;
-  messages: OscMessage[];
+  /** Of its first message, e.g. "/pb/1/go"; null without one. */
+  address: string | null;
 }
 
 export type MscCommand = 'go' | 'stop' | 'resume';
@@ -236,59 +220,23 @@ export type MscCommand = 'go' | 'stop' | 'resume';
 export type MidiMessage =
   | { kind: 'program_change'; channel: number; program: number }
   | { kind: 'control_change'; channel: number; controller: number; value: number }
-  | { kind: 'note_on'; channel: number; note: number; velocity: number }
+  | { kind: 'note_on'; channel: number; note: number }
   | { kind: 'note_off'; channel: number; note: number }
-  /** MIDI Show Control; device 127 = all; cue "" = the receiver's next cue. */
-  | { kind: 'msc'; device: number; command: MscCommand; cue: string; list: string };
+  /** MIDI Show Control; cue "" = the receiver's next cue. */
+  | { kind: 'msc'; command: MscCommand; cue: string };
 
 export interface MidiFields {
   type: 'midi';
-  /** Sent to the host's MIDI output (setting `midi_out`). */
   messages: MidiMessage[];
 }
 
 /** Several files one after the other as one cue (walk-in, interval); rate and pitch apply to every item. */
 export interface PlaylistFields extends SpeedFields {
   type: 'playlist';
-  /** In playing order. */
-  items: PlaylistItem[];
-  volume_db: number;
-  /** −1 (left) … +1 (right), for every item. */
-  pan: number;
+  /** How many. */
+  items: number;
   fade_in: number;
-  fade_out: number;
-  /** Silence between items, seconds. */
-  gap: number;
   repeat: boolean;
-}
-
-/** One entry of a playlist: its file, its normalization and what it plays with instead of the playlist's settings
- * (e.g. one song quieter). Everything stays with the entry when it is moved; a file listed twice has entries of its
- * own. */
-export interface PlaylistItem extends ItemOverrides {
-  /** Relative to the media folder, `/`-separated. */
-  file: string;
-}
-
-/** What one playlist item plays with instead of the playlist's settings; a field left out (or null) keeps the
- * playlist's. Live edits move the item playing; a pan, rate or fade cue's value goes on to the next item as before.
- * Values out of range are clamped and reported in `checks` („Titel 2: …“). */
-export interface ItemOverrides {
-  /** Start position in the file, seconds (the playlist has none of its own: 0 = file start). Applies on the item's
-   * next start, not to the item playing. Default 0. */
-  start?: number;
-  /** End position in the file, seconds; absent or null = end of file. Like `start`, not live. */
-  end?: number | null;
-  /** −1 (left) … +1 (right). */
-  pan?: number | null;
-  /** Percent, 50–150. */
-  rate?: number | null;
-  preserve_pitch?: boolean | null;
-  /** Semitones, −12…+12. */
-  transpose?: number | null;
-  fade_in?: number | null;
-  /** Fade time when the item is faded without an explicit time. */
-  fade_out?: number | null;
 }
 
 /** all: every cue starts on the group's GO (their advance settings do not apply);
@@ -314,11 +262,7 @@ export interface ExitLoopFields extends ExitLoop {
   targets: Targets;
 }
 
-/** A scene marker: a heading in the main list (act, scene) to structure it, only title, notes and colour count
- * (`add_scene`, no number). Playback passes over it: the playhead never stands on it (`set_playhead`, a go-to, MSC or
- * a GO's move go on to the first cue after it; playhead_prev back to the one before), a chain runs on to the cue
- * after it, starting it does nothing. `update_cue` refuses it inside a group and drops advance, passes, pre_wait,
- * hotkey, midi_trigger, second_trigger, release_trigger, others and link. */
+/** A scene marker: a heading in the main list (act, scene) to structure it; playback passes over it. */
 export interface SceneFields {
   type: 'scene';
 }
@@ -330,9 +274,7 @@ export interface WaitFields {
 }
 
 /** Jumps in the list: selects (start false) or starts its target like a GO on it, the playhead going past the
- * target's chain. Targets only top-level cues (a group as a whole); `update_cue` refuses others. A deleted target
- * stays set and counts as missing (`CueInfo.target_missing`; firing reports „Ziel fehlt“, the chain goes on); so does a target inside a group, reported as
- * such. */
+ * target's chain. Only top-level cues (a group as a whole) are targets; a deleted one stays set. */
 export interface GoToFields {
   type: 'goto';
   target: CueId | null;
@@ -378,15 +320,9 @@ export type Cue =
 export type ControlCue = VolumeCue | ExitLoopCue | StartStopCue | PauseCue | PanCue | RateCue | PositionCue | ResetCue;
 
 export interface Show {
-  /** Stable identity; the machine settings for this show are filed under it. */
-  id: string;
-  /** Name shown in the app, independent of the file and folder names. */
-  name: string;
   outputs: Output[];
-  /** Set with `set_level_limits`. */
   level_limits: LevelLimits;
   devices: NetDevice[];
-  /** Set with `set_stopwatches`. */
   stopwatches: Stopwatch[];
   cues: Cue[];
 }
@@ -400,21 +336,14 @@ export interface LevelLimits {
   min_db: number;
 }
 
-/** Logical output; which channels it plays on is a machine setting (`LocalSettings.outputs`). */
+/** Logical output. */
 export interface Output {
   id: string;
   name: string;
 }
 
-/**
- * Machine-specific, stored in the program's config folder, never in the show folder.
- * `outputs` is kept per show, everything else applies to all shows.
- */
+/** Those of the host's settings the page goes by. */
 export interface LocalSettings {
-  /** Part of the device description or its id; null = system default. */
-  device: string | null;
-  /** Output id → first channel (1-based). */
-  outputs: Record<string, number>;
   /** FADE ALL time in seconds. */
   fade_all: number;
   /** Rehearsal jump steps and the "jump to end" lead time in seconds (> 0 each). */
@@ -425,8 +354,8 @@ export interface LocalSettings {
   end_warning: number;
   /** What Esc does while a dialog, menu or list is open. */
   escape: EscapeMode;
-  /** Global shortcuts; at most two keys per action, no key twice, no fixed key (the backend refuses others). Esc is
-   * always panic (fixed); keys bound to `panic` come on top of it. */
+  /** The host's shortcuts for the actions the page carries out (`REMOTE_ACTIONS` in `src/keys.ts`). Esc is always
+   * panic (fixed); keys bound to `panic` come on top of it. */
   keys: KeyBinding[];
 }
 
@@ -511,105 +440,24 @@ export const SILENT_DEVICE = '@silent';
 export const DEFAULT_DEVICE = '@default';
 
 export interface CueInfo {
+  /** Seconds. */
   file_duration: number | null;
   /** Including loops, real time at the cue's rate; null if unknown or endless. */
   duration: number | null;
   missing: boolean;
-  case_mismatch: string | null;
-  /** Positions and fade times that do not fit the file (sound cues). */
-  timing: TimingWarning[];
   /** The file's length is still being read in the background; `file_duration` and `duration` follow. */
   probing: boolean;
-  /** The file is still being copied into the media folder (progress: `RuntimeState.imports`); not `missing` meanwhile, it plays once done. */
+  /** The file is still being copied into the media folder (a sound cue's progress: `RuntimeState.imports`); not
+   * `missing` meanwhile, it plays once done. */
   importing: boolean;
-  /** Volume plus normalization is above `level_limits.max_db`; the cue (or a playlist item) plays at the maximum. */
-  level_capped: boolean;
-  /** The volume is below `level_limits.min_db` without being set to silence (−120), so the cue is silent; e.g. after
-   * editing the show file by hand. */
-  level_silenced: boolean;
-  /** Further problems (worded by `lib/problems.ts`): values only a hand-edited show file has (negative times, pan out
-   * of range, unknown output), a hotkey or MIDI trigger that never fires (inside a group, fixed key, bound globally) or
-   * a release that does nothing, a file that is there but no audio, a start cue's `from` past a target's end or before
-   * its start (or on a target that is no sound cue), control-cue targets that act on nothing (none chosen, deleted, no
-   * previous entry, unknown output, "all"/output on a start cue, a deleted or unset stopwatch) and start cues starting
-   * themselves without a pre-wait, and position jumps a target cannot make (past its end, a mark it lacks, anything
-   * but a relative jump on a playlist). */
-  problems: Problem[];
+  /** Something keeps the cue from playing as set (a missing or unreadable file, times that do not fit it, a level beyond
+   * the limits, a trigger that never fires, …); what it is, the program on the host says. */
+  warning: boolean;
   /** Go-to cue: its target was deleted or moved into a group. Control cue: no target left (all deleted).
    * Stopwatch cue: its stopwatch was removed. Loop exit cue: its loop_exit `of` is no longer in its target (it then
    * waits for the first exit). */
   target_missing: boolean;
 }
-
-/** Playback clamps these on its own; they say what will sound different. */
-export type TimingIssue =
-  | { kind: 'start_past_end' }
-  | { kind: 'end_past_file' }
-  | { kind: 'vamp_empty'; index: number }
-  | { kind: 'vamp_before_start'; index: number }
-  | { kind: 'vamp_past_end'; index: number }
-  | { kind: 'vamp_overlap'; index: number; other: number }
-  | { kind: 'vamp_cut'; index: number }
-  | { kind: 'mark_outside'; index: number }
-  | { kind: 'mark_duplicate'; index: number }
-  | { kind: 'fade_in_too_long' }
-  | { kind: 'end_fade_too_long' }
-  | { kind: 'loop_overlap_cut' };
-
-/** `index`/`other` count from 0. */
-export type TimingWarning = TimingIssue;
-
-/** A time field a hand-edited show file can hold a negative value in. */
-export type TimeField =
-  | 'pre_wait'
-  | 'follow_time'
-  | 'start'
-  | 'fade_in'
-  | 'fade_out'
-  | 'gap'
-  | 'duration'
-  | 'fade_duration'
-  | 'start_from'
-  | 'crossfade'
-  | 'wait';
-
-/** A value only a hand-edited show file holds; `item`: of a playlist item's overrides (from 1). */
-export type ValueIssue =
-  | { kind: 'negative'; field: TimeField; item: number | null }
-  | { kind: 'pan_range'; item: number | null }
-  | { kind: 'rate_range'; item: number | null; min: number; max: number }
-  | { kind: 'transpose_range'; item: number | null; max: number }
-  | { kind: 'output_unknown'; output: string }
-  | { kind: 'next_item_only_playlist' };
-
-/** `time`, `end`, `start` in seconds; `index` of a mark from 1, `item` of a playlist from 1. */
-export type CueProblem =
-  | { kind: 'start_from_sound_only'; cue: CueName }
-  | { kind: 'start_from_after_end'; time: number; cue: CueName; end: number }
-  | { kind: 'start_from_before_start'; time: number; cue: CueName; start: number }
-  | { kind: 'no_stopwatch' }
-  | { kind: 'stopwatch_deleted' }
-  | { kind: 'target_deleted' }
-  | { kind: 'targets_deleted'; gone: number; total: number }
-  | { kind: 'no_previous' }
-  | { kind: 'start_needs_chosen' }
-  | { kind: 'output_missing'; output: string }
-  | { kind: 'starts_itself' }
-  | { kind: 'position_playlist'; cue: CueName }
-  | { kind: 'position_after_end'; time: number; cue: CueName; end: number }
-  | { kind: 'position_before_start'; time: number; cue: CueName; start: number }
-  | { kind: 'no_marks'; cue: CueName }
-  | { kind: 'mark_missing'; index: number; cue: CueName; count: number }
-  | { kind: 'hotkey_no_key' }
-  | { kind: 'hotkey_outside_main'; key: Chord }
-  | { kind: 'hotkey_reserved'; key: Chord }
-  | { kind: 'hotkey_taken_globally'; key: Chord; action: ControlAction }
-  | { kind: 'midi_outside_main' }
-  | { kind: 'midi_taken_globally'; action: ControlAction }
-  | { kind: 'release_ignored' }
-  | { kind: 'file_unreadable'; item: number | null; reason: Detail };
-
-export type Problem = ValueIssue | CueProblem;
 
 /** A setting a number is checked for. */
 export type CheckedSetting =
@@ -617,7 +465,7 @@ export type CheckedSetting =
 
 /**
  * Why a command failed (a command's rejection; `lib/errors.ts` words it), or a `Detail` of one. `error` fields that are
- * `string` hold a system's text.
+ * `string` hold a system's text, `path` only a file's name (the server leaves out its folder).
  */
 export type CommandError =
   // The app and its show thread
@@ -884,11 +732,9 @@ export interface ActiveState {
   loading: boolean;
 }
 
-/** A playlist item: `index` its position in the playing order (0-based, counted anew each pass), `file` its place
- * in `files` (0-based; differs from `index` when shuffled). */
+/** A playlist item: `index` its position in the playing order (0-based, counted anew each pass). */
 export interface ItemState {
   index: number;
-  file: number;
   count: number;
 }
 
@@ -951,11 +797,9 @@ export interface RuntimeState {
   go_rejected: number;
   /** Something is paused; the PAUSE ALL toggle then resumes. */
   any_paused: boolean;
-  /** GOs taken on the playhead cue if it has Repeat (`count` null = forever); null otherwise. */
-  repeat: { done: number; count: number | null } | null;
   following: FollowState[];
-  /** Files being copied into the media folder, in copy order; `file` is the stored path the cues use. */
-  imports: { file: string; progress: number }[];
+  /** Sound cues whose file is being copied into the media folder, 0…1. */
+  imports: { cue: CueId; progress: number }[];
   /** The show's stopwatches in its order, in whole seconds as shown (so the state changes only once a second while
    * one runs): `elapsed` since the last reset (rounded down), `remaining` a countdown's time left (rounded up, 0 for
    * the second it runs out, negative in overtime; null for one counting up). */

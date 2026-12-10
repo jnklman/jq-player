@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { Chord, CommandError, CueProblem, TimingIssue, ValueIssue } from './api';
+import type { Chord, CommandError } from './api';
 import { errorText, isCommandError } from './errors';
 import { setLanguage } from './i18n/index.svelte';
-import { problemText, timingText } from './problems';
 
 type Data<T extends { kind: string }> = { [K in T['kind']]: Omit<Extract<T, { kind: K }>, 'kind'> };
 
@@ -188,70 +187,14 @@ const errors: Data<CommandError> = {
   runner_no_midi_output: {},
 };
 
-const problems: Data<CueProblem> = {
-  start_from_sound_only: { cue },
-  start_from_after_end: { time: 3, cue, end: 2.2 },
-  start_from_before_start: { time: 0.5, cue, start: 1 },
-  no_stopwatch: {},
-  stopwatch_deleted: {},
-  target_deleted: {},
-  targets_deleted: { gone: 1, total: 2 },
-  no_previous: {},
-  start_needs_chosen: {},
-  output_missing: { output: 'weg' },
-  starts_itself: {},
-  position_playlist: { cue },
-  position_after_end: { time: 99, cue, end: 30 },
-  position_before_start: { time: 0.5, cue, start: 1 },
-  no_marks: { cue },
-  mark_missing: { index: 3, cue, count: 2 },
-  hotkey_no_key: {},
-  hotkey_outside_main: { key },
-  hotkey_reserved: { key },
-  hotkey_taken_globally: { key, action: 'stop_all' },
-  midi_outside_main: {},
-  midi_taken_globally: { action: 'go' },
-  release_ignored: {},
-  file_unreadable: { item: 2, reason: 'not audio' },
-};
-
-const values: Data<ValueIssue> = {
-  negative: { field: 'fade_duration', item: null },
-  pan_range: { item: 2 },
-  rate_range: { item: null, min: 50, max: 150 },
-  transpose_range: { item: null, max: 12 },
-  output_unknown: { output: 'gone' },
-  next_item_only_playlist: {},
-};
-
-const timings: Data<TimingIssue> = {
-  start_past_end: {},
-  end_past_file: {},
-  vamp_empty: { index: 0 },
-  vamp_before_start: { index: 1 },
-  vamp_past_end: { index: 2 },
-  vamp_overlap: { index: 3, other: 0 },
-  vamp_cut: { index: 4 },
-  mark_outside: { index: 5 },
-  mark_duplicate: { index: 6 },
-  fade_in_too_long: {},
-  end_fade_too_long: {},
-  loop_overlap_cut: {},
-};
-
 const all = <T>(data: Record<string, object>) => Object.entries(data).map(([kind, d]) => ({ kind, ...d }) as T);
 
 afterEach(() => setLanguage({ setting: 'en', resolved: 'en' }));
 
 describe('wording', () => {
-  it.each(['en', 'de'])('words every error, problem and timing issue with all its data (%s)', (language) => {
+  it.each(['en', 'de'])('words every error with all its data (%s)', (language) => {
     setLanguage({ setting: language, resolved: language });
-    const texts = [
-      ...all<CommandError>(errors).map(errorText),
-      ...all<CueProblem>(problems).map(problemText),
-      ...all<ValueIssue>(values).map(problemText),
-      ...all<TimingIssue>(timings).map(timingText),
-    ];
+    const texts = [...all<CommandError>(errors).map(errorText)];
     for (const text of texts) expect(text).not.toMatch(/[{}]|^$/);
   });
 
@@ -264,14 +207,6 @@ describe('wording', () => {
     expect(errorText({ kind: 'pair_missing', ...errors.pair_missing })).toBe(
       'Preview: channels 9/10 do not exist, “AG08” has 8 channels',
     );
-    expect(problemText({ kind: 'start_from_after_end', ...problems.start_from_after_end })).toBe(
-      'Start from 3.0 s is behind the end of cue 1 “Rain” (2.2 s) – the cue ends at once',
-    );
-    expect(problemText({ kind: 'pan_range', item: 2 })).toBe('Item 2: Pan is outside −1…+1 – will be limited');
-    expect(problemText({ kind: 'negative', field: 'pre_wait', item: null })).toBe('Pre-wait is negative – counts as 0');
-    expect(timingText({ kind: 'vamp_overlap', index: 3, other: 0 })).toBe('Vamp 4 overlaps vamp 1 – skipped');
-    setLanguage({ setting: 'de', resolved: 'de' });
-    expect(problemText({ kind: 'start_from_after_end', ...problems.start_from_after_end })).toContain('3,0 s');
   });
 
   it('words what the layers below say, nested ones too, and the program’s own devices', () => {

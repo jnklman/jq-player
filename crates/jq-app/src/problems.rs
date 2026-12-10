@@ -1,5 +1,5 @@
-//! What the backend finds wrong with a cue (`CueInfo::problems`, `timing`), worded as the remote page words it too
-//! (`remote/src/lib/problems.ts`), and the names of cues and actions in such texts.
+//! What the backend finds wrong with a cue (`CueInfo::problems`, `timing`), in words, and the names of cues and actions
+//! in such texts.
 
 use jq_backend::session::{CueProblem, Problem};
 use jq_core::CueName;

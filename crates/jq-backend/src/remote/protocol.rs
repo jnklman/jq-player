@@ -172,9 +172,29 @@ pub fn reply<T: Serialize>(id: u64, result: Result<T, Error>) -> String {
     let result = result.and_then(|value| serde_json::to_value(value).map_err(|e| Error::from(e.to_string())));
     match result {
         Ok(value) => serde_json::json!({ "type": "reply", "id": id, "ok": value }),
-        Err(error) => serde_json::json!({ "type": "reply", "id": id, "err": error }),
+        Err(error) => {
+            let mut error = serde_json::json!(error);
+            name_files(&mut error);
+            serde_json::json!({ "type": "reply", "id": id, "err": error })
+        }
     }
     .to_string()
+}
+
+/// Leaves of every `path` in an error, also in the error it was caused by,
+/// only the file's name: where it is on the host is no device's business.
+fn name_files(error: &mut serde_json::Value) {
+    let Some(fields) = error.as_object_mut() else { return };
+    for (key, value) in fields {
+        match value {
+            serde_json::Value::String(path) if key == "path" => {
+                if let Some(name) = path.rsplit(['/', '\\']).find(|part| !part.is_empty()) {
+                    *path = name.to_owned();
+                }
+            }
+            nested => name_files(nested),
+        }
+    }
 }
 
 pub const PING: &str = r#"{"type":"ping"}"#;
@@ -243,6 +263,27 @@ mod tests {
             Ok(Call::SetOwnKeys(None))
         );
         assert!(decode(Role::View, "set_own_keys", keys("go", "F1")).is_err());
+    }
+
+    #[test]
+    fn an_error_names_a_file_without_its_folder() {
+        use jq_i18n::Detail;
+        let file = |path: &str| Detail::MediaFile {
+            path: path.into(),
+            reason: Box::new(Detail::MediaFile {
+                path: "/home/op/b.wav".into(),
+                reason: Box::new(Detail::MediaCorrupt),
+            }),
+        };
+        for path in [r"C:\Users\op\a.wav", "/home/op/a.wav", "a.wav"] {
+            let frame = reply::<()>(1, Err(file(path).into()));
+            let parsed: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(
+                (&parsed["err"]["path"], &parsed["err"]["reason"]["path"]),
+                (&json!("a.wav"), &json!("b.wav"))
+            );
+            assert!(!frame.contains("op"), "{frame}");
+        }
     }
 
     #[test]

@@ -1,0 +1,506 @@
+//! What the remote page gets of the show and of its state: only what it
+//! shows, whatever the program's own [`ShowView`] and [`RuntimeState`] hold.
+//! So no paths (a file not even by name), no device names or addresses, no
+//! layout and no settings but the few the page goes by. Its types mirror
+//! these in `remote/src/lib/api.ts`.
+//!
+//! Every role gets the same: a device that only watches has the same panels,
+//! its buttons (with their keys and times) only do nothing.
+
+use std::collections::HashMap;
+
+use jq_core::keys::KeyBinding;
+use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
+use jq_show::{
+    Advance, CueId, CueKind, DevampMode, GroupMode, LevelLimits, LoopLevel, LoopMode, MscCommand, Output,
+    PauseAction, PositionTo, StartStopAction, Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
+};
+use serde::Serialize;
+
+use super::protocol::REMOTE_ACTIONS;
+use crate::backend::{self, RuntimeState};
+use crate::session::{self, ImportState, ShowView};
+
+/// The `show` event and the answer to `get_show`.
+#[derive(Serialize)]
+pub struct ShowEvent<'a> {
+    revision: u64,
+    /// `None` while no show is open.
+    view: Option<View<'a>>,
+}
+
+#[derive(Serialize)]
+struct View<'a> {
+    name: &'a str,
+    show: Show<'a>,
+    settings: Settings<'a>,
+    cue_info: HashMap<CueId, CueInfo>,
+}
+
+#[derive(Serialize)]
+struct Show<'a> {
+    outputs: &'a [Output],
+    level_limits: LevelLimits,
+    devices: Vec<Device<'a>>,
+    stopwatches: &'a [Stopwatch],
+    cues: Vec<Cue<'a>>,
+}
+
+/// A network device by its name; where it is stays here.
+#[derive(Serialize)]
+struct Device<'a> {
+    id: &'a str,
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+struct Settings<'a> {
+    fade_all: f64,
+    jump_back: f64,
+    jump_forward: f64,
+    jump_end: f64,
+    end_warning: f64,
+    escape: EscapeMode,
+    /// Those of [`REMOTE_ACTIONS`], the only ones the page carries out.
+    keys: Vec<&'a KeyBinding>,
+}
+
+#[derive(Serialize)]
+struct CueInfo {
+    file_duration: Option<f64>,
+    duration: Option<f64>,
+    missing: bool,
+    probing: bool,
+    importing: bool,
+    target_missing: bool,
+    /// Something keeps the cue from playing as set; what it is, the program
+    /// says.
+    warning: bool,
+}
+
+#[derive(Serialize)]
+struct Cue<'a> {
+    id: CueId,
+    number: &'a str,
+    title: &'a str,
+    script_ref: &'a str,
+    notes: &'a str,
+    color: Option<&'a str>,
+    advance: &'a Advance,
+    #[serde(flatten)]
+    kind: Kind<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Kind<'a> {
+    Sound {
+        /// It has no file yet.
+        placeholder: bool,
+        start: f64,
+        end: Option<f64>,
+        #[serde(rename = "loop")]
+        loop_mode: LoopMode,
+        vamps: &'a [Vamp],
+        fade_in: f64,
+        fade_out: f64,
+        end_fade: bool,
+        rate: f64,
+        transpose: f64,
+    },
+    Playlist {
+        /// How many.
+        items: usize,
+        fade_in: f64,
+        repeat: bool,
+        rate: f64,
+        transpose: f64,
+    },
+    Group {
+        mode: GroupMode,
+        cues: Vec<Cue<'a>>,
+    },
+    Wait {
+        duration: f64,
+    },
+    Osc {
+        device: Option<&'a str>,
+        /// Of the first message.
+        address: Option<&'a str>,
+    },
+    Midi {
+        messages: Vec<MidiMessage<'a>>,
+    },
+    #[serde(rename = "goto")]
+    GoTo {
+        target: Option<CueId>,
+        start: bool,
+    },
+    Scene,
+    StartStop {
+        targets: &'a Targets,
+        action: StartStopAction,
+        from: Option<f64>,
+    },
+    Pause {
+        targets: &'a Targets,
+        action: PauseAction,
+    },
+    Volume {
+        targets: &'a Targets,
+        action: VolumeAction,
+        volume_db: Option<f64>,
+        duration: Option<f64>,
+    },
+    Pan {
+        targets: &'a Targets,
+        pan: f64,
+        duration: f64,
+    },
+    Rate {
+        targets: &'a Targets,
+        rate: Option<f64>,
+        transpose: Option<f64>,
+        duration: f64,
+    },
+    Position {
+        targets: &'a Targets,
+        to: &'a PositionTo,
+    },
+    ExitLoop {
+        targets: &'a Targets,
+        mode: DevampMode,
+        level: LoopLevel,
+    },
+    Reset {
+        targets: &'a Targets,
+        duration: f64,
+    },
+    Stopwatch {
+        watch: Option<&'a str>,
+        action: StopwatchAction,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum MidiMessage<'a> {
+    ProgramChange { channel: u8, program: u8 },
+    ControlChange { channel: u8, controller: u8, value: u8 },
+    NoteOn { channel: u8, note: u8 },
+    NoteOff { channel: u8, note: u8 },
+    Msc { command: MscCommand, cue: &'a str },
+}
+
+impl<'a> ShowEvent<'a> {
+    pub fn of(event: &'a backend::ShowEvent) -> Self {
+        Self { revision: event.revision, view: event.view.as_deref().map(View::of) }
+    }
+}
+
+impl<'a> View<'a> {
+    fn of(view: &'a ShowView) -> Self {
+        Self {
+            name: &view.name,
+            show: Show::of(&view.show),
+            settings: Settings::of(&view.settings),
+            cue_info: view.cue_info.iter().map(|(id, info)| (*id, CueInfo::of(info))).collect(),
+        }
+    }
+}
+
+impl<'a> Show<'a> {
+    fn of(show: &'a jq_show::Show) -> Self {
+        Self {
+            outputs: &show.outputs,
+            level_limits: show.level_limits,
+            devices: show.devices.iter().map(|d| Device { id: &d.id, name: &d.name }).collect(),
+            stopwatches: &show.stopwatches,
+            cues: Cue::all(&show.cues),
+        }
+    }
+}
+
+impl<'a> Settings<'a> {
+    fn of(settings: &'a LocalSettings) -> Self {
+        Self {
+            fade_all: settings.fade_all,
+            jump_back: settings.jump_back,
+            jump_forward: settings.jump_forward,
+            jump_end: settings.jump_end,
+            end_warning: settings.end_warning,
+            escape: settings.escape,
+            keys: settings.keys.iter().filter(|key| REMOTE_ACTIONS.contains(&key.action)).collect(),
+        }
+    }
+}
+
+impl CueInfo {
+    fn of(info: &session::CueInfo) -> Self {
+        Self {
+            file_duration: info.file_duration,
+            duration: info.duration,
+            missing: info.missing,
+            probing: info.probing,
+            importing: info.importing,
+            target_missing: info.target_missing,
+            warning: info.missing
+                || !info.timing.is_empty()
+                || !info.problems.is_empty()
+                || info.case_mismatch.is_some()
+                || info.level_silenced
+                || info.level_capped,
+        }
+    }
+}
+
+impl<'a> Cue<'a> {
+    fn all(cues: &'a [jq_show::Cue]) -> Vec<Self> {
+        cues.iter().map(Self::of).collect()
+    }
+
+    fn of(cue: &'a jq_show::Cue) -> Self {
+        Self {
+            id: cue.id,
+            number: &cue.number,
+            title: &cue.title,
+            script_ref: &cue.script_ref,
+            notes: &cue.notes,
+            color: cue.color.as_deref(),
+            advance: &cue.advance,
+            kind: Kind::of(&cue.kind),
+        }
+    }
+}
+
+impl<'a> Kind<'a> {
+    fn of(kind: &'a CueKind) -> Self {
+        match kind {
+            CueKind::Sound(sound) => Self::Sound {
+                placeholder: sound.is_placeholder(),
+                start: sound.start,
+                end: sound.end,
+                loop_mode: sound.loop_mode,
+                vamps: &sound.vamps,
+                fade_in: sound.fade_in,
+                fade_out: sound.fade_out,
+                end_fade: sound.end_fade,
+                rate: sound.speed.rate,
+                transpose: sound.speed.transpose,
+            },
+            CueKind::Playlist(list) => Self::Playlist {
+                items: list.items.len(),
+                fade_in: list.fade_in,
+                repeat: list.repeat,
+                rate: list.speed.rate,
+                transpose: list.speed.transpose,
+            },
+            CueKind::Group(group) => Self::Group { mode: group.mode, cues: Cue::all(&group.cues) },
+            CueKind::Wait(wait) => Self::Wait { duration: wait.duration },
+            CueKind::Osc(osc) => Self::Osc {
+                device: osc.device.as_deref(),
+                address: osc.messages.first().map(|message| message.address.as_str()),
+            },
+            CueKind::Midi(midi) => {
+                Self::Midi { messages: midi.messages.iter().map(MidiMessage::of).collect() }
+            }
+            CueKind::GoTo(goto) => Self::GoTo { target: goto.target, start: goto.start },
+            CueKind::Scene(_) => Self::Scene,
+            CueKind::StartStop(cue) => {
+                Self::StartStop { targets: &cue.targets, action: cue.action, from: cue.from }
+            }
+            CueKind::Pause(cue) => Self::Pause { targets: &cue.targets, action: cue.action },
+            CueKind::Volume(cue) => Self::Volume {
+                targets: &cue.targets,
+                action: cue.action,
+                volume_db: cue.volume_db,
+                duration: cue.duration,
+            },
+            CueKind::Pan(cue) => Self::Pan { targets: &cue.targets, pan: cue.pan, duration: cue.duration },
+            CueKind::Rate(cue) => Self::Rate {
+                targets: &cue.targets,
+                rate: cue.rate,
+                transpose: cue.transpose,
+                duration: cue.duration,
+            },
+            CueKind::Position(cue) => Self::Position { targets: &cue.targets, to: &cue.to },
+            CueKind::ExitLoop(cue) => {
+                Self::ExitLoop { targets: &cue.targets, mode: cue.exit.mode, level: cue.exit.level }
+            }
+            CueKind::Reset(cue) => Self::Reset { targets: &cue.targets, duration: cue.duration },
+            CueKind::Stopwatch(cue) => Self::Stopwatch { watch: cue.watch.as_deref(), action: cue.action },
+        }
+    }
+}
+
+impl<'a> MidiMessage<'a> {
+    fn of(message: &'a jq_show::MidiMessage) -> Self {
+        use jq_show::MidiMessage as M;
+        match message {
+            M::ProgramChange { channel, program } => {
+                Self::ProgramChange { channel: *channel, program: *program }
+            }
+            M::ControlChange { channel, controller, value } => {
+                Self::ControlChange { channel: *channel, controller: *controller, value: *value }
+            }
+            M::NoteOn { channel, note, velocity: _ } => Self::NoteOn { channel: *channel, note: *note },
+            M::NoteOff { channel, note } => Self::NoteOff { channel: *channel, note: *note },
+            M::Msc { command, cue, device: _, list: _ } => Self::Msc { command: *command, cue },
+        }
+    }
+}
+
+/// The `state` event.
+#[derive(Serialize)]
+pub struct State<'a> {
+    playhead: Option<CueId>,
+    playhead_armed: bool,
+    go_rejected: u32,
+    any_paused: bool,
+    active: Vec<Active>,
+    waiting: &'a [WaitingState],
+    fading: Vec<Fading>,
+    gaps: Vec<Gap>,
+    following: &'a [FollowState],
+    stopwatches: &'a [StopwatchState],
+    /// The sound cues whose file is being copied.
+    imports: Vec<Import>,
+}
+
+#[derive(Serialize)]
+struct Active {
+    cue: CueId,
+    elapsed: f64,
+    remaining: Option<f64>,
+    progress: f32,
+    level_db: f32,
+    pan: f32,
+    rate: f32,
+    transpose: f32,
+    looping: bool,
+    item: Option<Item>,
+    has_next: bool,
+    pass: Option<PassState>,
+    loop_gap: Option<LoopGap>,
+    paused: bool,
+    loading: bool,
+}
+
+#[derive(Serialize)]
+struct Item {
+    index: usize,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct LoopGap {
+    remaining: f64,
+    progress: f32,
+}
+
+#[derive(Serialize)]
+struct Fading {
+    cue: CueId,
+    elapsed: f64,
+    remaining: f64,
+    progress: f32,
+    paused: bool,
+}
+
+#[derive(Serialize)]
+struct Gap {
+    cue: CueId,
+    remaining: f64,
+    next: Item,
+    paused: bool,
+}
+
+#[derive(Serialize)]
+struct Import {
+    cue: CueId,
+    /// 0…1.
+    progress: f32,
+}
+
+impl<'a> State<'a> {
+    /// `show`: the one the state is of.
+    pub fn of(state: &'a RuntimeState, show: &jq_show::Show) -> Self {
+        let run = &state.run;
+        Self {
+            playhead: run.playhead,
+            playhead_armed: state.playhead_armed,
+            go_rejected: run.go_rejected,
+            any_paused: run.any_paused,
+            active: run.active.iter().map(Active::of).collect(),
+            waiting: &run.waiting,
+            fading: run
+                .fading
+                .iter()
+                .map(|f| Fading {
+                    cue: f.cue,
+                    elapsed: f.elapsed,
+                    remaining: f.remaining,
+                    progress: f.progress,
+                    paused: f.paused,
+                })
+                .collect(),
+            gaps: run
+                .gaps
+                .iter()
+                .map(|g| Gap {
+                    cue: g.cue,
+                    remaining: g.remaining,
+                    next: Item::of(&g.next),
+                    paused: g.paused,
+                })
+                .collect(),
+            following: &run.following,
+            stopwatches: &run.stopwatches,
+            imports: imports(&state.imports, show),
+        }
+    }
+}
+
+/// The copies by the sound cues that wait for them.
+fn imports(copies: &[ImportState], show: &jq_show::Show) -> Vec<Import> {
+    if copies.is_empty() {
+        return Vec::new();
+    }
+    let copied = |cue: &jq_show::Cue| {
+        let CueKind::Sound(sound) = &cue.kind else { return None };
+        let copy = copies.iter().find(|copy| copy.file == sound.file)?;
+        Some(Import { cue: cue.id, progress: copy.progress })
+    };
+    show.all().into_iter().filter_map(copied).collect()
+}
+
+impl Active {
+    fn of(active: &jq_core::ActiveState) -> Self {
+        Self {
+            cue: active.cue,
+            elapsed: active.elapsed,
+            remaining: active.remaining,
+            progress: active.progress,
+            level_db: active.level_db,
+            pan: active.pan,
+            rate: active.rate,
+            transpose: active.transpose,
+            looping: active.looping,
+            item: active.item.as_ref().map(Item::of),
+            has_next: active.has_next,
+            pass: active.pass,
+            loop_gap: active.loop_gap.map(|g| LoopGap { remaining: g.remaining, progress: g.progress }),
+            paused: active.paused,
+            loading: active.loading,
+        }
+    }
+}
+
+impl Item {
+    fn of(item: &jq_core::ItemState) -> Self {
+        Self { index: item.index, count: item.count }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -27,8 +27,8 @@
   problems and timing issues in `CueInfo` (→ `crates/jq-app/src/problems.rs`). The layers below (audio, engine, media,
   MIDI, OSC, playback, paths) report a `jq_i18n::Detail` (an enum: a variant per kind with its data, `Detail::text` for
   a system's error text), worded by `detail_text` in `errors.rs`; never turn one into text with `to_string`/`format!`
-  for the UI (their `Display` is for logs). The remote page words what reaches it (command errors, problems) the same
-  way in `remote/src/lib/errors.ts` and `problems.ts`. The program's own device names are
+  for the UI (their `Display` is for logs). The remote page words the command errors that reach it the same
+  way in `remote/src/lib/errors.ts`; of a cue's problems it only gets that there are some. The program's own device names are
   `SILENT_DEVICE`/`DEFAULT_DEVICE`. Backend `t!` is left only for what the UI never words (the OS, e.g. the
   keep-awake reason) or is stored data (default cue titles).
   English is the fallback. The setting `LocalSettings.language` (`auto`/`en`/`de`) lives in the config file. New
@@ -40,7 +40,7 @@
   `Reply<T>`), never JSON: that is only for files, the web remote, the stored layout and library presets.
 - Division of labour: core/backend/engine (Rust) is mostly Claude's, the remote page (`remote/src`) mostly the
   user's. What the page and the remote server exchange is `remote/src/lib/api.ts` (only what the page uses); every
-  change to the remote's commands, events or the serde types it reads must be reflected there.
+  change to the remote's commands, events or `crates/jq-backend/src/remote/view.rs` must be reflected there.
 - Remote page styling exclusively with Tailwind CSS v4 (utility classes in the markup, no `<style>` blocks).
   Colours/fonts as theme tokens in `remote/src/styles.css` (`@theme`, the same palette as jq-app's `theme.rs`), class
   sets used more than once in `remote/src/lib/ui.ts`.
@@ -102,7 +102,10 @@
   and how long one may do nothing; a full server ends the one that matters least, never that of a device that still
   answers. The token is an HttpOnly cookie, WebSocket and join
   check `Origin`. The page reaches the backend only through `lib/transport.ts` (its `socket.ts`, put in place with
-  `useTransport`; tests put the fake backend there). Buttons take `disabled={!canControl()}`. A device's own preview
+  `useTransport`; tests put the fake backend there). Buttons take `disabled={!canControl()}`. What devices get of the show and
+  its state is a view of its own (`view.rs`: structs with only what the page shows, the same for every role): no paths,
+  file or audio/MIDI device names, addresses or other settings. A field is added only if the page shows it, also in
+  `api.ts` and in the field lists of `view/tests.rs`; an error names a file without its folder. A device's own preview
   (`render.rs`): the show thread only says how the cue sounds (`PreviewSound`, the same as the host's preview); a
   thread of the server opens the file itself, renders it with an offline engine into a WAV file (cache folder,
   `remote-previews`) and serves it (`/media/<id>.wav`, ranges) while rendering. In a development build the server

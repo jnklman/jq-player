@@ -11,7 +11,7 @@
   import { api, type Cue, type CueId } from './lib/api';
   import { typeColors, typeLabel } from './lib/control';
   import { isPlaceholder } from './lib/cue';
-  import { chainArrow, cueStatus, cueWarnings, rowRunning } from './lib/cueStatus';
+  import { chainArrow, cueStatus, rowRunning } from './lib/cueStatus';
   import { t } from './lib/i18n/index.svelte';
   import { plainText } from './lib/richText';
   import { attempt, canControl, cueById, cues, isRunning, ui } from './lib/store.svelte';
@@ -131,7 +131,6 @@
       {:else}
         {@const status = cueStatus(cue, isRunning(cue))}
         {@const arrow = chainArrow(cue, list[index + 1])}
-        {@const warnings = cueWarnings(cue)}
         <button
           type="button"
           class={rowClass(cue, index)}
@@ -147,7 +146,7 @@
             </span>
             <span class="shrink-0 font-mono font-semibold">{cue.number}</span>
             <span class="min-w-0 grow truncate font-medium">{cue.title || t('group.untitled')}</span>
-            {#if warnings.length}<Warning class="size-3.5 shrink-0 text-stop-soft" />{/if}
+            {#if ui.view?.cue_info[cue.id]?.warning}<Warning class="size-3.5 shrink-0 text-stop-soft" />{/if}
             <span class="shrink-0 text-xs font-semibold {typeColors[cue.type]}">{typeLabel(cue)}</span>
           </span>
           <span class="mt-0.5 flex min-w-0 items-center gap-2 pl-6 text-xs text-fg-2">

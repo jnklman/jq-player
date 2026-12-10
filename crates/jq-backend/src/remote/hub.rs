@@ -9,8 +9,8 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::watch;
 
-use super::protocol;
-use crate::backend::{EVENT_SHOW, EVENT_STATE};
+use super::{protocol, view};
+use crate::backend::{EVENT_SHOW, EVENT_STATE, RuntimeState, ShowEvent};
 use crate::language::EVENT_LANGUAGE_CHANGED;
 
 /// The latest frame of one event kind; `None` until one came while a client
@@ -35,14 +35,14 @@ impl Default for Hub {
 }
 
 impl Hub {
-    /// The runtime state (up to 20 times a second).
-    pub fn state(&self, state: &impl Serialize) {
-        feed(&self.0.state, EVENT_STATE, || serde_json::to_string(state).ok());
+    /// The runtime state of `show` (up to 20 times a second).
+    pub fn state(&self, state: &RuntimeState, show: &jq_show::Show) {
+        feed(&self.0.state, EVENT_STATE, || serde_json::to_string(&view::State::of(state, show)).ok());
     }
 
     /// The show view with its revision.
-    pub fn show(&self, event: &impl Serialize) {
-        feed(&self.0.show, EVENT_SHOW, || serde_json::to_string(event).ok());
+    pub fn show(&self, event: &ShowEvent) {
+        feed(&self.0.show, EVENT_SHOW, || serde_json::to_string(&view::ShowEvent::of(event)).ok());
     }
 
     pub fn language(&self, info: &impl Serialize) {
@@ -79,16 +79,9 @@ mod tests {
 
     #[test]
     fn nothing_is_serialized_without_listeners() {
-        struct Panics;
-        impl Serialize for Panics {
-            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
-                panic!("serialized without a listener");
-            }
-        }
-        let hub = Hub::default();
-        hub.state(&Panics);
-        hub.show(&Panics);
-        assert!(hub.subscribe().state.borrow().is_none());
+        let sender = watch::Sender::new(None);
+        feed(&sender, EVENT_STATE, || panic!("serialized without a listener"));
+        assert!(sender.borrow().is_none());
     }
 
     #[test]
@@ -96,21 +89,21 @@ mod tests {
         let hub = Hub::default();
         let mut feeds = hub.subscribe();
         for n in 0..100 {
-            hub.state(&serde_json::json!({ "n": n }));
+            hub.language(&serde_json::json!({ "n": n }));
         }
-        assert!(feeds.state.has_changed().unwrap());
-        let frame = feeds.state.borrow_and_update().clone().unwrap();
-        assert_eq!(&*frame, r#"{"type":"event","name":"state","payload":{"n":99}}"#);
-        assert!(!feeds.state.has_changed().unwrap(), "the 99 before it are gone");
+        assert!(feeds.language.has_changed().unwrap());
+        let frame = feeds.language.borrow_and_update().clone().unwrap();
+        assert_eq!(&*frame, r#"{"type":"event","name":"language_changed","payload":{"n":99}}"#);
+        assert!(!feeds.language.has_changed().unwrap(), "the 99 before it are gone");
     }
 
     #[test]
     fn a_frame_from_before_the_last_listener_left_is_dropped() {
         let hub = Hub::default();
         let feeds = hub.subscribe();
-        hub.state(&1);
+        hub.language(&1);
         drop(feeds);
-        hub.state(&2);
-        assert!(hub.subscribe().state.borrow().is_none());
+        hub.language(&2);
+        assert!(hub.subscribe().language.borrow().is_none());
     }
 }

@@ -14,7 +14,6 @@ use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
 use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, StopwatchAction};
-use serde::Serialize;
 
 use crate::channel::Backend;
 use crate::error::{AppError, Error};
@@ -26,8 +25,8 @@ use crate::save_as::Prepared;
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView, UsedMedia};
 use crate::writer::{Key, Writer};
 
-/// The web remote's events (`remote::Hub`), read by the page in `remote/src/lib/api.ts`. The program gets the same data
-/// through its [`EventSink`], as it is.
+/// The web remote's events (`remote::Hub`): what the page shows of the data the program gets through its [`EventSink`]
+/// as it is (`remote::view`).
 pub const EVENT_STATE: &str = "state";
 pub const EVENT_SHOW: &str = "show";
 
@@ -187,9 +186,8 @@ pub struct CloseCheck {
 }
 
 /// The runner's state and what else changes by itself; sent whenever it changed, up to 20 times a second.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeState {
-    #[serde(flatten)]
     pub run: State,
     /// GO on the playhead cue starts without disk access.
     pub playhead_armed: bool,
@@ -201,7 +199,7 @@ pub struct RuntimeState {
 
 /// The show view with its number, so a window can tell which of two views is
 /// newer and a caller can wait for the view its command caused.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct ShowEvent {
     pub revision: u64,
     /// `None` while no show is open.
@@ -328,7 +326,7 @@ fn run<S: EventSink>(
                     last_state = now;
                     let state = runtime_state(s, now);
                     if sent_state.as_ref() != Some(&state) {
-                        emit_state(&out, &state);
+                        emit_state(&out, s, &state);
                         sent_state = Some(state);
                     }
                 }
@@ -427,7 +425,7 @@ fn handle<S: EventSink>(
         Request::View(reply) => {
             // The UI asks on start (also after a reload), the state comes with it.
             if let Some(s) = session {
-                emit_state(out, &runtime_state(s, Instant::now()));
+                emit_state(out, s, &runtime_state(s, Instant::now()));
             }
             // Numbered like the last `show` event: a window takes whichever of the two is newer.
             let _ = reply.send(Ok(show_event(revision(), session)));
@@ -701,7 +699,7 @@ fn show_event(revision: u64, session: &Option<Session>) -> ShowEvent {
 /// view too.
 fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
     if let Some(s) = session {
-        emit_state(out, &runtime_state(s, Instant::now()));
+        emit_state(out, s, &runtime_state(s, Instant::now()));
     }
     let next = revision() + 1;
     let event = show_event(next, session);
@@ -712,9 +710,9 @@ fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
 }
 
 /// The runtime state to the program and to the remote clients.
-fn emit_state<S: EventSink>(out: &Out<S>, state: &RuntimeState) {
+fn emit_state<S: EventSink>(out: &Out<S>, session: &Session, state: &RuntimeState) {
     out.sink.state(state);
-    out.services.hub.state(state);
+    out.services.hub.state(state, session.show());
 }
 
 #[cfg(test)]
@@ -821,21 +819,5 @@ mod tests {
         assert!(!every.due(start + POLL), "not again on the next tick");
         assert!(!every.due(start + INTERNAL_ERROR_INTERVAL / 2));
         assert!(every.due(start + INTERNAL_ERROR_INTERVAL));
-    }
-
-    /// What the remote page reads (`ShowEvent` and `RuntimeState` in its `lib/api.ts`).
-    #[test]
-    fn events_are_sent_to_the_remote_as_one_object() {
-        let view = ShowView { name: "Show".into(), ..ShowView::default() };
-        let sent = serde_json::to_value(ShowEvent { revision: 7, view: Some(Box::new(view)) }).unwrap();
-        assert_eq!((&sent["revision"], &sent["view"]["name"]), (&7.into(), &"Show".into()));
-        let none = serde_json::to_string(&ShowEvent { revision: 8, view: None }).unwrap();
-        assert_eq!(none, r#"{"revision":8,"view":null}"#, "no show: the view is null");
-
-        let silent = jq_core::ActiveState::default();
-        let run = State { active: vec![silent], ..State::default() };
-        let sent = serde_json::to_value(RuntimeState { run, ..RuntimeState::default() }).unwrap();
-        assert_eq!(sent["searching"], false);
-        assert_eq!(sent["active"][0]["level_db"], serde_json::Value::Null, "next to it, silence as null");
     }
 }

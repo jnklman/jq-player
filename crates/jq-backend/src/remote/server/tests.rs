@@ -9,7 +9,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
 
 use super::*;
-use crate::backend::ShowEvent;
+use crate::backend::{RuntimeState, ShowEvent};
+use crate::session::ShowView;
 
 /// A server with a fake show thread, which answers `get_show`, says a
 /// preview plays the file at [`preview_file`] and passes on the actions it
@@ -51,7 +52,12 @@ fn limited(limits: Limits) -> Fixture {
         for request in rx {
             match request {
                 Request::View(reply) => {
-                    let _ = reply.send(Ok(ShowEvent { revision: 1, view: None }));
+                    let view = ShowView {
+                        name: "Show".into(),
+                        path: "/secret/show.jqshow".into(),
+                        ..ShowView::default()
+                    };
+                    let _ = reply.send(Ok(ShowEvent { revision: 1, view: Some(Box::new(view)) }));
                 }
                 Request::Action(action) => {
                     let _ = seen.send(action);
@@ -198,8 +204,9 @@ async fn a_device_is_let_in_to_watch_then_to_operate_then_removed() {
     f.registry.set_role(&id, Role::View).unwrap();
     assert_eq!(next(&mut socket).await, serde_json::json!({ "type": "role", "role": "view" }));
     let reply = call(&mut socket, 2, "get_show", serde_json::json!({})).await;
-    assert_eq!(reply["ok"], serde_json::json!({ "revision": 1, "view": null }));
-    f.hub.state(&serde_json::json!({ "playhead": null }));
+    assert_eq!((&reply["ok"]["revision"], &reply["ok"]["view"]["name"]), (&1.into(), &"Show".into()));
+    assert!(!reply.to_string().contains("secret"), "only what the page shows: {reply}");
+    f.hub.state(&RuntimeState::default(), &jq_show::Show::default());
     let event = next(&mut socket).await;
     assert_eq!((&event["name"], &event["payload"]["playhead"]), (&"state".into(), &serde_json::Value::Null));
     let go = serde_json::json!({ "action": { "action": "go" } });

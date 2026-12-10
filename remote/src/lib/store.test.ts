@@ -76,7 +76,7 @@ describe('language', () => {
 });
 
 describe('cue lookup', () => {
-  const show = () => [sound('a'), group('g', [wait('g1'), sound('g2'), wait('g3')]), wait('w'), playlist('p', ['x'])];
+  const show = () => [sound('a'), group('g', [wait('g1'), sound('g2'), wait('g3')]), wait('w'), playlist('p', 1)];
 
   it('finds the previous cue that control cues can act on', async () => {
     await loadShow(view(show()));
@@ -90,16 +90,16 @@ describe('cue lookup', () => {
     const state = runtime({
       active: [active('a')],
       fading: [{ cue: 'w', elapsed: 1, remaining: 1, progress: 0.5, paused: false }],
-      gaps: [{ cue: 'p', remaining: 2, next: { index: 1, file: 1, count: 2 }, paused: false }],
+      gaps: [{ cue: 'p', remaining: 2, next: { index: 1, count: 2 }, paused: false }],
       waiting: [{ cue: 'g1', remaining: 3, paused: false, root: 'g1' }],
-      imports: [{ file: 'x.wav', progress: 0.4 }],
+      imports: [{ cue: 'g2', progress: 0.4 }],
     });
     await loadShow(view(show()), state);
     expect(activeFor('a')?.elapsed).toBe(10);
     expect(fadingFor('w')?.progress).toBe(0.5);
     expect(gapFor('p')?.remaining).toBe(2);
     expect(waitingFor('g1')).toBe(3);
-    expect(importFor('x.wav')).toBe(0.4);
+    expect(importFor('g2')).toBe(0.4);
     expect(isRunning(cueById('g')!)).toBe(true);
     expect(isRunning(cueById('g2')!)).toBe(false);
   });

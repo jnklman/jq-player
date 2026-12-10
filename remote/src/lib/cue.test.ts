@@ -41,7 +41,7 @@ describe('labels', () => {
 
 describe('links', () => {
   it('tells placeholders', () => {
-    expect(isPlaceholder(sound('s', { file: '' }))).toBe(true);
+    expect(isPlaceholder(sound('s', { placeholder: true }))).toBe(true);
     expect(isPlaceholder(sound('s'))).toBe(false);
     expect(isPlaceholder(wait('w'))).toBe(false);
   });

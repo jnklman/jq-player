@@ -1,13 +1,7 @@
-// Rate, pitch and transposition of sound and playlist cues (M6): defaults,
-// limits and how they are shown.
+// Rate and transposition of sound and playlist cues as they are shown.
 
 import type { SpeedFields } from './api';
 import { fmtNumber, t } from './i18n/index.svelte';
-
-/** The speed fields with their defaults filled in (the backend leaves defaults out). */
-export function speedOf(cue: SpeedFields): Required<SpeedFields> {
-  return { rate: cue.rate ?? 100, preserve_pitch: cue.preserve_pitch ?? true, transpose: cue.transpose ?? 0 };
-}
 
 /** "80 %", "102,5 %". */
 export function rateLabel(rate: number): string {
@@ -24,8 +18,7 @@ export function transposeLabel(semitones: number): string {
 
 /** Short summary for the cue list: "80 %", "+3 HT", "80 % · +3 HT"; empty at the original speed and pitch. */
 export function speedSummary(cue: SpeedFields): string {
-  const s = speedOf(cue);
-  return [s.rate !== 100 ? rateLabel(s.rate) : null, s.transpose !== 0 ? transposeLabel(s.transpose) : null]
+  return [cue.rate !== 100 ? rateLabel(cue.rate) : null, cue.transpose !== 0 ? transposeLabel(cue.transpose) : null]
     .filter((part) => part !== null)
     .join(' · ');
 }

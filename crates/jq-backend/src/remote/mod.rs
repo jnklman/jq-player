@@ -6,6 +6,7 @@
 //! - [`server`]: web page, join request and WebSocket, on a thread of its own.
 //! - [`connections`]: how many connections it keeps, and for how long.
 //! - [`protocol`]: the frames, and which role may call what.
+//! - [`view`]: what the clients get of the show and its state.
 //! - [`clients`]: the devices and their roles; kept in `remote-clients.json`.
 
 pub mod clients;
@@ -14,6 +15,7 @@ pub mod hub;
 pub mod protocol;
 pub mod render;
 pub mod server;
+pub mod view;
 
 use std::sync::Arc;
 

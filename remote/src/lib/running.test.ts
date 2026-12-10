@@ -12,7 +12,7 @@ describe('runningList', () => {
     const list = runningList(
       runtime({
         active: [active('a'), active('b')],
-        gaps: [{ cue: 'p', remaining: 1, next: { index: 1, file: 1, count: 2 }, paused: false }],
+        gaps: [{ cue: 'p', remaining: 1, next: { index: 1, count: 2 }, paused: false }],
         waiting: [
           { cue: 'a2', remaining: 1, paused: false, root: 'a' },
           { cue: 'own', remaining: 2, paused: false, root: 'own' },

@@ -29,5 +29,5 @@ export function loopLabel(cue: Cue | undefined): string {
 
 /** A sound cue without a file yet. */
 export function isPlaceholder(cue: Cue | null | undefined): boolean {
-  return cue?.type === 'sound' && cue.file === '';
+  return cue?.type === 'sound' && cue.placeholder;
 }

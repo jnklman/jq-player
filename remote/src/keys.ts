@@ -29,9 +29,10 @@ export const KEYS_PER_ACTION = 2;
 const isRemoteAction = (action: ControlAction): action is RemoteAction =>
   (REMOTE_ACTIONS as readonly ControlAction[]).includes(action);
 
-/** The host's keys of the actions the remote page carries out: where the device's own keys start from. */
+/** The host's keys of the actions the remote page carries out (it sends no others): where the device's own keys start
+ * from. */
 export function hostKeys(): KeyBinding[] {
-  return (ui.view?.settings.keys ?? []).filter((binding) => isRemoteAction(binding.action));
+  return ui.view?.settings.keys ?? [];
 }
 
 /** The keys of `action` in `keys`, in their order. */

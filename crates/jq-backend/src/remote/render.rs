@@ -108,9 +108,9 @@ impl Render {
     fn new(client: &str, frames: usize, dir: &Path, reports: Reports) -> Result<Self, String> {
         let id = super::clients::random_hex(16);
         let path = dir.join(format!("{id}.wav"));
-        let failed = |e: std::io::Error| format!("{}: {e}", path.display());
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        std::fs::write(&path, wav_header(frames)).map_err(failed)?;
+        // The device hears of a failure, not where the file is.
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::write(&path, wav_header(frames)).map_err(|e| e.to_string())?;
         Ok(Self {
             id,
             client: client.to_owned(),

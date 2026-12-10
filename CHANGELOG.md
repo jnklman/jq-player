@@ -37,6 +37,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The web remote keeps a limited number of connections open and closes those of devices that are gone, so nothing on the
   network can use up what the show needs. A phone that was locked or lost its Wi-Fi reconnects at once when it is
   used again.
+- Devices on the web remote only get what their page shows of a show: no file names or folders, no names of audio and
+  MIDI devices, no network addresses and no other settings of this computer. Errors name a file without its folder.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
 - Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;
   before, the change went on to its end. A fade-out stopped this way leaves the sound playing at the level reached.

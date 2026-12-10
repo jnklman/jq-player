@@ -26,6 +26,7 @@ use super::connections::{Gate, Limits, Peer};
 use super::hub::{Frame, Hub};
 use super::protocol::{self, Call, ClientMessage, Role};
 use super::render::{Previews, Progress};
+use super::view;
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::error::{AppError, Error};
@@ -508,7 +509,10 @@ fn call(
         }
         Call::GetShow => {
             let backend = shared.backend.clone();
-            reply_later(id, replies, move || backend.ask_blocking(Request::View, REPLY_TIMEOUT));
+            reply_later(id, replies, move || {
+                let event = backend.ask_blocking(Request::View, REPLY_TIMEOUT)?;
+                serde_json::to_value(view::ShowEvent::of(&event)).map_err(|e| e.to_string().into())
+            });
             None
         }
     }

@@ -21,7 +21,7 @@ describe('types', () => {
     for (const kind of ['exit_loop', 'reset', 'pause', 'pan', 'rate', 'position'] as const) {
       expect(typeLabel(control(kind, kind))).not.toBe('');
     }
-    for (const cue of [playlist('p', []), wait('w'), group('g', []), scene('s')]) {
+    for (const cue of [playlist('p', 0), wait('w'), group('g', []), scene('s')]) {
       expect(typeLabel(cue)).not.toBe('');
     }
   });

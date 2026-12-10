@@ -1,15 +1,13 @@
 // What the cue list shows of a cue besides its fields: the status column
-// (running time, countdowns, duration, target), warnings, chain arrows and
-// the repeat count.
+// (running time, countdowns, duration, target) and chain arrows.
 
 import { advanceBadge, effectiveAt } from './advance';
 import type { Cue } from './api';
 import { controlStatus, isControl } from './control';
 import { isPlaceholder, loopLabel, passLabel } from './cue';
-import { fmtDb, fmtRunning, fmtSecs, fmtTime, nearEnd } from './format';
+import { fmtRunning, fmtSecs, fmtTime, nearEnd } from './format';
 import { t } from './i18n/index.svelte';
 import { midiSummary } from './midi';
-import { problemText, timingText } from './problems';
 import { speedSummary } from './speed';
 import { activeFor, allCues, cues, fadingFor, gapFor, importFor, isRunning, previousOf, ui } from './store.svelte';
 
@@ -105,7 +103,7 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
       if (isPlaceholder(cue)) return { text: t('status.no_file'), info: t('status.placeholder') };
       if (info?.missing) return { text: t('status.file_missing'), bad: true };
       if (info?.importing) {
-        const progress = importFor(cue.file) ?? 0;
+        const progress = importFor(cue.id) ?? 0;
         return { text: t('status.copying'), info: `${Math.round(progress * 100)} %`, progress, copying: true };
       }
       const speed = speedSummary(cue) || undefined;
@@ -125,7 +123,7 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
     case 'playlist': {
       if (info?.missing) return { text: t('status.file_missing'), bad: true };
       const speed = speedSummary(cue);
-      const titles = `${t('status.items', { count: cue.items.length })}${speed ? ` · ${speed}` : ''}`;
+      const titles = `${t('status.items', { count: cue.items })}${speed ? ` · ${speed}` : ''}`;
       if (info?.importing) return { text: t('status.copying'), info: titles };
       const length = info?.duration != null ? fmtTime(info.duration) : info?.probing ? '…' : '—';
       return { text: cue.repeat ? '∞' : length, info: titles };
@@ -137,7 +135,7 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
     case 'osc': {
       const device = view.show.devices.find((other) => other.id === cue.device);
       if (!device) return { text: t('status.no_device'), bad: true };
-      return { text: `→ ${device.name} · ${cue.messages[0]?.address ?? '–'}` };
+      return { text: `→ ${device.name} · ${cue.address ?? '–'}` };
     }
     case 'goto': {
       // The target instead of an arrow, so the list stays calm.
@@ -155,29 +153,6 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
   }
   if (isControl(cue)) return controlStatus(cue, previousOf(cue.id), allCues(), view.show, !!info?.target_missing);
   return { text: '' };
-}
-
-/**
- * What the cue cannot play as set: a missing or unreadable file, its level
- * against the show's limits, positions and fade times against the file, the
- * file name's case against the disk, hand-edited values.
- */
-export function cueWarnings(cue: Cue): string[] {
-  const info = ui.view?.cue_info[cue.id];
-  const limits = ui.view?.show.level_limits;
-  if (!info || !limits) return [];
-  const warnings = (info.timing ?? []).map(timingText);
-  if (info.missing) {
-    warnings.unshift(cue.type === 'group' ? t('status.warn.group_file_missing') : t('status.file_missing'));
-  }
-  warnings.push(...(info.problems ?? []).map(problemText));
-  if (info.case_mismatch) warnings.push(t('inspector.notice.case_mismatch', { name: info.case_mismatch }));
-  if (info.level_silenced) warnings.push(t('status.warn.level_silenced', { level: fmtDb(limits.min_db) }));
-  if (info.level_capped) {
-    const key = cue.type === 'playlist' ? 'status.warn.level_capped_items' : 'status.warn.level_capped';
-    warnings.push(t(key, { level: fmtDb(limits.max_db) }));
-  }
-  return warnings;
 }
 
 /** The label of the chain arrow from `cue` to `next`, if it starts that one by itself; null without an arrow. */

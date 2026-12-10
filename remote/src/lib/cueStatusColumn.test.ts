@@ -1,10 +1,10 @@
-// The status column for each cue type, warnings and badges (see also cueStatus.test.ts).
+// The status column for each cue type (see also cueStatus.test.ts).
 
 import { describe, expect, it } from 'vitest';
 
 import { active, control, goto, group, info, playlist, runtime, sound, view, wait } from '../test/fixtures';
 import type { Cue, CueInfo, RuntimeState, ShowView } from './api';
-import { cueStatus, cueWarnings, rowRunning } from './cueStatus';
+import { cueStatus, rowRunning } from './cueStatus';
 import { ui } from './store.svelte';
 
 function showing(cues: Cue[], infos: Record<string, Partial<CueInfo>> = {}, extra: Partial<ShowView> = {}) {
@@ -26,7 +26,7 @@ describe('a running cue', () => {
     expect(at({ remaining: 5 }).warn).toBe(true);
     expect(at({ paused: true })).toMatchObject({ info: 'Paused', paused: true });
     expect(at({ loading: true }).info).toBe('loading');
-    expect(at({ item: { index: 1, file: 0, count: 3 } }).info).toBe('2/3');
+    expect(at({ item: { index: 1, count: 3 } }).info).toBe('2/3');
     expect(at({ pass: { pass: 2, count: 4, vamp: null } }).info).toBe('Loop 2/4');
     expect(at({ looping: true })).toMatchObject({ info: 'Loop', vamp: true });
     // Between two loop passes the bar shows the silence.
@@ -41,9 +41,9 @@ describe('a running cue', () => {
     showing([s]);
     ui.runtime = runtime({ fading: [{ cue: 's', elapsed: 1, remaining: 2, progress: 0.3, paused: true }] });
     expect(cueStatus(s)).toMatchObject({ text: '1.0 s / −2.0 s', info: 'Paused', progress: 0.3 });
-    ui.runtime = runtime({ gaps: [{ cue: 's', remaining: 2, next: { index: 2, file: 2, count: 4 }, paused: false }] });
+    ui.runtime = runtime({ gaps: [{ cue: 's', remaining: 2, next: { index: 2, count: 4 }, paused: false }] });
     expect(cueStatus(s)).toMatchObject({ text: 'Gap 2.0 s', info: '3/4' });
-    ui.runtime = runtime({ gaps: [{ cue: 's', remaining: 2, next: { index: 2, file: 2, count: 4 }, paused: true }] });
+    ui.runtime = runtime({ gaps: [{ cue: 's', remaining: 2, next: { index: 2, count: 4 }, paused: true }] });
     expect(cueStatus(s).info).toBe('Paused');
     ui.runtime = runtime({ waiting: [{ cue: 's', remaining: 1.5, paused: false, root: 's' }] });
     expect(cueStatus(s)).toMatchObject({ text: 'Pre-wait 1.5 s', info: undefined });
@@ -70,7 +70,7 @@ describe('a resting cue', () => {
   it('shows a sound cue by its file', () => {
     const cues = [
       sound('ok', { rate: 80 }),
-      sound('p', { file: '' }),
+      sound('p', { placeholder: true }),
       sound('gone'),
       sound('copy'),
       sound('loop', { loop: 'forever', transpose: 2 }),
@@ -84,7 +84,7 @@ describe('a resting cue', () => {
       probe: { duration: null, probing: true },
       unknown: { duration: null },
     });
-    ui.runtime = runtime({ imports: [{ file: 'copy.wav', progress: 0.25 }] });
+    ui.runtime = runtime({ imports: [{ cue: 'copy', progress: 0.25 }] });
     const status = Object.fromEntries(cues.map((cue) => [cue.id, cueStatus(cue, false)]));
     expect(status.ok).toEqual({ text: '1:00', info: '80 %' });
     expect(status.p).toEqual({ text: 'no file', info: 'Placeholder' });
@@ -102,7 +102,7 @@ describe('a resting cue', () => {
   });
 
   it('shows waits, groups and playlists', () => {
-    const list = playlist('p', ['a', 'b'], { rate: 90 });
+    const list = playlist('p', 2, { rate: 90 });
     const g = group('g', [wait('w1'), wait('w2')], { mode: 'sequence' });
     showing([wait('w', { duration: 2.5 }), g, list]);
     expect(cueStatus(wait('w', { duration: 2.5 }))).toEqual({ text: '2.5 s' });
@@ -122,15 +122,14 @@ describe('a resting cue', () => {
 
   it('shows MIDI and OSC messages', () => {
     const midi = (messages: unknown[]) => ({ ...wait('m'), type: 'midi', messages }) as unknown as Cue;
-    const osc = (device: string | null) =>
-      ({ ...wait('o'), type: 'osc', device, messages: [{ address: '/go', args: [] }] }) as unknown as Cue;
+    const osc = (device: string | null) => ({ ...wait('o'), type: 'osc', device, address: '/go' }) as unknown as Cue;
     showing([], {}, {});
     ui.view!.show.devices = [{ id: 'd', name: 'Desk' }];
     expect(cueStatus(midi([]))).toEqual({ text: '0 messages', bad: true });
     expect(cueStatus(midi([{ kind: 'program_change', channel: 0, program: 3 }])).text).toBe('PC 3 · Channel 1');
     expect(cueStatus(midi([{}, {}])).text).toBe('2 messages');
     expect(cueStatus(osc('d')).text).toBe('→ Desk · /go');
-    expect(cueStatus({ ...osc('d'), messages: [] } as unknown as Cue).text).toBe('→ Desk · –');
+    expect(cueStatus({ ...osc('d'), address: null } as unknown as Cue).text).toBe('→ Desk · –');
     expect(cueStatus(osc(null))).toEqual({ text: 'no device', bad: true });
   });
 
@@ -151,36 +150,5 @@ describe('a resting cue', () => {
     showing([s, fade], { f: { target_missing: true } });
     expect(cueStatus(fade)).toMatchObject({ text: '→ 1', bad: true });
     expect(cueStatus({ ...wait('x'), type: 'scene' } as Cue)).toEqual({ text: '' });
-  });
-});
-
-describe('cueWarnings', () => {
-  it('lists what the cue cannot play as set', () => {
-    const s = sound('s');
-    const g = group('g', []);
-    const p = playlist('p', []);
-    showing([s, g, p], {
-      s: {
-        missing: true,
-        timing: [{ kind: 'end_past_file' }],
-        problems: [{ kind: 'output_unknown', output: 'gone' }],
-        case_mismatch: 'S.WAV',
-        level_silenced: true,
-        level_capped: true,
-      },
-      g: { missing: true },
-      p: { level_capped: true },
-    });
-    expect(cueWarnings(s)).toEqual([
-      'File missing',
-      'End is behind the end of the file',
-      'Output “gone” does not exist in the show – plays on channels 1/2',
-      expect.stringContaining('S.WAV'),
-      "Level below the show's minimum (−60.0 dB): the cue is silent",
-      "Level above the show's maximum: plays at +6.0 dB",
-    ]);
-    expect(cueWarnings(g)).toEqual(['A file in the group is missing']);
-    expect(cueWarnings(p)).toEqual(["Level above the show's maximum: items play at +6.0 dB"]);
-    expect(cueWarnings(wait('none'))).toEqual([]);
   });
 });

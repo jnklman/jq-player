@@ -31,9 +31,7 @@ export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
   return {
     ...base(id),
     type: 'sound',
-    file: `${id}.wav`,
-    volume_db: 0,
-    pan: 0,
+    placeholder: false,
     start: 0,
     end: null,
     loop: 0,
@@ -41,21 +39,21 @@ export function sound(id: CueId, extra: Partial<SoundCue> = {}): SoundCue {
     fade_in: 0,
     fade_out: 0,
     end_fade: false,
+    rate: 100,
+    transpose: 0,
     ...extra,
   };
 }
 
-export function playlist(id: CueId, files: string[], extra: Partial<PlaylistCue> = {}): PlaylistCue {
+export function playlist(id: CueId, items: number, extra: Partial<PlaylistCue> = {}): PlaylistCue {
   return {
     ...base(id),
     type: 'playlist',
-    items: files.map((file) => ({ file })),
-    volume_db: 0,
-    pan: 0,
+    items,
     fade_in: 0,
-    fade_out: 0,
-    gap: 0,
     repeat: false,
+    rate: 100,
+    transpose: 0,
     ...extra,
   };
 }
@@ -81,10 +79,10 @@ export function control(id: CueId, kind: ControlKind, extra: object = {}): Cue {
   const fields: Record<ControlKind, object> = {
     start_stop: { targets: 'previous', action: 'start', from: null },
     pause: { targets: 'previous', action: 'pause' },
-    volume: { targets: 'previous', action: 'fade_to', volume_db: -10, duration: 3, curve: 'decibel_slow_top' },
-    pan: { targets: 'previous', pan: 0, duration: 0, curve: 's_curve' },
-    rate: { targets: 'previous', rate: 100, transpose: null, duration: 0, curve: 's_curve' },
-    position: { targets: 'previous', to: { to: 'absolute', secs: 0 }, crossfade_ms: 20 },
+    volume: { targets: 'previous', action: 'fade_to', volume_db: -10, duration: 3 },
+    pan: { targets: 'previous', pan: 0, duration: 0 },
+    rate: { targets: 'previous', rate: 100, transpose: null, duration: 0 },
+    position: { targets: 'previous', to: { to: 'absolute', secs: 0 } },
     exit_loop: { targets: 'previous', mode: 'loop_end', level: 'innermost' },
     reset: { targets: 'previous', duration: 0 },
     stopwatch: { watch: null, action: 'start' },
@@ -98,20 +96,13 @@ export function chord(code: string, mods: Partial<Chord> = {}): Chord {
 
 export function settings(extra: Partial<LocalSettings> = {}): LocalSettings {
   return {
-    device: null,
-    outputs: { main: 1 },
     fade_all: 2,
     jump_back: 5,
     jump_forward: 5,
     jump_end: 10,
     end_warning: 10,
     escape: 'stop_all',
-    keys: [
-      { chord: chord('Space', { label: ' ' }), action: 'go' },
-      { chord: chord('KeyP'), action: 'preview' },
-      { chord: chord('Equal', { label: '=' }), action: 'volume_up' },
-      { chord: chord('KeyG', { ctrl: true }), action: 'focus_goto' },
-    ],
+    keys: [{ chord: chord('Space', { label: ' ' }), action: 'go' }],
     ...extra,
   };
 }
@@ -121,13 +112,9 @@ export function info(extra: Partial<CueInfo> = {}): CueInfo {
     file_duration: 60,
     duration: 60,
     missing: false,
-    case_mismatch: null,
-    timing: [],
     probing: false,
     importing: false,
-    level_capped: false,
-    level_silenced: false,
-    problems: [],
+    warning: false,
     target_missing: false,
     ...extra,
   };
@@ -135,8 +122,6 @@ export function info(extra: Partial<CueInfo> = {}): CueInfo {
 
 export function show(cues: Cue[], extra: Partial<Show> = {}): Show {
   return {
-    id: 'show-1',
-    name: 'Test Show',
     outputs: [
       { id: 'main', name: 'Main' },
       { id: 'monitor', name: 'Monitor' },
@@ -188,7 +173,6 @@ export function runtime(extra: Partial<RuntimeState> = {}): RuntimeState {
     playhead_armed: false,
     go_rejected: 0,
     any_paused: false,
-    repeat: null,
     following: [],
     imports: [],
     stopwatches: [],

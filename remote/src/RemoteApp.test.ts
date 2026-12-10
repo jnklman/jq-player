@@ -8,7 +8,7 @@ import { remote } from './remote.svelte';
 import RemoteApp from './RemoteApp.svelte';
 import RemoteCueList from './RemoteCueList.svelte';
 import { backend } from './test/backend';
-import { active, chord, runtime, scene, sound, view } from './test/fixtures';
+import { active, chord, info, runtime, scene, sound, view } from './test/fixtures';
 import { renderUi } from './test/render';
 import { loadShow, settle } from './test/store';
 
@@ -86,6 +86,14 @@ describe('RemoteApp', () => {
 });
 
 describe('RemoteCueList', () => {
+  it('marks the cues the host warns of', async () => {
+    const cues = [sound('a', { title: 'Rain' }), sound('b', { title: 'Thunder' })];
+    await loadShow(view(cues, { cue_info: { b: info({ warning: true }) } }), runtime());
+    await renderUi(RemoteCueList);
+    const marks = screen.getAllByRole('option').map((row) => row.querySelector('svg.text-stop-soft') !== null);
+    expect(marks).toEqual([false, true]);
+  });
+
   it('marks the playhead and offers actions on a picked cue only to a device that operates', async () => {
     await showLoaded();
     as('view');
