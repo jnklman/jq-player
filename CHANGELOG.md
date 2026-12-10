@@ -174,6 +174,7 @@ different in the app, not how the code changed). The Release workflow turns
 - A dialog that closes while a question is open over it no longer takes the keyboard focus from the question.
 - Screen readers name the Edit/Show switch in the header again.
 - Screen readers read a cue's number along with its title in the cue list.
+- Enter in the "Go to" field while it is empty no longer marks it as an error.
 
 ## 0.6.0 – 2026-12-09
 

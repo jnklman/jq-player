@@ -167,6 +167,10 @@ impl Toolbar {
             }
             InputEvent::PressEnter { .. } => {
                 let number = goto.read(cx).value().to_string();
+                // Nothing typed names no cue, but is no mistake either.
+                if number.trim().is_empty() {
+                    return;
+                }
                 let found = self.store.update(cx, |store, cx| store.goto_cue(&number, cx));
                 self.missing = !found;
                 if found {
@@ -504,7 +508,43 @@ impl Render for Toolbar {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, TestAppContext};
+    use jq_backend::channel::Backend;
+
     use super::*;
+    use crate::model::{ShowModel, View};
+
+    /// Enter marks a number no cue has, but does nothing in a field left empty.
+    #[gpui_kit::test]
+    fn enter_in_an_empty_field_is_no_mistake(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let window = cx.add_window({
+            let store = store.clone();
+            |window, cx| Toolbar::new(store, window, cx)
+        });
+        store.update(cx, |_, cx| cx.emit(StoreEvent::FocusGoto));
+        cx.run_until_parked();
+        let mut enter = |typed: &str| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                if !typed.is_empty() {
+                    window.input(typed, cx);
+                }
+                window.press("enter", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |bar, window, cx| (bar.missing, bar.goto.focus_handle(cx).is_focused(window)))
+                .unwrap()
+        };
+        assert_eq!(enter(""), (false, true));
+        assert_eq!(enter("  "), (false, true));
+        assert_eq!(enter("9"), (true, true));
+    }
 
     /// The add menu has all its groups and entries, also those that pick files or open a dialog.
     #[test]
