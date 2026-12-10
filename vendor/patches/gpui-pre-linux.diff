@@ -353,7 +353,7 @@ index 8e19289..e2d306d 100644
          if self.is_blocked() {
              return;
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
-index c5dae36..8f779ec 100644
+index c5dae36..2ef0b67 100644
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
 @@ -50,9 +50,15 @@ use super::{
@@ -373,7 +373,7 @@ index c5dae36..8f779ec 100644
      log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
      platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
      reveal_path_internal,
-@@ -157,7 +163,10 @@ impl From<xim::ClientError> for EventHandlerError {
+@@ -157,10 +163,21 @@ impl From<xim::ClientError> for EventHandlerError {
  pub struct Xdnd {
      other_window: xproto::Window,
      drag_type: u32,
@@ -385,7 +385,18 @@ index c5dae36..8f779ec 100644
      position: Point<Pixels>,
  }
  
-@@ -241,6 +250,8 @@ pub struct X11ClientState {
++// jq-player patch
++impl Xdnd {
++    /// Whether a drag is over a window: from `XdndEnter` until it leaves or drops.
++    fn is_active(&self) -> bool {
++        self.other_window != x11rb::NONE
++    }
++}
++
+ #[derive(Debug)]
+ struct PointerDeviceState {
+     horizontal: ScrollAxisState,
+@@ -241,6 +258,8 @@ pub struct X11ClientState {
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
      pub(crate) xdnd_state: Xdnd,
@@ -394,7 +405,7 @@ index c5dae36..8f779ec 100644
  }
  
  #[derive(Clone)]
-@@ -458,6 +469,22 @@ impl X11Connection {
+@@ -458,6 +477,22 @@ impl X11Connection {
              ),
          )?;
  
@@ -417,7 +428,7 @@ index c5dae36..8f779ec 100644
          let xkb_context = new_xkb_context()?;
          let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
          let xkb_state = {
-@@ -476,6 +503,8 @@ impl X11Connection {
+@@ -476,6 +511,8 @@ impl X11Connection {
              .layout_get_name(layout_idx)
              .to_string();
          let keyboard_layout = LinuxKeyboardLayout::new(layout_name.into());
@@ -426,7 +437,7 @@ index c5dae36..8f779ec 100644
  
          let resource_database = x11rb::resource_manager::new_from_default(&xcb_connection)
              .context("Failed to create resource database")?;
-@@ -556,6 +585,7 @@ impl X11Connection {
+@@ -556,6 +593,7 @@ impl X11Connection {
                  clipboard,
                  clipboard_item: None,
                  xdnd_state: Xdnd::default(),
@@ -434,7 +445,7 @@ index c5dae36..8f779ec 100644
              })
          })));
          // From here on, `Drop` removes whatever was registered if a later step fails.
-@@ -752,6 +782,13 @@ impl X11Client {
+@@ -752,6 +790,13 @@ impl X11Client {
  
              for event in events.into_iter() {
                  let mut state = self.0.borrow_mut();
@@ -448,7 +459,7 @@ index c5dae36..8f779ec 100644
                  if !state.has_xim() {
                      drop(state);
                      self.handle_event(event);
-@@ -932,7 +969,11 @@ impl X11Client {
+@@ -932,7 +977,11 @@ impl X11Client {
                  }
  
                  if event.type_ == state.atoms.XdndEnter {
@@ -461,7 +472,7 @@ index c5dae36..8f779ec 100644
                      if (arg1 & 0x1) == 0x1 {
                          state.xdnd_state.drag_type = xdnd_get_supported_atom(
                              &state.xcb_connection,
-@@ -964,7 +1005,8 @@ impl X11Client {
+@@ -964,7 +1013,8 @@ impl X11Client {
                              px(pos.win_y as f32 / state.scale_factor),
                          );
                      }
@@ -471,7 +482,7 @@ index c5dae36..8f779ec 100644
                          check_reply(
                              || "Failed to convert selection for drag and drop",
                              state.xcb_connection.convert_selection(
-@@ -977,17 +1019,19 @@ impl X11Client {
+@@ -977,17 +1027,19 @@ impl X11Client {
                          )
                          .log_err();
                      }
@@ -496,7 +507,7 @@ index c5dae36..8f779ec 100644
                  } else if event.type_ == state.atoms.XdndDrop {
                      xdnd_send_finished(
                          &state.xcb_connection,
-@@ -1004,42 +1048,25 @@ impl X11Client {
+@@ -1004,42 +1056,36 @@ impl X11Client {
              }
              Event::SelectionNotify(event) => {
                  let window = self.get_window(event.requestor)?;
@@ -519,6 +530,17 @@ index c5dae36..8f779ec 100644
 +                let mut state = self.0.borrow_mut();
 +                if event.property == x11rb::NONE {
 +                    state.xdnd_state.requested = false;
++                    return Some(());
++                }
++                // The drag has left meanwhile, or ended: its files would begin it again, with nothing to end it.
++                if !state.xdnd_state.is_active() {
++                    check_reply(
++                        || "Failed to delete XDND_DATA",
++                        state
++                            .xcb_connection
++                            .delete_property(event.requestor, state.atoms.XDND_DATA),
++                    )
++                    .log_err();
 +                    return Some(());
 +                }
 +                let data = xdnd_read_data(&state.xcb_connection, &state.atoms, event.requestor);
@@ -555,7 +577,7 @@ index c5dae36..8f779ec 100644
              }
              Event::ConfigureNotify(event) => {
                  let bounds = Bounds {
-@@ -1060,6 +1087,24 @@ impl X11Client {
+@@ -1060,6 +1106,24 @@ impl X11Client {
              }
              Event::PropertyNotify(event) => {
                  let window = self.get_window(event.window)?;
@@ -580,7 +602,7 @@ index c5dae36..8f779ec 100644
                  window
                      .property_notify(event)
                      .context("X11: Failed to handle property notify")
-@@ -1207,12 +1252,18 @@ impl X11Client {
+@@ -1207,12 +1271,18 @@ impl X11Client {
                      }
                      keystroke
                  };
@@ -602,7 +624,7 @@ index c5dae36..8f779ec 100644
              }
              Event::KeyRelease(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1234,7 +1285,11 @@ impl X11Client {
+@@ -1234,7 +1304,11 @@ impl X11Client {
                      keystroke
                  };
                  drop(state);
@@ -615,7 +637,7 @@ index c5dae36..8f779ec 100644
              }
              Event::XinputButtonPress(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1517,6 +1572,39 @@ impl X11Client {
+@@ -1517,6 +1591,39 @@ impl X11Client {
          Some(())
      }
  
@@ -655,7 +677,7 @@ index c5dae36..8f779ec 100644
      fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
          match event {
              XimCallbackEvent::XimXEvent(event) => {
-@@ -1616,6 +1704,8 @@ impl X11Client {
+@@ -1616,6 +1723,8 @@ impl X11Client {
  
      fn handle_keyboard_layout_change(&self) {
          let mut state = self.0.borrow_mut();
@@ -664,7 +686,7 @@ index c5dae36..8f779ec 100644
          let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
          let keymap = state.xkb.get_keymap();
          let layout_name = keymap.layout_get_name(layout_idx);
-@@ -2416,6 +2506,28 @@ fn xdnd_get_supported_atom(
+@@ -2416,6 +2525,28 @@ fn xdnd_get_supported_atom(
      0
  }
  
@@ -693,7 +715,7 @@ index c5dae36..8f779ec 100644
  fn xdnd_send_finished(
      xcb_connection: &XCBConnection,
      atoms: &XcbAtoms,
-@@ -2438,18 +2550,26 @@ fn xdnd_send_finished(
+@@ -2438,18 +2569,26 @@ fn xdnd_send_finished(
      xcb_connection.flush().log_err();
  }
  

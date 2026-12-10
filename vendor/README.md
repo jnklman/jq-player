@@ -101,7 +101,8 @@ modifiers held, which `keystroke_from_xkb` reduces.
 `handle_dragged_files`, and `INCR` among `window.rs`'s atoms): the list of the files dragged over an X11 window is read
 to its end, also one the source sends in parts (`INCR`), and the property is deleted as the protocol asks for. Upstream
 reads the first 4096 bytes, so many files or long paths lost some. The list is asked for once per drag, as two transfers
-into the one property would mix.
+into the one property would mix. A list that arrives after the drag has left is dropped: upstream began the drag again
+with it, and nothing ended it.
 
 `src/linux/x11/held_keys.rs` and `src/linux/x11/client.rs` (start-up, `process_x11_events`, `KeyPress`): a key press
 says whether it is an automatic repeat (`KeyDownEvent::is_held`), as on Wayland and the other systems; upstream never

@@ -170,6 +170,14 @@ pub struct Xdnd {
     position: Point<Pixels>,
 }
 
+// jq-player patch
+impl Xdnd {
+    /// Whether a drag is over a window: from `XdndEnter` until it leaves or drops.
+    fn is_active(&self) -> bool {
+        self.other_window != x11rb::NONE
+    }
+}
+
 #[derive(Debug)]
 struct PointerDeviceState {
     horizontal: ScrollAxisState,
@@ -1053,6 +1061,17 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 if event.property == x11rb::NONE {
                     state.xdnd_state.requested = false;
+                    return Some(());
+                }
+                // The drag has left meanwhile, or ended: its files would begin it again, with nothing to end it.
+                if !state.xdnd_state.is_active() {
+                    check_reply(
+                        || "Failed to delete XDND_DATA",
+                        state
+                            .xcb_connection
+                            .delete_property(event.requestor, state.atoms.XDND_DATA),
+                    )
+                    .log_err();
                     return Some(());
                 }
                 let data = xdnd_read_data(&state.xcb_connection, &state.atoms, event.requestor);
