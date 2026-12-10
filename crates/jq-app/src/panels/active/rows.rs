@@ -55,6 +55,21 @@ impl BadgeLook {
     }
 }
 
+/// What the fade button of a running cue does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FadeButton {
+    Fade,
+    /// The cue fades out to a stop: break that off.
+    Keep,
+}
+
+impl FadeButton {
+    fn of(active: &Active) -> Self {
+        // A playlist fading to its next item can still be faded out.
+        if active.fading_out == Some(FadeOut::Stop) { Self::Keep } else { Self::Fade }
+    }
+}
+
 /// Rate in whole percent and transposition in tenths as a cue plays now ("80 % · +3 st"); `None` at the original
 /// speed and pitch.
 pub fn speed_label(active: &Active) -> Option<String> {
@@ -179,28 +194,46 @@ impl Rows<'_> {
         self.cue(id).map_or_else(Default::default, |cue| (cue.number.clone(), cue.title.clone()))
     }
 
-    /// Pause or resume, fade (`None`: without it, else whether it is enabled) and stop of one running cue.
-    fn cue_buttons(&self, cue: CueId, number: &str, paused: bool, fade: Option<bool>) -> Vec<AnyElement> {
-        let small = |id: &'static str, foreground: u32, border: u32, enabled: bool| {
-            clear_outline(id, foreground, border, enabled).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
+    /// Fade (only with `fade`), pause or resume and stop of one running cue.
+    fn cue_buttons(
+        &self,
+        cue: CueId,
+        number: &str,
+        paused: bool,
+        fade: Option<FadeButton>,
+    ) -> Vec<AnyElement> {
+        let small = |id: &'static str, foreground: u32, border: u32| {
+            clear_outline(id, foreground, border, true).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
         };
         let mut buttons = Vec::new();
-        if let Some(enabled) = fade {
-            buttons.push(
-                small("fade", color::FADE, color::FADE_LINE, enabled)
-                    .accessibility_label(t!("active.fade_cue", number = number))
-                    .child(clear_outline_content().child(t!("type.fade")))
-                    .on_click(send(self.store, Action::FadeCue(cue)))
-                    .into_any_element(),
-            );
-        }
+        // One button (one id, so it keeps the focus) that turns the fade back while it runs.
+        let fade = fade.map(|fade| match fade {
+            FadeButton::Fade => small("fade", color::FADE, color::FADE_LINE)
+                .accessibility_label(t!("active.fade_cue", number = number))
+                .child(clear_outline_content().child(t!("type.fade")))
+                .on_click(send(self.store, Action::FadeCue(cue))),
+            FadeButton::Keep => {
+                let keep = send(self.store, Action::KeepCue(cue));
+                small("fade", color::GO, color::GO_BG)
+                    .accessibility_label(t!("active.keep_cue", number = number))
+                    .child(clear_outline_content().child(t!("active.keep")))
+                    .with_tip(Tip::new(t!("active.keep_tip")))
+                    .on_click(move |e: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        // The second press of a double click on "Fade" is no change of mind.
+                        if e.click_count() < 2 {
+                            keep(e, window, cx);
+                        }
+                    })
+            }
+        });
+        buttons.extend(fade.map(IntoElement::into_any_element));
         let (pause_name, pause_label) = if paused {
             (t!("active.resume_cue", number = number), t!("active.resume"))
         } else {
             (t!("active.pause_cue", number = number), t!("control.pause"))
         };
         buttons.push(
-            small("pause", color::PAUSE_SOFT, color::PAUSE_LINE, true)
+            small("pause", color::PAUSE_SOFT, color::PAUSE_LINE)
                 .min_w(space(17.0))
                 .accessibility_label(pause_name)
                 .child(clear_outline_content().child(pause_label))
@@ -208,7 +241,7 @@ impl Rows<'_> {
                 .into_any_element(),
         );
         buttons.push(
-            small("stop", color::STOP_SOFT, color::STOP_LINE, true)
+            small("stop", color::STOP_SOFT, color::STOP_LINE)
                 .accessibility_label(t!("active.stop_cue", number = number))
                 .child(clear_outline_content().child(t!("type.stop")))
                 .on_click(send(self.store, Action::StopCue(cue)))
@@ -368,12 +401,7 @@ impl Rows<'_> {
             .child(jumps)
             .when(active.item.is_some(), |this| this.child(self.next_item(id, &number, active.has_next)))
             .child(div().flex_1())
-            .children(self.cue_buttons(
-                id,
-                &number,
-                active.paused,
-                Some(active.fading_out != Some(FadeOut::Stop)),
-            ));
+            .children(self.cue_buttons(id, &number, active.paused, Some(FadeButton::of(active))));
 
         row("running", id)
             .flex_col()

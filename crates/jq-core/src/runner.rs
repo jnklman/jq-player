@@ -37,6 +37,8 @@ const START_WAIT: Duration = Duration::from_secs(2);
 const DEVAMP_CROSSFADE: Duration = Duration::from_millis(50);
 /// Crossfade of rehearsal jumps within a running cue.
 const JUMP_CROSSFADE: Duration = Duration::from_millis(20);
+/// How fast a cue comes back to its level when its fade-out is broken off.
+const KEEP_FADE: Duration = Duration::from_millis(500);
 /// A position cue to the previous mark within this many seconds after a
 /// mark goes to the one before it.
 const PREVIOUS_MARK_GRACE: f64 = 0.5;
@@ -83,6 +85,11 @@ pub enum Action {
     StopCue(CueId),
     /// Fades one cue out with its own fade-out time (FADE ALL time if 0) and stops it.
     FadeCue(CueId),
+    /// Breaks off the fade-out to a stop of one cue (a group: of its cues),
+    /// whatever started it: it comes back to the level it had and plays on,
+    /// a playlist also with its next items. What its chain would have
+    /// started stays broken off.
+    KeepCue(CueId),
     /// Rehearsal jumps in a running cue by the jump times from the settings.
     JumpBack(CueId),
     JumpForward(CueId),
@@ -514,6 +521,9 @@ struct Active {
     item: Option<Item>,
     /// Start the next playlist item when this one ends by itself.
     continues: bool,
+    /// It did until a stop or fade-out ended the playlist: kept after all
+    /// ([`Active::keep`]), it goes on.
+    continued: bool,
     /// Volume a "fade to" set (as a cue volume, before normalization and
     /// limits); the next playlist item starts there.
     level: Option<f64>,
@@ -589,6 +599,17 @@ impl Active {
         self.stopping = true;
         self.fade_left =
             (!d.is_zero() && self.paused_at.is_none()).then_some(FadeLeft { left: d, since: Some(now) });
+    }
+
+    /// The fade-out to a stop is broken off: the voice plays on.
+    fn keep(&mut self) {
+        (self.stopping, self.fade_left, self.excluded) = (false, None, false);
+        self.continues |= std::mem::take(&mut self.continued);
+    }
+
+    /// No next item follows any more.
+    fn end_items(&mut self) {
+        self.continued |= std::mem::take(&mut self.continues);
     }
 
     /// The pass through the loop over the range, from 1.
@@ -1145,7 +1166,7 @@ impl Runner {
                 let mut ended = false;
                 for a in self.active.iter_mut().filter(|a| ids.contains(&a.cue) && a.stopping && a.continues)
                 {
-                    a.continues = false;
+                    a.end_items();
                     ended = true;
                 }
                 let voices: Vec<_> = self
@@ -1172,6 +1193,7 @@ impl Runner {
                     self.send(|e| e.fade_out(v, d, c));
                 }
             }
+            Action::KeepCue(id) => self.keep(&self.with_descendants(id)),
             Action::JumpBack(id) => {
                 self.jump(id, now, self.settings.jump_back, |a, step| a.frame.saturating_sub(step));
             }
@@ -1554,7 +1576,7 @@ impl Runner {
         // Orders of the playlists that have ended (or go on with no next item).
         let (active, timers) = (&self.active, &self.timers);
         self.orders.retain(|id, _| {
-            active.iter().any(|a| a.cue == *id && a.continues)
+            active.iter().any(|a| a.cue == *id && (a.continues || a.continued))
                 || timers.iter().any(|t| t.cue == *id && matches!(t.kind, TimerKind::Item { .. }))
         });
         // A volume, pan, rate or reset cue whose voices have all ended, or
@@ -2629,6 +2651,7 @@ impl Runner {
             on_exit: Vec::new(),
             item: None,
             continues: false,
+            continued: false,
             level: None,
             pan_set: None,
             pan_now: s.pan.clamp(-1.0, 1.0) as f32,
@@ -2903,12 +2926,43 @@ impl Runner {
         for m in ended.into_iter().flat_map(|f| f.moves).filter(|m| !m.over) {
             let Some(a) = self.active.iter_mut().find(|a| a.voice == m.voice) else { continue };
             if m.ramp == Held::Gain {
-                (a.stopping, a.fade_left) = (false, None);
+                a.keep();
             }
             if !a.frozen.contains(&m.ramp) {
                 a.frozen.push(m.ramp);
             }
             self.send(|e| e.freeze(m.voice, m.ramp));
+        }
+    }
+
+    /// Breaks off the fade-outs to a stop of the cues `ids` (see
+    /// [`Action::KeepCue`]); an item fading to the next one goes on doing so.
+    fn keep(&mut self, ids: &[CueId]) {
+        let limits = self.show.level_limits;
+        let back: Vec<(VoiceId, f32)> = self
+            .active
+            .iter_mut()
+            .filter(|a| ids.contains(&a.cue) && a.fade_left.is_some() && !a.continues)
+            .map(|a| {
+                a.keep();
+                (
+                    a.voice,
+                    a.level.map_or_else(
+                        || own_gain(a),
+                        |db| level_gain(&limits, db, a.normalize_db, envelope_trim_db(a)),
+                    ),
+                )
+            })
+            .collect();
+        if back.is_empty() {
+            return;
+        }
+        // As after a GO: something plays on again, which a panic fades.
+        self.panic_until = None;
+        let c = self.decibel(Shape::S);
+        for (v, gain) in back {
+            self.take_over(v, Held::Gain);
+            self.send(|e| e.ramp(v, gain, KEEP_FADE, c, false));
         }
     }
 
@@ -3048,7 +3102,7 @@ impl Runner {
             .iter_mut()
             .filter(|a| hit.hits(a.cue, &a.output))
             .map(|a| {
-                a.stopping = true;
+                (a.stopping, a.fade_left) = (true, None);
                 cancel_follow(a)
             })
             .collect();
@@ -3177,15 +3231,13 @@ impl Runner {
             let c = self.curve(f.curve);
             match f.action {
                 VolumeAction::FadeTo => {
-                    // The target is absolute, so the envelope compensates the trim.
                     let volume = f.volume_db.unwrap_or(f64::NEG_INFINITY);
                     // From silence, a step up starts at the minimum; below it
                     // nothing is counted that steps up would have to undo.
                     let min = self.show.level_limits.min_db;
                     let volume = if relative { (current.max(min) + volume).max(min) } else { volume };
                     let volume = volume.min(self.show.level_limits.max_db);
-                    let level = self.show.level_limits.level(volume, normalize_db);
-                    let gain = level.map_or(0.0, |db| db_to_gain((db - trim_db) as f32));
+                    let gain = level_gain(&self.show.level_limits, volume, normalize_db, trim_db);
                     if let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) {
                         a.level = Some(volume);
                     }
@@ -3317,8 +3369,7 @@ impl Runner {
                 a.level = None;
                 a.pan_set = None;
                 let pan = own_pan(show, a);
-                // The envelope of the cue's own level (live edits are in the trim).
-                let gain = if a.base_db <= SILENCE_DB { 0.0 } else { db_to_gain(a.base_db as f32) };
+                let gain = own_gain(a);
                 // Rate and transposition back to the cue's own, if a rate cue moved them.
                 let speed = (a.speed_set != SpeedSet::default()).then(|| {
                     a.speed_set = SpeedSet::default();
@@ -4061,6 +4112,17 @@ fn own_pan(show: &Show, a: &Active) -> f64 {
     }
 }
 
+/// The envelope of the cue's own level (live edits are in the trim).
+fn own_gain(a: &Active) -> f32 {
+    if a.base_db <= SILENCE_DB { 0.0 } else { db_to_gain(a.base_db as f32) }
+}
+
+/// The envelope at which the voice plays at cue volume `volume_db`: that is
+/// absolute, so the envelope makes up for the trim.
+fn level_gain(limits: &jq_show::LevelLimits, volume_db: f64, normalize_db: f64, trim_db: f64) -> f32 {
+    limits.level(volume_db, normalize_db).map_or(0.0, |db| db_to_gain((db - trim_db) as f32))
+}
+
 /// The trim the fade envelope makes up for. A cue edited to silence has none
 /// (it would take +100 dB): its fade target plays once its volume is raised
 /// again, not that much over it.
@@ -4097,7 +4159,7 @@ fn cancel_follow(a: &mut Active) -> VoiceId {
     a.follow = None;
     a.near_end = None;
     a.on_exit.clear();
-    a.continues = false;
+    a.end_items();
     a.voice
 }
 

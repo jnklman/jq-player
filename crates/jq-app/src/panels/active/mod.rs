@@ -160,14 +160,17 @@ mod tests {
         ElementId::NamedChild(ElementId::Uuid(cue.0).into(), kind.into())
     }
 
-    /// A cue fading out to a stop can be paused and stopped but not faded once more; a playlist fading to its next
-    /// item still ends by its fade button.
+    /// While a cue fades out to a stop, its fade button keeps it; a playlist fading to its next item is faded out by it.
+    /// The second press of a double click does not take the fade back.
     #[gpui_kit::test]
-    fn a_fading_cue_is_not_faded_again(cx: &mut TestAppContext) {
+    fn the_fade_button_of_a_fading_cue_keeps_it(cx: &mut TestAppContext) {
         let model = show(&["1"]);
         let one = model.cues()[0].id;
-        let (window, store, _rx) = panel(cx, model);
-        for (fading_out, disabled) in [(FadeOut::Stop, true), (FadeOut::NextItem, false)] {
+        let (window, store, rx) = panel(cx, model);
+        for (fading_out, action, name) in [
+            (FadeOut::Stop, Action::KeepCue(one), t!("active.keep_cue", number = "1")),
+            (FadeOut::NextItem, Action::FadeCue(one), t!("active.fade_cue", number = "1")),
+        ] {
             store.update(cx, |store, cx| {
                 store.state.active =
                     vec![Active { cue: one, fading_out: Some(fading_out), ..Active::default() }];
@@ -175,12 +178,12 @@ mod tests {
             });
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                let mut disabled_now =
-                    |id| window.within(row("running", one)).find(id).disabled() == Some(true);
-                assert_eq!(disabled_now("fade"), disabled);
-                assert!(!disabled_now("pause") && !disabled_now("stop"));
+                let mut row = window.within(row("running", one));
+                assert_eq!(row.find("fade").label().map(str::to_owned), Some(name));
+                row.click("fade", cx);
             })
             .unwrap();
+            assert_eq!(actions(&rx), [action]);
         }
     }
 

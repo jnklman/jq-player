@@ -3132,6 +3132,115 @@ fn a_fade_to_the_next_item_ends_only_the_item_unless_the_playlist_is_faded() {
     assert!(about(fading_out(&rig, "1"), FadeOut::Stop, 0.3), "{:?}", fading_out(&rig, "1"));
 }
 
+#[test]
+fn keeping_a_cue_breaks_its_fade_out_off_and_brings_its_level_back() {
+    let started: [fn(&mut Rig); 3] = [
+        |rig| rig.act(Action::FadeCue(id_of(rig, "1"))),
+        |rig| rig.act(Action::Panic),
+        // The volume cue.
+        |rig| rig.act(Action::Go),
+    ];
+    for start in started {
+        let target = sound("1", "len5000.wav");
+        let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.4));
+        let mut rig = Rig::new(vec![target, out]);
+        let mut settings = rig.runner.settings().clone();
+        (settings.fade_all, settings.panic_fade) = (0.4, 0.4);
+        rig.runner.set_settings(settings);
+        rig.act(Action::Go);
+        rig.run(50);
+        let id = id_of(&rig, "1");
+        // The level a volume cue or remote control set is the one it comes back to.
+        rig.runner.control(Control::Volume { cue: id, db: -6.0, fade: 0.0, relative: false }, rig.now());
+        rig.run(50);
+        start(&mut rig);
+        rig.run(200);
+        assert!(level_of(&rig, "1") < -6.5, "{}", level_of(&rig, "1"));
+        rig.act(Action::KeepCue(id));
+        assert_eq!(active_state(&rig, "1").unwrap().fading_out, None);
+        rig.run(1000);
+        assert_eq!(rig.active(), ["1"]);
+        assert!((level_of(&rig, "1") + 6.0).abs() < 0.05, "{}", level_of(&rig, "1"));
+        assert!(rig.runner.state(rig.now()).fading.is_empty(), "nothing left to the volume cue");
+        // A panic fades it again, as after a GO.
+        rig.act(Action::Panic);
+        rig.run(100);
+        assert_eq!(rig.active(), ["1"]);
+    }
+}
+
+#[test]
+fn keeping_a_paused_cue_leaves_it_paused_and_one_not_fading_alone() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav")]);
+    let id = id_of(&rig, "1");
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::KeepCue(id));
+    rig.act(Action::FadeCue(id));
+    rig.run(200);
+    rig.act(Action::PauseCue(id));
+    rig.run(50);
+    rig.act(Action::KeepCue(id));
+    rig.run(50);
+    assert!(active_state(&rig, "1").unwrap().paused);
+    rig.act(Action::ResumeCue(id));
+    rig.run(100);
+    assert!(level_of(&rig, "1").abs() < 0.05, "{}", level_of(&rig, "1"));
+}
+
+#[test]
+fn a_kept_playlist_goes_on_with_its_items() {
+    let mut list = playlist("1", &["len1000.wav", "len1000.wav"], 0.0, false);
+    if let CueKind::Playlist(p) = &mut list.kind {
+        (p.fade_out, p.shuffle) = (0.4, Shuffle::PerStart);
+    }
+    let id = list.id;
+    let keep: [fn(&mut Rig, CueId); 2] =
+        [|rig, id| rig.act(Action::FadeCue(id)), |rig, _| rig.act(Action::FadeAll)];
+    for fade_out in keep {
+        let mut rig = Rig::new(vec![list.clone()]);
+        rig.act(Action::Go);
+        rig.run(100);
+        let first = active_state(&rig, "1").unwrap().item.unwrap();
+        fade_out(&mut rig, id);
+        rig.run(100);
+        rig.act(Action::KeepCue(id));
+        assert!(has_next(&rig));
+        rig.run(1000);
+        let second = active_state(&rig, "1").unwrap().item.unwrap();
+        assert_eq!((second.index, second.file), (1, 1 - first.file), "in the order drawn");
+    }
+}
+
+#[test]
+fn a_cue_kept_from_an_exclusive_one_fades_out_for_the_next() {
+    // By the fade button, or by stopping a volume cue that took the fade over.
+    for by_volume_cue in [false, true] {
+        let first = sound("1", "len5000.wav");
+        let out = fade("3", Targets::Cues(vec![first.id]), VolumeAction::FadeStop, Some(0.4));
+        let exclusive =
+            |number| with_others(sound(number, "len5000.wav"), effect(OthersAction::FadeStop, 0.4));
+        let mut rig = Rig::new(vec![first, exclusive("2"), out, exclusive("4")]);
+        rig.act(Action::Go);
+        rig.run(50);
+        rig.act(Action::Go);
+        rig.run(100);
+        if by_volume_cue {
+            rig.act(Action::Go);
+            rig.run(100);
+            rig.act(Action::StopCue(id_of(&rig, "3")));
+        } else {
+            rig.act(Action::KeepCue(id_of(&rig, "1")));
+            rig.act(Action::PlayheadNext);
+        }
+        rig.run(600);
+        assert!(active_state(&rig, "1").is_some());
+        rig.act(Action::Go);
+        rig.run(600);
+        assert_eq!(rig.active(), ["4"], "by the volume cue: {by_volume_cue}");
+    }
+}
+
 // M3: advance points, loop exits, go-to cues, Repeat and the chain display.
 
 fn with_sound(mut c: Cue, f: impl FnOnce(&mut SoundCue)) -> Cue {

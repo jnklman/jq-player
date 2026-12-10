@@ -831,6 +831,8 @@ export type Action =
   | { action: 'stop_cue'; cue: CueId }
   /** Fade-out with the cue's own time (FADE ALL time if 0), then stop. */
   | { action: 'fade_cue'; cue: CueId }
+  /** Breaks off the cue's fade-out to a stop, whatever started it: it comes back to its level and plays on. */
+  | { action: 'keep_cue'; cue: CueId }
   /** Rehearsal jumps in a running cue by `settings.jump_back` / `jump_forward` seconds. */
   | { action: 'jump_back'; cue: CueId }
   | { action: 'jump_forward'; cue: CueId }
