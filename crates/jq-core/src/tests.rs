@@ -183,6 +183,71 @@ fn auto_follow_starts_next_cue_after_end() {
 }
 
 #[test]
+fn the_next_cue_starts_some_time_after_the_end() {
+    let after = AdvanceAt::AfterEnd { secs: 0.2 };
+    let first = || sound("a", "len100.wav");
+    let wait = || Cue::new(CueKind::Wait(WaitCue { duration: 0.1 }));
+    let list = playlist("1", &["len50.wav", "len50.wav"], 0.0, false);
+    for cue in [first(), wait(), list, group_of("1", GroupMode::All, vec![first(), wait()])] {
+        let kind = cue.kind.type_name();
+        let mut rig = Rig::new(vec![with_advance(cue, after), sound("2", "len500.wav")]);
+        rig.act(Action::Go);
+        rig.run(80);
+        let left = rig.runner.state(rig.now()).following[0].remaining.unwrap();
+        assert!((0.2..0.25).contains(&left), "{kind}: the wait counts too: {left}");
+        rig.run(160);
+        assert!(rig.active().is_empty(), "{kind}: over, the next one waits");
+        assert_eq!(rig.runner.state(rig.now()).following.len(), 1, "{kind}");
+        rig.run(100);
+        assert_eq!(rig.active(), ["2"], "{kind}");
+    }
+}
+
+#[test]
+fn a_wait_after_the_end_is_held_and_cancelled_with_its_cue() {
+    let cues = || {
+        let first = with_advance(sound("1", "len100.wav"), AdvanceAt::AfterEnd { secs: 0.2 });
+        vec![first, sound("2", "len500.wav")]
+    };
+    let mut rig = Rig::new(cues());
+    rig.act(Action::Go);
+    rig.run(150);
+    rig.act(Action::PauseAll);
+    rig.run(500);
+    assert!(rig.active().is_empty(), "paused");
+    rig.act(Action::ResumeAll);
+    rig.run(250);
+    assert_eq!(rig.active(), ["2"]);
+
+    let mut rig = Rig::new(cues());
+    rig.act(Action::Go);
+    rig.run(150);
+    rig.act(Action::CancelFollow(id_of(&rig, "1")));
+    rig.run(500);
+    assert!(rig.active().is_empty(), "cancelled");
+
+    // Stopped, the cue starts nothing.
+    let mut rig = Rig::new(cues());
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::StopCue(id_of(&rig, "1")));
+    rig.run(500);
+    assert!(rig.active().is_empty());
+}
+
+#[test]
+fn after_the_end_of_an_instant_cue_counts_from_its_start() {
+    let stop = stop_cue("1", Targets::All(AllKeyword::All));
+    let next = sound("2", "len500.wav");
+    let mut rig = Rig::new(vec![with_advance(stop, AdvanceAt::AfterEnd { secs: 0.2 }), next]);
+    rig.act(Action::Go);
+    rig.run(150);
+    assert!(rig.active().is_empty());
+    rig.run(100);
+    assert_eq!(rig.active(), ["2"]);
+}
+
+#[test]
 fn pre_wait_delays_start() {
     let mut c = sound("1", "len500.wav");
     c.pre_wait = 0.2;

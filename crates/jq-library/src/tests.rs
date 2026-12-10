@@ -207,6 +207,19 @@ fn groups_get_ids_and_keep_their_inner_references() {
 }
 
 #[test]
+fn a_library_needs_the_lowest_version_that_holds_it() {
+    let wait = |at: serde_json::Value| json!({ "type": "wait", "duration": 1.0, "advance": { "start_next": true, "at": at } });
+    let needed = |cue: serde_json::Value| {
+        let preset = json!({ "id": "p", "revision": 1, "title": { "en": "P" }, "cue": cue });
+        needed_version(&parse_json(library(json!([preset]))).unwrap())
+    };
+    assert_eq!(needed(wait(json!({ "at": "before_end", "secs": 2 }))), 1);
+    let after = wait(json!({ "at": "after_end", "secs": 2 }));
+    assert_eq!(needed(after.clone()), 2);
+    assert_eq!(needed(json!({ "type": "group", "cues": [after] })), 2, "inside groups too");
+}
+
+#[test]
 fn diff_and_apply_work_per_field() {
     let lib = parse_json(library(json!([mute_preset()]))).unwrap();
     let preset = lib.preset("mute").unwrap();

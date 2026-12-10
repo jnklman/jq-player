@@ -18,6 +18,8 @@ different in the app, not how the code changed). The Release workflow turns
   existing media folder, and under "More settings" those of the show menu (effect on other cues, cue numbers,
   level limits, normalization). The next new show starts from the same choices.
 - In the waveform dialog, pinching with two fingers on a touchpad or touchscreen zooms the waveform.
+- The next cue can start some time after the end of a cue ("after the end", in seconds). What was called "after the end"
+  is now "with the end" and works as before.
 
 ### Changed
 
@@ -25,8 +27,8 @@ different in the app, not how the code changed). The Release workflow turns
   another show is next to this one.
 - A show that uses something older versions do not know is now refused by them as too new, instead of being opened
   and losing it when saved there. So far that is the delay between loop passes, cues and network devices from a
-  library, and cue numbers read as parts: such a show opens only in this version and later ones (0.6 refuses it
-  too). All other shows still open in every version.
+  library, cue numbers read as parts, and a next cue some time after the end: such a show opens only in this version and
+  later ones (0.6 refuses it too). All other shows still open in every version.
 - A show saved with "Save as" has settings of its own on this computer for its output channels and OSC addresses: it
   starts with those of the original, and changing them no longer changes the original's.
 - "Save as" asks for everything in one dialog: the name and folder, whether the copy gets a subfolder of its
@@ -40,6 +42,7 @@ different in the app, not how the code changed). The Release workflow turns
 - Devices on the web remote only get what their page shows of a show: no file names or folders, no names of audio and
   MIDI devices, no network addresses and no other settings of this computer. Errors name a file without its folder.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
+- On the arrows between cues, "before the end" now reads "End −2 s" instead of only "−2 s".
 - A running volume, pan, rate or reset cue ends as soon as nothing it changes is left to it, because a newer cue (such
   as a reset) took over or the sounds have ended. What follows it still starts at the planned time.
 - Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;

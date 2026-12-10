@@ -22,6 +22,8 @@ export function effectiveAt(cue: Cue): AdvanceAt {
       return (cue.type === 'sound' || cue.type === 'playlist') && cue.fade_in > 0 ? at : { at: 'start' };
     case 'loop_exit':
       return cue.type === 'exit_loop' ? at : instant ? { at: 'start' } : { at: 'end' };
+    case 'after_end':
+      return instant ? { at: 'after', secs: at.secs } : at;
     default:
       if (instant) return { at: 'start' };
       if (at.at === 'before_fade_out') {
@@ -39,7 +41,7 @@ export function effectiveAt(cue: Cue): AdvanceAt {
 
 const secs = (value: number) => `${fmtNumber(Math.round(value * 10) / 10)} s`;
 
-/** Short label on a chain arrow: "Start", "+5 s", "Fade-In", "End", "−2 s", "Fade-Out", "Vamp". */
+/** Short label on a chain arrow: "Start", "+5 s", "Fade-In", "End", "End −2 s", "End +2 s", "Fade-Out", "Vamp". */
 export function advanceBadge(at: AdvanceAt): string {
   switch (at.at) {
     case 'start':
@@ -53,7 +55,9 @@ export function advanceBadge(at: AdvanceAt): string {
     case 'before_fade_out':
       return t('advance.badge_fade_out');
     case 'before_end':
-      return `−${secs(at.secs)}`;
+      return `${t('advance.badge_end')} −${secs(at.secs)}`;
+    case 'after_end':
+      return `${t('advance.badge_end')} +${secs(at.secs)}`;
     case 'loop_exit':
       return t('advance.badge_vamp');
   }

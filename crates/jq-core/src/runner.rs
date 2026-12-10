@@ -440,11 +440,18 @@ struct Move {
     over: bool,
 }
 
-/// The cue after a group "at its end".
+/// The cue that starts at another one's end, or some time after it.
+#[derive(Clone, Copy, Debug)]
+struct Next {
+    cue: CueId,
+    wait: Duration,
+}
+
+/// The cue after a group "at its end" (or later).
 #[derive(Clone, Copy)]
 struct GroupFollow {
     group: CueId,
-    next: CueId,
+    next: Next,
     go: u64,
     /// When the last thing in the group started or ended (as due, see
     /// [`CATCH_UP`]): the group's end once nothing in it runs.
@@ -483,7 +490,7 @@ struct Active {
     /// The loops are the cue's vamps (else one loop over the range).
     vamps: bool,
     /// Cue to fire when this one ends by itself.
-    follow: Option<CueId>,
+    follow: Option<Next>,
     /// Cue to fire at the engine's `NearEnd`, and the lead in seconds.
     near_end: Option<(CueId, f64)>,
     /// Cues to fire when the voice leaves a loop a devamp cue released.
@@ -1516,7 +1523,7 @@ impl Runner {
             .partition(|f| self.is_running_inside(f.group));
         self.group_follows = kept;
         for f in done {
-            self.trigger(f.next, caught_up_to(f.last, now), false, f.go);
+            self.start_next(f.group, f.next, caught_up_to(f.last, now), now, f.go);
         }
         self.end_ducks();
     }
@@ -1537,13 +1544,23 @@ impl Runner {
     /// reported (it was jumped past), so the chain does not break.
     fn follow_ended(&mut self, a: &Active, now: Instant) {
         if let Some(next) = a.follow {
-            self.trigger(next, now, false, a.go);
+            self.start_next(a.cue, next, now, now, a.go);
         }
         if let Some((next, _)) = a.near_end {
             self.trigger(next, now, false, a.go);
         }
         for &e in &a.on_exit {
             self.fire_on_exit(e, now);
+        }
+    }
+
+    /// Cue `after` ended at `at`: starts its next one, or sets the timer for
+    /// it if it waits some time longer (pausing the cue that ended holds it).
+    fn start_next(&mut self, after: CueId, next: Next, at: Instant, now: Instant, go: u64) {
+        if next.wait.is_zero() {
+            self.trigger(next.cue, at, false, go);
+        } else {
+            self.add_timer(now, Timer::new(at + next.wait, next.cue, TimerKind::Follow, after, go));
         }
     }
 
@@ -1686,7 +1703,8 @@ impl Runner {
                 remaining,
             };
             if let Some(next) = a.follow {
-                out.push(state(next, self.remaining(a, now)));
+                let wait = next.wait.as_secs_f64();
+                out.push(state(next.cue, self.remaining(a, now).map(|r| r + wait)));
             }
             if let Some((next, lead)) = a.near_end {
                 out.push(state(next, self.remaining(a, now).map(|r| (r - lead).max(0.0))));
@@ -1706,11 +1724,11 @@ impl Runner {
                 .map(|a| self.remaining(a, now))
                 .try_fold(0.0, |most: f64, r| Some(most.max(r?)));
             out.push(FollowState {
-                cue: next,
+                cue: next.cue,
                 after: group,
                 root: self.root(go, group),
                 paused: !voices.is_empty() && voices.iter().all(|a| a.paused_at.is_some()),
-                remaining,
+                remaining: remaining.map(|r| r + next.wait.as_secs_f64()),
             });
         }
         let mut seen = HashSet::new();
@@ -2074,9 +2092,8 @@ impl Runner {
         let advance = self.advance_of(&cue);
         // The point the next cue waits for, if the cue's own mechanics measure it.
         let (end_next, near_end) = match advance {
-            Some((next, AdvanceAt::End)) => (Some(next), None),
             Some((next, AdvanceAt::BeforeEnd { secs })) => (None, Some((next, secs.clamp(0.0, MAX_SECS)))),
-            _ => (None, None),
+            _ => (at_end(advance), None),
         };
         // The cue is over at once (or broke): what waits for its end starts now.
         let mut ended = false;
@@ -2287,6 +2304,7 @@ impl Runner {
                 _ => 0.0,
             }),
             AdvanceAt::LoopExit { .. } => return None,
+            AdvanceAt::AfterEnd { secs: after } if ended => Some(after).filter(|after| *after > 0.0),
             _ if ended => None,
             _ => return None,
         };
@@ -2296,23 +2314,23 @@ impl Runner {
         None
     }
 
-    /// The next cue of a fade or wait cue, at its end or `near_end`
-    /// seconds before.
+    /// The next cue of a fade or wait cue, at its end, `near_end` seconds
+    /// before or as long after as `end_next` waits.
     fn follow_at_end(
         &mut self,
         id: CueId,
         now: Instant,
         duration: Duration,
-        end_next: Option<CueId>,
+        end_next: Option<Next>,
         near_end: Option<(CueId, f64)>,
         go: u64,
     ) {
-        let (next, lead) = match (end_next, near_end) {
-            (Some(next), _) => (next, Duration::ZERO),
-            (_, Some((next, lead))) => (next, secs(lead)),
+        let (next, delay) = match (end_next, near_end) {
+            (Some(next), _) => (next.cue, duration + next.wait),
+            (_, Some((next, lead))) => (next, duration.saturating_sub(secs(lead))),
             _ => return,
         };
-        self.add_timer(now, Timer::new(now + duration.saturating_sub(lead), next, TimerKind::Follow, id, go));
+        self.add_timer(now, Timer::new(now + delay, next, TimerKind::Follow, id, go));
     }
 
     /// Moves the playhead to a go-to cue's target, or starts the target as
@@ -2676,11 +2694,13 @@ impl Runner {
     }
 
     /// The playlist ended before its last item: that one would have carried
-    /// the next cue waiting for the end, so it starts here.
+    /// the next cue waiting for the end, so it starts (or its wait) here.
     fn playlist_over(&mut self, id: CueId, now: Instant, go: u64) {
         let advance = self.show.cue(id).and_then(|cue| self.advance_of(cue));
-        if let Some((next, AdvanceAt::End | AdvanceAt::BeforeEnd { .. })) = advance {
+        if let Some((next, AdvanceAt::BeforeEnd { .. })) = advance {
             self.trigger(next, now, false, go);
+        } else if let Some(next) = at_end(advance) {
+            self.start_next(id, next, now, now, go);
         }
     }
 
@@ -2736,7 +2756,7 @@ impl Runner {
                         // Live edits compare against the item's own pan.
                         (a.level, a.pan_set, a.pan) = (carry.level, carry.pan, own_pan);
                         a.near_end = near_end;
-                        if let Some((next, AdvanceAt::End)) = advance {
+                        if let Some(next) = at_end(advance) {
                             a.follow = Some(next);
                         }
                     }
@@ -3611,7 +3631,7 @@ impl Runner {
             }
         }
         for a in &self.active {
-            let waiting = a.follow.into_iter().chain(a.near_end.map(|(next, _)| next));
+            let waiting = a.follow.map(|next| next.cue).into_iter().chain(a.near_end.map(|(next, _)| next));
             for next in waiting.chain(a.on_exit.iter().map(|e| e.next)) {
                 cues.extend(ahead(show, Some(next), false));
             }
@@ -3620,7 +3640,7 @@ impl Runner {
             }
         }
         for &GroupFollow { next, .. } in &self.group_follows {
-            cues.extend(ahead(show, Some(next), false));
+            cues.extend(ahead(show, Some(next.cue), false));
         }
         // What start cues to come start, from where they start it.
         let starting: Vec<(CueId, Option<f64>)> = cues
@@ -3915,6 +3935,8 @@ fn effective_at(cue: &Cue) -> AdvanceAt {
         }
         (AdvanceAt::AfterFadeIn, _) => AdvanceAt::Start,
         (AdvanceAt::LoopExit { .. }, CueKind::ExitLoop(_)) => at,
+        (AdvanceAt::AfterEnd { secs }, _) if instant => AdvanceAt::After { secs },
+        (AdvanceAt::AfterEnd { .. }, _) => at,
         _ if instant => AdvanceAt::Start,
         (AdvanceAt::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => {
             AdvanceAt::BeforeEnd { secs: s.fade_out }
@@ -3975,6 +3997,16 @@ fn item_offset_pan(p: &jq_show::PlaylistCue, file: usize) -> (f64, f64) {
     let Some(item) = p.items.get(file) else { return (0.0, p.pan) };
     let o = &item.overrides;
     (item.normalize_db.unwrap_or(0.0) + o.gain_db, o.pan.unwrap_or(p.pan))
+}
+
+/// The next cue of `advance` if it waits for the end: to start then, or
+/// some time later.
+fn at_end(advance: Option<(CueId, AdvanceAt)>) -> Option<Next> {
+    match advance? {
+        (cue, AdvanceAt::End) => Some(Next { cue, wait: Duration::ZERO }),
+        (cue, AdvanceAt::AfterEnd { secs: wait }) => Some(Next { cue, wait: secs(wait) }),
+        _ => None,
+    }
 }
 
 /// Nothing follows the voice any more: neither the next cue nor the next

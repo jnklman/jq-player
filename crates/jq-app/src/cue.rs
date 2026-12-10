@@ -135,6 +135,7 @@ pub enum AdvanceKind {
     End,
     BeforeFadeOut,
     BeforeEnd,
+    AfterEnd,
     LoopExit,
 }
 
@@ -147,6 +148,7 @@ impl AdvanceKind {
             AdvanceAt::End => Self::End,
             AdvanceAt::BeforeFadeOut => Self::BeforeFadeOut,
             AdvanceAt::BeforeEnd { .. } => Self::BeforeEnd,
+            AdvanceAt::AfterEnd { .. } => Self::AfterEnd,
             AdvanceAt::LoopExit { .. } => Self::LoopExit,
         }
     }
@@ -160,6 +162,7 @@ impl AdvanceKind {
             Self::End => t!("advance.end"),
             Self::BeforeFadeOut => t!("advance.before_fade_out"),
             Self::BeforeEnd => t!("advance.before_end"),
+            Self::AfterEnd => t!("advance.after_end"),
             Self::LoopExit => t!("advance.loop_exit"),
         }
     }
@@ -169,11 +172,11 @@ impl AdvanceKind {
 pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
     use AdvanceKind::*;
     match &cue.kind {
-        CueKind::Sound(_) => vec![Start, After, AfterFadeIn, End, BeforeFadeOut, BeforeEnd],
-        CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, End, BeforeEnd],
-        CueKind::Group(_) => vec![Start, After, End],
+        CueKind::Sound(_) => vec![Start, After, AfterFadeIn, BeforeFadeOut, BeforeEnd, End, AfterEnd],
+        CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, BeforeEnd, End, AfterEnd],
+        CueKind::Group(_) => vec![Start, After, End, AfterEnd],
         CueKind::Wait(_) | CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => {
-            vec![Start, After, End, BeforeEnd]
+            vec![Start, After, BeforeEnd, End, AfterEnd]
         }
         CueKind::ExitLoop(_) => vec![Start, After, LoopExit],
         _ => vec![Start, After],
@@ -190,7 +193,9 @@ pub fn shown_point(cue: &Cue) -> AdvanceAt {
 /// A point of `kind`, keeping the seconds of `from` where both have some.
 pub fn advance_at(kind: AdvanceKind, from: AdvanceAt) -> AdvanceAt {
     let secs = match from {
-        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } => Some(secs),
+        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } | AdvanceAt::AfterEnd { secs } => {
+            Some(secs)
+        }
         _ => None,
     };
     match kind {
@@ -200,6 +205,7 @@ pub fn advance_at(kind: AdvanceKind, from: AdvanceAt) -> AdvanceAt {
         AdvanceKind::End => AdvanceAt::End,
         AdvanceKind::BeforeFadeOut => AdvanceAt::BeforeFadeOut,
         AdvanceKind::BeforeEnd => AdvanceAt::BeforeEnd { secs: secs.unwrap_or(2.0) },
+        AdvanceKind::AfterEnd => AdvanceAt::AfterEnd { secs: secs.unwrap_or(2.0) },
         AdvanceKind::LoopExit => AdvanceAt::LoopExit { of: None },
     }
 }
@@ -252,6 +258,7 @@ pub fn effective_at(cue: &Cue) -> AdvanceAt {
             _ if instant(kind) => AdvanceAt::Start,
             _ => AdvanceAt::End,
         },
+        AdvanceAt::AfterEnd { secs } if instant(kind) => AdvanceAt::After { secs },
         _ if instant(kind) => AdvanceAt::Start,
         AdvanceAt::BeforeFadeOut => match kind {
             CueKind::Sound(sound) if sound.end_fade && sound.fade_out > 0.0 => at,
@@ -267,7 +274,7 @@ pub fn effective_at(cue: &Cue) -> AdvanceAt {
             | CueKind::Reset(_) => at,
             _ => AdvanceAt::End,
         },
-        AdvanceAt::End => at,
+        AdvanceAt::End | AdvanceAt::AfterEnd { .. } => at,
     }
 }
 
@@ -276,7 +283,8 @@ fn short_secs(value: f64) -> String {
     format!("{} s", number((value * 10.0).round() / 10.0, None))
 }
 
-/// The short label on a chain arrow: "Start", "+5 s", "Fade-in", "End", "−2 s", "Fade-out", "Vamp".
+/// The short label on a chain arrow: "Start", "+5 s", "Fade-in", "End", "Fade-out", "Vamp", and on two lines, as
+/// it would reach over the playhead mark on one, "End" over "−2 s" or "+2 s".
 pub fn advance_badge(at: AdvanceAt) -> String {
     match at {
         AdvanceAt::Start => t!("advance.badge_start"),
@@ -284,7 +292,10 @@ pub fn advance_badge(at: AdvanceAt) -> String {
         AdvanceAt::AfterFadeIn => t!("advance.badge_fade_in"),
         AdvanceAt::End => t!("advance.badge_end"),
         AdvanceAt::BeforeFadeOut => t!("advance.badge_fade_out"),
-        AdvanceAt::BeforeEnd { secs } => format!("\u{2212}{}", short_secs(secs)),
+        AdvanceAt::BeforeEnd { secs } => {
+            format!("{}\n\u{2212}{}", t!("advance.badge_end"), short_secs(secs))
+        }
+        AdvanceAt::AfterEnd { secs } => format!("{}\n+{}", t!("advance.badge_end"), short_secs(secs)),
         AdvanceAt::LoopExit { .. } => t!("advance.badge_vamp"),
     }
 }
@@ -338,7 +349,25 @@ mod tests {
         assert_eq!(effective_at(&wait), AdvanceAt::End);
         let mut music = sound();
         music.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
-        assert_eq!(advance_badge(effective_at(&music)), "\u{2212}2 s");
+        assert_eq!(advance_badge(effective_at(&music)), format!("{}\n\u{2212}2 s", t!("advance.badge_end")));
+        // The points at the fades, with the fades there and without.
+        let badge = |at: AdvanceAt, fade_in: f64, end_fade: bool| {
+            let mut faded = SoundCue::new("a.wav");
+            (faded.fade_in, faded.fade_out, faded.end_fade) = (fade_in, 3.0, end_fade);
+            let mut cue = Cue::new(CueKind::Sound(faded));
+            cue.advance = Advance::new(at);
+            advance_badge(effective_at(&cue))
+        };
+        assert_eq!(badge(AdvanceAt::AfterFadeIn, 2.0, false), t!("advance.badge_fade_in"));
+        assert_eq!(badge(AdvanceAt::AfterFadeIn, 0.0, false), t!("advance.badge_start"));
+        assert_eq!(badge(AdvanceAt::BeforeFadeOut, 0.0, true), t!("advance.badge_fade_out"));
+        assert_eq!(badge(AdvanceAt::BeforeFadeOut, 0.0, false), t!("advance.badge_end"));
+        let after = AdvanceAt::AfterEnd { secs: 2.0 };
+        music.advance = Advance::new(after);
+        assert!(advance_badge(effective_at(&music)).ends_with("\n+2 s"));
+        let mut midi = Cue::new(CueKind::Midi(jq_show::MidiCue { messages: Vec::new() }));
+        midi.advance = Advance::new(after);
+        assert_eq!(effective_at(&midi), AdvanceAt::After { secs: 2.0 }, "over as it starts");
     }
 
     /// Whatever is stored, the inspector's list has an entry for it.
@@ -350,6 +379,7 @@ mod tests {
             AdvanceAt::AfterFadeIn,
             AdvanceAt::BeforeFadeOut,
             AdvanceAt::BeforeEnd { secs: 2.0 },
+            AdvanceAt::AfterEnd { secs: 2.0 },
             AdvanceAt::LoopExit { of: None },
         ];
         let mut cues = vec![
@@ -391,7 +421,7 @@ mod tests {
 
     #[test]
     fn advance_points_keep_their_seconds() {
-        assert_eq!(advance_points(&sound()).len(), 6);
+        assert_eq!(advance_points(&sound()).len(), 7);
         assert_eq!(
             advance_at(AdvanceKind::After, AdvanceAt::BeforeEnd { secs: 3.0 }),
             AdvanceAt::After { secs: 3.0 }

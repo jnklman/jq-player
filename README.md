@@ -14,7 +14,7 @@ in English and German.
 - **Edit and show mode:** show mode locks editing and can itself be locked in the show.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
-  after a time, after the fade-in, before the fade-out or end, after the end, on the vamp exit).
+  after a time, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
 - **Triggers per cue:** hotkey (optionally re-triggering on release, e.g. "play while held"),
   MIDI trigger, and a second-trigger action while the cue runs (pause, stop, fade out, restart,
   exit loop, next item).

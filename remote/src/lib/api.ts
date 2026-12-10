@@ -30,6 +30,7 @@ export interface Advance {
  * - before_fade_out: when the end fade begins (sound with end_fade and a fade-out time)
  * - before_end: `secs` before the end (sound, playlist: last item, wait, volume, pan, reset); at the start if
  *   shorter
+ * - after_end: `secs` after the end (as `end`); of an instant cue as `after`
  * - loop_exit: when the target actually leaves its loop (exit_loop only): the first target to do so (`of` null) or
  *   the sound cue `of` inside the target (offer sound cues with vamps or an endless loop). Nothing running to
  *   leave = at once.
@@ -41,6 +42,7 @@ export type AdvanceAt =
   | { at: 'end' }
   | { at: 'before_fade_out' }
   | { at: 'before_end'; secs: number }
+  | { at: 'after_end'; secs: number }
   | { at: 'loop_exit'; of: CueId | null };
 
 /** Passes through start–end: 0 (and 1) = off, n ≥ 2 = n passes, "forever" = until stopped or devamped. */

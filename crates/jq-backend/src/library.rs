@@ -348,7 +348,6 @@ impl Libraries {
     pub fn save(&self, mut library: Library) -> Result<(), Error> {
         let old = self.own(library.id)?;
         library.format = jq_library::FORMAT.into();
-        library.version = jq_library::VERSION;
         jq_library::raise_revisions(&old, &mut library);
         jq_library::validate(&library).map_err(|error| AppError::Preset { error })?;
         self.write_own(&library)
@@ -511,7 +510,7 @@ fn read_file(path: &Path) -> Result<Library, LibraryError> {
 }
 
 /// A library as its file has it: fields left empty are left out (the UI
-/// gets every field).
+/// gets every field), and the version is the lowest that holds it all.
 fn library_json(library: &Library) -> Vec<u8> {
     fn tidy(map: &mut serde_json::Map<String, serde_json::Value>, keys: &[&str]) {
         let empty = |value: &serde_json::Value| match value {
@@ -525,6 +524,7 @@ fn library_json(library: &Library) -> Vec<u8> {
     }
     let mut value = serde_json::to_value(library).expect("library serializes");
     if let serde_json::Value::Object(map) = &mut value {
+        map.insert("version".into(), jq_library::needed_version(library).into());
         tidy(map, &["description", "author", "homepage", "min_app", "devices", "categories"]);
         if let Some(serde_json::Value::Array(presets)) = map.get_mut("presets") {
             for preset in presets {

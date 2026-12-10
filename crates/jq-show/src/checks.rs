@@ -51,7 +51,9 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
     };
     negative(cue.pre_wait, TimeField::PreWait);
-    if let AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } = cue.advance.at {
+    if let AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } | AdvanceAt::AfterEnd { secs } =
+        cue.advance.at
+    {
         negative(secs, TimeField::FollowTime);
     }
     let output = match &cue.kind {

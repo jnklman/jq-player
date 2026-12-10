@@ -25,7 +25,9 @@ fn set_at(at: impl Fn(&Cue) -> AdvanceAt + 'static) -> Patch {
 /// The seconds of an advance point that has some.
 fn secs_of(at: AdvanceAt) -> Option<f64> {
     match at {
-        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } => Some(secs),
+        AdvanceAt::After { secs } | AdvanceAt::BeforeEnd { secs } | AdvanceAt::AfterEnd { secs } => {
+            Some(secs)
+        }
         _ => None,
     }
 }
@@ -141,10 +143,15 @@ fn then_group(
             }
         },
     );
-    let timed = matches!(kind, Some(AdvanceKind::After | AdvanceKind::BeforeEnd));
-    let seconds = timed.then(|| {
-        let after = kind == Some(AdvanceKind::After);
-        let name = if after { t!("flow.secs_after_start") } else { t!("flow.secs_before_end") };
+    // The name of the seconds' field and what they count from.
+    let timed = match kind {
+        Some(AdvanceKind::After) => Some((t!("flow.secs_after_start"), t!("flow.after_start"))),
+        Some(AdvanceKind::BeforeEnd) => Some((t!("flow.secs_before_end"), t!("flow.before_end"))),
+        Some(AdvanceKind::AfterEnd) => Some((t!("flow.secs_after_end"), t!("flow.after_end"))),
+        _ => None,
+    };
+    let (name, explain) = timed.unzip();
+    let seconds = name.map(|name| {
         let field = number_field("advance-secs", name.into(), window, cx);
         let spec =
             NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: secs.is_none() };
@@ -158,6 +165,7 @@ fn then_group(
                         set_at(move |cue| match cue.advance.at {
                             AdvanceAt::After { .. } => AdvanceAt::After { secs },
                             AdvanceAt::BeforeEnd { .. } => AdvanceAt::BeforeEnd { secs },
+                            AdvanceAt::AfterEnd { .. } => AdvanceAt::AfterEnd { secs },
                             at => at,
                         }),
                         false,
@@ -177,9 +185,7 @@ fn then_group(
         .gap(space(2.0))
         .child(div().min_w(space(44.0)).flex_grow(1.0).child(point))
         .children(seconds);
-    let explain = timed.then(|| {
-        hint(if kind == Some(AdvanceKind::After) { t!("flow.after_start") } else { t!("flow.before_end") })
-    });
+    let explain = explain.map(hint);
     // A point the cue type reads otherwise (after the fade-in without one).
     let read_as = edit.single().filter(|cue| cue.advance.start_next).and_then(|cue| {
         let effective = AdvanceKind::of(effective_at(cue));

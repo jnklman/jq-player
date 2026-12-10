@@ -16,12 +16,14 @@ pub const VERSION: u32 = 2;
 /// added to the show file is added here, under the version raised for it:
 /// - 2: delay between loop passes, links to library presets and device
 ///   templates, the reading of cue numbers (these came while the version was
-///   still 1, in 0.4 to 0.6).
+///   still 1, in 0.4 to 0.6), a next cue some time after the end.
 fn needed_version(show: &Show) -> u32 {
     let version_2 = show.numbering != Numbering::default()
         || show.devices.iter().any(|device| device.template.is_some())
         || show.all().iter().any(|cue| {
-            cue.preset.is_some() || matches!(&cue.kind, CueKind::Sound(sound) if sound.loop_delay != 0.0)
+            cue.preset.is_some()
+                || matches!(cue.advance.at, AdvanceAt::AfterEnd { .. })
+                || matches!(&cue.kind, CueKind::Sound(sound) if sound.loop_delay != 0.0)
         });
     if version_2 { 2 } else { 1 }
 }
@@ -950,6 +952,8 @@ pub enum AdvanceAt {
     BeforeFadeOut,
     /// Seconds before this cue's end.
     BeforeEnd { secs: f64 },
+    /// Seconds after this cue has ended.
+    AfterEnd { secs: f64 },
     /// When the devamp cue's target actually leaves its loop: the first
     /// target to do so (`None`) or this sound cue inside the target.
     LoopExit {

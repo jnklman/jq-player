@@ -7,7 +7,22 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FORMAT: &str = "jqlibrary";
-pub const VERSION: u32 = 1;
+/// The file version this program reads. A library is written with the lowest
+/// version that holds all of it ([`needed_version`]), so older programs open
+/// what they know and refuse the rest as too new.
+pub const VERSION: u32 = 2;
+
+/// The lowest file version that knows everything `library` uses. Whatever is
+/// added to what a preset's cue can be is added here, under the version
+/// raised for it:
+/// - 2: a next cue some time after the end.
+pub fn needed_version(library: &Library) -> u32 {
+    fn version_2(cue: &serde_json::Value) -> bool {
+        cue.pointer("/advance/at/at").is_some_and(|at| at == "after_end")
+            || cue.get("cues").and_then(|cues| cues.as_array()).is_some_and(|cues| cues.iter().any(version_2))
+    }
+    if library.presets.iter().any(|preset| version_2(&preset.cue)) { 2 } else { 1 }
+}
 
 /// Text in several languages, by language code ("en", "de").
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

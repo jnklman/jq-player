@@ -38,6 +38,8 @@ describe('effectiveAt', () => {
   it('reads "before end" as the end where the type has no such point', () => {
     expect(effectiveAt(at(group('g', []), { at: 'before_end', secs: 2 }))).toEqual({ at: 'end' });
     expect(effectiveAt(at(wait('w'), { at: 'before_end', secs: 2 }))).toEqual({ at: 'before_end', secs: 2 });
+    expect(effectiveAt(at(group('g', []), { at: 'after_end', secs: 2 }))).toEqual({ at: 'after_end', secs: 2 });
+    expect(effectiveAt(at(control('x', 'position'), { at: 'after_end', secs: 2 }))).toEqual({ at: 'after', secs: 2 });
   });
 });
 
@@ -48,7 +50,8 @@ describe('advanceBadge', () => {
     expect(advanceBadge({ at: 'after_fade_in' })).toBe('Fade-in');
     expect(advanceBadge({ at: 'end' })).toBe('End');
     expect(advanceBadge({ at: 'before_fade_out' })).toBe('Fade-out');
-    expect(advanceBadge({ at: 'before_end', secs: 2.5 })).toBe('−2.5 s');
+    expect(advanceBadge({ at: 'before_end', secs: 2.5 })).toBe('End −2.5 s');
+    expect(advanceBadge({ at: 'after_end', secs: 2 })).toBe('End +2 s');
     expect(advanceBadge({ at: 'loop_exit', of: null })).toBe('Vamp');
   });
 

@@ -1731,6 +1731,8 @@ mod tests {
     fn a_chain_arrow_goes_with_the_row_it_starts_from(cx: &mut TestAppContext) {
         let mut cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
         cues[0].advance.start_next = true;
+        // Also with a label of two lines.
+        cues[0].advance.at = jq_show::AdvanceAt::AfterEnd { secs: 2.0 };
         // The row pressed, and the row whose top the arrow's label is on while it is dragged one row down.
         for (pressed, below) in [(0usize, 2usize), (1, 2)] {
             let (_store, window, _rx) = editing(cues.clone(), cx);

@@ -524,23 +524,26 @@ fn head(tip: f32, colour: Hsla) -> AnyElement {
     .into_any_element()
 }
 
-/// The label on a chain arrow, centred on `y`.
+/// The label on a chain arrow, centred on `y`: one line of 16 px, or two closer ones.
 fn arrow_label(arrow: &Arrow, y: f32) -> Div {
     let (border, foreground) =
         if arrow.waiting { (color::PRIMARY, color::PRIMARY) } else { (color::LINE_STRONG, color::FG_2) };
+    let lines = arrow.label.lines().count() as f32;
+    let line_height = if lines > 1.0 { 11.0 } else { 16.0 };
     div()
         .absolute()
         .left(px(LEFT + 10.0))
-        .top(px(y - 9.0))
+        .top(px(y - 1.0 - lines * line_height / 2.0))
         .rounded(radius::SM)
         .border_1()
         .border_color(rgb(border))
         .bg(rgb(color::PANEL))
         .px(space(1.0))
         .text_size(px(10.0))
-        .line_height(px(16.0))
+        .line_height(px(line_height))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
+        .text_center()
         .text_color(rgb(foreground))
         .child(arrow.label.clone())
 }

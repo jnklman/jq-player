@@ -805,6 +805,8 @@ mod tests {
         let delayed = sound(SoundCue { loop_delay: 1.0, ..SoundCue::new("b.wav") });
         let group = Cue::new(CueKind::Group(GroupCue { cues: vec![delayed], ..GroupCue::default() }));
         assert_eq!(with(&|show| show.cues.push(group.clone())), 2);
+        let after_end = Advance::new(AdvanceAt::AfterEnd { secs: 2.0 });
+        assert_eq!(with(&|show| show.cues[0].advance = after_end), 2);
         let library = uuid::Uuid::new_v4();
         let preset = PresetRef { library, preset: "p".into(), revision: 1, params: Default::default() };
         assert_eq!(with(&|show| show.cues[0].preset = Some(preset.clone())), 2);
