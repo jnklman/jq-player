@@ -1,17 +1,17 @@
 //! The start screen while no show is open: the app's name and icon, "Open show …" in GO's look, "Create new
-//! show …" (its dialog asks for the rest) and the link to About. A strip at the top is the title bar with the
-//! window's buttons. On start it asks once whether to open the last show, if the start offers it (`startup_show`: the
-//! settings ask, the last start crashed with it, or it could not be opened).
+//! show …" (its dialog asks for the rest), the shows opened last and the link to About. A strip at the top is the title
+//! bar with the window's buttons. On start it asks once whether to open the last show, if the start offers it
+//! (`startup_show`: the settings ask, the last start crashed with it, or it could not be opened).
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, Font, FontWeight, SharedString, StyledText, Subscription, TestSupportExt, TextRun,
-    Window, div, img, px, rgb,
+    Context, Entity, Font, FontWeight, ScrollHandle, SharedString, StyledText, Subscription, TestSupportExt,
+    TextRun, Window, div, img, px, rgb,
 };
 use jq_show::SHOW_FILE_EXTENSION;
 
-use crate::assets::APP_ICON;
+use crate::assets::{APP_ICON, Icon};
 use crate::dialogs::DialogKind;
 use crate::dialogs::question::{Answer, Ask};
 use crate::header::drag::{Moving, title_bar};
@@ -20,15 +20,23 @@ use crate::i18n::t;
 use crate::shows;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{Look, baseline, ledge_button, link, primary, tracked};
+use crate::widgets::{
+    Look, Tip, TipExt, baseline, button, ghost, icon, ledge_button, link, native_scrollbar, primary,
+    scroll_scope, smooth_wheel, tracked,
+};
 
 /// The panel's width.
 const WIDTH: f32 = 460.0;
+/// The height of a show of the list, and how many show before it scrolls (they fit the smallest window).
+const RECENT_HEIGHT: f32 = 44.0;
+const RECENT_SHOWN: usize = 4;
 
 pub struct Welcome {
     store: Entity<Store>,
     /// The strip at the top moves the window.
     moving: Moving,
+    /// Where the list of the shows opened last scrolls.
+    recent: ScrollHandle,
     _observe: Subscription,
 }
 
@@ -47,7 +55,8 @@ impl Welcome {
             this.offer_last(window, cx);
             cx.notify();
         });
-        let mut this = Self { store, moving: Moving::default(), _observe: observe };
+        let mut this =
+            Self { store, moving: Moving::default(), recent: ScrollHandle::new(), _observe: observe };
         this.offer_last(window, cx);
         this
     }
@@ -140,6 +149,99 @@ impl Welcome {
             .text_color(rgb(color::MUTED_FOREGROUND))
             .child(StyledText::new(whole).with_runs(runs))
     }
+
+    /// The shows opened last, each with its folder and × to take it off the list, under their heading with "Clear
+    /// list"; nothing without any.
+    fn recent(&self, opening: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let shows = self.store.read(cx).recent_shows();
+        if shows.is_empty() {
+            return None;
+        }
+        let height = px(RECENT_HEIGHT) * shows.len().min(RECENT_SHOWN) as f32;
+        let muted = rgb(color::MUTED_FOREGROUND);
+        let rows: Vec<_> = shows
+            .into_iter()
+            .enumerate()
+            .map(|(at, show)| {
+                let folder =
+                    show.path.parent().map(|folder| folder.display().to_string()).unwrap_or_default();
+                let remove_label = t!("recent.remove_show", name = show.name);
+                let (open_path, remove_path) = (show.path.clone(), show.path);
+                let open = button(("welcome-recent", at), color::FG, Some(color::HOVER))
+                    .accessibility_label(format!("{}, {folder}", show.name))
+                    .disabled(opening)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .justify_start()
+                    .rounded(radius::MD)
+                    .px(space(2.5))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        shows::open_show_file(&this.store, open_path.clone(), window, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w_0()
+                            .text_left()
+                            .font_weight(FontWeight::NORMAL)
+                            .child(div().truncate().text(text::arbitrary(13.0)).child(show.name))
+                            .child(
+                                div().truncate().text(text::arbitrary(11.0)).text_color(muted).child(folder),
+                            ),
+                    );
+                let remove = ghost(("welcome-forget", at), true)
+                    .accessibility_label(remove_label)
+                    .flex_none()
+                    .size(space(7.0))
+                    .rounded(radius::MD)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.store.update(cx, |store, cx| store.forget_show(&remove_path, cx))
+                    }))
+                    .child(div().flex().child(icon(Icon::X, px(14.0))))
+                    .with_tip(Tip::new(t!("recent.remove")));
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(space(1.0))
+                    .h(px(RECENT_HEIGHT))
+                    .pr(space(2.0))
+                    .child(open)
+                    .child(remove)
+            })
+            .collect();
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text(text::XS)
+            .text_color(muted)
+            .child(t!("recent.shows"))
+            .child(link("welcome-clear-recent", t!("recent.clear"), text::XS, true).on_click(
+                cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.clear_recent_shows(cx))),
+            ));
+        let list = div()
+            .relative()
+            .h(height)
+            .child(smooth_wheel("welcome-recent-wheel", &self.recent))
+            .child(scroll_scope(
+                &self.recent,
+                div()
+                    .id("welcome-recent-list")
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&self.recent)
+                    .children(rows),
+            ))
+            .children(native_scrollbar(&self.recent));
+        Some(div().flex().flex_col().gap(space(1.5)).child(heading).child(list))
+    }
 }
 
 impl Render for Welcome {
@@ -198,6 +300,7 @@ impl Render for Welcome {
             .child(self.intro())
             .child(open)
             .child(create)
+            .children(self.recent(opening, cx))
             .child(about);
         // The title bar along the top, empty but for the window's buttons.
         let controls = window_controls(&self.store, window.is_maximized(), window, cx);

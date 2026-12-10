@@ -18,6 +18,9 @@ different in the app, not how the code changed). The Release workflow turns
   existing media folder, and under "More settings" those of the show menu (effect on other cues, cue numbers,
   level limits, normalization). The next new show starts from the same choices.
 - In the waveform dialog, pinching with two fingers on a touchpad or touchscreen zooms the waveform.
+- The shows opened last are listed on the start screen and in the app menu ("Recently opened"). Single shows can be
+  taken off the list on the start screen, and the whole list can be cleared.
+- "Close show" in the app menu closes the show and goes back to the start screen, which the next start shows as well.
 - The next cue can start some time after the end of a cue ("after the end", in seconds). What was called "after the end"
   is now "with the end" and works as before.
 

@@ -1828,6 +1828,12 @@ impl Session {
         }
     }
 
+    /// Forgets this show as the one opened last: it was closed, and the next start opens none.
+    pub fn forget_path(&mut self) {
+        self.settings.last_show = None;
+        self.save_settings();
+    }
+
     /// Notes how this show was created, for the next new one.
     pub fn remember_new_show(&mut self, options: NewShowOptions) {
         if self.settings.new_show != options {
@@ -2771,6 +2777,11 @@ impl Session {
     }
 
     /// The show as edited.
+    /// The show file.
+    pub fn path(&self) -> &Path {
+        &self.file.path
+    }
+
     pub fn show(&self) -> &Show {
         self.editor.show()
     }

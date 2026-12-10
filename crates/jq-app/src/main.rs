@@ -108,6 +108,7 @@ impl Root {
             writer,
             offer,
             libraries,
+            recent,
             config,
             check_updates,
             new_show,
@@ -126,7 +127,8 @@ impl Root {
             let mut store = Store::new(backend, show)
                 .with_registry(registry)
                 .with_writer(writer)
-                .with_libraries(libraries);
+                .with_libraries(libraries)
+                .with_recent(recent);
             store.startup_offer = offer;
             store.library_import = library;
             store.new_show = new_show;
@@ -518,6 +520,111 @@ mod tests {
         .unwrap();
         assert!(store.read_with(cx, |store, _| store.startup_offer.is_none()));
         assert!(requests(&rx).is_empty());
+    }
+
+    /// A show thread that answers: `check` to what leaving would interrupt, yes to opening and closing a show. Returns
+    /// what it was asked for of the latter.
+    fn answering(
+        rx: Receiver<Request>,
+        check: Option<jq_backend::backend::CloseCheck>,
+    ) -> Receiver<Option<std::path::PathBuf>> {
+        let (asked, asks) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for request in rx {
+                match request {
+                    Request::CloseCheck(reply) => drop(reply.send(check)),
+                    Request::Open(path, reply) => {
+                        let _ = asked.send(Some(path));
+                        let _ = reply.send(Ok(1));
+                    }
+                    Request::CloseShow(reply) => {
+                        let _ = asked.send(None);
+                        let _ = reply.send(Ok(1));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        asks
+    }
+
+    /// The start screen lists the shows opened last: one opens with a click, × takes it off the list, "Clear list"
+    /// takes all.
+    #[gpui_kit::test]
+    fn the_start_screen_lists_the_shows_opened_last(cx: &mut TestAppContext) {
+        use jq_backend::recent::RecentShows;
+        let (window, store, rx) = open_empty(cx, None);
+        let opened = answering(rx, None);
+        let recent = std::sync::Arc::new(RecentShows::default());
+        for name in ["Macbeth", "Faust", "Hamlet"] {
+            recent.note(std::path::Path::new(&format!("/shows/{name}.jqshow")), name);
+        }
+        let list = recent.clone();
+        store.update(cx, |store, cx| {
+            let mut other = Store::new(store.backend().clone(), None).with_recent(list);
+            std::mem::swap(store, &mut other);
+            cx.notify();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("welcome-forget", 1usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("welcome-recent", 2usize)).is_none());
+            window.click(("welcome-recent", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        // Nothing is open, so nothing is asked.
+        assert_eq!(opened.try_iter().collect::<Vec<_>>(), [Some("/shows/Macbeth.jqshow".into())]);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("welcome-clear-recent", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("welcome-recent", 0usize)).is_none());
+            assert!(window.try_find("welcome-clear-recent").is_none());
+        })
+        .unwrap();
+        assert!(recent.list().is_empty());
+    }
+
+    /// "Close show" asks with unsaved changes; confirmed, the show thread closes it and the start screen shows, with
+    /// nothing of the show left.
+    #[gpui_kit::test]
+    fn closing_the_show_goes_to_the_start_screen(cx: &mut TestAppContext) {
+        use jq_backend::backend::CloseCheck;
+        let (window, store, rx) = open(cx);
+        let check =
+            CloseCheck { show_mode: false, show_mode_locked: false, dirty: true, running: 0, imports: 0 };
+        let closed = answering(rx, Some(check));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("welcome").is_none());
+            shows::close_show(&store, window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(closed.try_recv().is_err(), "asked first");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            // Without saving.
+            window.click(("leave-choice", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(closed.try_iter().collect::<Vec<_>>(), [None]);
+        store.update(cx, |store, cx| {
+            store.set_show(None, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(widgets::MOTION);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("welcome").is_some());
+            assert!(window.try_find("leave").is_none());
+        })
+        .unwrap();
+        assert!(store.read_with(cx, |store, _| store.state.playhead.is_none() && !store.opening));
     }
 
     /// Moves the focus with Tab until `id` has it.

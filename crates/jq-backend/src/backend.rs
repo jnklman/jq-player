@@ -20,6 +20,7 @@ use crate::error::{AppError, Error};
 use crate::language::{self, LanguageInfo};
 use crate::library;
 use crate::new_show;
+use crate::recent::RecentShows;
 use crate::remote::{Hub, Remote};
 use crate::save_as::Prepared;
 use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView, UsedMedia};
@@ -86,6 +87,8 @@ pub struct Services {
     pub peaks: Arc<PeakCache>,
     pub writer: Writer,
     pub libraries: library::Shared,
+    /// The shows opened last.
+    pub recent: Arc<RecentShows>,
     /// The web remote's feeds.
     pub hub: Hub,
 }
@@ -113,6 +116,8 @@ pub enum Request {
         options: Box<NewShowOptions>,
         reply: Reply,
     },
+    /// Closes the show: none is open until the next [`Request::Open`] or [`Request::New`], also not on the next start.
+    CloseShow(Reply),
     /// Answered once the show is on disk; the show thread goes on meanwhile.
     Save(Reply),
     /// A save has come to its end: wakes the show thread to take it (see
@@ -355,6 +360,7 @@ fn may_wait(request: &Request) -> bool {
         request,
         Request::Open(..)
             | Request::New { .. }
+            | Request::CloseShow(_)
             | Request::CloseCheck(_)
             | Request::Save(_)
             | Request::SaveAs { .. }
@@ -367,7 +373,9 @@ fn may_wait(request: &Request) -> bool {
 fn must_wait(session: Option<&Session>, request: &Request, waited: Duration) -> bool {
     let Some(s) = session else { return false };
     match request {
-        Request::Open(..) | Request::New { .. } => s.is_saving() && waited < REPLACE_WAIT,
+        Request::Open(..) | Request::New { .. } | Request::CloseShow(_) => {
+            s.is_saving() && waited < REPLACE_WAIT
+        }
         Request::CloseCheck(_) => s.is_saving() && waited < CLOSE_WAIT,
         Request::Save(_) | Request::SaveAs { .. } => s.is_saving_as(),
         _ => false,
@@ -419,6 +427,15 @@ fn handle<S: EventSink>(
                 }
             });
             let _ = reply.send(result.map(|()| publish(out, session)));
+        }
+        Request::CloseShow(reply) => {
+            finish_saves(out, session, notices);
+            // The UI asked before, as for another show (see [`replace`]).
+            if let Some(mut closed) = session.take() {
+                closed.discard_autosave(None);
+                closed.forget_path();
+            }
+            let _ = reply.send(Ok(publish(out, session)));
         }
         Request::Save(reply) => match session.as_mut() {
             Some(s) => s.save(reply),
@@ -710,6 +727,8 @@ fn show_event(revision: u64, session: &Option<Session>) -> ShowEvent {
 fn publish<S: EventSink>(out: &Out<S>, session: &Option<Session>) -> u64 {
     if let Some(s) = session {
         emit_state(out, s, &runtime_state(s, Instant::now()));
+        // Opened, created, saved as another or renamed.
+        out.services.recent.note(s.path(), &s.show().name);
     }
     let next = revision() + 1;
     let event = show_event(next, session);
@@ -757,11 +776,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (writer, writes) = Writer::spawn();
+        let recent = Arc::new(RecentShows::default());
         let services = Services {
             settings_file: dir.join("settings.json"),
             peaks: Arc::new(PeakCache::disabled()),
             writer: writer.clone(),
             libraries: Arc::new(library::Libraries::bundled()),
+            recent: recent.clone(),
             hub: Hub::default(),
         };
         let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
@@ -816,6 +837,16 @@ mod tests {
         let (check, checked) = mpsc::channel();
         backend.send(Request::CloseCheck(check)).unwrap();
         assert!(!checked.recv_timeout(PATIENCE).unwrap().unwrap().dirty);
+        // Closing leaves no show, also for the next start; the list still has both.
+        backend.ask_blocking(Request::CloseShow, PATIENCE).unwrap();
+        assert!(shows.try_iter().last().unwrap().view.is_none());
+        let (check, checked) = mpsc::channel();
+        backend.send(Request::CloseCheck(check)).unwrap();
+        assert!(checked.recv_timeout(PATIENCE).unwrap().is_none());
+        let names: Vec<_> = recent.list().into_iter().map(|show| show.name).collect();
+        assert_eq!(names, ["Two", "One"]);
+        writer.flush_all();
+        assert_eq!(jq_core::Startup::read(&dir.join("settings.json"), false), jq_core::Startup::Nothing);
         drop(backend);
         writer.flush_all();
         let _ = std::fs::remove_dir_all(dir);

@@ -38,6 +38,8 @@ pub enum LeaveKind {
     Quit,
     /// Another show replaces the open one.
     Switch,
+    /// The show closes, none is open then ("Close show").
+    Close,
 }
 
 /// Leaves, saving first if asked (`true`); a failure keeps the show open, and leaving can be tried again.
@@ -50,7 +52,7 @@ pub struct Leaving {
     pub proceed: Proceed,
 }
 
-/// Opens a show: what replaces the open one, answered once it is open.
+/// Opens a show: what replaces the open one, answered once it is open; or closes it, answered once it is.
 type Load = Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>;
 
 /// Whether leaving asks first.
@@ -124,13 +126,13 @@ fn set_opening(store: &Entity<Store>, opening: bool, cx: &mut App) {
     });
 }
 
-/// Replaces the open show with what `load` opens. Asks first where leaving would interrupt something; a refusal is an
-/// error notice.
-async fn replace_show(store: Entity<Store>, load: Load, cx: &mut AsyncApp) {
+/// Replaces the open show with what `load` opens, or closes it (`kind`). Asks first where leaving would interrupt
+/// something; a refusal is an error notice.
+async fn replace_show(store: Entity<Store>, kind: LeaveKind, load: Load, cx: &mut AsyncApp) {
     let check = cx.update(|cx| close_check(&store, cx)).await;
     if let Some(check) = check.filter(asks) {
         let proceed = switch_proceed(store.clone(), load);
-        store.update(cx, |store, cx| store.leave(Leaving { kind: LeaveKind::Switch, check, proceed }, cx));
+        store.update(cx, |store, cx| store.leave(Leaving { kind, check, proceed }, cx));
         return;
     }
     if let Err(e) = cx.update(|cx| load(cx)).await {
@@ -187,12 +189,12 @@ pub fn open_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
                 return;
             };
             let open = load(&store, move |reply| Request::Open(path.clone(), reply));
-            replace_show(store, open, cx).await;
+            replace_show(store, LeaveKind::Switch, open, cx).await;
         })
     });
 }
 
-/// Opens a show file chosen outside the program (the start screen's offer of the last show) in place of the open show.
+/// Opens a show file already known (one opened before, or given by a second start) in place of the open show.
 /// Left alone while the program is about to close.
 pub fn open_show_file(store: &Entity<Store>, path: PathBuf, window: &mut Window, cx: &mut App) {
     if store.read(cx).quitting {
@@ -201,7 +203,21 @@ pub fn open_show_file(store: &Entity<Store>, path: PathBuf, window: &mut Window,
     exclusive(store, window, cx, |_, cx| {
         let open = load(store, move |reply| Request::Open(path.clone(), reply));
         let store = store.clone();
-        cx.spawn(async move |cx| replace_show(store, open, cx).await)
+        cx.spawn(async move |cx| replace_show(store, LeaveKind::Switch, open, cx).await)
+    });
+}
+
+/// "Close show": the start screen then, also on the next start.
+pub fn close_show(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
+    if store.read(cx).show.is_none() || store.read(cx).quitting {
+        return;
+    }
+    exclusive(store, window, cx, |_, cx| {
+        // A resize of the layout still waiting to be stored needs the show.
+        store.update(cx, |store, cx| store.flush_layout(cx).detach());
+        let close = load(store, Request::CloseShow);
+        let store = store.clone();
+        cx.spawn(async move |cx| replace_show(store, LeaveKind::Close, close, cx).await)
     });
 }
 
@@ -220,7 +236,7 @@ pub fn create_show(
             reply,
         });
         let store = store.clone();
-        cx.spawn(async move |cx| replace_show(store, new, cx).await)
+        cx.spawn(async move |cx| replace_show(store, LeaveKind::Switch, new, cx).await)
     });
 }
 

@@ -631,9 +631,9 @@ impl Menu {
     }
 
     /// A submenu's trigger and, while open, its entries beside it (the trigger: label, hint and caret spread over the
-    /// row; in a context menu an item's look with its icon). The entries open at the trigger's right, 3 px up, and at
-    /// its left where the window has no room on the right (the layout menu at the window's right edge): beside the
-    /// menu, never over it. Taller than the window, they scroll.
+    /// row; in a context menu, or with an icon, an item's look, so it lines up with the items around it). The entries
+    /// open at the trigger's right, 3 px up, and at its left where the window has no room on the right (the layout menu
+    /// at the window's right edge): beside the menu, never over it. Taller than the window, they scroll.
     fn sub_row(
         &self,
         ix: usize,
@@ -733,7 +733,7 @@ impl Menu {
             .items_center()
             .rounded(radius::MD)
             .map(|this| {
-                if self.context {
+                if self.context || trigger.icon.is_some() {
                     // The item's look.
                     this.gap(space(2.0))
                         .px(space(3.0))

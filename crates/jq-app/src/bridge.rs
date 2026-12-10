@@ -11,6 +11,7 @@ use jq_backend::backend::{self, EventSink, RuntimeState, Services, ShowEvent};
 use jq_backend::channel::Backend;
 use jq_backend::language::{self, LanguageInfo};
 use jq_backend::library::{Libraries, LibrariesView};
+use jq_backend::recent::RecentShows;
 use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
@@ -89,6 +90,8 @@ pub struct Started {
     pub offer: Option<PathBuf>,
     /// The cue libraries, shared with the show thread.
     pub libraries: Arc<Libraries>,
+    /// The shows opened last, shared with the show thread.
+    pub recent: Arc<RecentShows>,
     /// The config folder (settings, libraries, the main window's place), if the system has one.
     pub config: Option<PathBuf>,
     /// The setting to look for an update a while after the start.
@@ -181,11 +184,13 @@ pub fn start(cli: Option<PathBuf>) -> Started {
             remote::Remote::new(shared, notify)
         }
     };
+    let recent = Arc::new(RecentShows::load(config.as_deref(), writer.clone(), general.last_show.as_deref()));
     let services = Services {
         settings_file: settings_file.clone(),
         peaks: peaks.clone(),
         writer: writer.clone(),
         libraries: libraries.clone(),
+        recent: recent.clone(),
         hub,
     };
     let tx = backend::spawn(Sink(mailbox.clone()), services, writes, remote);
@@ -214,6 +219,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
         writer,
         offer: plan.offer,
         libraries,
+        recent,
         config,
         check_updates: general.check_updates,
         new_show: general.new_show,

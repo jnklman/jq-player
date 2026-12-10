@@ -8,6 +8,7 @@ use jq_backend::backend::{Reply, Request};
 use jq_backend::channel::Backend;
 use jq_backend::error::Error;
 use jq_backend::library::{Libraries, LibrariesView};
+use jq_backend::recent::{RecentShow, RecentShows};
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
@@ -74,6 +75,8 @@ pub struct Store {
     writer: Option<Writer>,
     /// The cue libraries, read and changed in place: they live in memory.
     libraries: Option<std::sync::Arc<Libraries>>,
+    /// The shows opened last, read and changed in place; `None` in tests that have none.
+    recent: Option<std::sync::Arc<RecentShows>>,
     /// The libraries as last listed, kept current by their changes.
     pub library_view: Option<LibrariesView>,
 }
@@ -110,7 +113,7 @@ pub enum StoreEvent {
     OpenDialog(DialogKind),
     /// A question waits in [`Store::asked`] (the main view puts it on its dialog host).
     Ask,
-    /// Another show was opened in place of the open one: what belongs to the old one closes.
+    /// The open show was closed or another opened in its place: what belongs to the old one closes.
     ShowReplaced,
 }
 
@@ -142,6 +145,7 @@ impl Store {
             library_import: None,
             writer: None,
             libraries: None,
+            recent: None,
             library_view: None,
         }
     }
@@ -151,6 +155,37 @@ impl Store {
         self.library_view = Some(libraries.view());
         self.libraries = Some(libraries);
         self
+    }
+
+    /// With the list of the shows opened last.
+    pub fn with_recent(mut self, recent: std::sync::Arc<RecentShows>) -> Self {
+        self.recent = Some(recent);
+        self
+    }
+
+    /// The shows opened last but for the open one, most recent first.
+    pub fn recent_shows(&self) -> Vec<RecentShow> {
+        let mut shows = self.recent.as_ref().map(|recent| recent.list()).unwrap_or_default();
+        if let Some(open) = &self.show {
+            shows.retain(|show| show.path != open.view.path);
+        }
+        shows
+    }
+
+    /// Takes a show off the list of those opened last.
+    pub fn forget_show(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        if let Some(recent) = &self.recent {
+            recent.remove(path);
+            cx.notify();
+        }
+    }
+
+    /// Empties the list of the shows opened last, but for the open one.
+    pub fn clear_recent_shows(&mut self, cx: &mut Context<Self>) {
+        if let Some(recent) = &self.recent {
+            recent.clear(self.show.as_ref().map(|show| show.view.path.as_path()));
+            cx.notify();
+        }
     }
 
     /// The cue libraries; `None` in tests that have none.
@@ -447,6 +482,13 @@ impl Store {
     /// Takes a new view: forgets selected cues that are gone and runs what waited for it.
     pub fn set_show(&mut self, model: Option<ShowModel>, cx: &mut Context<Self>) {
         let following = selection_follows(self.selection_mode());
+        if model.is_none() {
+            // The show was closed: nothing can be stored any more, nothing runs, and the next new show starts from what
+            // its settings say.
+            self.layout_save = None;
+            self.new_show = self.new_show_options();
+            self.state = RunState::default();
+        }
         let seen = Self::layout_key(model.as_ref());
         if seen != self.layout_seen {
             // A resize waiting to be stored belongs to the layout it was made in.
@@ -557,8 +599,8 @@ impl Store {
         cx.emit(StoreEvent::OpenDialog(kind));
     }
 
-    /// Another show is open now ([`StoreEvent::ShowReplaced`]); questions still waiting were about the old one and go
-    /// unanswered.
+    /// Another show is open now, or none ([`StoreEvent::ShowReplaced`]); questions still waiting were about the old one
+    /// and go unanswered.
     pub fn show_replaced(&mut self, cx: &mut Context<Self>) {
         self.asked.retain(|asked| matches!(asked, Asked::Leave(_)));
         cx.emit(StoreEvent::ShowReplaced);

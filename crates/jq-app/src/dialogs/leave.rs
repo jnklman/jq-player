@@ -1,8 +1,8 @@
 //! The question before the show is closed or replaced: what leaving would interrupt (show mode, running cues, files
 //! being copied in, unsaved changes), and Cancel, focused so Enter never leaves by accident; with unsaved changes "…
-//! without saving" and "Save and …", else "Quit" or "Switch". An alert dialog: no ×, the overlay does not close it, Esc
-//! cancels where the settings let Esc close dialogs. While it leaves, its buttons rest; a failure (saving, say) is an
-//! error notice and keeps the show open.
+//! without saving" and "Save and …", else "Quit", "Switch" or "Close". An alert dialog: no ×, the overlay does not
+//! close it, Esc cancels where the settings let Esc close dialogs. While it leaves, its buttons rest; a failure
+//! (saving, say) is an error notice and keeps the show open.
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::*;
@@ -95,19 +95,24 @@ impl LeaveDialog {
     }
 
     fn title(&self) -> String {
-        if self.quitting() { t!("leave.title_quit") } else { t!("leave.title_switch") }
+        match self.kind {
+            LeaveKind::Quit => t!("leave.title_quit"),
+            LeaveKind::Switch => t!("leave.title_switch"),
+            LeaveKind::Close => t!("leave.title_close"),
+        }
     }
 
     /// The buttons after Cancel: (label, saves, primary).
     fn choices(&self) -> Vec<(String, bool, bool)> {
-        let quit = self.quitting();
+        let (leave, discard, save) = match self.kind {
+            LeaveKind::Quit => (t!("leave.quit"), t!("leave.discard_quit"), t!("leave.save_quit")),
+            LeaveKind::Switch => (t!("leave.switch"), t!("leave.discard_switch"), t!("leave.save_switch")),
+            LeaveKind::Close => (t!("leave.close"), t!("leave.discard_close"), t!("leave.save_close")),
+        };
         if self.check.dirty {
-            vec![
-                (if quit { t!("leave.discard_quit") } else { t!("leave.discard_switch") }, false, false),
-                (if quit { t!("leave.save_quit") } else { t!("leave.save_switch") }, true, true),
-            ]
+            vec![(discard, false, false), (save, true, true)]
         } else {
-            vec![(if quit { t!("leave.quit") } else { t!("leave.switch") }, false, false)]
+            vec![(leave, false, false)]
         }
     }
 }
