@@ -851,7 +851,10 @@ impl Session {
         session.connect_midi(notices);
         session.open_preview(notices);
         session.recovery = session.file.load_autosave().unwrap_or_else(|e| {
-            notices.push(Notice::AutosaveUnreadable { error: e.to_string().into() });
+            // The next autosave or save takes its place.
+            let backup = jq_show::keep_backup(&session.file.autosave_path());
+            let backup = backup.map(|path| path.display().to_string());
+            notices.push(Notice::AutosaveUnreadable { error: e.to_string().into(), backup });
             None
         });
         session.refresh_media(true);
@@ -3840,6 +3843,32 @@ mod tests {
         writer.flush_all();
         let saved = LocalSettings::load_general(&dir.join("settings.json")).unwrap();
         assert_eq!((saved.new_show, saved.save_as), (new_show, save_as));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_autosave_is_backed_up_before_it_is_overwritten() {
+        let dir = tempdir("autosave-unreadable");
+        let (writer, _notices) = Writer::spawn();
+        drop(open_session(&dir, &writer));
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(dir.join("Show.jqshow.autosave"), "{ damaged").unwrap();
+        let mut notices = Vec::new();
+        let mut session = open_session_with(&dir, &writer, Libraries::bundled(), &mut notices);
+        let backup = dir.join("Show.jqshow.autosave.bak");
+        let shown = backup.display().to_string();
+        assert!(
+            notices
+                .iter()
+                .any(|n| matches!(n, Notice::AutosaveUnreadable { backup: Some(b), .. } if *b == shown)),
+            "{notices:?}"
+        );
+        edit_and_autosave(&mut session, "Changed");
+        writer.flush_all();
+        assert!(session.file.load_autosave().unwrap().is_some(), "overwritten");
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), "{ damaged");
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

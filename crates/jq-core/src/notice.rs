@@ -195,8 +195,10 @@ pub enum Notice {
         name: String,
         port: u16,
     },
+    /// `backup`: the copy kept of it.
     AutosaveUnreadable {
         error: Detail,
+        backup: Option<String>,
     },
     AutosaveNotDeleted {
         error: Detail,

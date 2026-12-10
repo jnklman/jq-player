@@ -401,9 +401,7 @@ impl LocalSettings {
         let mut file = match SettingsFile::read(path) {
             Ok(file) => file.unwrap_or_default(),
             Err(_) => {
-                let mut backup = path.as_os_str().to_owned();
-                backup.push(".bak");
-                let _ = std::fs::copy(path, backup);
+                jq_show::keep_backup(path);
                 SettingsFile::default()
             }
         };

@@ -1539,6 +1539,7 @@ notice.link_synced = Linked cue {cue} differed and was aligned
 notice.level_limits_corrected = The show's level limits were outside the allowed range and are now {min} to {max} dB
 notice.library_device_added = Network device “{name}” (port {port}) was added for the new cue: set its address under Show › Network devices
 notice.autosave_unreadable = Autosave not readable: {error}
+notice.autosave_unreadable_kept = Autosave not readable: {error}. A copy was kept: {path}
 notice.autosave_not_deleted = Autosave not deleted: {error}
 notice.file_missing = File missing: {file}
 notice.case_mismatch = Spelling differs: {file} (on disk: {actual})

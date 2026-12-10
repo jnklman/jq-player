@@ -539,8 +539,14 @@ fn library_json(library: &Library) -> Vec<u8> {
     json
 }
 
+/// The preferences in `path`; of an unreadable file a copy is kept, as the
+/// next change overwrites it.
 fn read_prefs(path: &Path) -> Option<Prefs> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    let prefs = std::fs::read(path).ok().and_then(|text| serde_json::from_slice(&text).ok());
+    if prefs.is_none() {
+        jq_show::keep_backup(path);
+    }
+    prefs
 }
 
 fn file_error(path: &Path, error: LibraryError) -> Error {
@@ -676,6 +682,20 @@ mod tests {
         assert_eq!(libraries.inspect(&file).unwrap().comparison, Comparison::Same);
         libraries.remove(id).unwrap();
         assert!(!libraries.view().prefs.own.contains(&id));
+    }
+
+    #[test]
+    fn unreadable_prefs_are_backed_up_before_they_are_written_again() {
+        let dir = tempdir("prefs");
+        let text = r#"{"own": ["no id"]}"#;
+        std::fs::write(dir.join(PREFS_FILE), text).unwrap();
+        let (writer, _notices) = Writer::spawn();
+        let libraries = Libraries::load(Some(dir.clone()), Some(writer.clone()), None);
+        libraries.set_enabled(Uuid::nil(), false);
+        writer.flush_all();
+        assert_eq!(std::fs::read_to_string(dir.join("libraries.json.bak")).unwrap(), text);
+        assert_eq!(read_prefs(&dir.join(PREFS_FILE)), Some(libraries.view().prefs));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -415,7 +415,8 @@ fn now_ms() -> u64 {
 }
 
 /// The let-in devices kept in `path` (`remote-clients.json`); none if it is
-/// missing or unreadable.
+/// missing or unreadable. Of an unreadable file a copy is kept, as the next
+/// change overwrites it.
 pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
     #[derive(Deserialize)]
     struct File {
@@ -425,7 +426,10 @@ pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
         .ok()
         .and_then(|text| serde_json::from_str::<File>(&text).ok())
         .map(|file| file.clients)
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            jq_show::keep_backup(path);
+            Vec::new()
+        })
 }
 
 /// Writes the let-in devices to `path`.
@@ -565,6 +569,15 @@ mod tests {
         save(&path, &clients).unwrap();
         assert_eq!(load(&path), clients);
         assert!(load(&dir.join("missing.json")).is_empty());
+        assert!(!dir.join("missing.json.bak").exists());
+
+        // An unreadable file is kept before the next device let in replaces it.
+        std::fs::write(&path, r#"{"clients": [{"id": "a"}]}"#).unwrap();
+        assert!(load(&path).is_empty());
+        save(&path, &clients).unwrap();
+        let backup = std::fs::read_to_string(dir.join("remote-clients.json.bak")).unwrap();
+        assert_eq!(backup, r#"{"clients": [{"id": "a"}]}"#);
+        assert_eq!(load(&path), clients);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -12,7 +12,7 @@ mod timing;
 pub use checks::{TimeField, ValueIssue, check_values};
 pub use edit::Editor;
 pub use error::ShowError;
-pub use file::{SHOW_FILE_EXTENSION, ShowFile, ShowFileError, write_atomic};
+pub use file::{SHOW_FILE_EXTENSION, ShowFile, ShowFileError, keep_backup, write_atomic};
 pub use model::*;
 pub use number::new_numbers;
 pub use timing::{TimingIssue, check_timing};

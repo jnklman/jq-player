@@ -248,6 +248,16 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Copies a file that cannot be read to `<path>.bak` (over an older one),
+/// before its next version is written over it. Returns the copy; `None` if
+/// there is nothing to copy or copying failed.
+pub fn keep_backup(path: &Path) -> Option<PathBuf> {
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".bak");
+    let backup = PathBuf::from(backup);
+    fs::copy(path, &backup).ok().map(|_| backup)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

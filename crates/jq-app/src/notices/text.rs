@@ -96,7 +96,12 @@ pub fn notice_text(notice: &Notice) -> String {
             t!("notice.level_limits_corrected", min = number(*min_db, None), max = number(*max_db, None))
         }
         N::LibraryDeviceAdded { name, port } => t!("notice.library_device_added", name = name, port = port),
-        N::AutosaveUnreadable { error } => t!("notice.autosave_unreadable", error = detail_text(error)),
+        N::AutosaveUnreadable { error, backup: None } => {
+            t!("notice.autosave_unreadable", error = detail_text(error))
+        }
+        N::AutosaveUnreadable { error, backup: Some(path) } => {
+            t!("notice.autosave_unreadable_kept", error = detail_text(error), path = path)
+        }
         N::AutosaveNotDeleted { error } => t!("notice.autosave_not_deleted", error = detail_text(error)),
         N::FileMissing { file } => t!("notice.file_missing", file = file),
         N::CaseMismatch { file, actual } => t!("notice.case_mismatch", file = file, actual = actual),

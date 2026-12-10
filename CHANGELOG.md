@@ -32,6 +32,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- If an autosave, the list of the web remote's devices or the settings of the cue libraries cannot be read (damaged, or
+  from a newer version), a copy ending in ".bak" is kept before the file is written again.
 - Level limits outside the allowed range in a show file edited by hand are corrected when the show opens, with a
   notice, so a cue can no longer play far louder than intended.
 - Cues that are over as soon as they fire (MIDI, OSC, jumps, …), and rate cues, no longer show an empty choice for when
