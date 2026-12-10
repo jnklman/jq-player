@@ -321,9 +321,18 @@ pub struct OscListener {
 }
 
 impl OscListener {
-    pub fn start(port: u16, mut on_packet: impl FnMut(&[u8]) + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(port: u16, on_packet: impl FnMut(&[u8]) + Send + 'static) -> std::io::Result<Self> {
+        Self::start_polling(port, LISTEN_POLL, on_packet)
+    }
+
+    /// `poll`: how often the thread looks whether it should stop, should the wake-up of `drop` not arrive.
+    fn start_polling(
+        port: u16,
+        poll: Duration,
+        mut on_packet: impl FnMut(&[u8]) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", port))?;
-        socket.set_read_timeout(Some(LISTEN_POLL))?;
+        socket.set_read_timeout(Some(poll))?;
         let port = socket.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
@@ -344,7 +353,7 @@ impl OscListener {
                                 | std::io::ErrorKind::ConnectionReset
                         ) => {}
                     // A persistent error must not turn the loop into a busy spin.
-                    Err(_) => std::thread::sleep(LISTEN_POLL),
+                    Err(_) => std::thread::sleep(poll),
                 }
             }
         })?;
@@ -390,14 +399,13 @@ mod tests {
 
     #[test]
     fn a_listener_stops_at_once() {
-        // Several, as one alone could happen to be looking right then.
+        // Far longer than a busy machine needs, far shorter than waiting for the next look.
+        let (poll, at_once) = (Duration::from_secs(300), Duration::from_secs(60));
+        let listener = OscListener::start_polling(0, poll, |_| panic!("nothing was sent")).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
         let began = Instant::now();
-        for _ in 0..5 {
-            let listener = OscListener::start(0, |_| panic!("nothing was sent")).unwrap();
-            std::thread::sleep(Duration::from_millis(5));
-            drop(listener);
-        }
-        assert!(began.elapsed() < LISTEN_POLL * 2, "took {:?}", began.elapsed());
+        drop(listener);
+        assert!(began.elapsed() < at_once, "took {:?}", began.elapsed());
     }
 
     #[test]
@@ -588,11 +596,11 @@ mod tests {
         let out = UdpOut::new().unwrap();
         let packet = encode(&OscMessage { address: "/go".into(), args: vec![] }).unwrap();
         out.send(&format!("127.0.0.1:{}", listener.port()), &packet).unwrap();
-        let received = rx.recv_timeout(Duration::from_secs(2)).expect("packet arrives");
+        let received = rx.recv_timeout(Duration::from_secs(60)).expect("packet arrives");
         assert_eq!(received, packet);
         // By name: looked up off the show thread, then sent from there.
         out.send(&format!("localhost:{}", listener.port()), &packet).unwrap();
-        let received = rx.recv_timeout(Duration::from_secs(2)).expect("packet arrives by name");
+        let received = rx.recv_timeout(Duration::from_secs(60)).expect("packet arrives by name");
         assert_eq!(decode(&received)[0].0, "/go");
         drop(listener);
     }
