@@ -18,8 +18,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, EventEmitter, FocusHandle, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels,
-    Role, ScrollDelta, ScrollEvent, SharedString, Subscription, TestSupportExt, Window, black, canvas, div,
-    fill, point, px, rgb, size,
+    Point, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, TestSupportExt, Window, black, canvas,
+    div, fill, point, px, rgb, size,
 };
 
 use super::peaks::{Load, Peaks, Tiles};
@@ -95,6 +95,8 @@ pub struct Timeline {
     hovered: bool,
     /// The box inside its border, as last laid out.
     view: Rc<Cell<Bounds<Pixels>>>,
+    /// The width `scroll_left` is for.
+    width: f32,
     scrollbar: FocusHandle,
     _peaks: Subscription,
 }
@@ -115,6 +117,7 @@ impl Timeline {
             press: None,
             hovered: false,
             view: Rc::default(),
+            width: 0.0,
             scrollbar: cx.focus_handle().tab_stop(true),
             _peaks: cx.observe_global::<Peaks>(|_, cx| cx.notify()),
         }
@@ -133,6 +136,10 @@ impl Timeline {
             if !shown.media_dir.as_os_str().is_empty() {
                 Peaks::request(&shown.media_dir, &shown.file, shown.version, self.buckets, !same_file, cx);
             }
+        }
+        // Another file or a lock ends a handle's drag; what it moved is not sent.
+        if (!same_file || shown.locked) && self.dragged().is_some() {
+            self.press = None;
         }
         if let Some(playhead) = shown.playhead
             && !matches!(self.press, Some(Press::Handle(..)))
@@ -210,6 +217,19 @@ impl Timeline {
             self.scroll_left = left;
             cx.notify();
         }
+    }
+
+    /// Laid out with another width: the view keeps the time at its left edge.
+    fn follow_width(&mut self) {
+        let width = self.view_width();
+        if width == self.width {
+            return;
+        }
+        if self.width > 0.0 {
+            self.glider.cancel();
+            self.scroll_left = (self.scroll_left * width / self.width).clamp(0.0, self.scroll_range());
+        }
+        self.width = width;
     }
 
     /// Zooms around `anchor` (window x; default: the middle of the view).
@@ -444,6 +464,7 @@ fn columns(
 
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_width();
         // A wheel's glide moves on each frame.
         let current = self.scroll_left;
         if let Some(left) = self.glider.frame(current, Instant::now()) {
@@ -465,13 +486,11 @@ impl Render for Timeline {
             .test_support()
             .child({
                 let view = self.view.clone();
-                let entity = cx.entity().downgrade();
                 canvas(
                     move |bounds, window, _| {
-                        // Laid out anew (the dialog's size changed): draw again with it.
+                        // Laid out anew (the dialog's size changed): the next frame is drawn with it.
                         if view.replace(bounds).size != bounds.size {
-                            let _ = entity;
-                            window.refresh();
+                            window.request_animation_frame();
                         }
                     },
                     |_, _, _, _| {},
@@ -854,24 +873,32 @@ fn paint_fades(fades: &[FadeSegment], pps: f64, left: f64, bounds: Bounds<Pixels
                 point(x(fade.from + pos * (fade.to - fade.from)), y(fade.gain(pos)))
             })
             .collect();
-        let mut area = PathBuilder::fill();
-        area.move_to(point(x(fade.from), top));
-        for &at in &curve {
-            area.line_to(at);
-        }
-        area.line_to(point(x(fade.to), top));
-        area.close();
-        if let Ok(path) = area.build() {
-            window.paint_path(path, black().opacity(0.45));
-        }
-        let mut line = PathBuilder::stroke(px(1.5));
-        line.move_to(curve[0]);
-        for &at in &curve[1..] {
-            line.line_to(at);
-        }
-        if let Ok(path) = line.build() {
-            window.paint_path(path, rgb(color::FADE));
-        }
+        paint_fade(&curve, top, window);
+    }
+}
+
+/// A fade's `curve`, the stretch between it and `top` shaded.
+pub fn paint_fade(curve: &[Point<Pixels>], top: Pixels, window: &mut Window) {
+    let (Some(first), Some(last)) = (curve.first(), curve.last()) else {
+        return;
+    };
+    let mut area = PathBuilder::fill();
+    area.move_to(point(first.x, top));
+    for &at in curve {
+        area.line_to(at);
+    }
+    area.line_to(point(last.x, top));
+    area.close();
+    if let Ok(path) = area.build() {
+        window.paint_path(path, black().opacity(0.45));
+    }
+    let mut line = PathBuilder::stroke(px(1.5));
+    line.move_to(*first);
+    for &at in &curve[1..] {
+        line.line_to(at);
+    }
+    if let Ok(path) = line.build() {
+        window.paint_path(path, rgb(color::FADE));
     }
 }
 
@@ -909,6 +936,96 @@ mod tests {
                 let view = columns(&overview, &tiles, None, per_sec, first, 500);
                 assert_eq!(view, whole[first as usize..][..500], "scale {scale}, step {step}");
             }
+        }
+    }
+
+    /// The timeline in a box as wide as its second field says.
+    struct Host(gpui_kit::Entity<Timeline>, Pixels);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().w(self.1).h(px(200.0)).child(self.0.clone())
+        }
+    }
+
+    fn shown(locked: bool) -> Shown {
+        Shown {
+            media_dir: PathBuf::new(),
+            file: "a.wav".into(),
+            version: 0,
+            file_duration: Some(100.0),
+            times: Times {
+                start: 0.0,
+                end: None,
+                vamps: Vec::new(),
+                marks: Vec::new(),
+                fade_in: 0.0,
+                fade_out: 0.0,
+                end_fade: false,
+                curve: jq_show::FadeCurve::Linear,
+            },
+            locked,
+            playhead: None,
+            floor_db: -60.0,
+        }
+    }
+
+    /// Laid out with another width, the timeline draws once more with it and keeps the time at its left edge.
+    #[gpui_kit::test]
+    fn a_resize_keeps_the_time_at_the_left_edge(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Host(cx.new(Timeline::new), px(400.0)));
+        let frame = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        };
+        let state = |cx: &mut gpui_kit::TestAppContext| {
+            window
+                .read_with(cx, |host, cx| {
+                    let timeline = host.0.read(cx);
+                    (timeline.width, timeline.view_width(), timeline.scroll_left / timeline.content_width())
+                })
+                .unwrap()
+        };
+        frame(cx);
+        window
+            .update(cx, |host, _, cx| {
+                host.0.update(cx, |timeline, cx| {
+                    timeline.zoom = 4.0;
+                    timeline.set_scroll(timeline.scroll_range(), cx);
+                });
+            })
+            .unwrap();
+        frame(cx);
+        assert_eq!(state(cx).2, 0.75);
+        for width in [200.0, 600.0] {
+            window.update(cx, |host, _, _| host.1 = px(width)).unwrap();
+            frame(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let (drawn, laid_out, left) = state(cx);
+            assert_eq!(drawn, laid_out, "drawn again with the new width");
+            assert!((left - 0.75).abs() < 1e-3, "{width}: {left}");
+        }
+    }
+
+    /// Locked or given another file in the middle of a drag, the handle is let go and nothing is sent.
+    #[gpui_kit::test]
+    fn a_lock_ends_a_handles_drag(cx: &mut gpui_kit::TestAppContext) {
+        crate::theme::init_test(cx);
+        let timeline = cx.new(Timeline::new);
+        for next in [shown(true), Shown { file: "b.wav".into(), ..shown(false) }] {
+            timeline.update(cx, |timeline, cx| {
+                timeline.show(shown(false), cx);
+                timeline.grab(Handle::Start, cx);
+                timeline.show(shown(false), cx);
+                assert!(timeline.dragged().is_some(), "the drag goes on");
+                timeline.show(next, cx);
+                assert!(timeline.dragged().is_none());
+            });
         }
     }
 }

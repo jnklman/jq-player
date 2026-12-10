@@ -64,8 +64,7 @@ pub fn transport_button(
         .min_h(space(24.0))
 }
 
-/// A button in a transport [`Look`] on its ledge, at any size (`variant="go"` without `size="transport"`: the start
-/// screen's "Open show"), its corners `rounded`; the caller gives the size and layout.
+/// A button in a transport [`Look`] on its ledge, at any size (the start screen's "Open show"), its corners `rounded`; the caller gives the size and layout.
 #[allow(clippy::too_many_arguments)]
 pub fn ledge_button(
     id: impl Into<SharedString>,

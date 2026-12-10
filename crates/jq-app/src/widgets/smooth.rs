@@ -11,14 +11,14 @@
 //!
 //! Positions are how far an area is scrolled down, in pixels (0 at the top).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, DispatchPhase, ElementId, Entity, Global, HitboxBehavior, HitboxId, ScrollDelta, ScrollEvent,
-    ScrollHandle, Window, canvas, point, px,
+    ScrollHandle, Window, WindowId, canvas, point, px,
 };
 
 /// The cue list's travel per notch of a mouse wheel (`ScrollDelta::Lines`): three rows. A free-spinning wheel or a
@@ -111,21 +111,25 @@ fn notch_for(height: f32) -> f32 {
     AREA_NOTCH.min(height * NOTCH_SHARE).max(1.0)
 }
 
-/// The smooth areas as they were drawn, an area inside another after it (its number is higher), so the area around
+/// The smooth areas of each window; those of closed windows go when another one draws its first.
+#[derive(Default)]
+struct Areas(HashMap<WindowId, WindowAreas>);
+
+impl Global for Areas {}
+
+/// A window's smooth areas as they were drawn, an area inside another after it (its number is higher), so the area around
 /// one leaves the wheel to it while it can scroll that way (scroll chaining, as in the browser). Only the last few
 /// are kept: one under the pointer is in this frame's hit test, an older one is not.
 #[derive(Default)]
-struct Areas {
+struct WindowAreas {
     next: u64,
     drawn: VecDeque<(u64, HitboxId, ScrollHandle)>,
 }
 
-impl Global for Areas {}
-
-/// How many drawn areas [`Areas`] keeps.
+/// How many drawn areas [`WindowAreas`] keeps.
 const KEPT_AREAS: usize = 64;
 
-impl Areas {
+impl WindowAreas {
     fn add(&mut self, hitbox: HitboxId, handle: ScrollHandle) -> u64 {
         self.next += 1;
         if self.drawn.len() == KEPT_AREAS {
@@ -141,6 +145,23 @@ impl Areas {
             *other > number && hitbox.should_handle_scroll(window) && can_move(handle, down)
         })
     }
+}
+
+/// Keeps the area of `hitbox` and `handle` as drawn in `window`; its number.
+fn add_area(hitbox: HitboxId, handle: ScrollHandle, window: &Window, cx: &mut App) -> u64 {
+    let id = window.window_handle().window_id();
+    if !cx.default_global::<Areas>().0.contains_key(&id) {
+        let open: HashSet<WindowId> = cx.windows().iter().map(|window| window.window_id()).collect();
+        cx.global_mut::<Areas>().0.retain(|id, _| open.contains(id));
+    }
+    cx.global_mut::<Areas>().0.entry(id).or_default().add(hitbox, handle)
+}
+
+/// Whether an area inside the one numbered `number` takes a wheel over `window` that scrolls `down` (or up).
+fn inner_takes(number: u64, down: bool, window: &Window, cx: &App) -> bool {
+    cx.try_global::<Areas>()
+        .and_then(|areas| areas.0.get(&window.window_handle().window_id()))
+        .is_some_and(|areas| areas.inner_takes(number, down, window))
 }
 
 /// Whether the area of `handle` can scroll further `down` (or up).
@@ -183,7 +204,7 @@ impl RenderOnce for SmoothWheel {
                     window.request_animation_frame();
                 }
                 let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-                let number = cx.default_global::<Areas>().add(hitbox.id, handle.clone());
+                let number = add_area(hitbox.id, handle.clone(), window, cx);
                 (hitbox, number)
             },
             move |bounds, (hitbox, number), window, _| {
@@ -203,10 +224,7 @@ impl RenderOnce for SmoothWheel {
                             }
                             // An area inside this one takes it while it can scroll that way.
                             let down = lines.y < 0.0;
-                            if cx
-                                .try_global::<Areas>()
-                                .is_some_and(|areas| areas.inner_takes(number, down, window))
-                            {
+                            if inner_takes(number, down, window, cx) {
                                 return;
                             }
                             cx.stop_propagation();
@@ -230,11 +248,7 @@ impl RenderOnce for SmoothWheel {
                             // GPUI's own handlers would move every area under the pointer: the innermost one that
                             // can move this way takes them, as for a notch, and the rest are left alone.
                             let down = pixels.y < px(0.0);
-                            if !can_move(&handle, down)
-                                || cx
-                                    .try_global::<Areas>()
-                                    .is_some_and(|areas| areas.inner_takes(number, down, window))
-                            {
+                            if !can_move(&handle, down) || inner_takes(number, down, window, cx) {
                                 return;
                             }
                             cx.stop_propagation();
@@ -378,7 +392,7 @@ mod tests {
     }
 
     /// Scrolled over the inner area, only it moves while it can, by a wheel's notch or a touchpad's pixels; at its
-    /// end the outer one takes over (`overscroll-behavior: auto`).
+    /// end the outer one takes over.
     #[gpui_kit::test]
     fn the_innermost_area_that_can_move_takes_the_wheel(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
@@ -412,5 +426,35 @@ mod tests {
         assert_eq!(offsets(window).1, px(200.0));
         wheel(window, ScrollDelta::Pixels(point(px(0.0), px(-30.0))));
         assert_eq!(offsets(window), (px(30.0), px(200.0)), "chained to the outer one");
+    }
+
+    /// Another window that draws many areas does not make a still one forget its own.
+    #[gpui_kit::test]
+    fn each_window_keeps_its_own_areas(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let nested = || Nested { outer: ScrollHandle::new(), inner: ScrollHandle::new() };
+        let still = cx.add_window(|_, _| nested());
+        let busy = cx.add_window(|_, _| nested());
+        cx.update_window(still.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        for _ in 0..KEPT_AREAS {
+            cx.update_window(busy.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        }
+        cx.update_window(still.into(), |_, window, cx| {
+            let at = point(px(50.0), px(60.0));
+            window.dispatch_event(
+                gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                    position: at,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            let delta = ScrollDelta::Pixels(point(px(0.0), px(-30.0)));
+            let wheel = ScrollEvent { position: at, delta, ..Default::default() };
+            window.dispatch_event(gpui_kit::PlatformInput::Scroll(wheel), cx);
+        })
+        .unwrap();
+        let offsets = still.read_with(cx, |view, _| (view.outer.offset().y, view.inner.offset().y)).unwrap();
+        assert_eq!(offsets, (px(0.0), px(-30.0)), "the inner one only");
     }
 }

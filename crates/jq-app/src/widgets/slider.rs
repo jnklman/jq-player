@@ -53,7 +53,7 @@ pub struct SliderSpec {
 
 /// What a [`SliderField`] calls with a value.
 type ValueHandler = dyn Fn(f64, &mut Window, &mut App);
-/// How the tooltip words a value (`format`).
+/// How the tooltip words a value.
 type Format = dyn Fn(f64) -> String;
 
 /// `value` on the slider's step grid from `min`, without the float noise of the steps (0.30000000000000004).
@@ -69,7 +69,7 @@ struct Typed(HashSet<&'static str>);
 
 impl Global for Typed {}
 
-/// A slider or, after its button, a number field (`SliderField`); see the module documentation. Kept by its owner
+/// A slider or, after its button, a number field; see the module documentation. Kept by its owner
 /// (a keyed state), told the value each frame ([`SliderField::show`]).
 pub struct SliderField {
     state: Entity<SliderState>,
@@ -127,6 +127,10 @@ impl SliderField {
             }
         });
         let subscription = cx.subscribe_in(&state, window, |this, _, event: &SliderEvent, window, cx| {
+            // Sent before the slider was drawn locked.
+            if this.disabled {
+                return;
+            }
             match event {
                 SliderEvent::Change(value) => {
                     this.dragging = true;
@@ -176,7 +180,7 @@ impl SliderField {
         self.on_commit = Some(Rc::new(handler));
     }
 
-    /// Called with a value entered in the number field (`number.onchange`).
+    /// Called with a value entered in the number field.
     pub fn on_number(
         &mut self,
         handler: impl Fn(f64, &mut Window, &mut App) + 'static,
@@ -191,7 +195,7 @@ impl SliderField {
         });
     }
 
-    /// The number field's range, step and unit (`number.min`, `number.unit`, …), as it is now.
+    /// The number field's range, step and unit, as they are now.
     pub fn number(
         &mut self,
         spec: NumberSpec,
@@ -207,7 +211,7 @@ impl SliderField {
         self.bare = true;
     }
 
-    /// How the tooltip words a value (`format`, by default the plain number).
+    /// How the tooltip words a value (by default the plain number).
     pub fn format(&mut self, format: impl Fn(f64) -> String + 'static) {
         self.format = Rc::new(format);
     }
@@ -224,10 +228,16 @@ impl SliderField {
     ) {
         if disabled != self.disabled {
             self.disabled = disabled;
+            if disabled {
+                // Locked in the middle of a drag, the slider does not hear its end.
+                self.dragging = false;
+                self.held = false;
+            }
             cx.notify();
         }
-        if !self.dragging && !self.held && f64::from(self.state.read(cx).value().end()) != value {
-            self.state.update(cx, |state, cx| state.set_value(value as f32, window, cx));
+        let shown = value as f32;
+        if !self.dragging && !self.held && self.state.read(cx).value().end() != shown {
+            self.state.update(cx, |state, cx| state.set_value(shown, window, cx));
         }
         self.number.update(cx, |field, cx| field.show(Some(number), disabled, window, cx));
     }
@@ -430,5 +440,46 @@ mod tests {
         assert_eq!(snapped(1.7, &pan), 1.0);
         let whole = SliderSpec { min: 0.0, max: 10.0, step: 2.0, reset: None };
         assert_eq!(snapped(4.9, &whole), 4.0);
+    }
+
+    /// Locked in the middle of a drag, the slider shows the value from outside again and sends nothing more.
+    #[gpui_kit::test]
+    fn a_lock_ends_the_drag(cx: &mut gpui_kit::TestAppContext) {
+        crate::theme::init_test(cx);
+        let spec = SliderSpec { min: 0.0, max: 1.0, step: 0.01, reset: None };
+        let sent = Rc::new(std::cell::Cell::new(0));
+        let count = sent.clone();
+        let window = cx.add_window(|window, cx| {
+            let number = NumberSpec { step: 0.01, ..NumberSpec::default() };
+            let mut field = SliderField::new("Pan", spec, number, window, cx);
+            field.on_change(move |_, _, _| count.set(count.get() + 1));
+            field
+        });
+        let drag_to = |value: f32, cx: &mut gpui_kit::TestAppContext| {
+            window
+                .update(cx, |field, window, cx| {
+                    field.held = true;
+                    field.state.update(cx, |state, cx| {
+                        state.set_value(value, window, cx);
+                        cx.emit(SliderEvent::Change(value.into()));
+                    });
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        let show = |value: f64, disabled: bool, cx: &mut gpui_kit::TestAppContext| {
+            window
+                .update(cx, |field, window, cx| {
+                    field.show(value, value, disabled, window, cx);
+                    (field.state.read(cx).value().end(), field.dragging)
+                })
+                .unwrap()
+        };
+        show(0.2, false, cx);
+        drag_to(0.5, cx);
+        assert_eq!(show(0.2, false, cx), (0.5, true), "the drag goes first");
+        assert_eq!(show(0.2, true, cx), (0.2, false));
+        drag_to(0.6, cx);
+        assert_eq!(sent.get(), 1, "a locked slider sends nothing");
     }
 }

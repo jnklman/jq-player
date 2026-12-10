@@ -77,7 +77,7 @@ fn format_name(format: Format) -> String {
     }
 }
 
-/// A format's keys as the tooltip shows them (`FORMAT_KEYS`: Ctrl + B, I, U and Ctrl + Shift + X).
+/// A format's keys as the tooltip shows them (Ctrl + B, I, U and Ctrl + Shift + X).
 fn format_keys(format: Format) -> String {
     let ctrl = t!("key.ctrl");
     match format {
@@ -179,7 +179,11 @@ impl RichTextField {
             cx.notify();
         }
         let current = self.editor.read(cx).value();
-        if current.as_ref() != self.committed || current.as_ref() == value {
+        if current.as_ref() == value {
+            self.committed = value.to_owned();
+            return;
+        }
+        if current.as_ref() != self.committed {
             return;
         }
         self.committed = value.to_owned();

@@ -97,6 +97,18 @@ different in the app, not how the code changed). The Release workflow turns
 - An update that could not be started no longer leaves its installer in the temporary folder, and a resize of the
   panels just before an update is kept.
 - Starting the program twice at the same moment after a crash no longer runs it twice (Linux).
+- A field that is left without typing in it no longer puts its old value back if the value changed meanwhile
+  (removing a mark while another mark's time had the focus could lose that one too).
+- The waveform in the waveform dialog is drawn anew at once when the dialog changes its size, and zoomed in it
+  stays at the same time.
+- A mark or vamp dragged to the right edge of the inspector's waveform no longer ends up just past the file's end.
+- The time labels above the waveform of a file several hours long no longer overlap.
+- Switching to show mode while a slider or a point on the waveform is being dragged ends the drag.
+- Clicking from one key field into another one that then records no longer lets the next key press trigger GO or
+  another action.
+- The colour picker's handles are in their place as soon as it opens, and leaving its text field unchanged no longer
+  adds a step to undo.
+- A dialog that closes while a question is open over it no longer takes the keyboard focus from the question.
 
 ## 0.6.0 – 2026-12-09
 

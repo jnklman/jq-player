@@ -21,9 +21,9 @@ use gpui_kit::{Animation, App, BoxShadow, Point, Styled, point, px};
 
 /// How long opening and closing take.
 pub const DURATION: Duration = Duration::from_millis(100);
-/// `slide-in-from-*-2`: 0.5 rem.
+/// How far an opening slides.
 const SLIDE: f32 = 8.0;
-/// `zoom-in-95`: the scale an opening starts at.
+/// The scale an opening starts at.
 const ZOOM: f32 = 0.95;
 /// A dialog's transform origin: its middle.
 pub const MIDDLE: Point<f32> = Point { x: 0.5, y: 0.5 };
@@ -86,8 +86,8 @@ pub fn reveal<E: Styled>(surface: E, side: Placement, align: Align, shadows: &[B
     }
 }
 
-/// The surface `delta` of the way into an opening without a slide (`fade-in-0 zoom-in-95`: a context menu's, which
-/// has no `slide-in-from-*`, and a dialog's about its [`MIDDLE`]): it fades in and grows from `origin`, with its
+/// The surface `delta` of the way into an opening without a slide (a context menu's, and a dialog's about its
+/// [`MIDDLE`]): it fades in and grows from `origin`, with its
 /// resting `shadows`.
 pub fn zoom_in<E: Styled>(surface: E, origin: Point<f32>, shadows: &[BoxShadow], delta: f32) -> E {
     surface
@@ -130,7 +130,7 @@ mod tests {
         let mut start = reveal(div(), Placement::Bottom, Align::Start, &[shadow()], 0.0);
         let style = start.style();
         assert_eq!(style.opacity, Some(0.0));
-        assert_eq!(style.scale, Some(0.95), "zoom-in-95");
+        assert_eq!(style.scale, Some(0.95));
         assert_eq!(style.transform_origin, Some(point(0.0, 0.0)), "the trigger's corner it lines up with");
         assert_eq!(style.inset.top, Some(px(-8.0).into()), "above its place, under the trigger");
         assert_eq!(style.box_shadow.as_ref().map(|shadows| shadows[0].color.a), Some(0.0));
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn grows_from_the_triggers_side_as_bits_ui_says() {
+    fn grows_from_the_triggers_side() {
         assert_eq!(origin(Placement::Bottom, Align::Center), point(0.5, 0.0));
         assert_eq!(origin(Placement::Top, Align::Start), point(0.0, 1.0));
         assert_eq!(origin(Placement::Right, Align::Start), point(0.0, 0.0));

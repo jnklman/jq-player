@@ -9,7 +9,8 @@
 //! is asked in the window the operator works in.
 //!
 //! Overlays need the window kept above the others, which GPUI does not offer: on Windows the window's styles are set
-//! directly ([`platform`]). Elsewhere overlays are not offered: an overlay of the layout opens as a normal window.
+//! directly, on Linux under X11 the window manager is asked ([`platform`]). Elsewhere (Wayland, macOS) overlays are not
+//! offered ([`find_overlays`]): an overlay of the layout opens as a normal window.
 
 mod menu;
 mod platform;
@@ -36,7 +37,7 @@ pub const MIN_SIZE: (f32, f32) = (200.0, 120.0);
 /// The part of a window at its top left (its title row) that must lie on a screen for a stored position to be used.
 const GRIP: (f32, f32) = (120.0, 32.0);
 
-/// Whether overlays can be offered here (`WindowSupport::overlay`): on Windows, and on Linux where the windows are
+/// Whether overlays can be offered here: on Windows, and on Linux where the windows are
 /// X11's (also under XWayland), decided at start ([`find_overlays`]).
 static OVERLAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 

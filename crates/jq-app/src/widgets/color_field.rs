@@ -62,6 +62,10 @@ pub fn hex_of(color: Hsla) -> String {
 /// The colour of `#rrggbb` (or `rrggbb`, `#rgb`); `None` for anything else.
 pub fn parse_hex(text: &str) -> Option<Hsla> {
     let digits = text.trim().trim_start_matches('#');
+    // `from_str_radix` would take a sign for a digit.
+    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
     let value = match digits.len() {
         6 => u32::from_str_radix(digits, 16).ok()?,
         3 => {
@@ -315,9 +319,13 @@ impl ColorField {
         self.hex.update(cx, |hex, cx| hex.set_value(text, window, cx));
     }
 
-    /// The text field was left or Enter pressed: a colour typed is sent, anything else is put back.
+    /// The text field was left or Enter pressed: a colour typed is sent, anything else is put back. The colour shown
+    /// is not one typed: the value, or one the picker sends once it settles.
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.hex.read(cx).value().to_string();
+        if self.shown() == Some(typed.as_str()) {
+            return;
+        }
         match parse_hex(&typed) {
             Some(color) => self.send(Some(hex_of(color)), window, cx),
             None => self.show_hex(self.shown().unwrap_or_default().to_owned(), window, cx),
@@ -526,11 +534,11 @@ impl ColorField {
     }
 }
 
-/// Keeps `laid_out`, where a handle is placed from; draws again when it moved, as the handle was placed from the old
-/// one (and from none in the first frame).
+/// Keeps `laid_out`, where a handle is placed from; draws another frame when it moved, as the handle was placed from
+/// the old one (and from none in the first frame).
 fn track_bounds(bounds: &Cell<Bounds<Pixels>>, laid_out: Bounds<Pixels>, window: &mut Window) {
     if bounds.replace(laid_out) != laid_out {
-        window.refresh();
+        window.request_animation_frame();
     }
 }
 
@@ -672,6 +680,7 @@ mod tests {
         assert_eq!(parse_hex("#abc").map(hex_of).as_deref(), Some("#aabbcc"));
         assert_eq!(parse_hex("#12345"), None);
         assert_eq!(parse_hex("blue"), None);
+        assert_eq!((parse_hex("+12345"), parse_hex("#+12")), (None, None));
         // Every swatch reads back as itself.
         for color in palette().into_iter().flatten() {
             assert_eq!(parse_hex(&hex_of(color)).map(hex_of), Some(hex_of(color)));
@@ -751,5 +760,70 @@ mod tests {
         cx.update_window(window.into(), |_, window, _| window.remove_window()).unwrap();
         cx.run_until_parked();
         assert_eq!(sent.borrow().last(), Some(&Some("#fcfcfc".to_owned())));
+    }
+
+    /// Leaving the hex field without typing sends nothing: neither a value written another way nor a colour the area
+    /// is being dragged to.
+    #[gpui_kit::test]
+    fn the_hex_field_sends_only_what_was_typed(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let record = sent.clone();
+        let window = cx.add_window(move |window, cx| {
+            let on_change = move |next, _: &mut App| record.borrow_mut().push(next);
+            ColorField::new(Some("#FF0000".into()), false, false, on_change, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        let frame = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+        };
+        let focus_hex = |cx: &mut gpui_kit::TestAppContext| {
+            window.update(cx, |field, window, cx| field.hex.focus_handle(cx).focus(window, cx)).unwrap();
+            frame(cx);
+        };
+        focus_hex(cx);
+        cx.update_window(window.into(), |_, window, cx| window.blur(cx)).unwrap();
+        frame(cx);
+        assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
+
+        // Pressed in the area: the field is left with the colour under the pointer in it.
+        focus_hex(cx);
+        window
+            .update(cx, |field, window, cx| {
+                field.area_focus.focus(window, cx);
+                field.pick(Hsv { saturation: 0.5, ..field.picked }, window, cx);
+            })
+            .unwrap();
+        frame(cx);
+        assert!(sent.borrow().is_empty(), "it waits until it settles: {:?}", sent.borrow());
+    }
+
+    /// The handles are placed once the first frame has told where their boxes are: it asks for another one.
+    #[gpui_kit::test]
+    fn the_handles_are_placed_in_the_second_frame(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        struct Host(Entity<ColorField>, usize);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1 += 1;
+                div().child(self.0.clone())
+            }
+        }
+        let window = cx.add_window(|window, cx| {
+            Host(cx.new(|cx| ColorField::new(None, false, false, |_, _| {}, window, cx)), 0)
+        });
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let renders = window.read_with(cx, |host, _| host.1).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(window.read_with(cx, |host, _| host.1).unwrap() > renders, "drawn again");
     }
 }

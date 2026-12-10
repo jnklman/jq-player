@@ -12,7 +12,7 @@ use jq_show::{FadeCurve, SoundCue, Vamp};
 /// Shortest start–end and vamp, so the edges never cross.
 const MIN_LENGTH: f64 = 0.01;
 
-/// The positions in a file and the fades over them (`Times`); a drag edits a copy.
+/// The positions in a file and the fades over them; a drag edits a copy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Times {
     pub start: f64,
@@ -51,7 +51,7 @@ impl Times {
         sound.curve = self.curve;
     }
 
-    /// Start, end, vamps and marks are the same (`Positions`).
+    /// Start, end, vamps and marks are the same.
     pub fn same_positions(&self, other: &Self) -> bool {
         self.start == other.start
             && self.end == other.end
@@ -80,13 +80,13 @@ fn ms(secs: f64) -> f64 {
 pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
     let last = times.end.unwrap_or(duration).min(duration);
     match handle {
-        Handle::Start => times.start = pos.min(last - MIN_LENGTH),
+        Handle::Start => times.start = pos.min(last - MIN_LENGTH).max(0.0),
         Handle::End => times.end = Some(pos.max(times.start + MIN_LENGTH)),
         Handle::FadeIn => times.fade_in = ms((pos.min(last) - times.start).max(0.0)),
         Handle::FadeOut => times.fade_out = ms((last - pos.max(times.start)).max(0.0)),
         Handle::VampStart(i) => {
             if let Some(vamp) = times.vamps.get_mut(i) {
-                vamp.start = pos.min(vamp.end - MIN_LENGTH);
+                vamp.start = pos.min(vamp.end - MIN_LENGTH).max(0.0);
             }
         }
         Handle::VampEnd(i) => {
@@ -228,8 +228,10 @@ pub fn trim_times(times: &Times, edge: Edge, audible: Audible, duration: f64) ->
 }
 
 /// Ruler steps in seconds; the first that leaves enough room between labels is used.
-const STEPS: [f64; 16] =
-    [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
+const STEPS: [f64; 18] = [
+    0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0,
+    3600.0,
+];
 
 /// The ruler's step and marks in the visible part (`from`–`to` px of content `px_per_sec` wide per second).
 pub fn ruler_ticks(px_per_sec: f64, from: f64, to: f64) -> (f64, Vec<f64>) {
@@ -262,7 +264,7 @@ pub fn ruler_label(secs: f64, step: f64) -> String {
     }
 }
 
-/// A stretch of a fade: from and to (seconds) and whether it falls (`FadeSegment`).
+/// A stretch of a fade: from and to (seconds) and whether it falls.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FadeSegment {
     pub from: f64,
@@ -298,7 +300,7 @@ pub fn fade_segments(times: &Times, end: f64, floor_db: f64) -> Vec<FadeSegment>
     parts
 }
 
-/// Peaks spread evenly over `from`–`to` seconds (`Stretch`).
+/// Peaks spread evenly over `from`–`to` seconds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stretch {
     pub from: f64,
@@ -363,6 +365,11 @@ mod tests {
         assert_eq!(t.marks, vec![4.0, 0.5]);
         // An index that is gone is left alone.
         drag_handle(&mut t, Handle::Mark(7), 0.5, 10.0);
+        // Nor before the file where the other edge is closer to its start than the shortest length.
+        let mut t = Times { end: None, vamps: vec![Vamp { start: 0.0, end: 0.004 }], ..times() };
+        drag_handle(&mut t, Handle::Start, 0.002, 0.005);
+        drag_handle(&mut t, Handle::VampStart(0), 0.002, 0.005);
+        assert_eq!((t.start, t.vamps[0].start), (0.0, 0.0));
     }
 
     #[test]
@@ -450,6 +457,8 @@ mod tests {
         assert_eq!(step, 0.1);
         assert_eq!(ticks.len(), 2, "5.0 and 5.1 s");
         assert!((ticks[0] - 5.0).abs() < 1e-9);
+        // Twelve hours in 1000 px.
+        assert_eq!(ruler_ticks(1000.0 / 43_200.0, 0.0, 1000.0).0, 3600.0);
         assert_eq!(ruler_ticks(0.0, 0.0, 10.0).1, Vec::<f64>::new());
         // In either language's decimal sign.
         let label = |secs, step| ruler_label(secs, step).replace(',', ".");

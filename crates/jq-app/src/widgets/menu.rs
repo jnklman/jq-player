@@ -39,7 +39,7 @@ type Builder = Rc<dyn Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu>;
 /// What a click on an item does, with the window and the app.
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// An entry a menu can act on (`DropdownMenu.Item`, or a `RadioItem`/`CheckboxItem` when it has a checked state).
+/// An entry a menu can act on (a radio or checkbox item when it has a checked state).
 pub struct MenuItem {
     label: SharedString,
     icon: Option<Icon>,
@@ -77,7 +77,7 @@ impl MenuItem {
         self
     }
 
-    /// The shortcut (`DropdownMenu.Shortcut`), right-aligned.
+    /// The shortcut, right-aligned.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
         self.keys = Some(keys.into());
         self
@@ -132,9 +132,9 @@ impl MenuItem {
 }
 
 enum Entry {
-    /// `DropdownMenu.GroupHeading`.
+    /// A group's heading, further left than the items.
     Heading(SharedString),
-    /// `DropdownMenu.Label`.
+    /// A label, indented as the items.
     Label(SharedString),
     Separator,
     Item(MenuItem),
@@ -148,7 +148,7 @@ enum Entry {
 pub struct SubMenu(Vec<Entry>);
 
 impl SubMenu {
-    /// A group's heading (`GroupHeading`).
+    /// A group's heading.
     pub fn heading(mut self, label: impl Into<SharedString>) -> Self {
         self.0.push(Entry::Heading(label.into()));
         self
@@ -332,7 +332,7 @@ impl Menu {
         self
     }
 
-    /// A group's heading (`DropdownMenu.GroupHeading`).
+    /// A group's heading.
     pub fn heading(mut self, label: impl Into<SharedString>) -> Self {
         self.entries.push(Entry::Heading(label.into()));
         self
@@ -354,7 +354,7 @@ impl Menu {
         self
     }
 
-    /// A submenu (`DropdownMenu.Sub`): `trigger` (its label, hint and dimming) opens `items` at its right.
+    /// A submenu: `trigger` (its label, hint and dimming) opens `items` at its right.
     pub fn submenu(mut self, trigger: MenuItem, items: Vec<MenuItem>) -> Self {
         self.entries.push(Entry::Sub(trigger, items.into_iter().map(Entry::Item).collect()));
         self
@@ -480,7 +480,7 @@ impl Menu {
         }
     }
 
-    /// Starts its way out (`zoom-out-95`), from now on taking no input; its owner keeps it while [`Menu::shown`].
+    /// Starts its way out (`reveal`), from now on taking no input; its owner keeps it while [`Menu::shown`].
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.closing = Some(cx.background_executor().now());
         cx.notify();
@@ -791,6 +791,7 @@ impl Menu {
             .into_any_element()
     }
 }
+
 /// A group heading or label, `inset` spacing steps from the left (1.5 and 3): medium `text::XS` in `muted_foreground`.
 fn caption(id: ElementId, label: &SharedString, inset: f32) -> AnyElement {
     div()
@@ -847,7 +848,7 @@ impl Render for Menu {
         }
         let delta = progress(self.opened, now, cx);
         let sub_delta = self.revealed_sub.map_or(1.0, |(_, opened)| progress(opened, now, cx));
-        // On its way out (`zoom-out-95`, no slide), the submenu with it; gone, it draws nothing that takes input.
+        // On its way out (no slide), the submenu with it; gone, it draws nothing that takes input.
         let closing =
             self.closing.map(|closing| leaving(closing, cx.background_executor().now(), cx).unwrap_or(0.0));
         if closing == Some(0.0) {
@@ -921,7 +922,7 @@ impl Render for Menu {
     }
 }
 
-/// The gap between a dropdown and its trigger: `sideOffset={4}`.
+/// The gap between a dropdown and its trigger.
 const GAP: Pixels = px(4.0);
 
 /// The height a dropdown on `placement`'s side of `trigger` may take: the room on that side, or the other side's
@@ -955,7 +956,7 @@ fn choose_room(own: Pixels, other: Pixels, full: Pixels) -> Pixels {
     if fits_only_there || none_here { other } else { own }
 }
 
-/// A button that opens a [`Menu`] (`DropdownMenu.Trigger`), below it, on the side `anchor` names.
+/// A button that opens a [`Menu`], below it, on the side `anchor` names.
 pub trait MenuExt {
     /// `build` fills the menu each time it opens, so it can read the current state.
     fn menu(
@@ -986,7 +987,7 @@ impl MenuExt for Button {
 #[derive(Default)]
 struct MenuState {
     menu: Option<Entity<Menu>>,
-    /// The menu closed last, while it is on its way out (`zoom-out-95`): drawn where it was, outside the popover.
+    /// The menu closed last, while it is on its way out: drawn where it was, outside the popover.
     leaving: Option<Entity<Menu>>,
     /// The trigger's bounds in the last frame.
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -1203,7 +1204,7 @@ impl ParentElement for ContextMenu {
 struct ContextState {
     /// The open menu and the pointer it opened at.
     menu: Option<(Entity<Menu>, Point<Pixels>)>,
-    /// The menu closed last, while it is on its way out (`zoom-out-95`), and where it was.
+    /// The menu closed last, while it is on its way out, and where it was.
     leaving: Option<(Entity<Menu>, Point<Pixels>)>,
     /// What had the focus before the menu opened.
     restore: Option<FocusHandle>,
@@ -1445,7 +1446,7 @@ mod tests {
         })
     }
 
-    /// A closed menu stays drawn on its way out (`zoom-out-95`) but takes no input, and is gone after its 100 ms.
+    /// A closed menu stays drawn on its way out but takes no input, and is gone after its 100 ms.
     #[gpui_kit::test]
     fn a_closed_menu_takes_no_input_on_its_way_out(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;

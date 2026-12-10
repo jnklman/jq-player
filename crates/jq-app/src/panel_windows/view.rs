@@ -27,7 +27,7 @@ use crate::theme::{StyleExt, color, font, text};
 use crate::widgets::{commit_typing, eased};
 use crate::window_base::WindowBase;
 
-/// The overlay's fade (`transition: opacity 300ms`).
+/// How long the overlay's opacity fades.
 const FADE: Duration = Duration::from_millis(300);
 
 pub struct PanelWindow {

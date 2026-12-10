@@ -132,7 +132,7 @@ fn tile_length(level: i32) -> f64 {
     TILE as f64 / 2f64.powi(level)
 }
 
-/// Detail peaks of one file for the waveform dialog, zoomed in past what the overview has (`PeakTiles`): tiles of
+/// Detail peaks of one file for the waveform dialog, zoomed in past what the overview has: tiles of
 /// `TILE` peaks, fetched around the view and evicted least recently used. The view loads what [`Tiles::wanted`] names
 /// with [`Tiles::load`] off the UI thread and hands the result to [`Tiles::arrive`].
 #[derive(Default)]

@@ -15,27 +15,26 @@
 //! window draws its tooltips with [`layer`] (the main window's root does). A disabled button shows none (it gets no
 //! hover).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use super::Button;
+use super::{Button, kbd};
 use gpui_kit::base::{Easing, Placement, Positioner, Tooltip};
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationExt, AnyElement, App, Bounds, Context, DefiniteLength, Div, Edges,
     Entity, Global, GlobalElementId, MouseButton, Pixels, SharedString, Stateful, Task, TestSupportExt,
-    Window, WindowId, canvas, deferred, div, px, rgb, transparent_black,
+    Window, WindowId, canvas, deferred, div, px, rgb,
 };
 
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{color, radius, space, text};
 
 /// The distance from the trigger.
 const SIDE_OFFSET: Pixels = px(6.0);
 /// How long a tooltip fades in or out.
 const FADE: Duration = Duration::from_millis(150);
-/// How far it slides in (`slide-in-from-*-2`).
+/// How far it slides in.
 const SLIDE: f32 = 8.0;
 /// How long the pointer rests on a control before its tooltip shows.
 const DELAY: Duration = Duration::from_millis(500);
@@ -45,13 +44,11 @@ const SKIP_DELAY: Duration = Duration::from_millis(300);
 const PRIORITY: usize = 200;
 
 /// Where a tooltip sits relative to its trigger.
-#[allow(dead_code, reason = "the sides later regions use")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
     #[default]
     Top,
     Bottom,
-    Left,
     Right,
 }
 
@@ -60,7 +57,6 @@ impl Side {
         match self {
             Side::Top => Placement::Top,
             Side::Bottom => Placement::Bottom,
-            Side::Left => Placement::Left,
             Side::Right => Placement::Right,
         }
     }
@@ -298,7 +294,6 @@ impl Render for TipLayer {
                             Side::Bottom => this.top(-slide),
                             Side::Top => this.top(slide),
                             Side::Right => this.left(-slide),
-                            Side::Left => this.left(slide),
                         }
                     })
                     .into_any_element()
@@ -332,8 +327,8 @@ fn positioned(trigger: &Trigger, side: Side, content: AnyElement) -> Positioner 
 }
 
 /// The tooltip itself: at most 320 px wide, `radius::MD`, bordered in `input` on `popover`, its text centred in
-/// `text::XS` on snug lines, an extra large shadow; the shortcut after it as gpui-component's `Kbd` (11 px monospaced
-/// in `fg_2`, bordered in `input`).
+/// `text::XS` on snug lines, an extra large shadow; the shortcut after it as a key cap ([`kbd`]) in
+/// `fg_2`.
 fn popup(tip: &Tip, id: &'static str) -> Tooltip {
     let content = div()
         .id(id)
@@ -360,23 +355,7 @@ fn popup(tip: &Tip, id: &'static str) -> Tooltip {
                     .map(|line| div().max_w_full().text_center().whitespace_normal().child(line.to_owned())),
             ),
         )
-        .when_some(tip.keys.clone(), |this, keys| {
-            this.child(
-                Kbd::label(keys)
-                    .outline()
-                    .bg(transparent_black())
-                    .rounded(radius::SM)
-                    .border_color(rgb(color::INPUT))
-                    .min_w_0()
-                    .px(space(1.5))
-                    .py(px(1.0))
-                    .mono()
-                    .text_size(px(11.0))
-                    .line_height(px(16.5))
-                    .whitespace_nowrap()
-                    .text_color(rgb(color::FG_2)),
-            )
-        })
+        .when_some(tip.keys.clone(), |this, keys| this.child(kbd(keys).text_color(rgb(color::FG_2))))
         .test_support();
     // A wrapper for the animations (the test hook above changes the element's type), which is also the tooltip's
     // node for accessibility clients (`Role::Tooltip`).
@@ -405,7 +384,11 @@ pub fn layer(window: &Window, cx: &mut App) -> Entity<TipLayer> {
         return layer.clone();
     }
     let layer = cx.new(|_| TipLayer::default());
-    cx.global_mut::<Layers>().0.insert(id, layer.clone());
+    // Those of closed windows go (a panel's window is a new one each time it opens).
+    let open: HashSet<WindowId> = cx.windows().iter().map(|window| window.window_id()).collect();
+    let layers = &mut cx.global_mut::<Layers>().0;
+    layers.retain(|id, _| open.contains(id));
+    layers.insert(id, layer.clone());
     layer
 }
 
@@ -503,5 +486,18 @@ mod tests {
         cx.run_until_parked();
         hover(cx, window, ("trigger", 0usize));
         assert!(bounds_of(cx, window, "tip").is_none(), "waits again");
+    }
+
+    /// A closed window's layer goes when another window gets its own.
+    #[gpui_kit::test]
+    fn closed_windows_leave_no_layer(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        for _ in 0..3 {
+            let window: gpui_kit::AnyWindowHandle = cx.add_window(|_, _| Triggers).into();
+            bounds_of(cx, window, "away");
+            assert_eq!(cx.update(|cx| cx.global::<Layers>().0.len()), 1);
+            cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+        }
     }
 }

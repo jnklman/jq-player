@@ -51,7 +51,7 @@ fn gap_bounds(layout: &TextLayout, at: usize, icon_size: Pixels) -> Option<Bound
     let end = layout.position_for_index(at + GAP.len())?;
     let width = if end.y == start.y { end.x - start.x } else { icon_size };
     let line = layout.line_height();
-    // `align-[-1px]`: a hair below the middle of the line.
+    // A hair below the middle of the line.
     let origin = point(start.x + (width - icon_size) / 2.0, start.y + (line - icon_size) / 2.0 + px(0.5));
     Some(Bounds::new(origin, size(icon_size, icon_size)))
 }

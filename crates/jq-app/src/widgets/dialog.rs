@@ -288,7 +288,8 @@ impl DialogHost {
         cx.set_global(layers);
     }
 
-    /// Closes the dialog of `view` and gives the focus back; it fades out (see the module documentation).
+    /// Closes the dialog of `view` and gives the focus back; it fades out (see the module documentation). Under another
+    /// open dialog (a question over it) the focus stays where it is, and that dialog gives it back in its stead.
     fn close(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.stack.iter().position(|shown| shown.id == view && shown.closing.is_none()) else {
             return;
@@ -299,9 +300,11 @@ impl DialogHost {
             self.stack[at].closing = Some(cx.background_executor().now());
             self.stack[at].previous.take()
         };
-        match previous {
-            Some(previous) => window.focus(&previous, cx),
-            None => {
+        let above = self.stack.iter_mut().skip(at).find(|shown| shown.id != view && shown.closing.is_none());
+        match (above, previous) {
+            (Some(above), previous) => above.previous = previous,
+            (None, Some(previous)) => window.focus(&previous, cx),
+            (None, None) => {
                 if let Some(top) = self.top() {
                     window.focus(&top.container, cx);
                 }
@@ -325,12 +328,12 @@ impl DialogHost {
         self.top().is_some()
     }
 
-    /// Whether a dialog of type `V` is open.
     /// The open dialog of type `V`, the topmost if several are.
     pub fn find<V: 'static>(&self) -> Option<Entity<V>> {
         self.open_dialogs().rev().find_map(|shown| shown.view.clone().downcast::<V>().ok())
     }
 
+    /// Whether a dialog of type `V` is open.
     pub fn shows<V: 'static>(&self) -> bool {
         self.open_dialogs().any(|shown| shown.view.entity_type() == TypeId::of::<V>())
     }
@@ -597,7 +600,7 @@ pub fn dialog_footer() -> Div {
         .py(space(3.0))
 }
 
-/// The scrolling content between header and footer (`ScrollArea`): as tall as `content`, at most what the box leaves
+/// The scrolling content between header and footer: as tall as `content`, at most what the box leaves
 /// it, scrolling with the hover scrollbar. `bar` picks the view's [`HoverBar`].
 pub fn dialog_body<V: 'static>(
     scroll: &ScrollHandle,
@@ -932,5 +935,47 @@ mod tests {
             .update(cx, |main, window, cx| main.host.read(cx).stack[0].container.contains_focused(window, cx))
             .unwrap();
         assert!(focused, "the dialog has the focus");
+    }
+
+    /// A dialog that closes under another one leaves the focus in that one, which gives it back to where it was before
+    /// both.
+    #[gpui_kit::test]
+    fn a_dialog_closed_under_another_leaves_it_the_focus(cx: &mut TestAppContext) {
+        struct Behind(FocusHandle, Entity<DialogHost>);
+        impl Render for Behind {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(div().track_focus(&self.0)).child(self.1.clone())
+            }
+        }
+        crate::theme::init_test(cx);
+        for reduce_motion in [true, false] {
+            cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+            let window = cx.add_window(|window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                Behind(focus, cx.new(|_| DialogHost::default()))
+            });
+            let open = |cx: &mut TestAppContext| {
+                let view = window
+                    .update(cx, |main, window, cx| {
+                        let view = cx.new(|cx| Plain(cx.focus_handle()));
+                        main.1.update(cx, |host, cx| host.open(view.clone(), window, cx));
+                        view
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+                view
+            };
+            let (lower, upper) = (open(cx), open(cx));
+            lower.update(cx, |_, cx| cx.emit(DismissEvent));
+            cx.run_until_parked();
+            let focused = window.update(cx, |_, window, cx| upper.read(cx).0.is_focused(window)).unwrap();
+            assert!(focused, "the one on top keeps it");
+            upper.update(cx, |_, cx| cx.emit(DismissEvent));
+            cx.run_until_parked();
+            let focused = window.update(cx, |main, window, _| main.0.is_focused(window)).unwrap();
+            assert!(focused, "back where it was");
+        }
     }
 }

@@ -26,7 +26,7 @@ use crate::i18n::t;
 use crate::input::{clamp, parse_number, plain_number};
 use crate::theme::{StyleExt, color, radius, space, text};
 
-/// A field with its label above (`<Label class={field}>`).
+/// A field with its label above.
 pub fn field(label: impl IntoElement, control: impl IntoElement) -> Div {
     div()
         .flex()
@@ -257,7 +257,7 @@ fn field_button(
         .border_1()
         .border_color(rgb(color::INPUT))
         // A custom variant rests at 20 % of its colour and hovers in `hover` with its colour as the border: the fill
-        // is set here, so the button looks the same hovered or not (no `hover:` in `SimpleSelect`).
+        // is set here, so the button looks the same hovered or not.
         .bg(rgb(color::BACKGROUND))
         .font_weight(gpui_kit::FontWeight::NORMAL)
         .cursor_pointer()
@@ -347,7 +347,7 @@ impl TextBox {
         self
     }
 
-    /// Read-only (`<Input readonly>`): it looks and focuses as an input, but its text cannot be changed.
+    /// Read-only: it looks and focuses as an input, but its text cannot be changed.
     pub fn readonly(mut self, readonly: bool) -> Self {
         self.readonly = readonly;
         self
@@ -466,15 +466,20 @@ pub fn stepping(state: &Entity<InputState>, min: u32, max: Option<u32>, field: i
             };
             window.prevent_default();
             cx.stop_propagation();
-            let typed = state.read(cx).value().parse::<i64>().unwrap_or(0);
-            let next = (typed + direction)
-                .clamp(i64::from(min), max.map_or(i64::MAX, i64::from).max(i64::from(min)));
+            let next = stepped(&state.read(cx).value(), direction, min, max);
             state.update(cx, |input, cx| {
                 input.set_value(next.to_string(), window, cx);
                 cx.emit(InputEvent::Change);
             });
         },
     )
+}
+
+/// The number the digits `typed` come to a step of `direction` further, within `min..=max`. Digits too many for a
+/// number count as the largest.
+fn stepped(typed: &str, direction: i64, min: u32, max: Option<u32>) -> i64 {
+    let typed = if typed.is_empty() { 0 } else { typed.parse().unwrap_or(i64::MAX) };
+    typed.saturating_add(direction).clamp(i64::from(min), max.map_or(i64::MAX, i64::from).max(i64::from(min)))
 }
 
 /// `style` parted into where the box goes in the layout (size, flex, margin) and the rest.
@@ -493,8 +498,7 @@ fn split_layout(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement
     (outer, style)
 }
 
-/// A text input whose entry is sent when it is left or Enter is pressed (an `<Input onchange>`: only a changed
-/// text). The text shown follows [`TextField::show`] while the field is not being typed in. For a field kept in a
+/// A text input whose entry is sent when it is left or Enter is pressed (only a changed text). The text shown follows [`TextField::show`] while the field is not being typed in. For a field kept in a
 /// keyed state, as the inspector's rows keep theirs.
 pub struct TextField {
     input: Entity<InputState>,
@@ -526,7 +530,10 @@ impl TextField {
                     this.commit(window, cx);
                     window.blur(cx);
                 }
-                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
+                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => {
+                    this.commit(window, cx);
+                    this.follow(window, cx);
+                }
                 _ => {}
             });
         Self {
@@ -584,23 +591,33 @@ impl TextField {
             self.disabled = disabled;
             cx.notify();
         }
+        self.follow(window, cx);
+    }
+
+    /// Puts the text from outside into the input, unless the field is being typed in.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.input.read(cx).value();
         if self.input.focus_handle(cx).is_focused(window) || current.as_ref() != self.synced {
             return;
         }
-        if current.as_ref() != text_ {
-            self.synced = text_.to_owned();
-            self.input.update(cx, |input, cx| input.set_value(text_.to_owned(), window, cx));
+        if current.as_ref() != self.value {
+            self.synced = self.value.clone();
+            self.input.update(cx, |input, cx| input.set_value(self.value.clone(), window, cx));
         }
     }
 
+    /// Sends what was typed. Nothing typed sends nothing, also when the text from outside changed meanwhile.
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_string();
+        if typed == self.synced {
+            return;
+        }
         self.synced = typed.clone();
-        if typed != self.value
-            && let Some(handler) = self.on_change.clone()
-        {
-            handler(typed, window, cx);
+        if typed != self.value {
+            self.value = typed.clone();
+            if let Some(handler) = self.on_change.clone() {
+                handler(typed, window, cx);
+            }
         }
     }
 }
@@ -665,7 +682,7 @@ pub struct NumberField {
     value: Option<f64>,
     disabled: bool,
     hovered: bool,
-    /// After the number, where the arrows are while the field is not focused (`unit`).
+    /// After the number, where the arrows are while the field is not focused.
     unit: Option<SharedString>,
     /// Without a unit, the value in the monospaced font at `text::XS` (a mark's time).
     mono: bool,
@@ -698,7 +715,10 @@ impl NumberField {
                     this.commit(window, cx);
                     window.blur(cx);
                 }
-                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => this.commit(window, cx),
+                _ if sends_on_blur(input.entity_id(), event, Self::commit, cx) => {
+                    this.commit(window, cx);
+                    this.follow(window, cx);
+                }
                 // Emptied or no longer empty: the placeholder's font (see `render`).
                 InputEvent::Change => cx.notify(),
                 _ => {}
@@ -784,21 +804,29 @@ impl NumberField {
             self.disabled = disabled;
             cx.notify();
         }
-        // Not while typed in, nor while what was typed waits for the field's blur, which comes after the frame that
-        // drew the field without the focus.
+        self.follow(window, cx);
+    }
+
+    /// Puts the value into the input. Not while the field is typed in, nor while what was typed waits for the field's
+    /// blur, which comes after the frame that drew the field without the focus.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.input.read(cx).value();
         if self.input.focus_handle(cx).is_focused(window) || current.as_ref() != self.synced {
             return;
         }
-        let text_ = value.map(plain_number).unwrap_or_default();
+        let text_ = self.value.map(plain_number).unwrap_or_default();
         if current.as_ref() != text_ {
             self.synced = text_.clone();
             self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
         }
     }
 
+    /// Sends what was typed. Nothing typed sends nothing, also when the value changed meanwhile.
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_string();
+        if typed == self.synced {
+            return;
+        }
         match commit(&typed, self.value, &self.spec) {
             Ok(next) => {
                 let text_ = next.map(plain_number).unwrap_or_default();
@@ -1337,5 +1365,75 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert_eq!(*sent.borrow(), ["Intro", "Intro 2", "Intro 2!"]);
+    }
+
+    /// A focused field nothing was typed into sends nothing when it is left, though its value changed meanwhile: it
+    /// shows the new one.
+    #[gpui_kit::test]
+    fn a_field_left_untouched_follows_the_value(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+
+        struct Both {
+            text: Entity<TextField>,
+            number: Entity<NumberField>,
+        }
+        impl Render for Both {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(200.0)).child(self.text.clone()).child(self.number.clone())
+            }
+        }
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (texts, numbers) = (sent.clone(), sent.clone());
+        let window = cx.add_window(|window, cx| Both {
+            text: cx.new(|cx| {
+                let mut field = TextField::new("Title", window, cx);
+                field.on_change(move |text_, _, _| texts.borrow_mut().push(text_));
+                field.show("Old", false, window, cx);
+                field
+            }),
+            number: cx.new(|cx| {
+                let spec = NumberSpec { step: 1.0, ..NumberSpec::default() };
+                let mut field = NumberField::new("Time", spec, window, cx);
+                field.on_change(move |value, _, _| numbers.borrow_mut().push(format!("{value:?}")));
+                field.show(Some(2.0), false, window, cx);
+                field
+            }),
+        });
+        cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+        let (text_, number) =
+            window.update(cx, |both, _, _| (both.text.clone(), both.number.clone())).unwrap();
+        let inputs =
+            [text_.read_with(cx, |f, _| f.input.clone()), number.read_with(cx, |f, _| f.input.clone())];
+        let frame = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+        };
+        for (input, title, time) in [(&inputs[0], "New", 3.0), (&inputs[1], "Newer", 4.0)] {
+            cx.update_window(window.into(), |_, window, cx| input.focus_handle(cx).focus(window, cx))
+                .unwrap();
+            frame(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                text_.update(cx, |field, cx| field.show(title, false, window, cx));
+                number.update(cx, |field, cx| field.show(Some(time), false, window, cx));
+                window.blur(cx);
+            })
+            .unwrap();
+            frame(cx);
+        }
+        assert!(sent.borrow().is_empty(), "nothing was typed: {:?}", sent.borrow());
+        let shown = inputs.map(|input| input.read_with(cx, |input, _| input.value().to_string()));
+        assert_eq!(shown, ["Newer", "4"]);
+    }
+
+    /// Digits too many for a number step within the limits too.
+    #[test]
+    fn a_step_stays_within_the_limits() {
+        assert_eq!(stepped("9223372036854775807", 1, 0, None), i64::MAX);
+        assert_eq!(stepped("99999999999999999999", -1, 1, Some(65535)), 65535);
+        assert_eq!(stepped("", -1, 1, Some(65535)), 1);
+        assert_eq!(stepped("7", 1, 0, None), 8);
     }
 }

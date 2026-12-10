@@ -15,8 +15,8 @@ use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, FocusHandle, Global, KeyDownEvent, SharedString, Subscription, Window, div, px, rgb,
-    transparent_black,
+    App, Context, EntityId, FocusHandle, Global, KeyDownEvent, SharedString, Subscription, Window, div, px,
+    rgb, transparent_black,
 };
 use gpui_kit::{Corners, Edges};
 use jq_show::Chord;
@@ -32,15 +32,23 @@ use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 /// The key context of a recording field.
 pub const CONTEXT: &str = "KeyCapture";
 
-/// Whether a key field records (`keyCapture.active`): the window's keys then act on nothing.
-#[derive(Clone, Copy, Default)]
-struct Capturing(bool);
+/// The key field that records, if any: the window's keys then act on nothing.
+#[derive(Default)]
+struct Capturing(Option<EntityId>);
 
 impl Global for Capturing {}
 
 /// Whether some key field is recording a press.
 pub fn capturing(cx: &App) -> bool {
-    cx.try_global::<Capturing>().is_some_and(|capturing| capturing.0)
+    cx.try_global::<Capturing>().is_some_and(|capturing| capturing.0.is_some())
+}
+
+/// The field `id` no longer records. Not another one that has begun to meanwhile: a field hears that it was left only
+/// after the click that began it.
+fn stop_capturing(id: EntityId, cx: &mut App) {
+    if cx.try_global::<Capturing>().is_some_and(|capturing| capturing.0 == Some(id)) {
+        cx.set_global(Capturing(None));
+    }
 }
 
 /// What a [`KeyCapture`] calls with the key pressed, or `None` (Delete, the ×).
@@ -67,11 +75,8 @@ impl KeyCapture {
         // Leaving the field cancels.
         let blur = cx.on_blur(&focus, window, |this, _, cx| this.set_recording(false, cx));
         // A field that goes while recording gives the window its keys back.
-        let release = cx.on_release(|this, cx| {
-            if this.recording {
-                cx.set_global(Capturing(false));
-            }
-        });
+        let id = cx.entity_id();
+        let release = cx.on_release(move |_, cx| stop_capturing(id, cx));
         Self {
             focus,
             value: None,
@@ -126,7 +131,11 @@ impl KeyCapture {
             return;
         }
         self.recording = on;
-        cx.set_global(Capturing(on));
+        if on {
+            cx.set_global(Capturing(Some(cx.entity_id())));
+        } else {
+            stop_capturing(cx.entity_id(), cx);
+        }
         cx.notify();
     }
 
@@ -348,5 +357,30 @@ mod tests {
         let got = got(window, cx);
         assert_eq!(got.len(), 2);
         assert_eq!(got[1].as_ref().map(|chord| chord.code.as_str()), Some("Tab"), "Tab is recorded too");
+    }
+
+    /// Another field clicked while one records: the keys still rest once the first hears that it was left.
+    #[gpui_kit::test]
+    fn a_field_left_for_another_leaves_the_keys_to_it(cx: &mut TestAppContext) {
+        let window = host(cx);
+        click(window, cx);
+        // A frame as the active window: only such a one tells what lost the focus.
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let other = window
+            .update(cx, |_, window, cx| {
+                let other = cx.new(|cx| KeyCapture::new("Other", window, cx));
+                other.update(cx, |field, cx| field.set_recording(true, cx));
+                window.blur(cx);
+                other
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        assert!(!recording(window, cx));
+        assert!(cx.update(|cx| capturing(cx)), "the other one records");
+        cx.update(|_| drop(other));
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| capturing(cx)), "gone, it gives the keys back");
     }
 }

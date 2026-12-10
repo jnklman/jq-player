@@ -13,12 +13,12 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription, TestSupportExt,
-    Window, black, canvas, div, fill, point, px, relative, rgb, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Subscription, TestSupportExt, Window, black,
+    canvas, div, fill, point, px, relative, rgb, size,
 };
 
 use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks};
-use super::timeline::paint_diamond;
+use super::timeline::{paint_diamond, paint_fade};
 use super::{Handle, Stretch, Times, drag_handle, fade_segments, level_of, settle_times, toggle_mark};
 use crate::assets::Icon;
 use crate::errors::detail_text;
@@ -86,7 +86,8 @@ impl Waveform {
         if !same_version && !shown.media_dir.as_os_str().is_empty() {
             Peaks::request(&shown.media_dir, &shown.file, shown.version, OVERVIEW_BUCKETS, !same_file, cx);
         }
-        if !same_file {
+        // Another file or a lock ends a drag; what it moved is not sent.
+        if !same_file || shown.locked {
             self.dragging = None;
         }
         self.shown = Some(shown);
@@ -99,14 +100,14 @@ impl Waveform {
         Peaks::overview(&shown.media_dir, &shown.file, shown.version, OVERVIEW_BUCKETS, cx)
     }
 
-    /// The seconds under `x` (window coordinates), to the hundredth.
+    /// The seconds under `x` (window coordinates), to the hundredth, at the file's end to the millisecond before it.
     fn time_at(&self, x: Pixels, duration: f64) -> f64 {
         let bounds = self.bounds.get();
         if duration <= 0.0 || bounds.size.width <= px(0.0) {
             return 0.0;
         }
         let share = ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0) as f64;
-        (share * duration * 100.0).round() / 100.0
+        ((share * duration * 100.0).round() / 100.0).min((duration * 1000.0).floor() / 1000.0)
     }
 
     fn grab(&mut self, handle: Handle, cx: &mut Context<Self>) {
@@ -420,23 +421,24 @@ fn paint_fades(fades: &[super::FadeSegment], duration: f64, bounds: Bounds<Pixel
                 point(x(fade.from + pos * (fade.to - fade.from)), y(fade.gain(pos)))
             })
             .collect();
-        let mut area = PathBuilder::fill();
-        area.move_to(point(x(fade.from), bounds.origin.y));
-        for &at in &curve {
-            area.line_to(at);
-        }
-        area.line_to(point(x(fade.to), bounds.origin.y));
-        area.close();
-        if let Ok(path) = area.build() {
-            window.paint_path(path, black().opacity(0.45));
-        }
-        let mut line = PathBuilder::stroke(px(1.5));
-        line.move_to(curve[0]);
-        for &at in &curve[1..] {
-            line.line_to(at);
-        }
-        if let Ok(path) = line.build() {
-            window.paint_path(path, rgb(color::FADE));
-        }
+        paint_fade(&curve, bounds.origin.y, window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A handle dragged to the right edge stays in the file where its length is no whole hundredth.
+    #[gpui_kit::test]
+    fn a_drag_to_the_edge_stays_in_the_file(cx: &mut gpui_kit::TestAppContext) {
+        crate::theme::init_test(cx);
+        let waveform = cx.new(Waveform::new);
+        waveform.read_with(cx, |waveform, _| {
+            waveform.bounds.set(Bounds::new(point(px(10.0), px(0.0)), size(px(300.0), px(80.0))));
+            assert_eq!(waveform.time_at(px(310.0), 12.3467), 12.346);
+            assert_eq!(waveform.time_at(px(310.0), 12.344), 12.34);
+            assert_eq!(waveform.time_at(px(160.0), 12.3467), 6.17);
+        });
     }
 }

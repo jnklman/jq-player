@@ -38,7 +38,7 @@ pub(super) fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
 }
 
 /// A button as the caller draws it: no fill, border or padding of its own and the height of its content, text and
-/// icons in `foreground` (also while hovered and pressed), on `hover` under the pointer (`hover:bg-…`).
+/// icons in `foreground` (also while hovered and pressed), on `hover` under the pointer.
 /// [`Button`] lays out the children in a centred row with its own gap: give it one child.
 pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>) -> Button {
     let hover = hover.map_or(transparent_black(), |hover| rgb(hover).into());
@@ -72,8 +72,8 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, icon_size: f32, enable
         )
 }
 
-/// A round bordered button with text (the stopwatches): `min-h-7 rounded-full border border-input bg-secondary
-/// hover:bg-accent`. [`pill_button`] is the one with only an icon.
+/// A round button with text (the stopwatches): at least `space(7)` high, bordered in `input` on `secondary`, `accent`
+/// while hovered. [`pill_button`] is the one with only an icon.
 pub fn pill(id: impl Into<ElementId>, foreground: u32) -> Button {
     Button::new(id)
         .custom(
@@ -444,11 +444,10 @@ pub fn switch(
         (false, false) => color::LINE_STRONG,
     };
     let (thumb, offset) = if checked { (color::GO_FG, 12.0) } else { (color::MUTED_FOREGROUND, 0.0) };
-    let policy = || Transition::new(DURATION_200).easing(EASE_IN_OUT);
     let key = ElementId::Name(id.clone());
-    let track = transition((key.clone(), "track"), Paint(rgb(track)), policy(), window, cx);
-    let thumb = transition((key.clone(), "thumb"), Paint(rgb(thumb)), policy(), window, cx);
-    let offset = transition((key, "offset"), px(offset), policy(), window, cx);
+    let track = transition((key.clone(), "track"), Paint(rgb(track)), eased(DURATION_200), window, cx);
+    let thumb = transition((key.clone(), "thumb"), Paint(rgb(thumb)), eased(DURATION_200), window, cx);
+    let offset = transition((key, "offset"), px(offset), eased(DURATION_200), window, cx);
     let focus = focus_handle(format!("{id}-focus"), window, cx);
     let ring = focus_visible(&focus, window, cx);
     let switch = BaseSwitch::new(id)

@@ -23,7 +23,7 @@ use crate::widgets::{
     outline, outline_content, popover_panel, toggle_group_with,
 };
 
-/// The opacity in percent (`Math.round(opacity * 100)`).
+/// The opacity in whole percent.
 pub fn percent(opacity: f64) -> String {
     format!("{} %", (opacity * 100.0).round())
 }

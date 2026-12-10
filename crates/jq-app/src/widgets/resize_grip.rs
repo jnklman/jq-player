@@ -1,4 +1,4 @@
-//! The grip of a box the operator may make taller or shorter (`resize-y`): the browser's two diagonal lines in the
+//! The grip of a box the operator may make taller or shorter: a browser's two diagonal lines in the
 //! bottom right corner; dragging them changes the height, following the pointer anywhere in the window until the
 //! button is let go. Hand-built: neither gpui-component nor gpui-base has a resizable box. The grip is no Tab stop,
 //! as the browser's is none.
@@ -78,7 +78,11 @@ pub fn resize_grip<V: 'static>(
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx: &mut App| {
                     if phase == DispatchPhase::Bubble {
                         moving.update(cx, |owner, cx| {
-                            if state(owner).moved(e.position.y) {
+                            if e.pressed_button != Some(MouseButton::Left) {
+                                // Let go where the window did not hear it.
+                                state(owner).release();
+                                cx.notify();
+                            } else if state(owner).moved(e.position.y) {
                                 cx.notify();
                             }
                         });

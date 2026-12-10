@@ -120,7 +120,7 @@ impl<V: Render + Focusable + EventEmitter<DismissEvent>> PopoverView for V {}
 /// Makes a popover's view when it opens.
 type Builder<V> = Rc<dyn Fn(&mut Window, &mut App) -> Entity<V>>;
 
-/// A button that opens a popover (`Popover.Trigger`) on the side `anchor` names, `sideOffset={8}` away.
+/// A button that opens a popover on the side `anchor` names, [`GAP`] away.
 pub trait PopoverExt {
     fn popover<V: PopoverView>(
         self,
@@ -151,7 +151,7 @@ struct Open<V> {
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the open content was last drawn.
     drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The content closed last, while it is on its way out (`zoom-out-95`): when it closed (the executor's time) and
+    /// The content closed last, while it is on its way out: when it closed (the executor's time) and
     /// where it was.
     leaving: Option<(Entity<V>, Instant, Bounds<Pixels>)>,
 }
@@ -226,13 +226,9 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                 let height = window.viewport_size().height;
                 let frame = window_frame(window);
                 // The popover keeps its side: the content hangs below the trigger for the anchors on top, stands
-                // above it for the others, and slides in from there.
-                let side = match anchor {
-                    Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Placement::Top,
-                    _ => Placement::Bottom,
-                };
-                // Lined up with the trigger's start, middle or end: where it grows from (`reveal`).
-                let (_, align) = side_of(anchor);
+                // above it for the others, and slides in from there. Lined up with the trigger's start, middle or end:
+                // where it grows from (`reveal`).
+                let (side, align) = side_of(anchor);
                 let room = trigger
                     .get()
                     .map_or(height - px(64.0), |trigger| room(side, trigger, GAP, height, frame));
@@ -300,12 +296,8 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
         if leaving.is_some() {
             window.request_animation_frame();
         }
-        let (_, align) = side_of(anchor);
+        let (side, align) = side_of(anchor);
         let leaving = leaving.map(|(view, delta, bounds)| {
-            let side = match anchor {
-                Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Placement::Top,
-                _ => Placement::Bottom,
-            };
             let content = div()
                 .relative()
                 .flex()
