@@ -394,6 +394,7 @@ media.clean_more = … and {count} more
 media.clean_question = Clean up media folder?
 media.clean_text.one = {count} file is used by no cue and will be deleted for good ({size}):
 media.clean_text.other = {count} files are used by no cue and will be deleted for good ({size}):
+media.clean_shared = Other shows may use this media folder too, as it is outside the show's folder or another show is next to this one. Files that only they use are deleted as well.
 media.clean_irreversible = This cannot be undone.
 media.clean_deleted.one = {count} file deleted.
 media.clean_deleted.other = {count} files deleted.

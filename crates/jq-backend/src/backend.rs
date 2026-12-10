@@ -22,7 +22,7 @@ use crate::library;
 use crate::new_show;
 use crate::remote::{Hub, Remote};
 use crate::save_as::Prepared;
-use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView};
+use crate::session::{EditOp, ImportState, LearnTarget, Session, ShowView, UsedMedia};
 use crate::writer::{Key, Writer};
 
 /// The web remote's events (`remote::Hub`), read by the page in `remote/src/lib/api.ts`. The program gets the same data
@@ -162,7 +162,7 @@ pub enum Request {
     CloseCheck(Sender<Option<CloseCheck>>),
     /// The media folder and the stored paths the show may still need
     /// (see [`Session::used_media`]), for tidying up the media folder.
-    UsedMedia(Sender<Result<(PathBuf, Vec<String>), Error>>),
+    UsedMedia(Sender<Result<UsedMedia, Error>>),
 }
 
 #[derive(Clone, Copy, Debug)]

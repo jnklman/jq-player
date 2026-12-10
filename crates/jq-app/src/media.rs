@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AsyncApp, Entity, Task, Window};
 use jq_backend::backend::Request;
-use jq_backend::clean_media::{Cleaned, UnusedFile, clean_media, unused_media};
+use jq_backend::clean_media::{Cleaned, Unused, clean_media, unused_media};
 use jq_backend::error::AppError;
 use jq_backend::session::{Import, OnClash, check_import};
 use jq_show::{Cue, CueId, CueKind};
@@ -292,22 +292,22 @@ pub async fn import_audio(store: &Entity<Store>, picked: Vec<PathBuf>, cx: &mut 
 pub async fn clean_media_folder(store: &Entity<Store>, cx: &mut AsyncApp) {
     let backend = store.read_with(cx, |store, _| store.backend().clone());
     let listed = backend.clone();
-    let files = cx.background_executor().spawn(async move { unused_media(&listed) }).await;
-    let files = match files {
-        Ok(files) => files,
+    let unused = cx.background_executor().spawn(async move { unused_media(&listed) }).await;
+    let unused = match unused {
+        Ok(unused) => unused,
         Err(e) => return store.update(cx, |store, cx| store.fail(e, cx)),
     };
-    if files.is_empty() {
+    if unused.files.is_empty() {
         let _ = store
             .update(cx, |store, cx| store.ask(told(t!("media.clean_title"), t!("media.clean_all_used")), cx))
             .await;
         return;
     }
-    let answer = store.update(cx, |store, cx| store.ask(clean_question(&files), cx)).await;
+    let answer = store.update(cx, |store, cx| store.ask(clean_question(&unused), cx)).await;
     if answer != Some(1) {
         return;
     }
-    let files = files.into_iter().map(|file| file.file).collect();
+    let files = unused.files.into_iter().map(|file| file.file).collect();
     let cleaned = cx.background_executor().spawn(async move { clean_media(&backend, files) }).await;
     match cleaned {
         Ok(cleaned) => {
@@ -324,20 +324,21 @@ fn told(title: String, text: String) -> Ask {
     Ask { title, text, answers: vec![Answer::focused(t!("common.ok"))], escape: Some(0) }
 }
 
-/// Whether to delete `files` for good: their count and size, the first eight by name. Answer 1 deletes.
-pub fn clean_question(files: &[UnusedFile]) -> Ask {
+/// Whether to delete the `unused` files for good: their count and size, the first eight by name, and a warning if other
+/// shows may use them. Answer 1 deletes.
+pub fn clean_question(unused: &Unused) -> Ask {
+    let files = &unused.files;
     let bytes = files.iter().map(|file| file.bytes).sum();
     let mut shown: Vec<String> = files.iter().take(8).map(|file| format!("• {}", file.file)).collect();
     if files.len() > shown.len() {
         shown.push(t!("media.clean_more", count = files.len() - shown.len()));
     }
     let size = format::megabytes(bytes);
-    let text = format!(
-        "{}\n\n{}\n\n{}",
-        t!("media.clean_text", count = files.len(), size = size),
-        shown.join("\n"),
-        t!("media.clean_irreversible")
-    );
+    let mut text =
+        format!("{}\n\n{}", t!("media.clean_text", count = files.len(), size = size), shown.join("\n"));
+    for note in [unused.shared.then(|| t!("media.clean_shared")), Some(t!("media.clean_irreversible"))] {
+        text.extend(note.map(|note| format!("\n\n{note}")));
+    }
     Ask {
         title: t!("media.clean_question"),
         text,
@@ -358,6 +359,7 @@ pub fn cleaned_text(cleaned: &Cleaned) -> String {
 
 #[cfg(test)]
 mod tests {
+    use jq_backend::clean_media::UnusedFile;
     use jq_show::{PlaylistCue, Show, SoundCue};
 
     use super::*;
@@ -451,9 +453,9 @@ mod tests {
     /// The question lists eight files and the rest as a count; Delete is the destructive answer, Cancel the default.
     #[test]
     fn the_clean_up_question_lists_the_files() {
-        let files: Vec<UnusedFile> =
-            (1..=10).map(|n| UnusedFile { file: format!("f{n}.wav"), bytes: 1 << 20 }).collect();
-        let question = clean_question(&files);
+        let files = (1..=10).map(|n| UnusedFile { file: format!("f{n}.wav"), bytes: 1 << 20 }).collect();
+        let mut unused = Unused { files, shared: false };
+        let question = clean_question(&unused);
         assert!(question.text.starts_with(&t!(
             "media.clean_text",
             count = 10,
@@ -466,6 +468,10 @@ mod tests {
         assert!(!question.text.contains("f9.wav"));
         assert!(question.text.contains(&t!("media.clean_more", count = 2)));
         assert!(question.answers[0].focus && question.answers[1].danger);
+
+        assert!(!question.text.contains(&t!("media.clean_shared")));
+        unused.shared = true;
+        assert!(clean_question(&unused).text.contains(&t!("media.clean_shared")));
     }
 
     #[test]

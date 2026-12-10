@@ -21,6 +21,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- Cleaning up the media folder warns if other shows may use its files: when the folder is outside the show's folder, or
+  another show is next to this one.
 - "Save as" asks for everything in one dialog: the name and folder, whether the copy gets a subfolder of its
   own (it can now also go directly into the chosen folder) and whether the media are copied or linked.
 - Progress bars move smoothly instead of in small steps.

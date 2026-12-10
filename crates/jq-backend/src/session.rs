@@ -337,6 +337,16 @@ pub enum OnClash {
     Skip,
 }
 
+/// See [`Session::used_media`].
+#[derive(Debug)]
+pub struct UsedMedia {
+    /// The media folder, resolved.
+    pub media_dir: PathBuf,
+    pub show_file: PathBuf,
+    /// The stored paths the show may still need.
+    pub files: Vec<String>,
+}
+
 /// Files of a pick that need a question before they are added.
 #[derive(Debug, Default)]
 pub struct ImportCheck {
@@ -1254,7 +1264,7 @@ impl Session {
     /// clipboard and in an undecided recovery. Copies under way are hidden
     /// files and their cues exist already. Refused in show mode and for a
     /// media folder holding the show file.
-    pub fn used_media(&self) -> Result<(PathBuf, Vec<String>), Error> {
+    pub fn used_media(&self) -> Result<UsedMedia, Error> {
         if self.settings.show_mode {
             return Err(AppError::ShowModeLocked.into());
         }
@@ -1268,7 +1278,11 @@ impl Session {
             .history()
             .chain(std::iter::once(&self.file.show))
             .chain(self.recovery.as_ref().map(|(s, _)| s));
-        Ok((media, media_in(shows, &self.clipboard)))
+        Ok(UsedMedia {
+            files: media_in(shows, &self.clipboard),
+            media_dir: media,
+            show_file: self.file.path.clone(),
+        })
     }
 
     /// A search for missing files is under way.

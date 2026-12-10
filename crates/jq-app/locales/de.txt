@@ -394,6 +394,7 @@ media.clean_more = … und {count} weitere
 media.clean_question = Medienordner aufräumen?
 media.clean_text.one = {count} Datei wird von keinem Cue verwendet und endgültig gelöscht ({size}):
 media.clean_text.other = {count} Dateien werden von keinem Cue verwendet und endgültig gelöscht ({size}):
+media.clean_shared = Auch andere Shows können diesen Medienordner verwenden, denn er liegt außerhalb des Show-Ordners oder neben dieser Show liegt eine weitere. Dateien, die nur sie verwenden, werden mitgelöscht.
 media.clean_irreversible = Das lässt sich nicht rückgängig machen.
 media.clean_deleted.one = {count} Datei gelöscht.
 media.clean_deleted.other = {count} Dateien gelöscht.
