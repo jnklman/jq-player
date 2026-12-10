@@ -717,6 +717,7 @@ fn status_cell(look: &CueLook) -> Stateful<Div> {
             div()
                 .flex()
                 .min_w_0()
+                .items_center()
                 .justify_between()
                 .gap(space(2.0))
                 .text(text::XS)
