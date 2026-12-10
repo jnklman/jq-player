@@ -1,10 +1,15 @@
-# Cuts a release in one click: sets the version everywhere (see
+# Cuts a release in one click. First everything that could stop it: the
+# version and the changelog (refused while "Unreleased" is empty), then the
+# tests (tests.yml), unless this content already passed them, usually when it
+# was pushed to main. Only then it sets the version everywhere (see
 # scripts/version.mjs), turns the "Unreleased" section of CHANGELOG.md into the
-# version's section (see scripts/changelog.mjs; refused while it is empty),
-# commits, tags and starts the Build workflow on the tag,
-# which builds the installers and publishes the GitHub release. Build skips
-# the tests if this content already passed them (usually in the merged pull
-# request); the version commit made here does not count as a change.
+# version's section (see scripts/changelog.mjs), commits, tags and starts the
+# Build workflow on the tag, which builds the installers and publishes the
+# GitHub release. Build does not repeat the tests: the version commit made
+# here does not count as a change.
+#
+# If anything fails before the tag, nothing was changed: fix it and start this
+# again. That includes a branch that got new commits in the meantime.
 #
 # "Run workflow" in the Actions tab, on the branch to release from, with
 # either an explicit version (0.2.0, 0.3.0-beta.1) or patch | minor | major.
@@ -19,13 +24,70 @@ on:
         default: patch
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Vendored crates are their release plus the recorded diff
+        run: node scripts/vendor-patches.mjs --check
+      # The marker the Tests workflow leaves behind (see tests.yml). Markers
+      # from pull requests out of forks do not count.
+      - name: Tested before?
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tests-passed-$tree" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+          if [ "$count" -gt 0 ]; then
+            echo "Tests passed before for tree $tree, skipping them."
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No earlier test run for this content, running the tests."
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+      # Only in this job's checkout, the release job does it again.
+      - name: Version and changelog can be released
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/version.mjs "$VERSION"
+          node scripts/version.mjs --check
+          version=$(node scripts/version.mjs --print)
+          node scripts/changelog.mjs release "$version"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+            echo "::error::The tag v$version already exists"
+            exit 1
+          fi
+
+  tests:
+    needs: check
+    if: needs.check.outputs.tested != 'true'
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: [check, tests]
+    # Runs when the tests passed or were skipped because they passed before.
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      # The commit that was tested, also if the branch has moved on since.
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v7
@@ -48,7 +110,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Version $NEW_VERSION"
           git tag "v$NEW_VERSION"
-          git push origin HEAD "v$NEW_VERSION"
+          # Both or neither: refused if the branch has new, untested commits.
+          git push --atomic origin HEAD "v$NEW_VERSION"
           # Pushes made with the workflow token do not trigger other
           # workflows, but an explicit dispatch does.
           gh workflow run build.yml --ref "v$NEW_VERSION"

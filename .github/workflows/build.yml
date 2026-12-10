@@ -15,12 +15,12 @@
 #   app version; tags with a "-" (v0.2.0-beta.1) become pre-releases.
 #   The release text is the version's section of CHANGELOG.md (for a
 #   pre-release: "Unreleased"), see scripts/changelog.mjs.
-#   The "Release" workflow does the whole thing (version bump, commit, tag).
+#   The "Release" workflow does the whole thing (tests, version bump, commit, tag).
 # - "Run workflow" in the Actions tab builds a test version; the installers
 #   are attached to the run as artifacts and expire after a few days.
 #
 # The tests (tests.yml) run first, unless the same content already passed
-# them, typically in the pull request that was merged before the release.
+# them, typically on main or in the Release workflow, before the tag was made.
 #
 # The updater files are signed with the repository secrets
 # TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, empty if

@@ -1,8 +1,9 @@
 # Formatting, lints, type checks and tests of the program and the remote page.
 #
-# Runs on every pull request and as the first stage of the Build workflow.
+# Runs on every pull request and every push to main, and within the Release and
+# Build workflows if the content has not passed before.
 # A successful run leaves a small artifact named after the git tree it tested
-# ("tests-passed-<tree hash>"). Build looks for it and skips the tests when
+# ("tests-passed-<tree hash>"). Both look for it and skip the tests when
 # the same content has passed before: merging a pull request whose base has
 # not moved gives main exactly the tree the pull request tested (merge, squash
 # or rebase alike), and the Release workflow's version commit changes nothing
@@ -11,13 +12,17 @@ name: Tests
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_call:
   workflow_dispatch:
 
-# Called from Build, `github.workflow` is Build's name, so the group must not
-# collide with Build's own; outside pull requests every run gets its own.
+# A newer push to a pull request or to main cancels the run of the one before;
+# any other run gets a group of its own. Called from Build, `github.workflow` is
+# Build's name (and the event may be the push of a tag), so the group must not
+# collide with Build's own.
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  group: tests-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
