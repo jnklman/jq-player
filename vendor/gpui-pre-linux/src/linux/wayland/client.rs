@@ -425,6 +425,8 @@ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowS
     window: Option<Window>,
     position: Point<Pixels>,
     uri_read_generation: u64,
+    /// jq-player patch: whether the offer was accepted last (`answer_drag`).
+    accepted: bool,
 }
 
 impl<DataOffer, Window> DragState<DataOffer, Window> {
@@ -473,6 +475,11 @@ where
     }
 
     fn handle_drop(&mut self) -> Option<(Window, PlatformInput)> {
+        // jq-player patch: finishing a refused offer is a protocol error, which ends the connection and the program. A
+        // drop made before the compositor heard of the refusal arrives all the same: it ends as if the drag had left.
+        if !self.accepted {
+            return self.handle_leave();
+        }
         self.invalidate_uri_read();
         let window = self.window.clone()?;
         let data_offer = self.data_offer.clone()?;
@@ -1095,6 +1102,7 @@ impl WaylandConnection {
                 window: None,
                 position: Point::default(),
                 uri_read_generation: 0,
+                accepted: false,
             },
             external_drag: None,
             click: ClickState {
@@ -2992,7 +3000,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                             if let Some((drag_window, input)) = input {
                                 // jq-player patch: see `answer_drag`.
                                 let accept = drag_window.handle_drag_input(input);
-                                answer_drag(&client.borrow(), accept);
+                                answer_drag(&mut client.borrow_mut(), accept);
                             }
                         })
                         .detach();
@@ -3009,7 +3017,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 drop(state);
                 // jq-player patch: see `answer_drag`.
                 let accept = drag_window.handle_drag_input(input);
-                answer_drag(&client.borrow(), accept);
+                answer_drag(&mut client.borrow_mut(), accept);
             }
             wl_data_device::Event::Leave => {
                 let input = state.drag.handle_leave();
@@ -3037,7 +3045,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
 /// jq-player patch: the files may be dropped (as a copy) only where the app prevented the default of the drag's
 /// move (`WaylandWindowStatePtr::handle_drag_input`); elsewhere the offer is refused, so the compositor shows that
 /// and cancels a drop there. Upstream accepts the offer everywhere.
-fn answer_drag(state: &WaylandClientState, accept: bool) {
+fn answer_drag(state: &mut WaylandClientState, accept: bool) {
+    state.drag.accepted = accept;
     let Some(data_offer) = state.drag.data_offer.as_ref() else {
         return;
     };
@@ -3284,6 +3293,7 @@ mod tests {
             window: None,
             position: Point::default(),
             uri_read_generation: 0,
+            accepted: true,
         }
     }
 
@@ -3350,6 +3360,26 @@ mod tests {
         assert!(data_offer.destroyed.get());
         assert!(drag.data_offer.is_none());
         assert!(drag.window.is_none());
+    }
+
+    /// jq-player patch: see `DragState::handle_drop`.
+    #[test]
+    fn a_refused_offer_is_not_finished() {
+        for accepted in [true, false] {
+            let mut drag = drag_state();
+            let data_offer = FakeDataOffer::new("A");
+            let generation = drag.begin_uri_read();
+            complete_drag_uri_read(&mut drag, generation, data_offer.clone(), "window A");
+            drag.accepted = accepted;
+
+            let input = drag.handle_drop();
+            assert_eq!(
+                matches!(input, Some((_, PlatformInput::FileDrop(FileDropEvent::Submit { .. })))),
+                accepted
+            );
+            assert_eq!(data_offer.finished.get(), accepted);
+            assert!(data_offer.destroyed.get());
+        }
     }
 
     #[test]

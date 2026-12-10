@@ -91,7 +91,7 @@ impl Scene {
         self.native_views.clear();
         self.animations.clear();
         self.fills.clear(); // jq-player patch
-        self.transform = ElementTransform::IDENTITY;
+        self.transform = ElementTransform::IDENTITY; // jq-player patch
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -1405,14 +1405,6 @@ impl ElementTransform {
         }
     }
 
-    /// The same for a point in logical pixels at the window's `scale_factor`.
-    pub fn apply_logical_point(&self, point: Point<Pixels>, scale_factor: f32) -> Point<Pixels> {
-        Point {
-            x: Pixels(point.x.0 * self.scale + self.offset.x.0 / scale_factor),
-            y: Pixels(point.y.0 * self.scale + self.offset.y.0 / scale_factor),
-        }
-    }
-
     /// Where `bounds` are painted.
     pub fn apply_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         Bounds {
@@ -1420,17 +1412,6 @@ impl ElementTransform {
             size: Size {
                 width: self.apply_length(bounds.size.width),
                 height: self.apply_length(bounds.size.height),
-            },
-        }
-    }
-
-    /// The same for bounds in logical pixels at the window's `scale_factor`.
-    pub fn apply_logical_bounds(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
-        Bounds {
-            origin: self.apply_logical_point(bounds.origin, scale_factor),
-            size: Size {
-                width: Pixels(bounds.size.width.0 * self.scale),
-                height: Pixels(bounds.size.height.0 * self.scale),
             },
         }
     }

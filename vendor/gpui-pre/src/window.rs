@@ -5607,7 +5607,9 @@ impl Window {
         let path = if transform.is_identity() {
             path
         } else {
-            content_mask.bounds = transform.apply_logical_bounds(content_mask.bounds, scale_factor);
+            content_mask.bounds = transform
+                .apply_bounds(content_mask.bounds.scale(scale_factor))
+                .map(|length| px(length.0 / scale_factor));
             let offset = point(
                 transform.offset.x.0 / scale_factor,
                 transform.offset.y.0 / scale_factor,

@@ -104,7 +104,7 @@ impl DirectManipulationHandler {
             let mut pointer_type = POINTER_INPUT_TYPE::default();
             if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
             {
-                self.touch_point.set(None);
+                self.touch_point.set(None); // jq-player patch
                 self.viewport.SetContact(pointer_id).log_err();
             }
         }

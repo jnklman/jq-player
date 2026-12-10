@@ -28,7 +28,8 @@ were painted. Paths are binned into tiles before they reach the scene, so `Windo
 first (`Path::transformed` in `src/path_builder.rs`). A cached view's key holds the transform as it holds the opacity
 (`src/view.rs`). Only painting changes: layout, hitboxes and element bounds stay, so the pointer hits where the
 element would be unscaled; glyphs and images are stretched as rasterized; deferred children (popovers) are not
-scaled with their parent, as a portal is not on the web; native views are not scaled.
+scaled with their parent, as a portal is not on the web; native views are not scaled. A clip set outside the scaled
+element is scaled with what it clips, so an element scaled up could reach past it (jq-app only scales down).
 
 Key events tell the physical key (`src/physical_key.rs`, exported from `src/gpui.rs`): `Keystroke::key` names a key by
 what it means or by the character the layout gives it, and its modifiers leave out Shift where Shift made the character
@@ -83,6 +84,7 @@ held (`current_modifiers`). Input synthesized by virtual key, without a scan cod
 once, its normal place kept for restoring. Upstream placed it at its normal size and then maximized it, so it showed
 there for a few frames; jq-app opens its main window that way when it was maximized last time
 (`crates/jq-app/src/main_window.rs`).
+
 ## gpui-pre-linux 0.3.16 (Apache-2.0, GPUI's Linux backend; used by `crates/jq-app` on Linux)
 
 Kept as `gpui-pre-windows` is. Not built on Windows: check it with `cargo check -p gpui-pre-linux --target
@@ -105,4 +107,6 @@ the effective layout group, from the XKB state, set before the layout change obs
 window from outside may be dropped (as a copy) only where the app prevented the default of the drag's move, as on
 Windows above; elsewhere X11's `XdndStatus` refuses them and Wayland's offer is not accepted, so the drop is
 cancelled there. Upstream accepts them everywhere. The answer is given again when the files arrive (X11's
-`SelectionNotify`, Wayland's read of the file list), since the app sees the drag only from then on.
+`SelectionNotify`, Wayland's read of the file list), since the app sees the drag only from then on. A drop Wayland
+delivers though the offer was refused last (the two crossed) ends as a drag that left (`DragState::handle_drop`):
+finishing a refused offer is a protocol error, which would end the program.

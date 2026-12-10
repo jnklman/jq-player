@@ -1482,7 +1482,7 @@ pub(super) fn publish_layout_labels(state: &State) {
             let layout = state.key_get_layout(keycode);
             let keysym = *keymap.key_get_syms_by_level(keycode, layout, 0).first()?;
             let text = xkb::keysym_to_utf8(keysym);
-            let mut chars = text.trim_end_matches(' ').chars();
+            let mut chars = text.chars();
             let character = chars.next().filter(|c| chars.next().is_none() && !c.is_control())?;
             Some((code, character.to_string()))
         })
