@@ -45,6 +45,8 @@ make "$LR" 48000 opus.opus -c:a libopus -b:a 64k
 # 5.1 Opus: libopus reorders the channels into symphonia's order.
 make "$SURROUND" 48000 surround.opus -c:a libopus -b:a 256k -channel_layout 5.1 -mapping_family 1
 make "$LR" 48000 cbr.mp3 -c:a libmp3lame -b:a 128k
+# Variable bitrate, as recorders of streams and cutters leave it: no Xing header.
+make "$LR" 44100 vbr.mp3 -c:a libmp3lame -q:a 2 -write_xing 0 -id3v2_version 0
 make "$LR" 48000 mp2.mp2 -c:a mp2 -b:a 192k
 # MP3 in a WAV file (format tag 0x0055), as broadcast and some DAWs write it.
 make "$LR" 44100 mp3-in.wav -c:a libmp3lame -b:a 128k -f wav

@@ -46,7 +46,7 @@ const fn opus(file: &'static str) -> Fixture {
     Fixture { seek: 2e-3, ..lossy(file, 48_000) }
 }
 
-const FIXTURES: [Fixture; 26] = [
+const FIXTURES: [Fixture; 27] = [
     lossless("pcm16.wav", 44_100, 0.25, 16),
     // 24 bit: WAVE_FORMAT_EXTENSIBLE.
     lossless("pcm24.wav", 44_100, 0.25, 24),
@@ -76,6 +76,9 @@ const FIXTURES: [Fixture; 26] = [
     lossy("cbr.mp3", 48_000),
     // ID3v2 with a title and a cover picture before the audio.
     lossy("tagged.mp3", 44_100),
+    // Variable bitrate without a Xing header, so nothing tells its length
+    // (counted by jq-media's `mpeg`) nor the delay and padding.
+    Fixture { slack: 2 * 1152, ..lossy("vbr.mp3", 44_100) },
     lossy("mp2.mp2", 48_000),
     // The sound of a video clip (H.264 picture, AAC sound).
     lossy("video.mp4", 48_000),

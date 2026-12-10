@@ -5,6 +5,7 @@
 //! ones are streamed in chunks (see [`stream`]).
 
 pub mod loudness;
+mod mpeg;
 mod opus;
 pub mod peaks;
 pub mod stream;
@@ -221,7 +222,8 @@ fn peaks(samples: &[f32], channels: usize, buckets: usize) -> Vec<f32> {
 /// Opens `path` with the container reader symphonia picks for it. Of the
 /// files symphonia refuses, a WAV file holding MPEG audio is read as the
 /// MPEG stream in its `data` chunk (see [`wav_mpeg`]), and RF64, BW64 and
-/// Wave64 files by jq-media's own reader (see [`wav64`]).
+/// Wave64 files by jq-media's own reader (see [`wav64`]). MPEG audio without
+/// a length in its header is measured (see [`mpeg`]).
 pub(crate) fn open_format(path: &Path) -> Result<Box<dyn FormatReader>, MediaError> {
     let io_err = |source| MediaError::Io { path: path.to_owned(), source };
     let decode_err = |source| MediaError::Decode { path: path.to_owned(), source };
@@ -238,18 +240,28 @@ pub(crate) fn open_format(path: &Path) -> Result<Box<dyn FormatReader>, MediaErr
             MetadataOptions::default(),
         )
     };
-    let file = File::open(path).map_err(io_err)?;
-    match probe(Box::new(file), path.extension().and_then(|e| e.to_str())) {
+    let ext = path.extension().and_then(|e| e.to_str());
+    let open = || Ok(Box::new(File::open(path)?) as Box<dyn MediaSource>);
+    match probe(open().map_err(io_err)?, ext) {
         Err(refused @ SymError::Unsupported(_)) => {
             if let Some(data) = wav_mpeg::mpeg_data(path).map_err(io_err)? {
-                return probe(Box::new(data), Some("mp3")).map_err(decode_err);
+                let format = probe(Box::new(data), Some("mp3")).map_err(decode_err)?;
+                let open = || match wav_mpeg::mpeg_data(path)? {
+                    Some(data) => Ok(Box::new(data) as Box<dyn MediaSource>),
+                    None => Err(std::io::Error::other("the file changed while it was opened")),
+                };
+                return mpeg::with_length(path, format, open, |source| probe(source, Some("mp3")))
+                    .map_err(decode_err);
             }
             match wav64::open(path).map_err(io_err)? {
                 Some(reader) => Ok(Box::new(reader)),
                 None => Err(recognize(path).map_err(io_err)?.unwrap_or_else(|| decode_err(refused))),
             }
         }
-        result => result.map_err(decode_err),
+        result => {
+            let format = result.map_err(decode_err)?;
+            mpeg::with_length(path, format, open, |source| probe(source, ext)).map_err(decode_err)
+        }
     }
 }
 

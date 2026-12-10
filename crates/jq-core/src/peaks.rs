@@ -32,9 +32,9 @@ pub const CACHE_LIMIT: u64 = 500 << 20;
 const PEAKS_MAGIC: &[u8; 4] = b"JQPK";
 const LOUDNESS_MAGIC: &[u8; 4] = b"JQLD";
 const RECORD_MAGIC: &[u8; 4] = b"JQPR";
-/// Raised whenever the layout of either file changes; older files then
-/// count as not cached.
-const FORMAT_VERSION: u32 = 1;
+/// Raised whenever the layout of either file changes, or files are decoded
+/// to other samples; older files then count as not cached.
+const FORMAT_VERSION: u32 = 2;
 /// Magic, version, hash, loudness, true peak.
 const LOUDNESS_LEN: usize = 4 + 4 + 16 + 8 + 8;
 /// Magic, version, hash, rate, frames, block, block count.

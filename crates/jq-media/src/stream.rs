@@ -377,7 +377,7 @@ pub(crate) fn start(decoder: StreamDecoder) -> Result<AudioBuffer, MediaError> {
 struct Source {
     path: PathBuf,
     target_rate: u32,
-    stamp: Option<(u64, std::time::SystemTime)>,
+    stamp: Option<Stamp>,
 }
 
 impl Source {
@@ -393,8 +393,11 @@ impl Source {
     }
 }
 
-/// Length and modification time of `path`, as far as they can be read.
-fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+/// Length and modification time of a file.
+pub(crate) type Stamp = (u64, std::time::SystemTime);
+
+/// The [`Stamp`] of `path`, if it can be read.
+pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.len(), meta.modified().ok()?))
 }

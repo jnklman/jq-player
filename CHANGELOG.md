@@ -40,6 +40,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- MP3 files with a variable bitrate that do not state their length (stream recordings, files cut by simple tools) are
+  no longer cut short: they show and play their whole length. The stored waveforms are made anew once for this.
 - A slow or hanging drive no longer holds up GO while a show is saved or its media files are looked up after an edit.
   "Save as" is refused if a cue is started before the new show is written.
 - A search for missing files that ends during show mode no longer changes the show; its result is taken over once show
