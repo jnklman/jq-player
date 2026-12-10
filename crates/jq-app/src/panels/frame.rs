@@ -144,6 +144,7 @@ impl RenderOnce for PanelFrame {
                 .items_center()
                 .gap(space(1.0))
                 .cursor(CursorStyle::OpenHand)
+                .touch_drag()
                 .child(icon(Icon::DotsSixVertical, px(16.8)).text_color(rgb(color::DIM)))
                 .child(title)
                 .on_mouse_down(MouseButton::Left, move |e, window, cx| {

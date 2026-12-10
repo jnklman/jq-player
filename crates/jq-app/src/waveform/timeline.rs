@@ -649,6 +649,7 @@ impl Render for Timeline {
                     .ml(-space(1.5))
                     .w(space(3.0))
                     .cursor(CursorStyle::ResizeLeftRight)
+                    .touch_drag()
                     .role(Role::Button)
                     .aria_label(SharedString::from(label))
                     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
@@ -802,6 +803,7 @@ impl Render for Timeline {
                 .right_0()
                 .bottom_0()
                 .h(space(2.5))
+                .touch_drag()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, e: &MouseDownEvent, window, cx| {

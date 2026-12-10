@@ -108,6 +108,7 @@ pub fn resize_grip<V: 'static>(
         .bottom_0()
         .size(SIZE)
         .cursor(CursorStyle::ResizeUpDown)
+        .touch_drag()
         .on_mouse_down(MouseButton::Left, move |e, window, cx| {
             // Neither the field's focus nor a text selection starts here.
             window.prevent_default();

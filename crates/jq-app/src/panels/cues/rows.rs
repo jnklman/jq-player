@@ -652,6 +652,7 @@ fn handle(editing: bool, id: CueId, phase: &Phase, hooks: &Hooks) -> Stateful<Di
             .flex()
             .text_color(rgb(color::DIM))
             .cursor_grab()
+            .touch_drag()
             .hover(|style| style.text_color(rgb(color::FG_2)))
             .child(icon(Icon::DotsSixVertical, px(16.8)))
             .on_mouse_down(MouseButton::Left, move |e, window, cx| grab(id, e.position, window, cx));

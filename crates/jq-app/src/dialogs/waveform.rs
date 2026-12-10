@@ -1131,6 +1131,33 @@ mod tests {
     }
 
     /// Zoomed in, a wheel's notch glides sideways; Ctrl+wheel and a pinch zoom, the time under the pointer staying.
+    /// A finger drags the handles and the scrollbar; elsewhere on the waveform it scrolls or pinches.
+    #[gpui_kit::test]
+    fn handles_and_scrollbar_take_a_finger(cx: &mut TestAppContext) {
+        for show_mode in [false, true] {
+            let (window, _rx, _) = dialog(cx, show_mode);
+            cx.update_window(window.into(), |_, window, _| {
+                let area = window.find("timeline").bounds();
+                let start = point(x_of(area, 0.0) + px(1.0), area.center().y);
+                assert_eq!(window.takes_touch_drag(start), !show_mode, "locked in show mode");
+                assert!(!window.takes_touch_drag(area.center()));
+            })
+            .unwrap();
+            window
+                .update(cx, |dialog, _, cx| {
+                    dialog.timeline.update(cx, |timeline, cx| timeline.set_zoom(4.0, None, cx))
+                })
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.hover("timeline", cx);
+                window.render_frame(cx);
+                let bar = window.find("timeline-scrollbar").bounds();
+                assert!(window.takes_touch_drag(bar.center()));
+            })
+            .unwrap();
+        }
+    }
+
     #[gpui_kit::test]
     fn the_wheel_scrolls_and_a_pinch_zooms(cx: &mut TestAppContext) {
         let (window, _rx, _) = dialog(cx, false);

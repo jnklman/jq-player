@@ -42,6 +42,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- On a Windows touchscreen, a finger can drag sliders, the handles and the scrollbar of the waveform, scrollbars, the
+  dividers between panels, panels by their titles, cues by their handles, the colour picker and the grip that resizes
+  a text field. Before, it scrolled or did nothing there.
 - Linux (X11): dropping many files onto the cue list at once adds all of them.
 - Linux (X11): files dragged quickly across the window no longer stay attached to the pointer, to be added with the next
   click on the cue list.

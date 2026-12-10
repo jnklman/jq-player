@@ -1062,6 +1062,7 @@ pub(crate) struct Frame {
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
+    pub(crate) touch_drag_hitboxes: FxHashSet<HitboxId>, // jq-player patch
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
@@ -1120,6 +1121,7 @@ impl Frame {
             scene: Scene::default(),
             hitboxes: Vec::new(),
             window_control_hitboxes: Vec::new(),
+            touch_drag_hitboxes: FxHashSet::default(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
@@ -1152,6 +1154,7 @@ impl Frame {
         self.painted_images.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
+        self.touch_drag_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.focus = None;
@@ -2546,6 +2549,16 @@ impl Window {
                     })
                     .log_err()
                     .unwrap_or(None)
+            })
+        });
+        // jq-player patch
+        platform_window.on_hit_test_touch_drag({
+            let mut cx = cx.to_async();
+            Box::new(move |position| {
+                handle
+                    .update(&mut cx, |_, window, _| window.takes_touch_drag(position))
+                    .log_err()
+                    .unwrap_or(false)
             })
         });
         platform_window.on_hit_test_native_view({
@@ -4728,11 +4741,16 @@ impl Window {
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
-        self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+        let reused =
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
+        // jq-player patch
+        self.next_frame.touch_drag_hitboxes.extend(
+            reused
                 .iter()
-                .cloned(),
+                .map(|hitbox| hitbox.id)
+                .filter(|id| self.rendered_frame.touch_drag_hitboxes.contains(id)),
         );
+        self.next_frame.hitboxes.extend(reused.iter().cloned());
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -6313,6 +6331,27 @@ impl Window {
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
+    }
+
+    /// jq-player patch: a finger that comes down on this hitbox belongs to the element, as a mouse would; see
+    /// [`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag).
+    ///
+    /// This method should only be called as part of the prepaint phase of element drawing.
+    pub fn insert_touch_drag_hitbox(&mut self, hitbox: &Hitbox) {
+        self.invalidator.debug_assert_prepaint();
+        self.next_frame.touch_drag_hitboxes.insert(hitbox.id);
+    }
+
+    /// jq-player patch: whether an element at `position` takes touch drags itself
+    /// ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag)), as the window was last drawn. What
+    /// something in front blocks from the mouse does not count.
+    pub fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
+        let hit_test = self.rendered_frame.hit_test(position);
+        hit_test
+            .ids
+            .iter()
+            .take(hit_test.hover_hitbox_count)
+            .any(|id| self.rendered_frame.touch_drag_hitboxes.contains(id))
     }
 
     /// Set a hitbox which will act as a control area of the platform window.

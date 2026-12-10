@@ -53,6 +53,13 @@ costs far more than presenting it. The scene keeps the fills as it keeps its ani
 quarter of a device pixel. A fill is one rounded quad with a gradient to transparent across the pixel its edge lies in,
 so no shader changes; its number is in the `pad` of the quad's `Background` (`src/color.rs`), which the shaders ignore.
 
+An element can take touch drags itself (`InteractiveElement::touch_drag` in `src/elements/div.rs`), as the web's
+`touch-action: none` says: a finger that comes down on it arrives as the mouse instead of scrolling the area around it.
+The element's hitbox is noted for the frame (`Window::insert_touch_drag_hitbox` in `src/window.rs`, for an element
+without `Interactivity`), and `Window::takes_touch_drag` answers for a position, by the hit test of the last frame, so
+what lies in front counts. A backend asks through `PlatformWindow::on_hit_test_touch_drag` (`src/platform.rs`, does
+nothing by default); only Windows does (below). jq-app marks every slider, handle, divider, scrollbar and grip.
+
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
@@ -60,6 +67,16 @@ contacts are handed to Direct Manipulation like touchpad ones, so a finger drag 
 (with inertia) instead of acting as a mouse drag. Windows sends `DM_POINTERHITTEST`, upstream's only
 hook, for touchpad contacts alone; a finger arrives as `WM_POINTERDOWN`. The gesture's position is
 the touch point, since the cursor does not follow such a finger.
+
+`src/touch.rs`, `src/events.rs` (`WM_POINTERDOWN`, `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERCAPTURECHANGED`,
+`handle_mouse_move_msg`) and `src/window.rs` (`WindowsWindowState::touches`, `on_hit_test_touch_drag`): a finger that
+comes down on an element that takes touch drags (gpui-pre's `touch_drag`, above) is not handed to Direct Manipulation
+but becomes the mouse. Nothing is sent until it has moved 6 px (then the press where it came down and the moves), so a
+second finger before that makes a pinch of it, reckoned here; a finger lifted before that is a click, or a right click
+when it was held half a second. The contact is answered without `DefWindowProc`, which would make mouse messages of it
+as well. A drag the system takes away ends with a move without the button, by which jq-app drops nothing. The fingers of
+one gesture go where its first one went. After a press the window is drawn at once, as listeners for the pointer
+are in place only from the next drawing on.
 
 `src/window.rs` (`WindowsDragDropHandler`): files dragged over a window from outside may be dropped only where the
 app prevented the default of the drag's move or release (`DispatchEventResult::default_prevented`), as a web page

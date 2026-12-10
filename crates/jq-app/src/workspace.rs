@@ -558,6 +558,7 @@ impl Workspace {
             .track_focus(&focus.tab_stop(true))
             .key_context(DIVIDER_CONTEXT)
             .role(Role::Splitter)
+            .touch_drag()
             .aria_label(t!("layout.divider"))
             .relative()
             .flex_none()
@@ -820,6 +821,30 @@ mod tests {
         assert!((0..10).any(|_| frame(cx) == 0), "it settles");
         VisualTestContext::from_window(window.into(), cx).simulate_resize(size(px(700.0), px(500.0)));
         assert!(frame(cx) > 0, "another frame is asked for");
+    }
+
+    /// A finger drags the dividers, and the panels by their titles while the layout is edited.
+    #[gpui_kit::test]
+    fn dividers_and_titles_take_a_finger(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let (window, _store) = open(cx);
+        // Where a finger is taken, probed every 4 px.
+        let mut taken = |editing: bool| {
+            cx.update(|cx| set_editing(editing, cx));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let (width, height) =
+                    (f32::from(window.viewport_size().width), window.viewport_size().height);
+                let points = (0..f32::from(height) as usize / 4)
+                    .flat_map(|y| (0..width as usize / 4).map(move |x| at(x as f32 * 4.0, y as f32 * 4.0)));
+                points.filter(|&point| window.takes_touch_drag(point)).count()
+            })
+            .unwrap()
+        };
+        let dividers = taken(false);
+        assert!(dividers > 0);
+        assert!(taken(true) > dividers);
     }
 
     /// Show mode switched while a panel is dragged (from the remote, say): the other mode's layout stays as it is.

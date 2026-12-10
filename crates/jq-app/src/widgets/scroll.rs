@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarMotion};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, DispatchPhase, HitboxBehavior, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, Task,
-    canvas, px,
+    AnyElement, App, Axis, Bounds, Context, DispatchPhase, HitboxBehavior, Pixels, ScrollDelta, ScrollEvent,
+    ScrollHandle, Task, canvas, point, px,
 };
 
 use crate::theme::{alpha, color};
@@ -31,6 +31,9 @@ pub fn style_scrollbars(cx: &mut App) {
     let motion = ScrollbarMotion::default().with_idle(HIDE_DELAY).with_exit(FADE);
     base.scrollbar = base.scrollbar.clone().with_motion(motion);
 }
+
+/// The width of the track that takes presses (gpui-base's).
+const TRACK: Pixels = px(16.0);
 
 /// Distance from the bottom that still counts as "at the bottom".
 const SLACK: Pixels = px(8.0);
@@ -182,25 +185,60 @@ impl HoverBar {
         cx.notify();
     }
 
-    /// The vertical scrollbar of `handle` as it shows at `now`.
-    pub fn scrollbar<H: ScrollbarHandle + Clone>(&self, handle: &H, now: Instant) -> Option<Scrollbar> {
-        Some(thumb(Scrollbar::vertical(handle).mode(self.mode(now)?)))
+    /// The vertical scrollbar of `handle` as it shows at `now` (empty: not at all).
+    pub fn scrollbar<H: ScrollbarHandle + Clone>(&self, handle: &H, now: Instant) -> Vec<AnyElement> {
+        self.mode(now).map(|mode| bar(handle, Axis::Vertical, mode)).unwrap_or_default()
     }
 
-    /// The horizontal scrollbar of `handle` as it shows at `now`.
+    /// The horizontal scrollbar of `handle` as it shows at `now` (empty: not at all).
     pub fn sideways_scrollbar<H: ScrollbarHandle + Clone>(
         &self,
         handle: &H,
         now: Instant,
-    ) -> Option<Scrollbar> {
-        Some(thumb(Scrollbar::horizontal(handle).mode(self.mode(now)?)))
+    ) -> Vec<AnyElement> {
+        self.mode(now).map(|mode| bar(handle, Axis::Horizontal, mode)).unwrap_or_default()
     }
 }
 
 /// The scrollbar of a box that scrolls without a scroll area (a long popover): shown whenever the content does not fit,
 /// the same thumb as a scroll area's.
-pub fn native_scrollbar<H: ScrollbarHandle + Clone>(handle: &H) -> Scrollbar {
-    thumb(Scrollbar::vertical(handle).mode(ScrollbarMode::Always))
+pub fn native_scrollbar<H: ScrollbarHandle + Clone>(handle: &H) -> Vec<AnyElement> {
+    bar(handle, Axis::Vertical, ScrollbarMode::Always)
+}
+
+/// The scrollbar of `handle`, and over its track what keeps a finger there from scrolling the area instead of dragging
+/// the thumb (`touch_drag`; gpui-base's [`Scrollbar`] takes no such mark).
+fn bar<H: ScrollbarHandle + Clone>(handle: &H, axis: Axis, mode: ScrollbarMode) -> Vec<AnyElement> {
+    let scrollbar = match axis {
+        Axis::Vertical => Scrollbar::vertical(handle),
+        Axis::Horizontal => Scrollbar::horizontal(handle),
+    };
+    let handle = handle.clone();
+    let track = canvas(
+        move |_, window, _| {
+            let (view, content) = (handle.viewport_bounds(), handle.content_size());
+            let scrolls = match axis {
+                Axis::Vertical => content.height > view.size.height,
+                Axis::Horizontal => content.width > view.size.width,
+            };
+            if scrolls {
+                let track = match axis {
+                    Axis::Vertical => {
+                        Bounds::from_corners(view.top_right() - point(TRACK, px(0.0)), view.bottom_right())
+                    }
+                    Axis::Horizontal => {
+                        Bounds::from_corners(view.bottom_left() - point(px(0.0), TRACK), view.bottom_right())
+                    }
+                };
+                let hitbox = window.insert_hitbox(track, HitboxBehavior::Normal);
+                window.insert_touch_drag_hitbox(&hitbox);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0();
+    vec![thumb(scrollbar.mode(mode)).into_any_element(), track.into_any_element()]
 }
 
 /// The app's thumb: 6 px, `dim` at 40 %, 70 % while hovered.
@@ -288,5 +326,32 @@ mod tests {
         area.update(cx, |area, cx| area.0.press(false, cx));
         cx.executor().advance_clock(HIDE_DELAY + FADE);
         assert_eq!(mode(cx, &area), None);
+    }
+
+    /// A finger drags the scrollbar of an area that scrolls; on the content it scrolls.
+    #[gpui_kit::test]
+    fn a_scrollbar_takes_a_finger(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        struct Tall(ScrollHandle, Pixels);
+        impl Render for Tall {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = div().id("rows").size_full().overflow_y_scroll().track_scroll(&self.0);
+                div()
+                    .relative()
+                    .size(px(100.0))
+                    .child(rows.child(div().h(self.1)))
+                    .children(native_scrollbar(&self.0))
+            }
+        }
+        crate::theme::init_test(cx);
+        for (height, takes) in [(px(400.0), true), (px(50.0), false)] {
+            let window = cx.add_window(|_, _| Tall(ScrollHandle::new(), height));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.takes_touch_drag(point(px(95.0), px(50.0))), takes);
+                assert!(!window.takes_touch_drag(point(px(50.0), px(50.0))));
+            })
+            .unwrap();
+        }
     }
 }

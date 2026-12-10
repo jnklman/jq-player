@@ -1305,6 +1305,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// jq-player patch: this element follows a finger itself, as the web's `touch-action: none` says: a finger that
+    /// comes down on it (unless something in front blocks the mouse) arrives as the mouse, instead of scrolling the
+    /// area around it. For sliders, handles and whatever else is dragged. Matters only where the platform turns
+    /// fingers into scrolling (Windows); elsewhere it does nothing.
+    fn touch_drag(mut self) -> Self {
+        self.interactivity().touch_drag = true;
+        self
+    }
+
     /// Block non-scroll mouse interactions with elements behind this element's hitbox.
     /// The fluent API equivalent to [`Interactivity::block_mouse_except_scroll`].
     ///
@@ -2275,6 +2284,7 @@ pub struct Interactivity {
     pub(crate) tooltip_builder: Option<TooltipBuilder>,
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
+    pub(crate) touch_drag: bool, // jq-player patch
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
@@ -2482,6 +2492,12 @@ impl Interactivity {
                             } else {
                                 None
                             };
+                            // jq-player patch
+                            if self.touch_drag
+                                && let Some(hitbox) = hitbox.as_ref()
+                            {
+                                window.insert_touch_drag_hitbox(hitbox);
+                            }
 
                             // Window prepaint checks whether the active tooltip is still hovered
                             // after this, so it needs the bounds from this frame rather than the
@@ -2519,6 +2535,7 @@ impl Interactivity {
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
         self.hitbox_behavior != HitboxBehavior::Normal
             || self.window_control.is_some()
+            || self.touch_drag // jq-player patch
             || style.mouse_cursor.is_some()
             || self.group.is_some()
             || self.scroll_offset.is_some()

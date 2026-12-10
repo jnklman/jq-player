@@ -13,6 +13,7 @@ mod keyboard;
 mod platform;
 mod system_notifications;
 mod system_settings;
+mod touch; // jq-player patch
 mod util;
 mod vsync;
 mod window;

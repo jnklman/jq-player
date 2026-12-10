@@ -434,6 +434,7 @@ impl ColorField {
             .when(self.disabled, |this| this.child(scrim(Corners::all(corner), Edges::default())))
             .when(!self.disabled, |this| {
                 this.cursor_crosshair()
+                    .touch_drag()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, e: &MouseDownEvent, window, cx| {
@@ -494,6 +495,7 @@ impl ColorField {
             .child(
                 SliderTrack::new(&self.hue)
                     .disabled(disabled)
+                    .when(!disabled, |this| this.touch_drag())
                     .relative()
                     .w_full()
                     .h(px(HANDLE + 2.0))
@@ -825,5 +827,28 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert!(window.read_with(cx, |host, _| host.1).unwrap() > renders, "drawn again");
+    }
+
+    /// A finger picks in the area and moves the hue.
+    #[gpui_kit::test]
+    fn area_and_hue_take_a_finger(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::{TestQueryExt, TestWindowExt};
+        crate::theme::init_test(cx);
+        for disabled in [false, true] {
+            let window =
+                cx.add_window(|window, cx| ColorField::new(None, false, disabled, |_, _| {}, window, cx));
+            let hue = cx
+                .update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    let area = window.find("color-area").bounds();
+                    assert_eq!(window.takes_touch_drag(area.center()), !disabled);
+                    window.find_by_label(&t!("field.hue")).bounds()
+                })
+                .unwrap();
+            cx.update_window(window.into(), |_, window, _| {
+                assert_eq!(window.takes_touch_drag(hue.center()), !disabled)
+            })
+            .unwrap();
+        }
     }
 }

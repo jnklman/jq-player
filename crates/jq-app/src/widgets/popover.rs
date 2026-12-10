@@ -74,7 +74,7 @@ pub fn scrolling_panel<V: EventEmitter<DismissEvent>>(
                 .track_scroll(scroll)
                 .children(content),
         ))
-        .child(native_scrollbar(scroll))
+        .children(native_scrollbar(scroll))
 }
 
 /// What both panels share: focus, keys, closing and the box.

@@ -1,5 +1,5 @@
 diff --git a/src/direct_manipulation.rs b/src/direct_manipulation.rs
-index 4ad4cc7..83ed0a7 100644
+index 4ad4cc7..297f0bf 100644
 --- a/src/direct_manipulation.rs
 +++ b/src/direct_manipulation.rs
 @@ -26,6 +26,7 @@ pub(crate) struct DirectManipulationHandler {
@@ -33,7 +33,7 @@ index 4ad4cc7..83ed0a7 100644
              })
          }
      }
-@@ -100,11 +104,33 @@ impl DirectManipulationHandler {
+@@ -100,11 +104,34 @@ impl DirectManipulationHandler {
              let mut pointer_type = POINTER_INPUT_TYPE::default();
              if GetPointerType(pointer_id, &mut pointer_type).is_ok() && pointer_type == PT_TOUCHPAD
              {
@@ -45,7 +45,8 @@ index 4ad4cc7..83ed0a7 100644
  
 +    /// jq-player patch: touchscreen contacts pan too. Upstream hands only touchpad contacts
 +    /// (`DM_POINTERHITTEST`, which Windows sends for those alone) to Direct Manipulation, so a
-+    /// finger drag was a mouse drag and scrolled nothing. A finger arrives as `WM_POINTERDOWN`.
++    /// finger drag was a mouse drag and scrolled nothing. A finger arrives as `WM_POINTERDOWN`;
++    /// one on an element that takes touch drags itself is not handed over (`touch.rs`).
 +    /// The cursor does not follow a finger Direct Manipulation has taken, so the gesture's
 +    /// position is the touch point, kept until the next contact.
 +    pub fn on_pointer_down(&self, wparam: WPARAM) {
@@ -67,7 +68,7 @@ index 4ad4cc7..83ed0a7 100644
      pub fn update(&self) {
          unsafe {
              self.update_manager.Update(None).log_err();
-@@ -143,6 +169,7 @@ struct DirectManipulationEventHandler {
+@@ -143,6 +170,7 @@ struct DirectManipulationEventHandler {
      last_y_offset: Cell<f32>,
      scroll_phase: Cell<TouchPhase>,
      pending_events: Rc<RefCell<Vec<PlatformInput>>>,
@@ -75,7 +76,7 @@ index 4ad4cc7..83ed0a7 100644
  }
  
  impl DirectManipulationEventHandler {
-@@ -150,6 +177,7 @@ impl DirectManipulationEventHandler {
+@@ -150,6 +178,7 @@ impl DirectManipulationEventHandler {
          window: HWND,
          scale_factor: Rc<Cell<f32>>,
          pending_events: Rc<RefCell<Vec<PlatformInput>>>,
@@ -83,7 +84,7 @@ index 4ad4cc7..83ed0a7 100644
      ) -> Self {
          Self {
              window,
-@@ -160,6 +188,7 @@ impl DirectManipulationEventHandler {
+@@ -160,6 +189,7 @@ impl DirectManipulationEventHandler {
              last_y_offset: Cell::new(0.0),
              scroll_phase: Cell::new(TouchPhase::Started),
              pending_events,
@@ -91,7 +92,7 @@ index 4ad4cc7..83ed0a7 100644
          }
      }
  
-@@ -197,7 +226,12 @@ impl DirectManipulationEventHandler {
+@@ -197,7 +227,12 @@ impl DirectManipulationEventHandler {
          let scale_factor = self.scale_factor.get();
          unsafe {
              let mut point: POINT = std::mem::zeroed();
@@ -106,18 +107,56 @@ index 4ad4cc7..83ed0a7 100644
              logical_point(point.x as f32, point.y as f32, scale_factor)
          }
 diff --git a/src/events.rs b/src/events.rs
-index b28715e..8757b36 100644
+index b28715e..8bce2b0 100644
 --- a/src/events.rs
 +++ b/src/events.rs
-@@ -158,6 +158,7 @@ impl WindowsWindowInner {
+@@ -1,4 +1,4 @@
+-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
++use std::{cell::Cell, rc::Rc, sync::atomic::Ordering, time::Instant};
+ 
+ use anyhow::Context as _;
+ use gpui_util::ResultExt;
+@@ -10,7 +10,7 @@ use windows::{
+         UI::{
+             Controls::*,
+             HiDpi::*,
+-            Input::{Ime::*, KeyboardAndMouse::*},
++            Input::{Ime::*, KeyboardAndMouse::*, Pointer::GetPointerType},
+             WindowsAndMessaging::*,
+         },
+     },
+@@ -19,6 +19,7 @@ use windows::{
+ 
+ #[cfg(feature = "d3d11")]
+ use crate::graphics::GraphicsSession;
++use crate::touch::TouchAction; // jq-player patch
+ use crate::*;
+ use gpui::*;
+ 
+@@ -158,6 +159,11 @@ impl WindowsWindowInner {
              WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
              WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
              DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
-+            WM_POINTERDOWN => self.handle_pointer_down(wparam), // jq-player patch
++            // jq-player patch
++            WM_POINTERDOWN => self.handle_pointer_down(handle, wparam, lparam),
++            WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
++                self.handle_pointer_msg(handle, msg, wparam, lparam)
++            }
              WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
              WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
              WM_GPUI_CURSOR_STYLE_CHANGED | WM_GPUI_FORCE_UPDATE_WINDOW => {
-@@ -418,6 +419,8 @@ impl WindowsWindowInner {
+@@ -352,6 +358,10 @@ impl WindowsWindowInner {
+     }
+ 
+     fn handle_mouse_move_msg(&self, handle: HWND, lparam: LPARAM, wparam: WPARAM) -> Option<isize> {
++        // jq-player patch: a finger is the mouse now (`touch.rs`).
++        if self.state.touches.borrow().is_dragging() {
++            return Some(0);
++        }
+         self.start_tracking_mouse(handle, TME_LEAVE);
+         self.restore_cursor_after_hide();
+ 
+@@ -418,6 +428,8 @@ impl WindowsWindowInner {
          })?;
          let mut func = self.state.callbacks.input.take()?;
  
@@ -126,7 +165,7 @@ index b28715e..8757b36 100644
          func(input);
          self.state.callbacks.input.set(Some(func));
  
-@@ -447,7 +450,10 @@ impl WindowsWindowInner {
+@@ -447,7 +459,10 @@ impl WindowsWindowInner {
              return Some(1);
          };
  
@@ -137,7 +176,7 @@ index b28715e..8757b36 100644
  
          self.state.callbacks.input.set(Some(func));
  
-@@ -465,7 +471,10 @@ impl WindowsWindowInner {
+@@ -465,7 +480,10 @@ impl WindowsWindowInner {
              return Some(1);
          };
  
@@ -148,20 +187,176 @@ index b28715e..8757b36 100644
          self.state.callbacks.input.set(Some(func));
  
          if handled { Some(0) } else { Some(1) }
-@@ -1365,6 +1374,12 @@ impl WindowsWindowInner {
+@@ -1365,6 +1383,168 @@ impl WindowsWindowInner {
          Some(0)
      }
  
-+    // jq-player patch: see `DirectManipulationHandler::on_pointer_down`.
-+    fn handle_pointer_down(&self, wparam: WPARAM) -> Option<isize> {
-+        self.state.direct_manipulation.on_pointer_down(wparam);
-+        None
++    // jq-player patch: a finger on an element that takes touch drags itself becomes the mouse (`touch.rs`); any other is
++    // handed to Direct Manipulation (`DirectManipulationHandler::on_pointer_down`). A message answered here reaches
++    // neither Direct Manipulation nor `DefWindowProc`, which would make gestures and mouse messages of it.
++    fn handle_pointer_down(
++        &self,
++        handle: HWND,
++        wparam: WPARAM,
++        lparam: LPARAM,
++    ) -> Option<isize> {
++        let finger = wparam.loword() as u32;
++        let mut pointer_type = POINTER_INPUT_TYPE::default();
++        if unsafe { GetPointerType(finger, &mut pointer_type) }.is_err() || pointer_type != PT_TOUCH
++        {
++            return None;
++        }
++        let position = self.touch_position(handle, lparam);
++        let first = wparam.hiword() as u32 & POINTER_MESSAGE_FLAG_PRIMARY != 0;
++        let claimed = first && self.takes_touch_drag(position);
++        let (taken, actions) =
++            self.state
++                .touches
++                .borrow_mut()
++                .down(finger, position, Instant::now(), first, claimed);
++        self.dispatch_touch(actions);
++        if !taken {
++            self.state.direct_manipulation.on_pointer_down(wparam);
++            return None;
++        }
++        if unsafe { GetForegroundWindow() } != handle {
++            // Windows activates a window only with the mouse messages it makes of a tap.
++            unsafe { SetForegroundWindow(handle) }.ok().log_err();
++        }
++        Some(0)
++    }
++
++    // jq-player patch: what a finger taken by `handle_pointer_down` does next.
++    fn handle_pointer_msg(
++        &self,
++        handle: HWND,
++        msg: u32,
++        wparam: WPARAM,
++        lparam: LPARAM,
++    ) -> Option<isize> {
++        let finger = wparam.loword() as u32;
++        let actions = {
++            let mut touches = self.state.touches.borrow_mut();
++            match msg {
++                WM_POINTERUPDATE => touches.moved(finger, self.touch_position(handle, lparam)),
++                WM_POINTERUP => {
++                    touches.up(finger, self.touch_position(handle, lparam), Instant::now())
++                }
++                _ => touches.cancelled(finger),
++            }
++        }?;
++        self.dispatch_touch(actions);
++        Some(0)
++    }
++
++    // jq-player patch: a pointer message's place in the window.
++    fn touch_position(&self, handle: HWND, lparam: LPARAM) -> Point<Pixels> {
++        let mut point = POINT {
++            x: lparam.signed_loword().into(),
++            y: lparam.signed_hiword().into(),
++        };
++        unsafe { ScreenToClient(handle, &mut point).ok().log_err() };
++        logical_point(point.x as f32, point.y as f32, self.state.scale_factor.get())
++    }
++
++    // jq-player patch
++    fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
++        let Some(mut callback) = self.state.callbacks.hit_test_touch_drag.take() else {
++            return false;
++        };
++        let takes = callback(position);
++        self.state.callbacks.hit_test_touch_drag.set(Some(callback));
++        takes
++    }
++
++    // jq-player patch: tells the window what its fingers do.
++    fn dispatch_touch(&self, actions: Vec<TouchAction>) {
++        for action in actions {
++            let modifiers = current_modifiers();
++            let input = match action {
++                TouchAction::Down {
++                    button,
++                    position,
++                    tap,
++                } => {
++                    let clicks = &self.state.click_state;
++                    let click_count = match tap {
++                        Some(place) => {
++                            let place = place.scale(self.state.scale_factor.get());
++                            let place = place.map(|value| DevicePixels(value.as_f32() as i32));
++                            clicks.update(button, place)
++                        }
++                        None => {
++                            clicks.current_count.set(1);
++                            1
++                        }
++                    };
++                    PlatformInput::MouseDown(MouseDownEvent {
++                        button,
++                        position,
++                        modifiers,
++                        click_count,
++                        first_mouse: false,
++                    })
++                }
++                TouchAction::Move { position, pressed } => {
++                    PlatformInput::MouseMove(MouseMoveEvent {
++                        position,
++                        pressed_button: pressed.then_some(MouseButton::Left),
++                        modifiers,
++                    })
++                }
++                TouchAction::Up { button, position } => PlatformInput::MouseUp(MouseUpEvent {
++                    button,
++                    position,
++                    modifiers,
++                    click_count: self.state.click_state.current_count.get(),
++                }),
++                TouchAction::Pinch {
++                    position,
++                    delta,
++                    phase,
++                } => PlatformInput::Pinch(PinchEvent {
++                    position,
++                    delta,
++                    modifiers,
++                    phase,
++                }),
++            };
++            let Some(mut func) = self.state.callbacks.input.take() else {
++                return;
++            };
++            func(input);
++            self.state.callbacks.input.set(Some(func));
++            if matches!(action, TouchAction::Down { .. }) {
++                self.draw_now();
++            }
++        }
++    }
++
++    // jq-player patch: an element that was pressed listens for the pointer from its next drawing on. With a finger the
++    // move or the release follows at once, so the window is drawn in between.
++    fn draw_now(&self) {
++        let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
++            return;
++        };
++        let Some(mut request_frame) = self.state.callbacks.request_frame.take() else {
++            return;
++        };
++        request_frame(RequestFrameOptions {
++            // Never put off, as a frame of an inactive window may be.
++            require_presentation: true,
++            force_render: false,
++            signal_at: None,
++            signal_source: FrameRequestSource::NativeCallback,
++        });
++        self.state.callbacks.request_frame.set(Some(request_frame));
 +    }
 +
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
          None
-@@ -1635,12 +1650,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
+@@ -1635,12 +1815,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
              VK_F22 => "f22",
              VK_F23 => "f23",
              VK_F24 => "f24",
@@ -314,7 +509,7 @@ index b28715e..8757b36 100644
  fn parse_normal_key(
      vkey: VIRTUAL_KEY,
      lparam: LPARAM,
-@@ -1855,3 +2010,36 @@ fn notify_frame_changed(handle: HWND) {
+@@ -1855,3 +2175,36 @@ fn notify_frame_changed(handle: HWND) {
          .log_err();
      }
  }
@@ -351,6 +546,483 @@ index b28715e..8757b36 100644
 +        assert_eq!(physical_key_code(lparam(0, false)), None, "synthesized by virtual key");
 +    }
 +}
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index 95dc1fb..990b4d8 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -13,6 +13,7 @@ mod keyboard;
+ mod platform;
+ mod system_notifications;
+ mod system_settings;
++mod touch; // jq-player patch
+ mod util;
+ mod vsync;
+ mod window;
+diff --git b/src/touch.rs b/src/touch.rs
+new file mode 100644
+index 0000000..fc11941
+--- /dev/null
++++ b/src/touch.rs
+@@ -0,0 +1,459 @@
++//! jq-player patch: fingers that take hold of an element which takes touch drags itself
++//! (`InteractiveElement::touch_drag`): what they do as mouse events, as the web's `touch-action: none` leaves them to
++//! the element. All other fingers are Direct Manipulation's (`direct_manipulation.rs`).
++
++use std::time::{Duration, Instant};
++
++use gpui::{MouseButton, Pixels, Point, TouchPhase};
++
++/// How far a finger moves before it drags; until then it may be a tap, and a second finger makes it a pinch.
++const SLOP: f64 = 6.0;
++/// A finger held this long without moving is a right click when it lifts, as Windows makes it one.
++const LONG_PRESS: Duration = Duration::from_millis(500);
++/// Taps this close together count as a double click; a finger does not hit the same pixel twice.
++const DOUBLE_TAP: f64 = 20.0;
++/// The least distance between two fingers that a pinch reckons with.
++const LEAST_SPREAD: f64 = 10.0;
++
++/// What to tell the window; positions are its logical pixels.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) enum TouchAction {
++    Down {
++        button: MouseButton,
++        position: Point<Pixels>,
++        /// A tap's place for counting double clicks. `None`: a drag begins, always a single click.
++        tap: Option<Point<Pixels>>,
++    },
++    Move {
++        position: Point<Pixels>,
++        /// `false`: the drag was cancelled; the app takes a move without the button as a drag that ended unheard.
++        pressed: bool,
++    },
++    Up {
++        button: MouseButton,
++        position: Point<Pixels>,
++    },
++    Pinch {
++        position: Point<Pixels>,
++        delta: f32,
++        phase: TouchPhase,
++    },
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Contact {
++    id: u32,
++    position: Point<Pixels>,
++}
++
++#[derive(Debug, Default)]
++enum Gesture {
++    #[default]
++    None,
++    /// The finger is down and has not moved yet.
++    Pressed { finger: Contact, since: Instant },
++    Dragging(Contact),
++    Pinching {
++        fingers: [Contact; 2],
++        center: Point<Pixels>,
++        spread: f64,
++    },
++}
++
++/// The fingers on one window that are not Direct Manipulation's.
++#[derive(Debug, Default)]
++pub(crate) struct Touches {
++    gesture: Gesture,
++    /// Every finger taken, also those that no longer do anything.
++    fingers: Vec<u32>,
++    last_tap: Option<Point<Pixels>>,
++}
++
++impl Touches {
++    /// A finger came down; `claimed`: on an element that takes touch drags. Says whether it is taken here: a gesture
++    /// belongs to whoever has its first finger (`first`), so both fingers of a pinch go the same way.
++    pub(crate) fn down(
++        &mut self,
++        finger: u32,
++        position: Point<Pixels>,
++        now: Instant,
++        first: bool,
++        claimed: bool,
++    ) -> (bool, Vec<TouchAction>) {
++        let mut actions = Vec::new();
++        if first {
++            // The end of what came before was not heard.
++            actions = self.cancel_gesture();
++            self.fingers.clear();
++            if !claimed {
++                return (false, actions);
++            }
++        } else if self.fingers.is_empty() {
++            return (false, actions);
++        }
++        self.fingers.push(finger);
++        let contact = Contact {
++            id: finger,
++            position,
++        };
++        if first {
++            self.gesture = Gesture::Pressed {
++                finger: contact,
++                since: now,
++            };
++        } else if let Gesture::Pressed { finger: first, .. } = self.gesture {
++            let center = first.position + (position - first.position) * 0.5;
++            self.gesture = Gesture::Pinching {
++                fingers: [first, contact],
++                center,
++                spread: spread(first, contact),
++            };
++            actions.push(TouchAction::Pinch {
++                position: center,
++                delta: 0.0,
++                phase: TouchPhase::Started,
++            });
++        }
++        // A further finger during a drag or a pinch does nothing.
++        (true, actions)
++    }
++
++    /// A finger moved. `None`: not one taken here.
++    pub(crate) fn moved(
++        &mut self,
++        finger: u32,
++        position: Point<Pixels>,
++    ) -> Option<Vec<TouchAction>> {
++        if !self.fingers.contains(&finger) {
++            return None;
++        }
++        let mut actions = Vec::new();
++        match &mut self.gesture {
++            Gesture::Pressed { finger: pressed, .. } if pressed.id == finger => {
++                let start = pressed.position;
++                if (position - start).magnitude() > SLOP {
++                    self.last_tap = None;
++                    self.gesture = Gesture::Dragging(Contact {
++                        id: finger,
++                        position,
++                    });
++                    actions.extend([
++                        TouchAction::Down {
++                            button: MouseButton::Left,
++                            position: start,
++                            tap: None,
++                        },
++                        TouchAction::Move {
++                            position,
++                            pressed: true,
++                        },
++                    ]);
++                }
++            }
++            Gesture::Dragging(dragging) if dragging.id == finger => {
++                if dragging.position != position {
++                    dragging.position = position;
++                    actions.push(TouchAction::Move {
++                        position,
++                        pressed: true,
++                    });
++                }
++            }
++            Gesture::Pinching {
++                fingers,
++                center,
++                spread: last,
++            } => {
++                if let Some(contact) = fingers.iter_mut().find(|contact| contact.id == finger) {
++                    contact.position = position;
++                    let now = spread(fingers[0], fingers[1]);
++                    if now != *last {
++                        actions.push(TouchAction::Pinch {
++                            position: *center,
++                            delta: (now / *last - 1.0) as f32,
++                            phase: TouchPhase::Moved,
++                        });
++                        *last = now;
++                    }
++                }
++            }
++            _ => {}
++        }
++        Some(actions)
++    }
++
++    /// A finger lifted. `None`: not one taken here.
++    pub(crate) fn up(
++        &mut self,
++        finger: u32,
++        position: Point<Pixels>,
++        now: Instant,
++    ) -> Option<Vec<TouchAction>> {
++        let mut actions = self.moved(finger, position)?;
++        self.fingers.retain(|other| *other != finger);
++        match self.gesture {
++            Gesture::Pressed {
++                finger: pressed,
++                since,
++            } if pressed.id == finger => {
++                self.gesture = Gesture::None;
++                let position = pressed.position;
++                let (button, tap) = if now.saturating_duration_since(since) >= LONG_PRESS {
++                    self.last_tap = None;
++                    (MouseButton::Right, position)
++                } else {
++                    let tap = self
++                        .last_tap
++                        .filter(|last| (position - *last).magnitude() <= DOUBLE_TAP)
++                        .unwrap_or(position);
++                    self.last_tap = Some(tap);
++                    (MouseButton::Left, tap)
++                };
++                actions.extend([
++                    TouchAction::Down {
++                        button,
++                        position,
++                        tap: Some(tap),
++                    },
++                    TouchAction::Up { button, position },
++                ]);
++            }
++            Gesture::Dragging(dragging) if dragging.id == finger => {
++                self.gesture = Gesture::None;
++                // Once more where it ends: an element whose drag begins with the first move takes its place from the
++                // next one.
++                actions.extend([
++                    TouchAction::Move {
++                        position,
++                        pressed: true,
++                    },
++                    TouchAction::Up {
++                        button: MouseButton::Left,
++                        position,
++                    },
++                ]);
++            }
++            Gesture::Pinching { fingers, .. }
++                if fingers.iter().any(|contact| contact.id == finger) =>
++            {
++                actions.extend(self.cancel_gesture());
++            }
++            _ => {}
++        }
++        Some(actions)
++    }
++
++    /// The system took a finger away (`WM_POINTERCAPTURECHANGED`). `None`: not one taken here.
++    pub(crate) fn cancelled(&mut self, finger: u32) -> Option<Vec<TouchAction>> {
++        if !self.fingers.contains(&finger) {
++            return None;
++        }
++        self.fingers.retain(|other| *other != finger);
++        let holds = match &self.gesture {
++            Gesture::None => false,
++            Gesture::Pressed { finger: contact, .. } | Gesture::Dragging(contact) => {
++                contact.id == finger
++            }
++            Gesture::Pinching { fingers, .. } => {
++                fingers.iter().any(|contact| contact.id == finger)
++            }
++        };
++        Some(if holds {
++            self.cancel_gesture()
++        } else {
++            Vec::new()
++        })
++    }
++
++    /// Whether a finger drags: the mouse is not listened to meanwhile, as a move of it would end the drag.
++    pub(crate) fn is_dragging(&self) -> bool {
++        matches!(self.gesture, Gesture::Dragging(_))
++    }
++
++    fn cancel_gesture(&mut self) -> Vec<TouchAction> {
++        match std::mem::take(&mut self.gesture) {
++            Gesture::None | Gesture::Pressed { .. } => Vec::new(),
++            Gesture::Dragging(Contact { position, .. }) => vec![
++                TouchAction::Move {
++                    position,
++                    pressed: false,
++                },
++                TouchAction::Up {
++                    button: MouseButton::Left,
++                    position,
++                },
++            ],
++            Gesture::Pinching { center, .. } => vec![TouchAction::Pinch {
++                position: center,
++                delta: 0.0,
++                phase: TouchPhase::Ended,
++            }],
++        }
++    }
++}
++
++fn spread(a: Contact, b: Contact) -> f64 {
++    (a.position - b.position).magnitude().max(LEAST_SPREAD)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use gpui::{point, px};
++
++    fn at(x: f32, y: f32) -> Point<Pixels> {
++        point(px(x), px(y))
++    }
++
++    fn down(button: MouseButton, position: Point<Pixels>, tap: Option<Point<Pixels>>) -> TouchAction {
++        TouchAction::Down {
++            button,
++            position,
++            tap,
++        }
++    }
++
++    fn moved(position: Point<Pixels>, pressed: bool) -> TouchAction {
++        TouchAction::Move { position, pressed }
++    }
++
++    fn up(button: MouseButton, position: Point<Pixels>) -> TouchAction {
++        TouchAction::Up { button, position }
++    }
++
++    fn pinch(position: Point<Pixels>, delta: f32, phase: TouchPhase) -> TouchAction {
++        TouchAction::Pinch {
++            position,
++            delta,
++            phase,
++        }
++    }
++
++    const LEFT: MouseButton = MouseButton::Left;
++
++    #[test]
++    fn a_finger_drags_from_where_it_came_down() {
++        let now = Instant::now();
++        let mut touches = Touches::default();
++        assert_eq!(touches.down(1, at(10.0, 10.0), now, true, true), (true, vec![]));
++        assert_eq!(touches.moved(1, at(14.0, 10.0)), Some(vec![]), "still a tap");
++        assert!(!touches.is_dragging());
++        let far = at(30.0, 10.0);
++        assert_eq!(
++            touches.moved(1, far),
++            Some(vec![down(LEFT, at(10.0, 10.0), None), moved(far, true)])
++        );
++        assert!(touches.is_dragging());
++        assert_eq!(touches.moved(1, far), Some(vec![]), "not moved");
++        let end = at(40.0, 12.0);
++        assert_eq!(
++            touches.up(1, end, now),
++            Some(vec![moved(end, true), moved(end, true), up(LEFT, end)])
++        );
++        assert!(!touches.is_dragging());
++        assert_eq!(touches.moved(1, far), None, "lifted");
++    }
++
++    #[test]
++    fn a_tap_is_a_click_and_a_long_press_a_right_click() {
++        let now = Instant::now();
++        let mut touches = Touches::default();
++        let (here, near) = (at(10.0, 10.0), at(22.0, 10.0));
++        touches.down(1, here, now, true, true);
++        assert_eq!(
++            touches.up(1, at(12.0, 10.0), now),
++            Some(vec![down(LEFT, here, Some(here)), up(LEFT, here)])
++        );
++        // A second tap near it counts at the first one's place.
++        touches.down(2, near, now, true, true);
++        assert_eq!(
++            touches.up(2, near, now),
++            Some(vec![down(LEFT, near, Some(here)), up(LEFT, near)])
++        );
++        touches.down(3, near, now, true, true);
++        assert_eq!(
++            touches.up(3, near, now + LONG_PRESS),
++            Some(vec![
++                down(MouseButton::Right, near, Some(near)),
++                up(MouseButton::Right, near)
++            ])
++        );
++    }
++
++    #[test]
++    fn a_finger_elsewhere_is_left_to_the_system() {
++        let now = Instant::now();
++        let mut touches = Touches::default();
++        assert_eq!(touches.down(1, at(0.0, 0.0), now, true, false), (false, vec![]));
++        // Its second finger too, wherever it lands.
++        assert_eq!(touches.down(2, at(50.0, 0.0), now, false, true), (false, vec![]));
++        assert_eq!(touches.moved(2, at(60.0, 0.0)), None);
++        assert_eq!(touches.up(2, at(60.0, 0.0), now), None);
++        assert_eq!(touches.cancelled(1), None);
++    }
++
++    #[test]
++    fn a_second_finger_makes_it_a_pinch() {
++        let now = Instant::now();
++        let mut touches = Touches::default();
++        touches.down(1, at(0.0, 0.0), now, true, true);
++        let center = at(50.0, 0.0);
++        assert_eq!(
++            touches.down(2, at(100.0, 0.0), now, false, false),
++            (true, vec![pinch(center, 0.0, TouchPhase::Started)])
++        );
++        assert_eq!(
++            touches.moved(2, at(150.0, 0.0)),
++            Some(vec![pinch(center, 0.5, TouchPhase::Moved)])
++        );
++        assert_eq!(
++            touches.moved(1, at(75.0, 0.0)),
++            Some(vec![pinch(center, -0.5, TouchPhase::Moved)])
++        );
++        assert_eq!(
++            touches.up(1, at(75.0, 0.0), now),
++            Some(vec![pinch(center, 0.0, TouchPhase::Ended)])
++        );
++        // The finger left over does nothing more, nor one that joins it.
++        assert_eq!(touches.moved(2, at(0.0, 90.0)), Some(vec![]));
++        assert_eq!(touches.down(3, at(0.0, 0.0), now, false, true), (true, vec![]));
++        assert_eq!(touches.up(3, at(0.0, 0.0), now), Some(vec![]));
++        assert_eq!(touches.up(2, at(0.0, 90.0), now), Some(vec![]));
++        assert_eq!(touches.down(4, at(0.0, 0.0), now, false, true), (false, vec![]));
++    }
++
++    #[test]
++    fn a_second_finger_leaves_a_drag_alone() {
++        let now = Instant::now();
++        let mut touches = Touches::default();
++        touches.down(1, at(0.0, 0.0), now, true, true);
++        touches.moved(1, at(20.0, 0.0));
++        assert_eq!(touches.down(2, at(100.0, 0.0), now, false, false), (true, vec![]));
++        assert_eq!(touches.moved(2, at(150.0, 0.0)), Some(vec![]));
++        assert_eq!(touches.cancelled(2), Some(vec![]));
++        assert_eq!(
++            touches.moved(1, at(30.0, 0.0)),
++            Some(vec![moved(at(30.0, 0.0), true)])
++        );
++    }
++
++    #[test]
++    fn a_finger_taken_away_drops_nothing() {
++        let now = Instant::now();
++        let mut touches = Touches::default();
++        let end = at(20.0, 0.0);
++        let cancelled = vec![moved(end, false), up(LEFT, end)];
++        touches.down(1, at(0.0, 0.0), now, true, true);
++        touches.moved(1, end);
++        assert_eq!(touches.cancelled(1), Some(cancelled.clone()));
++        assert_eq!(touches.up(1, end, now), None);
++        // Nor does one whose end was not heard when the next comes down.
++        touches.down(2, at(0.0, 0.0), now, true, true);
++        touches.moved(2, end);
++        assert_eq!(touches.down(3, at(0.0, 0.0), now, true, false), (false, cancelled));
++        assert!(!touches.is_dragging());
++        // A finger that had not moved yet has done nothing.
++        touches.down(4, at(0.0, 0.0), now, true, true);
++        assert_eq!(touches.cancelled(4), Some(vec![]));
++    }
++}
 diff --git a/src/util.rs b/src/util.rs
 index 10e9034..f0c23b6 100644
 --- a/src/util.rs
@@ -373,10 +1045,26 @@ index 10e9034..f0c23b6 100644
      };
      Some(
 diff --git a/src/window.rs b/src/window.rs
-index 24677fa..af730d4 100644
+index 24677fa..c31e944 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -378,10 +378,13 @@ impl WindowsWindowInner {
+@@ -91,6 +91,7 @@ pub struct WindowsWindowState {
+     hwnd: HWND,
+     pub(crate) a11y: RefCell<Option<A11yState>>,
+     pub mouse_position: Cell<Point<Pixels>>,
++    pub(crate) touches: RefCell<crate::touch::Touches>, // jq-player patch
+ }
+ 
+ pub(crate) struct WindowsWindowInner {
+@@ -195,6 +196,7 @@ impl WindowsWindowState {
+             direct_manipulation,
+             a11y: RefCell::new(None),
+             mouse_position: Cell::new(Point::default()),
++            touches: RefCell::default(),
+         })
+     }
+ 
+@@ -378,10 +380,13 @@ impl WindowsWindowInner {
              return Ok(());
          };
          match open_status.state {
@@ -392,7 +1080,31 @@ index 24677fa..af730d4 100644
              },
              WindowOpenState::Fullscreen => {
                  unsafe {
-@@ -1174,12 +1177,21 @@ impl accesskit::ActionHandler for A11yActionHandler {
+@@ -416,6 +421,7 @@ pub(crate) struct Callbacks {
+     pub(crate) should_close: Cell<Option<Box<dyn FnMut() -> bool>>>,
+     pub(crate) close: Cell<Option<Box<dyn FnOnce()>>>,
+     pub(crate) hit_test_window_control: Cell<Option<Box<dyn FnMut() -> Option<WindowControlArea>>>>,
++    pub(crate) hit_test_touch_drag: Cell<Option<Box<dyn FnMut(Point<Pixels>) -> bool>>>, // jq-player patch
+     pub(crate) appearance_changed: Cell<Option<Box<dyn FnMut()>>>,
+ }
+ 
+@@ -1053,6 +1059,15 @@ impl PlatformWindow for WindowsWindow {
+             .set(Some(callback));
+     }
+ 
++    // jq-player patch
++    fn on_hit_test_touch_drag(&self, callback: Box<dyn FnMut(Point<Pixels>) -> bool>) {
++        self.inner
++            .state
++            .callbacks
++            .hit_test_touch_drag
++            .set(Some(callback));
++    }
++
+     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
+         self.inner
+             .state
+@@ -1174,12 +1189,21 @@ impl accesskit::ActionHandler for A11yActionHandler {
  struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
  
  impl WindowsDragDropHandler {
@@ -416,7 +1128,7 @@ index 24677fa..af730d4 100644
  }
  
  #[allow(non_snake_case)]
-@@ -1230,7 +1242,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1230,7 +1254,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                      ),
                      paths: ExternalPaths(paths),
                  });
@@ -426,7 +1138,7 @@ index 24677fa..af730d4 100644
              } else {
                  *pdweffect = DROPEFFECT_NONE;
              }
-@@ -1248,13 +1261,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1248,13 +1273,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pt: &POINTL,
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
@@ -442,7 +1154,7 @@ index 24677fa..af730d4 100644
              ScreenToClient(self.0.hwnd, &mut cursor_position)
                  .ok()
                  .log_err();
-@@ -1267,7 +1276,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1267,7 +1288,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                  scale_factor,
              ),
          });
@@ -460,7 +1172,7 @@ index 24677fa..af730d4 100644
  
          Ok(())
      }
-@@ -1290,13 +1308,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1290,13 +1320,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
          let idata_obj = pdataobj.ok()?;
@@ -476,7 +1188,7 @@ index 24677fa..af730d4 100644
              ScreenToClient(self.0.hwnd, &mut cursor_position)
                  .ok()
                  .log_err();
-@@ -1309,7 +1323,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1309,7 +1335,15 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                  scale_factor,
              ),
          });

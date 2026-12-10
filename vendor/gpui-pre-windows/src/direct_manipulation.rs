@@ -112,7 +112,8 @@ impl DirectManipulationHandler {
 
     /// jq-player patch: touchscreen contacts pan too. Upstream hands only touchpad contacts
     /// (`DM_POINTERHITTEST`, which Windows sends for those alone) to Direct Manipulation, so a
-    /// finger drag was a mouse drag and scrolled nothing. A finger arrives as `WM_POINTERDOWN`.
+    /// finger drag was a mouse drag and scrolled nothing. A finger arrives as `WM_POINTERDOWN`;
+    /// one on an element that takes touch drags itself is not handed over (`touch.rs`).
     /// The cursor does not follow a finger Direct Manipulation has taken, so the gesture's
     /// position is the touch point, kept until the next contact.
     pub fn on_pointer_down(&self, wparam: WPARAM) {

@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
+use std::{cell::Cell, rc::Rc, sync::atomic::Ordering, time::Instant};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -10,7 +10,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*},
+            Input::{Ime::*, KeyboardAndMouse::*, Pointer::GetPointerType},
             WindowsAndMessaging::*,
         },
     },
@@ -19,6 +19,7 @@ use windows::{
 
 #[cfg(feature = "d3d11")]
 use crate::graphics::GraphicsSession;
+use crate::touch::TouchAction; // jq-player patch
 use crate::*;
 use gpui::*;
 
@@ -158,7 +159,11 @@ impl WindowsWindowInner {
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
-            WM_POINTERDOWN => self.handle_pointer_down(wparam), // jq-player patch
+            // jq-player patch
+            WM_POINTERDOWN => self.handle_pointer_down(handle, wparam, lparam),
+            WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                self.handle_pointer_msg(handle, msg, wparam, lparam)
+            }
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
             WM_GPUI_CURSOR_STYLE_CHANGED | WM_GPUI_FORCE_UPDATE_WINDOW => {
@@ -353,6 +358,10 @@ impl WindowsWindowInner {
     }
 
     fn handle_mouse_move_msg(&self, handle: HWND, lparam: LPARAM, wparam: WPARAM) -> Option<isize> {
+        // jq-player patch: a finger is the mouse now (`touch.rs`).
+        if self.state.touches.borrow().is_dragging() {
+            return Some(0);
+        }
         self.start_tracking_mouse(handle, TME_LEAVE);
         self.restore_cursor_after_hide();
 
@@ -1374,10 +1383,166 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    // jq-player patch: see `DirectManipulationHandler::on_pointer_down`.
-    fn handle_pointer_down(&self, wparam: WPARAM) -> Option<isize> {
-        self.state.direct_manipulation.on_pointer_down(wparam);
-        None
+    // jq-player patch: a finger on an element that takes touch drags itself becomes the mouse (`touch.rs`); any other is
+    // handed to Direct Manipulation (`DirectManipulationHandler::on_pointer_down`). A message answered here reaches
+    // neither Direct Manipulation nor `DefWindowProc`, which would make gestures and mouse messages of it.
+    fn handle_pointer_down(
+        &self,
+        handle: HWND,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
+        let finger = wparam.loword() as u32;
+        let mut pointer_type = POINTER_INPUT_TYPE::default();
+        if unsafe { GetPointerType(finger, &mut pointer_type) }.is_err() || pointer_type != PT_TOUCH
+        {
+            return None;
+        }
+        let position = self.touch_position(handle, lparam);
+        let first = wparam.hiword() as u32 & POINTER_MESSAGE_FLAG_PRIMARY != 0;
+        let claimed = first && self.takes_touch_drag(position);
+        let (taken, actions) =
+            self.state
+                .touches
+                .borrow_mut()
+                .down(finger, position, Instant::now(), first, claimed);
+        self.dispatch_touch(actions);
+        if !taken {
+            self.state.direct_manipulation.on_pointer_down(wparam);
+            return None;
+        }
+        if unsafe { GetForegroundWindow() } != handle {
+            // Windows activates a window only with the mouse messages it makes of a tap.
+            unsafe { SetForegroundWindow(handle) }.ok().log_err();
+        }
+        Some(0)
+    }
+
+    // jq-player patch: what a finger taken by `handle_pointer_down` does next.
+    fn handle_pointer_msg(
+        &self,
+        handle: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
+        let finger = wparam.loword() as u32;
+        let actions = {
+            let mut touches = self.state.touches.borrow_mut();
+            match msg {
+                WM_POINTERUPDATE => touches.moved(finger, self.touch_position(handle, lparam)),
+                WM_POINTERUP => {
+                    touches.up(finger, self.touch_position(handle, lparam), Instant::now())
+                }
+                _ => touches.cancelled(finger),
+            }
+        }?;
+        self.dispatch_touch(actions);
+        Some(0)
+    }
+
+    // jq-player patch: a pointer message's place in the window.
+    fn touch_position(&self, handle: HWND, lparam: LPARAM) -> Point<Pixels> {
+        let mut point = POINT {
+            x: lparam.signed_loword().into(),
+            y: lparam.signed_hiword().into(),
+        };
+        unsafe { ScreenToClient(handle, &mut point).ok().log_err() };
+        logical_point(point.x as f32, point.y as f32, self.state.scale_factor.get())
+    }
+
+    // jq-player patch
+    fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
+        let Some(mut callback) = self.state.callbacks.hit_test_touch_drag.take() else {
+            return false;
+        };
+        let takes = callback(position);
+        self.state.callbacks.hit_test_touch_drag.set(Some(callback));
+        takes
+    }
+
+    // jq-player patch: tells the window what its fingers do.
+    fn dispatch_touch(&self, actions: Vec<TouchAction>) {
+        for action in actions {
+            let modifiers = current_modifiers();
+            let input = match action {
+                TouchAction::Down {
+                    button,
+                    position,
+                    tap,
+                } => {
+                    let clicks = &self.state.click_state;
+                    let click_count = match tap {
+                        Some(place) => {
+                            let place = place.scale(self.state.scale_factor.get());
+                            let place = place.map(|value| DevicePixels(value.as_f32() as i32));
+                            clicks.update(button, place)
+                        }
+                        None => {
+                            clicks.current_count.set(1);
+                            1
+                        }
+                    };
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button,
+                        position,
+                        modifiers,
+                        click_count,
+                        first_mouse: false,
+                    })
+                }
+                TouchAction::Move { position, pressed } => {
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: pressed.then_some(MouseButton::Left),
+                        modifiers,
+                    })
+                }
+                TouchAction::Up { button, position } => PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: self.state.click_state.current_count.get(),
+                }),
+                TouchAction::Pinch {
+                    position,
+                    delta,
+                    phase,
+                } => PlatformInput::Pinch(PinchEvent {
+                    position,
+                    delta,
+                    modifiers,
+                    phase,
+                }),
+            };
+            let Some(mut func) = self.state.callbacks.input.take() else {
+                return;
+            };
+            func(input);
+            self.state.callbacks.input.set(Some(func));
+            if matches!(action, TouchAction::Down { .. }) {
+                self.draw_now();
+            }
+        }
+    }
+
+    // jq-player patch: an element that was pressed listens for the pointer from its next drawing on. With a finger the
+    // move or the release follows at once, so the window is drawn in between.
+    fn draw_now(&self) {
+        let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
+            return;
+        };
+        let Some(mut request_frame) = self.state.callbacks.request_frame.take() else {
+            return;
+        };
+        request_frame(RequestFrameOptions {
+            // Never put off, as a frame of an inactive window may be.
+            require_presentation: true,
+            force_render: false,
+            signal_at: None,
+            signal_source: FrameRequestSource::NativeCallback,
+        });
+        self.state.callbacks.request_frame.set(Some(request_frame));
     }
 
     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {

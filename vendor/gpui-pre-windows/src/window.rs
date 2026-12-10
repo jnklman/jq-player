@@ -91,6 +91,7 @@ pub struct WindowsWindowState {
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub mouse_position: Cell<Point<Pixels>>,
+    pub(crate) touches: RefCell<crate::touch::Touches>, // jq-player patch
 }
 
 pub(crate) struct WindowsWindowInner {
@@ -195,6 +196,7 @@ impl WindowsWindowState {
             direct_manipulation,
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
+            touches: RefCell::default(),
         })
     }
 
@@ -419,6 +421,7 @@ pub(crate) struct Callbacks {
     pub(crate) should_close: Cell<Option<Box<dyn FnMut() -> bool>>>,
     pub(crate) close: Cell<Option<Box<dyn FnOnce()>>>,
     pub(crate) hit_test_window_control: Cell<Option<Box<dyn FnMut() -> Option<WindowControlArea>>>>,
+    pub(crate) hit_test_touch_drag: Cell<Option<Box<dyn FnMut(Point<Pixels>) -> bool>>>, // jq-player patch
     pub(crate) appearance_changed: Cell<Option<Box<dyn FnMut()>>>,
 }
 
@@ -1053,6 +1056,15 @@ impl PlatformWindow for WindowsWindow {
             .state
             .callbacks
             .hit_test_window_control
+            .set(Some(callback));
+    }
+
+    // jq-player patch
+    fn on_hit_test_touch_drag(&self, callback: Box<dyn FnMut(Point<Pixels>) -> bool>) {
+        self.inner
+            .state
+            .callbacks
+            .hit_test_touch_drag
             .set(Some(callback));
     }
 

@@ -1080,7 +1080,7 @@ impl Render for CueList {
             editing.then(|| self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx));
         let zone = self.drop_zone(window, cx);
         let (body, vertical) = if empty {
-            (rows::empty(editing).into_any_element(), None)
+            (rows::empty(editing).into_any_element(), Vec::new())
         } else {
             (self.rows(now, linked, window, cx).into_any_element(), self.bar.scrollbar(&self.list, now))
         };
@@ -1674,6 +1674,20 @@ mod tests {
     /// The middle of row `i`'s handle.
     fn handle_of(window: &mut Window, i: usize) -> Point<Pixels> {
         window.within(("cue", i)).find(("col", Col::Handle.index())).bounds().center()
+    }
+
+    /// A finger drags a row by its handle; beside it, it scrolls the list.
+    #[gpui_kit::test]
+    fn only_the_handle_takes_a_finger(cx: &mut TestAppContext) {
+        let (_store, window, _rx) = editing(vec![cue("1", "One"), cue("2", "Two")], cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let handle = handle_of(window, 1);
+            assert!(window.takes_touch_drag(handle));
+            let row = window.find(("cue", 1usize)).bounds();
+            assert!(!window.takes_touch_drag(row.center()));
+        })
+        .unwrap();
     }
 
     /// A row dragged by its handle: the gap moves among the others and a copy follows the pointer; let go, the cue

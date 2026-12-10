@@ -318,6 +318,7 @@ impl SliderField {
             .child(
                 SliderTrack::new(&self.state)
                     .disabled(disabled)
+                    .when(!disabled, |this| this.touch_drag())
                     .relative()
                     .w_full()
                     .h(space(8.0))
@@ -481,5 +482,39 @@ mod tests {
         assert_eq!(show(0.2, true, cx), (0.2, false));
         drag_to(0.6, cx);
         assert_eq!(sent.get(), 1, "a locked slider sends nothing");
+    }
+
+    /// A finger moves a slider that can be moved, unless something lies over it.
+    #[gpui_kit::test]
+    fn a_slider_takes_a_finger(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        struct Host(Entity<SliderField>, bool);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let cover = self.1.then(|| div().absolute().inset_0().occlude());
+                div().relative().w(px(300.0)).child(self.0.clone()).children(cover)
+            }
+        }
+        crate::theme::init_test(cx);
+        let spec = SliderSpec { min: 0.0, max: 1.0, step: 0.01, reset: None };
+        let window = cx.add_window(|window, cx| {
+            Host(cx.new(|cx| SliderField::new("Pan", spec, NumberSpec::default(), window, cx)), false)
+        });
+        for (disabled, covered, takes) in [(false, false, true), (true, false, false), (false, true, false)] {
+            window
+                .update(cx, |host, window, cx| {
+                    host.0.update(cx, |field, cx| field.show(0.5, 0.5, disabled, window, cx));
+                    host.1 = covered;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let slider = window.find("slider").bounds();
+                assert_eq!(window.takes_touch_drag(slider.center()), takes, "{disabled} {covered}");
+                assert!(!window.takes_touch_drag(slider.center() + point(px(0.0), px(40.0))));
+            })
+            .unwrap();
+        }
     }
 }
