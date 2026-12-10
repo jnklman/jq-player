@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.7.0 – 2026-12-10
+
 ### Added
 
 - A new show is set up in a dialog: its name and folder, whether it gets a subfolder of its own, a new or an

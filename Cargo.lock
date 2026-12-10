@@ -4670,7 +4670,7 @@ dependencies = [
 
 [[package]]
 name = "jq-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -4704,7 +4704,7 @@ dependencies = [
 
 [[package]]
 name = "jq-audio"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cpal",
  "jq-engine",
@@ -4718,7 +4718,7 @@ dependencies = [
 
 [[package]]
 name = "jq-backend"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4743,7 +4743,7 @@ dependencies = [
 
 [[package]]
 name = "jq-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "fastrand",
  "jq-engine",
@@ -4762,7 +4762,7 @@ dependencies = [
 
 [[package]]
 name = "jq-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jq-i18n",
  "jq-stretch",
@@ -4771,7 +4771,7 @@ dependencies = [
 
 [[package]]
 name = "jq-i18n"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4780,7 +4780,7 @@ dependencies = [
 
 [[package]]
 name = "jq-library"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jq-show",
  "regex",
@@ -4791,7 +4791,7 @@ dependencies = [
 
 [[package]]
 name = "jq-media"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ebur128",
  "jq-engine",
@@ -4804,7 +4804,7 @@ dependencies = [
 
 [[package]]
 name = "jq-midi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jq-i18n",
  "midir",
@@ -4812,7 +4812,7 @@ dependencies = [
 
 [[package]]
 name = "jq-show"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jq-i18n",
  "serde",
@@ -4822,7 +4822,7 @@ dependencies = [
 
 [[package]]
 name = "jq-stretch"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "signalsmith-stretch",
 ]
@@ -10443,7 +10443,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "minisign",
