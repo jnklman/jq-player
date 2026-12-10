@@ -1719,7 +1719,9 @@ impl Session {
     }
 
     /// Saves the show in the place `prepared` for it (media already copied if
-    /// wanted) and goes on there. The old show stays as last saved; its
+    /// wanted) and goes on there, as a show of its own: with a new id, under
+    /// which this machine's settings for the old one (output channels, OSC
+    /// addresses) are copied. The old show stays as last saved; its
     /// autosave goes, its changes are in the new show. Refused if files were
     /// copied and the show has started using another one meanwhile (the new
     /// media folder would lack it). On failure what was prepared is removed
@@ -1734,8 +1736,8 @@ impl Session {
             }
             let path = prepared.path.clone();
             let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
-            let media_root = prepared.media_root.clone();
-            let file = ShowFile { path, show: Show { name, media_root, ..self.editor.show().clone() } };
+            let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
+            let file = ShowFile { path, show: Show { id, name, media_root, ..self.editor.show().clone() } };
             file.save().map_err(Error::from)?;
             Ok(file)
         });
@@ -1754,11 +1756,13 @@ impl Session {
             Ok(())
         });
         self.file = file;
-        let show_name = self.file.show.name.clone();
+        let (id, show_name) = (self.file.show.id, self.file.show.name.clone());
         self.editor.change_history(|s| {
+            s.id = id;
             s.name = show_name.clone();
             s.media_root = prepared.media_root.clone();
         });
+        self.save_settings();
         self.editor.mark_saved();
         self.autosaved = self.editor.revision();
         self.runner.set_media_dir(self.file.media_dir());
@@ -3921,6 +3925,46 @@ mod tests {
 
         let (session, corrected) = open(show(24.0, -100.0));
         assert_eq!((session.editor.show().level_limits.max_db, corrected), (24.0, false));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_show_saved_as_has_its_own_id_and_machine_settings() {
+        let dir = tempdir("save-as-id");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let old = session.file.show.id;
+        session.settings.outputs.insert("main".into(), 3);
+        session.settings.osc_hosts.insert("desk".into(), "10.0.0.5:8000".into());
+        session.save_settings();
+        session.rename("Changed").unwrap();
+        let prepared = Prepared {
+            path: dir.join("Copy.jqshow"),
+            media_root: "media".into(),
+            created: None,
+            copied: None,
+            warnings: Vec::new(),
+        };
+        session.save_as(prepared).unwrap();
+        let new = session.editor.show().id;
+        assert_ne!(new, old);
+        assert_eq!(ShowFile::load(&dir.join("Copy.jqshow")).unwrap().show.id, new);
+        assert_eq!(ShowFile::load(&dir.join("Show.jqshow")).unwrap().show.id, old);
+        writer.flush_all();
+        let of = |id: uuid::Uuid| LocalSettings::load(&dir.join("settings.json"), &id.to_string()).unwrap();
+        assert_eq!((of(new).outputs, of(new).osc_hosts), (of(old).outputs, of(old).osc_hosts));
+        assert_eq!(of(new).outputs["main"], 3);
+
+        // From now on each has its own.
+        session.settings.outputs.insert("main".into(), 5);
+        session.save_settings();
+        writer.flush_all();
+        assert_eq!((of(new).outputs["main"], of(old).outputs["main"]), (5, 3));
+        // An undo does not bring the old show's id back.
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(session.editor.show().id, new);
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
