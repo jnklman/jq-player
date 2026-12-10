@@ -99,8 +99,6 @@ pub enum Scroll {
 /// What views react to beyond a redraw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoreEvent {
-    /// The playhead moved to this cue (the cue list scrolls to it).
-    PlayheadMoved(CueId),
     /// Show this cue's row (the selection moved there, it was added or pasted), `Smooth` after pasting, duplicating,
     /// grouping and adding.
     Reveal(CueId, Scroll),
@@ -633,11 +631,6 @@ impl Store {
             let before = self.state.playhead;
             self.state = RunState::new(state, at);
             let playhead = self.state.playhead;
-            if let Some(playhead) = playhead
-                && Some(playhead) != before
-            {
-                cx.emit(StoreEvent::PlayheadMoved(playhead));
-            }
             // The selection follows the playhead: whenever it moves (or the mode is chosen), its cue is selected; past
             // the end, none is.
             let now_following = selection_follows(self.selection_mode());

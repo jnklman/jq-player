@@ -1043,7 +1043,7 @@ media_tab.watch_hint = Änderungen, die ein anderer Rechner an Dateien auf einer
 media_tab.waveforms = Wellenformen
 media_tab.peak_cache = Peak-Cache
 media_tab.peak_keywords = Wellenform Speicher leeren Zwischenspeicher waveform cache
-media_tab.cache_size = {size} von höchstens 500 MB
+media_tab.cache_size = {size} von höchstens {max}
 media_tab.clear = Peak-Cache leeren
 media_tab.cache_hint = Liegt auf diesem Rechner, nicht im Show-Ordner. Geänderte Dateien werden erkannt; nach dem Leeren füllt er sich bei Bedarf wieder.
 

@@ -1,9 +1,9 @@
 //! A cue library file to install: opened by the settings' "Install library …" with the file picked, and at start with a
 //! library file given on the command line (double-clicked in the file manager); it works without a show. The file is
-//! read off the UI thread; then its name, author, revision, preset count and devices, description,
-//! homepage, how it compares with what is installed, and its presets by category. "Install" (or "Replace" where it is
-//! installed already) copies it into the libraries folder (also off the UI thread), says so in a
-//! notice and closes; a refusal is an error notice.
+//! read off the UI thread; then its name, author, revision, preset count and devices, description, homepage, how it
+//! compares with what is installed, and its presets by category. "Install" (or "Replace" where it is installed already)
+//! copies it into the libraries folder (also off the UI thread), says so in a notice and closes; a refusal is an error
+//! notice.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -103,7 +103,8 @@ impl LibraryImportDialog {
         .detach();
     }
 
-    /// Copies the file into the libraries folder, says so and closes; a refusal is an error notice and keeps the dialog.
+    /// Copies the file into the libraries folder, says so and closes; a refusal is an error notice and keeps the
+    /// dialog.
     fn install(&mut self, cx: &mut Context<Self>) {
         let Read::Ready(inspection) = &self.read else {
             return;

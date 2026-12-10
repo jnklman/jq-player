@@ -64,6 +64,8 @@ impl Context {
             self.features.iter().map(String::as_str).chain(extra.iter().copied()).collect();
         let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
         cargo.current_dir(&self.root).args(["build", "--release", "--locked", "--package", "jq-app"]);
+        // Where the program is looked for below, whatever the environment or a configuration says.
+        cargo.arg("--target-dir").arg(self.root.join("target"));
         if !features.is_empty() {
             cargo.args(["--features", &features.join(",")]);
         }
@@ -75,20 +77,22 @@ impl Context {
         Ok(exe)
     }
 
-    /// Signs `file` into `<file>.sig` if there is a key.
+    /// Signs `file` into `<file>.sig` if there is a key; without one, a signature of an earlier file goes.
     pub fn sign(&self, file: &Path) -> Result {
         match &self.key {
             Some(key) => sign::sign_file(key, file, &self.version),
             None => {
                 eprintln!("not signed (no TAURI_SIGNING_PRIVATE_KEY): {}", file.display());
-                Ok(())
+                sign::remove_signature(file)
             }
         }
     }
 }
 
-/// Runs a command, failing if it does.
+/// Runs a command, failing if it does. It does not get the release key, which npm's and cargo's build scripts and
+/// the installer tools have no business with.
 pub fn run(command: &mut Command) -> Result {
+    command.env_remove(sign::KEY).env_remove(sign::PASSWORD);
     eprintln!("> {command:?}");
     let status = command.status().map_err(|e| format!("{command:?}: {e}"))?;
     if status.success() { Ok(()) } else { Err(format!("{command:?} failed: {status}")) }

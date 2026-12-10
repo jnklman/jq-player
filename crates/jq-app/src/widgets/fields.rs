@@ -498,8 +498,9 @@ fn split_layout(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement
     (outer, style)
 }
 
-/// A text input whose entry is sent when it is left or Enter is pressed (only a changed text). The text shown follows [`TextField::show`] while the field is not being typed in. For a field kept in a
-/// keyed state, as the inspector's rows keep theirs.
+/// A text input whose entry is sent when it is left or Enter is pressed (only a changed text). The text shown follows
+/// [`TextField::show`] while the field is not being typed in. For a field kept in a keyed state, as the inspector's
+/// rows keep theirs.
 pub struct TextField {
     input: Entity<InputState>,
     /// The accessible name.

@@ -87,8 +87,7 @@ pub fn reveal<E: Styled>(surface: E, side: Placement, align: Align, shadows: &[B
 }
 
 /// The surface `delta` of the way into an opening without a slide (a context menu's, and a dialog's about its
-/// [`MIDDLE`]): it fades in and grows from `origin`, with its
-/// resting `shadows`.
+/// [`MIDDLE`]): it fades in and grows from `origin`, with its resting `shadows`.
 pub fn zoom_in<E: Styled>(surface: E, origin: Point<f32>, shadows: &[BoxShadow], delta: f32) -> E {
     surface
         .opacity(delta)

@@ -604,9 +604,8 @@ fn position_rows(
     found
 }
 
-/// How a loop is left, in three rows: when (a select), which loops (segments) and whether the
-/// cue ends there (a switch with what that means below it). `key` tells the controls apart; `sub` indents the rows.
-#[allow(clippy::too_many_arguments)]
+/// How a loop is left, in three rows: when (a select), which loops (segments) and whether the cue ends there (a switch
+/// with what that means below it). `key` tells the controls apart; `sub` indents the rows.
 pub fn exit_loop_fields(
     rows: &Rows,
     key: &'static str,

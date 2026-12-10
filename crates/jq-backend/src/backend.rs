@@ -153,7 +153,6 @@ pub enum Request {
     SetLayout(Option<serde_json::Value>, Reply),
     SetSelectionMode(SelectionMode, Reply),
     RescanMedia(Reply),
-    MediaDir(Reply<PathBuf>),
     /// Which cues new level limits would change; changes nothing.
     CheckLevelLimits(LevelLimits, Reply<LevelChanges>),
     /// What closing the window would interrupt; `None` without a show.
@@ -579,11 +578,6 @@ fn handle<S: EventSink>(
                 }
                 None => no_show(),
             };
-            let _ = reply.send(result);
-        }
-        Request::MediaDir(reply) => {
-            let result =
-                session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).map(Session::media_dir);
             let _ = reply.send(result);
         }
     }

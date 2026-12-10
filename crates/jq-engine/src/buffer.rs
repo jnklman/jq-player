@@ -97,11 +97,6 @@ impl AudioBuffer {
             Data::Stream(s) => s.is_loaded(frame / crate::stream::CHUNK_FRAMES),
         }
     }
-
-    /// Size of the decoded data in bytes (0 for a stream).
-    pub fn byte_size(&self) -> usize {
-        std::mem::size_of_val(self.samples())
-    }
 }
 
 impl Drop for AudioBuffer {

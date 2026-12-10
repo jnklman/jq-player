@@ -3,24 +3,27 @@
 //! `<file>.sig` holds the signature file's text in base64, its trusted comment the time, the file's name and the
 //! version (which the updater checks, so a manifest cannot pass an older release off as a newer one).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use minisign::{SecretKey, SecretKeyBox};
 
 use crate::Result;
 
+/// The environment variables of the release key and its password.
+pub const KEY: &str = "TAURI_SIGNING_PRIVATE_KEY";
+pub const PASSWORD: &str = "TAURI_SIGNING_PRIVATE_KEY_PASSWORD";
+
 /// The release key from the environment, `None` without one.
 pub fn key_from_env() -> Result<Option<SecretKey>> {
-    let Some(key) = std::env::var("TAURI_SIGNING_PRIVATE_KEY").ok().filter(|key| !key.trim().is_empty())
-    else {
+    let Some(key) = std::env::var(KEY).ok().filter(|key| !key.trim().is_empty()) else {
         return Ok(None);
     };
     let key = match std::fs::read_to_string(key.trim()) {
         Ok(file) => file,
         Err(_) => key,
     };
-    let password = std::env::var("TAURI_SIGNING_PRIVATE_KEY_PASSWORD").unwrap_or_default();
+    let password = std::env::var(PASSWORD).unwrap_or_default();
     decode(&key, password).map(Some)
 }
 
@@ -47,14 +50,29 @@ fn signature(key: &SecretKey, bytes: &[u8], name: &str, version: &str) -> Result
     Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_string()))
 }
 
+/// `<file>.sig`.
+fn signature_path(file: &Path) -> PathBuf {
+    let mut path = file.as_os_str().to_owned();
+    path.push(".sig");
+    path.into()
+}
+
+/// Removes `<file>.sig`, if there is one: it belongs to an earlier file of this name.
+pub fn remove_signature(file: &Path) -> Result {
+    let path = signature_path(file);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
+        _ => Ok(()),
+    }
+}
+
 /// Writes `<file>.sig`.
 pub fn sign_file(key: &SecretKey, file: &Path, version: &str) -> Result {
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let sig = signature(key, &bytes, &name, version)?;
-    let mut path = file.as_os_str().to_owned();
-    path.push(".sig");
-    std::fs::write(&path, sig).map_err(|e| format!("{}: {e}", Path::new(&path).display()))?;
+    let path = signature_path(file);
+    std::fs::write(&path, sig).map_err(|e| format!("{}: {e}", path.display()))?;
     eprintln!("signed {}", file.display());
     Ok(())
 }
@@ -62,6 +80,19 @@ pub fn sign_file(key: &SecretKey, file: &Path, version: &str) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsigned_file_keeps_no_earlier_signature() {
+        let dir = std::env::temp_dir().join(format!("jq-player-sign-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("jQ Player setup.exe");
+        std::fs::write(dir.join("jQ Player setup.exe.sig"), "of an earlier file").unwrap();
+        remove_signature(&file).unwrap();
+        remove_signature(&file).unwrap();
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, 0);
+    }
 
     #[test]
     fn signs_in_tauris_format_with_the_version() {

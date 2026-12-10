@@ -1,5 +1,5 @@
-//! Scrolling a control that gets the keyboard focus into view, as a browser does for every focus: Tab onto a field below the inspector's fold scrolls the inspector just
-//! far enough to show it, with its focus ring.
+//! Scrolling a control that gets the keyboard focus into view, as a browser does for every focus: Tab onto a field
+//! below the inspector's fold scrolls the inspector just far enough to show it, with its focus ring.
 //!
 //! GPUI does not do that, and keeps where it drew the focused element to itself. So both sides say it: a scroll area
 //! is drawn inside a [`scroll_scope`], which marks it as the area around whatever is laid out within it, and a

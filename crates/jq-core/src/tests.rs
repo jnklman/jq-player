@@ -3652,7 +3652,12 @@ fn a_chain_with_the_start_is_armed_whole() {
     cues[5].advance = Advance::default();
     let mut rig = Rig::new(cues);
     rig.wait_armed(id_of(&rig, "6"));
-    assert_eq!((1..=6).filter(|i| loaded(&rig, &format!("len{}.wav", 300 + i)) == 1).count(), 6);
+    // Each once, and in the order they start.
+    let loads = rig.loader.loads.lock().unwrap().clone();
+    assert_eq!(
+        loads,
+        (1..=6).map(|i| Path::new("media").join(format!("len{}.wav", 300 + i))).collect::<Vec<_>>()
+    );
 }
 
 #[test]

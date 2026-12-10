@@ -31,10 +31,10 @@ use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{Tip, TipExt, ghost, hint, icon, outline, switch};
 
 /// Keeps the rows after the list of libraries where they are when the list changes length (a new library, a copy, one
-/// installed or removed), as GPUI has no scroll anchoring. Without it a new row pushes "New library"
-/// down under the pointer that clicked it. A marker in the "New library" row remembers where it was drawn and how long
-/// the list was; drawn again after the list changed while it was in view, it scrolls by how far it moved (the next
-/// frame shows it, the editor opening over it meanwhile).
+/// installed or removed), as GPUI has no scroll anchoring. Without it a new row pushes "New library" down under the
+/// pointer that clicked it. A marker in the "New library" row remembers where it was drawn and how long the list was;
+/// drawn again after the list changed while it was in view, it scrolls by how far it moved (the next frame shows it,
+/// the editor opening over it meanwhile).
 #[derive(Clone, Default)]
 pub struct ListAnchor(Rc<Cell<Option<(usize, Pixels)>>>);
 

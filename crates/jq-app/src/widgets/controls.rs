@@ -37,9 +37,9 @@ pub(super) fn clickable<E: InteractiveElement + Styled>(element: E) -> E {
     element.cursor_pointer().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// A button as the caller draws it: no fill, border or padding of its own and the height of its content, text and
-/// icons in `foreground` (also while hovered and pressed), on `hover` under the pointer.
-/// [`Button`] lays out the children in a centred row with its own gap: give it one child.
+/// A button as the caller draws it: no fill, border or padding of its own and the height of its content, text and icons
+/// in `foreground` (also while hovered and pressed), on `hover` under the pointer. [`Button`] lays out the children in
+/// a centred row with its own gap: give it one child.
 pub fn button(id: impl Into<ElementId>, foreground: u32, hover: Option<u32>) -> Button {
     let hover = hover.map_or(transparent_black(), |hover| rgb(hover).into());
     Button::new(id)

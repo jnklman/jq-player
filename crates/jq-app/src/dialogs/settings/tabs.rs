@@ -8,6 +8,7 @@ use gpui_kit::{
     px, rgb,
 };
 use jq_backend::error::{AppError, Error};
+use jq_core::peaks::CACHE_LIMIT;
 use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, WatchMode, WheelMode};
 
 use super::SettingsDialog;
@@ -29,8 +30,6 @@ use crate::widgets::{
     text_input,
 };
 
-/// The peak cache's limit: the bar's full width.
-const PEAK_LIMIT: u64 = 500 * 1024 * 1024;
 /// The languages offered, each named in itself, so it can be found in any.
 const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("de", "Deutsch")];
 /// The selects' greatest width, in spacing steps (360 px).
@@ -746,8 +745,9 @@ fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Sett
     panel.group(Some(t!("media_tab.waveforms")));
     let (size, clearing) = (this.fields.peak_size, this.fields.clearing);
     panel.row_with(t!("media_tab.peak_cache"), t!("media_tab.peak_keywords"), Some(Badge::Now), || {
-        let shown = size.map_or_else(|| "\u{2026}".to_owned(), megabytes);
-        let fraction = size.unwrap_or(0) as f64 / PEAK_LIMIT as f64;
+        let size_text = size.map_or_else(|| "\u{2026}".to_owned(), megabytes);
+        let shown = t!("media_tab.cache_size", size = size_text, max = megabytes(CACHE_LIMIT));
+        let fraction = size.unwrap_or(0) as f64 / CACHE_LIMIT as f64;
         let clear = outline("settings-clear-peaks", !clearing && size != Some(0))
             .accessibility_label(t!("media_tab.clear"))
             .min_h(space(7.0))
@@ -759,13 +759,7 @@ fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Sett
             .flex()
             .flex_col()
             .gap(space(1.5))
-            .child(
-                div()
-                    .pt(space(1.5))
-                    .text(text::XS)
-                    .text_color(rgb(color::FG_2))
-                    .child(t!("media_tab.cache_size", size = shown)),
-            )
+            .child(div().pt(space(1.5)).text(text::XS).text_color(rgb(color::FG_2)).child(shown))
             .child(
                 fill_bar(space(1.5), radius::FULL, [Part::standing(fraction, rgb(color::PRIMARY))])
                     .w_full()

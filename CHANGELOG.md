@@ -29,45 +29,30 @@ different in the app, not how the code changed). The Release workflow turns
 ### Fixed
 
 - Scrolling with a mouse wheel over the zoomed-in waveform in the waveform dialog no longer crashes the program.
-- The waveform in the waveform dialog no longer flickers while it scrolls, and is sharper on scaled displays.
+- A damaged or malicious OSC message from the network can no longer crash the program.
+- A long chain of cues that all start at once (several hundred, or fewer in an endless loop of "go to" cues) no
+  longer crashes the program, and start cues that start each other in a loop no longer freeze it.
+- Damaged sound files can no longer crash or hang the program, or keep other files from being loaded ahead of their
+  GO or from getting their length. A damaged spot (in AAC, Apple Lossless and others) is skipped instead of making the
+  whole file unplayable, and a damaged sample no longer silences its cue, and cues after it, at another rate or pitch.
+- A library with broken placeholders is refused instead of crashing the program.
 - Dropping files just as the pointer leaves the cue list can no longer end the program (Linux with Wayland).
-- Scrolling sideways on a touchpad or touchscreen no longer scrolls lists, panels and dialogs up or down.
 - After installing an update, the old version no longer crashes on its way out (seen on Linux with NVIDIA
   graphics; the update itself was not affected).
-- Screen readers name the Edit/Show switch in the header again.
-- The transport panel no longer scrolls by a pixel at some display scales (such as 175 %).
+- Quitting no longer hangs if the part of the program that runs the show has stopped responding.
+- The program also starts when a file or folder whose name is not valid Unicode is opened with it, and starting it
+  twice at the same moment after a crash no longer runs it twice (Linux).
+- Changing the port of the web remote or of OSC, or switching one off, no longer holds up the show for a moment, and a
+  remote device that sends huge or very many requests no longer slows the program down.
+- The file of the next cue is loaded first, not in a random order with those of the cues after it.
 - A cue that loops a set number of times at another rate or pitch no longer drops out for a moment where its
   last pass begins, or plays that pass silently if it fades out at the end; a cue that follows shortly before its
   end no longer starts a pass too early.
 - A long cue set to loop no longer stops at the end of its first pass with some files.
-- A file with a damaged sample no longer silences its cue, and cues played after it, at another rate or pitch.
+- Jumping within a long cue that is still loading no longer leaves it silent for up to two seconds.
+- A long file on a network or removable drive plays on once the drive is back after a short interruption.
 - Pausing a rate cue right after its start now also holds the rate when the cue it changes has to switch to
   keeping its pitch first.
-- Jumping within a long cue that is still loading no longer leaves it silent for up to two seconds.
-- A damaged spot in a sound file (AAC, Apple Lossless and others) is skipped instead of making the whole file
-  unplayable, and a file with a damaged sample gets its loudness measured.
-- Files with a damaged header can no longer crash or hang the program, and a long file with nothing after its
-  header no longer keeps the processor busy.
-- A long file on a network or removable drive plays on once the drive is back after a short interruption.
-- Audio devices whose samples have 24 bits (some ASIO drivers and PulseAudio outputs) can be opened.
-- Tidying the media folder no longer lists files as unused that a cue names by their full path in another
-  spelling, or by a path with "..".
-- A folder spelled differently in a cue than on disk (upper and lower case) is reported like a file is: such a
-  cue plays on Windows, but not on Linux.
-- A group made from a library preset no longer always counts as changed, and cues that act on the cues inside
-  it still do after it is reset to the preset or its values are changed. A group saved as a preset no longer
-  keeps the numbers of the cues inside.
-- A "go to" cue still works after its target is grouped, if that is the first cue of the group.
-- A show with an extremely large number as an OSC argument can be opened again after saving.
-- A library with broken placeholders is refused instead of crashing the program.
-- A show file edited by hand opens also if the editor saved it with a byte order mark, and cues copied in it
-  together with their ids can be edited and deleted separately.
-- A damaged or malicious OSC message from the network can no longer crash the program.
-- A long chain of cues that all start at once (several hundred, or fewer in an endless loop of "go to" cues) no
-  longer crashes the program, and start cues that start each other in a loop no longer freeze it.
-- A sound file the program cannot cope with no longer keeps all later cues from being loaded ahead of their GO.
-- A start cue with a position no longer causes an internal error if the sound's start lies behind the end of its
-  file; the sound is reported as failed.
 - A group no longer goes on to its next cue while a cue inside it still waits for its time after the one before,
   or when the group is deleted while it runs, or when an exclusive cue or a stop or fade cue for an output or
   for all cues ended it.
@@ -76,60 +61,70 @@ different in the app, not how the code changed). The Release workflow turns
   fades to a stop.
 - Pre-waits and follow times that run out at the same moment start their cues in the right order.
 - A playlist that finds no free voice for its next item goes on to the cue after it.
-- The MIDI port chosen in the settings is the one opened, also if another port's name contains its name.
-- OSC finds stopwatches whose names have umlauts or accents regardless of upper and lower case.
+- A start cue with a position reports the sound as failed, instead of an internal error, if the sound's start lies
+  behind the end of its file.
+- A "go to" cue still works after its target is grouped, if that is the first cue of the group.
+- Deleting or replacing a media folder while its show is open no longer brings a false warning about the system's file
+  watcher, and changes in the new folder are noticed (Windows).
+- Tidying the media folder no longer lists files as unused that a cue names by their full path in another
+  spelling, or by a path with "..".
 - Restoring the automatically saved version after the media folder was changed looks for the files in that folder
   instead of the one before.
-- Starting show mode ends waiting for a cue's MIDI control, so the first press of a pedal or pad is no longer lost.
+- Opening another show while a dialog of the old one is open (settings, outputs, devices, stopwatches, waveform, group)
+  closes the dialog, so applying it can no longer write the old show's values into the new one.
+- A show with an extremely large number as an OSC argument can be opened again after saving.
+- A show file edited by hand also opens if the editor saved it with a byte order mark, and cues copied in it
+  together with their ids can be edited and deleted separately.
+- A folder spelled differently in a cue than on disk (upper and lower case) is reported like a file is: such a
+  cue plays on Windows, but not on Linux.
 - Files still being copied into the media folder when show mode starts are protected against changes too (Windows).
-- Changing the port of the web remote or of OSC, or switching one off, no longer holds up the show for a moment.
+- Audio devices whose samples have 24 bits (some ASIO drivers and PulseAudio outputs) can be opened.
+- The MIDI port chosen in the settings is the one opened, also if another port's name contains its name.
+- Starting show mode or closing the settings ends waiting for a MIDI control to learn, so the next press of a pedal or
+  pad is no longer lost.
+- OSC finds stopwatches whose names have umlauts or accents regardless of upper and lower case.
 - Previews on remote devices no longer have gaps when a long file with changed speed and kept pitch loads slowly.
-- A remote device that sends huge or very many requests no longer slows the program down.
-- A damaged file can no longer stop the lengths of other files from being read.
-- A favorite set while the libraries are read from disk is kept.
-- The program starts also when a file or folder with an unreadable name (not valid Unicode) is opened with it.
-- Quitting no longer hangs if the part of the program that runs the show has stopped responding.
-- After the window changed its size, the panels take their final sizes at once instead of with the next redraw.
-- Switching between edit and show mode while a panel is being dragged no longer puts it into the other mode's layout.
+- A number or time still being typed when "Apply", "Done" or "Insert" is clicked, or a dialog is closed, is no longer
+  lost (settings, stopwatches, waveform dialog, libraries and saving a preset). Undo takes back a text still being
+  typed, instead of the change before it.
+- A field that is left without typing in it no longer puts its old value back if the value changed meanwhile.
+- Removing an OSC or MIDI message, a vamp or a mark while another one's field is being typed in no longer puts the
+  text into the wrong one, loses another one or brings the removed one back.
+- Two changes made in quick succession are both kept, in the inspector with several cues selected and in the
+  settings; so is a favorite set while the libraries are read from disk.
+- In the waveform dialog, a time still being typed no longer undoes what a button does (setting the start or end at
+  the cursor, adding or removing a vamp).
+- "Like the playlist" in a playlist item's own settings also takes back a value still being typed.
+- The group dialog no longer deletes or duplicates a cue that an undo has taken out of the group.
+- Switching between edit and show mode during a drag ends it: a slider or a point on the waveform changes nothing
+  more, and a panel no longer ends up in the other mode's layout.
+- Clicking from one key field into another one that then records no longer lets the next key press trigger GO or
+  another action.
+- A group made from a library preset no longer always counts as changed, and cues that act on the cues inside
+  it still do after it is reset to the preset or its values are changed. A group saved as a preset no longer
+  keeps the numbers of the cues inside.
 - A level below -60 dB or above 12 dB can be made a parameter of a library preset.
 - When exporting a library, the file dialog offers library files and adds their extension (on Windows it then also
   asks before replacing one).
 - An update that could not be started no longer leaves its installer in the temporary folder, and a resize of the
   panels just before an update is kept.
-- Starting the program twice at the same moment after a crash no longer runs it twice (Linux).
-- A field that is left without typing in it no longer puts its old value back if the value changed meanwhile
-  (removing a mark while another mark's time had the focus could lose that one too).
-- The waveform in the waveform dialog is drawn anew at once when the dialog changes its size, and zoomed in it
-  stays at the same time.
-- A mark or vamp dragged to the right edge of the inspector's waveform no longer ends up just past the file's end.
-- The time labels above the waveform of a file several hours long no longer overlap.
-- Switching to show mode while a slider or a point on the waveform is being dragged ends the drag.
-- Clicking from one key field into another one that then records no longer lets the next key press trigger GO or
-  another action.
-- The colour picker's handles are in their place as soon as it opens, and leaving its text field unchanged no longer
-  adds a step to undo.
-- A dialog that closes while a question is open over it no longer takes the keyboard focus from the question.
+- The waveform in the waveform dialog no longer flickers while it scrolls, and is sharper on scaled displays.
+- Scrolling sideways on a touchpad or touchscreen no longer scrolls lists, panels and dialogs up or down.
 - The mouse wheel scrolls the cue list also before a playhead is set, and always as far as its end after the
   window or the list changed its size.
-- The transport panel and the inspector take the layout for a new width at once instead of with the next change.
-- With several cues selected, two changes made in quick succession in the inspector are both kept.
-- Removing an OSC or MIDI message, a vamp or a mark while another one's field is being typed in no longer puts the
-  text into the wrong one or brings the removed one back.
-- "Like the playlist" in a playlist item's own settings also takes back a value still being typed.
+- Panels, the inspector, the transport panel and the waveform dialog are drawn for their new size at once after a
+  resize; a zoomed-in waveform stays at the same time.
+- The transport panel no longer scrolls by a pixel at some display scales (such as 175 %).
+- A mark or vamp dragged to the right edge of the inspector's waveform no longer ends up just past the file's end.
+- The time labels above the waveform of a file several hours long no longer overlap.
+- The colour picker's handles are in their place as soon as it opens, and leaving its text field unchanged no longer
+  adds a step to undo.
 - Clicking the notice about a missing file of a playlist shows its items, and the one of a group no longer keeps the
   program busy drawing.
-- Screen readers read a cue's number along with its title in the cue list.
-- Opening another show while a dialog of the old one is open (settings, outputs, devices, stopwatches, waveform, group)
-  closes the dialog, so applying it can no longer write the old show's values into the new one.
-- A number or time still being typed when "Apply", "Done" or "Insert" is clicked, or a dialog is closed, is no longer
-  lost (settings, stopwatches, waveform dialog, libraries and saving a preset).
-- In the waveform dialog, a time still being typed no longer undoes what a button does (setting the start or end at
-  the cursor, adding or removing a vamp).
-- Settings changed while the ones before are still being applied are kept.
-- The group dialog no longer deletes or duplicates a cue that an undo has taken out of the group.
 - Moving through the list of presets with the arrow keys, Home and End scrolls it along.
-- The undo button takes back a text still being typed, instead of the change before it.
-- Closing the settings right after starting to learn a MIDI control no longer leaves the program waiting for one.
+- A dialog that closes while a question is open over it no longer takes the keyboard focus from the question.
+- Screen readers name the Edit/Show switch in the header again.
+- Screen readers read a cue's number along with its title in the cue list.
 
 ## 0.6.0 – 2026-12-09
 

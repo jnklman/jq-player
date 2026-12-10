@@ -361,7 +361,8 @@ pub fn switch_row(
     FieldRow::new(label).child(line)
 }
 
-/// A switch with its sentence, the whole line a label around it: `name` is the switch's accessible name; " (mixed)" when the cues differ.
+/// A switch with its sentence, the whole line a label around it: `name` is the switch's accessible name; " (mixed)"
+/// when the cues differ.
 #[allow(clippy::too_many_arguments)]
 pub fn switch_line(
     rows: &Rows,

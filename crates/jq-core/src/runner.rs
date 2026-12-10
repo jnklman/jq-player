@@ -3509,13 +3509,15 @@ impl Runner {
         }
         let mut starts: HashMap<PathBuf, Vec<usize>> = HashMap::new();
         for (path, start) in wanted {
+            // In this order, not the map's: the loader thread takes one file
+            // after the other, so the next cue's does not wait for later ones.
+            if !self.importing.contains(&path) {
+                self.cache.request(&path);
+            }
             let list = starts.entry(path).or_default();
             if !list.contains(&start) {
                 list.push(start);
             }
-        }
-        for path in starts.keys().filter(|p| !self.importing.contains(*p)) {
-            self.cache.request(path);
         }
         let mut keep: HashSet<PathBuf> = starts.keys().cloned().collect();
         if let Some(p) = &self.preview {

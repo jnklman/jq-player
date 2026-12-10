@@ -1045,7 +1045,7 @@ media_tab.watch_hint = The system does not report changes another computer makes
 media_tab.waveforms = Waveforms
 media_tab.peak_cache = Peak cache
 media_tab.peak_keywords = waveform memory clear cache Wellenform Speicher leeren Zwischenspeicher
-media_tab.cache_size = {size} of at most 500 MB
+media_tab.cache_size = {size} of at most {max}
 media_tab.clear = Clear peak cache
 media_tab.cache_hint = Lives on this computer, not in the show folder. Changed files are recognised; after clearing it fills up again when needed.
 

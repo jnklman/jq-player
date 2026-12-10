@@ -3,6 +3,7 @@
 //! reader thread that keeps the chunks of a streamed buffer loaded.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -462,7 +463,9 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
             continue;
         };
         let mut samples = Vec::with_capacity(CHUNK_FRAMES * 2);
-        let result = (|| {
+        // A decoder that panics fails the chunk like any error: what it leaves
+        // behind is dropped below.
+        let result = catch_unwind(AssertUnwindSafe(|| {
             let decoder = match &mut decoder {
                 Some(d) => d,
                 None => {
@@ -475,9 +478,9 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
                 decoder.seek(chunk * CHUNK_FRAMES)?;
             }
             decoder.read(&mut samples, CHUNK_FRAMES)
-        })();
+        }));
         match result {
-            Ok(frames) => {
+            Ok(Ok(frames)) => {
                 if frames < CHUNK_FRAMES {
                     // The real end of the file; the header may have guessed.
                     data.set_frames(chunk * CHUNK_FRAMES + frames);
@@ -491,7 +494,7 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
                     loaded.insert(chunk);
                 }
             }
-            Err(_) => {
+            Ok(Err(_)) | Err(_) => {
                 // Opened again for the next try: after a lost connection or
                 // an unplugged drive the old file handle never works again.
                 decoder = None;
@@ -535,4 +538,25 @@ fn wanted_chunks(data: &StreamData) -> Vec<usize> {
         }
     }
     wanted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decoder_that_panics_only_fails_the_chunk_once() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats/pcm16.wav");
+        let whole = crate::decode_file(&path, 44_100).unwrap();
+        let mut decoder = StreamDecoder::open(&path, None).unwrap();
+        // Out of range: the first read panics.
+        decoder.out_pos = 2;
+        let buf = start(decoder).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !buf.is_ready_at(0) {
+            assert!(Instant::now() < deadline, "the chunk was not read again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(buf.frame(1000), whole.frame(1000));
+    }
 }

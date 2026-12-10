@@ -927,8 +927,9 @@ impl CueList {
         .size_0()
     }
 
-    /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the
-    /// selection and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's pixels go straight through and end a glide.
+    /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the selection
+    /// and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's pixels go straight
+    /// through and end a glide.
     fn wheel_modes(&self) -> impl IntoElement {
         let store = self.store.clone();
         let pending = self.wheel.clone();

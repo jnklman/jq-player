@@ -117,9 +117,9 @@ struct Areas(HashMap<WindowId, WindowAreas>);
 
 impl Global for Areas {}
 
-/// A window's smooth areas as they were drawn, an area inside another after it (its number is higher), so the area around
-/// one leaves the wheel to it while it can scroll that way (scroll chaining, as in the browser). Only the last few
-/// are kept: one under the pointer is in this frame's hit test, an older one is not.
+/// A window's smooth areas as they were drawn, an area inside another after it (its number is higher), so the area
+/// around one leaves the wheel to it while it can scroll that way (scroll chaining, as in the browser). Only the last
+/// few are kept: one under the pointer is in this frame's hit test, an older one is not.
 #[derive(Default)]
 struct WindowAreas {
     next: u64,

@@ -503,12 +503,12 @@ mod tests {
         let decoded = load(&short, 1000).unwrap();
         assert!(decoded.stream().is_none(), "{decoded:?}");
         assert_eq!(decoded.frames(), 29_000);
-        assert_eq!(decoded.byte_size(), 29_000 * 2 * 4, "stereo f32");
+        assert_eq!(decoded.samples().len(), 29_000 * 2, "stereo");
 
         let streamed = load(&long, 1000).unwrap();
         assert!(streamed.stream().is_some(), "{streamed:?}");
         assert_eq!(streamed.frames(), 31_000);
-        assert!(streamed.samples().is_empty() && streamed.byte_size() == 0, "nothing decoded into RAM");
+        assert!(streamed.samples().is_empty(), "nothing decoded into RAM");
         drop((decoded, streamed));
         std::fs::remove_dir_all(dir).ok();
     }

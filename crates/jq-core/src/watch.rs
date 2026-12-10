@@ -30,6 +30,9 @@ pub type Stamps = Arc<HashMap<PathBuf, Option<FileStamp>>>;
 const SETTLE: Duration = Duration::from_millis(150);
 /// … or has gone on for this long.
 const SETTLE_LONGEST: Duration = Duration::from_secs(1);
+/// How often the folders to watch are worked out again at most, while they
+/// change as the watches begin.
+const DIR_PASSES: usize = 10;
 
 enum Msg {
     Files(Vec<PathBuf>),
@@ -119,6 +122,8 @@ struct Pending {
     force: bool,
     /// The folders to watch may have changed.
     dirs: bool,
+    /// Errors of the system's watcher.
+    errors: Vec<notify::Error>,
 }
 
 struct Thread {
@@ -134,7 +139,7 @@ struct Thread {
     files: Vec<PathBuf>,
     /// Watched folders and what they were when the watch began; a folder
     /// replaced since must be watched anew.
-    dirs: HashMap<PathBuf, Option<DirId>>,
+    dirs: HashMap<PathBuf, DirId>,
     last: Option<Stamps>,
 }
 
@@ -163,6 +168,9 @@ impl Thread {
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
+            if let Some(e) = pending.errors.iter().find(|e| !self.only_folders_gone(e)) {
+                self.fail(e);
+            }
             if pending.dirs {
                 self.update_dirs();
             }
@@ -179,22 +187,29 @@ impl Thread {
                 files.dedup();
                 self.files = files;
                 self.last = None;
-                *pending = Pending { look: true, force: true, dirs: true };
+                (pending.look, pending.force, pending.dirs) = (true, true, true);
             }
             Msg::Mode(mode) => {
                 self.mode = mode;
                 self.set_system();
-                *pending = Pending { look: true, force: pending.force, dirs: true };
+                (pending.look, pending.dirs) = (true, true);
+                // Of the watcher before.
+                pending.errors.clear();
             }
             Msg::Rescan => {
                 // A folder may have been replaced without an event.
-                *pending = Pending { look: true, force: true, dirs: true };
+                (pending.look, pending.force, pending.dirs) = (true, true, true);
             }
             // Ends the thread (see `run`).
             Msg::Stop => {}
             Msg::Event(Ok(event)) => {
                 if self.system.is_some() && self.concerns(&event) {
                     pending.look = true;
+                    if matches!(event.kind, EventKind::Remove(_)) {
+                        // A folder's watch ends with it, also if one of the
+                        // same name is there again.
+                        event.paths.iter().for_each(|path| self.unwatch(path));
+                    }
                     // A folder appearing, going away or renamed moves the watches.
                     pending.dirs |= event.need_rescan()
                         || !matches!(
@@ -206,8 +221,8 @@ impl Thread {
             }
             Msg::Event(Err(e)) => {
                 if self.system.is_some() {
-                    self.fail(&e);
-                    *pending = Pending { look: true, force: pending.force, dirs: true };
+                    (pending.look, pending.dirs) = (true, true);
+                    pending.errors.push(e);
                 }
             }
         }
@@ -245,41 +260,75 @@ impl Thread {
         let _ = self.warnings.send(Notice::WatcherUnavailable { error: e.to_string().into() });
     }
 
+    /// Whether `e` says no more than that watched folders are gone or
+    /// replaced: deleting one can end its watch with an error ("access
+    /// denied" on Windows). Their watches are over. An error of a folder that
+    /// is still there is one of the watcher, and so is one of a folder gone
+    /// with its whole drive: nothing is left to watch for its coming back.
+    fn only_folders_gone(&mut self, e: &notify::Error) -> bool {
+        !e.paths.is_empty()
+            && e.paths.iter().all(|dir| {
+                let gone = self.dirs.get(dir).is_none_or(|id| dir_id(dir) != Some(*id))
+                    && existing_dir(dir).is_some();
+                if gone {
+                    self.unwatch(dir);
+                }
+                gone
+            })
+    }
+
+    /// Ends the watch of `dir`, if there is one.
+    fn unwatch(&mut self, dir: &Path) {
+        if self.dirs.remove(dir).is_some()
+            && let Some(system) = self.system.as_mut()
+        {
+            let _ = system.unwatch(dir);
+        }
+    }
+
     /// Watches the folders holding the files (or, while one is missing, the
     /// nearest folder above it, to notice it coming back). A folder, not
     /// the file itself: a file replaced by renaming keeps no watch.
     fn update_dirs(&mut self) {
-        let Some(system) = self.system.as_mut() else { return };
-        let parents: HashSet<&Path> = self.files.iter().filter_map(|f| f.parent()).collect();
-        let wanted: HashSet<PathBuf> = parents.into_iter().filter_map(existing_dir).collect();
-        let mut failed = None;
-        self.dirs.retain(|dir, id| {
-            let keep = wanted.contains(dir) && dir_id(dir) == *id;
-            if !keep {
-                let _ = system.unwatch(dir);
+        // A folder can appear, go away or be replaced before its watch has
+        // begun, which no event tells: checked again until all is as found.
+        for _ in 0..DIR_PASSES {
+            match self.update_dirs_once() {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => return self.fail(&e),
             }
-            keep
-        });
-        for dir in wanted {
+        }
+    }
+
+    /// One pass of [`Self::update_dirs`]; whether it changed anything.
+    fn update_dirs_once(&mut self) -> notify::Result<bool> {
+        let parents: HashSet<&Path> = self.files.iter().filter_map(|f| f.parent()).collect();
+        let wanted: HashMap<PathBuf, DirId> = parents.into_iter().filter_map(existing_dir).collect();
+        let over: Vec<PathBuf> = self
+            .dirs
+            .iter()
+            .filter(|(dir, id)| wanted.get(*dir) != Some(id))
+            .map(|(d, _)| d.clone())
+            .collect();
+        over.iter().for_each(|dir| self.unwatch(dir));
+        let mut changed = !over.is_empty();
+        let Some(system) = self.system.as_mut() else { return Ok(false) };
+        for (dir, id) in wanted {
             if self.dirs.contains_key(&dir) {
                 continue;
             }
+            changed = true;
             match system.watch(&dir, RecursiveMode::NonRecursive) {
                 Ok(()) => {
-                    let id = dir_id(&dir);
                     self.dirs.insert(dir, id);
                 }
-                // Gone meanwhile: the next event of the folder above brings it.
-                Err(e) if matches!(e.kind, notify::ErrorKind::PathNotFound) => {}
-                Err(e) => {
-                    failed = Some(e);
-                    break;
-                }
+                // Gone meanwhile: the next pass finds the folder above it.
+                Err(_) if dir_id(&dir) != Some(id) => {}
+                Err(e) => return Err(e),
             }
         }
-        if let Some(e) = failed {
-            self.fail(&e);
-        }
+        Ok(changed)
     }
 
     /// Stats the files and sends a snapshot if it differs from the last one
@@ -296,28 +345,43 @@ impl Thread {
 }
 
 /// `dir`, or while it is missing the nearest existing folder above it.
-fn existing_dir(dir: &Path) -> Option<PathBuf> {
-    dir.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf)
+fn existing_dir(dir: &Path) -> Option<(PathBuf, DirId)> {
+    dir.ancestors().find_map(|d| Some((d.to_path_buf(), dir_id(d)?)))
 }
 
-/// Identifies a folder, so one deleted and made again is told apart.
-#[cfg(unix)]
+/// Identifies a folder (its drive and its number there), so one deleted and
+/// made again is told apart.
 type DirId = (u64, u64);
-#[cfg(not(unix))]
-type DirId = ();
 
+/// `None` if there is no folder `dir`.
+#[cfg(unix)]
 fn dir_id(dir: &Path) -> Option<DirId> {
-    let meta = std::fs::metadata(dir).ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some((meta.dev(), meta.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        Some(())
-    }
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(dir).ok().filter(|meta| meta.is_dir())?;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// `None` if there is no folder `dir`, or it is being deleted.
+#[cfg(windows)]
+fn dir_id(dir: &Path) -> Option<DirId> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+    };
+    // No access is asked for (only what it is), and folders open only with the flag.
+    let folder = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .ok()
+        .filter(|folder| folder.metadata().is_ok_and(|meta| meta.is_dir()))?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open for as long as `folder` lives, and `info` is written only during the call. On
+    // failure (a drive without such numbers) it stays zero: the folder counts as the same one then.
+    unsafe { GetFileInformationByHandle(folder.as_raw_handle(), &mut info) };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
 }
 
 #[cfg(test)]
@@ -420,6 +484,77 @@ mod tests {
         assert!(next(&w)[&path].is_some(), "new folder of the same name");
         std::fs::write(&path, b"three").unwrap();
         assert!(next(&w).get(&path).is_some(), "and it is watched");
+        assert!(w.take_warnings().is_empty(), "a deleted folder is no failure");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_replaced_at_once_is_watched_again() {
+        let dir = tempdir("replaced");
+        let sub = dir.join("sub");
+        let path = sub.join("a.wav");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(&path, b"one").unwrap();
+        let w = MediaWatcher::new(WatchMode::Events, Duration::from_secs(3600));
+        w.watch(vec![path.clone()]);
+        assert!(next(&w)[&path].is_some());
+
+        // Deleted and made again before the watcher looks.
+        std::fs::remove_dir_all(&sub).unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        std::thread::sleep(SETTLE * 4);
+        while w.poll().is_some() {}
+        std::fs::write(&path, b"two").unwrap();
+        assert!(next(&w)[&path].is_some(), "the new folder is watched");
+        assert!(w.take_warnings().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_replaced_by_renaming_is_watched_after_a_rescan() {
+        let dir = tempdir("renamed");
+        let sub = dir.join("sub");
+        let path = sub.join("a.wav");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(&path, b"one").unwrap();
+        let w = MediaWatcher::new(WatchMode::Events, Duration::from_secs(3600));
+        w.watch(vec![path.clone()]);
+        assert!(next(&w)[&path].is_some());
+
+        std::fs::rename(&sub, dir.join("old")).unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        w.rescan();
+        std::thread::sleep(SETTLE * 4);
+        while w.poll().is_some() {}
+        std::fs::write(&path, b"two").unwrap();
+        assert!(next(&w)[&path].is_some(), "the new folder is watched");
+        assert!(w.take_warnings().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_watcher_that_fails_warns_and_the_files_are_polled() {
+        let dir = tempdir("failed");
+        let path = dir.join("a.wav");
+        let fail = |paths: &[&Path]| {
+            let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+            let error = paths.iter().fold(notify::Error::io(denied), |e, path| e.add_path((*path).into()));
+            Msg::Event(Err(error))
+        };
+        // Of the watcher as a whole, of a folder that is still there, and of
+        // one gone with its drive (nothing above it exists).
+        let lost = Path::new("jq-no-such-drive");
+        for (n, paths) in [&[][..], &[dir.as_path()][..], &[lost][..]].into_iter().enumerate() {
+            let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
+            w.watch(vec![path.clone()]);
+            next(&w);
+            w.msgs.send(fail(paths)).unwrap();
+            std::thread::sleep(SETTLE * 4);
+            assert_eq!(w.take_warnings().len(), 1, "{paths:?}");
+            while w.poll().is_some() {}
+            std::fs::write(&path, vec![b'x'; n + 1]).unwrap();
+            assert!(next(&w)[&path].is_some(), "polled after {paths:?}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
