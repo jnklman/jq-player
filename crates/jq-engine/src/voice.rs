@@ -280,6 +280,8 @@ struct Head {
     stop_request: bool,
     /// Pass through the loop at `current`, from 1.
     pass: u32,
+    /// Jumps made so far, of any kind.
+    jumps: u32,
 }
 
 impl Head {
@@ -304,6 +306,7 @@ impl Head {
             exit_last: false,
             stop_request: false,
             pass: 1,
+            jumps: 0,
         };
         head.enter_loop(&p.loops);
         head
@@ -408,7 +411,26 @@ impl Head {
         }
     }
 
+    /// The same for two places that playback simply runs between: no jump
+    /// was made and no loop left since.
+    fn section(&self) -> (u32, usize) {
+        (self.jumps, self.current)
+    }
+
+    /// Back to the place `heard`, with loops and marks as they are now; false
+    /// if playback did not simply run from there.
+    fn step_back(&mut self, heard: Heard) -> bool {
+        let ran = heard.section == self.section() && heard.pos <= self.pos;
+        if !ran || heard.gap.is_some() || self.gap.is_some() || self.layer.is_some() {
+            return false;
+        }
+        self.pos = heard.pos;
+        (self.tail, self.rise) = (None, None);
+        true
+    }
+
     fn jump(&mut self, to: usize, crossfade: u32) {
+        self.jumps = self.jumps.wrapping_add(1);
         // A pass playing on under this one fades out with the crossfade.
         if let Some(layer) = self.layer.as_mut()
             && layer.full > 0
@@ -435,6 +457,7 @@ impl Head {
         if layer.is_some() {
             self.layer = layer;
         }
+        self.jumps = self.jumps.wrapping_add(1);
         self.gap = None;
         self.rise = (self.crossfade > 0).then_some((0, self.crossfade));
         self.pos = l.start;
@@ -666,8 +689,11 @@ struct Switch {
     behind: i64,
     /// Blend frames left once lined up (`None` before).
     fade_left: Option<u32>,
-    /// Nothing was heard yet (the voice starts on the stretcher).
+    /// Nothing is heard: the voice starts on the stretcher, or is paused.
     from_silence: bool,
+    /// What lies before the position is the stretcher's pre-roll, so the
+    /// first frames are those of a voice that played on.
+    history: bool,
 }
 
 /// A move of rate and pitch.
@@ -703,6 +729,9 @@ pub(crate) struct Voice {
     base_rate: f64,
     /// A move waiting for the switch to the stretcher.
     pending: Option<SpeedMove>,
+    /// Rate or pitch were set while paused: what the stretcher holds is still
+    /// of the old ones.
+    outdated: bool,
     /// The pool was empty when a stretcher was needed (reported once).
     no_stretcher: bool,
     /// Output frames this voice has produced (pauses left out).
@@ -800,6 +829,7 @@ impl Voice {
             speed_held: false,
             base_rate: 1.0,
             pending: None,
+            outdated: false,
             no_stretcher: false,
             clock: 0,
             origin: 0,
@@ -839,7 +869,7 @@ impl Voice {
         };
         if pitch != rate {
             match pool.pop() {
-                Some(unit) => voice.begin_switch(unit, true),
+                Some(unit) => voice.begin_switch(unit, true, false),
                 None => {
                     voice.no_stretcher = true;
                     voice.pitch = Ramp::constant(rate);
@@ -864,8 +894,9 @@ impl Voice {
         }
     }
 
-    /// Starts the way over to the stretcher from where the voice is now.
-    fn begin_switch(&mut self, mut unit: StretchUnit, from_silence: bool) {
+    /// Starts the way over to the stretcher from where the voice is now (see
+    /// [`Switch`] for `from_silence` and `history`).
+    fn begin_switch(&mut self, mut unit: StretchUnit, from_silence: bool, history: bool) {
         // The resampler (if any) keeps its rate; the stretcher does the rest.
         self.base_rate = if self.feed.resampled { self.rate.value() as f64 } else { 1.0 };
         let freeze = |r: &mut Ramp| *r = Ramp::constant(r.value());
@@ -879,8 +910,8 @@ impl Voice {
         unit.carry = 0.0;
         unit.used = BLOCK;
         unit.clear(self.feed.head.exit_total);
-        if !from_silence {
-            // What was heard before, straight from the file, as pre-roll.
+        if history {
+            // What was heard before, straight from the file.
             let at = self.feed.position();
             let n = unit.history_frames();
             for i in 0..n {
@@ -896,7 +927,8 @@ impl Voice {
         self.produced = 0;
         self.end_heard_at = None;
         self.heard = None;
-        self.switch = Some(Switch { feed: self.feed, behind, fade_left: None, from_silence });
+        self.outdated = false;
+        self.switch = Some(Switch { feed: self.feed, behind, fade_left: None, from_silence, history });
         self.stretch = Some(unit);
     }
 
@@ -905,7 +937,38 @@ impl Voice {
         if let Some(sw) = self.switch.take()
             && let Some(unit) = self.stretch.take()
         {
-            self.begin_switch(unit, sw.from_silence);
+            self.begin_switch(unit, sw.from_silence, !sw.from_silence);
+        }
+    }
+
+    /// Paused and blended out: nothing is heard until a resume.
+    fn silent(&self) -> bool {
+        self.paused && self.hold.is_done()
+    }
+
+    /// Takes over a rate and pitch set while paused once the voice is silent:
+    /// the stretcher starts afresh with them where the voice stands, so they
+    /// hold from the first frame heard after the resume.
+    fn take_over_speed(&mut self) {
+        // (A pre-roll from silence would end a fade to a stop at once.)
+        if !self.silent() || self.stopping || self.stop_after_ramp {
+            return;
+        }
+        if let Some(m) = self.pending.filter(|m| m.frames == 0)
+            && let Some(sw) = self.switch.take()
+            && let Some(unit) = self.stretch.take()
+        {
+            self.pending = None;
+            self.start_speed(m);
+            self.begin_switch(unit, true, sw.history);
+        } else if std::mem::take(&mut self.outdated)
+            // The feed is ahead of what is heard; across a jump it plays out.
+            && let Some(heard) = self.heard_now()
+            && self.feed.head.step_back(heard)
+            && let Some(unit) = self.stretch.take()
+        {
+            self.feed.resampler.restart();
+            self.begin_switch(unit, true, true);
         }
     }
 
@@ -1037,7 +1100,8 @@ impl Voice {
 
     /// Moves rate and pitch over `frames`. A pitch apart from the rate needs
     /// a stretcher from `pool`; the move then starts once the voice is heard
-    /// through it. Without one left, rate and pitch move together.
+    /// through it, on a paused voice at once (see [`Voice::take_over_speed`]).
+    /// Without one left, rate and pitch move together.
     pub(crate) fn set_speed(
         &mut self,
         rate: f32,
@@ -1059,7 +1123,7 @@ impl Voice {
         }
         if self.path != Path::Stretched && m.pitch != m.rate {
             if let Some(unit) = pool.pop() {
-                self.begin_switch(unit, false);
+                self.begin_switch(unit, false, true);
                 self.pending = Some(m);
                 return;
             }
@@ -1069,6 +1133,7 @@ impl Voice {
         if self.path == Path::Direct && (m.rate != 1.0 || self.rate.value() != 1.0) {
             self.resample();
         }
+        self.outdated = self.path == Path::Stretched && self.paused;
         self.start_speed(m);
     }
 
@@ -1136,7 +1201,7 @@ impl Voice {
         if self.stopping {
             return;
         }
-        self.paused = false;
+        (self.paused, self.outdated) = (false, false);
         self.hold.start(1.0, frames, Curve::Linear);
     }
 
@@ -1248,7 +1313,7 @@ impl Voice {
         // Nothing is heard: what was computed ahead from the old position
         // (the lookahead, the stretcher's content) is dropped, so the voice
         // stands at `to` now and plays on from there.
-        let silent = self.paused && self.hold.is_done();
+        let silent = self.silent();
         if silent {
             self.feed.resampler.restart();
         } else {
@@ -1263,7 +1328,7 @@ impl Voice {
                 // Exits made before the seek but not heard yet: better early than never.
                 self.deliver_pending_until(i64::MAX);
                 if let Some(unit) = self.stretch.take() {
-                    self.begin_switch(unit, true);
+                    self.begin_switch(unit, true, false);
                 }
             }
         }
@@ -1327,7 +1392,12 @@ impl Voice {
         unit.carry += BLOCK as f64 * stretch_rate;
         let take = (unit.carry as usize).min(unit.input_frames());
         unit.carry -= take as f64;
-        let from = Heard { pos: feed.position(), pass: feed.head.loop_pass(&self.loops), gap: feed.head.gap };
+        let from = Heard {
+            pos: feed.position(),
+            pass: feed.head.loop_pass(&self.loops),
+            gap: feed.head.gap,
+            section: feed.head.section(),
+        };
         let mut ended = None;
         for i in 0..take {
             let (l, r) = match feed.pull(&self.buffer, &self.loops, table, base) {
@@ -1441,6 +1511,7 @@ impl Voice {
             self.report_position();
             return;
         }
+        self.take_over_speed();
         if self.starting() {
             if self.stopping || self.stop_after_ramp {
                 self.finished = true;

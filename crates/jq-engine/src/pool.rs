@@ -17,6 +17,8 @@ pub(crate) struct Heard {
     pub(crate) pass: Option<LoopPass>,
     /// File frames left of the silence between two passes.
     pub(crate) gap: Option<usize>,
+    /// Between which jumps the head was (see `Head::section`).
+    pub(crate) section: (u32, usize),
 }
 
 pub(crate) struct StretchUnit {
@@ -63,7 +65,7 @@ impl StretchUnit {
             carry: 0.0,
             pending: Vec::with_capacity(PENDING),
             queued: 0,
-            trail: vec![(i64::MAX, Heard { pos: 0, pass: None, gap: None }); TRAIL],
+            trail: vec![(i64::MAX, Heard { pos: 0, pass: None, gap: None, section: (0, 0) }); TRAIL],
             noted: 0,
             heard: None,
         }

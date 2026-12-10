@@ -1941,6 +1941,99 @@ fn a_paused_stretched_voice_goes_on_where_it_stood() {
     assert!(level > 0.3, "{level}");
 }
 
+/// Plays `p` for a while, pauses it, sets `rate` and `pitch`, and resumes it
+/// half a second later: where it stood and its left channel from then on.
+/// `during_blend`: set while the pause still blends out.
+fn changed_while_paused(p: VoiceParams, rate: f32, pitch: f32, during_blend: bool) -> (usize, Vec<f32>) {
+    let (mut ctl, mut mix) = engine(EngineConfig {
+        stretchers: 1,
+        prime_ratio: 16,
+        report_rate_hz: 1000,
+        ..EngineConfig::new(HZ, 2)
+    });
+    let id = ctl.play(p).unwrap();
+    left(&mut mix, 256 * 60);
+    ctl.pause(id).unwrap();
+    if !during_blend {
+        left(&mut mix, 256 * 8);
+    }
+    ctl.speed_to(id, rate, pitch, Duration::from_secs(5), Curve::Linear).unwrap();
+    left(&mut mix, 256 * 8);
+    let _: Vec<_> = ctl.poll_events().collect();
+    for _ in 0..86 {
+        assert!(left(&mut mix, 256).iter().all(|&s| s == 0.0), "silent while paused");
+    }
+    let reports: Vec<(usize, f32, f32)> = ctl
+        .poll_events()
+        .filter_map(|e| match e {
+            Event::Position { frame, rate, pitch, .. } => Some((frame, rate, pitch)),
+            _ => None,
+        })
+        .collect();
+    let (frame, ..) = reports[0];
+    assert!(reports.iter().all(|&r| r == (frame, rate, pitch)), "set at once, and stands: {reports:?}");
+    ctl.resume(id).unwrap();
+    let mut got = Vec::new();
+    for _ in 0..40 {
+        got.extend(left(&mut mix, 256));
+    }
+    (frame, got)
+}
+
+#[test]
+fn speed_set_while_paused_holds_from_the_first_frame_after_the_resume() {
+    // Played straight, as varispeed and through the stretcher before.
+    for (rate, pitch) in [(1.0, 1.0), (0.8, 0.8), (0.8, 1.0)] {
+        for during_blend in [false, true] {
+            let mut p = VoiceParams::new(sine_buffer(500.0, 3.0));
+            (p.rate, p.pitch) = (rate, pitch);
+            let (_, got) = changed_while_paused(p, 1.0, 2.0, during_blend);
+            let what = format!("from {rate}, {pitch}, during the blend: {during_blend}");
+            for (i, w) in got[960..].as_chunks::<960>().0.iter().enumerate() {
+                let hz = frequency_of(w);
+                assert!((hz - 1000.0).abs() < 30.0, "{what}: {hz} Hz in window {i}");
+                let level = rms(w) / (0.5 / 2f32.sqrt());
+                assert!(level.log10().abs() * 20.0 < 1.5, "{what}: level {level} in window {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn speed_set_while_paused_goes_on_at_the_frame_it_stood_at() {
+    for (rate, pitch) in [(1.0, 1.0), (1.0, 0.9)] {
+        let mut p = VoiceParams::new(sine_buffer(300.0, 3.0));
+        (p.rate, p.pitch) = (rate, pitch);
+        let (frame, got) = changed_while_paused(p, 1.0, 1.0001, false);
+        let expected = |n: usize| (std::f32::consts::TAU * 300.0 * n as f32 / HZ as f32).sin() * 0.5;
+        for at in (960..got.len() - 960).step_by(960) {
+            let diff: Vec<f32> = (at..at + 960).map(|n| got[n] - expected(frame + n)).collect();
+            assert!(rms(&diff) < 0.05, "from {rate}, {pitch}: {} at {at}", rms(&diff));
+        }
+    }
+}
+
+#[test]
+fn speed_set_while_paused_near_a_loop_end_keeps_the_passes() {
+    // Three passes of a second, paused around the end of the first: what the
+    // stretcher is fed has jumped back before that is heard.
+    for pause_after in (HZ as usize - 12_000..HZ as usize + 6_000).step_by(1500) {
+        let (mut ctl, mut mix) = setup_hz(1);
+        let mut p = counted_at(sine_buffer(300.0, 1.0), 3, 1.0, 0.9);
+        p.loop_crossfade_frames = 480;
+        let id = ctl.play(p).unwrap();
+        left(&mut mix, pause_after);
+        ctl.pause(id).unwrap();
+        left(&mut mix, 2400);
+        ctl.speed_to(id, 1.0, 1.1, Duration::ZERO, Curve::Linear).unwrap();
+        left(&mut mix, 2400);
+        ctl.resume(id).unwrap();
+        let (_, end) = render_until_finished(&mut ctl, &mut mix, 4 * HZ as usize);
+        let end = pause_after + end.unwrap();
+        assert!(end.abs_diff(3 * HZ as usize) < 1500, "paused after {pause_after}: {end}");
+    }
+}
+
 /// The left channel as (fractional) frame indices of [`ramp_buffer`].
 fn played_at(mixer: &mut Mixer, frames: usize) -> Vec<f32> {
     left(mixer, frames).iter().map(|s| s * 1000.0).collect()
@@ -2223,7 +2316,8 @@ fn the_audio_thread_never_allocates() {
     let varispeed = ctl.play(p3).unwrap();
     let mut total = process(&mut mix, 40);
     // Direct over to varispeed, varispeed over to the stretcher (no free
-    // one left: plays on varispeed), moves, seeks, exits, pause.
+    // one left: plays on varispeed), moves, seeks, exits, pause, a change
+    // during it.
     ctl.speed_to(direct, 0.9, 0.9, Duration::from_millis(100), Curve::SCurve).unwrap();
     ctl.speed_to(varispeed, 1.1, 1.0, Duration::from_millis(100), Curve::Linear).unwrap();
     ctl.speed_to(stretched, 1.2, 0.8, Duration::from_millis(300), Curve::Linear).unwrap();
@@ -2231,7 +2325,9 @@ fn the_audio_thread_never_allocates() {
     ctl.seek(stretched, 5000, 480).unwrap();
     ctl.exit_loop(direct, LoopExit::AtLoopEnd, false, false).unwrap();
     ctl.pause(varispeed).unwrap();
-    total += process(&mut mix, 40);
+    total += process(&mut mix, 20);
+    ctl.speed_to(varispeed, 1.1, 0.9, Duration::ZERO, Curve::Linear).unwrap();
+    total += process(&mut mix, 20);
     ctl.resume(varispeed).unwrap();
     ctl.freeze(varispeed, Held::Speed).unwrap();
     ctl.exit_loop(stretched, LoopExit::Immediate { crossfade_frames: 480 }, true, true).unwrap();

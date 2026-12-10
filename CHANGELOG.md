@@ -77,6 +77,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A long cue set to loop no longer stops at the end of its first pass with some files.
 - Jumping within a long cue that is still loading no longer leaves it silent for up to two seconds.
 - A long file on a network or removable drive plays on once the drive is back after a short interruption.
+- A rate or pitch changed on a paused cue that keeps its pitch or is transposed now takes effect at once: the new
+  value is shown during the pause, and the cue no longer starts again with a moment of the old speed or pitch.
 - Pausing a rate cue right after its start now also holds the rate when the cue it changes has to switch to
   keeping its pitch first.
 - A group no longer goes on to its next cue while a cue inside it still waits for its time after the one before,
