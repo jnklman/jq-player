@@ -84,7 +84,7 @@ pub enum EditOp {
         group: Option<CueId>,
     },
     /// Adds a control cue (start/stop, pause, volume, pan, position, loop
-    /// exit, reset, stopwatch); without targets it acts on the entry before it.
+    /// exit, reset, stopwatch); without targets it acts on the nearest sound, playlist or group with one before it.
     AddControl {
         kind: ControlKind,
         index: Option<usize>,

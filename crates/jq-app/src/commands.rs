@@ -283,7 +283,7 @@ pub enum Add {
 }
 
 /// Adds a cue after the selected one (or at the end), selects it and shows it. A control cue acts on the selected cues
-/// if several are, else on the entry before it.
+/// if several are, else on the nearest one before it with sound.
 pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
     if let Some(index) = place_after_selection(store) {
         add_at(store, what, index, cx);

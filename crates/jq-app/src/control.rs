@@ -149,8 +149,8 @@ pub enum TargetMode {
     Output,
 }
 
-/// The ways a control cue can pick its targets: a start cue (a start/stop cue that starts) only the previous entry or
-/// chosen cues, which it can start; every other one also all running cues or those on an output.
+/// The ways a control cue can pick its targets: a start cue (a start/stop cue that starts) only the previous cue
+/// with sound or chosen cues, which it can start; every other one also all running cues or those on an output.
 pub fn target_modes(kind: &CueKind) -> Vec<TargetMode> {
     if starts(kind) {
         vec![TargetMode::Previous, TargetMode::Cues]
@@ -529,7 +529,7 @@ mod tests {
         assert!(control_status(&show, &cues[2], true).unwrap().bad, "its target is gone");
     }
 
-    /// A start cue can only start the previous entry or chosen cues; a stop cue also stops all or those on an output.
+    /// A start cue can only start the previous cue or chosen cues; a stop cue also stops all or those on an output.
     #[test]
     fn only_a_start_needs_chosen_cues() {
         let start_stop = |action| {
