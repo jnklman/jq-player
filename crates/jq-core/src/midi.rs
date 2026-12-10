@@ -70,20 +70,29 @@ pub fn bound(bindings: &[MidiBinding], trigger: MidiTrigger) -> Option<ControlAc
 }
 
 /// What a MIDI event does: a globally bound control only its action (when
-/// pressed), any other starts the main-list cues with that trigger, and
-/// releasing it fires the release trigger of those that have one.
+/// pressed), any other starts the cues and presses the buttons with that
+/// trigger and opens the soundboard page that has it; releasing it fires the
+/// release trigger of the cues that have one.
 pub fn actions(show: &Show, bindings: &[MidiBinding], event: MidiEvent) -> Vec<Action> {
     if let Some(action) = bound(bindings, event.trigger) {
         return if event.pressed { action.action(None).into_iter().collect() } else { Vec::new() };
     }
-    show.cues
+    let mut started = std::collections::HashSet::new();
+    let cues = show
+        .triggers()
+        .filter(|trigger| trigger.midi == Some(event.trigger))
+        // A cue with the trigger and a button that starts it: once.
+        .filter(|trigger| started.insert(trigger.cue.id))
+        .filter_map(|trigger| match event.pressed {
+            true => Some(Action::StartCue(trigger.cue.id)),
+            false => trigger.cue.release_trigger.then_some(Action::ReleaseCue(trigger.cue.id)),
+        });
+    let pages = show
+        .soundboard
         .iter()
-        .filter(|c| c.midi_trigger == Some(event.trigger))
-        .filter_map(|c| match event.pressed {
-            true => Some(Action::StartCue(c.id)),
-            false => c.release_trigger.then_some(Action::ReleaseCue(c.id)),
-        })
-        .collect()
+        .filter(|page| event.pressed && page.midi_trigger == Some(event.trigger))
+        .map(|page| Action::OpenPage(page.id));
+    cues.chain(pages).collect()
 }
 
 /// Binds `trigger` to `action`, replacing the action's previous binding and

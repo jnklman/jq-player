@@ -410,6 +410,8 @@ export type ControlAction =
   | 'toggle_pause_all'
   | 'playhead_next'
   | 'playhead_prev'
+  | 'page_next'
+  | 'page_prev'
   | 'stop_preview'
   | 'preview'
   | 'toggle_pause_cue'

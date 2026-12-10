@@ -336,6 +336,8 @@ action.resume_all = RESUME ALL
 action.toggle_pause_all = Toggle pause all
 action.playhead_next = Playhead forward
 action.playhead_prev = Playhead back
+action.page_next = Next soundboard page
+action.page_prev = Previous soundboard page
 action.stop_preview = Stop preview
 action.preview = Preview
 action.toggle_pause_cue = Toggle pause
@@ -1920,3 +1922,6 @@ save_preset.field.cue = Cue
 save_preset.field.list = Cue list
 save_preset.field.duration = Duration
 save_preset.field.level = Level
+
+# Soundboard
+board.title = Soundboard

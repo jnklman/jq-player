@@ -22,7 +22,7 @@ pub struct ActionGroup {
 use ControlAction as A;
 
 /// The global actions in the table's groups, in order.
-pub const ACTION_GROUPS: [ActionGroup; 8] = [
+pub const ACTION_GROUPS: [ActionGroup; 9] = [
     ActionGroup {
         id: "flow",
         title: "actions.group.flow",
@@ -43,6 +43,13 @@ pub const ACTION_GROUPS: [ActionGroup; 8] = [
         scope: None,
         keywords: None,
         actions: &[A::PlayheadNext, A::PlayheadPrev],
+    },
+    ActionGroup {
+        id: "board",
+        title: "board.title",
+        scope: None,
+        keywords: None,
+        actions: &[A::PageNext, A::PagePrev],
     },
     ActionGroup {
         id: "preview",
@@ -214,7 +221,7 @@ mod tests {
     #[test]
     fn every_action_is_in_one_group() {
         let grouped: Vec<_> = ACTION_GROUPS.iter().flat_map(|group| group.actions.iter()).collect();
-        assert_eq!(grouped.len(), 27);
+        assert_eq!(grouped.len(), 29);
         for (i, action) in grouped.iter().enumerate() {
             assert!(!grouped[i + 1..].contains(action), "{action:?} twice");
         }

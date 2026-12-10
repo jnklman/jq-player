@@ -336,6 +336,8 @@ action.resume_all = RESUME ALL
 action.toggle_pause_all = Pause alle umschalten
 action.playhead_next = Playhead vor
 action.playhead_prev = Playhead zurück
+action.page_next = Nächste Soundboard-Seite
+action.page_prev = Vorherige Soundboard-Seite
 action.stop_preview = Vorhören stoppen
 action.preview = Vorhören
 action.toggle_pause_cue = Pause umschalten
@@ -1918,3 +1920,6 @@ save_preset.field.cue = Cue
 save_preset.field.list = Cue-Liste
 save_preset.field.duration = Dauer
 save_preset.field.level = Pegel
+
+# Soundboard
+board.title = Soundboard

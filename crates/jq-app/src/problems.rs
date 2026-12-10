@@ -58,6 +58,8 @@ pub fn action_name(action: ControlAction) -> String {
         C::TogglePauseAll => t!("action.toggle_pause_all"),
         C::PlayheadNext => t!("action.playhead_next"),
         C::PlayheadPrev => t!("action.playhead_prev"),
+        C::PageNext => t!("action.page_next"),
+        C::PagePrev => t!("action.page_prev"),
         C::StopPreview => t!("action.stop_preview"),
         C::Preview => t!("action.preview"),
         C::TogglePauseCue => t!("action.toggle_pause_cue"),

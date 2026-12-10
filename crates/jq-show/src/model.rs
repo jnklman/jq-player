@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::board::BoardPage;
+
 pub const FORMAT: &str = "jqshow";
 /// Version of the show file, raised when a minor or major release adds
 /// something that programs before it would lose on saving; what a patch
@@ -17,9 +19,9 @@ pub const VERSION: u32 = 3;
 /// - 2: delay between loop passes, links to library presets and device
 ///   templates, the reading of cue numbers (these came while the version was
 ///   still 1, in 0.4 to 0.6), a next cue some time after the end.
-/// - 3: cues kept loaded.
+/// - 3: cues kept loaded, the soundboard.
 fn needed_version(show: &Show) -> u32 {
-    if show.all().iter().any(|cue| cue.keep_loaded) {
+    if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded) {
         3
     } else if show.numbering != Numbering::default()
         || show.devices.iter().any(|device| device.template.is_some())
@@ -116,6 +118,9 @@ pub struct Show {
     pub stopwatches: Vec<Stopwatch>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub cues: Vec<Cue>,
+    /// The pages of the soundboard; their buttons' own cues are in no list.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub soundboard: Vec<BoardPage>,
 }
 
 /// Volume that is silence whatever the limits (the bottom of a fader).
@@ -170,7 +175,7 @@ impl Show {
     /// silences stays so when it goes down again later.
     pub fn clamp_levels(&mut self, old: LevelLimits, new: LevelLimits) -> LevelChanges {
         let mut changes = LevelChanges::default();
-        for (id, db) in self.cues.iter_mut().flat_map(Cue::levels_mut) {
+        for (id, db) in self.roots_mut().flat_map(Cue::levels_mut) {
             if *db > new.max_db {
                 *db = new.max_db;
                 changes.capped.push(id);
@@ -271,6 +276,7 @@ impl Default for Show {
             devices: Vec::new(),
             stopwatches: Vec::new(),
             cues: Vec::new(),
+            soundboard: Vec::new(),
         }
     }
 }
@@ -320,7 +326,7 @@ impl Show {
     /// file) and everything inside it new ids: looked up by its id, only the
     /// first would ever be found. References from elsewhere mean the first.
     pub(crate) fn separate_ids(&mut self) {
-        fn walk(cues: &mut [Cue], seen: &mut HashSet<CueId>) {
+        fn walk<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, seen: &mut HashSet<CueId>) {
             for c in cues {
                 if seen.contains(&c.id) {
                     c.renew_ids();
@@ -331,21 +337,21 @@ impl Show {
                 }
             }
         }
-        walk(&mut self.cues, &mut HashSet::new());
+        walk(self.roots_mut(), &mut HashSet::new());
     }
 
-    /// The cue with `id`, also inside groups.
+    /// The cue with `id`, also inside groups and on the soundboard.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
-        find(&self.cues, id)
+        find(self.roots(), id)
     }
 
     pub fn cue_mut(&mut self, id: CueId) -> Option<&mut Cue> {
-        find_mut(&mut self.cues, id)
+        find_mut(self.roots_mut(), id)
     }
 
-    /// Every cue, groups' cues included (each group before its cues).
+    /// Every cue, the soundboard's (after the list's) and groups' cues included (each group before its cues).
     pub fn all(&self) -> Vec<&Cue> {
-        fn walk<'a>(cues: &'a [Cue], out: &mut Vec<&'a Cue>) {
+        fn walk<'a>(cues: impl IntoIterator<Item = &'a Cue>, out: &mut Vec<&'a Cue>) {
             for c in cues {
                 out.push(c);
                 if let CueKind::Group(g) = &c.kind {
@@ -354,7 +360,7 @@ impl Show {
             }
         }
         let mut out = Vec::new();
-        walk(&self.cues, &mut out);
+        walk(self.roots(), &mut out);
         out
     }
 
@@ -363,13 +369,21 @@ impl Show {
         self.cues.iter().position(|c| c.id == id)
     }
 
-    /// The list holding cue `id`: the show's or a group's.
-    pub fn siblings(&self, id: CueId) -> Option<&Vec<Cue>> {
+    /// The list holding cue `id`: the show's or a group's; a button's own cue is alone.
+    pub fn siblings(&self, id: CueId) -> Option<&[Cue]> {
         siblings(&self.cues, id)
+            .or_else(|| self.board_cues().find_map(|cue| siblings(std::slice::from_ref(cue), id)))
     }
 
+    /// The list holding cue `id`, to be changed; none for a button's own cue.
     pub(crate) fn siblings_mut(&mut self, id: CueId) -> Option<&mut Vec<Cue>> {
-        siblings_mut(&mut self.cues, id)
+        if self.cues.iter().any(|c| c.id == id) {
+            return Some(&mut self.cues);
+        }
+        self.roots_mut().find_map(|c| match &mut c.kind {
+            CueKind::Group(g) => siblings_mut(&mut g.cues, id),
+            _ => None,
+        })
     }
 
     /// The cue that `advance` starts after `id`: its next sibling, past
@@ -409,14 +423,14 @@ impl Show {
 
     /// The group directly containing `id`.
     pub fn parent(&self, id: CueId) -> Option<&Cue> {
-        fn walk(cues: &[Cue], id: CueId) -> Option<&Cue> {
-            cues.iter().find_map(|c| match &c.kind {
+        fn walk<'a>(cues: impl IntoIterator<Item = &'a Cue>, id: CueId) -> Option<&'a Cue> {
+            cues.into_iter().find_map(|c| match &c.kind {
                 CueKind::Group(g) if g.cues.iter().any(|k| k.id == id) => Some(c),
                 CueKind::Group(g) => walk(&g.cues, id),
                 _ => None,
             })
         }
-        walk(&self.cues, id)
+        walk(self.roots(), id)
     }
 
     /// The other cues linked with `id`, in list order.
@@ -495,15 +509,15 @@ impl Show {
     }
 }
 
-fn find(cues: &[Cue], id: CueId) -> Option<&Cue> {
-    cues.iter().find_map(|c| match &c.kind {
+fn find<'a>(cues: impl IntoIterator<Item = &'a Cue>, id: CueId) -> Option<&'a Cue> {
+    cues.into_iter().find_map(|c| match &c.kind {
         _ if c.id == id => Some(c),
         CueKind::Group(g) => find(&g.cues, id),
         _ => None,
     })
 }
 
-fn find_mut(cues: &mut [Cue], id: CueId) -> Option<&mut Cue> {
+fn find_mut<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, id: CueId) -> Option<&'a mut Cue> {
     for c in cues {
         if c.id == id {
             return Some(c);
@@ -517,7 +531,7 @@ fn find_mut(cues: &mut [Cue], id: CueId) -> Option<&mut Cue> {
     None
 }
 
-fn siblings(cues: &Vec<Cue>, id: CueId) -> Option<&Vec<Cue>> {
+fn siblings(cues: &[Cue], id: CueId) -> Option<&[Cue]> {
     if cues.iter().any(|c| c.id == id) {
         return Some(cues);
     }
@@ -725,18 +739,20 @@ impl Cue {
     /// references between them follow. Links are dropped: a copy is not
     /// an instance unless made one.
     pub fn renew_ids(&mut self) {
-        fn assign(c: &mut Cue, map: &mut HashMap<CueId, CueId>) {
-            let new = CueId::new();
-            map.insert(c.id, new);
-            c.id = new;
-            c.link = None;
-            if let CueKind::Group(g) = &mut c.kind {
-                g.cues.iter_mut().for_each(|k| assign(k, map));
-            }
-        }
         let mut map = HashMap::new();
-        assign(self, &mut map);
+        self.assign_new_ids(&mut map);
         self.remap_references(&map);
+    }
+
+    /// [`Cue::renew_ids`] but for the references, which are to be changed by `map` (old to new) once all are known.
+    pub(crate) fn assign_new_ids(&mut self, map: &mut HashMap<CueId, CueId>) {
+        let new = CueId::new();
+        map.insert(self.id, new);
+        self.id = new;
+        self.link = None;
+        if let CueKind::Group(g) = &mut self.kind {
+            g.cues.iter_mut().for_each(|k| k.assign_new_ids(map));
+        }
     }
 
     /// Puts this cue in the place of `old`: it takes its id, number and link,
@@ -759,7 +775,7 @@ impl Cue {
 
     /// References of this cue and everything inside it to the ids in `map`
     /// point at the ids they map to.
-    fn remap_references(&mut self, map: &HashMap<CueId, CueId>) {
+    pub(crate) fn remap_references(&mut self, map: &HashMap<CueId, CueId>) {
         if let AdvanceAt::LoopExit { of: Some(of) } = &mut self.advance.at {
             *of = *map.get(of).unwrap_or(of);
         }
@@ -1833,7 +1849,7 @@ pub(crate) fn show_file_json(show: &Show) -> Vec<u8> {
 
 /// For fields with `#[serde(default)]`; each must match what reading a
 /// missing field gives, or a saved show would load changed.
-fn omit_in_file<T: Default + PartialEq>(value: &T) -> bool {
+pub(crate) fn omit_in_file<T: Default + PartialEq>(value: &T) -> bool {
     WRITING_FILE.get() && *value == T::default()
 }
 

@@ -23,6 +23,9 @@ pub enum ControlAction {
     TogglePauseAll,
     PlayheadNext,
     PlayheadPrev,
+    /// Turns the soundboard's page.
+    PageNext,
+    PagePrev,
     StopPreview,
     // On the selected cue (keys only):
     Preview,
@@ -67,6 +70,8 @@ impl ControlAction {
             C::TogglePauseAll => Action::TogglePauseAll,
             C::PlayheadNext => Action::PlayheadNext,
             C::PlayheadPrev => Action::PlayheadPrev,
+            C::PageNext => Action::PageNext,
+            C::PagePrev => Action::PagePrev,
             C::StopPreview => Action::StopPreview,
             C::FocusGoto => return None,
             on_cue => {
@@ -270,7 +275,7 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 27] = {
+    const ALL: [ControlAction; 29] = {
         use ControlAction as C;
         [
             C::Go,
@@ -282,6 +287,8 @@ mod tests {
             C::TogglePauseAll,
             C::PlayheadNext,
             C::PlayheadPrev,
+            C::PageNext,
+            C::PagePrev,
             C::StopPreview,
             C::Preview,
             C::TogglePauseCue,

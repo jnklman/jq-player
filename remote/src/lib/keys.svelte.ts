@@ -146,6 +146,8 @@ export const ACTION_NAMES = labels<ControlAction>({
   toggle_pause_all: 'action.toggle_pause_all',
   playhead_next: 'action.playhead_next',
   playhead_prev: 'action.playhead_prev',
+  page_next: 'action.page_next',
+  page_prev: 'action.page_prev',
   stop_preview: 'action.stop_preview',
   preview: 'action.preview',
   toggle_pause_cue: 'action.toggle_pause_cue',

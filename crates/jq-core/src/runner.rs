@@ -13,9 +13,9 @@ use jq_engine::{
 use jq_i18n::Detail;
 use jq_show::{
     AdvanceAt, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode, LoopLevel, LoopMode,
-    OthersAction, OthersScope, PanCurve, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB,
-    SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch, StopwatchAction, Targets, VolumeAction,
-    VolumeCue,
+    OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat,
+    SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch, StopwatchAction, Targets,
+    VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -56,6 +56,9 @@ const MAX_SECS: f64 = 1e7;
 /// Go-to cues that start their target, one inside the other, before a
 /// chain counts as an endless loop and is broken off.
 const GOTO_DEPTH: u32 = 16;
+/// How long a soundboard page stays open before its buttons are loaded ahead
+/// of others, so leafing through the pages loads nothing.
+const PAGE_SETTLES: Duration = Duration::from_millis(300);
 /// A waiting time that ran out less than this long ago counts as noticed
 /// late: what follows counts from when it was due, so the delays of a long
 /// chain do not add up. After a longer stall it counts from now.
@@ -73,6 +76,14 @@ pub enum Action {
     Go,
     StopAll,
     FadeAll,
+    /// Fades out what the soundboard's buttons play of their own, over the FADE ALL time.
+    FadeBoard,
+    /// Stops what the soundboard's buttons play of their own at once, also what fades out or waits to start.
+    StopBoard,
+    /// Opens a page of the soundboard.
+    OpenPage(PageId),
+    PageNext,
+    PagePrev,
     /// Esc: fades everything out over the panic time; a second panic while
     /// that fade runs (or a panic time of 0) stops at once.
     Panic,
@@ -204,6 +215,8 @@ pub struct State {
     pub following: Vec<FollowState>,
     /// The show's stopwatches, in its order.
     pub stopwatches: Vec<StopwatchState>,
+    /// The soundboard's open page.
+    pub page: Option<PageId>,
 }
 
 /// In whole seconds, as shown: the state only changes (and goes out to the
@@ -753,6 +766,12 @@ pub struct Runner {
     preload: PreloadState,
     /// Index into the cue list; `None` = past the last cue.
     playhead: Option<usize>,
+    /// The soundboard's page opened last (see [`Runner::page`]).
+    page: Option<PageId>,
+    /// When it was turned to, until its buttons are loaded ahead ([`PAGE_SETTLES`]).
+    page_turned: Option<Instant>,
+    /// The buttons' own cues started so far, the latest first.
+    played: Vec<CueId>,
     active: Vec<Active>,
     timers: Vec<Timer>,
     fading: Vec<Fading>,
@@ -817,6 +836,9 @@ impl Runner {
             cache: BufferCache::new(loader, rate),
             starts: HashMap::new(),
             preload: PreloadState::default(),
+            page: None,
+            page_turned: None,
+            played: Vec::new(),
             active: Vec::new(),
             timers: Vec::new(),
             fading: Vec::new(),
@@ -1018,6 +1040,8 @@ impl Runner {
         (next.last_go, next.go_rejected, next.panic_until) =
             (self.last_go, self.go_rejected, self.panic_until);
         next.drawn = std::mem::take(&mut self.drawn);
+        next.page = self.page;
+        next.played = std::mem::take(&mut self.played);
         next.importing = std::mem::take(&mut self.importing);
         next.arm();
     }
@@ -1160,47 +1184,29 @@ impl Runner {
                     self.set_playhead(i);
                 }
             }
-            Action::FadeCue(id) => {
-                let hit = self.cue_hit(id);
-                let ids = self.hit_cues(&hit);
-                let stopped = self.still_going(&hit);
-                // Its post-wait ends with it: the operator broke off the chain.
-                self.drop_pending(&ids);
-                let fade_all = self.settings.fade_all;
-                // Voices already on their way out keep their fade: starting
-                // it anew from the current level would only drag it out.
-                let running = self.active.iter().any(|a| ids.contains(&a.cue));
-                // A playlist on its way to its next item ends with that fade instead.
-                let mut ended = false;
-                for a in self.active.iter_mut().filter(|a| ids.contains(&a.cue) && a.stopping && a.continues)
-                {
-                    a.end_items();
-                    ended = true;
-                }
-                let voices: Vec<_> = self
-                    .active
-                    .iter_mut()
-                    .filter(|a| ids.contains(&a.cue) && !a.stopping)
-                    .map(|a| {
-                        let d = secs(if a.fade_out > 0.0 { a.fade_out } else { fade_all });
-                        a.fade_to_stop(d, now);
-                        (cancel_follow(a), d)
-                    })
-                    .collect();
-                if running
-                    && voices.is_empty()
-                    && !ended
-                    && let Some(cue) = self.show.cue(id)
-                {
-                    self.notices.push(Notice::AlreadyFading { cue: CueName::of(cue) });
-                }
-                self.end_group_chains(&stopped, None);
-                for (v, d) in voices {
-                    let c = self.decibel(Shape::SlowTop);
-                    self.take_over(v, Held::Gain);
-                    self.send(|e| e.fade_out(v, d, c));
+            Action::FadeCue(id) => self.fade_cue(id, None, now),
+            Action::FadeBoard => {
+                let running = |cue: &&Cue| {
+                    let tree = self.with_descendants(cue.id);
+                    self.active.iter().any(|a| tree.contains(&a.cue) && !a.stopping)
+                        || self.timers.iter().any(|t| tree.contains(&t.cue))
+                };
+                let ids: Vec<CueId> = self.show.board_cues().filter(running).map(|cue| cue.id).collect();
+                for id in ids {
+                    self.fade_cue(id, Some(self.settings.fade_all), now);
                 }
             }
+            Action::StopBoard => {
+                let ids = self.show.board_cues().map(|cue| cue.id).collect();
+                self.stop_hit(&self.cues_hit(ids), None);
+            }
+            Action::OpenPage(page) => {
+                if self.show.page(page).is_some() {
+                    self.turn_page(page, now);
+                }
+            }
+            Action::PageNext => self.step_page(1, now),
+            Action::PagePrev => self.step_page(-1, now),
             Action::KeepCue(id) => self.keep(&self.with_descendants(id)),
             Action::JumpBack(id) => {
                 self.jump(id, now, self.settings.jump_back, |a, step| a.frame.saturating_sub(step));
@@ -1214,6 +1220,10 @@ impl Runner {
             }
             Action::NextItem(id) => self.skip_item(id, now),
             Action::StartCue(id) => {
+                if self.show.button_of(id).is_some() {
+                    self.played.retain(|played| *played != id);
+                    self.played.insert(0, id);
+                }
                 let go = self.new_go(id, true);
                 self.trigger(id, now, true, go);
             }
@@ -1458,6 +1468,10 @@ impl Runner {
         (self.firing, self.goto_depth) = (0, 0);
         if self.cache.poll() {
             // A file that failed to load may move arming on to the next item.
+            self.arm();
+        }
+        if self.page_turned.is_some_and(|at| now.saturating_duration_since(at) >= PAGE_SETTLES) {
+            self.page_turned = None;
             self.arm();
         }
         // Taken even when not reported, so they do not pile up.
@@ -1986,6 +2000,7 @@ impl Runner {
                 Repeat::Forever => Some(RepeatState { done: self.repeat_done, count: None }),
             }),
             following: self.following(now),
+            page: self.page(),
             stopwatches: self
                 .show
                 .stopwatches
@@ -3061,7 +3076,7 @@ impl Runner {
     /// of the group's own cues (`by`) is part of its course: it goes on.
     fn end_group_chains(&mut self, stopped: &[CueId], by: Option<CueId>) {
         /// The groups with what is inside them, inner ones first.
-        fn groups(cues: &[Cue], out: &mut Vec<(CueId, Vec<CueId>)>) {
+        fn groups<'a>(cues: impl IntoIterator<Item = &'a Cue>, out: &mut Vec<(CueId, Vec<CueId>)>) {
             for cue in cues {
                 if let CueKind::Group(g) = &cue.kind {
                     groups(&g.cues, out);
@@ -3073,7 +3088,7 @@ impl Runner {
             return;
         }
         let mut all = Vec::new();
-        groups(&self.show.cues, &mut all);
+        groups(self.show.roots(), &mut all);
         let plays_on = |a: &Active| !a.stopping || a.continues;
         for (group, inside) in all {
             if !inside.iter().any(|id| stopped.contains(id)) || by.is_some_and(|by| inside.contains(&by)) {
@@ -3694,6 +3709,71 @@ impl Runner {
         voices
     }
 
+    /// Fades one cue out and stops it, over `time` seconds or else its own fade-out time (FADE ALL time if 0).
+    fn fade_cue(&mut self, id: CueId, time: Option<f64>, now: Instant) {
+        let hit = self.cue_hit(id);
+        let ids = self.hit_cues(&hit);
+        let stopped = self.still_going(&hit);
+        // Its post-wait ends with it: the operator broke off the chain.
+        self.drop_pending(&ids);
+        let fade_all = self.settings.fade_all;
+        // Voices already on their way out keep their fade: starting
+        // it anew from the current level would only drag it out.
+        let running = self.active.iter().any(|a| ids.contains(&a.cue));
+        // A playlist on its way to its next item ends with that fade instead.
+        let mut ended = false;
+        for a in self.active.iter_mut().filter(|a| ids.contains(&a.cue) && a.stopping && a.continues) {
+            a.end_items();
+            ended = true;
+        }
+        let voices: Vec<_> = self
+            .active
+            .iter_mut()
+            .filter(|a| ids.contains(&a.cue) && !a.stopping)
+            .map(|a| {
+                let own = if a.fade_out > 0.0 { a.fade_out } else { fade_all };
+                let d = secs(time.unwrap_or(own));
+                a.fade_to_stop(d, now);
+                (cancel_follow(a), d)
+            })
+            .collect();
+        if running
+            && voices.is_empty()
+            && !ended
+            && let Some(cue) = self.show.cue(id)
+        {
+            self.notices.push(Notice::AlreadyFading { cue: CueName::of(cue) });
+        }
+        self.end_group_chains(&stopped, None);
+        for (v, d) in voices {
+            let c = self.decibel(Shape::SlowTop);
+            self.take_over(v, Held::Gain);
+            self.send(|e| e.fade_out(v, d, c));
+        }
+    }
+
+    /// The soundboard's open page: the first until another one is opened.
+    pub fn page(&self) -> Option<PageId> {
+        let open = self.page.filter(|page| self.show.page(*page).is_some());
+        open.or(self.show.soundboard.first().map(|page| page.id))
+    }
+
+    fn turn_page(&mut self, page: PageId, now: Instant) {
+        if self.page() != Some(page) {
+            self.page_turned = Some(now);
+        }
+        self.page = Some(page);
+    }
+
+    /// One page on or back; stops at the last and the first.
+    fn step_page(&mut self, step: isize, now: Instant) {
+        let pages = &self.show.soundboard;
+        let open = self.page();
+        let Some(index) = pages.iter().position(|page| Some(page.id) == open) else { return };
+        let to = index.saturating_add_signed(step).min(pages.len() - 1);
+        self.turn_page(pages[to].id, now);
+    }
+
     /// Clears pending pre-waits and auto-follows (STOP/FADE ALL).
     fn cancel_all(&mut self) {
         self.timers.clear();
@@ -3861,16 +3941,35 @@ impl Runner {
         Some((path, self.frame_at(start)))
     }
 
-    /// The cues that can be started at any time, whatever the playhead: those marked to be kept loaded, then those with
-    /// a hotkey or MIDI trigger; each with what it starts in turn. The first are the last to go when memory is short.
+    /// The cues that can be started at any time, whatever the playhead, each with what it starts in turn. The first are
+    /// the last to go when memory is short: those marked to be kept loaded, the buttons of the soundboard's open page,
+    /// what has a hotkey or MIDI trigger, the buttons played already (the latest first), all other buttons.
     fn standing_by(&self) -> Vec<CueId> {
-        let kept = self.show.all().into_iter().filter(|cue| cue.keep_loaded);
-        // Only those of the main list have triggers of their own.
-        let triggered =
-            self.show.cues.iter().filter(|cue| cue.hotkey.is_some() || cue.midi_trigger.is_some());
+        let show = &self.show;
+        let open = self.page();
+        let buttons = |open_page: bool| {
+            let pages = show.soundboard.iter().filter(move |page| (Some(page.id) == open) == open_page);
+            pages.flat_map(|page| &page.buttons).map(|button| button.cue_id())
+        };
+        let kept = show.all().into_iter().filter(|cue| cue.keep_loaded).map(|cue| cue.id);
+        let triggered = show.triggers().map(|trigger| trigger.cue.id);
+        let played = self.played.iter().copied().filter(|id| show.cue(*id).is_some());
         let mut seen = HashSet::new();
-        kept.chain(triggered)
-            .flat_map(|cue| ahead(&self.show, Some(cue.id), false))
+        kept.chain(buttons(true))
+            .chain(triggered)
+            .chain(played)
+            .chain(buttons(false))
+            .flat_map(|id| {
+                let mut started = ahead(show, Some(id), false);
+                // Where a go-to cue only moves the playhead, the next GO starts.
+                if let Some(CueKind::GoTo(goto)) = show.cue(id).map(|cue| &cue.kind)
+                    && !goto.start
+                    && let Some(target) = goto.target.filter(|target| show.index_of(*target).is_some())
+                {
+                    started.extend(ahead(show, Some(target), false));
+                }
+                started
+            })
             .filter(|id| seen.insert(*id))
             .collect()
     }

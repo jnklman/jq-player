@@ -216,6 +216,8 @@ fn read_show(path: &Path) -> Result<Show, ShowFileError> {
     let mut show: Show = serde_json::from_str(text).map_err(parse)?;
     show.version = VERSION;
     show.separate_ids();
+    show.mend_board();
+    show.settle_targets();
     Ok(show)
 }
 
@@ -264,6 +266,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
+    use crate::board::*;
     use crate::model::show_file_json;
     use crate::model::*;
     use crate::paths::tests::tempdir;
@@ -576,6 +579,21 @@ mod tests {
         show.cues[1].passes = Repeat::Forever;
         show.cues[0].second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
         show.cues[1].others = Some(OthersEffect { effect: OthersAction::Duck, ..Default::default() });
+        let mut page = BoardPage::new("Stings".into());
+        page.color = Some("#5b4a8a".into());
+        page.hotkey = Some(Chord::new("F2", "F2"));
+        page.midi_trigger = Some(MidiTrigger::Program { channel: 0, program: 1 });
+        let mut link = BoardButton::link(Cell::new(1, 2), show.cues[0].id);
+        link.content = ButtonContent::Link(ButtonLink {
+            label: Some("Rain".into()),
+            color: Some("#5b4a8a".into()),
+            hotkey: Some(Chord::new("F3", "F3")),
+            midi_trigger: Some(MidiTrigger::Program { channel: 0, program: 2 }),
+            ..ButtonLink::new(show.cues[0].id)
+        });
+        page.buttons =
+            vec![BoardButton::own(Cell::new(0, 0), Cue::new(CueKind::GoTo(GoToCue::default()))), link];
+        show.soundboard.push(page);
         show
     }
 
@@ -820,6 +838,7 @@ mod tests {
         };
         assert_eq!(with(&|show| show.devices = vec![device.clone()]), 2);
         assert_eq!(with(&|show| show.cues[0].keep_loaded = true), 3);
+        assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -828,6 +847,7 @@ mod tests {
 advance: at start_next
 args: float int string
 at: at of secs
+buttons: column cue id link row
 devices: host id name port template
 exit: level mode stop
 exit_loop: level mode stop targets
@@ -836,6 +856,7 @@ group: cues mode
 hotkey: alt code ctrl label shift
 items: fade_in file gain_db normalize_db
 level_limits: max_db min_db
+link: color cue hotkey label midi_trigger
 messages: address args channel command cue device kind list program
 midi: messages
 midi_trigger: channel kind program
@@ -850,8 +871,9 @@ rate: curve duration rate targets transpose
 reset: duration targets
 scene: advance color hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
 second_trigger: action exit
-show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked stopwatches version
+show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
 sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan start vamps volume_db
+soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action from targets
 stopwatch: action watch
 stopwatches: countdown id name
@@ -872,7 +894,7 @@ wait: duration
                 serde_json::Value::Object(map) => {
                     // Each kind of cue has fields of its own.
                     let kind = map.get("type").and_then(|kind| kind.as_str()).unwrap_or_default();
-                    let at = if at == "cues" { kind } else { at };
+                    let at = if matches!(at, "cues" | "cue") { kind } else { at };
                     for (key, value) in map {
                         found.entry(at.to_owned()).or_default().insert(key.clone());
                         collect(key, value, found);
