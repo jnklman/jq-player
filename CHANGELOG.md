@@ -34,6 +34,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Media on a drive or network share that was missing when the show was opened are found by themselves once it is back.
 - If an autosave, the list of the web remote's devices or the settings of the cue libraries cannot be read (damaged, or
   from a newer version), a copy ending in ".bak" is kept before the file is written again.
 - Level limits outside the allowed range in a show file edited by hand are corrected when the show opens, with a

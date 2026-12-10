@@ -4,7 +4,9 @@
 //!
 //! By default it waits for the system's file events (inotify, FSEvents,
 //! ReadDirectoryChangesW) on the folders holding the files and only then
-//! stats the files: an idle show costs neither CPU nor disk. File events
+//! stats the files: an idle show costs neither CPU nor disk. Only while a
+//! folder is missing (a drive not plugged in, of which no event tells) it
+//! looks for that folder at intervals. File events
 //! miss changes made by other machines on a network share, so the files can
 //! also be polled ([`WatchMode::Poll`]), and [`MediaWatcher::rescan`] looks
 //! at them on request.
@@ -72,6 +74,7 @@ impl MediaWatcher {
                     system: None,
                     files: Vec::new(),
                     dirs: HashMap::new(),
+                    missing: Vec::new(),
                     last: None,
                 }
                 .run();
@@ -140,6 +143,9 @@ struct Thread {
     /// Watched folders and what they were when the watch began; a folder
     /// replaced since must be watched anew.
     dirs: HashMap<PathBuf, DirId>,
+    /// Folders of files that are not there: looked for every `interval`, as
+    /// a drive or share coming back raises no event.
+    missing: Vec<PathBuf>,
     last: Option<Stamps>,
 }
 
@@ -147,13 +153,19 @@ impl Thread {
     fn run(&mut self) {
         loop {
             let first = match self.system {
-                Some(_) => self.msgs.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                None => self.msgs.recv_timeout(self.interval),
+                Some(_) if self.missing.is_empty() => {
+                    self.msgs.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                }
+                _ => self.msgs.recv_timeout(self.interval),
             };
             let mut pending = Pending::default();
             match first {
                 Ok(Msg::Stop) => return,
                 Ok(msg) => self.take(msg, &mut pending),
+                Err(RecvTimeoutError::Timeout) if self.system.is_some() => {
+                    let back = self.missing.iter().any(|dir| dir.is_dir());
+                    (pending.look, pending.dirs) = (back, back);
+                }
                 // Polling.
                 Err(RecvTimeoutError::Timeout) => pending.look = true,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -263,13 +275,11 @@ impl Thread {
     /// Whether `e` says no more than that watched folders are gone or
     /// replaced: deleting one can end its watch with an error ("access
     /// denied" on Windows). Their watches are over. An error of a folder that
-    /// is still there is one of the watcher, and so is one of a folder gone
-    /// with its whole drive: nothing is left to watch for its coming back.
+    /// is still there is one of the watcher.
     fn only_folders_gone(&mut self, e: &notify::Error) -> bool {
         !e.paths.is_empty()
             && e.paths.iter().all(|dir| {
-                let gone = self.dirs.get(dir).is_none_or(|id| dir_id(dir) != Some(*id))
-                    && existing_dir(dir).is_some();
+                let gone = self.dirs.get(dir).is_none_or(|id| dir_id(dir) != Some(*id));
                 if gone {
                     self.unwatch(dir);
                 }
@@ -304,7 +314,15 @@ impl Thread {
     /// One pass of [`Self::update_dirs`]; whether it changed anything.
     fn update_dirs_once(&mut self) -> notify::Result<bool> {
         let parents: HashSet<&Path> = self.files.iter().filter_map(|f| f.parent()).collect();
-        let wanted: HashMap<PathBuf, DirId> = parents.into_iter().filter_map(existing_dir).collect();
+        self.missing.clear();
+        let mut wanted: HashMap<PathBuf, DirId> = HashMap::new();
+        for dir in parents {
+            let found = existing_dir(dir);
+            if found.as_ref().is_none_or(|(found, _)| found != dir) {
+                self.missing.push(dir.to_owned());
+            }
+            wanted.extend(found);
+        }
         let over: Vec<PathBuf> = self
             .dirs
             .iter()
@@ -489,6 +507,30 @@ mod tests {
     }
 
     #[test]
+    fn a_drive_that_comes_back_is_noticed() {
+        // Like a path on a missing drive: nothing above it exists either.
+        let dir = PathBuf::from(format!("jq-core-watch-drive-{}", std::process::id()));
+        let path = dir.join("media").join("a.wav");
+        assert!(existing_dir(&path).is_none());
+        let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
+        w.watch(vec![path.clone()]);
+        assert_eq!(next(&w)[&path], None);
+
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        std::fs::write(&path, b"one").unwrap();
+        let seen = loop {
+            if let Some(stamp) = next(&w)[&path] {
+                break stamp;
+            }
+        };
+        // From here on by file events.
+        std::fs::write(&path, b"three").unwrap();
+        assert_ne!(next(&w)[&path], Some(seen));
+        assert!(w.take_warnings().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_folder_replaced_at_once_is_watched_again() {
         let dir = tempdir("replaced");
         let sub = dir.join("sub");
@@ -541,10 +583,8 @@ mod tests {
             let error = paths.iter().fold(notify::Error::io(denied), |e, path| e.add_path((*path).into()));
             Msg::Event(Err(error))
         };
-        // Of the watcher as a whole, of a folder that is still there, and of
-        // one gone with its drive (nothing above it exists).
-        let lost = Path::new("jq-no-such-drive");
-        for (n, paths) in [&[][..], &[dir.as_path()][..], &[lost][..]].into_iter().enumerate() {
+        // Of the watcher as a whole, and of a folder that is still there.
+        for (n, paths) in [&[][..], &[dir.as_path()][..]].into_iter().enumerate() {
             let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
             w.watch(vec![path.clone()]);
             next(&w);
