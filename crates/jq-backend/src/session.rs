@@ -759,6 +759,9 @@ pub struct Session {
     /// A search for missing files under way, and whether to copy what is
     /// found outside the media folder.
     search: Option<(Receiver<Found>, bool)>,
+    /// What a search brought during show mode, which changes no cue; taken
+    /// once it ends.
+    found: Option<(Found, bool)>,
     /// Builds the waveform peaks of the show's files while it is quiet.
     prewarmer: Prewarmer,
 }
@@ -854,6 +857,7 @@ impl Session {
             copies: Vec::new(),
             planned: Vec::new(),
             search: None,
+            found: None,
             prewarmer: Prewarmer::new(peaks, PREWARM_QUIET),
         };
         session.listen_osc(notices);
@@ -1180,21 +1184,31 @@ impl Session {
         true
     }
 
-    /// Takes the result of a search for missing files: all repairs are one
-    /// undo step; reports what is still missing.
+    /// Takes the result of a search for missing files. Returns true if the
+    /// show view changed.
     fn collect_search(&mut self, notices: &mut Vec<Notice>) -> bool {
         let Some((results, copy_outside)) = &self.search else { return false };
-        let copy_outside = *copy_outside;
-        let found = match results.try_recv() {
-            Ok(found) => found,
+        match results.try_recv() {
+            Ok(found) => self.found = Some((found, *copy_outside)),
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => {
                 self.search = None;
                 notices.push(Notice::SearchAborted);
                 return true;
             }
-        };
+        }
         self.search = None;
+        self.take_found(notices)
+    }
+
+    /// Repairs the missing files a search found, all in one undo step, and
+    /// reports what is still missing. Not in show mode: the result waits
+    /// until it ends. Returns true if the show view changed.
+    fn take_found(&mut self, notices: &mut Vec<Notice>) -> bool {
+        if self.settings.show_mode {
+            return false;
+        }
+        let Some((found, copy_outside)) = self.found.take() else { return false };
         self.planned.clear();
         let mut changes = found.inside;
         let on_clash = found
@@ -1559,6 +1573,7 @@ impl Session {
             if self.run_auto_normalize() {
                 self.runner.set_show(self.editor.show().clone());
             }
+            self.take_found(notices);
         }
         if self.audio_error.is_none() {
             self.warn_missing_channels(notices);
@@ -4247,6 +4262,38 @@ mod tests {
         assert!(std::fs::write(&copied, b"y").is_err(), "held like the others");
         session.set_show_mode(false, &mut Vec::new()).unwrap();
         std::fs::write(&copied, b"y").unwrap();
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_files_found_during_show_mode_are_taken_once_it_ends() {
+        let dir = tempdir("search-show-mode");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let sounds = dir.join("sounds");
+        std::fs::create_dir(&sounds).unwrap();
+        std::fs::write(sounds.join("a.wav"), b"a").unwrap();
+        session.editor.change(|show| show.cues.push(Cue::new(CueKind::Sound(SoundCue::new("gone/a.wav")))));
+        let file = |session: &Session| match &session.editor.show().cues[0].kind {
+            CueKind::Sound(s) => s.file.clone(),
+            _ => unreachable!(),
+        };
+        let mut notices = Vec::new();
+        session.edit(EditOp::Relink { dir: sounds, copy_outside: false }, &mut notices).unwrap();
+        session.set_show_mode(true, &mut notices).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while session.searching() {
+            assert!(Instant::now() < deadline);
+            session.media_tick(&mut notices);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(file(&session), "gone/a.wav", "show mode changes no cue");
+        session.set_show_mode(false, &mut notices).unwrap();
+        assert!(file(&session).ends_with("sounds/a.wav"), "{}", file(&session));
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(file(&session), "gone/a.wav", "one undo step");
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
