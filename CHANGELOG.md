@@ -42,6 +42,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Linux (X11): dropping many files onto the cue list at once adds all of them.
 - Linux (X11): holding down the GO key, a cue's hotkey or another key that acts once per press no longer triggers it
   again and again.
 - MP3 files with a variable bitrate that do not state their length (stream recordings, files cut by simple tools) are

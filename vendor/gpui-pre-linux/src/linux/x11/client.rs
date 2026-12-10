@@ -50,7 +50,11 @@ use super::{
     pressed_button_from_mask, xcb_flush,
 };
 
-use super::held_keys::HeldKeys; // jq-player patch
+// jq-player patch
+use super::{
+    held_keys::HeldKeys,
+    property::{PropertyPart, read_whole},
+};
 
 use crate::linux::{
     DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
@@ -159,7 +163,10 @@ impl From<xim::ClientError> for EventHandlerError {
 pub struct Xdnd {
     other_window: xproto::Window,
     drag_type: u32,
-    retrieved: bool,
+    // jq-player patch: the file list was asked for, once per drag; upstream asks with each move until it is there.
+    requested: bool,
+    /// What has arrived so far of a list the source sends in parts (`INCR`).
+    incoming: Option<Vec<u8>>,
     position: Point<Pixels>,
 }
 
@@ -962,7 +969,11 @@ impl X11Client {
                 }
 
                 if event.type_ == state.atoms.XdndEnter {
-                    state.xdnd_state.other_window = atom;
+                    // jq-player patch: nothing of an earlier drag is left, also if that one never said it left.
+                    state.xdnd_state = Xdnd {
+                        other_window: atom,
+                        ..Xdnd::default()
+                    };
                     if (arg1 & 0x1) == 0x1 {
                         state.xdnd_state.drag_type = xdnd_get_supported_atom(
                             &state.xcb_connection,
@@ -994,7 +1005,8 @@ impl X11Client {
                             px(pos.win_y as f32 / state.scale_factor),
                         );
                     }
-                    if !state.xdnd_state.retrieved {
+                    if !state.xdnd_state.requested {
+                        state.xdnd_state.requested = true;
                         check_reply(
                             || "Failed to convert selection for drag and drop",
                             state.xcb_connection.convert_selection(
@@ -1036,51 +1048,25 @@ impl X11Client {
             }
             Event::SelectionNotify(event) => {
                 let window = self.get_window(event.requestor)?;
-                let state = self.0.borrow_mut();
-                let reply = get_reply(
-                    || "Failed to get XDND_DATA",
-                    state.xcb_connection.get_property(
-                        false,
-                        event.requestor,
-                        state.atoms.XDND_DATA,
-                        AtomEnum::ANY,
-                        0,
-                        1024,
-                    ),
-                )
-                .log_err();
-                let Some(reply) = reply else {
+                // jq-player patch: the list is read to its end, also one sent in parts, and the property deleted as
+                // the protocol asks for. Upstream reads the first 4096 bytes.
+                let mut state = self.0.borrow_mut();
+                if event.property == x11rb::NONE {
+                    state.xdnd_state.requested = false;
+                    return Some(());
+                }
+                let data = xdnd_read_data(&state.xcb_connection, &state.atoms, event.requestor);
+                let Some((type_, data)) = data else {
+                    state.xdnd_state.requested = false;
                     return Some(());
                 };
-                if let Ok(file_list) = str::from_utf8(&reply.value) {
-                    let paths: SmallVec<[_; 2]> = file_list
-                        .lines()
-                        .filter_map(|path| Url::parse(path).log_err())
-                        .filter_map(|url| match url.to_file_path() {
-                            Ok(url) => Some(url),
-                            Err(()) => {
-                                log::error!("Failed turn {url:?} into a file path");
-                                None
-                            }
-                        })
-                        .collect();
-                    let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                        position: state.xdnd_state.position,
-                        paths: gpui::ExternalPaths(paths),
-                    });
-                    drop(state);
-                    // jq-player patch: the status follows the app's answer (`xdnd_send_status`).
-                    let accept = window.handle_drag_input(input);
-                    let mut state = self.0.borrow_mut();
-                    state.xdnd_state.retrieved = true;
-                    xdnd_send_status(
-                        &state.xcb_connection,
-                        &state.atoms,
-                        event.requestor,
-                        state.xdnd_state.other_window,
-                        accept,
-                    );
+                if type_ == state.atoms.INCR {
+                    // Deleting the property starts the transfer; the parts arrive with `PropertyNotify`.
+                    state.xdnd_state.incoming = Some(Vec::new());
+                    return Some(());
                 }
+                drop(state);
+                self.handle_dragged_files(&window, event.requestor, &data);
             }
             Event::ConfigureNotify(event) => {
                 let bounds = Bounds {
@@ -1101,6 +1087,24 @@ impl X11Client {
             }
             Event::PropertyNotify(event) => {
                 let window = self.get_window(event.window)?;
+                // jq-player patch: the next part of a file list sent in parts; an empty one ends it.
+                let mut state = self.0.borrow_mut();
+                if event.atom == state.atoms.XDND_DATA
+                    && event.state == xproto::Property::NEW_VALUE
+                    && let Some(mut data) = state.xdnd_state.incoming.take()
+                {
+                    let (_, part) =
+                        xdnd_read_data(&state.xcb_connection, &state.atoms, event.window)?;
+                    if part.is_empty() {
+                        drop(state);
+                        self.handle_dragged_files(&window, event.window, &data);
+                    } else {
+                        data.extend(part);
+                        state.xdnd_state.incoming = Some(data);
+                    }
+                    return Some(());
+                }
+                drop(state);
                 window
                     .property_notify(event)
                     .context("X11: Failed to handle property notify")
@@ -1566,6 +1570,39 @@ impl X11Client {
         };
 
         Some(())
+    }
+
+    /// jq-player patch: the files of a drag over the window have arrived, as a list of `file:` URLs. The app sees the
+    /// drag from now on.
+    fn handle_dragged_files(&self, window: &X11WindowStatePtr, x_window: xproto::Window, list: &[u8]) {
+        let Ok(list) = str::from_utf8(list) else {
+            return;
+        };
+        let paths: SmallVec<[_; 2]> = list
+            .lines()
+            .filter_map(|path| Url::parse(path).log_err())
+            .filter_map(|url| match url.to_file_path() {
+                Ok(path) => Some(path),
+                Err(()) => {
+                    log::error!("Failed turn {url:?} into a file path");
+                    None
+                }
+            })
+            .collect();
+        let position = self.0.borrow().xdnd_state.position;
+        // The status follows the app's answer (`xdnd_send_status`).
+        let accept = window.handle_drag_input(PlatformInput::FileDrop(FileDropEvent::Entered {
+            position,
+            paths: gpui::ExternalPaths(paths),
+        }));
+        let state = self.0.borrow();
+        xdnd_send_status(
+            &state.xcb_connection,
+            &state.atoms,
+            x_window,
+            state.xdnd_state.other_window,
+            accept,
+        );
     }
 
     fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
@@ -2467,6 +2504,28 @@ fn xdnd_get_supported_atom(
         }
     }
     0
+}
+
+/// jq-player patch: takes what a drag's source put into the window's property: its type and all its bytes. The server
+/// deletes the property with the part that ends it.
+fn xdnd_read_data(
+    xcb_connection: &XCBConnection,
+    atoms: &XcbAtoms,
+    window: xproto::Window,
+) -> Option<(xproto::Atom, Vec<u8>)> {
+    const PART: u32 = 64 * 1024;
+    read_whole(|offset| {
+        let reply = get_reply(
+            || "Failed to get XDND_DATA",
+            xcb_connection.get_property(true, window, atoms.XDND_DATA, AtomEnum::ANY, offset, PART),
+        )
+        .log_err()?;
+        Some(PropertyPart {
+            type_: reply.type_,
+            value: reply.value,
+            bytes_after: reply.bytes_after,
+        })
+    })
 }
 
 fn xdnd_send_finished(

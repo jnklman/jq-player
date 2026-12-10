@@ -353,14 +353,18 @@ index 8e19289..e2d306d 100644
          if self.is_blocked() {
              return;
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
-index c5dae36..d6107e0 100644
+index c5dae36..8f779ec 100644
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
-@@ -50,9 +50,11 @@ use super::{
+@@ -50,9 +50,15 @@ use super::{
      pressed_button_from_mask, xcb_flush,
  };
  
-+use super::held_keys::HeldKeys; // jq-player patch
++// jq-player patch
++use super::{
++    held_keys::HeldKeys,
++    property::{PropertyPart, read_whole},
++};
 +
  use crate::linux::{
      DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
@@ -369,7 +373,19 @@ index c5dae36..d6107e0 100644
      log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
      platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
      reveal_path_internal,
-@@ -241,6 +243,8 @@ pub struct X11ClientState {
+@@ -157,7 +163,10 @@ impl From<xim::ClientError> for EventHandlerError {
+ pub struct Xdnd {
+     other_window: xproto::Window,
+     drag_type: u32,
+-    retrieved: bool,
++    // jq-player patch: the file list was asked for, once per drag; upstream asks with each move until it is there.
++    requested: bool,
++    /// What has arrived so far of a list the source sends in parts (`INCR`).
++    incoming: Option<Vec<u8>>,
+     position: Point<Pixels>,
+ }
+ 
+@@ -241,6 +250,8 @@ pub struct X11ClientState {
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
      pub(crate) xdnd_state: Xdnd,
@@ -378,7 +394,7 @@ index c5dae36..d6107e0 100644
  }
  
  #[derive(Clone)]
-@@ -458,6 +462,22 @@ impl X11Connection {
+@@ -458,6 +469,22 @@ impl X11Connection {
              ),
          )?;
  
@@ -401,7 +417,7 @@ index c5dae36..d6107e0 100644
          let xkb_context = new_xkb_context()?;
          let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
          let xkb_state = {
-@@ -476,6 +496,8 @@ impl X11Connection {
+@@ -476,6 +503,8 @@ impl X11Connection {
              .layout_get_name(layout_idx)
              .to_string();
          let keyboard_layout = LinuxKeyboardLayout::new(layout_name.into());
@@ -410,7 +426,7 @@ index c5dae36..d6107e0 100644
  
          let resource_database = x11rb::resource_manager::new_from_default(&xcb_connection)
              .context("Failed to create resource database")?;
-@@ -556,6 +578,7 @@ impl X11Connection {
+@@ -556,6 +585,7 @@ impl X11Connection {
                  clipboard,
                  clipboard_item: None,
                  xdnd_state: Xdnd::default(),
@@ -418,7 +434,7 @@ index c5dae36..d6107e0 100644
              })
          })));
          // From here on, `Drop` removes whatever was registered if a later step fails.
-@@ -752,6 +775,13 @@ impl X11Client {
+@@ -752,6 +782,13 @@ impl X11Client {
  
              for event in events.into_iter() {
                  let mut state = self.0.borrow_mut();
@@ -432,7 +448,30 @@ index c5dae36..d6107e0 100644
                  if !state.has_xim() {
                      drop(state);
                      self.handle_event(event);
-@@ -977,17 +1007,19 @@ impl X11Client {
+@@ -932,7 +969,11 @@ impl X11Client {
+                 }
+ 
+                 if event.type_ == state.atoms.XdndEnter {
+-                    state.xdnd_state.other_window = atom;
++                    // jq-player patch: nothing of an earlier drag is left, also if that one never said it left.
++                    state.xdnd_state = Xdnd {
++                        other_window: atom,
++                        ..Xdnd::default()
++                    };
+                     if (arg1 & 0x1) == 0x1 {
+                         state.xdnd_state.drag_type = xdnd_get_supported_atom(
+                             &state.xcb_connection,
+@@ -964,7 +1005,8 @@ impl X11Client {
+                             px(pos.win_y as f32 / state.scale_factor),
+                         );
+                     }
+-                    if !state.xdnd_state.retrieved {
++                    if !state.xdnd_state.requested {
++                        state.xdnd_state.requested = true;
+                         check_reply(
+                             || "Failed to convert selection for drag and drop",
+                             state.xcb_connection.convert_selection(
+@@ -977,17 +1019,19 @@ impl X11Client {
                          )
                          .log_err();
                      }
@@ -457,27 +496,91 @@ index c5dae36..d6107e0 100644
                  } else if event.type_ == state.atoms.XdndDrop {
                      xdnd_send_finished(
                          &state.xcb_connection,
-@@ -1037,8 +1069,17 @@ impl X11Client {
-                         paths: gpui::ExternalPaths(paths),
-                     });
-                     drop(state);
+@@ -1004,42 +1048,25 @@ impl X11Client {
+             }
+             Event::SelectionNotify(event) => {
+                 let window = self.get_window(event.requestor)?;
+-                let state = self.0.borrow_mut();
+-                let reply = get_reply(
+-                    || "Failed to get XDND_DATA",
+-                    state.xcb_connection.get_property(
+-                        false,
+-                        event.requestor,
+-                        state.atoms.XDND_DATA,
+-                        AtomEnum::ANY,
+-                        0,
+-                        1024,
+-                    ),
+-                )
+-                .log_err();
+-                let Some(reply) = reply else {
++                // jq-player patch: the list is read to its end, also one sent in parts, and the property deleted as
++                // the protocol asks for. Upstream reads the first 4096 bytes.
++                let mut state = self.0.borrow_mut();
++                if event.property == x11rb::NONE {
++                    state.xdnd_state.requested = false;
++                    return Some(());
++                }
++                let data = xdnd_read_data(&state.xcb_connection, &state.atoms, event.requestor);
++                let Some((type_, data)) = data else {
++                    state.xdnd_state.requested = false;
+                     return Some(());
+                 };
+-                if let Ok(file_list) = str::from_utf8(&reply.value) {
+-                    let paths: SmallVec<[_; 2]> = file_list
+-                        .lines()
+-                        .filter_map(|path| Url::parse(path).log_err())
+-                        .filter_map(|url| match url.to_file_path() {
+-                            Ok(url) => Some(url),
+-                            Err(()) => {
+-                                log::error!("Failed turn {url:?} into a file path");
+-                                None
+-                            }
+-                        })
+-                        .collect();
+-                    let input = PlatformInput::FileDrop(FileDropEvent::Entered {
+-                        position: state.xdnd_state.position,
+-                        paths: gpui::ExternalPaths(paths),
+-                    });
+-                    drop(state);
 -                    window.handle_input(input);
 -                    self.0.borrow_mut().xdnd_state.retrieved = true;
-+                    // jq-player patch: the status follows the app's answer (`xdnd_send_status`).
-+                    let accept = window.handle_drag_input(input);
-+                    let mut state = self.0.borrow_mut();
-+                    state.xdnd_state.retrieved = true;
-+                    xdnd_send_status(
-+                        &state.xcb_connection,
-+                        &state.atoms,
-+                        event.requestor,
-+                        state.xdnd_state.other_window,
-+                        accept,
-+                    );
++                if type_ == state.atoms.INCR {
++                    // Deleting the property starts the transfer; the parts arrive with `PropertyNotify`.
++                    state.xdnd_state.incoming = Some(Vec::new());
++                    return Some(());
                  }
++                drop(state);
++                self.handle_dragged_files(&window, event.requestor, &data);
              }
              Event::ConfigureNotify(event) => {
-@@ -1207,12 +1248,18 @@ impl X11Client {
+                 let bounds = Bounds {
+@@ -1060,6 +1087,24 @@ impl X11Client {
+             }
+             Event::PropertyNotify(event) => {
+                 let window = self.get_window(event.window)?;
++                // jq-player patch: the next part of a file list sent in parts; an empty one ends it.
++                let mut state = self.0.borrow_mut();
++                if event.atom == state.atoms.XDND_DATA
++                    && event.state == xproto::Property::NEW_VALUE
++                    && let Some(mut data) = state.xdnd_state.incoming.take()
++                {
++                    let (_, part) =
++                        xdnd_read_data(&state.xcb_connection, &state.atoms, event.window)?;
++                    if part.is_empty() {
++                        drop(state);
++                        self.handle_dragged_files(&window, event.window, &data);
++                    } else {
++                        data.extend(part);
++                        state.xdnd_state.incoming = Some(data);
++                    }
++                    return Some(());
++                }
++                drop(state);
+                 window
+                     .property_notify(event)
+                     .context("X11: Failed to handle property notify")
+@@ -1207,12 +1252,18 @@ impl X11Client {
                      }
                      keystroke
                  };
@@ -499,7 +602,7 @@ index c5dae36..d6107e0 100644
              }
              Event::KeyRelease(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1234,7 +1281,11 @@ impl X11Client {
+@@ -1234,7 +1285,11 @@ impl X11Client {
                      keystroke
                  };
                  drop(state);
@@ -512,7 +615,47 @@ index c5dae36..d6107e0 100644
              }
              Event::XinputButtonPress(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1616,6 +1667,8 @@ impl X11Client {
+@@ -1517,6 +1572,39 @@ impl X11Client {
+         Some(())
+     }
+ 
++    /// jq-player patch: the files of a drag over the window have arrived, as a list of `file:` URLs. The app sees the
++    /// drag from now on.
++    fn handle_dragged_files(&self, window: &X11WindowStatePtr, x_window: xproto::Window, list: &[u8]) {
++        let Ok(list) = str::from_utf8(list) else {
++            return;
++        };
++        let paths: SmallVec<[_; 2]> = list
++            .lines()
++            .filter_map(|path| Url::parse(path).log_err())
++            .filter_map(|url| match url.to_file_path() {
++                Ok(path) => Some(path),
++                Err(()) => {
++                    log::error!("Failed turn {url:?} into a file path");
++                    None
++                }
++            })
++            .collect();
++        let position = self.0.borrow().xdnd_state.position;
++        // The status follows the app's answer (`xdnd_send_status`).
++        let accept = window.handle_drag_input(PlatformInput::FileDrop(FileDropEvent::Entered {
++            position,
++            paths: gpui::ExternalPaths(paths),
++        }));
++        let state = self.0.borrow();
++        xdnd_send_status(
++            &state.xcb_connection,
++            &state.atoms,
++            x_window,
++            state.xdnd_state.other_window,
++            accept,
++        );
++    }
++
+     fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
+         match event {
+             XimCallbackEvent::XimXEvent(event) => {
+@@ -1616,6 +1704,8 @@ impl X11Client {
  
      fn handle_keyboard_layout_change(&self) {
          let mut state = self.0.borrow_mut();
@@ -521,7 +664,36 @@ index c5dae36..d6107e0 100644
          let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
          let keymap = state.xkb.get_keymap();
          let layout_name = keymap.layout_get_name(layout_idx);
-@@ -2438,18 +2491,26 @@ fn xdnd_send_finished(
+@@ -2416,6 +2506,28 @@ fn xdnd_get_supported_atom(
+     0
+ }
+ 
++/// jq-player patch: takes what a drag's source put into the window's property: its type and all its bytes. The server
++/// deletes the property with the part that ends it.
++fn xdnd_read_data(
++    xcb_connection: &XCBConnection,
++    atoms: &XcbAtoms,
++    window: xproto::Window,
++) -> Option<(xproto::Atom, Vec<u8>)> {
++    const PART: u32 = 64 * 1024;
++    read_whole(|offset| {
++        let reply = get_reply(
++            || "Failed to get XDND_DATA",
++            xcb_connection.get_property(true, window, atoms.XDND_DATA, AtomEnum::ANY, offset, PART),
++        )
++        .log_err()?;
++        Some(PropertyPart {
++            type_: reply.type_,
++            value: reply.value,
++            bytes_after: reply.bytes_after,
++        })
++    })
++}
++
+ fn xdnd_send_finished(
+     xcb_connection: &XCBConnection,
+     atoms: &XcbAtoms,
+@@ -2438,18 +2550,26 @@ fn xdnd_send_finished(
      xcb_connection.flush().log_err();
  }
  
@@ -656,11 +828,87 @@ index 0000000..100c752
 +        assert!(!press(&mut keys, SPACE, 1010));
 +    }
 +}
+diff --git b/src/linux/x11/property.rs b/src/linux/x11/property.rs
+new file mode 100644
+index 0000000..a32236d
+--- /dev/null
++++ b/src/linux/x11/property.rs
+@@ -0,0 +1,62 @@
++//! jq-player patch: reading a window property of any length.
++
++/// What one `GetProperty` request answers.
++pub(crate) struct PropertyPart {
++    pub(crate) type_: u32,
++    pub(crate) value: Vec<u8>,
++    /// How many bytes are left after this part.
++    pub(crate) bytes_after: u32,
++}
++
++/// Reads a whole property, its type and its bytes, in as many parts as it takes. `get` asks for the part that begins at
++/// an offset, which counts units of four bytes as the protocol does.
++pub(crate) fn read_whole(
++    mut get: impl FnMut(u32) -> Option<PropertyPart>,
++) -> Option<(u32, Vec<u8>)> {
++    let mut bytes = Vec::new();
++    loop {
++        let part = get((bytes.len() / 4) as u32)?;
++        let last = part.bytes_after == 0 || part.value.is_empty();
++        bytes.extend(part.value);
++        if last {
++            return Some((part.type_, bytes));
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Answers as the X server does, with parts of at most `length` units.
++    fn part(property: &[u8], offset: u32, length: usize) -> PropertyPart {
++        let rest = &property[offset as usize * 4..];
++        let value = &rest[..rest.len().min(length * 4)];
++        PropertyPart {
++            type_: 7,
++            value: value.to_vec(),
++            bytes_after: (rest.len() - value.len()) as u32,
++        }
++    }
++
++    #[test]
++    fn a_long_property_is_read_to_its_end() {
++        for length in [0, 1, 15, 16, 17, 32, 101] {
++            let property: Vec<u8> = (0..length).collect();
++            let mut requests = 0;
++            let read = read_whole(|offset| {
++                requests += 1;
++                Some(part(&property, offset, 4))
++            });
++            assert_eq!(read, Some((7, property)));
++            assert_eq!(requests, (length as usize).div_ceil(16).max(1));
++        }
++    }
++
++    #[test]
++    fn a_failed_request_gives_nothing() {
++        let property = [0; 40];
++        let read = read_whole(|offset| (offset == 0).then(|| part(&property, offset, 4)));
++        assert_eq!(read, None);
++    }
++}
 diff --git a/src/linux/x11/window.rs b/src/linux/x11/window.rs
-index fd5fe9d..35e5044 100644
+index fd5fe9d..e2e485f 100644
 --- a/src/linux/x11/window.rs
 +++ b/src/linux/x11/window.rs
-@@ -1214,6 +1214,20 @@ impl X11WindowStatePtr {
+@@ -54,6 +54,7 @@ x11rb::atom_manager! {
+         TEXT_PLAIN_UTF8: b"text/plain;charset=utf-8",
+         TEXT_PLAIN: b"text/plain",
+         XDND_DATA,
++        INCR, // jq-player patch
+         WM_PROTOCOLS,
+         WM_DELETE_WINDOW,
+         WM_CHANGE_STATE,
+@@ -1214,6 +1215,20 @@ impl X11WindowStatePtr {
          }
      }
  
@@ -682,14 +930,15 @@ index fd5fe9d..35e5044 100644
          if self.is_blocked() {
              return;
 diff --git a/src/linux/x11.rs b/src/linux/x11.rs
-index f9b9727..10b8b08 100644
+index f9b9727..400ba26 100644
 --- a/src/linux/x11.rs
 +++ b/src/linux/x11.rs
-@@ -2,6 +2,7 @@ mod client;
+@@ -2,6 +2,8 @@ mod client;
  mod clipboard;
  mod display;
  mod event;
 +mod held_keys; // jq-player patch
++mod property; // jq-player patch
  mod window;
  mod xim_handler;
  

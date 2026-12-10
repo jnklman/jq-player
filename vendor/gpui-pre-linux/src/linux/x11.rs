@@ -3,6 +3,7 @@ mod clipboard;
 mod display;
 mod event;
 mod held_keys; // jq-player patch
+mod property; // jq-player patch
 mod window;
 mod xim_handler;
 

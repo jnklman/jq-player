@@ -97,6 +97,12 @@ and `FREETYPE2_NO_PKG_CONFIG=1`).
 (gpui-pre's `physical_key`, above), from the XKB keycode (the evdev code + 8, on X11 and Wayland alike), with the
 modifiers held, which `keystroke_from_xkb` reduces.
 
+`src/linux/x11/property.rs` and `src/linux/x11/client.rs` (`xdnd_read_data`, `SelectionNotify`, `PropertyNotify`,
+`handle_dragged_files`, and `INCR` among `window.rs`'s atoms): the list of the files dragged over an X11 window is read
+to its end, also one the source sends in parts (`INCR`), and the property is deleted as the protocol asks for. Upstream
+reads the first 4096 bytes, so many files or long paths lost some. The list is asked for once per drag, as two transfers
+into the one property would mix.
+
 `src/linux/x11/held_keys.rs` and `src/linux/x11/client.rs` (start-up, `process_x11_events`, `KeyPress`): a key press
 says whether it is an automatic repeat (`KeyDownEvent::is_held`), as on Wayland and the other systems; upstream never
 does on X11. The server is asked for detectable auto-repeat (a held key repeats as presses without releases), and a
