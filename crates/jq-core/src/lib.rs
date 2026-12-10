@@ -10,15 +10,17 @@ mod notice;
 mod order;
 pub mod osc;
 pub mod peaks;
+mod preload;
 mod runner;
 mod settings;
 mod watch;
 
 pub use keepalive::{KeepAlive, KeepAliveState};
-pub use loader::{BufferCache, FileLoader, MediaLoader};
+pub use loader::{BufferCache, FileLoader, Hold, MediaLoader};
 pub use media_lock::MediaLock;
 pub use notice::{CueName, DeviceRole, FadingIgnores, Level, Notice};
 pub use peaks::{PeakCache, Prewarmer};
+pub use preload::PreloadState;
 pub use runner::{
     Action, ActiveState, Control, FadeOut, FadingState, FollowState, GapState, ItemState, LoopGapState,
     NoPreview, PassState, PreviewSound, PreviewState, RepeatState, Runner, State, StopwatchState,
@@ -26,7 +28,7 @@ pub use runner::{
 };
 pub use settings::{
     DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
-    RemoteSettings, SaveAsOptions, SelectionMode, Startup, WatchMode, WheelMode,
+    PRELOAD_RANGE, RemoteSettings, SaveAsOptions, SelectionMode, Startup, WatchMode, WheelMode,
 };
 pub use watch::{MediaWatcher, Snapshot, Stamps};
 

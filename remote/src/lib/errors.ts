@@ -162,6 +162,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.jump_times');
     case 'keep_alive_level':
       return t('error.keep_alive_level', { min: e.min, max: e.max });
+    case 'preload_memory':
+      return t('error.preload_memory', { min: e.min, max: e.max });
     case 'msc_device':
       return t('error.msc_device');
     case 'buffer_size':

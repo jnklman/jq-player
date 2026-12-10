@@ -1668,6 +1668,10 @@ impl Session {
             let (min, max) = jq_core::KEEP_ALIVE_RANGE.into_inner();
             return Err(AppError::KeepAliveLevel { min, max }.into());
         }
+        if !jq_core::PRELOAD_RANGE.contains(&settings.preload_memory_mb) {
+            let (min, max) = jq_core::PRELOAD_RANGE.into_inner();
+            return Err(AppError::PreloadMemory { min, max }.into());
+        }
         if settings.msc_device.is_some_and(|d| d > 126) {
             return Err(AppError::MscDevice.into());
         }
@@ -4005,6 +4009,7 @@ fn check_scene(show: &Show, cue: &mut Cue) -> Result<(), Error> {
     cue.midi_trigger = None;
     cue.second_trigger = blank.second_trigger;
     cue.release_trigger = false;
+    cue.keep_loaded = false;
     cue.others = None;
     cue.link = None;
     Ok(())

@@ -10,22 +10,29 @@ pub const FORMAT: &str = "jqshow";
 /// with a higher version is refused as too new. A show is written with the
 /// lowest version that holds all of it (`needed_version`), so older programs
 /// still open what they know completely.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The lowest file version that knows everything `show` uses. Whatever is
 /// added to the show file is added here, under the version raised for it:
 /// - 2: delay between loop passes, links to library presets and device
 ///   templates, the reading of cue numbers (these came while the version was
 ///   still 1, in 0.4 to 0.6), a next cue some time after the end.
+/// - 3: cues kept loaded.
 fn needed_version(show: &Show) -> u32 {
-    let version_2 = show.numbering != Numbering::default()
+    if show.all().iter().any(|cue| cue.keep_loaded) {
+        3
+    } else if show.numbering != Numbering::default()
         || show.devices.iter().any(|device| device.template.is_some())
         || show.all().iter().any(|cue| {
             cue.preset.is_some()
                 || matches!(cue.advance.at, AdvanceAt::AfterEnd { .. })
                 || matches!(&cue.kind, CueKind::Sound(sound) if sound.loop_delay != 0.0)
-        });
-    if version_2 { 2 } else { 1 }
+        })
+    {
+        2
+    } else {
+        1
+    }
 }
 
 /// Stable internal cue identity; references between cues use it, never the number.
@@ -640,6 +647,10 @@ pub struct Cue {
     /// with "stop" the cue plays while the key is held.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub release_trigger: bool,
+    /// Its sound is loaded first of those kept ready for a direct start,
+    /// also without a hotkey or MIDI trigger (it is started by OSC, say).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub keep_loaded: bool,
     /// Effect on the other running cues when this one starts; `None` = the
     /// show's [`Show::others`].
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -786,7 +797,7 @@ impl Cue {
 
     /// Takes the part of `from` that linked cues share. Number, title,
     /// script reference, notes, color, hotkey, MIDI trigger, advance, passes,
-    /// second trigger (with its release) and the effect on others belong to
+    /// second trigger (with its release), being kept loaded and the effect on others belong to
     /// the instance (its place in the list); the rest is shared.
     pub fn copy_shared(&mut self, from: &Cue) {
         // Spelled out so a new field has to be sorted in here.
@@ -804,6 +815,7 @@ impl Cue {
             midi_trigger: _,
             second_trigger: _,
             release_trigger: _,
+            keep_loaded: _,
             others: _,
             link: _,
             preset,
@@ -834,6 +846,7 @@ impl Cue {
             midi_trigger: None,
             second_trigger: SecondTrigger::Ignore,
             release_trigger: false,
+            keep_loaded: false,
             others: None,
             link: None,
             preset: None,

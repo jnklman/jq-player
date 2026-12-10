@@ -12,6 +12,16 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- Cues with a hotkey or MIDI trigger are loaded ahead wherever they are in the list, so they start at once. How much
+  memory this may take is set under "Media files" in the settings; "Keep loaded" (inspector, "Trigger") gives a
+  cue priority or keeps one ready that is started by OSC.
+
+### Changed
+
+- Starting a cue that is not loaded yet no longer waits until its file is decoded.
+
 ## 0.7.0 – 2026-12-10
 
 ### Added

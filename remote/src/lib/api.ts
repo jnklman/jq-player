@@ -540,6 +540,7 @@ export type CommandError =
   | { kind: 'setting_positive'; setting: CheckedSetting }
   | { kind: 'jump_times' }
   | { kind: 'keep_alive_level'; min: number; max: number }
+  | { kind: 'preload_memory'; min: number; max: number }
   | { kind: 'msc_device' }
   | { kind: 'buffer_size'; min: number; max: number }
   | { kind: 'osc_port' }

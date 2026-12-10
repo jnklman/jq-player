@@ -78,6 +78,7 @@ const errors: Data<CommandError> = {
   setting_positive: { setting: 'rate_step' },
   jump_times: {},
   keep_alive_level: { min: -90, max: -40 },
+  preload_memory: { min: 64, max: 8192 },
   msc_device: {},
   buffer_size: { min: 32, max: 4096 },
   osc_port: {},

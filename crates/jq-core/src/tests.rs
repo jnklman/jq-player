@@ -14,6 +14,8 @@ const RATE: u32 = 1000;
 #[derive(Default)]
 struct FakeLoader {
     loads: Mutex<Vec<PathBuf>>,
+    /// How each of `loads` was to be held.
+    holds: Mutex<Vec<Hold>>,
     threads: Mutex<Vec<std::thread::ThreadId>>,
     /// `missing*` files load after all.
     repaired: std::sync::atomic::AtomicBool,
@@ -22,8 +24,9 @@ struct FakeLoader {
 }
 
 impl MediaLoader for FakeLoader {
-    fn load(&self, path: &Path, rate: u32) -> Result<AudioBuffer, jq_i18n::Detail> {
+    fn load(&self, path: &Path, rate: u32, hold: Hold) -> Result<AudioBuffer, jq_i18n::Detail> {
         self.loads.lock().unwrap().push(path.to_owned());
+        self.holds.lock().unwrap().push(hold);
         self.threads.lock().unwrap().push(std::thread::current().id());
         let name = path.file_stem().unwrap().to_str().unwrap();
         if name.starts_with("missing") && !self.repaired.load(std::sync::atomic::Ordering::Relaxed) {
@@ -517,6 +520,71 @@ fn playhead_moves_and_arms_ahead() {
     rig.wait_armed(sixth);
     let loads = rig.loader.loads.lock().unwrap();
     assert_eq!(loads.iter().filter(|p| p.ends_with("len103.wav")).count(), 1);
+}
+
+/// A list with `count` cues of 25 s (200 KB) with hotkeys, far behind the playhead.
+fn with_hotkeys(count: usize) -> (Rig, Vec<CueId>) {
+    let mut cues: Vec<Cue> = (1..=10).map(|i| sound(&i.to_string(), "len100.wav")).collect();
+    for i in 0..count {
+        let mut cue = sound(&format!("h{i}"), &format!("len{}.wav", 25_000 + i));
+        cue.hotkey = Some(Chord::new("KeyH", "h"));
+        cues.push(cue);
+    }
+    let ids = cues[10..].iter().map(|cue| cue.id).collect();
+    (Rig::new(cues), ids)
+}
+
+#[test]
+fn cues_with_a_trigger_are_loaded_wherever_the_playhead_is() {
+    let (mut rig, ids) = with_hotkeys(2);
+    ids.iter().for_each(|&id| rig.wait_armed(id));
+    let mut show = rig.runner.show().clone();
+    (show.cues[10].hotkey, show.cues[11].hotkey) = (None, None);
+    show.cues[11].keep_loaded = true;
+    rig.runner.set_show(show);
+    assert!(!rig.runner.is_armed(ids[0]), "no longer started directly");
+    assert!(rig.runner.is_armed(ids[1]), "kept by hand");
+    rig.act(Action::StartCue(ids[1]));
+    assert!(rig.runner.take_notices().is_empty());
+}
+
+#[test]
+fn what_a_triggered_start_cue_starts_is_loaded_as_well() {
+    let target = sound("9", "len900.wav");
+    let id = target.id;
+    let mut start = start_cue("8", Targets::Cues(vec![id]), None);
+    start.hotkey = Some(Chord::new("KeyH", "h"));
+    let mut cues: Vec<Cue> = (1..=7).map(|i| sound(&i.to_string(), "len100.wav")).collect();
+    cues.extend([start, target]);
+    Rig::new(cues).wait_armed(id);
+}
+
+#[test]
+fn the_memory_limit_keeps_the_first_triggered_cues() {
+    let (mut rig, ids) = with_hotkeys(8);
+    let mut settings = rig.runner.settings().clone();
+    settings.preload_memory_mb = 2;
+    rig.runner.set_settings(settings.clone());
+    // A file never read needs room for its start (1 MB); so six of 200 KB fit.
+    rig.wait_armed(ids[5]);
+    assert!(ids[..6].iter().all(|&id| rig.runner.is_armed(id)));
+    assert!(!rig.runner.is_armed(ids[7]));
+    settings.preload_memory_mb = 64;
+    rig.runner.set_settings(settings);
+    ids.iter().for_each(|&id| rig.wait_armed(id));
+    assert_eq!(rig.runner.preload().left_out, 0);
+}
+
+#[test]
+fn a_cue_started_before_it_is_loaded_is_not_decoded_first() {
+    let mut cues: Vec<Cue> = (1..=10).map(|i| sound(&i.to_string(), "len100.wav")).collect();
+    cues.push(sound("11", "len700.wav"));
+    let id = cues[10].id;
+    let mut rig = Rig::new(cues);
+    rig.act(Action::StartCue(id));
+    let (loads, holds) = (rig.loader.loads.lock().unwrap(), rig.loader.holds.lock().unwrap());
+    let at = loads.iter().position(|path| path.ends_with("len700.wav")).unwrap();
+    assert_eq!(holds[at], Hold::Start);
 }
 
 #[test]
@@ -2353,10 +2421,10 @@ fn direct_start_of_an_unarmed_cue_warns_only_with_the_underrun_warning() {
     for warn in [false, true] {
         let mut cues: Vec<Cue> =
             (1..=4).map(|i| sound(&i.to_string(), &format!("len{}.wav", 200 + i))).collect();
-        let mut hotkey = sound("5", "len600.wav");
-        hotkey.hotkey = Some(Chord::new("KeyH", "h"));
-        let id = hotkey.id;
-        cues.push(hotkey);
+        // Without a trigger it is not kept ready: started by OSC, say.
+        let direct = sound("5", "len600.wav");
+        let id = direct.id;
+        cues.push(direct);
         let mut rig = Rig::new(cues);
         rig.runner.set_settings(LocalSettings { underrun_warning: warn, ..rig.runner.settings().clone() });
         rig.wait_armed(rig.runner.show().cues[2].id);

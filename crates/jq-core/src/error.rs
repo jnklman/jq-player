@@ -177,6 +177,11 @@ pub enum AppError {
         min: f64,
         max: f64,
     },
+    /// In MB.
+    PreloadMemory {
+        min: u32,
+        max: u32,
+    },
     MscDevice,
     BufferSize {
         min: u32,

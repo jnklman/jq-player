@@ -15,8 +15,33 @@ use jq_show::paths::{self, FileStamp};
 use crate::watch::Stamps;
 
 pub trait MediaLoader: Send + Sync + 'static {
-    fn load(&self, path: &Path, sample_rate: u32) -> Result<AudioBuffer, Detail>;
+    fn load(&self, path: &Path, sample_rate: u32, hold: Hold) -> Result<AudioBuffer, Detail>;
 }
+
+/// How much of a file is held in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Hold {
+    /// Where playback starts; the rest is read from disk while it plays.
+    Start,
+    /// All of it, but for long files, of which never more than the start is held.
+    Whole,
+}
+
+/// A file to load in the background.
+struct Job {
+    path: PathBuf,
+    hold: Hold,
+    /// The lowest goes first.
+    rank: usize,
+    /// Frames it will be started from. Empty: a file needed soon, which is handed over as soon as it is open; the
+    /// others only once these parts are loaded, so many streams do not all read at once.
+    starts: Vec<usize>,
+    /// The loader thread is at it.
+    taken: bool,
+}
+
+/// Longest the loader thread waits for a stream's starts.
+const STREAM_START: Duration = Duration::from_secs(3);
 
 /// Silence of a streamed file is reported once no more came for this long,
 /// as one stretch, not every few milliseconds while it lasts.
@@ -38,8 +63,12 @@ struct Underruns {
 pub struct FileLoader;
 
 impl MediaLoader for FileLoader {
-    fn load(&self, path: &Path, sample_rate: u32) -> Result<AudioBuffer, Detail> {
-        jq_media::load(path, sample_rate).map_err(|e| e.detail())
+    fn load(&self, path: &Path, sample_rate: u32, hold: Hold) -> Result<AudioBuffer, Detail> {
+        match hold {
+            Hold::Start => jq_media::load_start(path, sample_rate),
+            Hold::Whole => jq_media::load(path, sample_rate),
+        }
+        .map_err(|e| e.detail())
     }
 }
 
@@ -54,18 +83,28 @@ struct Failure {
 /// The file's stamp is taken before reading it, so a change during the load
 /// shows up as a differing stamp afterwards; `None` if it changed while being
 /// read.
-type LoadResult = (PathBuf, Option<Option<FileStamp>>, Result<Arc<AudioBuffer>, Detail>);
+type LoadResult = (PathBuf, Hold, Option<Option<FileStamp>>, Result<Arc<AudioBuffer>, Detail>);
+
+/// A loaded file.
+struct Ready {
+    buffer: Arc<AudioBuffer>,
+    stamp: Option<FileStamp>,
+    hold: Hold,
+}
 
 pub struct BufferCache {
     loader: Arc<dyn MediaLoader>,
     sample_rate: u32,
-    ready: HashMap<PathBuf, (Arc<AudioBuffer>, Option<FileStamp>)>,
+    ready: HashMap<PathBuf, Ready>,
+    /// Frames of the files loaded so far, also of those dropped since.
+    frames: HashMap<PathBuf, usize>,
     /// Also while one is read again, so a GO never waits for it.
     failed: HashMap<PathBuf, Failure>,
-    /// Files queued for the loader thread and still wanted; it skips the
-    /// others, and their results are dropped.
-    pending: Arc<Mutex<HashSet<PathBuf>>>,
-    requests: Sender<PathBuf>,
+    /// Files queued for the loader thread and still wanted, at most once
+    /// each; results of others are dropped.
+    pending: Arc<Mutex<Vec<Job>>>,
+    /// Wakes the loader thread, once per job.
+    requests: Sender<()>,
     results: Receiver<LoadResult>,
     /// Underruns of streamed buffers, by file.
     underruns: HashMap<PathBuf, Underruns>,
@@ -81,22 +120,35 @@ pub struct BufferCache {
 
 impl BufferCache {
     pub fn new(loader: Arc<dyn MediaLoader>, sample_rate: u32) -> Self {
-        let (req_tx, req_rx) = mpsc::channel::<PathBuf>();
+        let (req_tx, req_rx) = mpsc::channel::<()>();
         let (res_tx, res_rx) = mpsc::channel();
         let worker = loader.clone();
-        let pending = Arc::new(Mutex::new(HashSet::new()));
+        let pending = Arc::new(Mutex::new(Vec::<Job>::new()));
         let wanted = pending.clone();
         std::thread::Builder::new()
             .name("jq-loader".into())
             .spawn(move || {
-                for path in req_rx {
-                    if !lock(&wanted).contains(&path) {
-                        continue;
-                    }
+                for () in req_rx {
+                    let next =
+                        lock(&wanted).iter_mut().filter(|job| !job.taken).min_by_key(|job| job.rank).map(
+                            |job| {
+                                job.taken = true;
+                                (job.path.clone(), job.hold, job.starts.clone())
+                            },
+                        );
+                    let Some((path, hold, starts)) = next else { continue };
                     let stamp = paths::stamp(&path);
-                    let result = load(&*worker, &path, sample_rate);
+                    let result = load(&*worker, &path, sample_rate, hold);
+                    if let Ok(buffer) = &result {
+                        // By a file needed soon, or because this one is by now.
+                        let overtaken = || {
+                            let jobs = lock(&wanted);
+                            jobs.iter().any(|job| job.starts.is_empty() && (!job.taken || job.path == path))
+                        };
+                        wait_for_starts(buffer, starts, overtaken);
+                    }
                     let stable = (paths::stamp(&path) == stamp).then_some(stamp);
-                    if res_tx.send((path, stable, result)).is_err() {
+                    if res_tx.send((path, hold, stable, result)).is_err() {
                         break;
                     }
                 }
@@ -106,6 +158,7 @@ impl BufferCache {
             loader,
             sample_rate,
             ready: HashMap::new(),
+            frames: HashMap::new(),
             failed: HashMap::new(),
             pending,
             requests: req_tx,
@@ -117,31 +170,100 @@ impl BufferCache {
         }
     }
 
-    /// Queues `path` for background decoding unless it is known already.
-    pub fn request(&mut self, path: &Path) {
-        if self.ready.contains_key(path) || self.waiting.contains(path) {
+    /// Queues `path` for background decoding unless it is known already. Asked for again while it waits, it takes the
+    /// new `rank` (the lowest is loaded first).
+    pub fn request(&mut self, path: &Path, hold: Hold, rank: usize) {
+        self.queue(path, hold, rank, Vec::new());
+    }
+
+    /// Like [`BufferCache::request`] for a file that is not needed soon, to be started from `starts` (frames).
+    pub fn stand_by(&mut self, path: &Path, hold: Hold, rank: usize, starts: &[usize]) {
+        self.queue(path, hold, rank, starts.to_vec());
+    }
+
+    fn queue(&mut self, path: &Path, hold: Hold, rank: usize, starts: Vec<usize>) {
+        if self.ready.get(path).is_some_and(|r| self.holds(r, hold)) {
+            // Held otherwise than it was still to be loaded.
+            lock(&self.pending).retain(|job| job.path != path);
+            return;
+        }
+        if self.waiting.contains(path) {
             return;
         }
         // A failed file is read again once each time it becomes wanted.
         if self.failed.get_mut(path).is_none_or(|f| std::mem::take(&mut f.retry)) {
-            self.read(path);
+            self.read(path, hold, rank, starts);
+        } else if let Some(job) = lock(&self.pending).iter_mut().find(|job| job.path == path) {
+            (job.rank, job.starts) = (rank, starts);
         }
     }
 
-    /// Queues `path` for the loader thread unless it is queued already.
-    fn read(&self, path: &Path) {
-        if lock(&self.pending).insert(path.to_owned()) {
-            let _ = self.requests.send(path.to_owned());
+    /// Whether the file is held as `hold` says: all of it, or (wanted with its start only) not all of it without need.
+    fn holds(&self, ready: &Ready, hold: Hold) -> bool {
+        let whole = ready.buffer.stream().is_none();
+        match hold {
+            Hold::Whole => {
+                whole || ready.hold == Hold::Whole || ready.buffer.frames() >= self.streamed_from()
+            }
+            Hold::Start => {
+                !whole || ready.hold == Hold::Start || ready.buffer.frames() <= jq_media::START_FRAMES
+            }
         }
+    }
+
+    /// Files of at least this many frames are never held whole.
+    pub fn streamed_from(&self) -> usize {
+        (jq_media::STREAM_AFTER * self.sample_rate as f64) as usize
+    }
+
+    /// The file's length in frames, if it was loaded before and has not changed since.
+    pub fn frames(&self, path: &Path) -> Option<usize> {
+        self.frames.get(path).copied()
+    }
+
+    /// Queues `path` for the loader thread; one it is at already only if it is to be held otherwise.
+    fn read(&self, path: &Path, hold: Hold, rank: usize, starts: Vec<usize>) {
+        let mut pending = lock(&self.pending);
+        if let Some(job) = pending.iter_mut().find(|job| job.path == path) {
+            // What it is doing already serves a file needed sooner as well.
+            if job.hold == hold {
+                (job.rank, job.starts) = (rank, starts);
+                return;
+            }
+            if !job.taken {
+                (job.hold, job.rank, job.starts) = (hold, rank, starts);
+                return;
+            }
+            pending.retain(|job| job.path != path);
+        }
+        pending.push(Job { path: path.to_owned(), hold, rank, starts, taken: false });
+        let _ = self.requests.send(());
+    }
+
+    /// Reads a file again that was wanted anyway.
+    fn read_again(&self, path: &Path, hold: Hold) {
+        if !self.is_pending(path) {
+            self.read(path, hold, 0, Vec::new());
+        }
+    }
+
+    fn is_pending(&self, path: &Path) -> bool {
+        lock(&self.pending).iter().any(|job| job.path == path)
     }
 
     /// Collects finished background loads; true if any arrived.
     pub fn poll(&mut self) -> bool {
         let mut any = false;
-        while let Ok((path, stamp, result)) = self.results.try_recv() {
-            // No longer wanted (or loaded on the spot meanwhile).
-            if !lock(&self.pending).remove(&path) {
-                continue;
+        while let Ok((path, hold, stamp, result)) = self.results.try_recv() {
+            {
+                // No longer wanted (or wanted otherwise, or loaded on the spot meanwhile).
+                let mut pending = lock(&self.pending);
+                let Some(i) =
+                    pending.iter().position(|job| job.taken && job.path == path && job.hold == hold)
+                else {
+                    continue;
+                };
+                pending.swap_remove(i);
             }
             any = true;
             let Some(stamp) = stamp.filter(|s| !self.is_outdated(&path, *s)) else {
@@ -151,14 +273,14 @@ impl BufferCache {
                     }
                 } else {
                     // Not watched: nobody to ask, so it is just read again.
-                    self.read(&path);
+                    self.read_again(&path, hold);
                 }
                 continue;
             };
             match result {
-                Ok(buf) => {
+                Ok(buffer) => {
                     self.failed.remove(&path);
-                    self.ready.insert(path, (buf, stamp));
+                    self.put(path, Ready { buffer, stamp, hold });
                 }
                 Err(error) => {
                     self.failed.insert(path, Failure { error, stamp, retry: false });
@@ -168,13 +290,18 @@ impl BufferCache {
         any
     }
 
+    fn put(&mut self, path: PathBuf, ready: Ready) {
+        self.frames.insert(path.clone(), ready.buffer.frames());
+        self.ready.insert(path, ready);
+    }
+
     /// Takes the watcher's snapshot: buffers and failures of files that
     /// changed since they were read are dropped, so the next request reads
     /// the file again, as do the files waiting for the snapshot. Voices keep
     /// the buffer they play. Returns the files.
     pub fn check(&mut self, stamps: Stamps) -> Vec<PathBuf> {
         self.stamps = stamps;
-        let mut stale: Vec<PathBuf> = (self.ready.iter().map(|(p, (_, s))| (p, *s)))
+        let mut stale: Vec<PathBuf> = (self.ready.iter().map(|(p, r)| (p, r.stamp)))
             .chain(self.failed.iter().map(|(p, f)| (p, f.stamp)))
             .filter(|(p, s)| self.is_outdated(p, *s))
             .map(|(p, _)| p.clone())
@@ -183,6 +310,7 @@ impl BufferCache {
         self.suspects.clear();
         for path in &stale {
             self.ready.remove(path);
+            self.frames.remove(path);
             self.failed.remove(path);
             self.underruns.remove(path);
         }
@@ -201,19 +329,19 @@ impl BufferCache {
     }
 
     pub fn buffer(&self, path: &Path) -> Option<&Arc<AudioBuffer>> {
-        self.ready.get(path).map(|(b, _)| b)
+        self.ready.get(path).map(|r| &r.buffer)
     }
 
     /// The loaded buffers, with their paths.
     pub fn buffers(&self) -> impl Iterator<Item = (&Path, &Arc<AudioBuffer>)> {
-        self.ready.iter().map(|(p, (b, _))| (p.as_path(), b))
+        self.ready.iter().map(|(p, r)| (p.as_path(), &r.buffer))
     }
 
     /// Streamed files that played silence (disk too slow), with the number of frames missed: one
     /// entry per stretch of silence, once it is over (or long).
     pub fn take_underruns(&mut self, now: Instant) -> Vec<(PathBuf, u64)> {
         let mut new = Vec::new();
-        for (path, (buffer, _)) in &self.ready {
+        for (path, Ready { buffer, .. }) in &self.ready {
             let Some(stream) = buffer.stream() else { continue };
             let count = stream.underruns();
             let u = self.underruns.entry(path.clone()).or_insert(Underruns {
@@ -255,29 +383,30 @@ impl BufferCache {
     /// Like [`BufferCache::error`], but `None` while the file is being read
     /// again.
     pub fn settled_error(&self, path: &Path) -> Option<&Detail> {
-        self.error(path).filter(|_| !lock(&self.pending).contains(path))
+        self.error(path).filter(|_| !self.is_pending(path))
     }
 
-    /// Returns the buffer, decoding synchronously if it is not armed yet.
+    /// Returns the buffer; if it is not armed yet, the file is opened on the
+    /// spot, to be read while it plays, so that a long one holds nothing up.
     /// The bool says whether it had to be loaded on the spot. A file known to
     /// fail is not tried here (a lost drive takes seconds to answer): its
     /// error is returned at once and the file read again in the background,
     /// so once repaired it plays the next time.
     pub fn get_now(&mut self, path: &Path) -> Result<(Arc<AudioBuffer>, bool), Detail> {
         self.poll();
-        if let Some((b, _)) = self.ready.get(path) {
-            return Ok((b.clone(), false));
+        if let Some(ready) = self.ready.get(path) {
+            return Ok((ready.buffer.clone(), false));
         }
         if let Some(f) = self.failed.get(path) {
             let error = f.error.clone();
-            self.read(path);
+            self.read_again(path, Hold::Start);
             return Err(error);
         }
         // A background load of the file still under way is not needed.
-        lock(&self.pending).remove(path);
+        lock(&self.pending).retain(|job| job.path != path);
         self.waiting.remove(path);
         let stamp = paths::stamp(path);
-        let buf = match load(&*self.loader, path, self.sample_rate) {
+        let buf = match load(&*self.loader, path, self.sample_rate, Hold::Start) {
             Ok(buf) => buf,
             Err(error) => {
                 let failure = Failure { error: error.clone(), stamp, retry: false };
@@ -285,7 +414,7 @@ impl BufferCache {
                 return Err(error);
             }
         };
-        self.ready.insert(path.to_owned(), (buf.clone(), stamp));
+        self.put(path.to_owned(), Ready { buffer: buf.clone(), stamp, hold: Hold::Start });
         Ok((buf, true))
     }
 
@@ -294,7 +423,7 @@ impl BufferCache {
     /// failed file being read again still is.
     pub fn retain(&mut self, keep: &HashSet<PathBuf>) {
         let failed = &mut self.failed;
-        lock(&self.pending).retain(|p| keep.contains(p) || failed.contains_key(p));
+        lock(&self.pending).retain(|job| keep.contains(&job.path) || failed.contains_key(&job.path));
         self.ready.retain(|p, _| keep.contains(p));
         for (_, f) in failed.iter_mut().filter(|(p, _)| !keep.contains(*p)) {
             f.retry = true;
@@ -307,10 +436,26 @@ impl BufferCache {
 
 /// Loads `path`; a file that makes the decoder panic is refused like any other
 /// damaged one, so neither the loader thread nor a GO ends with it.
-fn load(loader: &dyn MediaLoader, path: &Path, sample_rate: u32) -> Result<Arc<AudioBuffer>, Detail> {
-    catch_unwind(AssertUnwindSafe(|| loader.load(path, sample_rate)))
+fn load(
+    loader: &dyn MediaLoader,
+    path: &Path,
+    sample_rate: u32,
+    hold: Hold,
+) -> Result<Arc<AudioBuffer>, Detail> {
+    catch_unwind(AssertUnwindSafe(|| loader.load(path, sample_rate, hold)))
         .unwrap_or(Err(Detail::MediaCorrupt))
         .map(Arc::new)
+}
+
+/// Waits until the parts of a stream at `starts` are loaded, not longer than [`STREAM_START`] or until `overtaken`.
+fn wait_for_starts(buffer: &AudioBuffer, starts: Vec<usize>, overtaken: impl Fn() -> bool) {
+    let Some(stream) = buffer.stream().filter(|_| !starts.is_empty()) else { return };
+    stream.set_hints(starts.clone());
+    let deadline = Instant::now() + STREAM_START;
+    while !starts.iter().all(|&start| buffer.is_ready_at(start)) && Instant::now() < deadline && !overtaken()
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// The lock never guards anything a panic could leave half-changed.

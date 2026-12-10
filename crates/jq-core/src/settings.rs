@@ -108,6 +108,10 @@ pub struct LocalSettings {
     /// the disk in time (not preloaded far enough), and about cues started
     /// directly (hotkey, OSC) that were not preloaded.
     pub underrun_warning: bool,
+    /// Memory for the sounds of cues that can be started at any moment
+    /// (hotkey, MIDI), in MB (see [`PRELOAD_RANGE`]); the next cues of the
+    /// list do not count.
+    pub preload_memory_mb: u32,
     /// Mix inaudible noise into the audio outputs, so devices that power
     /// down after a few seconds of silence (notebook speakers) stay awake
     /// and do not cut off the start of the next cue.
@@ -196,6 +200,9 @@ impl Default for RemoteSettings {
 /// Levels offered for the keep-alive noise, dBFS: from about one step of a
 /// 16-bit output up to where it may become audible on quiet speakers.
 pub const KEEP_ALIVE_RANGE: std::ops::RangeInclusive<f64> = -96.0..=-50.0;
+
+/// Memory offered for sounds kept ready for a direct start, MB.
+pub const PRELOAD_RANGE: std::ops::RangeInclusive<u32> = 64..=8192;
 
 impl LocalSettings {
     /// The keep-alive noise's level for the audio outputs; `None` = off.
@@ -309,6 +316,7 @@ impl Default for LocalSettings {
             language: jq_i18n::AUTO.into(),
             check_updates: false,
             underrun_warning: false,
+            preload_memory_mb: 512,
             keep_alive_signal: false,
             keep_alive_level: -80.0,
             remote: RemoteSettings::default(),

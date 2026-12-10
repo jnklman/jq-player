@@ -205,6 +205,8 @@ pub struct RuntimeState {
     pub searching: bool,
     /// A remote device's preview is refused now, as cues run ([`Session::preview_busy`]).
     pub preview_busy: bool,
+    /// How much of the cues that can be started directly is in memory.
+    pub preload: jq_core::PreloadState,
 }
 
 /// The show view with its number, so a window can tell which of two views is
@@ -709,6 +711,7 @@ fn runtime_state(s: &Session, now: Instant) -> RuntimeState {
         imports: s.imports(),
         searching: s.searching(),
         preview_busy: s.preview_busy(),
+        preload: s.runner.preload(),
     }
 }
 

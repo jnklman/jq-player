@@ -153,6 +153,19 @@ pub fn load(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaError> {
     }
 }
 
+/// Like [`load`], but also streams shorter files, so only the parts playback starts with are held in memory (two chunks
+/// each, [`START_FRAMES`]) and opening one takes no decoding. A file that is no longer than that is decoded.
+pub fn load_start(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaError> {
+    let decoder = stream::StreamDecoder::open(path, Some(target_rate))?;
+    match decoder.duration() {
+        Some(secs) if secs * target_rate as f64 > START_FRAMES as f64 => stream::start(decoder),
+        _ => decode_all(decoder),
+    }
+}
+
+/// Frames a stream holds at most for each position it is to start from: its chunk and the next one.
+pub const START_FRAMES: usize = 2 * jq_engine::stream::CHUNK_FRAMES;
+
 /// Decodes `path` completely and returns a stereo buffer at `target_rate`.
 pub fn decode_file(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaError> {
     decode_all(stream::StreamDecoder::open(path, Some(target_rate))?)
@@ -522,6 +535,12 @@ mod tests {
         assert_eq!(streamed.frames(), 31_000);
         assert!(streamed.samples().is_empty(), "nothing decoded into RAM");
         drop((decoded, streamed));
+
+        // For the start only, a file is streamed unless it is no longer than that.
+        let longer = dir.join("longer.wav");
+        write_test_wav(&longer, 8000, 1, &tone(START_FRAMES + 1000));
+        assert!(load_start(&longer, 8000).unwrap().stream().is_some());
+        assert!(load_start(&short, 1000).unwrap().stream().is_none());
         std::fs::remove_dir_all(dir).ok();
     }
 

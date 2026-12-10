@@ -103,6 +103,7 @@ fn app_error_text(error: &AppError) -> String {
         A::KeepAliveLevel { min, max } => {
             t!("error.keep_alive_level", min = number(*min, None), max = number(*max, None))
         }
+        A::PreloadMemory { min, max } => t!("error.preload_memory", min = min, max = max),
         A::MscDevice => t!("error.msc_device"),
         A::BufferSize { min, max } => t!("error.buffer_size", min = min, max = max),
         A::OscPort => t!("error.osc_port"),

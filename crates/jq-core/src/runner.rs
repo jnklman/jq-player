@@ -19,11 +19,12 @@ use jq_show::{
 };
 use serde::Serialize;
 
-use crate::loader::{BufferCache, MediaLoader};
+use crate::loader::{BufferCache, Hold, MediaLoader};
 use crate::midi::{self, MidiSink};
 use crate::notice::{CueName, FadingIgnores, Notice};
 use crate::order::{Order, step_file};
 use crate::osc::{self, OscOut};
+use crate::preload::{self, Length, PreloadState, Standby};
 use crate::settings::LocalSettings;
 use crate::watch::Stamps;
 
@@ -748,6 +749,8 @@ pub struct Runner {
     cache: BufferCache,
     /// Start frames of the armed files' coming cues, kept loaded in streams.
     starts: HashMap<PathBuf, Vec<usize>>,
+    /// How much of the cues started directly is loaded, as last planned.
+    preload: PreloadState,
     /// Index into the cue list; `None` = past the last cue.
     playhead: Option<usize>,
     active: Vec<Active>,
@@ -813,6 +816,7 @@ impl Runner {
             engine,
             cache: BufferCache::new(loader, rate),
             starts: HashMap::new(),
+            preload: PreloadState::default(),
             active: Vec::new(),
             timers: Vec::new(),
             fading: Vec::new(),
@@ -1023,7 +1027,11 @@ impl Runner {
     }
 
     pub fn set_settings(&mut self, settings: LocalSettings) {
+        let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
         self.settings = settings;
+        if replan {
+            self.arm();
+        }
     }
 
     /// True if no cue is running or waiting for its pre-wait.
@@ -2575,8 +2583,8 @@ impl Runner {
         }
         let (buffer, loaded_now) =
             self.cache.get_now(&path).map_err(|e| Detail::RunnerFileNotLoadable { error: Box::new(e) })?;
-        // Cues started directly (hotkey, OSC) cannot all be armed, so for
-        // them this is only reported along with disk underruns.
+        // Cues started directly cannot all be armed (no trigger to tell by,
+        // or no memory left), so for them this is only reported along with disk underruns.
         if loaded_now && (!self.is_direct_go(go) || self.settings.underrun_warning) {
             self.notices.push(Notice::NotPreloaded { cue: name.clone() });
         }
@@ -3563,7 +3571,9 @@ impl Runner {
         }
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
         let start = from.unwrap_or_else(|| self.frame_at(s.start));
-        self.cache.request(&path);
+        if self.cache.buffer(&path).is_none() {
+            self.cache.request(&path, Hold::Whole, 0);
+        }
         self.preview = Some(Preview {
             cue: id,
             path,
@@ -3707,30 +3717,13 @@ impl Runner {
         self.repeat_done = 0;
     }
 
-    /// Requests the next sound cues' files and drops buffers no longer needed.
+    /// Requests the files of the next sound cues and, within the memory limit, of the cues that can be started directly
+    /// ([`Runner::standing_by`]); drops buffers no longer needed.
     fn arm(&mut self) {
         if self.firing > 0 {
             return;
         }
-        let (show, media_dir) = (&self.show, &self.media_dir);
-        let rate = self.engine.config().sample_rate as f64;
-        // File `index` of a cue (a sound cue has one, a playlist several),
-        // with the frame it starts at.
-        let file = |id: CueId, index: usize| {
-            let cue = show.cue(id)?;
-            let files = cue.media_files();
-            let path =
-                files.get(index % files.len().max(1)).map(|f| jq_show::paths::resolve(media_dir, f))?;
-            let start = match &cue.kind {
-                CueKind::Sound(s) => s.start,
-                CueKind::Playlist(p) => {
-                    p.items.get(index % p.items.len().max(1)).map_or(0.0, |i| i.overrides.start)
-                }
-                _ => 0.0,
-            };
-            let start = (start.max(0.0) * rate).round() as usize;
-            Some((path, start))
-        };
+        let show = &self.show;
         // A running playlist's step `from` and, past items whose file failed
         // to load (missing, no audio), the next one after them: that is the
         // one that plays.
@@ -3739,7 +3732,8 @@ impl Runner {
             let count = show.cue(id).map_or(0, |c| c.media_files().len());
             let mut out = Vec::new();
             for step in from..from + count {
-                let Some(item) = step_file(orders.get(&id), step, count).and_then(|index| file(id, index))
+                let Some(item) =
+                    step_file(orders.get(&id), step, count).and_then(|index| self.file_of(id, index))
                 else {
                     break;
                 };
@@ -3751,7 +3745,7 @@ impl Runner {
             }
             out
         };
-        let mut wanted = Vec::new();
+        let mut wanted: Vec<(PathBuf, usize)> = Vec::new();
         // Cues whose (first) file is wanted: what the next GOs start.
         let mut cues = ahead(show, self.playhead_cue(), true);
         // Cues still to come from pre-waits, chains and playlists stay armed
@@ -3775,6 +3769,118 @@ impl Runner {
         for &GroupFollow { next, .. } in &self.group_follows {
             cues.extend(ahead(show, Some(next.cue), false));
         }
+        wanted.extend(self.started_elsewhere(&mut cues));
+        let rate = self.engine.config().sample_rate as f64;
+        // Where position cues to come move running cues: a far jump in a
+        // streamed file lands on a loaded chunk. Only fixed targets (a time,
+        // a numbered mark); the others move with playback.
+        for id in &cues {
+            let Some(CueKind::Position(c)) = self.show.cue(*id).map(|c| &c.kind) else { continue };
+            if !matches!(c.to, PositionTo::Absolute { .. } | PositionTo::Mark { .. }) {
+                continue;
+            }
+            let hit = self.hit(*id, &c.targets);
+            for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.output)) {
+                if let Some(Some(target)) = position_target(&self.show, a, c.to, rate)
+                    && let Some((path, _)) = self.file_of(a.cue, 0)
+                {
+                    wanted.push((path, target));
+                }
+            }
+        }
+        let mut direct = self.standing_by();
+        let elsewhere = self.started_elsewhere(&mut direct);
+        // Shuffled playlists to come are drawn the order they start in.
+        self.drawn.retain(|id, _| cues.contains(id) || direct.contains(id));
+        wanted.extend(self.first_files(&cues));
+        let mut standby: Vec<Standby> = Vec::new();
+        for (path, start) in self.first_files(&direct).into_iter().chain(elsewhere) {
+            match standby.iter_mut().find(|file| file.path == path) {
+                Some(file) if file.starts.contains(&start) => {}
+                Some(file) => file.starts.push(start),
+                None => {
+                    let length = match self.cache.frames(&path) {
+                        Some(frames) => Length::Frames(frames),
+                        None if self.cache.error(&path).is_some() => Length::Failed,
+                        None => Length::Unknown,
+                    };
+                    standby.push(Standby { path, starts: vec![start], length });
+                }
+            }
+        }
+        let mut starts: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        for (rank, (path, start)) in wanted.into_iter().enumerate() {
+            // In this order, not the map's: the loader thread takes one file
+            // after the other, so the next cue's does not wait for later ones.
+            if !self.importing.contains(&path) {
+                self.cache.request(&path, Hold::Whole, rank);
+            }
+            let list = starts.entry(path).or_default();
+            if !list.contains(&start) {
+                list.push(start);
+            }
+        }
+        // The list's next cues come first and do not count towards the limit.
+        standby.retain(|file| !starts.contains_key(&file.path) && !self.importing.contains(&file.path));
+        let limit = (self.settings.preload_memory_mb as usize) << 20;
+        let (plan, state) = preload::plan(&standby, limit, self.cache.streamed_from());
+        self.preload = state;
+        let first_rank = starts.values().map(Vec::len).sum::<usize>();
+        for (file, hold) in standby.into_iter().zip(plan) {
+            let Some(hold) = hold else { continue };
+            // All the starts before any whole file.
+            let rank = first_rank + starts.len() + if hold == Hold::Whole { preload::WHOLE_RANK } else { 0 };
+            self.cache.stand_by(&file.path, hold, rank, &file.starts);
+            starts.insert(file.path, file.starts);
+        }
+        let mut keep: HashSet<PathBuf> = starts.keys().cloned().collect();
+        if let Some(p) = &self.preview {
+            keep.insert(p.path.clone());
+        }
+        for a in &self.active {
+            keep.extend(self.file_of(a.cue, a.item.map_or(0, |item| item.file)).map(|(path, _)| path));
+        }
+        self.cache.retain(&keep);
+        self.starts = starts;
+        self.hint_streams();
+    }
+
+    /// File `index` of a cue (a sound cue has one, a playlist several), with the frame it starts at.
+    fn file_of(&self, id: CueId, index: usize) -> Option<(PathBuf, usize)> {
+        let cue = self.show.cue(id)?;
+        let files = cue.media_files();
+        let path =
+            files.get(index % files.len().max(1)).map(|f| jq_show::paths::resolve(&self.media_dir, f))?;
+        let start = match &cue.kind {
+            CueKind::Sound(s) => s.start,
+            CueKind::Playlist(p) => {
+                p.items.get(index % p.items.len().max(1)).map_or(0.0, |i| i.overrides.start)
+            }
+            _ => 0.0,
+        };
+        Some((path, self.frame_at(start)))
+    }
+
+    /// The cues that can be started at any time, whatever the playhead: those marked to be kept loaded, then those with
+    /// a hotkey or MIDI trigger; each with what it starts in turn. The first are the last to go when memory is short.
+    fn standing_by(&self) -> Vec<CueId> {
+        let kept = self.show.all().into_iter().filter(|cue| cue.keep_loaded);
+        // Only those of the main list have triggers of their own.
+        let triggered =
+            self.show.cues.iter().filter(|cue| cue.hotkey.is_some() || cue.midi_trigger.is_some());
+        let mut seen = HashSet::new();
+        kept.chain(triggered)
+            .flat_map(|cue| ahead(&self.show, Some(cue.id), false))
+            .filter(|id| seen.insert(*id))
+            .collect()
+    }
+
+    /// Adds to `cues` what start cues among them start; returns the files started from a position of the start cue's
+    /// instead, with that position.
+    fn started_elsewhere(&self, cues: &mut Vec<CueId>) -> Vec<(PathBuf, usize)> {
+        let (show, media_dir) = (&self.show, &self.media_dir);
+        let rate = self.engine.config().sample_rate as f64;
+        let mut wanted = Vec::new();
         // What start cues to come start, from where they start it.
         let starting: Vec<(CueId, Option<f64>)> = cues
             .iter()
@@ -3805,27 +3911,14 @@ impl Runner {
                 cues.extend(started);
             }
         }
-        // Where position cues to come move running cues: a far jump in a
-        // streamed file lands on a loaded chunk. Only fixed targets (a time,
-        // a numbered mark); the others move with playback.
-        for id in &cues {
-            let Some(CueKind::Position(c)) = show.cue(*id).map(|c| &c.kind) else { continue };
-            if !matches!(c.to, PositionTo::Absolute { .. } | PositionTo::Mark { .. }) {
-                continue;
-            }
-            let hit = self.hit(*id, &c.targets);
-            for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.output)) {
-                if let Some(Some(target)) = position_target(show, a, c.to, rate)
-                    && let Some((path, _)) = file(a.cue, 0)
-                {
-                    wanted.push((path, target));
-                }
-            }
-        }
-        // Shuffled playlists to come are drawn the order they start in.
-        self.drawn.retain(|id, _| cues.contains(id));
-        for &id in &cues {
-            match show.cue(id).map(|c| &c.kind) {
+        wanted
+    }
+
+    /// The files `cues` begin with, with the frames they start at; draws the orders of shuffled playlists.
+    fn first_files(&mut self, cues: &[CueId]) -> Vec<(PathBuf, usize)> {
+        let mut files = Vec::new();
+        for &id in cues {
+            match self.show.cue(id).map(|c| &c.kind) {
                 Some(CueKind::Group(_)) => {}
                 Some(CueKind::Playlist(p)) => {
                     let order = match self.drawn.get(&id).filter(|order| order.fits(p)) {
@@ -3838,33 +3931,18 @@ impl Runner {
                             }
                         },
                     };
-                    wanted.extend(step_file(order, 0, p.items.len()).and_then(|index| file(id, index)));
+                    let first = step_file(order, 0, p.items.len());
+                    files.extend(first.and_then(|index| self.file_of(id, index)));
                 }
-                _ => wanted.extend(file(id, 0)),
+                _ => files.extend(self.file_of(id, 0)),
             }
         }
-        let mut starts: HashMap<PathBuf, Vec<usize>> = HashMap::new();
-        for (path, start) in wanted {
-            // In this order, not the map's: the loader thread takes one file
-            // after the other, so the next cue's does not wait for later ones.
-            if !self.importing.contains(&path) {
-                self.cache.request(&path);
-            }
-            let list = starts.entry(path).or_default();
-            if !list.contains(&start) {
-                list.push(start);
-            }
-        }
-        let mut keep: HashSet<PathBuf> = starts.keys().cloned().collect();
-        if let Some(p) = &self.preview {
-            keep.insert(p.path.clone());
-        }
-        for a in &self.active {
-            keep.extend(file(a.cue, a.item.map_or(0, |item| item.file)).map(|(path, _)| path));
-        }
-        self.cache.retain(&keep);
-        self.starts = starts;
-        self.hint_streams();
+        files
+    }
+
+    /// How much of the cues that can be started directly is loaded.
+    pub fn preload(&self) -> PreloadState {
+        self.preload
     }
 
     fn send(&mut self, f: impl FnOnce(&mut Controller) -> Result<(), jq_engine::EngineError>) {

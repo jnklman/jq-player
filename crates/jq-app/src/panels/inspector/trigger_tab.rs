@@ -107,6 +107,19 @@ pub fn trigger_tab(
     }
     if plays {
         groups.push(second_group(edit, rows, single.as_ref(), window, cx));
+        let keep = switch_row(
+            rows,
+            "keep-loaded",
+            t!("trigger.keep_loaded"),
+            t!("trigger.keep_loaded_text"),
+            edit.value(|cue| cue.keep_loaded),
+            rows.setter.write(|cue, on: &bool| cue.keep_loaded = *on),
+            window,
+            cx,
+        )
+        .own(true)
+        .child(hint(t!("trigger.keep_loaded_hint")));
+        groups.push(FieldGroup::new(t!("trigger.loading")).row(keep));
     }
     groups
 }

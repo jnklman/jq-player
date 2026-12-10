@@ -114,6 +114,8 @@ pub struct RunState {
     pub imports: Vec<Import>,
     /// A search for missing files is under way.
     pub searching: bool,
+    /// How much of the cues that can be started directly is in memory.
+    pub preload: jq_core::PreloadState,
     /// The cue on the preview output.
     pub preview: Option<Preview>,
     /// When it was right (`None` in tests): bars move on from then.
@@ -141,7 +143,7 @@ impl Progress {
 impl RunState {
     /// The state `at` the time it came.
     pub fn new(state: RuntimeState, at: Instant) -> Self {
-        let RuntimeState { run, playhead_armed, imports, searching, preview_busy: _ } = state;
+        let RuntimeState { run, playhead_armed, imports, searching, preview_busy: _, preload } = state;
         Self {
             playhead: run.playhead,
             active: run.active,
@@ -156,6 +158,7 @@ impl RunState {
             repeat: run.repeat,
             imports,
             searching,
+            preload,
             preview: run.preview,
             at: Some(at),
         }
