@@ -700,9 +700,21 @@ struct Saving {
     save_as: Option<(Prepared, SaveAsOptions)>,
 }
 
+/// An edit made in a run: the run, what it changed and the editor's revision
+/// after it.
+#[derive(PartialEq)]
+struct LastRun {
+    run: u64,
+    op: std::mem::Discriminant<EditOp>,
+    cues: Vec<CueId>,
+    revision: u64,
+}
+
 pub struct Session {
     file: ShowFile,
     editor: Editor,
+    /// The last edit made in a run (see [`Session::edit_in_run`]).
+    last_run: Option<LastRun>,
     pub runner: Runner,
     pub output: AudioOutput,
     audio_error: Option<AudioError>,
@@ -844,6 +856,7 @@ impl Session {
         let mut session = Self {
             libraries,
             editor: Editor::new(file.show.clone()),
+            last_run: None,
             file,
             runner,
             output,
@@ -2300,6 +2313,26 @@ impl Session {
             controller,
             Arc::new(FileLoader),
         )
+    }
+
+    /// [`Session::edit`] as part of run `run`: directly after another edit of
+    /// the same thing in that run, both are one undo step.
+    pub fn edit_in_run(&mut self, op: EditOp, run: u64, notices: &mut Vec<Notice>) -> Result<(), Error> {
+        let cues = match &op {
+            EditOp::UpdateCue { cue } => vec![cue.id],
+            EditOp::UpdateCues { cues } => cues.iter().map(|cue| cue.id).collect(),
+            _ => Vec::new(),
+        };
+        let before = self.editor.revision();
+        let mut this = LastRun { run, op: std::mem::discriminant(&op), cues, revision: before };
+        let joins = self.last_run.as_ref() == Some(&this);
+        self.edit(op, notices)?;
+        this.revision = self.editor.revision();
+        if joins && this.revision != before {
+            self.editor.join_last();
+        }
+        self.last_run = Some(this);
+        Ok(())
     }
 
     pub fn edit(&mut self, op: EditOp, notices: &mut Vec<Notice>) -> Result<(), Error> {
@@ -5237,6 +5270,45 @@ mod tests {
 
     fn edit(session: &mut Session, op: EditOp) -> Result<(), Error> {
         session.edit(op, &mut Vec::new())
+    }
+
+    #[test]
+    fn quick_steps_of_a_field_are_one_undo_step() {
+        let dir = tempdir("run");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let (first, second) = (add_wait(&mut session), add_wait(&mut session));
+        let pre_wait = |session: &Session, id| session.editor.show().cue(id).unwrap().pre_wait;
+        let step = |session: &mut Session, id, secs, run| {
+            let mut cue = session.editor.show().cue(id).unwrap().clone();
+            cue.pre_wait = secs;
+            let op = EditOp::UpdateCue { cue: Box::new(cue) };
+            session.edit_in_run(op, run, &mut Vec::new()).unwrap();
+        };
+        step(&mut session, first, 1.0, 1);
+        step(&mut session, first, 2.0, 1);
+        step(&mut session, first, 3.0, 1);
+        step(&mut session, first, 4.0, 2);
+        // The same run on another cue is another change.
+        step(&mut session, second, 5.0, 2);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!((pre_wait(&session, first), pre_wait(&session, second)), (4.0, 0.0));
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(pre_wait(&session, first), 3.0);
+        // After an undo, or with another edit in between, the run starts anew.
+        step(&mut session, first, 6.0, 2);
+        add_wait(&mut session);
+        step(&mut session, first, 7.0, 2);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(pre_wait(&session, first), 6.0);
+        for _ in 0..3 {
+            edit(&mut session, EditOp::Undo).unwrap();
+        }
+        assert_eq!(pre_wait(&session, first), 0.0, "the first run at once");
+        assert_eq!(session.editor.show().cues.len(), 2);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn numbers(cues: &[Cue]) -> Vec<&str> {

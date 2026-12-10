@@ -126,6 +126,9 @@ pub enum Request {
     /// Starts, stops or resets a stopwatch of the show (no reply).
     Stopwatch(String, StopwatchAction),
     Edit(Box<EditOp>, Reply),
+    /// An edit in a run of them under this id (a number field stepped several
+    /// times in a row), which one undo takes back (see [`Session::edit_in_run`]).
+    EditInRun(Box<EditOp>, u64, Reply),
     /// A cue still being edited; running cues follow it (no reply).
     LiveCue(Box<Cue>),
     /// Preview of a cue's file from a position to an end (seconds, default: the file's end; no reply).
@@ -443,6 +446,13 @@ fn handle<S: EventSink>(
         Request::Edit(op, reply) => {
             let result = match session.as_mut() {
                 Some(s) => s.edit(*op, notices).map(|()| publish(out, session)),
+                None => no_show(),
+            };
+            let _ = reply.send(result);
+        }
+        Request::EditInRun(op, run, reply) => {
+            let result = match session.as_mut() {
+                Some(s) => s.edit_in_run(*op, run, notices).map(|()| publish(out, session)),
                 None => no_show(),
             };
             let _ = reply.send(result);

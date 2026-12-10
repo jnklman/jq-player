@@ -43,6 +43,7 @@ different in the app, not how the code changed). The Release workflow turns
   MIDI devices, no network addresses and no other settings of this computer. Errors name a file without its folder.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
 - On the arrows between cues, "before the end" now reads "End −2 s" instead of only "−2 s".
+- Several quick steps in a number field (arrow keys or arrow buttons) are undone together.
 - A running volume, pan, rate or reset cue ends as soon as nothing it changes is left to it, because a newer cue (such
   as a reset) took over or the sounds have ended. What follows it still starts at the planned time.
 - Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;

@@ -34,7 +34,7 @@ use crate::waveform::{Edge, Times, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, checkbox, close_button,
     commit_typing, dialog_body, dialog_box, dialog_header_with, field, ghost, hint, icon, kbd, mark_list,
-    outline, outline_content, outline_icon, primary, select,
+    outline, outline_content, outline_icon, primary, select, step_run,
 };
 
 /// "Before the end" plays from this many seconds before the end.
@@ -207,7 +207,7 @@ impl WaveformDialog {
             return;
         }
         let before = std::mem::replace(&mut self.draft, next);
-        self.history.record(before, &self.draft);
+        self.history.record(before, &self.draft, step_run(cx));
         cx.notify();
     }
 

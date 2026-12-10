@@ -407,7 +407,12 @@ impl Store {
         refused: impl FnOnce(&mut Store, &mut Context<Store>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let answer = self.request(|reply| Request::Edit(Box::new(op), reply), cx);
+        let op = Box::new(op);
+        // Quick steps of a number field are taken back together.
+        let answer = match crate::widgets::step_run(cx) {
+            Some(run) => self.request(|reply| Request::EditInRun(op, run, reply), cx),
+            None => self.request(|reply| Request::Edit(op, reply), cx),
+        };
         cx.spawn(async move |this, cx| {
             let revision = match answer.await {
                 Some(Ok(revision)) => revision,

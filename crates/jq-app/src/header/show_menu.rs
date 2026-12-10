@@ -27,7 +27,7 @@ use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     Tip, TipExt, checkbox, field, ghost, hint, icon, outline, outline_content, popover_panel, primary,
-    scrolling_panel, text_input,
+    scrolling_panel, set_step_run, step_run, text_input,
 };
 
 pub struct ShowMenu {
@@ -142,6 +142,8 @@ impl ShowMenu {
     /// lowered or silenced. Cancelled or refused, the fields show the limits again.
     fn set_limits(&mut self, limits: LevelLimits, cx: &mut Context<Self>) {
         let store = self.store.clone();
+        // Stepped quickly, the limits are one undo step, though sent only once checked.
+        let run = step_run(cx);
         let answer = store.read(cx).request(|reply| Request::CheckLevelLimits(limits, reply), cx);
         cx.spawn(async move |this, cx| {
             let changes = match answer.await {
@@ -164,7 +166,9 @@ impl ShowMenu {
             };
             let _ = this.update(cx, |this, cx| {
                 if apply {
+                    let before = set_step_run(run, cx);
                     this.edit(EditOp::SetLevelLimits { limits }, cx);
+                    set_step_run(before, cx);
                 }
                 // Shown again from the show.
                 cx.notify();

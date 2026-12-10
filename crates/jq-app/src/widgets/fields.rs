@@ -6,6 +6,7 @@
 //! field box.
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{A11yDisabledExt, Checkbox as BaseCheckbox};
 use gpui_kit::component::Disableable;
@@ -15,8 +16,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Corners, Div, Edges, ElementId, Entity, EventEmitter, Focusable,
-    IntoElement, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription, TestSupportExt,
-    TextAlign, Window, div, px, rgb,
+    Global, IntoElement, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription,
+    TestSupportExt, TextAlign, Window, div, px, rgb,
 };
 
 use super::controls::{clickable, focus_outline_bordered, focus_visible, scrim};
@@ -689,13 +690,39 @@ pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Opti
     }
 }
 
+/// The longest pause between two steps of a field that still belong together.
+const RUN_GAP: Duration = Duration::from_secs(1);
+
+/// The run of quick steps the change being sent belongs to (see [`step_run`]).
+#[derive(Default)]
+struct StepRun {
+    current: Option<u64>,
+    /// The last id given to a run.
+    last: u64,
+}
+
+impl Global for StepRun {}
+
+/// While a [`NumberField`] says it was stepped (Up, Down, its arrows): the id of the run of quick steps that step
+/// belongs to. What is changed under the same id counts as one step of the undo history.
+pub fn step_run(cx: &App) -> Option<u64> {
+    cx.try_global::<StepRun>().and_then(|run| run.current)
+}
+
+/// Sets what [`step_run`] gives and returns what it gave before (to set again after), for a change only sent once
+/// something else has answered.
+pub fn set_step_run(run: Option<u64>, cx: &mut App) -> Option<u64> {
+    std::mem::replace(&mut cx.default_global::<StepRun>().current, run)
+}
+
 /// The key context round a [`NumberField`]'s input: Up and Down are freed from the input there
 /// (`keys::bind_overlay_keys`), so the field steps with them.
 pub const NUMBER_FIELD: &str = "NumberField";
 
 /// A number field: an input whose entry is sent when it is left or Enter is pressed (clamped to `min`/`max`, rounded
 /// with `integer`; anything not a number puts the value back), and the step arrows at its right while it is hovered or
-/// focused; Up and Down step it as the arrows do, sending at once. The value shown follows [`NumberField::show`] while
+/// focused; Up and Down step it as the arrows do, sending at once, quick steps in a row as one run ([`step_run`]). The
+/// value shown follows [`NumberField::show`] while
 /// the field is not being typed in.
 pub struct NumberField {
     input: Entity<InputState>,
@@ -714,6 +741,8 @@ pub struct NumberField {
     height: Option<Pixels>,
     /// The text last put into the input (a different one was typed and not yet committed).
     synced: String,
+    /// The run of steps under way and when the last one was.
+    run: Option<(u64, Instant)>,
     /// Called with every change besides the event (set by [`NumberField::on_change`]).
     on_change: Option<Rc<NumberHandler>>,
     _subscription: Subscription,
@@ -758,6 +787,7 @@ impl NumberField {
             placeholder: SharedString::default(),
             height: None,
             synced: String::new(),
+            run: None,
             on_change: None,
             _subscription: subscription,
         }
@@ -867,6 +897,7 @@ impl NumberField {
                     self.input.update(cx, |input, cx| input.set_value(text_, window, cx));
                 }
                 if next != self.value {
+                    self.run = None;
                     self.changed(next, window, cx);
                 }
             }
@@ -886,7 +917,19 @@ impl NumberField {
         self.synced = plain_number(next);
         self.input.update(cx, |input, cx| input.set_value(plain_number(next), window, cx));
         if Some(next) != self.value {
+            let now = cx.background_executor().now();
+            let run = match self.run {
+                Some((run, last)) if now.saturating_duration_since(last) <= RUN_GAP => run,
+                _ => {
+                    let runs = cx.default_global::<StepRun>();
+                    runs.last += 1;
+                    runs.last
+                }
+            };
+            self.run = Some((run, now));
+            let before = set_step_run(Some(run), cx);
             self.changed(Some(next), window, cx);
+            set_step_run(before, cx);
         }
     }
 
@@ -1174,6 +1217,40 @@ mod tests {
             });
         }
         assert_eq!(*sent.borrow(), vec![Some(2.0), Some(1.0)], "the second Up stops at the maximum");
+    }
+
+    /// Quick steps in a row are one run, also the other way; a pause or an entry typed in between begins another.
+    #[gpui_kit::test]
+    fn quick_steps_are_one_run(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        crate::theme::init_test(cx);
+        let runs = Rc::new(RefCell::new(Vec::new()));
+        let seen = runs.clone();
+        let spec = NumberSpec { step: 1.0, ..NumberSpec::default() };
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut field = NumberField::new("Level", spec, window, cx);
+                field.on_change(move |_, _, cx| seen.borrow_mut().push(step_run(cx)));
+                field.show(Some(0.0), false, window, cx);
+                field
+            });
+            Stepper(field)
+        });
+        let field = window.read_entity(&view, |view, _| view.0.clone());
+        for (direction, pause) in [(1.0, 0), (1.0, 900), (-1.0, 900), (1.0, 1100)] {
+            window.executor().advance_clock(Duration::from_millis(pause));
+            window.update(|window, cx| field.update(cx, |field, cx| field.step_by(direction, window, cx)));
+        }
+        window.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.input.update(cx, |input, cx| input.set_value("7", window, cx));
+                field.commit(window, cx);
+                field.step_by(1.0, window, cx);
+            });
+            assert_eq!(step_run(cx), None, "only while it is said");
+        });
+        assert_eq!(*runs.borrow(), vec![Some(1), Some(1), Some(1), Some(2), None, Some(3)]);
     }
 
     struct Boxes {
