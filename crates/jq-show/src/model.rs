@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -273,6 +273,24 @@ impl ShowPreset {
 }
 
 impl Show {
+    /// Gives a cue whose id an earlier one has (copied by hand in the show
+    /// file) and everything inside it new ids: looked up by its id, only the
+    /// first would ever be found. References from elsewhere mean the first.
+    pub(crate) fn separate_ids(&mut self) {
+        fn walk(cues: &mut [Cue], seen: &mut HashSet<CueId>) {
+            for c in cues {
+                if seen.contains(&c.id) {
+                    c.renew_ids();
+                }
+                seen.insert(c.id);
+                if let CueKind::Group(g) = &mut c.kind {
+                    walk(&mut g.cues, seen);
+                }
+            }
+        }
+        walk(&mut self.cues, &mut HashSet::new());
+    }
+
     /// The cue with `id`, also inside groups.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
         find(&self.cues, id)
@@ -307,7 +325,7 @@ impl Show {
         siblings(&self.cues, id)
     }
 
-    pub fn siblings_mut(&mut self, id: CueId) -> Option<&mut Vec<Cue>> {
+    pub(crate) fn siblings_mut(&mut self, id: CueId) -> Option<&mut Vec<Cue>> {
         siblings_mut(&mut self.cues, id)
     }
 
@@ -329,13 +347,6 @@ impl Show {
     /// can stand on (scene markers are passed over).
     pub fn playable_from(&self, index: usize) -> Option<usize> {
         self.cues.iter().skip(index).position(|c| !c.is_scene()).map(|i| i + index)
-    }
-
-    /// The sibling directly before `id`.
-    pub fn previous_before(&self, id: CueId) -> Option<CueId> {
-        let list = self.siblings(id)?;
-        let i = list.iter().position(|c| c.id == id)?;
-        list.get(i.checked_sub(1)?).map(|c| c.id)
     }
 
     /// The nearest previous sibling that can receive control-cue changes.
@@ -667,8 +678,7 @@ impl Cue {
     /// references between them follow. Links are dropped: a copy is not
     /// an instance unless made one.
     pub fn renew_ids(&mut self) {
-        let mut map = std::collections::HashMap::new();
-        fn assign(c: &mut Cue, map: &mut std::collections::HashMap<CueId, CueId>) {
+        fn assign(c: &mut Cue, map: &mut HashMap<CueId, CueId>) {
             let new = CueId::new();
             map.insert(c.id, new);
             c.id = new;
@@ -677,21 +687,43 @@ impl Cue {
                 g.cues.iter_mut().for_each(|k| assign(k, map));
             }
         }
-        fn remap(c: &mut Cue, map: &std::collections::HashMap<CueId, CueId>) {
-            if let AdvanceAt::LoopExit { of: Some(of) } = &mut c.advance.at {
-                *of = *map.get(of).unwrap_or(of);
-            }
-            if let Some(Targets::Cues(t)) = c.kind.targets_mut() {
-                t.iter_mut().for_each(|id| *id = *map.get(id).unwrap_or(id));
-            }
-            match &mut c.kind {
-                CueKind::GoTo(g) => g.target = g.target.map(|t| *map.get(&t).unwrap_or(&t)),
-                CueKind::Group(g) => g.cues.iter_mut().for_each(|k| remap(k, map)),
-                _ => {}
+        let mut map = HashMap::new();
+        assign(self, &mut map);
+        self.remap_references(&map);
+    }
+
+    /// Puts this cue in the place of `old`: it takes its id, number and link,
+    /// and the cues of a group those of the cues at the same places in
+    /// `old`'s; references between them follow.
+    pub fn take_place_of(&mut self, old: &Cue) {
+        fn take(c: &mut Cue, old: &Cue, map: &mut HashMap<CueId, CueId>) {
+            map.insert(c.id, old.id);
+            c.id = old.id;
+            c.number.clone_from(&old.number);
+            c.link = old.link;
+            if let (CueKind::Group(g), CueKind::Group(of)) = (&mut c.kind, &old.kind) {
+                g.cues.iter_mut().zip(&of.cues).for_each(|(c, old)| take(c, old, map));
             }
         }
-        assign(self, &mut map);
-        remap(self, &map);
+        let mut map = HashMap::new();
+        take(self, old, &mut map);
+        self.remap_references(&map);
+    }
+
+    /// References of this cue and everything inside it to the ids in `map`
+    /// point at the ids they map to.
+    fn remap_references(&mut self, map: &HashMap<CueId, CueId>) {
+        if let AdvanceAt::LoopExit { of: Some(of) } = &mut self.advance.at {
+            *of = *map.get(of).unwrap_or(of);
+        }
+        if let Some(Targets::Cues(t)) = self.kind.targets_mut() {
+            t.iter_mut().for_each(|id| *id = *map.get(id).unwrap_or(id));
+        }
+        match &mut self.kind {
+            CueKind::GoTo(g) => g.target = g.target.map(|t| *map.get(&t).unwrap_or(&t)),
+            CueKind::Group(g) => g.cues.iter_mut().for_each(|c| c.remap_references(map)),
+            _ => {}
+        }
     }
 
     /// False if the cue may run until stopped: an endless loop or vamps, a
@@ -1603,8 +1635,15 @@ pub struct OscMessage {
 #[serde(rename_all = "snake_case")]
 pub enum OscArg {
     Int(i32),
+    #[serde(deserialize_with = "finite_f32")]
     Float(f32),
     String(String),
+}
+
+/// A float beyond what OSC can send becomes the largest one: infinity would
+/// be saved as `null`, which no show file can be read with again.
+fn finite_f32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    Ok((f64::deserialize(d)? as f32).clamp(f32::MIN, f32::MAX))
 }
 
 /// Sends MIDI messages to the machine's MIDI output (machine settings).
@@ -1701,11 +1740,6 @@ impl Speed {
         let rate = s.rate / 100.0;
         let shift = 2f64.powf(s.transpose / 12.0);
         (rate, if s.preserve_pitch { shift } else { rate * shift })
-    }
-
-    /// True if the values are outside the ranges (a hand-edited file).
-    pub fn out_of_range(self) -> bool {
-        self.clamped() != self
     }
 }
 
@@ -2082,8 +2116,6 @@ mod tests {
         // Out of range: clamped.
         assert!(close(speed(300.0, true, -20.0).factors(), (1.5, 0.5)));
         assert!(close(speed(f64::NAN, true, f64::NAN).factors(), (1.0, 1.0)));
-        assert!(speed(300.0, true, 0.0).out_of_range());
-        assert!(!Speed::default().out_of_range());
     }
 
     #[test]
@@ -2227,12 +2259,6 @@ mod tests {
         assert_eq!(show.next_after(together.id), None);
         assert_eq!(show.next_after(CueId::new()), None);
 
-        assert_eq!(show.previous_before(a.id), Some(first.id), "the sibling directly before");
-        assert_eq!(show.previous_before(first.id), None);
-        assert_eq!(show.previous_before(d.id), Some(c.id));
-        assert_eq!(show.previous_before(c.id), None, "not out of the group");
-        assert_eq!(show.previous_before(CueId::new()), None);
-
         assert_eq!(show.parent(d.id).map(|g| g.id), Some(sequence.id));
         assert_eq!(show.parent(a.id), None);
         assert_eq!(show.index_of(b.id), Some(3));
@@ -2267,6 +2293,61 @@ mod tests {
         assert_eq!(g.cues[1].kind.targets(), Some(&Targets::Cues(vec![new_inner, outside])), "outside stays");
         assert_eq!(g.cues[1].advance.at, AdvanceAt::LoopExit { of: Some(new_inner) });
         assert!(matches!(g.cues[2].kind, CueKind::GoTo(GoToCue { target: Some(t), .. }) if t == new_inner));
+    }
+
+    #[test]
+    fn a_cue_takes_the_place_of_another_with_what_is_inside() {
+        let preset = || {
+            let inner = sound(0.0);
+            let fade = Cue::new(CueKind::control(ControlKind::Volume, Targets::Cues(vec![inner.id])));
+            let mut all = group(GroupMode::Sequence, vec![inner, fade]);
+            let exit = CueKind::control(ControlKind::ExitLoop, Targets::Cues(vec![all.id]));
+            let CueKind::Group(g) = &mut all.kind else { panic!() };
+            g.cues.push(Cue::new(exit));
+            all
+        };
+        let (mut old, mut new) = (preset(), preset());
+        let CueKind::Group(g) = &mut old.kind else { panic!() };
+        g.cues[0].number = "7.1".into();
+        g.cues[0].link = Some(LinkId::new());
+        new.take_place_of(&old);
+        assert_eq!(new, old, "ids, numbers, links and references");
+
+        // Cues without a counterpart keep their ids.
+        let CueKind::Group(g) = &mut old.kind else { panic!() };
+        g.cues.truncate(1);
+        let mut new = preset();
+        let before = new.descendants();
+        new.take_place_of(&old);
+        assert_eq!(new.descendants(), [old.descendants()[0], before[1], before[2]]);
+    }
+
+    #[test]
+    fn cues_with_the_same_id_are_told_apart() {
+        let inner = sound(0.0);
+        let fade = Cue::new(CueKind::control(ControlKind::Volume, Targets::Cues(vec![inner.id])));
+        let first = group(GroupMode::All, vec![inner, fade]);
+        let single = sound(-3.0);
+        let mut show =
+            Show { cues: vec![first.clone(), single.clone(), first.clone(), single], ..Show::default() };
+        let untouched = show.cues[..2].to_vec();
+        show.separate_ids();
+        assert_eq!(show.cues[..2], untouched);
+        let ids: HashSet<CueId> = show.all().iter().map(|c| c.id).collect();
+        assert_eq!(ids.len(), 8);
+        let CueKind::Group(copy) = &show.cues[2].kind else { panic!() };
+        assert_eq!(copy.cues[1].kind.targets(), Some(&Targets::Cues(vec![copy.cues[0].id])), "its own sound");
+        let separate = show.clone();
+        show.separate_ids();
+        assert_eq!(show, separate, "nothing left to do");
+    }
+
+    #[test]
+    fn an_osc_float_too_big_to_send_can_still_be_saved() {
+        let arg: OscArg = serde_json::from_str(r#"{"float": 1e300}"#).unwrap();
+        assert_eq!(arg, OscArg::Float(f32::MAX));
+        let json = serde_json::to_string(&arg).unwrap();
+        assert_eq!(serde_json::from_str::<OscArg>(&json).unwrap(), arg, "{json}");
     }
 
     #[test]

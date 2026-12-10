@@ -45,6 +45,11 @@ fn tokens(text: &str) -> Vec<&str> {
     }
 }
 
+/// A typed number as a float; beyond what one holds, the largest one (infinity could not be saved).
+fn to_float(number: &str) -> f32 {
+    (number.parse::<f64>().unwrap_or_default() as f32).clamp(f32::MIN, f32::MAX)
+}
+
 /// The arguments typed as `text`.
 pub fn parse_osc_args(text: &str) -> Vec<OscArg> {
     tokens(text)
@@ -57,11 +62,11 @@ pub fn parse_osc_args(text: &str) -> Vec<OscArg> {
                 // Beyond what an int holds it is sent as a float.
                 return match token.parse::<i32>() {
                     Ok(int) => OscArg::Int(int),
-                    Err(_) => OscArg::Float(token.parse::<f64>().unwrap_or_default() as f32),
+                    Err(_) => OscArg::Float(to_float(token)),
                 };
             }
             if is_float(token) {
-                return OscArg::Float(token.replacen(',', ".", 1).parse::<f64>().unwrap_or_default() as f32);
+                return OscArg::Float(to_float(&token.replacen(',', ".", 1)));
             }
             OscArg::String(token.to_owned())
         })
@@ -112,6 +117,11 @@ mod tests {
                 OscArg::String("two words".into()),
                 OscArg::String("3".into()),
             ]
+        );
+        let huge = "9".repeat(50);
+        assert_eq!(
+            parse_osc_args(&format!("{huge} -{huge}.0")),
+            vec![OscArg::Float(f32::MAX), OscArg::Float(f32::MIN)]
         );
         // An open quote is text up to the next space.
         assert_eq!(

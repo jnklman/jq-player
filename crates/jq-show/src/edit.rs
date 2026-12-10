@@ -125,21 +125,6 @@ impl Editor {
         id
     }
 
-    /// Inserts `cue` into group `group` at `index` (default: end). Returns
-    /// `None` if there is no such group.
-    pub fn insert_into(&mut self, group: CueId, index: Option<usize>, cue: Cue) -> Option<CueId> {
-        let id = cue.id;
-        if !matches!(self.show.cue(group).map(|c| &c.kind), Some(CueKind::Group(_))) {
-            return None;
-        }
-        self.change(|s| {
-            if let Some(Cue { kind: CueKind::Group(g), .. }) = s.cue_mut(group) {
-                g.cues.insert(index.unwrap_or(g.cues.len()).min(g.cues.len()), cue);
-            }
-        });
-        Some(id)
-    }
-
     /// Replaces the cue with the same id, wherever it is; its link stays
     /// (see [`Editor::link`]) and linked cues follow.
     pub fn update(&mut self, cue: Cue) -> bool {
@@ -213,7 +198,8 @@ impl Editor {
     }
 
     /// Deletes cues (also inside groups, with what they contain); control
-    /// cues and the loop exits advances wait for lose references to them. A go-to cue keeps its target, which then counts as missing.
+    /// cues and the loop exits advances wait for lose references to them. A
+    /// go-to cue keeps its target, which then counts as missing.
     pub fn delete(&mut self, ids: &[CueId]) {
         let mut gone: Vec<CueId> = ids.to_vec();
         gone.extend(ids.iter().filter_map(|id| self.show.cue(*id)).flat_map(Cue::descendants));
@@ -238,8 +224,8 @@ impl Editor {
 
     /// Duplicates a cue right after itself (also inside a group), with new
     /// ids and no hotkey or MIDI trigger (they would start them along with
-    /// the original). A
-    /// `linked` copy is an instance of the original (not for groups).
+    /// the original). A `linked` copy is an instance of the original (not for
+    /// groups).
     pub fn duplicate(&mut self, id: CueId, linked: bool) -> Option<CueId> {
         let list = self.show.siblings(id)?;
         let index = list.iter().position(|c| c.id == id)?;
@@ -273,8 +259,7 @@ impl Editor {
     /// that aren't siblings of the first one are left where they are.
     pub fn move_to(&mut self, ids: &[CueId], to: usize) -> bool {
         let Some(&first) = ids.first() else { return false };
-        let Some(list) = self.show.siblings(first) else { return false };
-        if !list.iter().any(|c| ids.contains(&c.id)) {
+        if self.show.siblings(first).is_none() {
             return false;
         }
         self.change(|s| {
@@ -293,10 +278,10 @@ impl Editor {
     /// plays as before as far as possible. The group's advance and pre-wait
     /// go to its cues (an all-at-once group's cues chain at their start; the
     /// pre-waits stay exact while they don't decrease), its hotkey and MIDI
-    /// trigger and passes to the first one (main list only). Control cues aiming at the
-    /// group (also as the entry before them) aim at its cues, a go-to cue at
-    /// the first. Ids that aren't groups are left alone. Returns the cues
-    /// that came out, in list order.
+    /// trigger and passes to the first one (main list only). Control cues
+    /// aiming at the group (also as the entry before them) aim at its cues, a
+    /// go-to cue at the first. Ids that aren't groups are left alone. Returns
+    /// the cues that came out, in list order.
     pub fn ungroup(&mut self, ids: &[CueId]) -> Vec<CueId> {
         let groups: Vec<CueId> = ids
             .iter()
@@ -315,12 +300,14 @@ impl Editor {
 
     /// Puts cues of the main list into a new group in sequence, at the place
     /// of the first, in list order; the reverse of [`Editor::ungroup`].
-    /// Groups don't nest, so neither groups nor cues inside one are taken. It plays as before: the group continues like the
-    /// last cue and takes the first one's hotkey, MIDI trigger and passes
-    /// (the others' are dropped, inside a group they would do nothing).
-    /// Control cues acting on the entry before them that would now hit
-    /// another one keep their target by name. The group gets a number if any
-    /// of the cues has one, a free one before the first.
+    /// Groups don't nest, so neither groups nor cues inside one are taken. It
+    /// plays as before: the group continues like the last cue and takes the
+    /// first one's hotkey, MIDI trigger and passes (the others' are dropped,
+    /// inside a group they would do nothing). Control cues acting on the entry
+    /// before them that would now hit another one keep their target by name; a
+    /// go-to cue to the first cue goes to the group (one to another of the
+    /// cues loses its target, which must be in the main list). The group gets
+    /// a number if any of the cues has one, a free one before the first.
     pub fn group(&mut self, ids: &[CueId]) -> Result<CueId, ShowError> {
         if ids.is_empty() {
             return Err(ShowError::NothingSelected);
@@ -372,9 +359,13 @@ impl Editor {
                 c.midi_trigger = None;
                 c.passes = Default::default();
             }
+            let first = cues.first().map(|c| c.id);
             let CueKind::Group(g) = &mut group.kind else { return };
             g.cues = cues;
             list.insert(at, group);
+            for c in list.iter_mut() {
+                aim_go_to(c, first, id);
+            }
             for (cue, target) in previous {
                 if s.previous_control_target_before(cue) != Some(target)
                     && let Some(t) = s.cue_mut(cue).and_then(|c| c.kind.targets_mut())
@@ -405,6 +396,15 @@ impl Editor {
             }
         }
         self.change(|s| walk(&mut s.cues, ""));
+    }
+}
+
+/// Points the go-to cues in `cue` (itself or inside) that go to `from` at `to`.
+fn aim_go_to(cue: &mut Cue, from: Option<CueId>, to: CueId) {
+    match &mut cue.kind {
+        CueKind::GoTo(goto) if goto.target.is_some() && goto.target == from => goto.target = Some(to),
+        CueKind::Group(g) => g.cues.iter_mut().for_each(|c| aim_go_to(c, from, to)),
+        _ => {}
     }
 }
 
@@ -490,6 +490,23 @@ mod tests {
         Advance, ControlKind, DevampMode, ExitLoop, ExitLoopCue, FadeCurve, GoToCue, GroupCue, GroupMode,
         LinkId, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
     };
+
+    impl Editor {
+        /// Inserts `cue` into group `group` at `index` (default: end).
+        /// Returns `None` if there is no such group.
+        fn insert_into(&mut self, group: CueId, index: Option<usize>, cue: Cue) -> Option<CueId> {
+            let id = cue.id;
+            if !matches!(self.show.cue(group).map(|c| &c.kind), Some(CueKind::Group(_))) {
+                return None;
+            }
+            self.change(|s| {
+                if let Some(Cue { kind: CueKind::Group(g), .. }) = s.cue_mut(group) {
+                    g.cues.insert(index.unwrap_or(g.cues.len()).min(g.cues.len()), cue);
+                }
+            });
+            Some(id)
+        }
+    }
 
     fn sound(n: &str) -> Cue {
         let mut c = Cue::new(CueKind::Sound(SoundCue::new(format!("{n}.wav"))));
@@ -838,6 +855,25 @@ mod tests {
         assert_eq!(titles(&e), ["a", "b", "", "d", "c", ""]);
         assert_eq!(e.show().cue(b).unwrap().hotkey.as_ref().map(|k| k.code.as_str()), Some("KeyB"));
         assert_eq!(e.show().cue(d).unwrap().advance, Advance::new(AdvanceAt::After { secs: 2.0 }));
+    }
+
+    #[test]
+    fn a_go_to_cue_follows_the_first_grouped_cue() {
+        let mut e = Editor::new(Show::default());
+        let go_to = |target| Cue::new(CueKind::GoTo(GoToCue { target: Some(target), start: true }));
+        let a = e.insert(0, sound("a"));
+        let b = e.insert(1, sound("b"));
+        let to_a = e.insert(2, go_to(a));
+        let to_b = e.insert(3, go_to(b));
+        let target = |e: &Editor, id| match &e.show().cue(id).unwrap().kind {
+            CueKind::GoTo(g) => g.target,
+            _ => panic!(),
+        };
+        let g = e.group(&[a, b]).unwrap();
+        assert_eq!(target(&e, to_a), Some(g), "starts the same cue");
+        assert_eq!(target(&e, to_b), Some(b), "no cue of the main list any more");
+        e.ungroup(&[g]);
+        assert_eq!((target(&e, to_a), target(&e, to_b)), (Some(a), Some(b)));
     }
 
     #[test]

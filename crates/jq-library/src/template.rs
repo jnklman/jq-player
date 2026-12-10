@@ -1,8 +1,8 @@
 //! Placeholders in a preset's texts and cue: `{p}` (the parameter's value,
 //! after its map), `{p:02}` (zero padded to two digits), `{p+1}`/`{p-1}`,
 //! `{p:label}` (a choice's label) and `{p:raw}` (the value before the map);
-//! names are letters, digits and `_`. `{{` and `}}` are literal braces. A JSON string that is exactly one
-//! placeholder without a format becomes a number where the value is one.
+//! names are letters, digits and `_`. `{{` and `}}` are literal braces. A JSON string that is exactly one placeholder
+//! without a format becomes a number where the value is one.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// A parameter's value as the placeholders use it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Filled {
+pub(crate) struct Filled {
     /// As entered.
     pub raw: ParamValue,
     /// After the parameter's map.
@@ -21,7 +21,7 @@ pub struct Filled {
     pub label: Option<String>,
 }
 
-pub type Values = BTreeMap<String, Filled>;
+pub(crate) type Values = BTreeMap<String, Filled>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -46,7 +46,7 @@ pub enum TemplateError {
 #[derive(Clone, Debug, PartialEq)]
 enum Spec {
     Plain,
-    Pad(usize),
+    Pad(u8),
     Label,
     Raw,
 }
@@ -119,7 +119,7 @@ fn placeholder(inner: &str) -> Option<Placeholder> {
         None => (head, 0),
         Some(at) => {
             let amount: i64 = head[at + 1..].parse().ok()?;
-            (&head[..at], if head.as_bytes()[at] == b'-' { -amount } else { amount })
+            (&head[..at], if head.as_bytes()[at] == b'-' { amount.checked_neg()? } else { amount })
         }
     };
     let valid = !name.is_empty()
@@ -128,7 +128,7 @@ fn placeholder(inner: &str) -> Option<Placeholder> {
 }
 
 /// Names of the parameters `text` uses.
-pub fn names(text: &str) -> Result<Vec<String>, TemplateError> {
+pub(crate) fn names(text: &str) -> Result<Vec<String>, TemplateError> {
     Ok(parse(text)?
         .into_iter()
         .filter_map(|piece| match piece {
@@ -139,7 +139,7 @@ pub fn names(text: &str) -> Result<Vec<String>, TemplateError> {
 }
 
 /// Names of the parameters used anywhere in `value`'s strings.
-pub fn names_in(value: &Value) -> Result<Vec<String>, TemplateError> {
+pub(crate) fn names_in(value: &Value) -> Result<Vec<String>, TemplateError> {
     let mut found = Vec::new();
     walk_strings(value, &mut |text| {
         found.extend(names(text)?);
@@ -162,7 +162,7 @@ fn walk_strings(
 
 /// A number as text: whole numbers without a fraction, others with at most
 /// six decimals.
-pub fn number_text(number: f64) -> String {
+pub(crate) fn number_text(number: f64) -> String {
     if number.fract() == 0.0 && number.abs() < 1e15 {
         format!("{}", number as i64)
     } else {
@@ -204,9 +204,10 @@ fn resolve(placeholder: &Placeholder, values: &Values) -> Result<ParamValue, Tem
 
 fn piece_text(placeholder: &Placeholder, values: &Values) -> Result<String, TemplateError> {
     Ok(match (resolve(placeholder, values)?, &placeholder.spec) {
-        (ParamValue::Number(number), Spec::Pad(width)) => {
-            let whole = number.round() as i64;
-            if whole < 0 { format!("-{:0width$}", -whole) } else { format!("{whole:0width$}") }
+        (ParamValue::Number(number), &Spec::Pad(width)) => {
+            let (whole, width) = (number.round() as i64, width as usize);
+            let digits = format!("{:0width$}", whole.unsigned_abs());
+            if whole < 0 { format!("-{digits}") } else { digits }
         }
         (ParamValue::Number(number), _) => number_text(number),
         (ParamValue::Text(text), _) => text,
@@ -214,7 +215,7 @@ fn piece_text(placeholder: &Placeholder, values: &Values) -> Result<String, Temp
 }
 
 /// `text` with its placeholders filled in.
-pub fn fill_text(text: &str, values: &Values) -> Result<String, TemplateError> {
+pub(crate) fn fill_text(text: &str, values: &Values) -> Result<String, TemplateError> {
     parse(text)?
         .iter()
         .map(|piece| match piece {
@@ -226,12 +227,12 @@ pub fn fill_text(text: &str, values: &Values) -> Result<String, TemplateError> {
 
 /// A title with its placeholders filled in, runs of spaces left by empty
 /// values collapsed.
-pub fn fill_title(text: &str, values: &Values) -> Result<String, TemplateError> {
+pub(crate) fn fill_title(text: &str, values: &Values) -> Result<String, TemplateError> {
     Ok(fill_text(text, values)?.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// `value` with the placeholders in its strings filled in.
-pub fn fill(value: &Value, values: &Values) -> Result<Value, TemplateError> {
+pub(crate) fn fill(value: &Value, values: &Values) -> Result<Value, TemplateError> {
     Ok(match value {
         Value::String(text) => {
             let pieces = parse(text)?;
@@ -326,7 +327,22 @@ mod tests {
         assert!(matches!(fill_text("{nope}", &filled), Err(TemplateError::UnknownParam { .. })));
         assert!(matches!(fill_text("{ch:label}", &filled), Err(TemplateError::NoLabel { .. })));
         assert!(matches!(fill_text("{name+1}", &filled), Err(TemplateError::NotANumber { .. })));
+        // Numbers no text is made with.
+        for text in ["{ch:099999}", "{ch--9223372036854775808}", "{ch+9223372036854775808}"] {
+            assert!(matches!(fill_text(text, &filled), Err(TemplateError::Syntax { .. })), "{text}");
+        }
         assert_eq!(names("/x/{ch:02}/{state:label}").unwrap(), vec!["ch", "state"]);
+    }
+
+    #[test]
+    fn pads_negative_and_huge_numbers() {
+        let filled = |number: f64| {
+            let value = ParamValue::Number(number);
+            BTreeMap::from([("n".into(), Filled { raw: value.clone(), mapped: value, label: None })])
+        };
+        assert_eq!(fill_text("{n:02}", &filled(-5.0)).unwrap(), "-05");
+        assert_eq!(fill_text("{n:02}", &filled(-0.4)).unwrap(), "00");
+        assert_eq!(fill_text("{n:02}", &filled(-1e300)).unwrap(), "-9223372036854775808");
     }
 
     #[test]

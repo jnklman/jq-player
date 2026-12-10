@@ -11,7 +11,7 @@ edit.group_title = Gruppe
 # Why the system is kept awake (jq-core keepalive)
 keepalive.reason = Show geöffnet
 
-# Titles of new cues (app)
+# Titles of new cues (jq-backend session)
 session.title.playlist = Playlist
 session.title.group = Gruppe
 session.title.wait = Warten
@@ -28,25 +28,6 @@ session.control.exit_loop = Loop verlassen
 session.control.reset = Zurücksetzen
 session.control.stopwatch = Stoppuhr
 
-# Native dialogs (app): closing, startup
+# Errors in logs (jq-core error)
 app.no_reply = keine Antwort vom Show-Thread
 writer.panicked = Interner Fehler beim Schreiben einer Datei (siehe Log)
-close.quit = Beenden
-close.save_quit = Speichern und beenden
-close.discard_quit = Ohne Speichern beenden
-close.cancel = Abbrechen
-close.show_mode = Der Show-Modus ist aktiv.
-close.running.one = Es läuft noch ein Cue.
-close.running.other = Es laufen noch {count} Cues.
-close.imports.one = Eine Datei wird noch in den Medienordner kopiert; ihr Cue hätte dann keine Datei.
-close.imports.other = {count} Dateien werden noch in den Medienordner kopiert; ihre Cues hätten dann keine Datei.
-close.dirty = Die Show hat ungespeicherte Änderungen.
-close.quit_anyway = Trotzdem beenden?
-close.save_failed = Speichern fehlgeschlagen
-close.save_failed_text = Speichern fehlgeschlagen: {error}\n\nDas Programm bleibt offen.
-close.writes_pending_title = Wird noch geschrieben
-close.writes_pending = Einstellungen oder das Autosave werden noch geschrieben, aber der Datenträger antwortet nicht. Wird jetzt beendet, gehen diese Änderungen womöglich verloren.
-close.keep_waiting = Weiter warten
-close.quit_now = Jetzt beenden
-startup.webview2_title = jQ Player kann nicht starten
-startup.webview2_text = Auf diesem Rechner fehlt Microsoft Edge WebView2, das jQ Player für seine Oberfläche braucht.\n\nAm einfachsten jQ Player mit dem Installer installieren: Er bringt WebView2 mit und funktioniert auch ohne Internet.\n\nAlternativ WebView2 („Evergreen Runtime“) von Microsoft installieren:\nhttps://developer.microsoft.com/microsoft-edge/webview2

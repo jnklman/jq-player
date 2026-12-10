@@ -246,7 +246,7 @@ pub fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
     // Groups report through their own cues.
     for cue in show.all().into_iter().filter(|c| !matches!(c.kind, CueKind::Group(_))) {
         for file in cue.media_files() {
-            if is_exact_file(&resolve(media_dir, file), &mut listings) {
+            if is_exact_file(media_dir, &resolve(media_dir, file), &mut listings) {
                 continue;
             }
             match find_ignoring_case(media_dir, file) {
@@ -260,19 +260,24 @@ pub fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
     issues
 }
 
-/// True only if the file exists with exactly this spelling, also on
-/// case-insensitive file systems. `listings` caches the names per folder.
-fn is_exact_file(path: &Path, listings: &mut HashMap<PathBuf, HashSet<OsString>>) -> bool {
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
+/// True only if the file exists with exactly this spelling (its folders
+/// below `media_dir` too), also on case-insensitive file systems. `listings`
+/// caches the names per folder.
+fn is_exact_file(media_dir: &Path, path: &Path, listings: &mut HashMap<PathBuf, HashSet<OsString>>) -> bool {
+    let mut spelled = |path: &Path| {
+        let Some(parent) = path.parent() else { return false };
+        // `..` has no spelling.
+        let Some(name) = path.file_name() else { return true };
+        let names = listings.entry(parent.to_owned()).or_insert_with(|| {
+            fs::read_dir(parent)
+                .map(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect())
+                .unwrap_or_default()
+        });
+        names.contains(name)
+    };
     path.is_file()
-        && listings
-            .entry(parent.to_owned())
-            .or_insert_with(|| {
-                fs::read_dir(parent)
-                    .map(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect())
-                    .unwrap_or_default()
-            })
-            .contains(name)
+        && spelled(path)
+        && path.ancestors().skip(1).take_while(|p| *p != media_dir && p.starts_with(media_dir)).all(spelled)
 }
 
 /// Resolves `stored` component by component, ignoring case. Returns the
@@ -280,7 +285,7 @@ fn is_exact_file(path: &Path, listings: &mut HashMap<PathBuf, HashSet<OsString>>
 fn find_ignoring_case(media_dir: &Path, stored: &str) -> Option<String> {
     let mut dir = media_dir.to_path_buf();
     let mut actual = Vec::new();
-    for part in stored.split(['/', '\\']).filter(|s| !s.is_empty()) {
+    for part in normalize(stored)?.split('/') {
         let wanted = part.to_lowercase();
         let entry = fs::read_dir(&dir)
             .ok()?
@@ -320,7 +325,7 @@ pub fn relink(show: &mut Show, media_dir: &Path, search_dir: &Path) -> (Vec<Reli
             if !missing.iter().any(|(c, stored)| *c == id && stored == file) {
                 continue;
             }
-            let name = file.rsplit('/').next().unwrap_or_default().to_lowercase();
+            let name = file.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
             let Some(found) = by_name.get(&name) else { continue };
             match relativize(media_dir, found) {
                 Some(rel) => {
@@ -358,12 +363,23 @@ pub fn unused_media<'a>(media_dir: &Path, used: impl IntoIterator<Item = &'a str
 /// A stored path as it compares against the files of `media_dir`: relative,
 /// `/`-separated, `.` and `..` applied, lower case. `None` outside the folder.
 fn media_key(media_dir: &Path, stored: &str) -> Option<String> {
-    let rel = if Path::new(stored).is_absolute() || stored.starts_with('/') {
-        relativize(media_dir, Path::new(stored))?
-    } else {
-        stored.to_owned()
-    };
-    normalize(&rel).map(|key| key.to_lowercase())
+    let lower = |path: &Path| PathBuf::from(apply_dots(path).to_string_lossy().to_lowercase());
+    relativize(&lower(media_dir), &lower(&resolve(media_dir, stored)))
+}
+
+/// `path` with `.` and `..` applied where it has the folders for it.
+fn apply_dots(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
 }
 
 /// A relative stored path with `.` and `..` applied; `None` if it leaves
@@ -382,46 +398,19 @@ fn normalize(rel: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// `to` as a stored path from the folder `from` (`../Alt/media`), for a
-/// show pointing at another show's media folder. Both must be absolute and
-/// free of `.`/`..`; `None` if they share no root (another drive).
-pub fn relative_path(from: &Path, to: &Path) -> Option<String> {
-    if !from.is_absolute() || !to.is_absolute() {
-        return None;
-    }
-    let (from, to): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
-    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    // Drive and root come first; both must be shared.
-    if to.iter().skip(common).any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)) {
-        return None;
-    }
-    let mut parts = vec![".."; from.len() - common];
-    for c in &to[common..] {
-        parts.push(c.as_os_str().to_str()?);
-    }
-    Some(if parts.is_empty() { ".".into() } else { parts.join("/") })
-}
-
 /// Stores a media folder relative to the show folder only when it is inside
 /// that folder; otherwise stores its absolute path.
 pub fn media_root(show_dir: &Path, media_dir: &Path) -> Option<String> {
-    let path = if let Ok(relative) = media_dir.strip_prefix(show_dir) {
-        let parts: Option<Vec<&str>> = relative
-            .components()
-            .map(|component| match component {
-                Component::Normal(part) => part.to_str(),
-                _ => None,
-            })
-            .collect();
-        let parts = parts?;
-        if parts.is_empty() { ".".into() } else { parts.join("/") }
-    } else {
-        if !media_dir.is_absolute() {
-            return None;
-        }
-        media_dir.to_str()?.replace('\\', "/")
-    };
-    Some(path)
+    if media_dir == show_dir {
+        return Some(".".into());
+    }
+    if media_dir.starts_with(show_dir) {
+        return relativize(show_dir, media_dir);
+    }
+    if !media_dir.is_absolute() {
+        return None;
+    }
+    Some(media_dir.to_str()?.replace('\\', "/"))
 }
 
 /// What [`copy_media`] did.
@@ -596,16 +585,6 @@ pub(crate) mod tests {
     const ROOT: &str = if cfg!(windows) { "C:" } else { "" };
 
     #[test]
-    fn relative_paths_between_folders() {
-        let p = |s: &str| PathBuf::from(format!("{ROOT}{s}"));
-        assert_eq!(relative_path(&p("/shows/Neu"), &p("/shows/Alt/media")).as_deref(), Some("../Alt/media"));
-        assert_eq!(relative_path(&p("/shows/Neu"), &p("/shows/Neu/media")).as_deref(), Some("media"));
-        assert_eq!(relative_path(&p("/a/b/c"), &p("/x")).as_deref(), Some("../../../x"));
-        assert_eq!(relative_path(&p("/a"), &p("/a")).as_deref(), Some("."));
-        assert_eq!(relative_path(&p("/a"), &PathBuf::from("rel/media")), None);
-    }
-
-    #[test]
     fn media_roots_are_relative_only_inside_the_show_folder() {
         let p = |s: &str| PathBuf::from(format!("{ROOT}{s}"));
         let show = p("/shows/one");
@@ -723,6 +702,53 @@ pub(crate) mod tests {
         );
         assert_eq!(relink(&mut show, &media, &media).0[0].0, inner_id);
         assert!(check_media(&show, &media).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// On a file system that ignores case the file plays, on Linux it would not.
+    #[test]
+    fn a_folder_in_another_spelling_is_a_case_mismatch() {
+        let dir = tempdir("folder-case");
+        let media = dir.join("media");
+        fs::create_dir_all(media.join("Musik/Akt 1")).unwrap();
+        fs::write(media.join("Musik/Akt 1/a.wav"), b"x").unwrap();
+        let sound = |file: &str| Cue::new(CueKind::Sound(SoundCue::new(file)));
+        let absolute = media.join("Musik/Akt 1/a.wav").to_string_lossy().into_owned();
+        let fine = ["Musik/Akt 1/a.wav", "./Musik/../Musik/Akt 1/a.wav", &absolute];
+        let mut show = Show { cues: fine.map(sound).into(), ..Show::default() };
+        assert_eq!(check_media(&show, &media), []);
+
+        show.cues = vec![sound("musik/Akt 1/a.wav")];
+        assert_eq!(
+            check_media(&show, &media),
+            [MediaIssue::CaseMismatch {
+                cue: show.cues[0].id,
+                stored: "musik/Akt 1/a.wav".into(),
+                actual: "Musik/Akt 1/a.wav".into()
+            }]
+        );
+
+        // Relinked by name, whichever separators the stored path has.
+        show.cues = vec![sound("weg\\a.wav")];
+        assert_eq!(relink(&mut show, &media, &media).0[0].2, "Musik/Akt 1/a.wav");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_used_by_any_path_into_the_folder_are_not_unused() {
+        let dir = tempdir("used-paths");
+        let media = dir.join("Media");
+        fs::create_dir_all(&media).unwrap();
+        for file in ["a.wav", "b.wav", "c.wav", "d.wav"] {
+            fs::write(media.join(file), b"abc").unwrap();
+        }
+        let absolute = |file: &str| dir.join(file).to_string_lossy().replace('\\', "/");
+        let used = [absolute("media/A.wav"), absolute("Media/../Media/b.wav"), "../Media/c.wav".into()];
+        // The folder itself may be stored with `..` too.
+        for media in [media.clone(), dir.join("show/../Media")] {
+            let unused = unused_media(&media, used.iter().map(String::as_str));
+            assert_eq!(unused, [("d.wav".to_owned(), 3)], "{}", media.display());
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

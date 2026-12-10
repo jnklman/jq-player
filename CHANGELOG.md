@@ -49,6 +49,18 @@ different in the app, not how the code changed). The Release workflow turns
   header no longer keeps the processor busy.
 - A long file on a network or removable drive plays on once the drive is back after a short interruption.
 - Audio devices whose samples have 24 bits (some ASIO drivers and PulseAudio outputs) can be opened.
+- Tidying the media folder no longer lists files as unused that a cue names by their full path in another
+  spelling, or by a path with "..".
+- A folder spelled differently in a cue than on disk (upper and lower case) is reported like a file is: such a
+  cue plays on Windows, but not on Linux.
+- A group made from a library preset no longer always counts as changed, and cues that act on the cues inside
+  it still do after it is reset to the preset or its values are changed. A group saved as a preset no longer
+  keeps the numbers of the cues inside.
+- A "go to" cue still works after its target is grouped, if that is the first cue of the group.
+- A show with an extremely large number as an OSC argument can be opened again after saving.
+- A library with broken placeholders is refused instead of crashing the program.
+- A show file edited by hand opens also if the editor saved it with a byte order mark, and cues copied in it
+  together with their ids can be edited and deleted separately.
 
 ## 0.6.0 – 2026-12-09
 

@@ -11,7 +11,7 @@ edit.group_title = Group
 # Why the system is kept awake (jq-core keepalive)
 keepalive.reason = Show open
 
-# Titles of new cues (app)
+# Titles of new cues (jq-backend session)
 session.title.playlist = Playlist
 session.title.group = Group
 session.title.wait = Wait
@@ -28,25 +28,6 @@ session.control.exit_loop = Exit loop
 session.control.reset = Reset
 session.control.stopwatch = Stopwatch
 
-# Native dialogs (app): closing, startup
+# Errors in logs (jq-core error)
 app.no_reply = no reply from the show thread
 writer.panicked = Internal error while writing a file (see log)
-close.quit = Quit
-close.save_quit = Save and quit
-close.discard_quit = Quit without saving
-close.cancel = Cancel
-close.show_mode = Show mode is active.
-close.running.one = One cue is still running.
-close.running.other = {count} cues are still running.
-close.imports.one = A file is still being copied to the media folder; its cue would then have no file.
-close.imports.other = {count} files are still being copied to the media folder; their cues would then have no file.
-close.dirty = The show has unsaved changes.
-close.quit_anyway = Quit anyway?
-close.save_failed = Saving failed
-close.save_failed_text = Saving failed: {error}\n\nThe program stays open.
-close.writes_pending_title = Still writing
-close.writes_pending = Settings or the autosave are still being written, but the disk does not respond. Quitting now may lose these changes.
-close.keep_waiting = Keep waiting
-close.quit_now = Quit now
-startup.webview2_title = jQ Player cannot start
-startup.webview2_text = Microsoft Edge WebView2, which jQ Player needs for its interface, is missing on this computer.\n\nThe easiest way is to install jQ Player with the installer: it brings WebView2 along and also works without internet.\n\nAlternatively, install WebView2 (“Evergreen Runtime”) from Microsoft:\nhttps://developer.microsoft.com/microsoft-edge/webview2

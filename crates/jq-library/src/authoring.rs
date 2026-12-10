@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 use jq_show::{Cue, NetDevice};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    Category, CueProblem, DeviceTemplate, FORMAT, Library, LibraryError, Param, Preset, Text, VERSION,
+    Category, CueProblem, DeviceTemplate, FORMAT, INSTANCE_FIELDS, Library, LibraryError, Param, Preset,
+    Text, VERSION,
 };
 
 /// What the operator chose when saving a cue as a preset.
@@ -100,8 +101,19 @@ pub fn copy_library(library: &Library, name: Text) -> Library {
     Library { id: Uuid::new_v4(), revision: 1, name, ..library.clone() }
 }
 
-/// Fields of a cue that belong to its place in a show; a preset has none.
-const SHOW_FIELDS: [&str; 7] = ["id", "number", "title", "link", "preset", "hotkey", "midi_trigger"];
+/// Takes the fields that belong to a cue's place in a show out of its JSON;
+/// a preset has none. A group's cues keep their ids, which references inside
+/// the preset use.
+fn strip_place(fields: &mut Map<String, Value>) {
+    for key in INSTANCE_FIELDS {
+        if key != "id" {
+            fields.remove(key);
+        }
+    }
+    if let Some(Value::Array(cues)) = fields.get_mut("cues") {
+        cues.iter_mut().filter_map(Value::as_object_mut).for_each(strip_place);
+    }
+}
 
 /// Adds the preset `draft` describes, made from `cue` (with the show's
 /// `devices`), to `library`, or replaces the one it names; returns the
@@ -135,9 +147,10 @@ pub fn add_preset_from_cue(
         }
     }
     if let Value::Object(map) = &mut template {
-        for key in SHOW_FIELDS {
-            map.remove(key);
-        }
+        strip_place(map);
+        // The preset's own title makes the cue's.
+        map.remove("id");
+        map.remove("title");
     }
     let mut new_devices = Vec::new();
     let mut mapped = BTreeMap::new();
@@ -202,7 +215,7 @@ pub fn add_preset_from_cue(
     };
     let preset = Preset {
         id: id.clone(),
-        revision: old.map_or(1, |index| changed.presets[index].revision + 1),
+        revision: old.map_or(1, |index| changed.presets[index].revision.saturating_add(1)),
         category,
         title: draft.title,
         description: draft.description,
@@ -214,7 +227,7 @@ pub fn add_preset_from_cue(
         Some(index) => changed.presets[index] = preset,
         None => changed.presets.push(preset),
     }
-    changed.revision += 1;
+    changed.revision = changed.revision.saturating_add(1);
     crate::validate(&changed)?;
     *library = changed;
     Ok(SavedPreset { preset: id, devices: mapped })
@@ -299,7 +312,7 @@ pub fn raise_revisions(old: &Library, edited: &mut Library) {
         match old.preset(&preset.id) {
             Some(before) => {
                 let same = Preset { revision: before.revision, ..preset.clone() } == *before;
-                preset.revision = if same { before.revision } else { before.revision + 1 };
+                preset.revision = if same { before.revision } else { before.revision.saturating_add(1) };
                 changed |= !same;
             }
             None => {
@@ -315,7 +328,7 @@ pub fn raise_revisions(old: &Library, edited: &mut Library) {
         ..library.clone()
     };
     changed |= unversioned(old) != unversioned(edited);
-    edited.revision = if changed { old.revision + 1 } else { old.revision };
+    edited.revision = if changed { old.revision.saturating_add(1) } else { old.revision };
 }
 
 #[cfg(test)]
@@ -412,6 +425,24 @@ mod tests {
         assert_eq!(osc.messages[0].address, "/ch/12/mix/on");
         // A literal brace in the cue stays one.
         assert_eq!(osc.messages[0].args, vec![OscArg::Int(1), OscArg::String("{x}".into())]);
+    }
+
+    #[test]
+    fn a_groups_cues_leave_their_place_in_the_show_behind() {
+        let mut library = mine();
+        let mut first = osc_cue("/one", Vec::new());
+        first.number = "7.1".into();
+        first.hotkey = Some(jq_show::Chord::new("KeyA", "a"));
+        let stop = CueKind::control(jq_show::ControlKind::Pause, jq_show::Targets::Cues(vec![first.id]));
+        let group = jq_show::GroupCue { cues: vec![first, Cue::new(stop)], ..Default::default() };
+        let cue = Cue::new(CueKind::Group(group));
+        let saved = add_preset_from_cue(&mut library, &cue, &[desk()], draft("G", Vec::new()), "en").unwrap();
+        let preset = library.preset(&saved.preset).unwrap();
+        let made = instantiate(&library, preset, &BTreeMap::new(), "en").unwrap();
+        let CueKind::Group(group) = made.kind else { panic!() };
+        assert_eq!((group.cues[0].number.as_str(), group.cues[0].title.as_str()), ("", "Mute 5"));
+        assert_eq!(group.cues[0].hotkey, None);
+        assert_eq!(group.cues[1].kind.targets(), Some(&jq_show::Targets::Cues(vec![group.cues[0].id])));
     }
 
     #[test]

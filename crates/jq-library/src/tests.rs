@@ -134,6 +134,8 @@ fn checks_texts_and_choices() {
 #[test]
 fn refuses_broken_libraries() {
     let with = |preset: serde_json::Value| parse_json(library(json!([preset])));
+    let marked = [b"\xEF\xBB\xBF".as_slice(), library(json!([])).to_string().as_bytes()].concat();
+    assert!(parse(&marked).is_ok(), "a byte order mark is none of the content");
     assert!(matches!(parse(b"{"), Err(LibraryError::Invalid { .. })));
     assert!(matches!(
         parse_json(json!({ "format": "jqshow", "version": 1 })),
@@ -233,6 +235,29 @@ fn diff_and_apply_work_per_field() {
     let back = apply(&other, &fresh, Some(&["messages".into()])).unwrap();
     assert_eq!(back.kind, fresh.kind);
     assert_eq!(param_fields(preset), vec!["messages", "title"]);
+}
+
+#[test]
+fn a_groups_cues_are_compared_and_reset_by_position() {
+    let inner = "00000000-0000-4000-8000-0000000000aa";
+    let preset = json!({ "id": "g", "revision": 1, "title": { "en": "G" }, "cue": { "type": "group", "cues": [
+        { "id": inner, "type": "wait", "duration": 1.0 },
+        { "type": "pause", "targets": [inner], "action": "pause" },
+    ] } });
+    let lib = parse_json(library(json!([preset]))).unwrap();
+    let make = || instantiate(&lib, lib.preset("g").unwrap(), &BTreeMap::new(), "en").unwrap();
+    fn inner_of(cue: &mut Cue) -> &mut Vec<Cue> {
+        let CueKind::Group(group) = &mut cue.kind else { panic!() };
+        &mut group.cues
+    }
+    let mut cue = make();
+    inner_of(&mut cue)[0].number = "3.1".into();
+    assert_eq!(diff(&cue, &make(), &["G".into()]), Vec::<String>::new(), "as the preset makes it");
+
+    let before = cue.clone();
+    inner_of(&mut cue)[0].kind = CueKind::Wait(jq_show::WaitCue { duration: 5.0 });
+    assert_eq!(diff(&cue, &make(), &["G".into()]), ["cues"]);
+    assert_eq!(apply(&cue, &make(), None).unwrap(), before, "ids, numbers and references stay");
 }
 
 #[test]

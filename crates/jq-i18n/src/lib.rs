@@ -1,5 +1,5 @@
-//! Localised texts of the backend, for what never reaches the UI's own wording (native dialogs, the system) or is
-//! stored (default cue titles). Everything the UI shows is a [`Detail`] it words itself.
+//! Localised texts of the backend, for what never reaches the UI's own wording (the system, logs) or is stored (default
+//! cue titles). Everything the UI shows is a [`Detail`] it words itself.
 //!
 //! Texts live in `locales/<code>.txt`, one `key = text` per line (`#` starts a comment, `\n` in a text is a line
 //! break). `{name}` in a text is replaced by the argument of that name. A text with a plural form has the keys
@@ -67,7 +67,7 @@ impl Lang {
 pub const AUTO: &str = "auto";
 
 /// The first of the system's preferred languages that is offered, else English.
-pub fn system_language() -> Lang {
+fn system_language() -> Lang {
     system_language_of(sys_locale::get_locales())
 }
 
@@ -243,11 +243,14 @@ mod tests {
     }
 
     #[test]
-    fn every_key_used_in_the_sources_exists() {
+    fn the_sources_use_every_key_and_no_other() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut files = Vec::new();
         collect(&root.join("crates"), &mut files);
         let en = catalog(Lang::En);
+        // The tests here use the others.
+        let mut unused: Vec<&str> =
+            en.keys().map(String::as_str).filter(|key| !key.starts_with("i18n.")).collect();
         let mut used = 0;
         // The native UI's `t!` takes the keys of its own catalog; it checks them itself.
         let own = |file: &&PathBuf| {
@@ -255,6 +258,10 @@ mod tests {
         };
         for file in files.iter().filter(|file| !own(file)) {
             let source = std::fs::read_to_string(file).unwrap();
+            unused.retain(|key| {
+                let key = key.strip_suffix(".one").or(key.strip_suffix(".other")).unwrap_or(key);
+                !source.contains(&format!("\"{key}\""))
+            });
             for (at, _) in source.match_indices("t!(\"") {
                 // Not the end of another macro's name (`format!("…`).
                 if source[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
@@ -267,6 +274,7 @@ mod tests {
             }
         }
         assert!(used > 0);
+        assert!(unused.is_empty(), "keys no source uses: {unused:?}");
     }
 
     fn collect(dir: &Path, files: &mut Vec<PathBuf>) {

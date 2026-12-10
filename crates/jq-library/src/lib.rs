@@ -138,6 +138,8 @@ pub fn parse(bytes: &[u8]) -> Result<Library, LibraryError> {
         return Err(LibraryError::TooLarge { max: MAX_FILE_SIZE });
     }
     let invalid = |e: serde_json::Error| LibraryError::Invalid { error: e.to_string() };
+    // Some editors put a byte order mark at the start, which is no JSON.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
     let found = value.get("format").and_then(Value::as_str).unwrap_or_default();
     if found != FORMAT {
@@ -538,7 +540,18 @@ pub fn titles(preset: &Preset, params: &BTreeMap<String, ParamValue>) -> Vec<Str
 /// The fields of `cue` that differ from `made` (the cue its preset makes
 /// now). The title counts as the preset's in any of its languages.
 pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
-    let (own, preset) = (fields(cue), fields(made));
+    // Neither are the place of a group's cues in the show, nor their ids, the
+    // preset's.
+    fn strip_inner(fields: &mut Map<String, Value>) {
+        let Some(Value::Array(cues)) = fields.get_mut("cues") else { return };
+        for inner in cues.iter_mut().filter_map(Value::as_object_mut) {
+            INSTANCE_FIELDS.iter().for_each(|key| drop(inner.remove(*key)));
+            strip_inner(inner);
+        }
+    }
+    let (mut own, mut preset) = (fields(cue), fields(&in_place_of(made, cue)));
+    strip_inner(&mut own);
+    strip_inner(&mut preset);
     let mut keys: Vec<&String> = own.keys().chain(preset.keys()).collect();
     keys.sort();
     keys.dedup();
@@ -553,14 +566,22 @@ pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `made` with the ids, numbers and links of `cue` and of the cues in it.
+fn in_place_of(made: &Cue, cue: &Cue) -> Cue {
+    let mut made = made.clone();
+    made.take_place_of(cue);
+    made
+}
+
 /// `cue` with the listed fields (all with `None`) taken from `made`, and
 /// its preset note from it. Taking any of the type's fields from a cue of
-/// another type takes the whole type.
+/// another type takes the whole type. The cues of a group keep their ids,
+/// numbers and links by their position.
 pub fn apply(cue: &Cue, made: &Cue, only: Option<&[String]>) -> Result<Cue, LibraryError> {
     let Ok(Value::Object(mut current)) = serde_json::to_value(cue) else {
         return Ok(cue.clone());
     };
-    let new = fields(made);
+    let new = fields(&in_place_of(made, cue));
     let mut keys: Vec<String> = match only {
         None => current
             .keys()

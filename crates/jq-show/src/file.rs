@@ -202,16 +202,20 @@ fn valid_folder_name(name: &str) -> bool {
 fn read_show(path: &Path) -> Result<Show, ShowFileError> {
     let io = |source| ShowFileError::Io { path: path.to_owned(), source };
     let text = fs::read_to_string(path).map_err(io)?;
+    // Some editors put a byte order mark at the start, which is no JSON.
+    let text = text.trim_start_matches('\u{feff}');
     let parse = |source| ShowFileError::Parse { path: path.to_owned(), source };
     // Checked before the rest, which a foreign or newer file may not match.
-    let header: Header = serde_json::from_str(&text).map_err(parse)?;
+    let header: Header = serde_json::from_str(text).map_err(parse)?;
     if header.format != FORMAT {
         return Err(ShowFileError::WrongFormat { path: path.to_owned(), found: header.format });
     }
     if header.version > VERSION {
         return Err(ShowFileError::TooNew { path: path.to_owned(), found: header.version });
     }
-    serde_json::from_str(&text).map_err(parse)
+    let mut show: Show = serde_json::from_str(text).map_err(parse)?;
+    show.separate_ids();
+    Ok(show)
 }
 
 #[derive(serde::Deserialize)]
@@ -724,6 +728,20 @@ mod tests {
         let loaded = ShowFile::load(&dir.join("Meine-Show/Meine-Show.jqshow")).unwrap();
         assert_eq!(loaded.show, file.show);
         assert_eq!(loaded.media_dir(), dir.join("Meine-Show").join("media"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opens_files_edited_by_hand() {
+        let dir = tempdir("by-hand");
+        let path = dir.join("Show.jqshow");
+        let sound = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
+        // A cue copied with its id, saved with a byte order mark.
+        let show = Show { cues: vec![sound.clone(), sound.clone()], ..Show::default() };
+        fs::write(&path, [b"\xEF\xBB\xBF".as_slice(), &show_file_json(&show)].concat()).unwrap();
+        let loaded = ShowFile::load(&path).unwrap().show;
+        assert_eq!(loaded.cues[0], sound);
+        assert_ne!(loaded.cues[1].id, sound.id);
         fs::remove_dir_all(dir).unwrap();
     }
 

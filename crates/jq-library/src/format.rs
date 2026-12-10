@@ -147,7 +147,7 @@ pub enum ParamKind {
         default: i64,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         unit: String,
-        /// Piecewise-linear map applied to the value (see [`map_value`]).
+        /// Piecewise-linear map applied to the value: points by rising input, its ends for values beyond them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         map: Vec<[f64; 2]>,
     },
@@ -205,7 +205,7 @@ pub struct Choice {
 
 /// `input` through the piecewise-linear `map` (points by ascending input),
 /// clamped to its ends; `input` itself without a map.
-pub fn map_value(map: &[[f64; 2]], input: f64) -> f64 {
+pub(crate) fn map_value(map: &[[f64; 2]], input: f64) -> f64 {
     let (Some(first), Some(last)) = (map.first(), map.last()) else {
         return input;
     };
