@@ -7,7 +7,7 @@ use crate::control::control_status;
 use crate::cue::{advance_badge, effective_at, is_placeholder, loop_label, loops, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
-use crate::model::{FadeOut, Progress, RunState, ShowModel};
+use crate::model::{FadeOut, Follow, Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
 
 /// The status column of a cue.
@@ -49,14 +49,21 @@ impl Status {
     }
 }
 
-/// True if the cue (or, for a group, anything in it) plays, fades, waits or sits in a gap.
+/// True if the cue (or, for a group, anything in it) plays, fades, waits or sits in a gap. A group runs as well while
+/// a chain in it waits to go on.
 pub fn is_running(cue: &Cue, state: &RunState) -> bool {
     let id = cue.id;
     let busy = state.active(id).is_some()
         || state.fading(id).is_some()
         || state.gap(id).is_some()
         || state.waiting(id).is_some();
-    busy || matches!(&cue.kind, CueKind::Group(group) if group.cues.iter().any(|inner| is_running(inner, state)))
+    let runs = |inner: &Cue| is_running(inner, state) || state.following(inner.id).is_some();
+    busy || matches!(&cue.kind, CueKind::Group(group) if group.cues.iter().any(runs))
+}
+
+/// True while the cue is yet to start by itself: a chain starts it, or its pre-wait counts down.
+pub fn is_queued(cue: &Cue, state: &RunState) -> bool {
+    !row_running(cue, state) && (state.waiting(cue.id).is_some() || state.following(cue.id).is_some())
 }
 
 /// True while a running cue fades out to a stop; a group: all that runs in it, with nothing to come.
@@ -83,11 +90,23 @@ pub fn row_running(cue: &Cue, state: &RunState) -> bool {
 }
 
 /// The status column of a cue: while it runs its times, else what it is set to. `live`: it runs; a resting cue's status
-/// does not read the runtime state.
+/// only reads from the runtime state whether a chain is to start it.
 pub fn cue_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> Status {
-    live.then(|| running_status(show, state, cue))
-        .flatten()
-        .unwrap_or_else(|| resting_status(show, state, cue, live))
+    live.then(|| running_status(show, state, cue)).flatten().unwrap_or_else(|| {
+        match state.following(cue.id) {
+            Some(follow) if !live => queued_status(resting_status(show, state, cue, live), follow),
+            _ => resting_status(show, state, cue, live),
+        }
+    })
+}
+
+/// The status of a cue a chain starts next: as at rest, with the time until then.
+fn queued_status(resting: Status, follow: &Follow) -> Status {
+    let info = match follow.remaining {
+        Some(remaining) => t!("status.follows_in", time = time(Some(remaining))),
+        None => t!("status.follows"),
+    };
+    Status { info: Some(info), paused: follow.paused, ..resting }
 }
 
 fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Status> {
@@ -350,7 +369,7 @@ mod tests {
     use jq_show::{Advance, AdvanceAt, SoundCue, WaitCue};
 
     use super::*;
-    use crate::model::{Active, CueInfo, Fading, Follow, RepeatState, View};
+    use crate::model::{Active, CueInfo, Fading, RepeatState, View};
     use jq_show::TimingIssue;
 
     fn sound(file: &str) -> Cue {
@@ -447,6 +466,34 @@ mod tests {
         assert_eq!(cue_status(&show, &state, &music, true).info, Some(t!("status.paused")));
         state.active = vec![Active { fading_out: Some(FadeOut::NextItem), ..fading }];
         assert_eq!(cue_status(&show, &state, &music, true).info, Some(t!("status.next_item")));
+    }
+
+    #[test]
+    fn a_cue_a_chain_starts_next_says_when() {
+        let next = sound("b.wav");
+        let group =
+            Cue::new(CueKind::Group(jq_show::GroupCue { cues: vec![next.clone()], ..Default::default() }));
+        let info = HashMap::from([(next.id, CueInfo { duration: Some(83.0), ..CueInfo::default() })]);
+        let show = model(vec![next.clone()], info);
+        let mut state = RunState::default();
+        assert!(!is_queued(&next, &state) && !is_running(&group, &state));
+        state.following = vec![Follow { cue: next.id, remaining: Some(4.0), ..Follow::default() }];
+        let status = |state: &RunState| cue_status(&show, state, &next, is_running(&next, state));
+        assert!(is_queued(&next, &state) && !row_running(&next, &state));
+        assert!(is_running(&group, &state), "its chain goes on");
+        assert_eq!(status(&state).text, "1:23", "still its length");
+        assert_eq!(status(&state).info, Some(t!("status.follows_in", time = time(Some(4.0)))));
+        state.following[0].remaining = None;
+        state.following[0].paused = true;
+        assert_eq!(status(&state).info, Some(t!("status.follows")));
+        assert!(status(&state).paused);
+        // Playing already, that is what counts.
+        state.active = vec![Active { cue: next.id, ..Active::default() }];
+        assert!(!is_queued(&next, &state));
+        assert_eq!(status(&state).info, None);
+        // A pre-wait counts as well.
+        let waiting = crate::model::Waiting { cue: next.id, ..Default::default() };
+        assert!(is_queued(&next, &RunState { waiting: vec![waiting], ..RunState::default() }));
     }
 
     #[test]

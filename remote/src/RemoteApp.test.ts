@@ -95,6 +95,16 @@ describe('RemoteCueList', () => {
     expect(marks).toEqual([false, true]);
   });
 
+  it('marks a cue a chain starts next and does not dim it as over', async () => {
+    const following = [{ cue: 'b', after: 'a', root: 'a', paused: false, remaining: 4 }];
+    await loadShow(view([sound('a'), sound('b'), sound('c')]), runtime({ playhead: 'c', following }));
+    await renderUi(RemoteCueList);
+    const rows = screen.getAllByRole('option');
+    expect(rows[1]).toHaveTextContent('Follows in 4.0 s');
+    expect(rows.map((row) => row.classList.contains('text-muted-foreground'))).toEqual([true, false, false]);
+    expect(rows.map((row) => row.querySelector('svg') !== null)).toEqual([false, true, true]);
+  });
+
   it('marks the playhead and offers actions on a picked cue only to a device that operates', async () => {
     await showLoaded();
     as('view');

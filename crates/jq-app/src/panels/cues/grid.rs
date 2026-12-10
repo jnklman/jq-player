@@ -1,5 +1,5 @@
 //! The columns of the cue list, shared by its header, rows and end row ([`Col`]). The first column holds the
-//! chain arrows, the second the playhead mark, the last the drag handle (edit mode). As a flex row: fixed columns keep
+//! chain arrows, the second the mark of the playhead or of a cue yet to start by itself, the last the drag handle (edit mode). As a flex row: fixed columns keep
 //! their width, the two others share the rest by weight from a zero basis.
 
 use gpui_kit::prelude::*;

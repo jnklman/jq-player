@@ -242,10 +242,11 @@ export function previousOf(id: CueId): Cue | undefined {
   return index < 1 ? undefined : siblings.slice(0, index).reverse().find(acceptsControlChanges);
 }
 
-/** True if the cue (or, for a group, anything in it) plays, fades or waits. */
+/** True if the cue (or, for a group, anything in it) plays, fades or waits. A group runs as well while a chain in it
+ * waits to go on. */
 export function isRunning(cue: Cue): boolean {
   const busy = (id: CueId) => !!(activeFor(id) || fadingFor(id) || gapFor(id) || waitingFor(id) != null);
-  return busy(cue.id) || (cue.type === 'group' && cue.cues.some(isRunning));
+  return busy(cue.id) || (cue.type === 'group' && cue.cues.some((inner) => isRunning(inner) || !!followFor(inner.id)));
 }
 
 export function activeFor(id: CueId): ActiveState | undefined {

@@ -27,6 +27,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A cue that fades out to a stop (by a volume cue, its fade button, FADE ALL, panic or an exclusive cue) says "Fading
   out" in the running cues and in the cue list, also on the web remote, and its remaining time counts down to the end of
   the fade. A playlist fading to its next item says "Next item".
+- The cue list, also on the web remote, marks cues that are about to start by themselves with a clock and shows when a
+  cue follows ("Follows in 4.0 s").
 
 ### Changed
 

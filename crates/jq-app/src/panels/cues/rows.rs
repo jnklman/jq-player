@@ -19,7 +19,8 @@ use jq_show::{Cue, CueId, CueKind};
 use super::drag::FilesLook;
 use super::grid::{CUE_ROW, Col, LEFT, SCENE_ROW, cell, grid, span};
 use super::status::{
-    Status, chain_arrow, chain_waiting, cue_status, cue_warnings, is_running, repeat_badge, row_running,
+    Status, chain_arrow, chain_waiting, cue_status, cue_warnings, is_queued, is_running, repeat_badge,
+    row_running,
 };
 use crate::assets::Icon;
 use crate::control::{type_color, type_label};
@@ -240,6 +241,8 @@ pub struct CueLook {
     pub spans: Vec<(f32, f32)>,
     pub background: Background,
     pub head: bool,
+    /// Yet to start by itself, by a chain or after its pre-wait.
+    pub queued: bool,
     /// Above the playhead and over.
     pub done: bool,
     pub selected: bool,
@@ -276,6 +279,7 @@ impl CueLook {
         let live = is_running(cue, state);
         let status = cue_status(now.show, state, cue, live);
         let running = row_running(cue, state);
+        let queued = is_queued(cue, state);
         let head = i == now.head;
         let selected = now.selection.contains(cue.id);
         let background = if head {
@@ -349,7 +353,8 @@ impl CueLook {
             status,
             background,
             head,
-            done: i < now.head && !running,
+            queued,
+            done: i < now.head && !running && !queued,
             selected,
             incoming,
             incoming_content: 1.0,
@@ -785,10 +790,14 @@ pub fn cue_row(
         .when(look.head, |this| this.child(head_frame()))
         .child(faded(cell(Col::Chain), content))
         .child(faded(
-            cell(Col::Mark)
-                .flex()
-                .text_color(rgb(color::PRIMARY))
-                .when(look.head, |this| this.child(icon(Icon::PlayFill, px(15.6)))),
+            cell(Col::Mark).flex().text_color(rgb(color::PRIMARY)).map(|this| {
+                match (look.head, look.queued) {
+                    (true, _) => this.child(icon(Icon::PlayFill, px(15.6))),
+                    // Fainter than the playhead's mark.
+                    (false, true) => this.child(icon(Icon::ClockCountdown, px(15.6)).opacity(0.7)),
+                    (false, false) => this,
+                }
+            }),
             content,
         ))
         .child(faded(
@@ -1069,6 +1078,31 @@ pub fn empty(editing: bool) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cues a chain starts later are above the playhead already, but not over.
+    #[test]
+    fn a_queued_cue_is_marked_and_not_dimmed() {
+        let cues: Vec<Cue> =
+            (0..3).map(|_| Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }))).collect();
+        let relations = Relations::of(&cues);
+        let follow = crate::model::Follow { cue: cues[1].id, after: cues[0].id, ..Default::default() };
+        let mut view = crate::model::View::default();
+        view.show.cues = cues;
+        let show = ShowModel::new(view);
+        let state = RunState { following: vec![follow], ..RunState::default() };
+        let selection = Selection::default();
+        let now = Context {
+            show: &show,
+            state: &state,
+            editing: false,
+            head: 2,
+            selection: &selection,
+            relations: &relations,
+        };
+        let looks = [0, 1, 2].map(|i| CueLook::of(i, &now));
+        assert_eq!(looks.each_ref().map(|look| look.done), [true, false, false]);
+        assert_eq!(looks.each_ref().map(|look| look.queued), [false, true, false]);
+    }
 
     #[test]
     fn notes_lose_their_markers() {

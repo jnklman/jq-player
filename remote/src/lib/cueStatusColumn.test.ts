@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { active, control, goto, group, info, playlist, runtime, sound, view, wait } from '../test/fixtures';
 import type { Cue, CueInfo, RuntimeState, ShowView } from './api';
-import { cueStatus, rowRunning } from './cueStatus';
+import { cueStatus, isQueued, rowRunning } from './cueStatus';
 import { ui } from './store.svelte';
 
 function showing(cues: Cue[], infos: Record<string, Partial<CueInfo>> = {}, extra: Partial<ShowView> = {}) {
@@ -71,6 +71,28 @@ describe('a running cue', () => {
     expect(cueStatus(s).info).toBe('Next item');
     ui.runtime = runtime({ active: [{ ...fading, paused: true }] });
     expect(cueStatus(s).info).toBe('Paused');
+  });
+
+  it('says when a chain starts it', () => {
+    const g = group('g', [sound('i')]);
+    showing([s, g]);
+    expect(isQueued(s)).toBe(false);
+    const follow = { cue: 's', after: 'x', root: 'x', paused: false, remaining: 4 };
+    ui.runtime = runtime({ following: [follow] });
+    expect(isQueued(s)).toBe(true);
+    expect(rowRunning(s)).toBe(false);
+    expect(cueStatus(s, false)).toMatchObject({ text: '1:00', info: 'Follows in 4.0 s' });
+    ui.runtime = runtime({ following: [{ ...follow, remaining: null, paused: true }] });
+    expect(cueStatus(s, false)).toMatchObject({ info: 'Follows', paused: true });
+    // Playing already, that is what counts.
+    ui.runtime = runtime({ active: [active('s')], following: [follow] });
+    expect(isQueued(s)).toBe(false);
+    expect(cueStatus(s).info).toBeUndefined();
+    // A pre-wait counts as well, and a group runs while its chain waits to go on.
+    ui.runtime = runtime({ waiting: [{ cue: 's', remaining: 1, paused: false, root: 's' }] });
+    expect(isQueued(s)).toBe(true);
+    ui.runtime = runtime({ following: [{ ...follow, cue: 'i' }] });
+    expect(rowRunning(g)).toBe(true);
   });
 
   it('is tinted only while it plays, fades or waits in a gap', () => {

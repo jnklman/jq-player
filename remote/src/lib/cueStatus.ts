@@ -20,6 +20,7 @@ import {
   isRunning,
   previousOf,
   ui,
+  waitingFor,
 } from './store.svelte';
 
 export interface CueStatus {
@@ -45,11 +46,18 @@ export interface CueStatus {
 
 /**
  * The status column of a cue: while it runs its times, else what it is set to. `live: false` says the cue does not
- * run (`isRunning`): then the status doesn't read the runtime state, so a cue list row that checks `isRunning` first
- * isn't rebuilt on every state update (~30×/s) while it rests.
+ * run (`isRunning`): then the status only reads from the runtime state whether a chain is to start it.
  */
 export function cueStatus(cue: Cue, live = true): CueStatus {
-  return (live ? runningStatus(cue) : undefined) ?? restingStatus(cue, live);
+  const running = live ? runningStatus(cue) : undefined;
+  if (running) return running;
+  const resting = restingStatus(cue, live);
+  const follow = followFor(cue.id);
+  if (!follow || (live && isRunning(cue))) return resting;
+  // A cue a chain starts next: as at rest, with the time until then.
+  const info =
+    follow.remaining != null ? t('status.follows_in', { time: fmtTime(follow.remaining) }) : t('status.follows');
+  return { ...resting, info, paused: follow.paused };
 }
 
 /** True while a running cue fades out to a stop; a group: all that runs in it, with nothing to come. */
@@ -194,4 +202,9 @@ export function chainArrow(cue: Cue, next: Cue | undefined): string | null {
  * pre-wait does not count: the row is not tinted as running yet. */
 export function rowRunning(cue: Cue): boolean {
   return !!(activeFor(cue.id) || fadingFor(cue.id) || gapFor(cue.id)) || (cue.type === 'group' && isRunning(cue));
+}
+
+/** True while the cue is yet to start by itself: a chain starts it, or its pre-wait counts down. */
+export function isQueued(cue: Cue): boolean {
+  return !rowRunning(cue) && (waitingFor(cue.id) != null || !!followFor(cue.id));
 }

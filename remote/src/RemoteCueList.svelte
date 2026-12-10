@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import ClockCountdown from '~icons/ph/clock-countdown-bold';
   import CrosshairSimple from '~icons/ph/crosshair-simple-bold';
   import Headphones from '~icons/ph/headphones-bold';
   import Play from '~icons/ph/play-fill';
@@ -12,7 +13,7 @@
   import { api, type Cue, type CueId } from './lib/api';
   import { typeColors, typeLabel } from './lib/control';
   import { isPlaceholder } from './lib/cue';
-  import { chainArrow, cueStatus, rowRunning } from './lib/cueStatus';
+  import { chainArrow, cueStatus, isQueued, rowRunning } from './lib/cueStatus';
   import { t } from './lib/i18n/index.svelte';
   import { plainText } from './lib/richText';
   import { attempt, canControl, cueById, cues, isRunning, ui } from './lib/store.svelte';
@@ -92,7 +93,8 @@
             : cue.id === picked
               ? 'bg-selected'
               : '',
-      headIndex >= 0 && index < headIndex && 'text-muted-foreground',
+      // Above the playhead and over.
+      headIndex >= 0 && index < headIndex && !rowRunning(cue) && !isQueued(cue) && 'text-muted-foreground',
     ];
   }
 
@@ -145,7 +147,11 @@
         >
           <span class="flex min-w-0 items-center gap-2">
             <span class="w-4 shrink-0 text-primary">
-              {#if cue.id === playhead}<Play class="size-3.5" />{/if}
+              {#if cue.id === playhead}
+                <Play class="size-3.5" />
+              {:else if isQueued(cue)}
+                <ClockCountdown class="size-3.5 opacity-70" />
+              {/if}
             </span>
             <span class="shrink-0 font-mono font-semibold">{cue.number}</span>
             <span class="min-w-0 grow truncate font-medium">{cue.title || t('group.untitled')}</span>
