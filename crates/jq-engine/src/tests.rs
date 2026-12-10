@@ -2408,3 +2408,246 @@ fn loop_delay_holds_at_another_rate() {
     assert!(gap.iter().all(|x| x.abs() < 1e-4));
     assert!(rms(&left[4 * frames + 200..6 * frames - 400]) > 0.3);
 }
+
+/// A voice over all of `buffer` that plays it `passes` times at `rate` and `pitch`.
+fn counted_at(buffer: Arc<AudioBuffer>, passes: u32, rate: f32, pitch: f32) -> VoiceParams {
+    let end = buffer.frames();
+    let mut p = VoiceParams::new(buffer);
+    p.loops = [LoopRegion { start: 0, end, repeats: Some(passes - 1), delay: 0 }].into();
+    (p.rate, p.pitch) = (rate, pitch);
+    p
+}
+
+/// Level of every 5 ms of `left`.
+fn levels(left: &[f32]) -> Vec<f32> {
+    left.chunks(240).map(rms).collect()
+}
+
+#[test]
+fn end_fade_and_blend_wait_for_the_last_pass_at_another_rate() {
+    // Varispeed, then through the stretcher: what is computed ahead is on the
+    // last pass while the end of the pass before is still heard.
+    for pitch in [0.8, 1.0] {
+        let (mut ctl, mut mix) = setup_hz(1);
+        let mut p = counted_at(sine_buffer(1000.0, 0.5), 2, 0.8, pitch);
+        p.end_blend_frames = 480;
+        p.end_fade_frames = 4800;
+        ctl.play(p).unwrap();
+        let (left, end) = render_until_finished(&mut ctl, &mut mix, 2 * HZ as usize);
+        let end = end.unwrap();
+        assert!(end.abs_diff(60_000) < 2048, "two passes at 0.8, ended after {end}");
+        let levels = levels(&left[4800..60_000 - 4800 - 480]);
+        assert!(levels.iter().all(|&l| l > 0.25), "pitch {pitch}: {levels:?}");
+    }
+}
+
+#[test]
+fn near_end_waits_for_the_last_pass_at_another_rate() {
+    for pitch in [0.8, 1.0] {
+        let (mut ctl, mut mix) = setup_hz(1);
+        let mut p = counted_at(sine_buffer(1000.0, 0.5), 2, 0.8, pitch);
+        p.notify_before_end = Some(4800);
+        ctl.play(p).unwrap();
+        let mut out = vec![0.0; 256 * 2];
+        let (mut near, mut end, mut now) = (None, None, 0);
+        while end.is_none() && now < 2 * HZ as usize {
+            mix.process(&mut out);
+            now += 256;
+            for e in ctl.poll_events() {
+                match e {
+                    Event::NearEnd(_) => near = Some(now),
+                    Event::Finished { .. } => end = Some(now),
+                    _ => {}
+                }
+            }
+        }
+        let lead = end.unwrap() - near.unwrap();
+        assert!(lead.abs_diff(4800) <= 512, "pitch {pitch}: {lead} frames before the end");
+    }
+}
+
+#[test]
+fn a_stretched_voice_blends_out_evenly_and_ends_on_time() {
+    let render = |end_blend| {
+        let (mut ctl, mut mix) = setup_hz(1);
+        let mut p = VoiceParams::new(sine_buffer(1000.0, 0.5));
+        (p.rate, p.pitch) = (0.83, 1.0);
+        p.end_blend_frames = end_blend;
+        ctl.play(p).unwrap();
+        left(&mut mix, HZ as usize)
+    };
+    let (hard, blended) = (render(0), render(4800));
+    let want = (24_000.0f64 / 0.83) as usize;
+    let last = hard.iter().rposition(|&s| s != 0.0).unwrap();
+    assert!(last.abs_diff(want) <= 4, "last frame {last}, want {want}");
+    // The blend falls frame by frame, not in the stretcher's blocks.
+    for i in (want - 4800..want - 100).filter(|&i| hard[i].abs() > 0.05) {
+        let (level, line) = (blended[i] / hard[i], (want - i) as f32 / 4800.0);
+        assert!((level - line).abs() < 0.002, "{} before the end: {level}, want {line}", want - i);
+    }
+}
+
+#[test]
+fn a_stretched_voice_reports_the_pass_that_is_heard() {
+    let (mut ctl, mut mix) = engine(EngineConfig {
+        report_rate_hz: 1000,
+        stretchers: 1,
+        prime_ratio: 16,
+        ..EngineConfig::new(HZ, 2)
+    });
+    ctl.play(counted_at(sine_buffer(440.0, 0.5), 3, 0.8, 1.0)).unwrap();
+    let mut out = vec![0.0; 64 * 2];
+    let mut reports = Vec::new();
+    for _ in 0..1300 {
+        mix.process(&mut out);
+        reports.extend(ctl.poll_events().filter_map(|e| match e {
+            Event::Position { frame, pass, .. } => Some((pass.map_or(0, |p| p.pass), frame)),
+            _ => None,
+        }));
+    }
+    assert_eq!(reports.last().unwrap().0, 3);
+    // The pass counts up exactly where the position goes back to the start.
+    for w in reports.windows(2) {
+        assert_eq!(w[1].0 > w[0].0, w[1].1 < w[0].1, "{w:?}");
+    }
+}
+
+#[test]
+fn a_bad_sample_does_not_silence_the_stretcher() {
+    for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+        let (mut ctl, mut mix) = setup_hz(1);
+        let mut samples = sine_buffer(440.0, 1.0).samples().to_vec();
+        samples[2 * 4800] = bad;
+        let mut p = VoiceParams::new(Arc::new(AudioBuffer::from_interleaved_stereo(HZ, samples)));
+        p.pitch = 1.5;
+        ctl.play(p.clone()).unwrap();
+        let (left, _) = render_until_finished(&mut ctl, &mut mix, 2 * HZ as usize);
+        let level = rms(&left[30_000..40_000]);
+        assert!(level > 0.3, "{bad}: plays on after it: {level}");
+        // The next voice gets the same stretcher.
+        p.buffer = sine_buffer(440.0, 1.0);
+        ctl.play(p).unwrap();
+        let (left, _) = render_until_finished(&mut ctl, &mut mix, 2 * HZ as usize);
+        assert!(rms(&left[30_000..40_000]) > 0.3, "{bad}: the next voice is heard");
+    }
+}
+
+#[test]
+fn a_hold_before_the_stretcher_takes_over_holds_the_speed_move() {
+    let (mut ctl, mut mix) = setup_hz(1);
+    let id = ctl.play(VoiceParams::new(sine_buffer(440.0, 2.0))).unwrap();
+    let mut out = vec![0.0; 256 * 2];
+    mix.process(&mut out);
+    ctl.speed_to(id, 0.5, 1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    mix.process(&mut out);
+    ctl.hold_speed(id, true).unwrap();
+    let rate = |ctl: &mut Controller, mix: &mut Mixer, out: &mut [f32]| {
+        for _ in 0..100 {
+            mix.process(out);
+        }
+        let rates = ctl.poll_events().filter_map(|e| match e {
+            Event::Position { rate, .. } => Some(rate),
+            _ => None,
+        });
+        rates.last().unwrap()
+    };
+    assert_eq!(rate(&mut ctl, &mut mix, &mut out), 1.0, "held");
+    ctl.hold_speed(id, false).unwrap();
+    assert_eq!(rate(&mut ctl, &mut mix, &mut out), 0.5, "goes on");
+}
+
+#[test]
+fn a_seek_while_waiting_for_a_stream_waits_for_the_new_place() {
+    let (mut ctl, mut mix) = setup(2);
+    let (buf, data) = stream_buffer(4, &[]);
+    let chunk = stream::CHUNK_FRAMES;
+    let mut p = VoiceParams::new(buf);
+    p.wait_frames = 1000;
+    let id = ctl.play(p).unwrap();
+    left(&mut mix, 10);
+    ctl.seek(id, 2 * chunk + 7, 5).unwrap();
+    left(&mut mix, 10);
+    assert_eq!(data.positions().collect::<Vec<_>>(), [2 * chunk + 7], "the reader loads there");
+    data.store(2, (2 * chunk..3 * chunk).flat_map(|i| [i as f32 / 1e6, 0.0]).collect());
+    // Nothing was heard before, so there is nothing to crossfade from.
+    assert_eq!(left(&mut mix, 2)[0], (2 * chunk + 7) as f32 / 1e6);
+    assert_eq!(data.underruns(), 0);
+}
+
+#[test]
+fn a_loop_to_the_end_of_a_stream_wraps_where_the_file_really_ends() {
+    let frames = stream::CHUNK_FRAMES;
+    for (delay, gap) in [(0, 0), (20, 20)] {
+        let (mut ctl, mut mix) = setup(2);
+        let (buf, data) = stream_buffer(1, &[0]);
+        let mut p = VoiceParams::new(buf);
+        p.start = frames - 50;
+        p.loops = [delayed(frames - 100, frames, Some(1), delay)].into();
+        p.end_blend_frames = 10;
+        ctl.play(p).unwrap();
+        left(&mut mix, 10);
+        // The header promised 5 frames more than the file has.
+        data.set_frames(frames - 5);
+        let out = left(&mut mix, 35 + gap + 95);
+        let again = 35 + gap;
+        assert_eq!(out[again], (frames - 100) as f32 / 1e6, "the second pass: {out:?}");
+        assert!(out[again + 94] > 0.0 && out[again + 94] < out[again + 80] * 0.2, "blends out: {out:?}");
+        left(&mut mix, 1);
+        assert_eq!(finished(&mut ctl).len(), 1);
+    }
+}
+
+#[test]
+fn a_stream_ending_within_a_gap_of_its_loop_still_ends() {
+    let (mut ctl, mut mix) = setup(2);
+    let (buf, data) = stream_buffer(1, &[0]);
+    let mut p = VoiceParams::new(buf);
+    p.start = 190;
+    p.loops = [delayed(100, 200, Some(1), 20)].into();
+    ctl.play(p).unwrap();
+    left(&mut mix, 15);
+    data.set_frames(50);
+    left(&mut mix, 100);
+    assert_eq!(finished(&mut ctl).len(), 1);
+}
+
+#[test]
+fn a_seek_back_before_a_counted_loop_counts_it_from_the_start() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(ramp_buffer(10));
+    p.loops = [delayed(2, 5, Some(2), 0)].into();
+    let id = ctl.play(p).unwrap();
+    assert_eq!(played_frames(&mut mix, 7), [0, 1, 2, 3, 4, 2, 3]);
+    ctl.seek_rearming(id, 0, 0).unwrap();
+    assert_eq!(played_frames(&mut mix, 13), [0, 1, 2, 3, 4, 2, 3, 4, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn a_rejected_voice_waits_for_room_in_the_event_queue() {
+    let (mut ctl, mut mix) = engine(EngineConfig { max_voices: 1, ..EngineConfig::new(RATE, 2) });
+    let buf = constant_buffer(10_000, 0.0);
+    ctl.play(VoiceParams::new(buf.clone())).unwrap();
+    let mut out = vec![0.0; 2];
+    let mut played = 1;
+    // More rejections than the event queue holds, never polled.
+    for _ in 0..5 {
+        played += (0..1000).take_while(|_| ctl.play(VoiceParams::new(buf.clone())).is_ok()).count();
+        let freed = counting::allocations(|| mix.process(&mut out));
+        assert_eq!(freed, 0, "nothing is freed on the audio thread");
+    }
+    let mut rejected = ctl.poll_events().filter(|e| matches!(e, Event::Rejected { .. })).count();
+    mix.process(&mut out);
+    rejected += ctl.poll_events().filter(|e| matches!(e, Event::Rejected { .. })).count();
+    assert_eq!(rejected, played - 1);
+}
+
+#[test]
+fn a_mixer_outliving_its_controller_leaves_no_position_behind() {
+    let (buf, data) = stream_buffer(2, &[0, 1]);
+    let (mut ctl, mut mix) = setup(2);
+    ctl.play(VoiceParams::new(buf)).unwrap();
+    left(&mut mix, 10);
+    drop(ctl);
+    left(&mut mix, 10);
+    assert_eq!(data.positions().count(), 0);
+}

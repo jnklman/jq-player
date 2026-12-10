@@ -3,7 +3,7 @@ use std::sync::Arc;
 use jq_stretch::CHANNELS;
 
 use crate::buffer::AudioBuffer;
-use crate::pool::{BLOCK, StretchUnit};
+use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::Resampler;
 
@@ -18,6 +18,13 @@ pub(crate) const MAX_RATE: f32 = 4.0;
 /// A linear gain the mixer can use: NaN is silence, the rest is clamped.
 fn sane_gain(gain: f32) -> f32 {
     if gain.is_nan() { 0.0 } else { gain.clamp(0.0, MAX_GAIN) }
+}
+
+/// A sample the stretcher can take: it keeps what it was fed in its state, so
+/// a NaN or an overflow (a bad float file) would silence it for good. Far
+/// above any real level.
+fn sane_sample(s: f32) -> f32 {
+    if s.is_nan() { 0.0 } else { s.clamp(-1000.0, 1000.0) }
 }
 
 fn sane_pan(pan: f32) -> f32 {
@@ -239,6 +246,8 @@ pub(crate) struct Context<'a> {
 #[derive(Clone, Copy)]
 struct Head {
     pos: usize,
+    /// Where playback ends (exclusive), never past the buffer's frames (see
+    /// [`Head::limit`]).
     end: usize,
     /// Index of the first loop not yet passed.
     current: usize,
@@ -310,8 +319,20 @@ impl Head {
         }
     }
 
+    /// The loop at `current`, up to where playback ends at the latest: one to
+    /// the end of a stream wraps where the file really ends.
     fn current_loop(&self, loops: &[LoopRegion]) -> Option<LoopRegion> {
-        loops.get(self.current).copied()
+        let mut l = loops.get(self.current).copied()?;
+        if self.end > l.start {
+            l.end = l.end.min(self.end);
+        }
+        Some(l)
+    }
+
+    /// A stream may turn out shorter than its header said: the end moves
+    /// to its last frame.
+    fn limit(&mut self, frames: usize) {
+        self.end = self.end.min(frames);
     }
 
     fn loop_pass(&self, loops: &[LoopRegion]) -> Option<LoopPass> {
@@ -358,13 +379,15 @@ impl Head {
     /// from it on hold again even if released before. A jump within the
     /// counted loop it is in keeps the pass (as on any earlier pass), so a
     /// counted loop that is on its last pass stays there, and one released
-    /// early holds again for the passes it had left.
+    /// early holds again for the passes it had left. A jump back before the
+    /// loop counts it from the start again.
     fn seek(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32, rearm: bool) {
         self.jump(to, crossfade);
         self.jump_at = None;
         let current = loops.iter().position(|l| l.end > to).unwrap_or(loops.len());
         let within_counted = current == self.current
             && loops.get(current).is_some_and(|l| l.repeats.is_some() && l.start <= to);
+        let before_current = current == self.current && loops.get(current).is_some_and(|l| to < l.start);
         if rearm && within_counted && self.loops_left == Some(0) {
             // Out of repeats: only the loops after it hold again.
             self.released = current + 1;
@@ -379,6 +402,8 @@ impl Head {
         } else if current != self.current {
             self.current = current;
             self.released = self.released.max(current);
+            self.enter_loop(loops);
+        } else if before_current {
             self.enter_loop(loops);
         }
     }
@@ -445,7 +470,7 @@ impl Head {
 
     /// Takes jumps at a mark and at a loop end; false once the end is reached.
     #[inline]
-    fn prepare(&mut self, loops: &[LoopRegion], frames: usize) -> bool {
+    fn prepare(&mut self, loops: &[LoopRegion]) -> bool {
         if let Some((at, crossfade)) = self.jump_at
             && self.pos == at
         {
@@ -466,8 +491,9 @@ impl Head {
                 Layer { pos: self.pos, full: overlap, remaining: self.crossfade, total: self.crossfade };
             self.restart_pass(l, Some(layer));
         }
+        // (Past it only if the end of a stream moved.)
         if let Some(l) = self.current_loop(loops)
-            && self.pos == l.end
+            && self.pos >= l.end
         {
             if self.released > self.current {
                 if self.gap.is_some() {
@@ -501,8 +527,7 @@ impl Head {
                 self.count_pass();
             }
         }
-        // A stream may turn out shorter than its header said.
-        self.gap.is_some() || (self.pos < self.end && self.pos < frames)
+        self.gap.is_some() || self.pos < self.end
     }
 
     /// The frame at the position (blended with a jump's tail, silent in a
@@ -591,10 +616,10 @@ impl Feed {
         rate: f64,
     ) -> Option<(f32, f32)> {
         if !self.resampled {
-            return self.head.prepare(loops, buffer.frames()).then(|| self.head.read(buffer));
+            return self.head.prepare(loops).then(|| self.head.read(buffer));
         }
         for _ in 0..self.resampler.wanted() {
-            if self.head.prepare(loops, buffer.frames()) {
+            if self.head.prepare(loops) {
                 let pos = self.head.pos;
                 let frame = self.head.read(buffer);
                 self.resampler.push(frame, pos);
@@ -608,6 +633,14 @@ impl Feed {
     /// File position of what this feed delivers next.
     fn position(&self) -> usize {
         if self.resampled { self.resampler.position(self.head.pos) } else { self.head.pos }
+    }
+
+    /// File frames this feed still delivers; `None` while a loop that still
+    /// repeats lies ahead. The resampler's head is ahead of what it delivers:
+    /// those frames count too, also across a jump back.
+    fn left(&self, loops: &[LoopRegion]) -> Option<usize> {
+        let ahead = if self.resampled { self.resampler.ahead() } else { 0 };
+        (!self.head.loop_ahead(loops)).then(|| ahead + self.head.end.saturating_sub(self.head.pos))
     }
 }
 
@@ -681,8 +714,8 @@ pub(crate) struct Voice {
     /// Output frame (on `clock`) at which the stretcher has played out the
     /// end of the file.
     end_heard_at: Option<i64>,
-    /// File position heard now while stretched.
-    heard_pos: Option<usize>,
+    /// What is heard now while stretched.
+    heard: Option<Heard>,
     /// Loop exits passed on to the mixer.
     delivered: u64,
     ready: u32,
@@ -770,7 +803,7 @@ impl Voice {
             origin: 0,
             produced: 0,
             end_heard_at: None,
-            heard_pos: None,
+            heard: None,
             delivered: 0,
             ready: 0,
             ready_last: false,
@@ -850,8 +883,8 @@ impl Voice {
             for i in 0..n {
                 let frame = (at + i).checked_sub(n).filter(|&f| f < self.buffer.frames());
                 let (l, r) = frame.map_or((0.0, 0.0), |f| self.buffer.frame(f));
-                unit.history[i * CHANNELS] = l;
-                unit.history[i * CHANNELS + 1] = r;
+                unit.history[i * CHANNELS] = sane_sample(l);
+                unit.history[i * CHANNELS + 1] = sane_sample(r);
             }
             unit.stretcher.seek(&unit.history, stretch_rate);
         }
@@ -859,7 +892,7 @@ impl Voice {
         self.origin = self.clock - behind;
         self.produced = 0;
         self.end_heard_at = None;
-        self.heard_pos = None;
+        self.heard = None;
         self.switch = Some(Switch { feed: self.feed, behind, fade_left: None, from_silence });
         self.stretch = Some(unit);
     }
@@ -875,15 +908,13 @@ impl Voice {
 
     /// File position heard now.
     pub(crate) fn position(&self) -> usize {
-        match (self.path, self.heard_pos) {
-            (Path::Stretched, Some(pos)) => pos,
-            _ => self.feed.position(),
-        }
+        self.heard_now().map_or_else(|| self.feed.position(), |h| h.pos)
     }
 
-    /// The feed playback is heard from (the stretcher's while stretched).
-    fn heard_feed(&self) -> &Feed {
-        &self.feed
+    /// What the stretcher plays now, its feed being ahead of that; `None`
+    /// while the voice is heard another way or nothing came out yet.
+    fn heard_now(&self) -> Option<Heard> {
+        self.heard.filter(|_| self.path == Path::Stretched)
     }
 
     /// Level of the voice: envelope times trim and duck. The pause blend is
@@ -919,7 +950,7 @@ impl Voice {
 
     /// Pre-rolling a voice that has not been heard yet.
     fn starting(&self) -> bool {
-        self.switch.is_some_and(|s| s.from_silence)
+        self.switch.as_ref().is_some_and(|s| s.from_silence)
     }
 
     /// True once when playback starts (after waiting for a stream's first
@@ -955,17 +986,17 @@ impl Voice {
     /// The loop playback is inside and the pass through it, also on the
     /// last pass (released or out of repeats); `None` between loops.
     pub(crate) fn loop_pass(&self) -> Option<LoopPass> {
-        self.heard_feed().head.loop_pass(&self.loops)
+        self.heard_now().map_or_else(|| self.feed.head.loop_pass(&self.loops), |h| h.pass)
     }
 
     /// In the silence between two passes: file frames until the next starts.
     pub(crate) fn loop_gap(&self) -> Option<usize> {
-        self.heard_feed().head.gap
+        self.heard_now().map_or(self.feed.head.gap, |h| h.gap)
     }
 
     /// True while playback is inside a loop that will still jump back.
     pub(crate) fn is_looping(&self) -> bool {
-        self.heard_feed().head.is_looping(&self.loops)
+        self.feed.head.is_looping(&self.loops)
     }
 
     /// A fade on a paused voice would never be heard: with `stop` it ends
@@ -1012,6 +1043,7 @@ impl Voice {
             frames: self.now_if_paused(frames),
             curve: plain_curve(curve),
         };
+        self.speed_held = false;
         if self.switch.is_some() {
             self.pending = Some(m);
             return;
@@ -1034,7 +1066,6 @@ impl Voice {
     fn start_speed(&mut self, m: SpeedMove) {
         self.rate.start(m.rate, m.frames, m.curve);
         self.pitch.start(m.pitch, m.frames, m.curve);
-        self.speed_held = false;
     }
 
     /// Holds the move of rate and pitch where it is, or lets it go on.
@@ -1086,15 +1117,23 @@ impl Voice {
     }
 
     /// Output frames left until the end is heard, at the rate of now; `None`
-    /// while a loop that still repeats lies ahead.
+    /// while a loop that still repeats lies ahead (of what is read, which is
+    /// ahead of what is heard).
     fn remaining(&self) -> Option<usize> {
-        if self.heard_feed().head.loop_ahead(&self.loops) {
-            return None;
-        }
-        let file = self.feed.head.end.saturating_sub(self.position());
-        Some(match self.path {
-            Path::Direct => file,
-            _ => (file as f64 / self.rate.value() as f64).round() as usize,
+        let file = self.feed.left(&self.loops)?;
+        let rate = self.rate.value() as f64;
+        let output = (file as f64 / rate).round();
+        Some(match (self.path, &self.stretch) {
+            (Path::Direct, _) => file,
+            (Path::Stretched, Some(unit)) => {
+                let end = self.end_heard_at.unwrap_or_else(|| {
+                    // From when the stretcher's next block is heard on.
+                    let latency = unit.latency(rate / self.base_rate) as i64;
+                    self.origin + self.produced + latency + output as i64
+                });
+                usize::try_from(end - self.clock).unwrap_or(0)
+            }
+            _ => output as usize,
         })
     }
 
@@ -1165,8 +1204,9 @@ impl Voice {
     /// the fade.
     pub(crate) fn seek(&mut self, to: usize, crossfade: u32, rearm: bool) {
         let to = to.min(self.feed.head.end);
-        // A paused voice has nothing to crossfade from.
-        let crossfade = self.now_if_paused(crossfade);
+        // A paused voice, or one not heard yet, has nothing to crossfade from.
+        let unheard = self.waiting || self.starting();
+        let crossfade = if unheard { 0 } else { self.now_if_paused(crossfade) };
         self.feed.head.seek(&self.loops, to, crossfade, rearm);
         // Nothing is heard: what was computed ahead from the old position
         // (the lookahead, the stretcher's content) is dropped, so the voice
@@ -1203,12 +1243,13 @@ impl Voice {
         }
     }
 
-    /// Starts the end fade when the end is that close (as heard).
-    fn check_end_fade(&mut self) {
+    /// Starts the end fade with `left` output frames to the end (`None` while
+    /// a loop that still repeats lies ahead).
+    fn check_end_fade(&mut self, left: Option<usize>) {
         if self.end_fade == 0 || self.end_fade_from.is_some() || self.stop_after_ramp {
             return;
         }
-        if let Some(left) = self.remaining()
+        if let Some(left) = left
             && left <= self.end_fade as usize
         {
             self.end_fade_from = Some(self.gain.target());
@@ -1247,18 +1288,18 @@ impl Voice {
         unit.carry += BLOCK as f64 * stretch_rate;
         let take = (unit.carry as usize).min(unit.input_frames());
         unit.carry -= take as f64;
-        let from = feed.position();
-        let mut ended = false;
+        let from = Heard { pos: feed.position(), pass: feed.head.loop_pass(&self.loops), gap: feed.head.gap };
+        let mut ended = None;
         for i in 0..take {
             let (l, r) = match feed.pull(&self.buffer, &self.loops, table, base) {
                 Some(frame) => frame,
                 None => {
-                    ended = true;
+                    ended = ended.or(Some(i));
                     (0.0, 0.0)
                 }
             };
-            unit.input[i * CHANNELS] = l;
-            unit.input[i * CHANNELS + 1] = r;
+            unit.input[i * CHANNELS] = sane_sample(l);
+            unit.input[i * CHANNELS + 1] = sane_sample(r);
         }
         unit.stretcher.set_pitch(pitch as f32);
         let (input, output) = (&unit.input[..take * CHANNELS], &mut unit.output);
@@ -1286,20 +1327,22 @@ impl Voice {
                 self.stop();
             }
         }
-        if ended && self.end_heard_at.is_none() {
-            self.end_heard_at = Some(heard_at);
+        if let Some(i) = ended
+            && self.end_heard_at.is_none()
+        {
+            self.end_heard_at = Some(heard_at + (i * BLOCK / take) as i64);
         }
         self.produced += BLOCK as i64;
     }
 
     /// Pre-rolls the stretcher by up to `budget` output frames.
     fn prime(&mut self, table: &[f32], mut budget: usize) {
-        while let Some(sw) = self.switch
-            && sw.behind > 0
+        while let Some(behind) = self.switch.as_ref().map(|sw| sw.behind)
+            && behind > 0
             && budget > 0
         {
             self.produce(table, true);
-            let discard = sw.behind.min(BLOCK as i64);
+            let discard = behind.min(BLOCK as i64);
             if let Some(unit) = self.stretch.as_mut() {
                 unit.used = discard as usize;
             }
@@ -1319,7 +1362,7 @@ impl Voice {
 
     /// Hands over to the stretcher once the blend is done.
     fn finish_switch(&mut self) {
-        if let Some(sw) = self.switch
+        if let Some(sw) = &self.switch
             && sw.fade_left == Some(0)
         {
             self.feed = sw.feed;
@@ -1327,7 +1370,7 @@ impl Voice {
             self.path = Path::Stretched;
             // The feed is ahead now: report what is heard (also while paused).
             if let Some(unit) = self.stretch.as_mut() {
-                self.heard_pos = unit.heard_at(self.clock).or(self.heard_pos);
+                self.heard = unit.heard_at(self.clock).or(self.heard);
             }
             if let Some(m) = self.pending.take() {
                 self.start_speed(m);
@@ -1350,7 +1393,13 @@ impl Voice {
     /// Adds this voice into `out` (interleaved, `channels` per frame).
     pub(crate) fn render(&mut self, out: &mut [f32], channels: usize, ctx: &Context) {
         let frames = out.len() / channels.max(1);
+        self.feed.head.limit(self.buffer.frames());
+        if let Some(sw) = self.switch.as_mut() {
+            sw.feed.head.limit(self.buffer.frames());
+        }
         if self.wait_for_data(frames) {
+            // The reader loads what it waits for (a seek may have moved that).
+            self.report_position();
             return;
         }
         if self.starting() {
@@ -1367,6 +1416,11 @@ impl Voice {
             Path::Direct if self.switch.is_none() => self.render_direct(out, channels),
             _ => self.render_through(out, channels, ctx),
         }
+        self.report_position();
+    }
+
+    /// Tells a stream's reader where the voice is.
+    fn report_position(&self) {
         if let Some(slot) = self.slot {
             self.buffer.report_position(slot, self.position());
         }
@@ -1376,7 +1430,6 @@ impl Voice {
     /// existed (the bit-identical path), keeping the resampler's frames up
     /// to date for a later switch.
     fn render_direct(&mut self, out: &mut [f32], channels: usize) {
-        let frames = self.buffer.frames();
         for frame in out.chunks_exact_mut(channels) {
             if self.finished {
                 break;
@@ -1385,7 +1438,7 @@ impl Voice {
                 break;
             }
             let head = &mut self.feed.head;
-            if !head.prepare(&self.loops, frames) {
+            if !head.prepare(&self.loops) {
                 self.finished = true;
                 break;
             }
@@ -1425,7 +1478,10 @@ impl Voice {
             if self.paused && self.hold.is_done() {
                 break;
             }
-            let blend = if self.end_blend > 0 { self.end_blend(self.remaining()) } else { 1.0 };
+            let ending = self.end_blend > 0 || self.end_fade > 0;
+            let left = if ending { self.remaining() } else { None };
+            let blend = self.end_blend(left);
+            self.check_end_fade(left);
             let (mut l, mut r) = match self.path {
                 Path::Stretched => {
                     if self.end_heard_at.is_some_and(|at| self.clock >= at) {
@@ -1434,14 +1490,14 @@ impl Voice {
                     }
                     let frame = self.stretched_frame(ctx.table, false);
                     if let Some(unit) = self.stretch.as_mut() {
-                        self.heard_pos = unit.heard_at(self.clock).or(self.heard_pos);
+                        self.heard = unit.heard_at(self.clock).or(self.heard);
                     }
                     frame
                 }
                 Path::Direct => {
                     // Direct while switching: as above, frame by frame.
                     let head = &mut self.feed.head;
-                    if !head.prepare(&self.loops, self.buffer.frames()) {
+                    if !head.prepare(&self.loops) {
                         self.finished = true;
                         break;
                     }
@@ -1470,8 +1526,7 @@ impl Voice {
                 }
             };
             // The blend over to the stretcher, once it lines up.
-            if let Some(sw) = self.switch
-                && let Some(left) = sw.fade_left
+            if let Some(left) = self.switch.as_ref().and_then(|sw| sw.fade_left)
                 && left > 0
             {
                 let (sl, sr) = self.stretched_frame(ctx.table, true);
@@ -1482,7 +1537,6 @@ impl Voice {
                     sw.fade_left = Some(left - 1);
                 }
             }
-            self.check_end_fade();
             self.mix(frame, l * blend, r * blend);
             self.clock += 1;
             played += 1;

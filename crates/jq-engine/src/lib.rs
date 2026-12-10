@@ -19,7 +19,6 @@ pub use mixer::{
     Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING,
     PAUSE_FADE, SWITCH_FADE, engine,
 };
-pub use pool::{prime_ratio, stretcher_pool_size};
 pub use ramp::{Curve, Ramp, Shape, db_to_gain, gain_to_db};
 pub use voice::{LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams};
 

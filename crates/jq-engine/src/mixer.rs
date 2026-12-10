@@ -45,7 +45,7 @@ pub const PARAM_SMOOTHING: Duration = Duration::from_millis(20);
 pub const PAUSE_FADE: Duration = Duration::from_millis(10);
 
 /// Blend of a hard stop (stop, STOP ALL, a fade of 0 s), against clicks.
-pub const STOP_FADE: Duration = Duration::from_millis(10);
+const STOP_FADE: Duration = Duration::from_millis(10);
 
 /// Blend at a voice's own end (end mark or end of file), against clicks
 /// where the end lies in the middle of the audio. See
@@ -65,10 +65,10 @@ pub struct EngineConfig {
     /// How often position events are sent, per second.
     pub report_rate_hz: u32,
     /// Voices that can be stretched at once (pitch apart from the rate);
-    /// made up front. See [`crate::stretcher_pool_size`].
+    /// made up front.
     pub stretchers: usize,
     /// Output frames of a stretcher's pre-roll per output frame of a
-    /// callback. See [`crate::prime_ratio`].
+    /// callback.
     pub prime_ratio: u32,
 }
 
@@ -265,9 +265,9 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         voices: Vec::with_capacity(config.max_voices),
         commands: cmd_rx,
         events: evt_tx,
-        // Every voice can finish, reach its end mark and leave a loop, and
-        // every queued Play be answered in one callback; position reports
-        // never take that room.
+        // Every voice can start, finish, reach its end mark and leave a loop
+        // in one callback, and a few more be rejected; position reports never
+        // take that room.
         reserve: config.max_voices * 4 + 16,
         channels: config.channels,
         report_every,
@@ -557,7 +557,7 @@ impl Mixer {
     /// together run sample-synchronously.
     pub fn process(&mut self, out: &mut [f32]) {
         out.fill(0.0);
-        while let Ok(cmd) = self.commands.pop() {
+        while let Some(cmd) = self.next_command() {
             self.apply(cmd);
         }
 
@@ -627,6 +627,19 @@ impl Mixer {
                 });
             }
         }
+    }
+
+    /// The next command, if it can be carried out: a Play to be rejected waits
+    /// for room in the event queue, like a finished voice, as its buffer
+    /// would be freed here otherwise.
+    fn next_command(&mut self) -> Option<Command> {
+        if self.voices.len() == self.voices.capacity()
+            && self.events.slots() == 0
+            && matches!(self.commands.peek(), Ok(Command::Play { .. }))
+        {
+            return None;
+        }
+        self.commands.pop().ok()
     }
 
     fn apply(&mut self, cmd: Command) {

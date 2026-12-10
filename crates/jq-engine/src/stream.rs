@@ -162,8 +162,15 @@ impl StreamData {
         }
     }
 
+    /// Where the voices holding a slot play. (A mixer whose controller is
+    /// gone already may still report for a slot given back.)
     pub fn positions(&self) -> impl Iterator<Item = usize> + '_ {
-        self.positions.iter().map(|p| p.load(Ordering::Relaxed)).filter(|&p| p != NO_POSITION)
+        let owned = self.owners.iter().map(|o| o.load(Ordering::Acquire) != 0);
+        owned
+            .zip(&self.positions)
+            .filter(|(owned, _)| *owned)
+            .map(|(_, p)| p.load(Ordering::Relaxed))
+            .filter(|&p| p != NO_POSITION)
     }
 
     /// Control thread: frame ranges the voice in `slot` loops through.

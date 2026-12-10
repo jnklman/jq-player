@@ -5,10 +5,19 @@
 
 use jq_stretch::{CHANNELS, Stretcher};
 
-use crate::voice::{MAX_RATE, Pending};
+use crate::voice::{LoopPass, MAX_RATE, Pending};
 
 /// Output frames the stretcher computes at a time.
 pub(crate) const BLOCK: usize = 64;
+
+/// Where in the file and its loops a block of the stretcher's input starts.
+#[derive(Clone, Copy)]
+pub(crate) struct Heard {
+    pub(crate) pos: usize,
+    pub(crate) pass: Option<LoopPass>,
+    /// File frames left of the silence between two passes.
+    pub(crate) gap: Option<usize>,
+}
 
 pub(crate) struct StretchUnit {
     pub(crate) stretcher: Stretcher,
@@ -26,8 +35,8 @@ pub(crate) struct StretchUnit {
     pub(crate) pending: Vec<Pending>,
     /// Exits of the feed queued so far.
     pub(crate) queued: u64,
-    /// When each block is heard and the file position it starts at.
-    trail: Vec<(i64, usize)>,
+    /// When each block is heard and where it starts.
+    trail: Vec<(i64, Heard)>,
     /// Blocks noted, and the newest one heard by now.
     noted: usize,
     heard: Option<usize>,
@@ -54,7 +63,7 @@ impl StretchUnit {
             carry: 0.0,
             pending: Vec::with_capacity(PENDING),
             queued: 0,
-            trail: vec![(i64::MAX, 0); TRAIL],
+            trail: vec![(i64::MAX, Heard { pos: 0, pass: None, gap: None }); TRAIL],
             noted: 0,
             heard: None,
         }
@@ -78,10 +87,9 @@ impl StretchUnit {
         }
     }
 
-    /// Notes that the block starting at file position `pos` is heard at
-    /// output frame `at`.
-    pub(crate) fn note(&mut self, at: i64, pos: usize) {
-        self.trail[self.noted % TRAIL] = (at, pos);
+    /// Notes that the block starting at `from` is heard at output frame `at`.
+    pub(crate) fn note(&mut self, at: i64, from: Heard) {
+        self.trail[self.noted % TRAIL] = (at, from);
         self.noted += 1;
         // Never fall more than the trail behind.
         if let Some(h) = self.heard
@@ -91,9 +99,9 @@ impl StretchUnit {
         }
     }
 
-    /// File position heard at output frame `clock` (call with a clock that
+    /// What is heard at output frame `clock` (call with a clock that
     /// only grows); `None` before the first block is heard.
-    pub(crate) fn heard_at(&mut self, clock: i64) -> Option<usize> {
+    pub(crate) fn heard_at(&mut self, clock: i64) -> Option<Heard> {
         let mut next = self.heard.map_or(0, |h| h + 1);
         while next < self.noted && self.trail[next % TRAIL].0 <= clock {
             self.heard = Some(next);
@@ -119,18 +127,15 @@ impl StretchUnit {
     }
 }
 
-/// How many voices may be stretched at once on this machine, from what one
-/// stretcher costs: together at most a quarter of the CPU's real time.
-pub fn stretcher_pool_size(sample_rate: u32) -> usize {
-    pool_size_for(Stretcher::cost(sample_rate))
-}
-
-/// [`stretcher_pool_size`] and [`prime_ratio`] from one measurement.
+/// Stretchers and pre-roll ([`crate::EngineConfig`]'s `stretchers` and
+/// `prime_ratio`) for this machine, from what one stretcher costs.
 pub(crate) fn measure(sample_rate: u32) -> (usize, u32) {
     let cost = Stretcher::cost(sample_rate);
     (pool_size_for(cost), prime_ratio_for(cost))
 }
 
+/// How many voices may be stretched at once: together at most a quarter of
+/// the CPU's real time.
 fn pool_size_for(cost: f64) -> usize {
     if cost.is_nan() || cost <= 0.0 {
         return 2;
@@ -140,10 +145,6 @@ fn pool_size_for(cost: f64) -> usize {
 
 /// Output frames of pre-roll a voice may compute per output frame of a
 /// callback, keeping that work to about a quarter of the callback too.
-pub fn prime_ratio(sample_rate: u32) -> u32 {
-    prime_ratio_for(Stretcher::cost(sample_rate))
-}
-
 fn prime_ratio_for(cost: f64) -> u32 {
     if cost.is_nan() || cost <= 0.0 {
         return 4;

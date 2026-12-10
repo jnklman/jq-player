@@ -5,7 +5,9 @@ use std::f32::consts::TAU;
 use super::*;
 
 /// Counts allocations of the current thread while armed, so tests running
-/// in parallel do not disturb each other.
+/// in parallel do not disturb each other. It sees what the Rust side does;
+/// that the C++ side allocates nothing either was read in its header (see the
+/// crate's documentation).
 struct Counting;
 
 thread_local! {

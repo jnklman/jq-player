@@ -66,10 +66,6 @@ impl Stretcher {
         start.elapsed().as_secs_f64() / (done as f64 / sample_rate as f64)
     }
 
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
     /// Frames between input passed to [`Stretcher::process`] and the centre of
     /// the effect.
     pub fn input_latency(&self) -> usize {

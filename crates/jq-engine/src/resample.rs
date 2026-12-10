@@ -110,6 +110,12 @@ impl Resampler {
         (self.center + HALF_MAX + 1).saturating_sub(self.pushed)
     }
 
+    /// Frames pushed that the output has not reached yet (without the silence
+    /// after the end).
+    pub(crate) fn ahead(&self) -> usize {
+        self.ended_at.unwrap_or(self.pushed).saturating_sub(self.center)
+    }
+
     /// True once the output has passed the last real frame.
     pub(crate) fn drained(&self) -> bool {
         self.ended_at.is_some_and(|end| self.center >= end)

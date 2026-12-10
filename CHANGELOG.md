@@ -35,6 +35,14 @@ different in the app, not how the code changed). The Release workflow turns
   graphics; the update itself was not affected).
 - Screen readers name the Edit/Show switch in the header again.
 - The transport panel no longer scrolls by a pixel at some display scales (such as 175 %).
+- A cue that loops a set number of times at another rate or pitch no longer drops out for a moment where its
+  last pass begins, or plays that pass silently if it fades out at the end; a cue that follows shortly before its
+  end no longer starts a pass too early.
+- A long cue set to loop no longer stops at the end of its first pass with some files.
+- A file with a damaged sample no longer silences its cue, and cues played after it, at another rate or pitch.
+- Pausing a rate cue right after its start now also holds the rate when the cue it changes has to switch to
+  keeping its pitch first.
+- Jumping within a long cue that is still loading no longer leaves it silent for up to two seconds.
 
 ## 0.6.0 – 2026-12-09
 
