@@ -13,6 +13,7 @@ mod layer;
 mod mark_list;
 mod menu;
 mod midi;
+mod numbers;
 mod popover;
 mod resize_grip;
 mod reveal;
@@ -52,6 +53,7 @@ pub use layer::{Layered, layered};
 pub use mark_list::mark_list;
 pub use menu::{ContextMenu, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu};
 pub use midi::{learning_note, midi_label};
+pub use numbers::numbers;
 pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 /// How long a surface takes to open or close, for tests to let it run.
 #[cfg(test)]
@@ -86,6 +88,16 @@ pub fn icon(icon: Icon, size: Pixels) -> IconElement {
 pub fn badge(id: impl Into<ElementId>, text: impl Into<SharedString>, foreground: u32) -> Stateful<Div> {
     let text: SharedString = text.into();
     badge_box(id, text.clone(), foreground).child(div().truncate().child(text))
+}
+
+/// A [`badge`] whose numbers are in the monospaced font ("80 % · +3 st").
+pub fn number_badge(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    foreground: u32,
+) -> Stateful<Div> {
+    let text: SharedString = text.into();
+    badge_box(id, text.clone(), foreground).child(div().truncate().child(numbers(text)))
 }
 
 /// A [`badge`] with a time after its text in the monospaced font ("Pre-wait left 2.5 s").

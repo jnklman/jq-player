@@ -10,6 +10,7 @@
   import { Tooltip } from '$lib/components/ui/tooltip';
 
   import PanelFrame from './components/layout/PanelFrame.svelte';
+  import Numbers from './components/Numbers.svelte';
   import { api, type Cue, type CueId } from './lib/api';
   import { typeColors, typeLabel } from './lib/control';
   import { isPlaceholder } from './lib/cue';
@@ -175,7 +176,7 @@
                   status.paused ? 'text-pause-soft' : status.fadingOut ? 'text-fade' : 'text-primary',
                 ]}
               >
-                {status.info}
+                <Numbers text={status.info} />
               </span>
             {/if}
             <span class="grow"></span>

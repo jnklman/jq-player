@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fmtRunning, fmtTime, meterPercent, nearEnd } from './format';
+import { fmtRunning, fmtTime, meterPercent, nearEnd, numberRuns } from './format';
 
 describe('fmtTime', () => {
   it('turns over to the next minute instead of printing 60', () => {
@@ -50,5 +50,18 @@ describe('other formats', () => {
     expect(meterPercent(6, limits)).toBe(100);
     expect(meterPercent(-80, limits)).toBe(0);
     expect(meterPercent(null, limits)).toBe(0);
+  });
+
+  it('finds the numbers in a text with their signs and separators', () => {
+    const numbers = (text: string) => numberRuns(text).flatMap((run) => (run.number ? [run.text] : []));
+    expect(numbers('Folgt in 4,0 s')).toEqual(['4,0']);
+    expect(numbers('Vamp 1 · 4/∞')).toEqual(['1', '4/∞']);
+    expect(numbers('80 % · +3 st')).toEqual(['80', '+3']);
+    expect(numbers('Fading out')).toEqual([]);
+    expect(
+      numberRuns('Loop 2/3 ok')
+        .map((run) => run.text)
+        .join(''),
+    ).toBe('Loop 2/3 ok');
   });
 });

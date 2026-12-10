@@ -21,7 +21,7 @@ describe('RunningRow', () => {
     const first = await renderUi(RunningRow, { running: playing });
     expect(fill(first.container).style.transform).toBe('scaleX(0.5)');
     expect(screen.queryByText(/Pause before pass/)).toBeNull();
-    expect(screen.getByText('Loop 1/3')).toBeInTheDocument();
+    expect(first.container).toHaveTextContent('Loop 1/3');
     first.unmount();
 
     const silent = { ...playing, progress: 1, loop_gap: { remaining: 1.5, progress: 0.25 } };
@@ -30,7 +30,7 @@ describe('RunningRow', () => {
     expect(fill(container)).toHaveClass('bg-vamp-soft/50');
     expect(screen.getByText(/Pause before pass 2/)).toHaveTextContent('1.5 s');
     // It takes the place of the pass badge.
-    expect(screen.queryByText('Loop 1/3')).toBeNull();
+    expect(container).not.toHaveTextContent('Loop 1/3');
   });
 
   it('says that the cue fades out and offers to keep it', async () => {

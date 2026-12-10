@@ -20,7 +20,8 @@ use crate::model::{Active, FadeOut, Follow, Gap, RunState, ShowModel, Waiting};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
-    Part, Tip, TipExt, badge, clear_outline, clear_outline_content, fill_bar, grouped, icon, timed_badge,
+    Part, Tip, TipExt, clear_outline, clear_outline_content, fill_bar, grouped, icon, number_badge,
+    timed_badge,
 };
 
 /// What the rows read: the show (cues, settings), the state they are of and the store to send actions to.
@@ -50,7 +51,7 @@ impl BadgeLook {
     fn draw(self, id: impl Into<ElementId>) -> Stateful<Div> {
         match self.time {
             Some(time) => timed_badge(id, self.text, time, self.color),
-            None => badge(id, self.text, self.color),
+            None => number_badge(id, self.text, self.color),
         }
     }
 }
@@ -434,7 +435,7 @@ impl Rows<'_> {
             .when(gap.paused, |this| this.bg(rgb(color::ROW_PAUSED)))
             .child(number_cell(&number, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
-            .child(badge("item", item, color::PRIMARY))
+            .child(number_badge("item", item, color::PRIMARY))
             .child(left.draw("left"))
             .child(self.next_item(gap.cue, &number, true))
             .children(self.cue_buttons(gap.cue, &number, gap.paused, None))

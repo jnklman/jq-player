@@ -11,6 +11,7 @@
   import { rateLabel, transposeLabel } from '../../lib/speed';
   import { canControl, cueById, ui } from '../../lib/store.svelte';
   import { bar, tw } from '../../lib/ui';
+  import Numbers from '../Numbers.svelte';
   import CueButtons from './CueButtons.svelte';
   import NextItemButton from './NextItemButton.svelte';
   import PanMeter from './PanMeter.svelte';
@@ -52,7 +53,7 @@
     <span class="min-w-0 grow truncate font-semibold">{cue?.title}</span>
     {#if running.item}
       <Badge variant="outline" class="text-primary">
-        {t('active.item', { index: running.item.index + 1, count: running.item.count })}
+        <Numbers text={t('active.item', { index: running.item.index + 1, count: running.item.count })} />
       </Badge>
     {/if}
     {#if gap && running.pass}
@@ -62,12 +63,12 @@
       </Badge>
     {:else if running.pass}
       <Badge variant="outline" class={running.looping ? 'text-vamp-soft' : 'text-muted-foreground'}>
-        {passLabel(running.pass)}
+        <Numbers text={passLabel(running.pass)} />
       </Badge>
     {:else if running.looping}
       <Badge variant="outline" class="text-vamp-soft">{loopLabel(cue)}</Badge>
     {/if}
-    {#if speed}<Badge variant="outline" class="text-fade">{speed}</Badge>{/if}
+    {#if speed}<Badge variant="outline" class="text-fade"><Numbers text={speed} /></Badge>{/if}
     {#if running.loading}<Badge variant="outline" class="text-muted-foreground">{t('status.loading')}</Badge>{/if}
     {#if running.fading_out}
       <Badge variant="outline" class="text-fade">

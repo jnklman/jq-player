@@ -32,7 +32,7 @@ use crate::model::{Progress, RunState, ShowModel};
 use crate::selection::Selection;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, radius, shadow, space, text};
-use crate::widgets::{Part, Tip, TipExt, fill_bar, icon, tracked};
+use crate::widgets::{Part, Tip, TipExt, fill_bar, icon, numbers, tracked};
 
 /// The rows' relations, from the list alone (not the runtime state), so they are not searched again per row.
 pub struct Relations {
@@ -738,7 +738,7 @@ fn status_cell(look: &CueLook) -> Stateful<Div> {
                             .flex_none()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(info_colour))
-                            .child(info),
+                            .child(numbers(info)),
                     )
                 }),
         )

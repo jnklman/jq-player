@@ -90,3 +90,11 @@ export function fmtCountdown(remaining: number): string {
   const secs = Math.ceil(remaining - 1e-6);
   return secs < 0 ? `−${fmtClock(-secs)}` : fmtClock(secs);
 }
+
+/** `text` split into its numbers, with their sign and what joins their digits ("1:05", "−2,5", "2/∞"), and the rest. */
+export function numberRuns(text: string): { text: string; number: boolean }[] {
+  return text
+    .split(/([+\-−×]?[\d∞]+(?:[.,:/][\d∞]+)*)/)
+    .map((run, i) => ({ text: run, number: i % 2 === 1 }))
+    .filter((run) => run.text);
+}
