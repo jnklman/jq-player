@@ -31,6 +31,8 @@ different in the app, not how the code changed). The Release workflow turns
   starts with those of the original, and changing them no longer changes the original's.
 - "Save as" asks for everything in one dialog: the name and folder, whether the copy gets a subfolder of its
   own (it can now also go directly into the chosen folder) and whether the media are copied or linked.
+- Duplicating or pasting a group numbers the cues in the copy after its new number (3.1, 3.2, … in group 3) instead of
+  keeping those of the original. Cues without a number stay without one.
 - Progress bars move smoothly instead of in small steps.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
 - Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;

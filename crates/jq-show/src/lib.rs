@@ -14,5 +14,5 @@ pub use edit::Editor;
 pub use error::ShowError;
 pub use file::{SHOW_FILE_EXTENSION, ShowFile, ShowFileError, keep_backup, write_atomic};
 pub use model::*;
-pub use number::new_numbers;
+pub use number::{new_numbers, number_inside};
 pub use timing::{TimingIssue, check_timing};

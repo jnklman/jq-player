@@ -25,6 +25,7 @@ use jq_show::{
     OscMessage, OthersEffect, Output, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword,
     Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction,
     Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
+    number_inside,
 };
 use serde::Serialize;
 
@@ -3199,7 +3200,9 @@ impl Session {
     /// Inserts new cues (one undo step) into the main list or a group, at
     /// `index` (default: end), numbering those without a number by
     /// [`new_numbers`] as the show's numbering reads them: between 2 and 3 as 2.5
-    /// (decimal) or 2.1 (parts), at the end of group 7 as 7.3 …
+    /// (decimal) or 2.1 (parts), at the end of group 7 as 7.3 … The numbered
+    /// cues inside a group follow its new number, also if one of them has a
+    /// number the show has already (see [`number_inside`]).
     fn place(&mut self, group: Option<CueId>, index: Option<usize>, new: Vec<Cue>) -> Result<(), Error> {
         self.place_with(group, index, new, |_| {})
     }
@@ -3232,8 +3235,20 @@ impl Session {
         let unnumbered = |c: &Cue| c.number.is_empty() && !c.is_scene();
         let count = new.iter().filter(|c| unnumbered(c)).count();
         let numbers = new_numbers(list, &prefix, at, count, &taken, show.numbering);
+        let mut renumbered = HashSet::new();
         for (cue, n) in new.iter_mut().filter(|c| unnumbered(c)).zip(numbers) {
             cue.number = n;
+            renumbered.insert(cue.id);
+        }
+        let mut taken: HashSet<String> =
+            show.all().into_iter().chain(&new).map(|c| c.number.clone()).filter(|n| !n.is_empty()).collect();
+        for cue in &mut new {
+            let inside = numbers_inside(cue);
+            if renumbered.contains(&cue.id) || inside.iter().any(|n| taken.contains(n)) {
+                number_inside(cue, list, at, &mut taken, show.numbering);
+            } else {
+                taken.extend(inside);
+            }
         }
         self.editor.change(|s| {
             let list = match group {
@@ -3248,6 +3263,13 @@ impl Session {
         });
         Ok(())
     }
+}
+
+/// The numbers of the cues inside group `cue` (none for any other cue).
+fn numbers_inside(cue: &Cue) -> Vec<String> {
+    let CueKind::Group(group) = &cue.kind else { return Vec::new() };
+    let own = |c: &Cue| Some(c.number.clone()).filter(|n| !n.is_empty());
+    group.cues.iter().flat_map(|c| own(c).into_iter().chain(numbers_inside(c))).collect()
 }
 
 /// The stored paths the cues of `shows` and `clipboard` use, each once and
@@ -5389,6 +5411,47 @@ mod tests {
             edit(&mut session, EditOp::Paste { after: Some(inner), linked: false }),
             Err(AppError::SceneMainOnly.into())
         );
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pasted_groups_cues_are_numbered_after_it() {
+        let dir = tempdir("paste-group");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        add_wait(&mut session);
+        edit(&mut session, EditOp::AddGroup { index: None }).unwrap();
+        let group = session.editor.show().cues[1].id;
+        for _ in 0..3 {
+            edit(&mut session, EditOp::AddWait { index: None, group: Some(group) }).unwrap();
+        }
+        let mut bare = group_cues(&session, group)[1].clone();
+        bare.number.clear();
+        edit(&mut session, EditOp::UpdateCue { cue: Box::new(bare) }).unwrap();
+        let numbers = |session: &Session, index: usize| {
+            let cue = &session.editor.show().cues[index];
+            (
+                cue.number.clone(),
+                group_cues(session, cue.id).iter().map(|c| c.number.clone()).collect::<Vec<_>>(),
+            )
+        };
+        let expected =
+            |group: &str, inside: [&str; 3]| (group.to_owned(), inside.map(str::to_owned).to_vec());
+        assert_eq!(numbers(&session, 1), expected("2", ["2.1", "", "2.3"]));
+
+        edit(&mut session, EditOp::Copy { ids: vec![group] }).unwrap();
+        edit(&mut session, EditOp::Paste { after: None, linked: false }).unwrap();
+        edit(&mut session, EditOp::Paste { after: None, linked: false }).unwrap();
+        assert_eq!(numbers(&session, 1), expected("2", ["2.1", "", "2.3"]));
+        assert_eq!(numbers(&session, 2), expected("3", ["3.1", "", "3.2"]));
+        assert_eq!(numbers(&session, 3), expected("4", ["4.1", "", "4.2"]));
+
+        // Moved by cutting: nothing has its numbers, so it keeps them.
+        edit(&mut session, EditOp::Cut { ids: vec![group] }).unwrap();
+        edit(&mut session, EditOp::Paste { after: None, linked: false }).unwrap();
+        assert_eq!(numbers(&session, 3), expected("2", ["2.1", "", "2.3"]));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

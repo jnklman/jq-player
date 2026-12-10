@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::model::{Cue, Numbering};
+use crate::model::{Cue, CueKind, Numbering};
 
 /// Numbers for `count` cues inserted at `at` into `list`, whose numbers are
 /// `prefix` followed by a number (`""` in the main list, `"7."` in group 7),
@@ -55,6 +55,38 @@ pub fn new_numbers(
     };
     let max = list.iter().filter_map(whole).max().unwrap_or(0).min(u64::MAX / 2);
     (max + 1..).map(|n| format!("{prefix}{n}")).filter(|n| !taken.contains(n.as_str())).take(count).collect()
+}
+
+/// Numbers what is inside a copied group after the group's own new number:
+/// the cues that have a number get 3.1, 3.2, … in group 3 (nested 3.1.1), or,
+/// in a group without one, the next numbers for `at` in `list`, where the copy
+/// is inserted. Numbers in `taken` are avoided, and the new ones added to it.
+/// Nothing happens to a cue that is no group.
+pub fn number_inside(
+    cue: &mut Cue,
+    list: &[Cue],
+    at: usize,
+    taken: &mut HashSet<String>,
+    numbering: Numbering,
+) {
+    let CueKind::Group(group) = &mut cue.kind else { return };
+    let numbered = || |c: &&mut Cue| !c.number.is_empty();
+    let count = group.cues.iter_mut().filter(numbered()).count();
+    if count > 0 {
+        let used = taken.iter().map(String::as_str).collect();
+        let numbers = if cue.number.is_empty() {
+            new_numbers(list, "", at, count, &used, numbering)
+        } else {
+            new_numbers(&[], &format!("{}.", cue.number), 0, count, &used, numbering)
+        };
+        for (c, number) in group.cues.iter_mut().filter(numbered()).zip(numbers) {
+            taken.insert(number.clone());
+            c.number = number;
+        }
+    }
+    for c in &mut group.cues {
+        number_inside(c, list, at, taken, numbering);
+    }
 }
 
 /// The numbers (read by `parse`) of the nearest numbered cues before and

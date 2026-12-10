@@ -7,7 +7,7 @@ use crate::error::ShowError;
 use crate::model::{
     Advance, AdvanceAt, Cue, CueId, CueKind, GroupCue, GroupMode, LinkId, SecondTrigger, Show, Targets,
 };
-use crate::number::new_numbers;
+use crate::number::{new_numbers, number_inside};
 
 const UNDO_LIMIT: usize = 200;
 
@@ -229,7 +229,8 @@ impl Editor {
     /// Duplicates a cue right after itself (also inside a group), with new
     /// ids and no hotkey or MIDI trigger (they would start them along with
     /// the original). A `linked` copy is an instance of the original (not for
-    /// groups).
+    /// groups). A group's cues are numbered after the copy (see
+    /// [`number_inside`]).
     pub fn duplicate(&mut self, id: CueId, linked: bool) -> Option<CueId> {
         let list = self.show.siblings(id)?;
         let index = list.iter().position(|c| c.id == id)?;
@@ -246,6 +247,8 @@ impl Editor {
         if !copy.number.is_empty() {
             copy.number = new_numbers(list, &prefix, index + 1, 1, &taken, self.show.numbering).remove(0);
         }
+        let mut taken = taken.into_iter().map(str::to_owned).chain([copy.number.clone()]).collect();
+        number_inside(&mut copy, list, index + 1, &mut taken, self.show.numbering);
         let link = (linked && copy.can_link()).then(|| list[index].link.unwrap_or_default());
         copy.link = link;
         let new = copy.id;
@@ -505,7 +508,7 @@ mod tests {
     use super::*;
     use crate::model::{
         Advance, ControlKind, DevampMode, ExitLoop, ExitLoopCue, FadeCurve, GoToCue, GroupCue, GroupMode,
-        LinkId, LoopLevel, PlaylistCue, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
+        LinkId, LoopLevel, Numbering, PlaylistCue, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
     };
 
     impl Editor {
@@ -995,6 +998,69 @@ mod tests {
         assert_eq!(e.show().cue(copy).map(|c| c.number.as_str()), Some("1.5"));
         let copy = e.duplicate(copy, false).unwrap();
         assert_eq!(e.show().cue(copy).map(|c| c.number.as_str()), Some("1.75"));
+    }
+
+    #[test]
+    fn a_duplicated_groups_cues_are_numbered_after_the_copy() {
+        // The copy of the copy goes between 3 and 4: 3.1 is taken in parts.
+        for (numbering, next) in [(Numbering::Decimal, "3.5"), (Numbering::Parts, "5")] {
+            let tree =
+                |n: &str| [n.into(), format!("{n}.1"), String::new(), format!("{n}.2"), format!("{n}.2.1")];
+            let mut e = Editor::new(Show { numbering, ..Show::default() });
+            e.insert(0, sound("x"));
+            let g = e.insert(1, group(GroupMode::Sequence));
+            e.insert_into(g, None, sound("a")).unwrap();
+            let bare = e.insert_into(g, None, sound("no number")).unwrap();
+            let inner = e.insert_into(g, None, group(GroupMode::All)).unwrap();
+            e.insert_into(inner, None, sound("b")).unwrap();
+            let end = e.insert(2, sound("y"));
+            // As the operator numbered them, one cue left out.
+            e.change(|s| {
+                let ids: Vec<CueId> = s.all().into_iter().map(|c| c.id).collect();
+                for (id, number) in ids.into_iter().zip(["1", "2", "2.1", "", "2.2", "2.2.1", "4"]) {
+                    s.cue_mut(id).unwrap().number = number.into();
+                }
+            });
+            assert!(e.show().cue(bare).unwrap().number.is_empty());
+            let numbers = |e: &Editor, id| -> Vec<String> {
+                let group = e.show().cue(id).unwrap();
+                let inside = group.descendants().into_iter().map(|id| e.show().cue(id).unwrap());
+                std::iter::once(group).chain(inside).map(|c| c.number.clone()).collect()
+            };
+            let copy = e.duplicate(g, false).unwrap();
+            assert_eq!(numbers(&e, g), tree("2"), "the original stays");
+            assert_eq!(numbers(&e, copy), tree("3"));
+            let copy = e.duplicate(copy, false).unwrap();
+            assert_eq!(numbers(&e, copy), tree(next));
+            assert_eq!(e.show().cue(end).unwrap().number, "4");
+        }
+    }
+
+    #[test]
+    fn numbers_inside_a_copy_are_unique_whatever_the_show_holds() {
+        let mut e = Editor::new(Show::default());
+        let g = e.insert(0, group(GroupMode::Sequence));
+        let a = e.insert_into(g, None, sound("a")).unwrap();
+        let b = e.insert_into(g, None, sound("b")).unwrap();
+        let c = e.insert(1, sound("c"));
+        let set = |e: &mut Editor, numbers: [(CueId, &str); 4]| {
+            e.change(|s| numbers.into_iter().for_each(|(id, n)| s.cue_mut(id).unwrap().number = n.into()));
+        };
+        let inside = |e: &Editor, id| -> Vec<String> {
+            let cues = e.show().cue(id).unwrap().descendants();
+            cues.into_iter().map(|id| e.show().cue(id).unwrap().number.clone()).collect()
+        };
+        // Another cue has the first number the copy would get.
+        set(&mut e, [(g, "1"), (a, "1.1"), (b, "1.2"), (c, "2.1")]);
+        let copy = e.duplicate(g, false).unwrap();
+        assert_eq!(e.show().cue(copy).unwrap().number, "2");
+        assert_eq!(inside(&e, copy), ["2.2", "2.3"]);
+        e.undo();
+        // A group without a number: its cues count on in the list.
+        set(&mut e, [(g, ""), (a, "1"), (b, "2"), (c, "3")]);
+        let copy = e.duplicate(g, false).unwrap();
+        assert_eq!(e.show().cue(copy).unwrap().number, "");
+        assert_eq!(inside(&e, copy), ["4", "5"]);
     }
 
     #[test]
