@@ -23,6 +23,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Cleaning up the media folder warns if other shows may use its files: when the folder is outside the show's folder, or
   another show is next to this one.
+- A show that uses something older versions do not know is now refused by them as too new, instead of being opened
+  and losing it when saved there. So far that is the delay between loop passes, cues and network devices from a
+  library, and cue numbers read as parts: such a show opens only in this version and later ones (0.6 refuses it
+  too). All other shows still open in every version.
 - A show saved with "Save as" has settings of its own on this computer for its output channels and OSC addresses: it
   starts with those of the original, and changing them no longer changes the original's.
 - "Save as" asks for everything in one dialog: the name and folder, whether the copy gets a subfolder of its

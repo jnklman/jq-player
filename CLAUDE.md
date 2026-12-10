@@ -64,6 +64,14 @@
   does that). Release: start the "Release" workflow in GitHub Actions (it sets the version, commits, tags
   and triggers the build, which creates the GitHub release).
 
+- **Show file version:** only a minor or major release may change what is written to a show file, never a patch
+  release. Whatever is added (a field, a cue type, a value of a setting) and would be lost or refused by programs
+  already released raises `VERSION` in `crates/jq-show/src/model.rs` (once per release) and is added to
+  `needed_version` there: a show is written with the lowest version that holds all it uses, and a program refuses a
+  version above its own as too new before it reads the rest. What a missing field means never changes. The test
+  `the_fields_of_the_file_are_those_its_version_stands_for` fails on a new field. The same rule holds for
+  `.jqlibrary` files (`VERSION` in `crates/jq-library/src/format.rs`, so far unchanged).
+
 - **Changelog:** `CHANGELOG.md` (English only, shown on GitHub, not in the app). Every change users
   notice gets a line under `## Unreleased` (`### Added`/`### Changed`/`### Removed`/`### Fixed`) in the
   same commit, written for users, not about the code. The Release workflow refuses an empty "Unreleased"

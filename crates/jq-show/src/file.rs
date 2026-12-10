@@ -214,6 +214,7 @@ fn read_show(path: &Path) -> Result<Show, ShowFileError> {
         return Err(ShowFileError::TooNew { path: path.to_owned(), found: header.version });
     }
     let mut show: Show = serde_json::from_str(text).map_err(parse)?;
+    show.version = VERSION;
     show.separate_ids();
     Ok(show)
 }
@@ -260,6 +261,8 @@ pub fn keep_backup(path: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use super::*;
     use crate::model::show_file_json;
     use crate::model::*;
@@ -418,8 +421,8 @@ mod tests {
         assert_eq!((f.action, f.duration), (VolumeAction::FadeStop, Some(5.0)));
     }
 
-    #[test]
-    fn round_trips_all_variants() {
+    /// A show with a cue of every kind and most variants of their settings.
+    fn every_kind() -> Show {
         let mut show = Show::default();
         let mut sound = SoundCue::new("atmo/wind.wav");
         sound.loop_mode = LoopMode::Forever;
@@ -572,7 +575,12 @@ mod tests {
         show.cues[1].passes = Repeat::Forever;
         show.cues[0].second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
         show.cues[1].others = Some(OthersEffect { effect: OthersAction::Duck, ..Default::default() });
+        show
+    }
 
+    #[test]
+    fn round_trips_all_variants() {
+        let show = every_kind();
         let json = serde_json::to_string_pretty(&show).unwrap();
         assert!(json.contains(r#""loop": "forever""#), "{json}");
         assert!(json.contains(r#""curve": "decibel_s""#), "{json}");
@@ -641,7 +649,8 @@ mod tests {
             crossfade_ms: 20.0,
         })));
         let file = String::from_utf8(show_file_json(&show)).unwrap();
-        assert_eq!(serde_json::from_str::<Show>(&file).unwrap(), show, "{file}");
+        let read = Show { version: VERSION, ..serde_json::from_str(&file).unwrap() };
+        assert_eq!(read, show, "{file}");
         assert!(!file.contains("crossfade_ms"), "{file}");
     }
 
@@ -761,9 +770,128 @@ mod tests {
         let p = dir.join("x.jq");
         fs::write(&p, r#"{"format": "other", "version": 1}"#).unwrap();
         assert!(matches!(ShowFile::load(&p), Err(ShowFileError::WrongFormat { .. })));
-        fs::write(&p, r#"{"format": "jqshow", "version": 99}"#).unwrap();
-        assert!(matches!(ShowFile::load(&p), Err(ShowFileError::TooNew { .. })));
+        // Also when the rest is nothing this program knows.
+        fs::write(&p, r#"{"cues": [{"type": "laser"}], "format": "jqshow", "version": 99}"#).unwrap();
+        assert!(matches!(ShowFile::load(&p), Err(ShowFileError::TooNew { found: 99, .. })));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_show_is_written_with_the_lowest_version_that_holds_it() {
+        let dir = tempdir("version");
+        let sound = |sound: SoundCue| Cue::new(CueKind::Sound(sound));
+        let plain =
+            Show { name: "Show".into(), cues: vec![sound(SoundCue::new("a.wav"))], ..Show::default() };
+        let written = |show: &Show| {
+            let file = ShowFile { path: dir.join("Show.jqshow"), show: show.clone() };
+            file.save().unwrap();
+            assert_eq!(
+                ShowFile::load(&file.path).unwrap().show,
+                *show,
+                "the same in memory, whatever version"
+            );
+            let json: serde_json::Value = serde_json::from_slice(&fs::read(&file.path).unwrap()).unwrap();
+            json["version"].as_u64().unwrap()
+        };
+        assert_eq!(written(&plain), 1);
+        let with = |change: &dyn Fn(&mut Show)| {
+            let mut show = plain.clone();
+            change(&mut show);
+            written(&show)
+        };
+        assert_eq!(with(&|show| show.numbering = Numbering::Parts), 2);
+        assert_eq!(with(&|show| show.show_mode_locked = true), 1);
+        // Inside groups too.
+        let delayed = sound(SoundCue { loop_delay: 1.0, ..SoundCue::new("b.wav") });
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![delayed], ..GroupCue::default() }));
+        assert_eq!(with(&|show| show.cues.push(group.clone())), 2);
+        let library = uuid::Uuid::new_v4();
+        let preset = PresetRef { library, preset: "p".into(), revision: 1, params: Default::default() };
+        assert_eq!(with(&|show| show.cues[0].preset = Some(preset.clone())), 2);
+        let device = NetDevice {
+            id: "lx".into(),
+            name: "Desk".into(),
+            host: "10.0.0.5".into(),
+            port: 8000,
+            template: Some(DeviceTemplateRef { library, device: "d".into() }),
+        };
+        assert_eq!(with(&|show| show.devices = vec![device.clone()]), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Every field of a show file, by where it is; those of every cue under `scene`.
+    const FIELDS: &str = "
+advance: at start_next
+args: float int string
+at: at of secs
+devices: host id name port template
+exit: level mode stop
+exit_loop: level mode stop targets
+goto: start target
+group: cues mode
+hotkey: alt code ctrl label shift
+items: fade_in file gain_db normalize_db
+level_limits: max_db min_db
+messages: address args channel command cue device kind list program
+midi: messages
+midi_trigger: channel kind program
+osc: device messages
+others: duck_db effect fade scope
+outputs: id name
+pan: curve duration pan targets
+pause: action targets
+playlist: curve fade_in fade_out gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
+position: crossfade_ms targets to
+rate: curve duration rate targets transpose
+reset: duration targets
+scene: advance color hotkey id midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
+second_trigger: action exit
+show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked stopwatches version
+sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan start vamps volume_db
+start_stop: action from targets
+stopwatch: action watch
+stopwatches: countdown id name
+targets: output
+to: index secs to
+vamps: end start
+volume: action curve duration targets volume_db
+wait: duration
+";
+
+    /// If this fails because of a new field, programs already out would lose
+    /// it: raise [`VERSION`] (unless that was done since the last release),
+    /// add the field to `needed_version`, then to [`FIELDS`].
+    #[test]
+    fn the_fields_of_the_file_are_those_its_version_stands_for() {
+        fn collect(at: &str, value: &serde_json::Value, found: &mut BTreeMap<String, BTreeSet<String>>) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    // Each kind of cue has fields of its own.
+                    let kind = map.get("type").and_then(|kind| kind.as_str()).unwrap_or_default();
+                    let at = if at == "cues" { kind } else { at };
+                    for (key, value) in map {
+                        found.entry(at.to_owned()).or_default().insert(key.clone());
+                        collect(key, value, found);
+                    }
+                }
+                serde_json::Value::Array(list) => list.iter().for_each(|value| collect(at, value, found)),
+                _ => {}
+            }
+        }
+        let mut found = BTreeMap::new();
+        collect("show", &serde_json::to_value(every_kind()).unwrap(), &mut found);
+        // What every cue has is listed once, with the scene marker, which has nothing more.
+        let common = found["scene"].clone();
+        let found: Vec<String> = found
+            .into_iter()
+            .map(|(at, mut keys)| {
+                if at != "scene" && keys.is_superset(&common) {
+                    keys.retain(|key| !common.contains(key));
+                }
+                format!("{at}: {}", keys.into_iter().collect::<Vec<_>>().join(" "))
+            })
+            .collect();
+        assert_eq!(found.join("\n"), FIELDS.trim());
     }
 
     #[test]

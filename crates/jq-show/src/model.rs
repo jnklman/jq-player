@@ -4,7 +4,27 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FORMAT: &str = "jqshow";
-pub const VERSION: u32 = 1;
+/// Version of the show file, raised when a minor or major release adds
+/// something that programs before it would lose on saving; what a patch
+/// release writes never changes. Older shows open in every later program; one
+/// with a higher version is refused as too new. A show is written with the
+/// lowest version that holds all of it (`needed_version`), so older programs
+/// still open what they know completely.
+pub const VERSION: u32 = 2;
+
+/// The lowest file version that knows everything `show` uses. Whatever is
+/// added to the show file is added here, under the version raised for it:
+/// - 2: delay between loop passes, links to library presets and device
+///   templates, the reading of cue numbers (these came while the version was
+///   still 1, in 0.4 to 0.6).
+fn needed_version(show: &Show) -> u32 {
+    let version_2 = show.numbering != Numbering::default()
+        || show.devices.iter().any(|device| device.template.is_some())
+        || show.all().iter().any(|cue| {
+            cue.preset.is_some() || matches!(&cue.kind, CueKind::Sound(sound) if sound.loop_delay != 0.0)
+        });
+    if version_2 { 2 } else { 1 }
+}
 
 /// Stable internal cue identity; references between cues use it, never the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -45,6 +65,7 @@ impl Default for LinkId {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Show {
     pub format: String,
+    /// [`VERSION`]; in the file the one needed.
     pub version: u32,
     /// Stable identity; this machine's settings for the show (output
     /// channels, OSC addresses) are filed under it.
@@ -1782,10 +1803,12 @@ thread_local! {
 }
 
 /// The show as written to its file: fields at the value they get when
-/// missing are left out. Everywhere else (the UI) every field is sent.
+/// missing are left out, and the version is the lowest that holds it all.
+/// Everywhere else (the UI) every field is sent.
 pub(crate) fn show_file_json(show: &Show) -> Vec<u8> {
+    let show = Show { version: needed_version(show), ..show.clone() };
     WRITING_FILE.set(true);
-    let json = serde_json::to_vec_pretty(show);
+    let json = serde_json::to_vec_pretty(&show);
     WRITING_FILE.set(false);
     json.expect("show serializes")
 }
