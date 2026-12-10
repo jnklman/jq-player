@@ -776,6 +776,8 @@ pub(crate) mod tests {
         let dir = tempdir("used-paths");
         let media = dir.join("Media");
         fs::create_dir_all(&media).unwrap();
+        // Unlike Windows, Linux only follows `show/..` if `show` exists.
+        fs::create_dir_all(dir.join("show")).unwrap();
         for file in ["a.wav", "b.wav", "c.wav", "d.wav"] {
             fs::write(media.join(file), b"abc").unwrap();
         }
