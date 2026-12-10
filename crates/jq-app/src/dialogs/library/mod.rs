@@ -45,7 +45,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, Tip, TipExt, button, close_button, dialog_box, dialog_header, focus_outline, ghost,
-    hint, icon, keyboard_input, outline_content, primary, scroll_scope, show_placeholder, smooth_wheel,
+    hint, icon, keyboard_input, link, outline_content, primary, scroll_scope, show_placeholder, smooth_wheel,
     text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
@@ -82,8 +82,8 @@ pub struct LibraryDialog {
     inserting: bool,
     /// The row under the pointer: its star shows.
     hovered: Option<PresetKey>,
-    /// The stars' focus handles, so a star reached with Tab shows.
-    stars: HashMap<(Uuid, String), FocusHandle>,
+    /// The focus handles of the rows' buttons (star, ×), so one reached with Tab shows.
+    row_buttons: HashMap<(Uuid, String), [FocusHandle; 2]>,
     /// The list of presets: one Tab stop.
     list_focus: FocusHandle,
     close: FocusHandle,
@@ -168,7 +168,7 @@ impl LibraryDialog {
             params,
             inserting: false,
             hovered: None,
-            stars: HashMap::new(),
+            row_buttons: HashMap::new(),
             list_focus: cx.focus_handle().tab_stop(true),
             close: cx.focus_handle(),
             nav: Default::default(),
@@ -262,6 +262,52 @@ impl LibraryDialog {
                 cx,
             )
         });
+    }
+
+    /// Takes row `at` off the recently used presets; the row now in its place (else the last) is picked.
+    fn forget_recent(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut recent = Shown::of(self.store.read(cx)).recent;
+        if at >= recent.len() {
+            return;
+        }
+        let key = recent.remove(at).key();
+        self.pick(recent.get(at).or(recent.last()), window, cx);
+        self.store.update(cx, |store, cx| {
+            store.change_libraries(
+                |libraries| {
+                    libraries.forget_recent(&key);
+                    Ok(())
+                },
+                cx,
+            )
+        });
+        self.to_list(window, cx);
+    }
+
+    fn clear_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            store.change_libraries(
+                |libraries| {
+                    libraries.clear_recent();
+                    Ok(())
+                },
+                cx,
+            )
+        });
+        self.to_list(window, cx);
+    }
+
+    /// The focus goes to the list: the button that had it is gone.
+    fn to_list(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.list_focus, cx);
+    }
+
+    /// Over the recently used presets: "Clear list" at the right.
+    fn recent_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_none().justify_end().px(space(4.0)).pt(space(2.0)).child(
+            link("library-clear-recent", t!("recent.clear"), text::XS, true)
+                .on_click(cx.listener(|this, _, window, cx| this.clear_recent(window, cx))),
+        )
     }
 
     /// Up and Down move through the list (from the search field, or anywhere in the dialog that leaves them); in the
@@ -446,27 +492,31 @@ impl LibraryDialog {
         )
     }
 
-    /// A preset of the list: its type's icon, title and where it is from, the star.
+    /// A preset of the list: its type's icon, title and where it is from, × among the recently used (`recent`), the
+    /// star.
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &mut self,
         at: usize,
         entry: &Entry,
         shown: &Shown,
         plain: bool,
+        recent: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = entry.key();
         let picked = self.picked.as_ref() == Some(&key);
         let favorite = shown.is_favorite(entry);
-        let star_focus = self
-            .stars
+        let [star_focus, remove_focus] = self
+            .row_buttons
             .entry((key.library, key.preset.clone()))
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .or_insert_with(|| [(); 2].map(|()| cx.focus_handle().tab_stop(true)))
             .clone();
-        let star_shown = favorite
-            || self.hovered.as_ref() == Some(&key)
-            || (star_focus.is_focused(window) && keyboard_input(cx));
+        let hovered = self.hovered.as_ref() == Some(&key);
+        let reached = |focus: &FocusHandle| focus.is_focused(window) && keyboard_input(cx);
+        let star_shown = favorite || hovered || reached(&star_focus);
+        let remove_shown = hovered || reached(&remove_focus);
         let star_label = if favorite { t!("library.unfavorite") } else { t!("library.favorite") };
         let origin =
             [if plain { String::new() } else { localized(&entry.library.name) }, entry.category_name()]
@@ -500,6 +550,28 @@ impl LibraryDialog {
                     .child(icon(if favorite { Icon::StarFill } else { Icon::Star }, px(14.0))),
             )
             .with_tip(Tip::new(star_label));
+        let remove = recent.then(|| {
+            ghost(("library-forget", at), true)
+                .track_focus(&remove_focus)
+                .tab_stop(picked)
+                .accessibility_label(t!("recent.remove"))
+                .flex_none()
+                .h_auto()
+                .p(space(1.0))
+                .rounded(radius::SM)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.forget_recent(at, window, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .when(!remove_shown, |this| this.opacity(0.0))
+                        .text_color(muted)
+                        .child(icon(Icon::X, px(14.0))),
+                )
+                .with_tip(Tip::new(t!("recent.remove")))
+        });
         let glyph = type_icon(entry.cue_type()).unwrap_or(Icon::Books);
         let hovered_key = key.clone();
         let ring = picked && self.list_focus.is_focused(window) && keyboard_input(cx);
@@ -554,7 +626,7 @@ impl LibraryDialog {
                     )
                     .child(div().truncate().text(text::arbitrary(11.0)).text_color(muted).child(origin)),
             )
-            .child(star)
+            .child(div().flex().flex_none().items_center().children(remove).child(star))
             .children(ring.then(|| focus_outline(radius::SM, -2.0).id("library-preset-ring").test_support()))
             .test_support()
             .into_any_element()
@@ -796,12 +868,13 @@ impl Render for LibraryDialog {
         self.params.update(cx, |params, cx| params.set_disabled(locked, cx));
 
         let plain = matches!(self.scope, Scope::Library(..)) && !searching;
+        let recent = self.scope == Scope::Recent && !searching;
         let rows: Vec<AnyElement> = if list.is_empty() {
             vec![empty(self.empty_text(&shown, &query)).id("library-empty").test_support().into_any_element()]
         } else {
             list.iter()
                 .enumerate()
-                .map(|(at, entry)| self.row(at, entry, &shown, plain, window, cx))
+                .map(|(at, entry)| self.row(at, entry, &shown, plain, recent, window, cx))
                 .collect()
         };
         show_placeholder(&self.query, t!("library.search"), window, cx);
@@ -836,16 +909,22 @@ impl Render for LibraryDialog {
             .track_focus(&self.list_focus)
             .p(space(1.0))
             .children(rows);
-        let middle = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(search_field).child(
-            div().flex().flex_col().flex_1().min_h_0().child(area(
+        let middle = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(search_field)
+            .children((recent && !list.is_empty()).then(|| self.recent_bar(cx)))
+            .child(div().flex().flex_col().flex_1().min_h_0().child(area(
                 "library-list",
                 &self.list.0,
                 &self.list.1,
                 |this: &mut Self| &mut this.list.1,
                 presets,
                 cx,
-            )),
-        );
+            )));
         let picked = self.picked_in(&list).map(|(_, entry)| entry.clone());
         let nav = self.nav(&shown, searching, cx);
         let aside = self.aside(picked.as_ref(), cx);
@@ -1051,6 +1130,55 @@ mod tests {
             assert!(window.try_find(("library-preset", 1usize)).is_none());
         })
         .unwrap();
+    }
+
+    /// The recently used presets: × takes one off the list and picks the next, "Clear list" empties it; other scopes
+    /// have neither.
+    #[gpui_kit::test]
+    fn forgets_recently_used_presets(cx: &mut TestAppContext) {
+        let (window, _) = dialog(cx, false);
+        let used = window
+            .update(cx, |dialog, _, cx| {
+                let keys: Vec<PresetKey> =
+                    Shown::of(dialog.store.read(cx)).all.iter().take(3).map(Entry::key).collect();
+                dialog.store.update(cx, |store, cx| {
+                    store.change_libraries(
+                        |libraries| {
+                            keys.iter().rev().for_each(|key| libraries.used(key.clone()));
+                            Ok(())
+                        },
+                        cx,
+                    )
+                });
+                keys
+            })
+            .unwrap();
+        let recent = |cx: &mut TestAppContext| {
+            window.update(cx, |dialog, _, cx| Shown::of(dialog.store.read(cx)).prefs.recent).unwrap()
+        };
+        assert_eq!(recent(cx), used);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("library-forget", 1usize), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(recent(cx), [used[0].clone(), used[2].clone()]);
+        assert_eq!(picked(window, cx), Some(used[2].preset.clone()));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click("library-scope-all", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("library-forget", 0usize)).is_none());
+            assert!(window.try_find("library-clear-recent").is_none());
+            window.click("library-scope-recent", cx);
+            window.render_frame(cx);
+            window.click("library-clear-recent", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("library-empty").is_some());
+            assert!(window.try_find("library-clear-recent").is_none());
+        })
+        .unwrap();
+        assert!(recent(cx).is_empty());
     }
 
     /// The picked row stays in view: End scrolls the list down to it, Home back up.

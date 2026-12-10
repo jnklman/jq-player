@@ -23,6 +23,7 @@ different in the app, not how the code changed). The Release workflow turns
 - "Close show" in the app menu closes the show and goes back to the start screen, which the next start shows as well.
 - The next cue can start some time after the end of a cue ("after the end", in seconds). What was called "after the end"
   is now "with the end" and works as before.
+- Presets can be taken off "Recently used" in the cue library one by one, and the list can be cleared.
 
 ### Changed
 

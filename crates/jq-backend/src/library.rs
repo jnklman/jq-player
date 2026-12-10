@@ -458,6 +458,16 @@ impl Libraries {
         });
     }
 
+    /// Takes a preset off the recently used ones.
+    pub fn forget_recent(&self, key: &PresetKey) {
+        self.change_prefs(|prefs| prefs.recent.retain(|recent| recent != key));
+    }
+
+    /// Empties the recently used presets.
+    pub fn clear_recent(&self) {
+        self.change_prefs(|prefs| prefs.recent.clear());
+    }
+
     fn change_prefs(&self, change: impl FnOnce(&mut Prefs)) {
         change(&mut self.write().prefs);
         self.save_prefs();
