@@ -184,6 +184,8 @@ different in the app, not how the code changed). The Release workflow turns
   change too.
 - Starting jQ Player (or opening a show file) while another copy is running that does not answer now says so in a
   message, instead of doing nothing.
+- Installing an update from the deb package no longer cuts off a cue started while the password was asked for: the program
+  then keeps running, and the new version starts with the next start (Linux).
 
 ## 0.6.0 – 2026-12-09
 

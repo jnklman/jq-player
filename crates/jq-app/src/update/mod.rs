@@ -2,7 +2,9 @@
 //! updater did it, so copies installed by either update from the same releases. Only ever on the operator's request:
 //! the check is a button in the About dialog (or, with the setting `check_updates`, a look a while after the start,
 //! which shows an info notice leading there), and installing is refused while a show could be disturbed, because the
-//! program ends for it. Idle show mode allows it; a locked one does not.
+//! program ends for it. Idle show mode allows it; a locked one does not. Where the program does not have to end for
+//! the installer (Linux), it looks again once the new version is in place: a cue may have started while the system
+//! asked for the password. Then it goes on, and the new version starts with the next start.
 //!
 //! The state is the [`Updater`] entity, a global the About dialog observes; the network runs on threads of its own.
 
@@ -39,6 +41,8 @@ pub enum UpdateState {
     Available(String),
     /// Downloading (percent, if the server tells the size) and installing.
     Installing(Option<u8>),
+    /// Installed, by its number, but not started: it runs from the next start on.
+    Installed(String),
     /// Worded by `errors.rs`.
     Failed(Error),
 }
@@ -48,6 +52,8 @@ pub enum UpdateState {
 pub struct Updater {
     pub state: UpdateState,
     pending: Option<Release>,
+    /// The version already in place for the next start: only a newer one is offered from then on.
+    installed: Option<String>,
 }
 
 struct Global_(Entity<Updater>);
@@ -60,7 +66,7 @@ impl Updater {
         if let Some(global) = cx.try_global::<Global_>() {
             return global.0.clone();
         }
-        let updater = cx.new(|_| Updater { state: UpdateState::Idle, pending: None });
+        let updater = cx.new(|_| Updater { state: UpdateState::Idle, pending: None, installed: None });
         cx.set_global(Global_(updater.clone()));
         updater
     }
@@ -74,6 +80,18 @@ impl Updater {
             this.state = state;
             cx.notify();
         });
+    }
+
+    /// What a check that found `release` comes to; the version to offer.
+    fn found(&mut self, release: Option<Release>) -> Option<String> {
+        let version = release.as_ref().map(|release| release.version.clone());
+        self.state = match (&version, &self.installed) {
+            (Some(version), _) => UpdateState::Available(version.clone()),
+            (None, Some(installed)) => UpdateState::Installed(installed.clone()),
+            (None, None) => UpdateState::Current,
+        };
+        self.pending = release;
+        version
     }
 
     fn fail(this: &Entity<Self>, error: Error, cx: &mut AsyncApp) {
@@ -115,23 +133,19 @@ pub fn check(cx: &mut App) -> gpui_kit::Task<Option<String>> {
         this.state = UpdateState::Checking;
         cx.notify();
     });
+    let current = updater.read(cx).installed.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     cx.spawn(async move |cx| {
-        let found = off_thread(|| {
+        let found = off_thread(move || {
             let json = net::manifest()?;
-            release::newer(&json, env!("CARGO_PKG_VERSION"), &targets())
+            release::newer(&json, &current, &targets())
         })
         .await
         .unwrap_or_else(|| Err(Detail::text("")));
         match found {
-            Ok(release) => {
-                let version = release.as_ref().map(|release| release.version.clone());
-                updater.update(cx, |this, cx| {
-                    this.state = version.clone().map_or(UpdateState::Current, UpdateState::Available);
-                    this.pending = release;
-                    cx.notify();
-                });
-                version
-            }
+            Ok(release) => updater.update(cx, |this, cx| {
+                cx.notify();
+                this.found(release)
+            }),
             Err(error) => {
                 Updater::fail(&updater, AppError::UpdateCheckFailed { error }.into(), cx);
                 None
@@ -164,7 +178,7 @@ pub fn check_at_startup(enabled: bool, store: Entity<Store>, cx: &mut App) {
             store.inform(
                 "update.notice",
                 vec![("version", version)],
-                ("update.notice_action", Link::About),
+                Some(("update.notice_action", Link::About)),
                 cx,
             )
         });
@@ -191,9 +205,33 @@ fn installable() -> Result<bundle::Bundle, Error> {
     bundle::current().ok_or_else(|| AppError::UpdateNotBundled.into())
 }
 
+/// Puts what is still queued on disk, for the program to end.
+async fn flush(store: &Entity<Store>, cx: &mut AsyncApp) -> Result<(), Error> {
+    crate::shows::queue_pending(store, cx).await;
+    if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
+        let flushed = cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await;
+        if !flushed {
+            return Err(AppError::UpdateWritesPending.into());
+        }
+    }
+    Ok(())
+}
+
+/// The version `version` is in place but this program goes on: told to the operator, and not offered again.
+fn leave_for_next_start(store: &Entity<Store>, updater: &Entity<Updater>, version: String, cx: &mut App) {
+    updater.update(cx, |this, cx| {
+        this.state = UpdateState::Installed(version.clone());
+        this.installed = Some(version.clone());
+        this.pending = None;
+        cx.notify();
+    });
+    store.update(cx, |store, cx| store.inform("update.installed", vec![("version", version)], None, cx));
+}
+
 /// Downloads and installs the release the last check found, then the program ends and the new version starts.
 /// Checked before the download and again right before installing, since the download takes a while: the
-/// show, and that what is still queued is on disk.
+/// show, and that what is still queued is on disk. Where the new version is started from here, both once more before
+/// that; if the show would be disturbed by then, this program goes on.
 pub fn install(store: &Entity<Store>, cx: &mut App) {
     let updater = Updater::global(cx);
     // A second click before the button went: the first one's run goes on.
@@ -264,21 +302,40 @@ async fn install_steps(
     // Meanwhile a cue may have started or show mode been locked.
     allows(cx.update(|cx| crate::shows::close_check(store, cx)).await)?;
     // The program ends for the installer: what is still queued goes to disk first.
-    crate::shows::queue_pending(store, cx).await;
-    if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
-        let flushed = cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await;
-        if !flushed {
-            return Err(AppError::UpdateWritesPending.into());
-        }
-    }
+    flush(store, cx).await?;
     let version = release.version.clone();
-    cx.background_executor()
+    let program = cx
+        .background_executor()
         .spawn(async move { install::run(bundle, &version, &bytes) })
         .await
         .map_err(failed)?;
+    if let Some(program) = program {
+        // The system may have asked for the password for as long as the operator liked. The show is looked at last, so
+        // nothing lies between that and the end.
+        let flushed = flush(store, cx).await;
+        let check = cx.update(|cx| crate::shows::close_check(store, cx)).await;
+        if !restarts(flushed.and_then(|()| allows(check)), || install::start(&program)) {
+            cx.update(|cx| leave_for_next_start(store, updater, release.version, cx));
+            return Ok(());
+        }
+    }
     // The new version waits for this one to end (`wait_for_previous`); ended as a quit does, from the main thread.
     cx.update(|cx| cx.quit());
     Ok(())
+}
+
+/// With the new version in place: starts it if this program may end for it (`ready`). Whether it did.
+fn restarts(ready: Result<(), Error>, start: impl FnOnce() -> std::io::Result<()>) -> bool {
+    if ready.is_err() {
+        return false;
+    }
+    match start() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("could not start the new version: {error}");
+            false
+        }
+    }
 }
 
 /// Both futures to their end (the download, and showing its progress until its sender is gone).
@@ -320,6 +377,52 @@ mod tests {
         assert_eq!(allows(check(false, 1, 0, false)), refused(AppError::UpdateBusy));
         assert_eq!(allows(check(false, 0, 2, false)), refused(AppError::UpdateBusy));
         assert_eq!(allows(check(false, 0, 0, true)), refused(AppError::UpdateUnsaved));
+    }
+
+    /// A cue started while the system asked for the password keeps the new version from starting.
+    #[test]
+    fn the_new_version_starts_only_if_the_show_is_still_idle() {
+        let restarted = |check: Option<CloseCheck>| {
+            let mut started = false;
+            let ends = restarts(allows(check), || {
+                started = true;
+                Ok(())
+            });
+            assert_eq!(ends, started, "ends only for a version that starts");
+            ends
+        };
+        assert!(restarted(check(false, 0, 0, false)));
+        assert!(!restarted(check(false, 1, 0, false)), "a cue runs");
+        assert!(!restarted(check(true, 0, 0, false)), "show mode was locked");
+        assert!(!restarted(check(false, 0, 0, true)), "the show was changed");
+        assert!(!restarts(Ok(()), || Err(std::io::ErrorKind::NotFound.into())), "nothing to end for");
+    }
+
+    /// A version waiting for the next start is told once and not offered or installed again; a newer one is.
+    #[gpui_kit::test]
+    fn an_installed_version_is_not_offered_again(cx: &mut gpui_kit::TestAppContext) {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        let release = |version: &str| Release {
+            version: version.to_owned(),
+            url: String::new(),
+            signature: String::new(),
+        };
+        let updater = cx.update(Updater::global);
+        updater.update(cx, |this, _| this.found(Some(release("9.9.8"))));
+        cx.update(|cx| leave_for_next_start(&store, &updater, "9.9.8".into(), cx));
+        let notice = store.read_with(cx, |store, _| store.notices.shown()[0].text());
+        assert_eq!(notice, crate::i18n::t!("update.installed", version = "9.9.8"));
+        updater.update(cx, |this, _| {
+            assert_eq!(this.state, UpdateState::Installed("9.9.8".into()));
+            assert_eq!(this.pending, None, "nothing to install");
+            assert_eq!(this.installed.as_deref(), Some("9.9.8"), "what the next check compares with");
+            // The next check finds nothing newer.
+            assert_eq!(this.found(None), None);
+            assert_eq!(this.state, UpdateState::Installed("9.9.8".into()));
+            assert_eq!(this.found(Some(release("9.9.9"))), Some("9.9.9".into()));
+            assert_eq!(this.state, UpdateState::Available("9.9.9".into()));
+        });
     }
 
     #[test]

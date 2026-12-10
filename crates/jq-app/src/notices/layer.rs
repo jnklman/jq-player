@@ -207,7 +207,7 @@ mod tests {
             store.inform(
                 "update.notice",
                 vec![("version", "9.9.9".into())],
-                ("update.notice_action", Link::About),
+                Some(("update.notice_action", Link::About)),
                 cx,
             )
         });

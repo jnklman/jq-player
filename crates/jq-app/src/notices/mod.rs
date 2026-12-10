@@ -2,8 +2,8 @@
 //! dismissed (a warning goes after [`WARNING_TIME`]). A notice is kept as the backend sent it and worded when it is
 //! drawn, so it follows the language.
 //!
-//! An info notice of the UI's own ([`Shelf::inform`], the update found at start) stays until dismissed and carries a
-//! link ([`Link`]) to where its matter is dealt with.
+//! An info notice of the UI's own ([`Shelf::inform`], an update found at start or installed) stays until dismissed and may
+//! carry a link ([`Link`]) to where its matter is dealt with.
 
 mod layer;
 mod text;
@@ -109,15 +109,15 @@ impl Shelf {
         self.show_text(Level::Warning, key, args)
     }
 
-    /// Shows an info notice of the UI's own, the text of `key` with `args` and a link labelled by the text of
-    /// `label` (the same key again takes its place, whatever it says).
+    /// Shows an info notice of the UI's own, the text of `key` with `args` and perhaps a link with its label's key. There
+    /// is one at a time: a newer one (an update found, then installed) takes its place.
     pub fn inform(
         &mut self,
         key: &'static str,
         args: Vec<(&'static str, String)>,
         link: Option<(&'static str, Link)>,
     ) -> u64 {
-        let id = self.show(Level::Info, format!("info:{key}"), Message::Text(key, args));
+        let id = self.show(Level::Info, "info".to_owned(), Message::Text(key, args));
         if let Some(shown) = self.shown.last_mut() {
             shown.link = link;
         }

@@ -1164,6 +1164,7 @@ ui_tab.updates = Updates
 ui_tab.updates_keywords = update version release github start internet aktualisierung
 ui_tab.check_updates = Beim Start nach Updates suchen
 ui_tab.updates_hint = Fragt wenige Sekunden nach dem Start bei GitHub nach dem neuesten Release. Es wird nichts ohne dein Zutun installiert (Über-Dialog).
+update.installed = jQ Player {version} ist installiert und läuft ab dem nächsten Programmstart.
 update.notice = jQ Player {version} ist verfügbar.
 update.notice_action = Details und Installation
 ui_tab.focus_hint = Tasten wirken nur, solange jQ Player den Fokus hat.

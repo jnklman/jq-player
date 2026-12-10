@@ -3,13 +3,13 @@
 //! - NSIS: runs the installer with `/P /UPDATE /R` (passive, an update: keeps the shortcuts, starts the program
 //!   again) and ends this program; the installer closes what still runs of it.
 //! - MSI: `msiexec /i <file> /passive /promptrestart AUTOLAUNCHAPP=True`, and ends this program.
-//! - AppImage: puts the new file in place of the one this copy runs from (`$APPIMAGE`) and starts it.
-//! - deb: `pkexec dpkg -i <file>` (the system asks for the password) and starts the installed program.
+//! - AppImage: puts the new file in place of the one this copy runs from (`$APPIMAGE`), to be started then.
+//! - deb: `pkexec dpkg -i <file>` (the system asks for the password); the installed program is to be started then.
 //!
 //! A program started again on Linux waits for this one to end first ([`wait_for_previous`]): until then it would find
 //! this one running and hand its start over to it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jq_i18n::Detail;
 
@@ -48,20 +48,30 @@ fn io(error: std::io::Error) -> Detail {
     Detail::text(error.to_string())
 }
 
-/// Installs `bytes` (the release `version`'s file for `bundle`) and starts the new version; the caller then ends
-/// this program, from the main thread: `exit` here, on a background thread, tore down the graphics driver under a
-/// frame the main thread was still drawing (a crash on the way out, seen with NVIDIA's on Linux).
-pub fn run(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<(), Detail> {
+/// Installs `bytes` (the release `version`'s file for `bundle`). With `None` the installer is running and starts the
+/// new version itself: the caller ends this program. Else the new version is in place, and what is returned is the
+/// program to [`start`] before this one ends, unless this one is to go on.
+///
+/// The caller ends this program from the main thread: `exit` here, on a background thread, tore down the graphics
+/// driver under a frame the main thread was still drawing (a crash on the way out, seen with NVIDIA's on Linux).
+pub fn run(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<Option<PathBuf>, Detail> {
     if !looks_like(bundle, bytes) {
         return Err(Detail::UpdateWrongFormat);
     }
     platform::install(bundle, version, bytes)
 }
 
+/// Starts the new version `program`, which waits for this one to end.
+pub fn start(program: &Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(program);
+    #[cfg(target_os = "linux")]
+    command.env(PREVIOUS_ENV, std::process::id().to_string());
+    command.spawn().map(drop)
+}
+
 #[cfg(windows)]
 mod platform {
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
 
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
@@ -72,7 +82,7 @@ mod platform {
         text.as_ref().encode_wide().chain([0]).collect()
     }
 
-    pub fn install(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<(), Detail> {
+    pub fn install(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<Option<PathBuf>, Detail> {
         let (extension, msi) = match bundle {
             Bundle::Nsis => ("exe", false),
             Bundle::Msi => ("msi", true),
@@ -84,7 +94,7 @@ mod platform {
         if started.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
-        started.map_err(io)
+        started.map(|()| None).map_err(io)
     }
 
     /// Starts the installer `file`; an error also when the operator refuses the elevation.
@@ -120,15 +130,12 @@ mod platform {
 
     use super::*;
 
-    pub fn install(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<(), Detail> {
-        let program = match bundle {
-            Bundle::AppImage => replace_appimage(bytes)?,
-            Bundle::Deb => install_deb(version, bytes)?,
-            Bundle::Nsis | Bundle::Msi => return Err(Detail::UpdateWrongFormat),
-        };
-        // The new version, once this one has ended.
-        Command::new(program).env(PREVIOUS_ENV, std::process::id().to_string()).spawn().map_err(io)?;
-        Ok(())
+    pub fn install(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<Option<PathBuf>, Detail> {
+        match bundle {
+            Bundle::AppImage => replace_appimage(bytes).map(Some),
+            Bundle::Deb => install_deb(version, bytes).map(Some),
+            Bundle::Nsis | Bundle::Msi => Err(Detail::UpdateWrongFormat),
+        }
     }
 
     /// Writes the new AppImage next to the running one and renames it over it (the running one stays readable until
@@ -137,7 +144,7 @@ mod platform {
         let Some(current) = std::env::var_os("APPIMAGE").map(PathBuf::from) else {
             return Err(Detail::UpdateNotBundled);
         };
-        let folder = current.parent().unwrap_or(std::path::Path::new("."));
+        let folder = current.parent().unwrap_or(Path::new("."));
         let name = current.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let new = folder.join(format!(".{name}.update-{}", std::process::id()));
         let written = std::fs::write(&new, bytes)
@@ -173,7 +180,7 @@ mod platform {
 mod platform {
     use super::*;
 
-    pub fn install(_: Bundle, _: &str, _: &[u8]) -> Result<(), Detail> {
+    pub fn install(_: Bundle, _: &str, _: &[u8]) -> Result<Option<PathBuf>, Detail> {
         Err(Detail::UpdateNotBundled)
     }
 }
@@ -183,7 +190,7 @@ mod platform {
 pub fn wait_for_previous() {
     #[cfg(target_os = "linux")]
     if let Some(pid) = std::env::var_os(PREVIOUS_ENV) {
-        let process = std::path::Path::new("/proc").join(pid);
+        let process = Path::new("/proc").join(pid);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while process.exists() && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(50));

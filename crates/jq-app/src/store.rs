@@ -321,15 +321,15 @@ impl Store {
         cx.notify();
     }
 
-    /// Shows an info notice of the UI's own with a link (the update found at start); it stays until dismissed.
+    /// Shows an info notice of the UI's own, perhaps with a link (the update found at start); it stays until dismissed.
     pub fn inform(
         &mut self,
         key: &'static str,
         args: Vec<(&'static str, String)>,
-        link: (&'static str, crate::notices::Link),
+        link: Option<(&'static str, crate::notices::Link)>,
         cx: &mut Context<Self>,
     ) {
-        self.notices.inform(key, args, Some(link));
+        self.notices.inform(key, args, link);
         cx.notify();
     }
 

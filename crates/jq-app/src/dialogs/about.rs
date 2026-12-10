@@ -186,6 +186,11 @@ impl AboutDialog {
                 },
                 false,
             ),
+            UpdateState::Installed(version) => (
+                icon(Icon::CheckCircle, px(16.0)).text_color(rgb(color::GO)).into_any_element(),
+                t!("update.installed", version = version),
+                false,
+            ),
             UpdateState::Failed(error) => {
                 (icon(Icon::Warning, px(16.0)).into_any_element(), error_text(error), true)
             }
