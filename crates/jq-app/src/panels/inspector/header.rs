@@ -212,6 +212,7 @@ impl InspectorBody {
             .accessibility_label(t!("header_cue.unlink"))
             .min_h(space(7.0))
             .px(space(2.5))
+            .flex_none()
             .rounded(radius::MD)
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| commands::unlink_cues(store, vec![id], cx))
@@ -241,7 +242,7 @@ impl InspectorBody {
                     .child(icon(Icon::LinkSimple, px(16.0))),
             )
             .child(div().flex_1().min_w_0().child(text_with_icon(
-                &format!("{text_} "),
+                &text_,
                 Icon::LinkSimpleBreak,
                 px(12.0),
                 rgb(color::DIM).into(),
