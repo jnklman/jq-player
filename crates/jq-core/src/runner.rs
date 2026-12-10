@@ -14,7 +14,8 @@ use jq_i18n::Detail;
 use jq_show::{
     AdvanceAt, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode, LoopLevel, LoopMode,
     OthersAction, OthersScope, PanCurve, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB,
-    SecondTrigger, Show, SoundCue, Speed, StartStopAction, StopwatchAction, Targets, VolumeAction, VolumeCue,
+    SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch, StopwatchAction, Targets, VolumeAction,
+    VolumeCue,
 };
 use serde::Serialize;
 
@@ -501,7 +502,8 @@ struct Active {
     /// is never "others" to itself (see [`Runner::affect_others`]).
     go: u64,
     paused_at: Option<Instant>,
-    /// Fading out as one of the others of an exclusive cue.
+    /// Fading out as one of the others of an exclusive cue, which the next
+    /// one leaves alone.
     excluded: bool,
 }
 
@@ -674,6 +676,10 @@ pub struct Runner {
     roots: Vec<(u64, CueId, bool)>,
     /// Go-to and start cues starting their targets in the current call.
     goto_depth: u32,
+    /// The GO last broken off as an endless loop, and when: it starts nothing
+    /// more by go-to and start cues in that call. Start cues with several
+    /// targets would else try every way through the loop.
+    endless: Option<(u64, Instant)>,
     /// Cues being fired, nested (a group fires its cues); arming waits
     /// until the outermost one is done.
     firing: u32,
@@ -722,6 +728,7 @@ impl Runner {
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
+            endless: None,
             firing: 0,
             stopwatches: HashMap::new(),
             orders: HashMap::new(),
@@ -742,6 +749,11 @@ impl Runner {
         self.show = show;
         let watches = &self.show.stopwatches;
         self.stopwatches.retain(|id, _| watches.iter().any(|w| &w.id == id));
+        // A running group deleted or dissolved: what is left of it would count
+        // as over at once, and the edit would start its next cue.
+        let show = &self.show;
+        self.group_follows
+            .retain(|(g, ..)| show.cue(*g).is_some_and(|c| matches!(c.kind, CueKind::Group(_))));
         self.playhead = current
             .and_then(|id| self.show.index_of(id))
             .or(self.playhead)
@@ -1039,8 +1051,7 @@ impl Runner {
             Action::FadeCue(id) => {
                 let ids = self.with_descendants(id);
                 // Its post-wait ends with it: the operator broke off the chain.
-                self.timers.retain(|t| !ids.contains(&t.cue) && !ids.contains(&t.owner));
-                self.group_follows.retain(|(g, ..)| !ids.contains(g));
+                self.drop_pending(&ids);
                 let fade_all = self.settings.fade_all;
                 // Voices already on their way out keep their fade: starting
                 // it anew from the current level would only drag it out.
@@ -1182,13 +1193,7 @@ impl Runner {
                 self.apply_rate(&self.cue_hit(cue), set, relative, secs(fade), PanCurve::SCurve);
             }
             Control::Stopwatch { watch, action } => {
-                let id = self
-                    .show
-                    .stopwatches
-                    .iter()
-                    .find(|w| w.id == watch || w.name.to_lowercase() == watch.to_lowercase())
-                    .map(|w| w.id.clone());
-                if let Some(id) = id {
+                if let Some(id) = stopwatch_named(&self.show, &watch).map(|w| w.id.clone()) {
                     self.stopwatch(&id, action, now);
                 }
             }
@@ -1270,11 +1275,7 @@ impl Runner {
             || self.fading.iter().any(|f| hit(f.cue) && f.paused_at.is_none())
     }
 
-    /// A new GO number, starting with cue `id`.
-    fn new_go_for(&mut self, id: CueId) -> u64 {
-        self.new_go(id, false)
-    }
-
+    /// A new GO number, starting with cue `id` (`direct`: see [`Runner::roots`]).
     fn new_go(&mut self, id: CueId, direct: bool) -> u64 {
         self.last_go_id += 1;
         if self.roots.len() == ROOTS_KEPT {
@@ -1327,6 +1328,9 @@ impl Runner {
 
     /// Processes engine events and due timers. Call regularly (every few ms).
     pub fn tick(&mut self, now: Instant) {
+        // Left over if a call panicked halfway (the show thread goes on):
+        // nothing would be armed any more.
+        (self.firing, self.goto_depth) = (0, 0);
         if self.cache.poll() {
             // A file that failed to load may move arming on to the next item.
             self.arm();
@@ -1396,6 +1400,10 @@ impl Runner {
                     if let Some(i) = self.active.iter().position(|a| a.voice == id) {
                         let a = self.active.remove(i);
                         self.follow_ended(&a, now);
+                        // The next item would be rejected as well.
+                        if a.continues {
+                            self.playlist_over(a.cue, now, a.go);
+                        }
                     }
                 }
                 Event::NearEnd(v) => {
@@ -1421,11 +1429,17 @@ impl Runner {
         }
         self.start_preview_when_loaded();
 
-        while let Some(i) = self.timers.iter().position(|t| t.paused.is_none() && t.at <= now) {
+        // The earliest first: after a stall several are due.
+        while let Some((i, _)) = (self.timers.iter().enumerate())
+            .filter(|(_, t)| t.paused.is_none() && t.at <= now)
+            .min_by_key(|(_, t)| t.at)
+        {
             let t = self.timers.remove(i);
             let outer = std::mem::replace(&mut self.goto_depth, t.depth);
             match t.kind {
-                TimerKind::Fire { direct, from } => self.fire(t.cue, now, t.go, direct, from),
+                TimerKind::Fire { direct, from } => {
+                    self.start_chain(now, t.go, |r| r.fire(t.cue, now, t.go, direct, from));
+                }
                 TimerKind::Follow => self.trigger(t.cue, now, false, t.go),
                 TimerKind::Item { step, carry } => {
                     self.next_items_from(t.cue, step, carry, t.go, None, now);
@@ -1448,12 +1462,8 @@ impl Runner {
         });
 
         // Groups with auto-follow whose cues are all done.
-        let done: Vec<(CueId, CueId, u64)> = self
-            .group_follows
-            .iter()
-            .copied()
-            .filter(|(g, ..)| self.with_descendants(*g).iter().skip(1).all(|d| !self.is_running(*d)))
-            .collect();
+        let done: Vec<(CueId, CueId, u64)> =
+            self.group_follows.iter().copied().filter(|(g, ..)| !self.is_running_inside(*g)).collect();
         if !done.is_empty() {
             self.group_follows.retain(|f| !done.contains(f));
             for (_, next, go) in done {
@@ -1573,12 +1583,13 @@ impl Runner {
             // The rate changed on the way, or a counted loop was left early
             // (its passes no longer follow from the clock): from the
             // position, the passes still to come, at the rate of now.
-            let left = a.end_frame.saturating_sub(a.frame) + a.passes_left() as usize * period_frames;
+            let left =
+                a.end_frame.saturating_sub(a.frame) as f64 + a.passes_left() as f64 * period_frames as f64;
             let since = match (a.paused_at, a.frame_at) {
                 (None, Some(at)) => now.saturating_duration_since(at).as_secs_f64(),
                 _ => 0.0,
             };
-            Some(left as f64 / rate / speed - since)
+            Some(left / rate / speed - since)
         } else {
             match a.loop_mode {
                 LoopMode::Times(n) => Some(range + period * (n.max(1) - 1) as f64 - self.elapsed(a, now)),
@@ -1588,20 +1599,19 @@ impl Runner {
         remaining.map(|r| r.max(0.0))
     }
 
-    /// The next cue of each running chain, with what it waits for.
     /// The cue GO `go` started first; `or` if it is no longer known.
     fn root(&self, go: u64, or: CueId) -> CueId {
         self.roots.iter().find(|(g, ..)| *g == go).map_or(or, |r| r.1)
     }
 
+    /// The next cue of each running chain, with what it waits for.
     fn following(&self, now: Instant) -> Vec<FollowState> {
-        let root = |go: u64, after: CueId| self.root(go, after);
         let mut out: Vec<FollowState> = Vec::new();
         for t in self.timers.iter().filter(|t| t.kind == TimerKind::Follow) {
             out.push(FollowState {
                 cue: t.cue,
                 after: t.owner,
-                root: root(t.go, t.owner),
+                root: self.root(t.go, t.owner),
                 paused: t.paused.is_some(),
                 remaining: Some(
                     t.paused.unwrap_or_else(|| t.at.saturating_duration_since(now)).as_secs_f64(),
@@ -1612,7 +1622,7 @@ impl Runner {
             let state = |cue: CueId, remaining: Option<f64>| FollowState {
                 cue,
                 after: a.cue,
-                root: root(a.go, a.cue),
+                root: self.root(a.go, a.cue),
                 paused: a.paused_at.is_some(),
                 remaining,
             };
@@ -1623,7 +1633,9 @@ impl Runner {
                 out.push(state(next, self.remaining(a, now).map(|r| (r - lead).max(0.0))));
             }
             out.extend(
-                a.on_exit.iter().map(|e| FollowState { root: root(e.go, e.devamp), ..state(e.next, None) }),
+                a.on_exit
+                    .iter()
+                    .map(|e| FollowState { root: self.root(e.go, e.devamp), ..state(e.next, None) }),
             );
         }
         for &(group, next, go) in &self.group_follows {
@@ -1637,7 +1649,7 @@ impl Runner {
             out.push(FollowState {
                 cue: next,
                 after: group,
-                root: root(go, group),
+                root: self.root(go, group),
                 paused: !voices.is_empty() && voices.iter().all(|a| a.paused_at.is_some()),
                 remaining,
             });
@@ -1836,13 +1848,13 @@ impl Runner {
             }
             self.repeat_done += 1;
             if passes == Repeat::Forever || matches!(passes, Repeat::Times(n) if self.repeat_done < n) {
-                let go = self.new_go_for(id);
+                let go = self.new_go(id, false);
                 self.trigger(id, now, true, go);
                 self.arm();
                 return;
             }
         }
-        let go = self.new_go_for(id);
+        let go = self.new_go(id, false);
         self.go_on(i, now, go, true);
     }
 
@@ -1875,35 +1887,65 @@ impl Runner {
     /// Like [`Runner::trigger`]; a sound cue plays from `from` (seconds in
     /// the file) instead of its start position.
     fn trigger_from(&mut self, id: CueId, now: Instant, direct: bool, go: u64, from: Option<f64>) {
+        self.start_chain(now, go, |r| r.start_one(id, now, direct, go, from));
+    }
+
+    /// Starts a first cue by `first` and the ones that follow at once, each
+    /// returned by the one before: one after the other, as a long chain
+    /// started by recursion would overflow the stack.
+    fn start_chain(&mut self, now: Instant, go: u64, first: impl FnOnce(&mut Self) -> Option<CueId>) {
+        self.firing += 1;
+        let mut next = first(self);
+        while let Some(id) = next {
+            next = self.start_one(id, now, false, go, None);
+        }
+        self.firing -= 1;
+        // What the cues continue to is loaded while they play. Not before
+        // the whole group is fired: a later cue in it may not have set the
+        // timer yet that keeps its successors armed.
+        self.arm();
+    }
+
+    /// One cue of a chain (see [`Runner::trigger_from`]); returns the next
+    /// one if it starts at once.
+    fn start_one(
+        &mut self,
+        id: CueId,
+        now: Instant,
+        direct: bool,
+        go: u64,
+        from: Option<f64>,
+    ) -> Option<CueId> {
         // A GO on a cue fading out to a stop breaks the fade off and starts
         // the cue again from the top, whatever its second trigger.
         if direct && self.is_fading_out(id) {
             self.remove_now(&self.with_descendants(id));
         }
-        let Some(cue) = self.show.cue(id) else { return };
+        let cue = self.show.cue(id)?;
         // A scene marker is only a heading: starting it does nothing.
         if cue.is_scene() {
-            return;
+            return None;
         }
         // A cue runs at most once at a time; the running cue list can show it only once.
         if self.is_running_tree(id) {
             if direct {
                 self.second_trigger(id, now, go);
-                return;
+                return None;
             }
             self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
             // Like a broken cue, a blocked one must not break the chain; at
             // later points the running instance carries it on.
-            if let Some((next, AdvanceAt::Start)) = self.advance_of(cue) {
-                self.trigger(next, now, false, go);
-            }
-            return;
+            return match self.advance_of(cue) {
+                Some((next, AdvanceAt::Start)) => Some(next),
+                _ => None,
+            };
         }
         if cue.pre_wait > 0.0 {
             let kind = TimerKind::Fire { direct, from };
             self.add_timer(now, Timer::new(now + secs(cue.pre_wait), id, kind, id, go));
+            None
         } else {
-            self.fire(id, now, go, direct, from);
+            self.fire(id, now, go, direct, from)
         }
     }
 
@@ -1932,9 +1974,14 @@ impl Runner {
 
     /// Running itself or (a group) anything inside it, or waiting to follow.
     fn is_running_tree(&self, id: CueId) -> bool {
-        self.is_running(id)
-            || self.group_follows.iter().any(|(g, ..)| *g == id)
-            || self.show.cue(id).is_some_and(|c| c.descendants().into_iter().any(|d| self.is_running(d)))
+        self.is_running(id) || self.group_follows.iter().any(|(g, ..)| *g == id) || self.is_running_inside(id)
+    }
+
+    /// Whether anything inside group `id` runs or is still to come by a
+    /// follow timer (a post-wait may outlast the cue before it).
+    fn is_running_inside(&self, id: CueId) -> bool {
+        let inside = self.show.cue(id).map(Cue::descendants).unwrap_or_default();
+        inside.iter().any(|d| self.is_running(*d)) || self.timers.iter().any(|t| inside.contains(&t.cue))
     }
 
     /// Everything of the cue (a group: of its cues) is fading out to a stop
@@ -1942,13 +1989,18 @@ impl Runner {
     /// of them stopping, nothing left to start.
     fn is_fading_out(&self, id: CueId) -> bool {
         let ids = self.with_descendants(id);
+        self.only_stopping(&ids) && !self.group_follows.iter().any(|(g, ..)| ids.contains(g))
+    }
+
+    /// Of the cues `ids` only voices are left, all of them on their way to a
+    /// stop.
+    fn only_stopping(&self, ids: &[CueId]) -> bool {
         let mut voices = self.active.iter().filter(|a| ids.contains(&a.cue)).peekable();
         voices.peek().is_some()
             // A playlist item fading out for the next one is no end.
             && voices.all(|a| a.stopping && !a.continues)
             && !self.fading.iter().any(|f| ids.contains(&f.cue))
             && !self.timers.iter().any(|t| ids.contains(&t.cue) && t.kind != TimerKind::Follow)
-            && !self.group_follows.iter().any(|(g, ..)| ids.contains(g))
     }
 
     /// The cue and everything inside it (a group's cues).
@@ -1956,18 +2008,10 @@ impl Runner {
         std::iter::once(id).chain(self.show.cue(id).map(Cue::descendants).unwrap_or_default()).collect()
     }
 
-    fn fire(&mut self, id: CueId, now: Instant, go: u64, direct: bool, from: Option<f64>) {
-        self.firing += 1;
-        self.fire_cue(id, now, go, direct, from);
-        self.firing -= 1;
-        // What this cue continues to is loaded while it plays. Not before
-        // the whole group is fired: a later cue in it may not have set the
-        // timer yet that keeps its successors armed.
-        self.arm();
-    }
-
-    fn fire_cue(&mut self, id: CueId, now: Instant, go: u64, direct: bool, from: Option<f64>) {
-        let Some(cue) = self.show.cue(id).cloned() else { return };
+    /// What the cue does, its pre-wait over; returns the next one if it
+    /// starts at once.
+    fn fire(&mut self, id: CueId, now: Instant, go: u64, direct: bool, from: Option<f64>) -> Option<CueId> {
+        let cue = self.show.cue(id).cloned()?;
         let advance = self.advance_of(&cue);
         // The point the next cue waits for, if the cue's own mechanics measure it.
         let (end_next, near_end) = match advance {
@@ -2107,7 +2151,7 @@ impl Runner {
                         }
                         // Nothing to leave: the chain goes on at once.
                         if !waiting {
-                            self.trigger(next, now, false, go);
+                            return Some(next);
                         }
                     }
                     _ => ended = true,
@@ -2142,11 +2186,9 @@ impl Runner {
             CueKind::Scene(_) => ended = true,
         }
 
-        self.schedule_advance(&cue, advance, ended, now, go);
+        self.schedule_advance(&cue, advance, ended, now, go)
     }
 
-    /// Shows a cue with a duration (volume, pan, reset, wait) as running
-    /// for it; a pause holds the moves of `voices`.
     /// How long a pan, rate or reset cue of `duration` seconds runs: not at
     /// all if none of the voices it moves plays on (none at all, or all
     /// paused: the engine applies the end value to those at once).
@@ -2155,16 +2197,18 @@ impl Runner {
         if playing { secs(duration) } else { Duration::ZERO }
     }
 
+    /// Shows a cue with a duration (volume, pan, rate, reset, wait) as
+    /// running for it; a pause holds the moves of `voices`.
     fn fading_for(&mut self, cue: CueId, now: Instant, duration: Duration, voices: Vec<(VoiceId, Held)>) {
         if !duration.is_zero() {
             self.fading.push(Fading { cue, started: now, duration, paused_at: None, voices });
         }
     }
 
-    /// Starts the next cue together with this one, or sets a timer for the
-    /// points measured from its start; `ended`: the cue is already over,
-    /// so the points at its end are now too. The rest is up to the cue's
-    /// own mechanics (see [`Runner::fire`]).
+    /// Returns the next cue if it starts together with this one, or sets a
+    /// timer for the points measured from its start; `ended`: the cue is
+    /// already over, so the points at its end are now too. The rest is up to
+    /// the cue's own mechanics (see [`Runner::fire`]).
     fn schedule_advance(
         &mut self,
         cue: &Cue,
@@ -2172,8 +2216,8 @@ impl Runner {
         ended: bool,
         now: Instant,
         go: u64,
-    ) {
-        let Some((next, at)) = advance else { return };
+    ) -> Option<CueId> {
+        let (next, at) = advance?;
         let delay = match at {
             AdvanceAt::Start => None,
             AdvanceAt::After { secs: after } => Some(after),
@@ -2182,17 +2226,14 @@ impl Runner {
                 CueKind::Playlist(p) => p.fade_in,
                 _ => 0.0,
             }),
-            AdvanceAt::LoopExit { .. } => return,
+            AdvanceAt::LoopExit { .. } => return None,
             _ if ended => None,
-            _ => return,
+            _ => return None,
         };
-        match delay {
-            // The cue is the timer's owner, so pausing it holds the time.
-            Some(delay) => {
-                self.add_timer(now, Timer::new(now + secs(delay), next, TimerKind::Follow, cue.id, go))
-            }
-            None => self.trigger(next, now, false, go),
-        }
+        let Some(delay) = delay else { return Some(next) };
+        // The cue is the timer's owner, so pausing it holds the time.
+        self.add_timer(now, Timer::new(now + secs(delay), next, TimerKind::Follow, cue.id, go));
+        None
     }
 
     /// The next cue of a fade or wait cue, at its end or `near_end`
@@ -2234,7 +2275,11 @@ impl Runner {
             self.move_playhead(index);
             return;
         }
+        if self.endless == Some((go, now)) {
+            return;
+        }
         if self.goto_depth >= GOTO_DEPTH {
+            self.endless = Some((go, now));
             self.notices.push(Notice::GotoLoop { cue: CueName::of(cue) });
             return;
         }
@@ -2268,7 +2313,7 @@ impl Runner {
                     .iter_mut()
                     .filter(|a| !a.excluded && hit(&a.output, a.go, a.cue))
                     .map(|a| {
-                        a.excluded = true;
+                        (a.excluded, a.stopping) = (true, true);
                         (cancel_follow(a), a.cue)
                     })
                     .unzip();
@@ -2283,6 +2328,7 @@ impl Runner {
                     };
                     !matches!(t.kind, TimerKind::Item { .. }) || !hit(output, t.go, t.cue)
                 });
+                self.end_group_chains(&voices);
                 for v in voices {
                     let c = self.decibel(Shape::SlowTop);
                     self.send(|e| e.fade_out(v, secs(effect.fade), c));
@@ -2356,7 +2402,7 @@ impl Runner {
         }
 
         let rate = self.engine.config().sample_rate as f64;
-        let frames = |secs: f64| (secs.max(0.0) * rate).round() as usize;
+        let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
         let start = frames(s.start);
         let end = s.end.map_or(buffer.frames(), frames).min(buffer.frames());
         let loops = loop_regions(s, start, end, frames);
@@ -2364,8 +2410,9 @@ impl Runner {
         let kept_loops = loops.clone();
         let mut marks: Vec<usize> = s.marks.iter().map(|&m| frames(m)).collect();
         marks.sort_unstable();
-        // Vamps before it count as passed.
-        let play_from = from.map_or(start, |f| frames(f).clamp(start, end));
+        // Vamps before it count as passed. A start behind the file's end stays
+        // there, which the engine refuses.
+        let play_from = from.map_or(start, |f| frames(f).min(end).max(start));
         let passed = loops.iter().filter(|l| l.repeats.is_none() && l.end <= play_from).count();
         let mut p = VoiceParams::new(buffer);
         p.start = play_from;
@@ -2545,8 +2592,7 @@ impl Runner {
 
     /// Goes on with a playlist's items from step `from` on, as
     /// [`Runner::start_items_from`]; if none can start, the playlist is over
-    /// and its next cue waiting for the end starts, which a later item
-    /// would have carried (a broken cue must not break the chain).
+    /// (a broken cue must not break the chain).
     fn next_items_from(
         &mut self,
         id: CueId,
@@ -2559,6 +2605,12 @@ impl Runner {
         if self.start_items_from(id, from, carry, go, paused) {
             return;
         }
+        self.playlist_over(id, now, go);
+    }
+
+    /// The playlist ended before its last item: that one would have carried
+    /// the next cue waiting for the end, so it starts here.
+    fn playlist_over(&mut self, id: CueId, now: Instant, go: u64) {
         let advance = self.show.cue(id).and_then(|cue| self.advance_of(cue));
         if let Some((next, AdvanceAt::End | AdvanceAt::BeforeEnd { .. })) = advance {
             self.trigger(next, now, false, go);
@@ -2670,14 +2722,20 @@ impl Runner {
         }
     }
 
+    /// Ends what the cues `ids` have not started yet, and their waits; the
+    /// moves of a volume, pan, rate or reset cue under way go on.
+    fn drop_pending(&mut self, ids: &[CueId]) {
+        self.timers.retain(|t| !ids.contains(&t.cue) && !ids.contains(&t.owner));
+        self.group_follows.retain(|(g, ..)| !ids.contains(g));
+        // Only wait cues move no voices.
+        self.fading.retain(|f| !f.voices.is_empty() || !ids.contains(&f.cue));
+    }
+
     /// Ends what the hit cues have not started yet (pre-waits, a group's
     /// later cues, playlist gaps), like a stopped cue.
     fn stop_pending(&mut self, hit: &Hit) {
         match hit {
-            Hit::Cues { ids, .. } => {
-                self.timers.retain(|t| !ids.contains(&t.cue) && !ids.contains(&t.owner));
-                self.group_follows.retain(|(g, ..)| !ids.contains(g));
-            }
+            Hit::Cues { ids, .. } => self.drop_pending(ids),
             _ => {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
@@ -2699,6 +2757,19 @@ impl Runner {
         self.timers.retain(|t| t.kind != TimerKind::Follow || !cues.contains(&t.owner));
     }
 
+    /// Groups of which nothing is left but voices on their way to a stop,
+    /// `voices` among them, start no next cue either.
+    fn end_group_chains(&mut self, voices: &[VoiceId]) {
+        let over = |&(g, ..): &(CueId, CueId, u64)| {
+            let ids = self.with_descendants(g);
+            self.active.iter().any(|a| voices.contains(&a.voice) && ids.contains(&a.cue))
+                && self.only_stopping(&ids)
+                && !self.timers.iter().any(|t| ids.contains(&t.cue))
+        };
+        let kept = self.group_follows.iter().copied().filter(|f| !over(f)).collect();
+        self.group_follows = kept;
+    }
+
     /// Stops the hit cues at once (with the short stop blend), and what they
     /// would still start; all: like STOP ALL.
     fn stop_hit(&mut self, hit: &Hit) {
@@ -2718,6 +2789,9 @@ impl Runner {
             })
             .collect();
         self.end_chains(&voices);
+        if let Hit::Output(_) = hit {
+            self.end_group_chains(&voices);
+        }
         for v in voices {
             self.send(|e| e.stop(v));
         }
@@ -2729,9 +2803,13 @@ impl Runner {
     fn start_hit(&mut self, cue: &Cue, hit: &Hit, from: Option<f64>, now: Instant, go: u64) {
         let Hit::Cues { targets, .. } = hit else { return };
         for &target in targets {
+            if self.endless == Some((go, now)) {
+                return;
+            }
             if !self.is_running_tree(target) {
                 // A start cue starting itself (or one that starts it) would never end.
                 if self.goto_depth >= GOTO_DEPTH {
+                    self.endless = Some((go, now));
                     self.notices.push(Notice::StartLoop { cue: CueName::of(cue) });
                     return;
                 }
@@ -2793,7 +2871,7 @@ impl Runner {
             .active
             .iter_mut()
             // "Fade to" would undo a fade to a stop.
-            .filter(|a| hit.hits(a.cue, &a.output) && (stop || !(a.stopping || a.excluded)))
+            .filter(|a| hit.hits(a.cue, &a.output) && (stop || !a.stopping))
             // "Fade to" leaves the cue running, so what follows it stays.
             .map(|a| {
                 let own = match show.cue(a.cue).map(|c| &c.kind) {
@@ -2822,6 +2900,9 @@ impl Runner {
         let voices: Vec<VoiceId> = targets.iter().map(|(voice, ..)| *voice).collect();
         if stop {
             self.end_chains(&voices);
+            if !matches!(hit, Hit::Cues { .. }) {
+                self.end_group_chains(&voices);
+            }
         }
         for (voice, own_fade, trim_db, normalize_db, current, paused) in targets {
             let d = secs(f.duration.unwrap_or(own_fade));
@@ -2855,7 +2936,7 @@ impl Runner {
     fn warn_stopping(&mut self, hit: &Hit, ignores: FadingIgnores) {
         let Hit::Cues { ids, .. } = hit else { return };
         let mut fading: Vec<CueId> = Vec::new();
-        for a in self.active.iter().filter(|a| (a.stopping || a.excluded) && ids.contains(&a.cue)) {
+        for a in self.active.iter().filter(|a| a.stopping && ids.contains(&a.cue)) {
             if !fading.contains(&a.cue) {
                 fading.push(a.cue);
             }
@@ -2957,7 +3038,7 @@ impl Runner {
         let targets: Vec<Back> = self
             .active
             .iter_mut()
-            .filter(|a| !a.stopping && !a.excluded && hit.hits(a.cue, &a.output))
+            .filter(|a| !a.stopping && hit.hits(a.cue, &a.output))
             .map(|a| {
                 a.level = None;
                 a.pan_set = None;
@@ -3382,7 +3463,7 @@ impl Runner {
                 && !s.is_placeholder()
             {
                 let path = jq_show::paths::resolve(media_dir, &s.file);
-                wanted.push((path, (from.clamp(s.start.max(0.0), MAX_SECS) * rate).round() as usize));
+                wanted.push((path, (from.max(s.start).clamp(0.0, MAX_SECS) * rate).round() as usize));
                 cues.extend(started.into_iter().skip(1));
             } else {
                 cues.extend(started);
@@ -3665,6 +3746,12 @@ fn effective_at(cue: &Cue) -> AdvanceAt {
         ) => at,
         _ => AdvanceAt::End,
     }
+}
+
+/// The stopwatch a remote control means: by its id or its name, ignoring case.
+pub(crate) fn stopwatch_named<'a>(show: &'a Show, name: &str) -> Option<&'a Stopwatch> {
+    let lower = name.to_lowercase();
+    show.stopwatches.iter().find(|w| w.id == name || w.name.to_lowercase() == lower)
 }
 
 /// The playlist file a voice plays (0 for a sound cue's).

@@ -27,7 +27,7 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
 /// Above this the least recently used peaks are deleted. About 2.9 MB per
 /// hour of material at 48 kHz, so it holds some 170 hours.
-pub const CACHE_LIMIT: u64 = 500 << 20;
+const CACHE_LIMIT: u64 = 500 << 20;
 
 const PEAKS_MAGIC: &[u8; 4] = b"JQPK";
 const LOUDNESS_MAGIC: &[u8; 4] = b"JQLD";

@@ -61,6 +61,22 @@ different in the app, not how the code changed). The Release workflow turns
 - A library with broken placeholders is refused instead of crashing the program.
 - A show file edited by hand opens also if the editor saved it with a byte order mark, and cues copied in it
   together with their ids can be edited and deleted separately.
+- A damaged or malicious OSC message from the network can no longer crash the program.
+- A long chain of cues that all start at once (several hundred, or fewer in an endless loop of "go to" cues) no
+  longer crashes the program, and start cues that start each other in a loop no longer freeze it.
+- A sound file the program cannot cope with no longer keeps all later cues from being loaded ahead of their GO.
+- A start cue with a position no longer causes an internal error if the sound's start lies behind the end of its
+  file; the sound is reported as failed.
+- A group no longer goes on to its next cue while a cue inside it still waits for its time after the one before,
+  or when the group is deleted while it runs, or when an exclusive cue or a stop or fade cue for an output or
+  for all cues ended it.
+- Stopping or fading out a wait cue, or a group with one inside, ends the wait at once.
+- A GO or hotkey on a cue that fades out because of an exclusive cue starts it again, as it does during other
+  fades to a stop.
+- Pre-waits and follow times that run out at the same moment start their cues in the right order.
+- A playlist that finds no free voice for its next item goes on to the cue after it.
+- The MIDI port chosen in the settings is the one opened, also if another port's name contains its name.
+- OSC finds stopwatches whose names have umlauts or accents regardless of upper and lower case.
 
 ## 0.6.0 – 2026-12-09
 

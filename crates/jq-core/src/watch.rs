@@ -35,6 +35,9 @@ enum Msg {
     Files(Vec<PathBuf>),
     Mode(WatchMode),
     Rescan,
+    /// The watcher was dropped. The thread holds a sender itself (for the
+    /// system's events), so the channel never closes by itself.
+    Stop,
     /// From the system's file watcher.
     Event(notify::Result<notify::Event>),
 }
@@ -102,6 +105,12 @@ impl MediaWatcher {
     }
 }
 
+impl Drop for MediaWatcher {
+    fn drop(&mut self) {
+        let _ = self.msgs.send(Msg::Stop);
+    }
+}
+
 /// What changed since the files were last looked at.
 #[derive(Default)]
 struct Pending {
@@ -138,6 +147,7 @@ impl Thread {
             };
             let mut pending = Pending::default();
             match first {
+                Ok(Msg::Stop) => return,
                 Ok(msg) => self.take(msg, &mut pending),
                 // Polling.
                 Err(RecvTimeoutError::Timeout) => pending.look = true,
@@ -147,6 +157,7 @@ impl Thread {
             let start = Instant::now();
             while pending.look && start.elapsed() < SETTLE_LONGEST {
                 match self.msgs.recv_timeout(SETTLE) {
+                    Ok(Msg::Stop) => return,
                     Ok(msg) => self.take(msg, &mut pending),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -179,6 +190,8 @@ impl Thread {
                 // A folder may have been replaced without an event.
                 *pending = Pending { look: true, force: true, dirs: true };
             }
+            // Ends the thread (see `run`).
+            Msg::Stop => {}
             Msg::Event(Ok(event)) => {
                 if self.system.is_some() && self.concerns(&event) {
                     pending.look = true;
@@ -371,6 +384,20 @@ mod tests {
     #[test]
     fn polling_reports_changes() {
         reports_changes(WatchMode::Poll, "poll");
+    }
+
+    #[test]
+    fn dropping_the_watcher_ends_its_thread() {
+        for mode in [WatchMode::Events, WatchMode::Poll] {
+            let w = MediaWatcher::new(mode, Duration::from_millis(10));
+            next(&w);
+            let msgs = w.msgs.clone();
+            drop(w);
+            // Any message would make it look and find nobody listening, so it
+            // gets none before this one.
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(msgs.send(Msg::Rescan).is_err(), "still running: {mode:?}");
+        }
     }
 
     #[test]

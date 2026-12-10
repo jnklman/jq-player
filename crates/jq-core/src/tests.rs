@@ -10,7 +10,7 @@ use crate::*;
 const RATE: u32 = 1000;
 
 /// Loader that makes constant buffers; `len<N>.wav` has N frames, files
-/// named `missing*` fail. Records every load.
+/// named `missing*` fail, `panic*` panic. Records every load.
 #[derive(Default)]
 struct FakeLoader {
     loads: Mutex<Vec<PathBuf>>,
@@ -25,6 +25,7 @@ impl MediaLoader for FakeLoader {
         if name.starts_with("missing") {
             return Err("nicht gefunden".into());
         }
+        assert!(!name.starts_with("panic"), "a decoder bug");
         if name.starts_with("stream") {
             // Two chunks, only the first loaded (no reader thread).
             let data = Arc::new(jq_engine::stream::StreamData::new(2 * jq_engine::stream::CHUNK_FRAMES));
@@ -48,8 +49,14 @@ struct Rig {
 
 impl Rig {
     fn new(cues: Vec<Cue>) -> Self {
+        Self::with_voices(cues, EngineConfig::new(RATE, 2).max_voices)
+    }
+
+    /// An engine playing `max_voices` at most.
+    fn with_voices(cues: Vec<Cue>, max_voices: usize) -> Self {
         let show = Show { cues, ..Show::default() };
-        let (ctl, mixer) = engine(EngineConfig { report_rate_hz: 100, ..EngineConfig::new(RATE, 2) });
+        let config = EngineConfig { report_rate_hz: 100, max_voices, ..EngineConfig::new(RATE, 2) };
+        let (ctl, mixer) = engine(config);
         let loader = Arc::new(FakeLoader::default());
         // Tests that need the GO lockout turn it on.
         let settings = LocalSettings { go_lockout: 0.0, ..LocalSettings::default() };
@@ -5002,4 +5009,210 @@ fn an_item_plays_from_its_own_start_to_its_own_end() {
     assert!(remaining < 1.0, "the second starts at 4 s: {remaining}");
     rig.run(1000);
     assert!(active_state(&rig, "1").is_none(), "and plays to its file's end");
+}
+
+#[test]
+fn a_start_past_the_end_of_the_file_fails_the_start_cue_only() {
+    let target = with_sound(sound("1", "len1000.wav"), |s| s.start = 5.0);
+    let start = start_cue("2", Targets::Cues(vec![target.id]), Some(0.5));
+    let mut rig = Rig::new(vec![start, target]);
+    rig.act(Action::Go);
+    rig.run(20);
+    assert!(rig.active().is_empty());
+    let notices = rig.runner.take_notices();
+    assert!(
+        notices.iter().any(|n| matches!(n, Notice::CueFailed { cue, .. } if cue.number == "1")),
+        "{notices:?}"
+    );
+}
+
+#[test]
+fn a_long_chain_of_instant_cues_does_not_overflow_the_stack() {
+    let cues = (0..2000).map(|i| with_advance(osc_cue(&i.to_string(), None, &["/a"]), AdvanceAt::Start));
+    let mut rig = Rig::new(cues.chain([sound("last", "len500.wav")]).collect());
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["last"]);
+}
+
+#[test]
+fn start_cues_branching_into_a_loop_are_broken_off_at_once() {
+    // Four cues each starting their own group: every way through would be 4^16.
+    let mut group = group_of("1", GroupMode::All, Vec::new());
+    let id = group.id;
+    if let CueKind::Group(g) = &mut group.kind {
+        g.cues = (0..4).map(|i| start_cue(&i.to_string(), Targets::Cues(vec![id]), None)).collect();
+    }
+    let mut rig = Rig::new(vec![group, sound("2", "len500.wav")]);
+    rig.act(Action::Go);
+    assert_eq!(rig.runner.take_notices(), [Notice::StartLoop { cue: number("0") }]);
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["2"]);
+}
+
+#[test]
+fn a_group_whose_cues_are_stopped_for_another_starts_no_next_cue() {
+    let stops = [
+        with_others(sound("3", "len5000.wav"), effect(OthersAction::FadeStop, 0.1)),
+        stop_cue("3", Targets::Output { output: "main".into() }),
+        fade("3", Targets::All(AllKeyword::All), VolumeAction::FadeStop, Some(0.1)),
+    ];
+    for stop in stops {
+        let group = with_advance(
+            group_of("1", GroupMode::Sequence, vec![sound("a", "len5000.wav"), sound("b", "len5000.wav")]),
+            AdvanceAt::End,
+        );
+        let mut rig = Rig::new(vec![group, sound("2", "len5000.wav"), stop]);
+        rig.act(Action::Go);
+        rig.run(100);
+        rig.act(Action::Go);
+        rig.run(300);
+        assert!(!rig.active().contains(&"2".to_string()), "{:?}", rig.active());
+        assert!(!rig.active().contains(&"a".to_string()));
+    }
+}
+
+#[test]
+fn a_group_goes_on_where_only_one_of_its_outputs_is_stopped() {
+    let other = with_sound(sound("b", "len400.wav"), |s| s.output = "b".into());
+    let group =
+        with_advance(group_of("1", GroupMode::All, vec![sound("a", "len5000.wav"), other]), AdvanceAt::End);
+    let stop = stop_cue("3", Targets::Output { output: "main".into() });
+    let mut rig = Rig::new(vec![group, sound("2", "len5000.wav"), stop]);
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.act(Action::Go);
+    rig.run(100);
+    assert_eq!(rig.active(), ["b"]);
+    rig.run(400);
+    assert_eq!(rig.active(), ["2"], "follows the end of the rest");
+}
+
+#[test]
+fn a_group_is_not_over_while_a_post_wait_in_it_runs() {
+    let a = with_advance(sound("a", "len200.wav"), AdvanceAt::After { secs: 0.5 });
+    let group =
+        with_advance(group_of("1", GroupMode::Sequence, vec![a, sound("b", "len200.wav")]), AdvanceAt::End);
+    let id = group.id;
+    let mut rig = Rig::new(vec![group, sound("2", "len5000.wav")]);
+    rig.act(Action::Go);
+    rig.run(300);
+    assert!(rig.active().is_empty(), "a is over, b still to come: {:?}", rig.active());
+    rig.act(Action::StartCue(id));
+    rig.run(50);
+    assert!(rig.active().is_empty(), "the group runs already");
+    rig.run(250);
+    assert_eq!(rig.active(), ["b"]);
+    rig.run(200);
+    assert_eq!(rig.active(), ["2"]);
+}
+
+#[test]
+fn deleting_a_running_group_starts_nothing() {
+    let group =
+        with_advance(group_of("1", GroupMode::Sequence, vec![sound("a", "len500.wav")]), AdvanceAt::End);
+    let mut rig = Rig::new(vec![group, sound("2", "len5000.wav")]);
+    rig.act(Action::Go);
+    rig.run(100);
+    let mut show = rig.runner.show().clone();
+    show.cues.remove(0);
+    rig.runner.set_show(show);
+    rig.run(20);
+    assert_eq!(rig.runner.state(rig.now()).active.len(), 1, "only the cue that was running");
+    rig.run(600);
+    assert!(rig.active().is_empty());
+}
+
+#[test]
+fn stopping_a_wait_cue_ends_it() {
+    for stop in [Action::StopCue, Action::FadeCue] {
+        let waiting = with_advance(wait("a", 5.0), AdvanceAt::End);
+        let group = group_of("1", GroupMode::Sequence, vec![waiting, sound("b", "len500.wav")]);
+        for target in [group.id, group_cues(&group)[0].id] {
+            let mut rig = Rig::new(vec![group.clone()]);
+            rig.act(Action::Go);
+            rig.run(100);
+            assert_eq!(rig.runner.state(rig.now()).fading.len(), 1);
+            rig.act(stop(target));
+            let state = rig.runner.state(rig.now());
+            assert!(state.fading.is_empty() && state.following.is_empty(), "{state:?}");
+            // Started again, it runs from the top.
+            rig.act(Action::StartCue(group.id));
+            rig.run(100);
+            assert!((rig.runner.state(rig.now()).fading[0].elapsed - 0.1).abs() < 0.02);
+        }
+    }
+}
+
+#[test]
+fn a_cue_fading_out_for_an_exclusive_one_can_be_started_again() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_others(sound("2", "len5000.wav"), effect(OthersAction::FadeStop, 0.5)),
+    ]);
+    let one = id_of(&rig, "1");
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.act(Action::FadeCue(one));
+    assert!(rig.runner.take_notices().contains(&Notice::AlreadyFading { cue: number("1") }));
+    rig.act(Action::StartCue(one));
+    rig.run(1000);
+    assert_eq!(rig.active(), ["2", "1"]);
+    assert!((elapsed(&rig, "1") - 1.0).abs() < 0.05, "from the top: {}", elapsed(&rig, "1"));
+}
+
+#[test]
+fn timers_due_together_fire_in_the_order_they_were_due() {
+    let after = |number: &str, secs: f64| {
+        let mut c = sound(number, "len5000.wav");
+        c.pre_wait = secs;
+        c
+    };
+    let mut rig = Rig::new(vec![after("1", 0.3), after("2", 0.1), after("3", 0.2)]);
+    (0..3).for_each(|_| rig.act(Action::Go));
+    // The show thread stalls past all three.
+    rig.ms += 500;
+    rig.run(10);
+    assert_eq!(rig.active(), ["2", "3", "1"]);
+}
+
+#[test]
+fn a_playlist_item_without_a_free_voice_keeps_the_chain() {
+    let mut show = Show::default();
+    show.stopwatches.push(Stopwatch { id: "w".into(), name: "W".into(), countdown: None });
+    let watch = control(
+        "2",
+        CueKind::Stopwatch(StopwatchCue { watch: Some("w".into()), action: StopwatchAction::Start }),
+    );
+    let list = with_advance(playlist("1", &["len5000.wav", "len5000.wav"], 0.0, false), AdvanceAt::End);
+    show.cues = vec![sound("0", "len5000.wav"), list, watch];
+    let mut rig = Rig::with_voices(Vec::new(), 1);
+    rig.runner.set_show(show);
+    rig.act(Action::PlayheadPrev);
+    rig.act(Action::PlayheadPrev);
+    rig.act(Action::PlayheadPrev);
+    rig.act(Action::Go);
+    rig.run(20);
+    rig.act(Action::Go);
+    rig.run(20);
+    assert!(rig.runner.take_notices().contains(&Notice::TooManyVoices));
+    assert_eq!(rig.active(), ["0"]);
+    assert!(rig.runner.state(rig.now()).stopwatches[0].running, "the next cue started");
+}
+
+#[test]
+fn a_decoder_that_panics_fails_its_file_only() {
+    let mut rig = Rig::new(vec![sound("1", "panic.wav"), sound("2", "len500.wav")]);
+    // The loader thread goes on with the next file.
+    rig.wait_armed(id_of(&rig, "2"));
+    // Loaded on the spot by the GO.
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["2"]);
+    let notices = rig.runner.take_notices();
+    assert!(matches!(&notices[..], [Notice::CueFailed { cue, .. }] if cue.number == "1"), "{notices:?}");
 }

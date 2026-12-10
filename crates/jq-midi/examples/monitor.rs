@@ -12,7 +12,7 @@ fn main() {
         Ok(input) => input,
         Err(e) => return eprintln!("{e}"),
     };
-    println!("höre auf {}", input.name());
+    println!("listening to {}", input.name());
     for message in rx {
         println!("{message:02x?}");
     }

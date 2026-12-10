@@ -102,7 +102,7 @@ pub enum MscIn {
 }
 
 /// The device id that addresses every device.
-pub const MSC_ALL_CALL: u8 = 0x7f;
+const MSC_ALL_CALL: u8 = 0x7f;
 
 /// Reads `F0 7F <device> 02 <format> <command> [cue [00 list …]] F7` for
 /// device `device` (or the all call), format "all" or sound (10–1F). The

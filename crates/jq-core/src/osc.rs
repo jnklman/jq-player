@@ -13,13 +13,16 @@ use jq_i18n::Detail;
 use jq_show::{OscArg, OscMessage, PositionTo, Show, StopwatchAction};
 use rosc::{OscPacket, OscType};
 
-use crate::runner::{Action, Control};
+use crate::runner::{Action, Control, stopwatch_named};
 use crate::settings::LocalSettings;
 
 /// How often the listener checks whether it should stop.
 const LISTEN_POLL: Duration = Duration::from_millis(200);
 /// Largest UDP datagram.
 const MAX_PACKET: usize = 65_536;
+/// Bundles in a packet, and arrays within each other, at most: far more than any
+/// desk sends, far fewer than overflow the stack.
+const MAX_NESTING: usize = 200;
 /// How long a looked-up host name is used before it is looked up again.
 const RESOLVE_TTL: Duration = Duration::from_secs(60);
 
@@ -148,7 +151,25 @@ pub fn device_target(show: &Show, settings: &LocalSettings, device: &str) -> Opt
     })
 }
 
-/// All messages of a packet (bundles flattened) as address and arguments.
+/// True if a packet may hold bundles or arrays so deep within each other that
+/// decoding it (or freeing the result) would overflow the stack and end the
+/// program. Counts bytes that may as well be text, so it can only be too strict.
+fn is_nested_too_deep(packet: &[u8]) -> bool {
+    let bundles = packet.windows(8).filter(|w| w == b"#bundle\0").count();
+    let (mut arrays, mut deepest) = (0usize, 0);
+    for byte in packet {
+        match byte {
+            b'[' => arrays += 1,
+            b']' => arrays = arrays.saturating_sub(1),
+            _ => {}
+        }
+        deepest = deepest.max(arrays);
+    }
+    bundles.max(deepest) > MAX_NESTING
+}
+
+/// All messages of a packet (bundles flattened) as address and arguments; none
+/// of one that is damaged.
 pub fn decode(packet: &[u8]) -> Vec<(String, Vec<OscType>)> {
     fn flatten(packet: OscPacket, out: &mut Vec<(String, Vec<OscType>)>) {
         match packet {
@@ -157,6 +178,9 @@ pub fn decode(packet: &[u8]) -> Vec<(String, Vec<OscType>)> {
         }
     }
     let mut out = Vec::new();
+    if is_nested_too_deep(packet) {
+        return out;
+    }
     if let Ok((_, packet)) = rosc::decoder::decode_udp(packet) {
         flatten(packet, &mut out);
     }
@@ -266,8 +290,8 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
                 "restart" => StopwatchAction::Restart,
                 _ => return None,
             };
-            let known = show.stopwatches.iter().any(|w| w.id == name || w.name.eq_ignore_ascii_case(name));
-            return known.then(|| Incoming::Control(Control::Stopwatch { watch: name.into(), action }));
+            return stopwatch_named(show, name)
+                .map(|_| Incoming::Control(Control::Stopwatch { watch: name.into(), action }));
         }
         ["cue", n, verb] => {
             let id = cue(n)?;
@@ -483,6 +507,35 @@ mod tests {
         );
         assert!(encode(&OscMessage { address: "pb".into(), args: vec![] }).is_err());
         assert!(decode(b"not osc").is_empty());
+    }
+
+    #[test]
+    fn packets_nested_too_deep_are_dropped() {
+        let go = encode(&OscMessage { address: "/go".into(), args: vec![] }).unwrap();
+        let bundled = |levels: usize| {
+            (0..levels).fold(go.clone(), |inner, _| {
+                let head = [b"#bundle\0".as_slice(), &[0; 8], &(inner.len() as u32).to_be_bytes()];
+                [head.concat(), inner].concat()
+            })
+        };
+        assert_eq!(decode(&bundled(20)).len(), 1);
+        assert!(decode(&bundled(3200)).is_empty(), "as deep as a datagram can be");
+        let arrays = |levels: usize| {
+            let tags = [b"/go\0,".as_slice(), &vec![b'['; levels], &vec![b']'; levels]].concat();
+            [tags, vec![0; 4]].concat()
+        };
+        assert_eq!(decode(&arrays(20)).len(), 1);
+        assert!(decode(&arrays(30_000)).is_empty());
+    }
+
+    #[test]
+    fn a_stopwatch_is_found_by_its_name_in_any_case() {
+        let mut show = Show::default();
+        let watch = jq_show::Stopwatch { id: "w1".into(), name: "Öffnung".into(), countdown: None };
+        show.stopwatches.push(watch);
+        assert!(incoming(&show, "/stopwatch/öffnung/start", &[]).is_some());
+        assert!(incoming(&show, "/stopwatch/w1/start", &[]).is_some());
+        assert!(incoming(&show, "/stopwatch/W2/start", &[]).is_none());
     }
 
     #[test]

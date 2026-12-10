@@ -3,6 +3,7 @@
 
 use jq_i18n::Detail;
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -84,7 +85,7 @@ impl BufferCache {
                         continue;
                     }
                     let stamp = paths::stamp(&path);
-                    let result = worker.load(&path, sample_rate).map(Arc::new);
+                    let result = load(&*worker, &path, sample_rate);
                     let stable = (paths::stamp(&path) == stamp).then_some(stamp);
                     if res_tx.send((path, stable, result)).is_err() {
                         break;
@@ -228,10 +229,6 @@ impl BufferCache {
         !lock(&self.pending).is_empty()
     }
 
-    pub fn is_ready(&self, path: &Path) -> bool {
-        self.ready.contains_key(path)
-    }
-
     pub fn error(&self, path: &Path) -> Option<&Detail> {
         self.failed.get(path).map(|(e, _)| e)
     }
@@ -247,7 +244,7 @@ impl BufferCache {
         lock(&self.pending).remove(path);
         self.waiting.remove(path);
         let stamp = paths::stamp(path);
-        let buf = Arc::new(self.loader.load(path, self.sample_rate)?);
+        let buf = load(&*self.loader, path, self.sample_rate)?;
         self.failed.remove(path);
         self.ready.insert(path.to_owned(), (buf.clone(), stamp));
         Ok((buf, true))
@@ -263,6 +260,14 @@ impl BufferCache {
         self.waiting.retain(|p| keep.contains(p));
         self.suspects.retain(|p| keep.contains(p));
     }
+}
+
+/// Loads `path`; a file that makes the decoder panic is refused like any other
+/// damaged one, so neither the loader thread nor a GO ends with it.
+fn load(loader: &dyn MediaLoader, path: &Path, sample_rate: u32) -> Result<Arc<AudioBuffer>, Detail> {
+    catch_unwind(AssertUnwindSafe(|| loader.load(path, sample_rate)))
+        .unwrap_or(Err(Detail::MediaCorrupt))
+        .map(Arc::new)
 }
 
 /// The lock never guards anything a panic could leave half-changed.

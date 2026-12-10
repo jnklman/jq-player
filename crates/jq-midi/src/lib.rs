@@ -14,23 +14,16 @@ pub struct MidiIn {
 }
 
 impl MidiIn {
-    /// Opens the first input port whose name contains `wanted` (ignoring
-    /// case); every message is passed to `on_message`.
+    /// Opens the input port `wanted` (see `find_port`); every message is passed to `on_message`.
     pub fn connect(wanted: &str, mut on_message: impl FnMut(&[u8]) + Send + 'static) -> Result<Self, Detail> {
         let mut input =
             MidiInput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
         // Clock and active sensing would only wake the show thread; SysEx
         // carries MIDI Show Control.
         input.ignore(Ignore::TimeAndActiveSense);
-        let needle = wanted.to_lowercase();
-        let (port, name) = input
-            .ports()
-            .into_iter()
-            .find_map(|p| {
-                let name = input.port_name(&p).ok()?;
-                name.to_lowercase().contains(&needle).then_some((p, name))
-            })
-            .ok_or_else(|| Detail::MidiNoInput { name: wanted.to_owned() })?;
+        let ports = input.ports().into_iter().filter_map(|p| Some((input.port_name(&p).ok()?, p)));
+        let (name, port) =
+            find_port(ports, wanted).ok_or_else(|| Detail::MidiNoInput { name: wanted.to_owned() })?;
         let connection = input
             .connect(&port, "jq-in", move |_, message, _| on_message(message), ())
             .map_err(|e| Detail::MidiInputError { name: name.clone(), error: e.to_string() })?;
@@ -49,19 +42,13 @@ pub struct MidiOut {
 }
 
 impl MidiOut {
-    /// Opens the first output port whose name contains `wanted` (ignoring case).
+    /// Opens the output port `wanted` (see `find_port`).
     pub fn connect(wanted: &str) -> Result<Self, Detail> {
         let output =
             MidiOutput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
-        let needle = wanted.to_lowercase();
-        let (port, name) = output
-            .ports()
-            .into_iter()
-            .find_map(|p| {
-                let name = output.port_name(&p).ok()?;
-                name.to_lowercase().contains(&needle).then_some((p, name))
-            })
-            .ok_or_else(|| Detail::MidiNoOutput { name: wanted.to_owned() })?;
+        let ports = output.ports().into_iter().filter_map(|p| Some((output.port_name(&p).ok()?, p)));
+        let (name, port) =
+            find_port(ports, wanted).ok_or_else(|| Detail::MidiNoOutput { name: wanted.to_owned() })?;
         let connection = output
             .connect(&port, "jq-out")
             .map_err(|e| Detail::MidiOutputError { name: name.clone(), error: e.to_string() })?;
@@ -79,6 +66,23 @@ impl MidiOut {
     }
 }
 
+/// The port named `wanted`, else the first whose name contains it (ignoring
+/// case): one port's name is often part of another's ("Pad", "MIDIIN2 (Pad)").
+fn find_port<P>(ports: impl Iterator<Item = (String, P)>, wanted: &str) -> Option<(String, P)> {
+    let needle = wanted.to_lowercase();
+    let mut part = None;
+    for (name, port) in ports {
+        let lower = name.to_lowercase();
+        if lower == needle {
+            return Some((name, port));
+        }
+        if part.is_none() && lower.contains(&needle) {
+            part = Some((name, port));
+        }
+    }
+    part
+}
+
 /// Names of all MIDI output ports.
 pub fn output_ports() -> Result<Vec<String>, Detail> {
     let output =
@@ -90,4 +94,21 @@ pub fn output_ports() -> Result<Vec<String>, Detail> {
 pub fn input_ports() -> Result<Vec<String>, Detail> {
     let input = MidiInput::new(CLIENT_NAME).map_err(|e| Detail::MidiUnavailable { error: e.to_string() })?;
     Ok(input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_is_found_by_its_name_before_a_part_of_it() {
+        let find = |wanted: &str| {
+            let ports = ["MIDIIN2 (Pad)", "Pad", "Keys 10", "Keys 1"];
+            find_port(ports.iter().map(|name| name.to_string()).zip(0..), wanted).map(|(_, port)| port)
+        };
+        assert_eq!(find("pad"), Some(1));
+        assert_eq!(find("Keys 1"), Some(3));
+        assert_eq!(find("keys"), Some(2), "the first that contains it");
+        assert_eq!(find("Organ"), None);
+    }
 }
