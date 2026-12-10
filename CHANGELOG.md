@@ -12,6 +12,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Cues that are over as soon as they fire (MIDI, OSC, jumps, …), and rate cues, no longer show an empty choice for when
   the next cue starts after "start following cue" is switched on, and rate cues offer their end for it.
+- The cue list no longer sometimes scrolls slowly instead of jumping when the playhead moves by a single row.
 ## Unreleased
 
 ### Added

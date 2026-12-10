@@ -734,8 +734,9 @@ impl CueList {
                 (at + 1..=(at + FOLLOW_ROWS).min(places.count)).map(|row| places.height(row)).sum::<f32>();
             // The end row counts as one, without the room under it.
             let below = if at + FOLLOW_ROWS >= places.count { below - BOTTOM } else { below };
-            // A move of no more than a row is instant.
-            smooth |= apply(at, below, 0.0).abs() > CUE_ROW;
+            // A move of no more than a row is instant. Positions are rounded, coarser the further down, so one row can
+            // come out a little longer.
+            smooth |= apply(at, below, 0.0).abs() > CUE_ROW + 1.0;
         }
         if let Some((at, how)) = reveal {
             apply(at, REVEAL_BELOW, REVEAL_AIR);
@@ -1316,6 +1317,44 @@ mod tests {
             cx.notify();
         });
         assert!((0..10).any(|_| frame(window) == 0), "it settles");
+    }
+
+    /// The playhead going down a row at a time never glides, wherever in a long list, also where the display's
+    /// scale gives the list a height no float holds exactly.
+    #[gpui_kit::test]
+    fn following_the_playhead_by_a_row_is_instant(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let cues: Vec<_> = (1..=60).map(|n| cue(&n.to_string(), "Cue")).collect();
+        let ids: Vec<_> = cues.iter().map(|cue| cue.id).collect();
+        let store = store_with(cues, cx);
+        for (scale, height) in
+            [1.25, 1.5, 1.75].into_iter().flat_map(|scale| [410.0, 520.0, 630.0].map(|h| (scale, h)))
+        {
+            let shown = store.clone();
+            cx.update(|cx| cx.set_global(Scrolled::default()));
+            store.update(cx, |store, _| store.state.playhead = None);
+            let (view, window) =
+                cx.add_window_view(|window, cx| Tall(cx.new(|cx| CueList::new(shown, window, cx)), height));
+            window.simulate_scale_factor_change(scale);
+            window.update(|window, cx| window.render_frame(cx));
+            for &id in &ids {
+                store.update(window, |store, cx| {
+                    store.state.playhead = Some(id);
+                    cx.notify();
+                });
+                window.update(|window, cx| window.render_frame(cx));
+                let gliding = window.read_entity(&view, |view, cx| view.0.read(cx).glider.borrow().active());
+                assert!(!gliding, "cue {:?} at {height}, {scale}", ids.iter().position(|&i| i == id));
+            }
+        }
+    }
+
+    struct Tall(Entity<CueList>, f32);
+
+    impl gpui_kit::Render for Tall {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(900.0)).h(px(self.1)).flex().flex_col().child(self.0.clone())
+        }
     }
 
     struct Low(Entity<CueList>);
