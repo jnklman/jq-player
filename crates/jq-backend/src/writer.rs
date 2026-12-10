@@ -1,11 +1,11 @@
-//! Disk writes that must not hold up the show thread: the machine settings
-//! file and the autosave. One long-lived thread writes them one after the
+//! Disk writes that must not hold up the show thread: the show file, the
+//! autosave and the machine settings file. One long-lived thread writes them one after the
 //! other, in the order they were queued, so the settings file's
 //! read-modify-write never interleaves with another one. A write still
 //! queued is replaced by a newer one for the same file (only the newest state
 //! matters, and it is never dropped). Explicit saves go through the same
-//! thread and wait for their result ([`Writer::wait`]), so they are ordered
-//! after any autosave queued before them.
+//! thread, as jobs without a key, so they are ordered after any autosave
+//! queued before them; nobody waits for them either.
 //!
 //! A failed or panicking job is reported as a [`Notice`] on the receiver
 //! returned by [`Writer::spawn`]; later jobs still run.
@@ -17,8 +17,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use jq_core::Notice;
-
-use crate::error::{AppError, Error};
 
 /// What a queued write is for: a newer job with the same key replaces one
 /// still waiting. Jobs with different keys may share a file (settings of a
@@ -76,22 +74,6 @@ impl Writer {
         if let Err(mpsc::SendError(Item::Job(_, job))) = self.tx.send(Item::Job(key, Box::new(job))) {
             execute(job, &self.notices);
         }
-    }
-
-    /// Runs `job` on the writer thread after everything queued before it and
-    /// waits for its result. A panic in it comes back as an error.
-    pub fn wait<T: Send + 'static>(&self, job: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
-        let (tx, rx) = mpsc::channel();
-        let run: Run = Box::new(move || {
-            let result =
-                catch_unwind(AssertUnwindSafe(job)).map_err(|_| Error::from(AppError::WriterPanicked));
-            let _ = tx.send(result);
-            Ok(())
-        });
-        if let Err(mpsc::SendError(Item::Job(_, run))) = self.tx.send(Item::Job(None, run)) {
-            let _ = run();
-        }
-        rx.recv().unwrap_or_else(|_| Err(AppError::WriterPanicked.into()))
     }
 
     /// Waits until everything queued so far is written, at most `timeout`.
@@ -251,7 +233,7 @@ mod tests {
         let (flushed_tx, flushed) = mpsc::channel();
         writer.tx.send(Item::Flush(flushed_tx)).map_err(|_| ()).unwrap();
         writer.submit(key("a"), note(&done, "a2"));
-        // An unkeyed job, as `wait` queues an explicit save.
+        // An unkeyed job, as an explicit save is.
         writer.submit(key("a"), note(&done, "a3"));
         writer.submit(None, note(&done, "save"));
         writer.submit(key("a"), note(&done, "a4"));
@@ -280,25 +262,5 @@ mod tests {
             matches!(&reported[0], Notice::SettingsNotSaved { error } if *error == jq_i18n::Detail::text("disk full"))
         );
         assert!(matches!(&reported[1], Notice::WriterPanicked));
-    }
-
-    #[test]
-    fn wait_returns_the_result_after_what_was_queued_before() {
-        let (writer, notices) = Writer::spawn();
-        let done = log();
-        let release = writer.hold();
-        writer.submit(key("autosave"), note(&done, "autosave"));
-        let saving = std::thread::spawn({
-            let (writer, done) = (writer.clone(), done.clone());
-            move || writer.wait(move || done.lock().unwrap().push("save".into()))
-        });
-        drop(release);
-        saving.join().unwrap().unwrap();
-        assert_eq!(*done.lock().unwrap(), ["autosave", "save"], "done when it returns");
-
-        assert_eq!(writer.wait(|| 42), Ok(42));
-        assert!(writer.wait(|| -> u32 { panic!("bug") }).is_err());
-        assert_eq!(writer.wait(|| "still there"), Ok("still there"));
-        assert!(notices.try_iter().next().is_none(), "the caller reports it, not the writer");
     }
 }

@@ -27,7 +27,7 @@ pub use settings::{
     DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,
     RemoteSettings, SaveAsOptions, SelectionMode, Startup, WatchMode, WheelMode,
 };
-pub use watch::{MediaWatcher, Stamps};
+pub use watch::{MediaWatcher, Snapshot, Stamps};
 
 #[cfg(test)]
 mod tests;

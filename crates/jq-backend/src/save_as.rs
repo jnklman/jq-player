@@ -17,7 +17,7 @@ use crate::session::real_path;
 
 /// A place ready for the show to go on in
 /// ([`Session::save_as`](crate::session::Session::save_as)).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Prepared {
     /// The new show file, not written yet.
     pub path: PathBuf,

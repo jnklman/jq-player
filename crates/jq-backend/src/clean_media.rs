@@ -2,7 +2,7 @@
 //! happens in whatever thread calls these (a frontend's blocking task), never on the show thread.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use jq_show::paths;
@@ -36,11 +36,23 @@ pub struct Cleaned {
     pub failed: Vec<jq_i18n::Detail>,
 }
 
-/// The media folder and the stored paths the show may still need.
+/// The media folder and the stored paths the show may still need. Refused for a media folder holding the show file.
 fn used_media(backend: &Backend) -> Result<UsedMedia, Error> {
     let (tx, rx) = mpsc::channel();
     backend.send(Request::UsedMedia(tx))?;
-    rx.recv_timeout(REPLY_TIMEOUT).map_err(|_| Error::from(AppError::NoReply))?
+    let used = rx.recv_timeout(REPLY_TIMEOUT).map_err(|_| Error::from(AppError::NoReply))??;
+    if real(show_dir(&used.show_file)).starts_with(real(&used.media_dir)) {
+        return Err(AppError::MediaDirHasShow.into());
+    }
+    Ok(used)
+}
+
+fn real(path: &Path) -> PathBuf {
+    real_path(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn show_dir(show_file: &Path) -> &Path {
+    show_file.parent().unwrap_or(Path::new("."))
 }
 
 fn unused(media_dir: &Path, used: &[String]) -> Vec<(String, u64)> {
@@ -63,8 +75,7 @@ pub fn unused_media(backend: &Backend) -> Result<Unused, Error> {
 /// Whether shows other than `show_file` may use `media_dir`: it lies outside the show's folder, or another show file is
 /// in that folder.
 fn may_be_shared(media_dir: &Path, show_file: &Path) -> bool {
-    let real = |path: &Path| real_path(path).unwrap_or_else(|_| path.to_path_buf());
-    let show_dir = show_file.parent().unwrap_or(Path::new("."));
+    let show_dir = show_dir(show_file);
     if !real(media_dir).starts_with(real(show_dir)) {
         return true;
     }
@@ -102,6 +113,21 @@ mod tests {
         }
         std::fs::write(&show, "{}").unwrap();
         std::fs::write(dir.join("One/One.jqshow.autosave"), "{}").unwrap();
+        // A media folder holding the show file is refused, with whatever else is in it.
+        let refuses = |media_dir: PathBuf| {
+            let (tx, rx) = mpsc::channel();
+            let backend = Backend::new(tx);
+            let show_file = show.clone();
+            let answer = std::thread::spawn(move || {
+                let Ok(Request::UsedMedia(reply)) = rx.recv() else { panic!() };
+                reply.send(Ok(UsedMedia { media_dir, show_file, files: Vec::new() })).unwrap();
+            });
+            let result = unused_media(&backend);
+            answer.join().unwrap();
+            matches!(result, Err(Error::App(AppError::MediaDirHasShow)))
+        };
+        assert!(refuses(dir.clone()) && refuses(dir.join("One")) && !refuses(dir.join("One/media")));
+
         assert!(!may_be_shared(&dir.join("One/media"), &show), "the show's own");
         assert!(may_be_shared(&dir.join("sounds"), &show), "outside the show's folder");
         std::fs::write(dir.join("One/Two.jqshow"), "{}").unwrap();

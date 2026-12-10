@@ -45,14 +45,17 @@ use window_controls::window_controls;
 /// How long "Saved" stays after saving.
 const SAVED_FOR: Duration = Duration::from_secs(2);
 
+/// How long the unsaved mark waits for the answer of a save; with a disk that takes longer it shows again.
+const SAVING_FOR: Duration = Duration::from_secs(1);
+
 pub struct Header {
     store: Entity<Store>,
     /// Row 1 moves the window.
     moving: Moving,
     /// The last save that worked, for "Saved".
     saved: Option<Instant>,
-    /// A save was asked for and has not been answered.
-    saving: bool,
+    /// When the save was asked for that has not been answered.
+    saving: Option<Instant>,
     /// Redraws the clock every second.
     _ticker: Task<()>,
 }
@@ -75,7 +78,7 @@ pub struct Controls {
 }
 
 impl Controls {
-    /// `saving`: a save is under way. The unsaved mark waits for its answer: the field it sent first is an edit,
+    /// `saving`: a save was just asked for. The unsaved mark waits for its answer: the field it sent first is an edit,
     /// which the show reports as unsaved a moment before the save's answer.
     pub fn of(view: &View, just_saved: bool, saving: bool) -> Self {
         let show_mode = view.settings.show_mode;
@@ -106,24 +109,29 @@ impl Header {
                 }
             }
         });
-        Self { store, moving: Moving::default(), saved: None, saving: false, _ticker: ticker }
+        Self { store, moving: Moving::default(), saved: None, saving: None, _ticker: ticker }
     }
 
     fn just_saved(&self) -> bool {
         self.saved.is_some_and(|at| at.elapsed() < SAVED_FOR)
     }
 
+    /// The clock's redraw every second shows when this ends.
+    fn just_saving(&self) -> bool {
+        self.saving.is_some_and(|at| at.elapsed() < SAVING_FOR)
+    }
+
     /// Saves the show (the save button, the app menu, Ctrl+S); what the focused field holds is sent first and the field
     /// keeps the focus, so typing goes on. "Saved" shows for a moment after.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.saving = true;
+        self.saving = Some(Instant::now());
         crate::widgets::commit_typing_in_place(window, cx);
         let answer = self.store.read(cx).request(Request::Save, cx);
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.saving = false;
+                this.saving = None;
                 cx.notify();
             });
             match answer {
@@ -152,7 +160,7 @@ impl Header {
 
     /// Row 1: menus, history and save; the clock in the middle; the window's buttons.
     fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
-        let controls = view.map(|view| Controls::of(view, self.just_saved(), self.saving));
+        let controls = view.map(|view| Controls::of(view, self.just_saved(), self.just_saving()));
         let ctrl = t!("key.ctrl");
         // A menu's trigger occludes the drag area through a wrapper: occluding the button itself would also hide it
         // from the popover around it, which opens on a press of its own.

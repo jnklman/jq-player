@@ -2,6 +2,7 @@
 //! state to it through an [`EventSink`]. The UI never holds show state of its
 //! own; if it hangs, playback and fades go on.
 
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,6 +58,10 @@ const MAX_BATCH: usize = 256;
 /// Shortest time between two "internal error" notices: a bug hit on every
 /// tick would otherwise send hundreds a second.
 const INTERNAL_ERROR_INTERVAL: Duration = Duration::from_secs(5);
+/// Longest wait of another show for a save of the open one.
+const REPLACE_WAIT: Duration = Duration::from_secs(5);
+/// Longest wait of [`Request::CloseCheck`] for a save; the program waits for its answer only 2 s.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 /// Machine settings, in the app's config folder.
 pub const SETTINGS_FILE: &str = "settings.json";
 
@@ -109,7 +114,11 @@ pub enum Request {
         options: Box<NewShowOptions>,
         reply: Reply,
     },
+    /// Answered once the show is on disk; the show thread goes on meanwhile.
     Save(Reply),
+    /// A save has come to its end: wakes the show thread to take it (see
+    /// [`Session::collect_saves`]).
+    SaveDone,
     View(Reply<ShowEvent>),
     /// How a cue sounds in a remote device's preview (`remote/render.rs`),
     /// and whether cues run.
@@ -137,7 +146,7 @@ pub enum Request {
     },
     /// Restore (`true`) or discard the autosave found on opening.
     Recover(bool, Reply),
-    /// Leaving without saving: delete the autosave.
+    /// Leaving without saving: delete the autosave. Answered once it is gone.
     DiscardAutosave(Reply<()>),
     /// Before the program ends: answered once the MIDI cues fired so far are
     /// sent (dropped without a show or a working output).
@@ -248,6 +257,8 @@ fn run<S: EventSink>(
     let mut state_pending = false;
     let (mut media, mut autosave) = (Every::new(MEDIA_INTERVAL), Every::new(AUTOSAVE_INTERVAL));
     let mut internal_errors = Every::new(INTERNAL_ERROR_INTERVAL);
+    // Requests waiting for a save to end, and since when.
+    let mut waiting: VecDeque<(Request, Instant)> = VecDeque::new();
     loop {
         let wait = match session.as_ref() {
             Some(s) if !s.runner.is_quiet() => POLL,
@@ -269,10 +280,27 @@ fn run<S: EventSink>(
         let mut notices = Vec::new();
         // A bug in one request must not take the running show down.
         let mut failed = false;
-        for r in requests {
-            let handled =
-                catch_unwind(AssertUnwindSafe(|| handle(&out, &mut session, r, &midi_tx, &mut notices)));
+        let mut handle = |session: &mut Option<Session>, r| {
+            let handled = catch_unwind(AssertUnwindSafe(|| handle(&out, session, r, &midi_tx, &mut notices)));
             failed |= handled.is_err();
+        };
+        let now = Instant::now();
+        for r in requests {
+            // Those that may have to wait keep their order.
+            let behind = may_wait(&r) && !waiting.is_empty();
+            if behind || must_wait(session.as_ref(), &r, Duration::ZERO) {
+                waiting.push_back((r, now));
+            } else {
+                handle(&mut session, r);
+            }
+        }
+        if session.as_ref().is_some_and(Session::is_saving) {
+            handle(&mut session, Request::SaveDone);
+        }
+        while let Some((r, _)) =
+            waiting.pop_front_if(|(r, since)| !must_wait(session.as_ref(), r, now.duration_since(*since)))
+        {
+            handle(&mut session, r);
         }
         // What a request changed before it failed is shown: the program must
         // not go on with a view of something else.
@@ -317,6 +345,31 @@ fn run<S: EventSink>(
         for n in notices {
             out.sink.notice(n);
         }
+    }
+}
+
+/// A request that a save under way may hold up (see [`must_wait`]).
+fn may_wait(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Open(..)
+            | Request::New { .. }
+            | Request::CloseCheck(_)
+            | Request::Save(_)
+            | Request::SaveAs { .. }
+    )
+}
+
+/// Whether `request`, here for `waited`, waits for a save under way: what replaces the show needs its files as saved,
+/// and closing asks about unsaved changes only if they are not about to be saved. Neither waits forever for a disk that
+/// does not respond. While "save as" is under way, the next save waits for where to go.
+fn must_wait(session: Option<&Session>, request: &Request, waited: Duration) -> bool {
+    let Some(s) = session else { return false };
+    match request {
+        Request::Open(..) | Request::New { .. } => s.is_saving() && waited < REPLACE_WAIT,
+        Request::CloseCheck(_) => s.is_saving() && waited < CLOSE_WAIT,
+        Request::Save(_) | Request::SaveAs { .. } => s.is_saving_as(),
+        _ => false,
     }
 }
 
@@ -366,13 +419,11 @@ fn handle<S: EventSink>(
             });
             let _ = reply.send(result.map(|()| publish(out, session)));
         }
-        Request::Save(reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.save().map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
-        }
+        Request::Save(reply) => match session.as_mut() {
+            Some(s) => s.save(reply),
+            None => drop(reply.send(no_show())),
+        },
+        Request::SaveDone => finish_saves(out, session, notices),
         Request::View(reply) => {
             // The UI asks on start (also after a reload), the state comes with it.
             if let Some(s) = session {
@@ -436,18 +487,18 @@ fn handle<S: EventSink>(
         }
         Request::Recover(apply, reply) => {
             let result = match session.as_mut() {
-                Some(s) => s.recover(apply, notices).map(|()| publish(out, session)),
+                Some(s) => {
+                    s.recover(apply, notices);
+                    Ok(publish(out, session))
+                }
                 None => no_show(),
             };
             let _ = reply.send(result);
         }
-        Request::DiscardAutosave(reply) => {
-            let result = match session.as_ref() {
-                Some(s) => s.discard_autosave(),
-                None => Ok(()),
-            };
-            let _ = reply.send(result);
-        }
+        Request::DiscardAutosave(reply) => match session.as_ref() {
+            Some(s) => s.discard_autosave(Some(reply)),
+            None => drop(reply.send(Ok(()))),
+        },
         Request::FlushMidi(reply) => {
             if let Some(s) = session {
                 s.flush_midi(reply);
@@ -480,26 +531,13 @@ fn handle<S: EventSink>(
                 session.as_ref().ok_or_else(|| Error::from(AppError::NoShow)).and_then(Session::save_as_plan),
             );
         }
-        Request::SaveAs { mut prepared, options, reply } => {
-            let warnings = std::mem::take(&mut prepared.warnings);
-            let result = match session.as_mut() {
-                Some(s) => s
-                    .save_as(prepared)
-                    .map(|()| {
-                        s.remember_path();
-                        s.remember_save_as(options);
-                    })
-                    .map(|()| publish(out, session)),
-                None => {
-                    prepared.undo();
-                    no_show()
-                }
-            };
-            if result.is_ok() {
-                notices.extend(warnings);
+        Request::SaveAs { prepared, options, reply } => match session.as_mut() {
+            Some(s) => s.save_as(prepared, options, reply),
+            None => {
+                prepared.undo();
+                let _ = reply.send(no_show());
             }
-            let _ = reply.send(result);
-        }
+        },
         Request::SetShowMode(enabled, reply) => {
             let result = match session.as_mut() {
                 Some(s) => s.set_show_mode(enabled, notices).map(|()| publish(out, session)),
@@ -592,6 +630,19 @@ fn handle<S: EventSink>(
     }
 }
 
+/// Shows what the saves done meanwhile changed and answers them.
+fn finish_saves<S: EventSink>(out: &Out<S>, session: &mut Option<Session>, notices: &mut Vec<Notice>) {
+    let Some(s) = session.as_mut() else { return };
+    let done = s.collect_saves(notices);
+    if done.is_empty() {
+        return;
+    }
+    let revision = publish(out, session);
+    for (reply, result) in done {
+        let _ = reply.send(result.map(|()| revision));
+    }
+}
+
 /// Opens `file` in place of the current show. The UI asked before, so the
 /// old show's unsaved changes (and its autosave) are given up.
 fn replace<S: EventSink>(
@@ -602,10 +653,9 @@ fn replace<S: EventSink>(
     midi_tx: &Sender<Request>,
     notices: &mut Vec<Notice>,
 ) {
-    if let Some(old) = session.take()
-        && let Err(e) = old.discard_autosave()
-    {
-        notices.push(Notice::AutosaveNotDeleted { error: e.to_string().into() });
+    finish_saves(out, session, notices);
+    if let Some(old) = session.take() {
+        old.discard_autosave(None);
     }
     let services = &out.services;
     let mut opened = Session::open(
@@ -670,6 +720,97 @@ fn emit_state<S: EventSink>(out: &Out<S>, state: &RuntimeState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::{self, Registry};
+
+    /// Passes on what the show thread tells the program.
+    struct TestSink {
+        shows: Sender<ShowEvent>,
+        states: Sender<RuntimeState>,
+    }
+
+    impl EventSink for TestSink {
+        fn show(&self, event: ShowEvent) {
+            let _ = self.shows.send(event);
+        }
+        fn state(&self, state: &RuntimeState) {
+            let _ = self.states.send(state.clone());
+        }
+        fn notice(&self, _: Notice) {}
+        fn language(&self, _: &LanguageInfo) {}
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Saving, the question before closing and opening another show, with a disk that does not respond: a GO works
+    /// meanwhile, and nothing of the save is lost.
+    #[test]
+    fn a_save_never_holds_up_a_go() {
+        let dir = std::env::temp_dir().join(format!("jq-backend-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (writer, writes) = Writer::spawn();
+        let services = Services {
+            settings_file: dir.join("settings.json"),
+            peaks: Arc::new(PeakCache::disabled()),
+            writer: writer.clone(),
+            libraries: Arc::new(library::Libraries::bundled()),
+            hub: Hub::default(),
+        };
+        let ((shows_tx, shows), (states_tx, states)) = (mpsc::channel(), mpsc::channel());
+        let sink = TestSink { shows: shows_tx, states: states_tx };
+        let previews = Arc::new(remote::render::Previews::new(dir.join("previews")));
+        let tx = spawn(sink, services, writes, move |backend| {
+            let shared = remote::server::Shared {
+                backend,
+                hub: Hub::default(),
+                registry: Registry::detached(),
+                assets: Arc::new(|_: &str| None),
+                instance: String::new(),
+                language: Arc::new(language::current),
+                previews,
+            };
+            Remote::new(shared, Arc::new(|_| {}))
+        });
+        let backend = Backend::new(tx);
+        let new = |name: &str| {
+            let (reply, answer) = mpsc::channel();
+            let options = Box::new(NewShowOptions { dir: Some(dir.clone()), ..NewShowOptions::default() });
+            backend.send(Request::New { name: name.into(), options, reply }).unwrap();
+            answer
+        };
+        new("One").recv_timeout(PATIENCE).unwrap().unwrap();
+        let wait = || EditOp::AddWait { index: None, group: None };
+        backend.ask_blocking(|reply| Request::Edit(Box::new(wait()), reply), PATIENCE).unwrap();
+        let cue = shows.try_iter().last().unwrap().view.unwrap().show.cues[0].id;
+
+        let release = writer.hold();
+        let ((save, saved), (check, checked)) = (mpsc::channel(), mpsc::channel());
+        backend.send(Request::Save(save)).unwrap();
+        backend.send(Request::CloseCheck(check)).unwrap();
+        backend.send(Request::Action(Action::SetPlayhead(cue))).unwrap();
+        backend.send(Request::Action(Action::Go)).unwrap();
+        while !states.recv_timeout(PATIENCE).unwrap().run.fading.iter().any(|f| f.cue == cue) {}
+        assert!(saved.try_recv().is_err(), "not told before it is on disk");
+        // Closing learns at last that the show is not saved.
+        assert!(checked.recv_timeout(PATIENCE).unwrap().unwrap().dirty);
+        // Another show waits for the save.
+        let second = new("Two");
+        drop(release);
+        saved.recv_timeout(PATIENCE).unwrap().unwrap();
+        let file = ShowFile::load(&dir.join("One/One.jqshow")).unwrap();
+        assert_eq!(file.show.cues.len(), 1);
+        second.recv_timeout(PATIENCE).unwrap().unwrap();
+        let views = shows.try_iter().filter_map(|event| event.view).collect::<Vec<_>>();
+        assert_eq!(views.last().unwrap().name, "Two");
+        assert!(views.iter().any(|view| view.name == "One" && !view.dirty), "shown as saved");
+        // With the disk well again closing asks nothing.
+        let (check, checked) = mpsc::channel();
+        backend.send(Request::CloseCheck(check)).unwrap();
+        assert!(!checked.recv_timeout(PATIENCE).unwrap().unwrap().dirty);
+        drop(backend);
+        writer.flush_all();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn internal_errors_are_reported_at_most_every_interval() {

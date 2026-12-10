@@ -70,8 +70,10 @@ impl Editor {
         self.revision += 1;
     }
 
-    pub fn mark_saved(&mut self) {
-        self.saved = self.show.clone();
+    /// `saved` was written to the show file (the show may have changed since
+    /// it was taken from here).
+    pub fn mark_saved(&mut self, saved: Show) {
+        self.saved = saved;
     }
 
     /// Applies an arbitrary change as one undo step. Linked cues follow
@@ -627,7 +629,7 @@ mod tests {
         e.undo();
         assert!(!e.is_dirty(), "back to the loaded show");
         e.redo();
-        e.mark_saved();
+        e.mark_saved(e.show().clone());
         assert!(!e.is_dirty());
         e.renumber();
         assert!(e.is_dirty());
@@ -641,7 +643,7 @@ mod tests {
     fn changing_a_cue_back_by_hand_is_not_dirty() {
         let mut e = Editor::new(Show::default());
         let a = e.insert(0, sound("a"));
-        e.mark_saved();
+        e.mark_saved(e.show().clone());
         let original = e.show().cue(a).unwrap().clone();
         let mut renamed = original.clone();
         renamed.title = "b".into();

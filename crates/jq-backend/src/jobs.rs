@@ -94,8 +94,8 @@ impl Copy {
     }
 }
 
-/// A finished copy: its target and whether it worked.
-pub type Copied = (PathBuf, Result<(), Detail>);
+/// A finished copy: its target, and what it looks like there or why it failed.
+pub type Copied = (PathBuf, Result<Option<FileStamp>, Detail>);
 
 /// Copies files one after the other. Dropping it stops the copy under way
 /// (nothing half-written is left) and skips the rest.
@@ -124,7 +124,9 @@ impl Copier {
                         progress.store(bytes, Ordering::Relaxed);
                         !stopped.load(Ordering::Relaxed)
                     });
-                    let result = result.map_err(|e| paths::file_detail(from.display(), e.detail()));
+                    let result = result
+                        .map(|_| paths::stamp(&to))
+                        .map_err(|e| paths::file_detail(from.display(), e.detail()));
                     if done.send((to, result)).is_err() {
                         break;
                     }
@@ -212,7 +214,10 @@ mod tests {
         assert_eq!(copy.total, 3 << 20);
         let done = wait(|| copier.poll());
         assert_eq!(done.len(), 1);
-        assert_eq!(done[0], (dir.join("media/a.wav"), Ok(())));
+        let target = dir.join("media/a.wav");
+        let stamp = paths::stamp(&target);
+        assert!(stamp.is_some());
+        assert_eq!(done[0], (target, Ok(stamp)));
         assert_eq!(copy.progress(), 1.0);
         assert_eq!(std::fs::read(dir.join("media/a.wav")).unwrap().len(), 3 << 20);
 

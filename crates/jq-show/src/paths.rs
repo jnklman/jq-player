@@ -238,26 +238,63 @@ pub enum MediaIssue {
     },
 }
 
-/// Checks every media file of every cue below `media_dir`.
-pub fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
-    let mut issues = Vec::new();
+/// How a stored path matches what is on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Found,
+    Missing,
+    /// Found only when ignoring case, with this spelling.
+    CaseMismatch(String),
+}
+
+/// Looks for every stored path of `files` below `media_dir`.
+pub fn check_files<'a>(
+    media_dir: &Path,
+    files: impl IntoIterator<Item = &'a str>,
+) -> HashMap<String, FileState> {
     // Names in each folder, read once: shows keep hundreds of files in one.
     let mut listings = HashMap::new();
+    let mut states = HashMap::new();
+    for file in files {
+        if states.contains_key(file) {
+            continue;
+        }
+        let state = if is_exact_file(media_dir, &resolve(media_dir, file), &mut listings) {
+            FileState::Found
+        } else {
+            find_ignoring_case(media_dir, file).map_or(FileState::Missing, FileState::CaseMismatch)
+        };
+        states.insert(file.to_owned(), state);
+    }
+    states
+}
+
+/// What [`check_files`] found, by cue; a file not looked for yet is no issue.
+pub fn media_issues(show: &Show, states: &HashMap<String, FileState>) -> Vec<MediaIssue> {
+    let mut issues = Vec::new();
     // Groups report through their own cues.
     for cue in show.all().into_iter().filter(|c| !matches!(c.kind, CueKind::Group(_))) {
         for file in cue.media_files() {
-            if is_exact_file(media_dir, &resolve(media_dir, file), &mut listings) {
-                continue;
-            }
-            match find_ignoring_case(media_dir, file) {
-                Some(actual) => {
-                    issues.push(MediaIssue::CaseMismatch { cue: cue.id, stored: file.clone(), actual })
+            match states.get(file) {
+                Some(FileState::Missing) => {
+                    issues.push(MediaIssue::Missing { cue: cue.id, stored: file.clone() })
                 }
-                None => issues.push(MediaIssue::Missing { cue: cue.id, stored: file.clone() }),
+                Some(FileState::CaseMismatch(actual)) => issues.push(MediaIssue::CaseMismatch {
+                    cue: cue.id,
+                    stored: file.clone(),
+                    actual: actual.clone(),
+                }),
+                Some(FileState::Found) | None => {}
             }
         }
     }
     issues
+}
+
+/// Checks every media file of every cue below `media_dir`.
+pub fn check_media(show: &Show, media_dir: &Path) -> Vec<MediaIssue> {
+    let files = show.cues.iter().flat_map(Cue::media_files).map(String::as_str);
+    media_issues(show, &check_files(media_dir, files))
 }
 
 /// True only if the file exists with exactly this spelling (its folders

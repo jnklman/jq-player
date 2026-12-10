@@ -40,6 +40,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- A slow or hanging drive no longer holds up GO while a show is saved or its media files are looked up after an edit.
+  "Save as" is refused if a cue is started before the new show is written.
 - A search for missing files that ends during show mode no longer changes the show; its result is taken over once show
   mode ends.
 - Media on a drive or network share that was missing when the show was opened are found by themselves once it is back.

@@ -1,6 +1,6 @@
 //! One open show: file, editor, runner, audio output and keep-alive.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -12,13 +12,13 @@ use jq_core::midi::{self, MidiDecoder};
 use jq_core::osc::{self, OscListener, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
-    NewShowOptions, Notice, PeakCache, Prewarmer, Runner, SaveAsOptions, SelectionMode, Stamps,
+    NewShowOptions, Notice, PeakCache, Prewarmer, Runner, SaveAsOptions, SelectionMode, Snapshot,
 };
 use jq_engine::Controller;
 use jq_i18n::{Detail, t};
 use jq_media::loudness::Loudness;
 use jq_midi::MidiIn;
-use jq_show::paths::{self, FileStamp, MediaIssue, NameCheck};
+use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck};
 use jq_show::{
     Advance, AdvanceAt, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Editor, GoToCue,
     GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
@@ -639,8 +639,14 @@ pub enum CueProblem {
 
 /// A media file as last read from disk; reading happens in the background.
 struct MediaFile {
-    /// What the file looked like when last seen, so a change is noticed.
-    stamp: Option<FileStamp>,
+    /// What the file looked like when last seen (`Some(None)`: it was
+    /// missing), so a change is noticed; `None` until it has been looked at.
+    stamp: Option<Option<FileStamp>>,
+    /// The stamp is known since then: older looks say nothing about it.
+    since: Option<Instant>,
+    /// Back in the show after a while unwatched: what changed meanwhile is
+    /// read again, but is no news.
+    returned: bool,
     /// Seconds.
     duration: Option<f64>,
     /// Why the file cannot be read, though it is there.
@@ -659,9 +665,11 @@ struct MediaFile {
 
 impl MediaFile {
     /// A file seen for the first time; its length is about to be read.
-    fn new(stamp: Option<FileStamp>, report: bool) -> Self {
+    fn new(report: bool) -> Self {
         Self {
-            stamp,
+            stamp: None,
+            since: None,
+            returned: false,
             duration: None,
             unreadable: None,
             version: 0,
@@ -675,11 +683,25 @@ impl MediaFile {
 
     /// The file changed: it is read again. Returns the version to request.
     fn reread(&mut self, stamp: Option<FileStamp>) -> u32 {
-        self.stamp = stamp;
+        self.stamp = Some(stamp);
         self.probing = true;
         self.requested += 1;
         self.requested
     }
+}
+
+/// A save under way on the writer thread.
+struct Saving {
+    /// Whether the show was written.
+    result: Receiver<Result<(), Error>>,
+    /// The show as given to the writer, and the editor revision it has.
+    file: ShowFile,
+    revision: u64,
+    /// `Session::autosaved` before.
+    autosaved: u64,
+    reply: Reply,
+    /// The show goes on in `file`, made as the options say.
+    save_as: Option<(Prepared, SaveAsOptions)>,
 }
 
 pub struct Session {
@@ -712,8 +734,15 @@ pub struct Session {
     /// at most every [`MEASURED_INTERVAL`].
     measured: (bool, Instant),
     issues: Vec<MediaIssue>,
+    /// Looks at the media folder and the files in the background.
     watcher: MediaWatcher,
-    /// The files the watcher was given last.
+    /// How the files are found, by stored path, as last looked at; a new one
+    /// is not in it until then.
+    states: HashMap<String, FileState>,
+    /// The media folder was there when last looked at.
+    media_dir_exists: bool,
+    /// The media folder and the files the watcher was given last.
+    watched_dir: PathBuf,
     watched: Vec<PathBuf>,
     /// Held in show mode; see [`MediaLock`].
     locks: Vec<MediaLock>,
@@ -722,11 +751,14 @@ pub struct Session {
     recovery: Option<(Show, SystemTime)>,
     /// Editor revision the autosave file matches.
     autosaved: u64,
+    /// Saves under way, in their order.
+    saving: VecDeque<Saving>,
     /// Last editor revision seen and when, for the quiet time.
     seen: (u64, Instant),
     midi: Option<MidiIn>,
     midi_error: Option<Detail>,
-    /// Where the MIDI callback sends messages (the show thread).
+    /// Where the MIDI callback sends messages, and the writer that a save is
+    /// done (the show thread).
     midi_tx: Sender<Request>,
     midi_decoder: MidiDecoder,
     learning: Option<LearnTarget>,
@@ -829,10 +861,14 @@ impl Session {
             measured: (false, Instant::now()),
             issues: Vec::new(),
             watcher,
+            states: HashMap::new(),
+            media_dir_exists: false,
+            watched_dir: PathBuf::new(),
             watched: Vec::new(),
             locks: Vec::new(),
             recovery: None,
             autosaved: 0,
+            saving: VecDeque::new(),
             seen: (0, Instant::now()),
             preview_output: None,
             preview_error: None,
@@ -871,6 +907,11 @@ impl Session {
             notices.push(Notice::AutosaveUnreadable { error: e.to_string().into(), backup });
             None
         });
+        // Looked at here, so what is missing is told with the show.
+        let media_dir = session.file.media_dir();
+        session.media_dir_exists = media_dir.is_dir();
+        let files = session.editor.show().cues.iter().flat_map(Cue::media_files);
+        session.states = paths::check_files(&media_dir, files.map(String::as_str));
         session.refresh_media(true);
         for issue in &session.issues {
             notices.push(match issue {
@@ -946,8 +987,8 @@ impl Session {
             self.watcher.rescan();
         }
         notices.extend(self.watcher.take_warnings());
-        if let Some(stamps) = self.watcher.poll() {
-            changed |= self.files_changed(stamps, notices);
+        if let Some(snapshot) = self.watcher.poll() {
+            changed |= self.files_changed(snapshot, notices);
         }
         changed
     }
@@ -957,7 +998,6 @@ impl Session {
     /// changed ones read again. The result comes in with [`Self::media_tick`].
     pub fn rescan_media(&mut self) {
         self.refresh_media(false);
-        self.watcher.rescan();
     }
 
     /// Makes an existing folder the show's media folder, one undo step.
@@ -984,7 +1024,7 @@ impl Session {
 
         self.editor.change(|show| show.media_root = media_root);
         self.show_changed();
-        self.watcher.rescan();
+        self.media_dir_exists = true;
         Ok(())
     }
 
@@ -995,10 +1035,16 @@ impl Session {
         self.runner.set_show(self.editor.show().clone());
         if self.file.show.media_root != self.editor.show().media_root {
             self.file.show.media_root = self.editor.show().media_root.clone();
-            self.runner.set_media_dir(self.file.media_dir());
-            self.media.clear();
+            self.media_dir_changed();
         }
         self.refresh_media(false);
+    }
+
+    /// The files are in another folder: nothing is known of them yet.
+    fn media_dir_changed(&mut self) {
+        self.runner.set_media_dir(self.file.media_dir());
+        self.media.clear();
+        self.states.clear();
     }
 
     /// Lets background reading (peaks) know whether it must wait. Cheap;
@@ -1014,11 +1060,29 @@ impl Session {
         !self.runner.is_quiet() || self.runner.playhead_cue().is_some_and(|id| !self.runner.is_armed(id))
     }
 
-    fn files_changed(&mut self, stamps: Stamps, notices: &mut Vec<Notice>) -> bool {
-        let playing = self.runner.media_changed(stamps.clone());
-        let changed = self.reread_changed(&stamps);
-        if changed.is_empty() {
+    /// Takes what the watcher saw. Returns true if the show view changed.
+    fn files_changed(&mut self, snapshot: Snapshot, notices: &mut Vec<Notice>) -> bool {
+        // Of the media folder before; one of the new folder follows.
+        if snapshot.media_dir != self.file.media_dir() {
             return false;
+        }
+        let playing = self.runner.media_changed(snapshot.stamps.clone());
+        let changed = self.reread_changed(&snapshot);
+        let mut states = snapshot.states;
+        // What was found out after this look stays.
+        for (stored, _) in self.media.iter().filter(|(_, f)| f.since.is_some_and(|since| since > snapshot.at))
+        {
+            if let Some(state) = self.states.remove(stored) {
+                states.insert(stored.clone(), state);
+            }
+        }
+        self.states = states;
+        let issues = paths::media_issues(self.editor.show(), &self.states);
+        let before = std::mem::replace(&mut self.issues, issues);
+        let dir_changed = self.media_dir_exists != snapshot.dir_exists;
+        self.media_dir_exists = snapshot.dir_exists;
+        if changed.is_empty() {
+            return dir_changed || before != self.issues;
         }
         let show = self.editor.show();
         for id in playing {
@@ -1026,8 +1090,6 @@ impl Session {
                 notices.push(Notice::ChangedWhilePlaying { cue: CueName::of(cue) });
             }
         }
-        let before = std::mem::take(&mut self.issues);
-        self.issues = paths::check_media(show, &self.file.media_dir());
         for file in &changed {
             let missing = |issues: &[MediaIssue]| {
                 issues.iter().any(|i| matches!(i, MediaIssue::Missing { stored, .. } if stored == file))
@@ -1042,21 +1104,31 @@ impl Session {
         true
     }
 
-    /// Has the files read again whose stamp in `stamps` differs from the one
-    /// last seen; returns their stored paths. Timing issues are reported
-    /// once they are read.
-    fn reread_changed(&mut self, stamps: &Stamps) -> Vec<String> {
+    /// Has the files read again whose stamp in `snapshot` differs from the one
+    /// last seen; returns their stored paths, except of those back in the
+    /// show. Timing issues are reported once they are read.
+    fn reread_changed(&mut self, snapshot: &Snapshot) -> Vec<String> {
         let media_dir = self.file.media_dir();
         let mut changed = Vec::new();
         for (stored, file) in &mut self.media {
             let path = paths::resolve(&media_dir, stored);
-            if let Some(&now) = stamps.get(&path)
-                && now != file.stamp
-            {
-                let version = file.reread(now);
-                file.report = true;
-                self.prober.request(stored, path, version);
-                changed.push(stored.clone());
+            let Some(&now) = snapshot.stamps.get(&path) else { continue };
+            if file.since.is_some_and(|since| since > snapshot.at) {
+                continue;
+            }
+            let returned = std::mem::take(&mut file.returned);
+            match file.stamp {
+                // Seen for the first time; it is being read already.
+                None => file.stamp = Some(now),
+                Some(before) if before == now => {}
+                Some(_) => {
+                    let version = file.reread(now);
+                    self.prober.request(stored, path, version);
+                    if !returned {
+                        file.report = true;
+                        changed.push(stored.clone());
+                    }
+                }
             }
         }
         changed.sort();
@@ -1078,8 +1150,13 @@ impl Session {
                 self.prewarmer.request(paths::resolve(&media_dir, &p.stored));
                 file.measuring = true;
             }
+            // Changed between the look and the reading: another look says
+            // what it is now.
+            if file.stamp.is_some_and(|stamp| stamp != p.stamp) {
+                self.watcher.rescan();
+            }
             (file.stamp, file.duration, file.unreadable, file.version, file.probing) =
-                (p.stamp, p.duration, p.unreadable, p.version, false);
+                (Some(p.stamp), p.duration, p.unreadable, p.version, false);
             if std::mem::take(&mut file.report) {
                 report.push(p.stored);
             }
@@ -1165,21 +1242,28 @@ impl Session {
         for (target, result) in done {
             let Some(i) = self.copies.iter().position(|c| c.target == target) else { continue };
             let copy = self.copies.remove(i);
-            if let Err(e) = result {
-                notices.push(Notice::NotCopied { file: copy.stored, error: e });
-                continue;
-            }
-            // Seen as it is now, so the watcher reports no change.
+            let stamp = match result {
+                Ok(stamp) => stamp,
+                Err(e) => {
+                    notices.push(Notice::NotCopied { file: copy.stored, error: e });
+                    continue;
+                }
+            };
+            // Known as it is now, so the watcher reports no change, also not
+            // with a look from before.
             if let Some(file) = self.media.get_mut(&copy.stored) {
-                let version = file.reread(paths::stamp(&target));
+                let version = file.reread(stamp);
+                file.since = Some(Instant::now());
                 self.prober.request(&copy.stored, target.clone(), version);
             }
+            self.states.insert(copy.stored, FileState::Found);
             // It was not there yet when show mode began.
             if self.settings.show_mode {
                 self.lock_files([target], notices);
             }
         }
-        self.issues = paths::check_media(self.editor.show(), &self.file.media_dir());
+        self.issues = paths::media_issues(self.editor.show(), &self.states);
+        self.watcher.rescan();
         self.runner.set_importing(self.importing_paths());
         true
     }
@@ -1276,16 +1360,10 @@ impl Session {
     /// edited and as saved (leaving without saving brings that back), in
     /// its undo and redo history (undo brings a deleted cue back), on the
     /// clipboard and in an undecided recovery. Copies under way are hidden
-    /// files and their cues exist already. Refused in show mode and for a
-    /// media folder holding the show file.
+    /// files and their cues exist already. Refused in show mode.
     pub fn used_media(&self) -> Result<UsedMedia, Error> {
         if self.settings.show_mode {
             return Err(AppError::ShowModeLocked.into());
-        }
-        let media = self.file.media_dir();
-        let real = |p: &Path| real_path(p).unwrap_or_else(|_| p.to_path_buf());
-        if real(self.file.dir()).starts_with(real(&media)) {
-            return Err(AppError::MediaDirHasShow.into());
         }
         let shows = self
             .editor
@@ -1294,7 +1372,7 @@ impl Session {
             .chain(self.recovery.as_ref().map(|(s, _)| s));
         Ok(UsedMedia {
             files: media_in(shows, &self.clipboard),
-            media_dir: media,
+            media_dir: self.file.media_dir(),
             show_file: self.file.path.clone(),
         })
     }
@@ -1362,24 +1440,105 @@ impl Session {
         }
     }
 
-    /// Saves the show and waits until it is on disk. It runs on the writer
-    /// thread, after an autosave still queued, so that one cannot land after
-    /// the autosave is removed here.
-    pub fn save(&mut self) -> Result<(), Error> {
+    /// Saves the show as it is now, in the background: nothing here waits for
+    /// the disk. It runs on the writer thread, after an autosave still
+    /// queued, so that one cannot land after the autosave is removed here.
+    /// `reply` gets a failure as soon as it happens and "saved" once
+    /// [`Self::collect_saves`] has taken the result.
+    pub fn save(&mut self, reply: Reply) {
         let file = ShowFile { path: self.file.path.clone(), show: self.editor.show().clone() };
-        let remove_autosave = self.recovery.is_none();
-        let (saved, removed) = self.writer.wait(move || {
-            let saved = file.save().map_err(Error::from);
+        self.write_show(file, reply, None);
+        // The save takes care of the autosave.
+        self.autosaved = self.editor.revision();
+    }
+
+    /// Queues writing `file` (the show as it is now).
+    fn write_show(&mut self, file: ShowFile, reply: Reply, save_as: Option<(Prepared, SaveAsOptions)>) {
+        let (tx, result) = mpsc::channel();
+        let remove_autosave = self.recovery.is_none() && save_as.is_none();
+        let prepared = save_as.as_ref().map(|(prepared, _)| prepared.clone());
+        let (written, answer, done) = (file.clone(), reply.clone(), self.midi_tx.clone());
+        self.writer.submit(None, move || {
+            let saved = written.save().map_err(Error::from);
             let removed = match (&saved, remove_autosave) {
-                (Ok(()), true) => file.remove_autosave().map_err(Error::from),
+                (Ok(()), true) => written.remove_autosave().map_err(Error::from),
                 _ => Ok(()),
             };
-            (saved.map(|()| file), removed)
-        })?;
-        self.file = saved?;
-        self.editor.mark_saved();
-        self.autosaved = self.editor.revision();
-        removed
+            if let (Err(_), Some(prepared)) = (&saved, &prepared) {
+                prepared.undo();
+            }
+            // Told from here, so a failure arrives even if the session has ended.
+            let failure = saved.as_ref().err().or(removed.as_ref().err()).cloned();
+            let failed = failure.is_some();
+            if let Some(error) = failure {
+                let _ = answer.send(Err(error));
+            }
+            if tx.send(saved).is_err() && !failed {
+                let _ = answer.send(Ok(0));
+            }
+            let _ = done.send(Request::SaveDone);
+            Ok(())
+        });
+        self.saving.push_back(Saving {
+            result,
+            file,
+            revision: self.editor.revision(),
+            autosaved: self.autosaved,
+            reply,
+            save_as,
+        });
+    }
+
+    /// A save is under way.
+    pub fn is_saving(&self) -> bool {
+        !self.saving.is_empty()
+    }
+
+    /// "Save as" is under way: where the next save goes is not settled yet.
+    pub fn is_saving_as(&self) -> bool {
+        self.saving.iter().any(|saving| saving.save_as.is_some())
+    }
+
+    /// Takes the saves done meanwhile: what was written is the saved show
+    /// now, whatever was edited since stays unsaved. Returns whom to tell
+    /// that it worked, or why going on in the new place did not; a failed
+    /// write has been told already.
+    pub fn collect_saves(&mut self, notices: &mut Vec<Notice>) -> Vec<(Reply, Result<(), Error>)> {
+        let mut done = Vec::new();
+        while let Some(first) = self.saving.front() {
+            let result = match first.result.try_recv() {
+                Ok(result) => result.map_err(|_| None),
+                Err(TryRecvError::Empty) => break,
+                // Its job panicked, so it told nobody.
+                Err(TryRecvError::Disconnected) => Err(Some(AppError::WriterPanicked.into())),
+            };
+            let Some(Saving { file, revision, autosaved, reply, save_as, .. }) = self.saving.pop_front()
+            else {
+                break;
+            };
+            let result = match (result, save_as) {
+                (Ok(()), None) => {
+                    self.editor.mark_saved(file.show.clone());
+                    self.file = file;
+                    // Where the files are now, also if that has changed since.
+                    self.file.show.media_root = self.editor.show().media_root.clone();
+                    Ok(())
+                }
+                (Ok(()), Some((prepared, options))) => {
+                    self.go_on_as(file, revision, prepared, options, notices)
+                }
+                (Err(error), save_as) => {
+                    // The autosave is as it was before, and due again.
+                    if save_as.is_none() && self.autosaved == revision {
+                        self.autosaved = autosaved;
+                    }
+                    let Some(error) = error else { continue };
+                    Err(error)
+                }
+            };
+            done.push((reply, result));
+        }
+        done
     }
 
     /// The show file without its show, for removing its autosave.
@@ -1389,10 +1548,19 @@ impl Session {
     }
 
     /// Removes the autosave on the writer thread, after a write of it still
-    /// queued, and waits for the result.
-    fn remove_autosave(&self) -> Result<(), Error> {
+    /// queued; a failure goes to `reply`, or is a notice without one.
+    fn remove_autosave(&self, reply: Option<Reply<()>>) {
         let (_, file) = self.autosave_target();
-        self.writer.wait(move || file.remove_autosave().map_err(Error::from))?
+        self.writer.submit(None, move || {
+            let removed = file.remove_autosave();
+            match reply {
+                Some(reply) => {
+                    let _ = reply.send(removed.map_err(Error::from));
+                    Ok(())
+                }
+                None => removed.map_err(|e| Notice::AutosaveNotDeleted { error: e.to_string().into() }),
+            }
+        });
     }
 
     /// Writes the autosave once edits have been quiet for a moment. Edits are
@@ -1425,8 +1593,8 @@ impl Session {
 
     /// Restores (one undo step) or discards the autosave found on opening.
     /// Allowed in show mode too: it is a deliberate decision after a crash.
-    pub fn recover(&mut self, apply: bool, notices: &mut Vec<Notice>) -> Result<(), Error> {
-        let Some((mut show, _)) = self.recovery.take() else { return Ok(()) };
+    pub fn recover(&mut self, apply: bool, notices: &mut Vec<Notice>) {
+        let Some((mut show, _)) = self.recovery.take() else { return };
         if apply {
             limits_in_range(&mut show, notices);
             self.editor.change(|s| *s = show);
@@ -1434,18 +1602,19 @@ impl Session {
             self.update_lock(notices);
             self.enforce_show_mode_lock(notices);
         } else {
-            self.remove_autosave()?;
+            self.remove_autosave(None);
         }
-        Ok(())
     }
 
     /// The operator left without saving: the autosave is no longer wanted.
-    /// An undecided recovery is kept for the next opening.
-    pub fn discard_autosave(&self) -> Result<(), Error> {
-        if self.recovery.is_some() {
-            return Ok(());
+    /// An undecided recovery is kept for the next opening. `reply` is
+    /// answered once it is gone.
+    pub fn discard_autosave(&self, reply: Option<Reply<()>>) {
+        if self.recovery.is_none() {
+            self.remove_autosave(reply);
+        } else if let Some(reply) = reply {
+            let _ = reply.send(Ok(()));
         }
-        self.remove_autosave()
     }
 
     /// Applies and saves machine settings. A changed audio device is opened
@@ -1734,35 +1903,61 @@ impl Session {
     }
 
     /// Saves the show in the place `prepared` for it (media already copied if
-    /// wanted) and goes on there, as a show of its own: with a new id, under
-    /// which this machine's settings for the old one (output channels, OSC
-    /// addresses) are copied. The old show stays as last saved; its
-    /// autosave goes, its changes are in the new show. Refused if files were
-    /// copied and the show has started using another one meanwhile (the new
-    /// media folder would lack it). On failure what was prepared is removed
-    /// again.
-    pub fn save_as(&mut self, prepared: Prepared) -> Result<(), Error> {
-        let result = self.check_save_as().and_then(|()| {
-            if let Some(copied) = &prepared.copied {
-                let copied: HashSet<&String> = copied.iter().collect();
-                if media_in(self.editor.history(), &self.clipboard).iter().any(|f| !copied.contains(f)) {
-                    return Err(AppError::SaveAsChanged.into());
-                }
-            }
-            let path = prepared.path.clone();
-            let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
-            let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
-            let file = ShowFile { path, show: Show { id, name, media_root, ..self.editor.show().clone() } };
-            file.save().map_err(Error::from)?;
-            Ok(file)
-        });
-        let file = match result {
-            Ok(file) => file,
-            Err(e) => {
+    /// wanted), as a show of its own with a new id, in the background like
+    /// [`Self::save`]; once that is done [`Self::collect_saves`] goes on
+    /// there. Refused if files were copied and the show has started using
+    /// another one meanwhile (the new media folder would lack it). On failure
+    /// what was prepared is removed again.
+    pub fn save_as(&mut self, prepared: Prepared, options: SaveAsOptions, reply: Reply) {
+        if let Err(e) = self.check_prepared(&prepared) {
+            self.writer.submit(None, move || {
                 prepared.undo();
-                return Err(e);
+                let _ = reply.send(Err(e));
+                Ok(())
+            });
+            return;
+        }
+        let path = prepared.path.clone();
+        let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
+        let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
+        let file = ShowFile { path, show: Show { id, name, media_root, ..self.editor.show().clone() } };
+        self.write_show(file, reply, Some((prepared, options)));
+    }
+
+    /// Whether the show can go on in the place `prepared` for it.
+    fn check_prepared(&self, prepared: &Prepared) -> Result<(), Error> {
+        self.check_save_as()?;
+        if let Some(copied) = &prepared.copied {
+            let copied: HashSet<&String> = copied.iter().collect();
+            if media_in(self.editor.history(), &self.clipboard).iter().any(|f| !copied.contains(f)) {
+                return Err(AppError::SaveAsChanged.into());
             }
-        };
+        }
+        Ok(())
+    }
+
+    /// Goes on as the show written to `file` from the show at `revision`.
+    /// This machine's settings for the old one (output channels, OSC
+    /// addresses) are copied under its id. The old show stays as last saved;
+    /// its autosave goes, its changes are in the new show or still unsaved
+    /// there. If the show cannot go on there any more (a cue was started
+    /// while it was written), the new show is removed again.
+    fn go_on_as(
+        &mut self,
+        file: ShowFile,
+        revision: u64,
+        mut prepared: Prepared,
+        options: SaveAsOptions,
+        notices: &mut Vec<Notice>,
+    ) -> Result<(), Error> {
+        if let Err(e) = self.check_prepared(&prepared) {
+            self.writer.submit(None, move || {
+                let _ = std::fs::remove_file(&file.path);
+                prepared.undo();
+                Ok(())
+            });
+            return Err(e);
+        }
         // Lost, the old autosave would only offer changes saved here. Queued
         // after a write of it that may still be waiting.
         let (key, old) = self.autosave_target();
@@ -1772,17 +1967,21 @@ impl Session {
         });
         self.file = file;
         let (id, show_name) = (self.file.show.id, self.file.show.name.clone());
+        let media_root = self.file.show.media_root.clone();
         self.editor.change_history(|s| {
             s.id = id;
             s.name = show_name.clone();
-            s.media_root = prepared.media_root.clone();
+            s.media_root = media_root.clone();
         });
         self.save_settings();
-        self.editor.mark_saved();
-        self.autosaved = self.editor.revision();
-        self.runner.set_media_dir(self.file.media_dir());
-        self.media.clear();
+        self.editor.mark_saved(self.file.show.clone());
+        // What was edited since gets an autosave next to the new file.
+        self.autosaved = revision;
+        self.media_dir_changed();
         self.refresh_media(false);
+        self.remember_path();
+        self.remember_save_as(options);
+        notices.append(&mut prepared.warnings);
         Ok(())
     }
 
@@ -2545,12 +2744,11 @@ impl Session {
     pub fn view(&self) -> ShowView {
         let show = self.editor.show();
         let cue_info = show.all().into_iter().filter_map(|c| Some((c.id, self.cue_info(c)?))).collect();
-        let media_dir = self.file.media_dir();
         ShowView {
             path: self.file.path.clone(),
             name: show.name.clone(),
-            media_dir_exists: media_dir.is_dir(),
-            media_dir,
+            media_dir_exists: self.media_dir_exists,
+            media_dir: self.file.media_dir(),
             show: show.clone(),
             dirty: self.editor.is_dirty(),
             can_undo: self.editor.can_undo(),
@@ -2807,37 +3005,34 @@ impl Session {
         Some(loudness.offset(self.editor.show().loudness_target, NORMALIZE_CEILING))
     }
 
-    /// Re-checks files, has the lengths of files not seen yet read (with
-    /// `report`, their timing issues reported then) and has the watcher
-    /// follow the show's files.
+    /// Has the lengths of files not seen yet read (with `report`, their timing
+    /// issues reported then) and the watcher look at the show's files, all in
+    /// the background: what is missing or changed comes in with
+    /// [`Self::media_tick`].
     fn refresh_media(&mut self, report: bool) {
         let media = self.file.media_dir();
-        self.issues = paths::check_media(self.editor.show(), &media);
-        let mut watched = Vec::new();
+        self.issues = paths::media_issues(self.editor.show(), &self.states);
+        let (mut files, mut watched) = (Vec::new(), Vec::new());
         for file in self.editor.show().cues.iter().flat_map(Cue::media_files) {
             let path = paths::resolve(&media, file);
             match self.media.get_mut(file) {
                 None => {
-                    self.media.insert(file.clone(), MediaFile::new(paths::stamp(&path), report));
+                    self.media.insert(file.clone(), MediaFile::new(report));
                     self.prober.request(file, path.clone(), 0);
                 }
-                // Back in the show after a while unwatched: it may have changed.
-                Some(m) if self.watched.binary_search(&path).is_err() => {
-                    let now = paths::stamp(&path);
-                    if now != m.stamp {
-                        let version = m.reread(now);
-                        self.prober.request(file, path.clone(), version);
-                    }
-                }
+                Some(m) if self.watched.binary_search(&path).is_err() => m.returned = true,
                 Some(_) => {}
             }
+            files.push(file.clone());
             watched.push(path);
         }
         watched.sort();
         watched.dedup();
-        if watched != self.watched {
-            self.watcher.watch(watched.clone());
-            self.watched = watched;
+        if watched != self.watched || media != self.watched_dir {
+            self.watcher.watch(media.clone(), files);
+            (self.watched, self.watched_dir) = (watched, media);
+        } else {
+            self.watcher.rescan();
         }
     }
 
@@ -3820,6 +4015,41 @@ mod tests {
         )
     }
 
+    /// Lets the saves under way end; `answer` is what the operator is told.
+    fn saved(
+        session: &mut Session,
+        writer: &Writer,
+        answer: &Receiver<Result<u64, Error>>,
+    ) -> Result<(), Error> {
+        writer.flush_all();
+        for (reply, result) in session.collect_saves(&mut Vec::new()) {
+            let _ = reply.send(result.map(|()| 1));
+        }
+        answer.try_recv().expect("an answer").map(|_| ())
+    }
+
+    fn save(session: &mut Session, writer: &Writer) -> Result<(), Error> {
+        let (reply, answer) = mpsc::channel();
+        session.save(reply);
+        saved(session, writer, &answer)
+    }
+
+    fn save_as(session: &mut Session, writer: &Writer, prepared: Prepared) -> Result<(), Error> {
+        let (reply, answer) = mpsc::channel();
+        session.save_as(prepared, SaveAsOptions::default(), reply);
+        saved(session, writer, &answer)
+    }
+
+    /// Collects background work until `done` (or too long).
+    fn tick_until(session: &mut Session, notices: &mut Vec<Notice>, done: impl Fn(&Session) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(session) {
+            assert!(Instant::now() < deadline, "nothing happened: {notices:?}");
+            session.media_tick(notices);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Makes an edit and lets the autosave queue it.
     fn edit_and_autosave(session: &mut Session, name: &str) {
         session.rename(name).unwrap();
@@ -3932,7 +4162,7 @@ mod tests {
         // So are those of a restored autosave.
         session.recovery = Some((show(3.0, 3.0), SystemTime::now()));
         let mut notices = Vec::new();
-        session.recover(true, &mut notices).unwrap();
+        session.recover(true, &mut notices);
         let limits = LevelLimits { max_db: 3.0, min_db: -3.0 };
         assert_eq!(session.editor.show().level_limits, limits);
         assert!(matches!(notices[..], [Notice::LevelLimitsCorrected { min_db: -3.0, max_db: 3.0 }]));
@@ -3962,7 +4192,7 @@ mod tests {
             copied: None,
             warnings: Vec::new(),
         };
-        session.save_as(prepared).unwrap();
+        save_as(&mut session, &writer, prepared).unwrap();
         let new = session.editor.show().id;
         assert_ne!(new, old);
         assert_eq!(ShowFile::load(&dir.join("Copy.jqshow")).unwrap().show.id, new);
@@ -4003,13 +4233,13 @@ mod tests {
             warnings: Vec::new(),
         };
         session.settings.show_mode = true;
-        assert!(session.save_as(prepared()).is_err());
+        assert!(save_as(&mut session, &writer, prepared()).is_err());
         assert!(!target.join("media").exists());
         assert!(target.join("notes.txt").is_file());
 
         session.settings.show_mode = false;
         std::fs::create_dir(target.join("media")).unwrap();
-        session.save_as(prepared()).unwrap();
+        save_as(&mut session, &writer, prepared()).unwrap();
         assert_eq!(session.file.path, target.join("Copy.jqshow"));
         assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Copy");
         assert!(target.join("notes.txt").is_file());
@@ -4140,21 +4370,20 @@ mod tests {
         let release = writer.hold();
         edit_and_autosave(&mut session, "Neu");
         assert!(!autosave.exists(), "queued, not written yet");
-        let releasing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            drop(release);
-        });
-        // Waits behind the autosave, then removes it.
-        session.save().unwrap();
-        releasing.join().unwrap();
+        // Queued behind the autosave, which it removes.
+        let (reply, answer) = mpsc::channel();
+        session.save(reply);
+        drop(release);
+        saved(&mut session, &writer, &answer).unwrap();
         assert!(!autosave.exists(), "the older autosave did not land after the save");
         assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Neu");
         assert!(!session.close_check(Instant::now()).dirty);
 
         // Leaving without saving removes an autosave still queued as well.
         edit_and_autosave(&mut session, "Verworfen");
-        session.discard_autosave().unwrap();
-        writer.flush_all();
+        let (reply, gone) = mpsc::channel();
+        session.discard_autosave(Some(reply));
+        gone.recv().unwrap().unwrap();
         assert!(!autosave.exists());
 
         // Reopening reads back what is still queued: the autosave is offered.
@@ -4166,6 +4395,166 @@ mod tests {
         assert_eq!(reopened.recovery.as_ref().map(|(show, _)| show.name.as_str()), Some("Absturz"));
         assert!(notices.try_iter().next().is_none());
         drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn edits_while_a_save_is_under_way_stay_unsaved() {
+        let dir = tempdir("save-edit");
+        let (writer, notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let autosave = session.file.autosave_path();
+        let release = writer.hold();
+        session.rename("Saved").unwrap();
+        let (reply, answer) = mpsc::channel();
+        session.save(reply);
+        assert!(session.collect_saves(&mut Vec::new()).is_empty() && answer.try_recv().is_err());
+        assert!(session.editor.is_dirty(), "not saved before it is on disk");
+        // Edited, and autosaved behind the save.
+        edit_and_autosave(&mut session, "Newer");
+        drop(release);
+        saved(&mut session, &writer, &answer).unwrap();
+        assert!(session.editor.is_dirty());
+        assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Saved");
+        let kept = std::fs::read_to_string(&autosave).unwrap();
+        assert!(kept.contains("Newer"), "the save did not take the newer autosave with it: {kept}");
+        // Back to what was written: nothing is unsaved.
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert!(!session.editor.is_dirty());
+
+        // Two saves in a row end in their order.
+        let release = writer.hold();
+        let ((first, one), (second, two)) = (mpsc::channel(), mpsc::channel());
+        session.rename("First").unwrap();
+        session.save(first);
+        session.rename("Second").unwrap();
+        session.save(second);
+        drop(release);
+        saved(&mut session, &writer, &one).unwrap();
+        two.try_recv().unwrap().unwrap();
+        assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Second");
+        assert!(!session.editor.is_dirty() && !autosave.exists() && !session.is_saving());
+        assert!(notices.try_iter().next().is_none());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_is_told_and_autosaved() {
+        let dir = tempdir("save-failed");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let (path, autosave) = (session.file.path.clone(), session.file.autosave_path());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        session.rename("Unsaved").unwrap();
+        assert!(matches!(save(&mut session, &writer), Err(Error::Show(ShowError::FileIo { .. }))));
+        assert!(session.editor.is_dirty());
+        let now = Instant::now();
+        session.autosave_tick(now);
+        session.autosave_tick(now + AUTOSAVE_DELAY * 2);
+        writer.flush_all();
+        assert!(std::fs::read_to_string(&autosave).unwrap().contains("Unsaved"));
+
+        // Told also if the show is left meanwhile.
+        let release = writer.hold();
+        let (reply, answer) = mpsc::channel();
+        session.save(reply);
+        drop(session);
+        drop(release);
+        assert!(answer.recv().unwrap().is_err());
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A cue started while the new show is written goes on in the old one: the media folder cannot change under it.
+    #[test]
+    fn a_go_during_save_as_is_not_held_up_and_the_old_show_stays() {
+        let dir = tempdir("save-as-go");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let wait = add_wait(&mut session);
+        add_wait(&mut session);
+        let target = dir.join("Copy");
+        let prepared = || {
+            std::fs::create_dir_all(&target).unwrap();
+            Prepared {
+                path: target.join("Copy.jqshow"),
+                media_root: "media".into(),
+                created: Some(target.clone()),
+                copied: None,
+                warnings: Vec::new(),
+            }
+        };
+        let release = writer.hold();
+        let (reply, answer) = mpsc::channel();
+        session.save_as(prepared(), SaveAsOptions::default(), reply);
+        assert!(session.is_saving_as());
+        session.runner.handle(jq_core::Action::SetPlayhead(wait), Instant::now());
+        session.runner.handle(jq_core::Action::Go, Instant::now());
+        drop(release);
+        let result = saved(&mut session, &writer, &answer);
+        assert!(matches!(result, Err(Error::App(AppError::SaveAsBusyCue))), "{result:?}");
+        writer.flush_all();
+        assert_eq!(session.file.path, dir.join("Show.jqshow"));
+        assert!(!target.exists() && session.editor.is_dirty() && !session.is_saving());
+
+        // Edits made meanwhile are unsaved in the new show.
+        session.runner.handle(jq_core::Action::Panic, Instant::now());
+        session.runner.tick(Instant::now() + Duration::from_secs(60));
+        let release = writer.hold();
+        let (reply, answer) = mpsc::channel();
+        session.save_as(prepared(), SaveAsOptions::default(), reply);
+        add_wait(&mut session);
+        drop(release);
+        saved(&mut session, &writer, &answer).unwrap();
+        assert_eq!(session.file.path, target.join("Copy.jqshow"));
+        assert_eq!(ShowFile::load(&session.file.path).unwrap().show.cues.len(), 2);
+        assert!(session.editor.is_dirty());
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert!(!session.editor.is_dirty());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_edits_change_about_files_is_looked_up_in_the_background() {
+        let dir = tempdir("background-check");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let media = dir.join("media");
+        std::fs::write(media.join("Wind.wav"), b"x").unwrap();
+        let mut ids = Vec::new();
+        for file in ["Wind.wav", "gone.wav"] {
+            let cue = Cue::new(CueKind::Sound(SoundCue::new(file)));
+            ids.push(cue.id);
+            session.editor.change(|show| show.cues.push(cue));
+        }
+        let mut notices = Vec::new();
+        session.show_changed();
+        let missing = |session: &Session| {
+            let view = session.view();
+            ids.iter().filter(|id| view.cue_info[id].missing).copied().collect::<Vec<_>>()
+        };
+        assert!(missing(&session).is_empty(), "not looked yet");
+        tick_until(&mut session, &mut notices, |s| !missing(s).is_empty());
+        assert_eq!(missing(&session), [ids[1]]);
+        tick_until(&mut session, &mut notices, |s| s.media.values().all(|m| !m.probing));
+        assert!(notices.is_empty(), "an edit is no change on disk: {notices:?}");
+
+        // The folder going away and coming back.
+        assert!(session.view().media_dir_exists);
+        std::fs::remove_dir_all(&media).unwrap();
+        tick_until(&mut session, &mut notices, |s| !s.view().media_dir_exists && missing(s).len() == 2);
+        assert!(notices.contains(&Notice::FileNowMissing { file: "Wind.wav".into() }), "{notices:?}");
+        std::fs::create_dir(&media).unwrap();
+        std::fs::write(media.join("Wind.wav"), b"x").unwrap();
+        tick_until(&mut session, &mut notices, |s| s.view().media_dir_exists && missing(s) == [ids[1]]);
+        assert!(notices.contains(&Notice::FileBack { file: "Wind.wav".into() }), "{notices:?}");
+        drop(session);
+        writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4187,7 +4576,7 @@ mod tests {
         drop(session);
 
         let mut session = open_session(&dir, &writer);
-        session.recover(true, &mut Vec::new()).unwrap();
+        session.recover(true, &mut Vec::new());
         assert_eq!(session.media_dir(), sounds);
         assert!(session.issues.is_empty(), "its file is there: {:?}", session.issues);
         let cue = session.editor.show().cues[0].id;
@@ -4207,12 +4596,12 @@ mod tests {
         let cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
         let id = cue.id;
         session.editor.change(|show| show.cues.push(cue));
-        session.save().unwrap();
+        save(&mut session, &writer).unwrap();
         edit(&mut session, EditOp::Delete { ids: vec![id] }).unwrap();
         let path = session.file.path.clone();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(session.save().is_err());
+        assert!(save(&mut session, &writer).is_err());
         assert_eq!(session.file.show.cues.len(), 1, "as last saved");
         assert!(session.editor.is_dirty());
         drop(session);
@@ -4726,9 +5115,9 @@ mod tests {
         let (kept, deleted) = (sound("bleibt.wav"), sound("geloescht.wav"));
         let id = deleted.id;
         let mut editor = Editor::new(Show { cues: vec![kept, deleted], ..Show::default() });
-        editor.mark_saved();
+        editor.mark_saved(editor.show().clone());
         editor.delete(&[id]);
-        editor.mark_saved();
+        editor.mark_saved(editor.show().clone());
         // Deleted and saved: only undo can bring it back, so its file stays.
         assert_eq!(media_in(editor.history(), &[]), ["bleibt.wav", "geloescht.wav"]);
         editor.undo();
@@ -5371,7 +5760,7 @@ mod tests {
         let mut session = open_session(&dir, &writer);
         let id = add_preset(&mut session, "dca-mute", &[("n", 4.0)], &mut Vec::new());
         let made = session.editor.show().clone();
-        session.save().unwrap();
+        save(&mut session, &writer).unwrap();
         drop(session);
         // Another machine: no libraries at all.
         let mut elsewhere = open_session_with(&dir, &writer, Libraries::none(), &mut Vec::new());

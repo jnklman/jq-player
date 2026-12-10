@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use jq_show::paths::{self, FileStamp};
+use jq_show::paths::{self, FileStamp, FileState};
 use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -26,6 +26,19 @@ use crate::settings::WatchMode;
 
 /// Current stamp of every watched file; `None` = missing.
 pub type Stamps = Arc<HashMap<PathBuf, Option<FileStamp>>>;
+
+/// The watched folder and files as last looked at.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    /// When the look began: what is known from later is newer.
+    pub at: Instant,
+    pub media_dir: PathBuf,
+    /// The media folder is there.
+    pub dir_exists: bool,
+    pub stamps: Stamps,
+    /// How the files are found, by stored path.
+    pub states: HashMap<String, FileState>,
+}
 
 /// File events come in bursts (a file being written); the files are looked
 /// at once the burst is this quiet …
@@ -37,7 +50,8 @@ const SETTLE_LONGEST: Duration = Duration::from_secs(1);
 const DIR_PASSES: usize = 10;
 
 enum Msg {
-    Files(Vec<PathBuf>),
+    /// The media folder and the stored paths of the files.
+    Files(PathBuf, Vec<String>),
     Mode(WatchMode),
     Rescan,
     /// The watcher was dropped. The thread holds a sender itself (for the
@@ -49,7 +63,7 @@ enum Msg {
 
 pub struct MediaWatcher {
     msgs: Sender<Msg>,
-    snapshots: Receiver<Stamps>,
+    snapshots: Receiver<Snapshot>,
     warnings: Receiver<Notice>,
 }
 
@@ -72,6 +86,8 @@ impl MediaWatcher {
                     interval,
                     mode,
                     system: None,
+                    media_dir: None,
+                    stored: Vec::new(),
                     files: Vec::new(),
                     dirs: HashMap::new(),
                     missing: Vec::new(),
@@ -84,9 +100,10 @@ impl MediaWatcher {
         Self { msgs: msg_tx, snapshots: snap_rx, warnings: warn_rx }
     }
 
-    /// Replaces the watched files; they are looked at right away.
-    pub fn watch(&self, files: Vec<PathBuf>) {
-        let _ = self.msgs.send(Msg::Files(files));
+    /// Watches the files stored as `files` in `media_dir`, and the folder
+    /// itself, instead of those before; they are looked at right away.
+    pub fn watch(&self, media_dir: PathBuf, files: Vec<String>) {
+        let _ = self.msgs.send(Msg::Files(media_dir, files));
     }
 
     pub fn set_mode(&self, mode: WatchMode) {
@@ -101,7 +118,7 @@ impl MediaWatcher {
 
     /// The latest snapshot if anything changed since the last call (or the
     /// watched files were replaced, or a rescan was asked for).
-    pub fn poll(&self) -> Option<Stamps> {
+    pub fn poll(&self) -> Option<Snapshot> {
         self.snapshots.try_iter().last()
     }
 
@@ -133,12 +150,16 @@ struct Thread {
     msgs: Receiver<Msg>,
     /// Handed to the system's watcher, which sends its events here.
     events: Sender<Msg>,
-    snapshots: Sender<Stamps>,
+    snapshots: Sender<Snapshot>,
     warnings: Sender<Notice>,
     interval: Duration,
     mode: WatchMode,
     /// `None` while polling (by choice or because it failed).
     system: Option<RecommendedWatcher>,
+    /// `None` until there is something to watch.
+    media_dir: Option<PathBuf>,
+    /// The files as stored, and where they are.
+    stored: Vec<String>,
     files: Vec<PathBuf>,
     /// Watched folders and what they were when the watch began; a folder
     /// replaced since must be watched anew.
@@ -146,7 +167,8 @@ struct Thread {
     /// Folders of files that are not there: looked for every `interval`, as
     /// a drive or share coming back raises no event.
     missing: Vec<PathBuf>,
-    last: Option<Stamps>,
+    /// The stamps last seen, and whether the media folder was there.
+    last: Option<(Stamps, bool)>,
 }
 
 impl Thread {
@@ -194,10 +216,11 @@ impl Thread {
 
     fn take(&mut self, msg: Msg, pending: &mut Pending) {
         match msg {
-            Msg::Files(mut files) => {
-                files.sort();
-                files.dedup();
-                self.files = files;
+            Msg::Files(media_dir, stored) => {
+                self.files = stored.iter().map(|file| paths::resolve(&media_dir, file)).collect();
+                self.files.sort();
+                self.files.dedup();
+                (self.media_dir, self.stored) = (Some(media_dir), stored);
                 self.last = None;
                 (pending.look, pending.force, pending.dirs) = (true, true, true);
             }
@@ -246,7 +269,7 @@ impl Thread {
     fn concerns(&self, event: &notify::Event) -> bool {
         event.need_rescan()
             || event.paths.is_empty()
-            || event.paths.iter().any(|p| self.files.iter().any(|f| f.starts_with(p)))
+            || event.paths.iter().any(|p| self.files.iter().chain(&self.media_dir).any(|f| f.starts_with(p)))
     }
 
     /// Starts or stops the system's watcher to match the mode.
@@ -296,7 +319,7 @@ impl Thread {
         }
     }
 
-    /// Watches the folders holding the files (or, while one is missing, the
+    /// Watches the media folder and those holding the files (or, while one is missing, the
     /// nearest folder above it, to notice it coming back). A folder, not
     /// the file itself: a file replaced by renaming keeps no watch.
     fn update_dirs(&mut self) {
@@ -313,7 +336,8 @@ impl Thread {
 
     /// One pass of [`Self::update_dirs`]; whether it changed anything.
     fn update_dirs_once(&mut self) -> notify::Result<bool> {
-        let parents: HashSet<&Path> = self.files.iter().filter_map(|f| f.parent()).collect();
+        let parents: HashSet<&Path> =
+            self.files.iter().filter_map(|f| f.parent()).chain(self.media_dir.as_deref()).collect();
         self.missing.clear();
         let mut wanted: HashMap<PathBuf, DirId> = HashMap::new();
         for dir in parents {
@@ -349,16 +373,20 @@ impl Thread {
         Ok(changed)
     }
 
-    /// Stats the files and sends a snapshot if it differs from the last one
-    /// (or `force`). False once nobody listens any more.
+    /// Stats the files and the media folder and sends a snapshot if anything
+    /// differs from the last one (or `force`). False once nobody listens any
+    /// more.
     fn look(&mut self, force: bool) -> bool {
+        let Some(media_dir) = self.media_dir.clone() else { return true };
+        let (at, dir_exists) = (Instant::now(), media_dir.is_dir());
         let now: HashMap<_, _> = self.files.iter().map(|p| (p.clone(), paths::stamp(p))).collect();
-        if !force && self.last.as_deref() == Some(&now) {
+        if !force && self.last.as_ref().is_some_and(|(last, there)| **last == now && *there == dir_exists) {
             return true;
         }
-        let now = Arc::new(now);
-        self.last = Some(now.clone());
-        self.snapshots.send(now).is_ok()
+        let stamps = Arc::new(now);
+        self.last = Some((stamps.clone(), dir_exists));
+        let states = paths::check_files(&media_dir, self.stored.iter().map(String::as_str));
+        self.snapshots.send(Snapshot { at, media_dir, dir_exists, stamps, states }).is_ok()
     }
 }
 
@@ -407,6 +435,16 @@ mod tests {
     use super::*;
 
     fn next(w: &MediaWatcher) -> Stamps {
+        next_snapshot(w).stamps
+    }
+
+    /// Watches the one file `path` in its folder.
+    fn watch(w: &MediaWatcher, path: &Path) {
+        let file = path.file_name().unwrap().to_str().unwrap();
+        w.watch(path.parent().unwrap().to_owned(), vec![file.to_owned()]);
+    }
+
+    fn next_snapshot(w: &MediaWatcher) -> Snapshot {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(s) = w.poll() {
@@ -430,7 +468,7 @@ mod tests {
         let path = dir.join("a.wav");
         // Never polls by accident while watching events.
         let w = MediaWatcher::new(mode, Duration::from_millis(10));
-        w.watch(vec![path.clone()]);
+        watch(&w, &path);
         assert_eq!(next(&w)[&path], None);
 
         std::fs::write(&path, b"one").unwrap();
@@ -472,6 +510,7 @@ mod tests {
     fn dropping_the_watcher_ends_its_thread() {
         for mode in [WatchMode::Events, WatchMode::Poll] {
             let w = MediaWatcher::new(mode, Duration::from_millis(10));
+            watch(&w, Path::new("a.wav"));
             next(&w);
             let msgs = w.msgs.clone();
             drop(w);
@@ -488,7 +527,7 @@ mod tests {
         let sub = dir.join("sub");
         let path = sub.join("a.wav");
         let w = MediaWatcher::new(WatchMode::Events, Duration::from_secs(3600));
-        w.watch(vec![path.clone()]);
+        watch(&w, &path);
         assert_eq!(next(&w)[&path], None, "folder missing");
 
         std::fs::create_dir(&sub).unwrap();
@@ -513,7 +552,7 @@ mod tests {
         let path = dir.join("media").join("a.wav");
         assert!(existing_dir(&path).is_none());
         let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
-        w.watch(vec![path.clone()]);
+        watch(&w, &path);
         assert_eq!(next(&w)[&path], None);
 
         std::fs::create_dir_all(dir.join("media")).unwrap();
@@ -531,6 +570,31 @@ mod tests {
     }
 
     #[test]
+    fn tells_how_files_are_spelled_and_whether_the_media_folder_is_there() {
+        let dir = tempdir("states");
+        let media = dir.join("media");
+        std::fs::create_dir(&media).unwrap();
+        std::fs::write(media.join("Wind.wav"), b"x").unwrap();
+        let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
+        w.watch(media.clone(), ["Wind.wav", "wind.wav", "gone.wav"].map(String::from).to_vec());
+        let seen = next_snapshot(&w);
+        assert_eq!((seen.dir_exists, &seen.media_dir), (true, &media));
+        assert_eq!(seen.states["Wind.wav"], FileState::Found);
+        assert_eq!(seen.states["wind.wav"], FileState::CaseMismatch("Wind.wav".into()));
+        assert_eq!(seen.states["gone.wav"], FileState::Missing);
+
+        // The folder itself counts, also without files.
+        w.watch(media.clone(), Vec::new());
+        assert!(next_snapshot(&w).dir_exists);
+        std::fs::remove_dir_all(&media).unwrap();
+        assert!(!next_snapshot(&w).dir_exists);
+        std::fs::create_dir(&media).unwrap();
+        assert!(next_snapshot(&w).dir_exists);
+        assert!(w.take_warnings().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_folder_replaced_at_once_is_watched_again() {
         let dir = tempdir("replaced");
         let sub = dir.join("sub");
@@ -538,7 +602,7 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         std::fs::write(&path, b"one").unwrap();
         let w = MediaWatcher::new(WatchMode::Events, Duration::from_secs(3600));
-        w.watch(vec![path.clone()]);
+        watch(&w, &path);
         assert!(next(&w)[&path].is_some());
 
         // Deleted and made again before the watcher looks.
@@ -560,7 +624,7 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         std::fs::write(&path, b"one").unwrap();
         let w = MediaWatcher::new(WatchMode::Events, Duration::from_secs(3600));
-        w.watch(vec![path.clone()]);
+        watch(&w, &path);
         assert!(next(&w)[&path].is_some());
 
         std::fs::rename(&sub, dir.join("old")).unwrap();
@@ -586,7 +650,7 @@ mod tests {
         // Of the watcher as a whole, and of a folder that is still there.
         for (n, paths) in [&[][..], &[dir.as_path()][..]].into_iter().enumerate() {
             let w = MediaWatcher::new(WatchMode::Events, Duration::from_millis(10));
-            w.watch(vec![path.clone()]);
+            watch(&w, &path);
             next(&w);
             w.msgs.send(fail(paths)).unwrap();
             std::thread::sleep(SETTLE * 4);
@@ -603,7 +667,7 @@ mod tests {
         let dir = tempdir("mode");
         let path = dir.join("a.wav");
         let w = MediaWatcher::new(WatchMode::Poll, Duration::from_millis(10));
-        w.watch(vec![path.clone()]);
+        watch(&w, &path);
         assert_eq!(next(&w)[&path], None);
         w.set_mode(WatchMode::Events);
         std::thread::sleep(SETTLE * 3);
