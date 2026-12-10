@@ -1,7 +1,7 @@
 //! The playhead cue: the cue at the playhead, read-only and in full. Unlike the transport and the cue list nothing here
 //! is cut off, so long titles, script references and detail texts can be read during the show: they wrap, and the panel
-//! scrolls. The detail text shows its formatting ([`rich_text`]). The texts can be selected and copied, with
-//! gpui-base's window-wide text selection.
+//! scrolls (back to the top for another cue). The detail text shows its formatting ([`rich_text`]). The texts can be
+//! selected and copied, with gpui-base's window-wide text selection.
 //!
 //! [`rich_text`]: crate::rich_text
 
@@ -11,8 +11,8 @@ use std::time::Instant;
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Div, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, Stateful, TestSupportExt,
-    Window, div, font, px, rgb,
+    Context, Div, Entity, FontWeight, MouseButton, Point, ScrollHandle, SharedString, Stateful,
+    TestSupportExt, Window, div, font, px, rgb,
 };
 use jq_show::CueId;
 
@@ -60,6 +60,8 @@ impl Shown {
 
 pub struct PlayheadCue {
     store: Entity<Store>,
+    /// The cue shown, which the scroll position is for.
+    cue: Option<CueId>,
     scroll: ScrollHandle,
     /// When the scrollbar shows.
     bar: HoverBar,
@@ -67,8 +69,17 @@ pub struct PlayheadCue {
 
 impl PlayheadCue {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        Self { store, scroll: ScrollHandle::new(), bar: HoverBar::default() }
+        cx.observe(&store, |this, store, cx| {
+            let playhead = store.read(cx).state.playhead;
+            if playhead != this.cue {
+                this.cue = playhead;
+                this.scroll.set_offset(Point::default());
+            }
+            cx.notify();
+        })
+        .detach();
+        let cue = store.read(cx).state.playhead;
+        Self { store, cue, scroll: ScrollHandle::new(), bar: HoverBar::default() }
     }
 }
 
@@ -276,5 +287,40 @@ mod tests {
             cx.notify();
         });
         assert_eq!(present(cx, ids), [true, false, true, false]);
+    }
+
+    /// The next cue is read from its top; what else the show does leaves the scroll position alone.
+    #[gpui_kit::test]
+    fn another_cue_scrolls_to_the_top(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let long = |number: &str| {
+            let mut long = cue(number, "Long");
+            long.notes = "line\n".repeat(200);
+            long
+        };
+        let model = show(vec![long("1"), long("2")]);
+        let ids = [model.cues()[0].id, model.cues()[1].id];
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        store.update(cx, |store, _| store.state.playhead = Some(ids[0]));
+        let window = cx.add_window({
+            let store = store.clone();
+            |_, cx| PlayheadCue::new(store, cx)
+        });
+        let scrolled = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            window.update(cx, |panel, _, _| f32::from(panel.scroll.offset().y)).unwrap()
+        };
+        assert_eq!(scrolled(cx), 0.0);
+        window
+            .update(cx, |panel, _, _| panel.scroll.set_offset(gpui_kit::point(px(0.0), px(-300.0))))
+            .unwrap();
+        store.update(cx, |_, cx| cx.notify());
+        assert_eq!(scrolled(cx), -300.0);
+        store.update(cx, |store, cx| {
+            store.state.playhead = Some(ids[1]);
+            cx.notify();
+        });
+        assert_eq!(scrolled(cx), 0.0);
     }
 }
