@@ -172,12 +172,19 @@ pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
         CueKind::Sound(_) => vec![Start, After, AfterFadeIn, End, BeforeFadeOut, BeforeEnd],
         CueKind::Playlist(_) => vec![Start, After, AfterFadeIn, End, BeforeEnd],
         CueKind::Group(_) => vec![Start, After, End],
-        CueKind::Wait(_) | CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Reset(_) => {
+        CueKind::Wait(_) | CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => {
             vec![Start, After, End, BeforeEnd]
         }
         CueKind::ExitLoop(_) => vec![Start, After, LoopExit],
         _ => vec![Start, After],
     }
+}
+
+/// The point the inspector shows as chosen: the stored one, or how the cue's type reads it where it does not offer
+/// that (a new cue's "end", for one that is over as soon as it fires).
+pub fn shown_point(cue: &Cue) -> AdvanceAt {
+    let at = cue.advance.at;
+    if advance_points(cue).contains(&AdvanceKind::of(at)) { at } else { effective_at(cue) }
 }
 
 /// A point of `kind`, keeping the seconds of `from` where both have some.
@@ -256,6 +263,7 @@ pub fn effective_at(cue: &Cue) -> AdvanceAt {
             | CueKind::Wait(_)
             | CueKind::Volume(_)
             | CueKind::Pan(_)
+            | CueKind::Rate(_)
             | CueKind::Reset(_) => at,
             _ => AdvanceAt::End,
         },
@@ -331,6 +339,38 @@ mod tests {
         let mut music = sound();
         music.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
         assert_eq!(advance_badge(effective_at(&music)), "\u{2212}2 s");
+    }
+
+    /// Whatever is stored, the inspector's list has an entry for it.
+    #[test]
+    fn every_type_shows_a_point_it_offers() {
+        use jq_show::ControlKind;
+        let points = [
+            AdvanceAt::default(),
+            AdvanceAt::AfterFadeIn,
+            AdvanceAt::BeforeFadeOut,
+            AdvanceAt::BeforeEnd { secs: 2.0 },
+            AdvanceAt::LoopExit { of: None },
+        ];
+        let mut cues = vec![
+            sound(),
+            Cue::new(CueKind::Wait(WaitCue { duration: 1.0 })),
+            Cue::new(CueKind::Midi(jq_show::MidiCue { messages: Vec::new() })),
+        ];
+        let controls = [ControlKind::Rate, ControlKind::ExitLoop, ControlKind::Pause];
+        cues.extend(
+            controls.map(|kind| Cue::new(CueKind::control(kind, jq_show::Targets::Cues(Vec::new())))),
+        );
+        for cue in &mut cues {
+            for at in points {
+                cue.advance = Advance::new(at);
+                let shown = AdvanceKind::of(shown_point(cue));
+                assert!(advance_points(cue).contains(&shown), "{}: {at:?}", cue.kind.type_name());
+            }
+        }
+        let rate = &mut cues[3];
+        rate.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
+        assert_eq!(effective_at(rate), rate.advance.at, "it takes its time, as a volume cue");
     }
 
     #[test]

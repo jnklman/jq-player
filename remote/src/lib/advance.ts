@@ -27,7 +27,10 @@ export function effectiveAt(cue: Cue): AdvanceAt {
       if (at.at === 'before_fade_out') {
         return cue.type === 'sound' && cue.end_fade && cue.fade_out > 0 ? at : { at: 'end' };
       }
-      if (at.at === 'before_end' && !['sound', 'playlist', 'wait', 'volume', 'pan', 'reset'].includes(cue.type)) {
+      if (
+        at.at === 'before_end' &&
+        !['sound', 'playlist', 'wait', 'volume', 'pan', 'rate', 'reset'].includes(cue.type)
+      ) {
         return { at: 'end' };
       }
       return at;

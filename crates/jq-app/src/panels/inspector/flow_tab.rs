@@ -9,7 +9,7 @@ use super::rows::{
     FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
 };
 use crate::control::previous_of;
-use crate::cue::{AdvanceKind, advance_at, advance_points, effective_at, loop_cues};
+use crate::cue::{AdvanceKind, advance_at, advance_points, effective_at, loop_cues, shown_point};
 use crate::i18n::t;
 use crate::model::{CueInfo, ShowModel};
 use crate::options::repeat_options;
@@ -123,8 +123,8 @@ fn then_group(
     let points: Vec<AdvanceKind> = cues.first().map(advance_points).unwrap_or_default();
     let points: Vec<AdvanceKind> =
         points.into_iter().filter(|kind| cues.iter().all(|cue| advance_points(cue).contains(kind))).collect();
-    let kind = edit.value(|cue| AdvanceKind::of(cue.advance.at)).shown();
-    let secs = edit.value(|cue| secs_of(cue.advance.at)).shown().flatten();
+    let kind = edit.value(|cue| AdvanceKind::of(shown_point(cue))).shown();
+    let secs = edit.value(|cue| secs_of(shown_point(cue))).shown().flatten();
     let label: SharedString = t!("flow.point").into();
     let choices = points.iter().map(|&point| Choice::new(point, point.label())).collect();
     let point = select_or(
@@ -183,7 +183,7 @@ fn then_group(
     // A point the cue type reads otherwise (after the fade-in without one).
     let read_as = edit.single().filter(|cue| cue.advance.start_next).and_then(|cue| {
         let effective = AdvanceKind::of(effective_at(cue));
-        (effective != AdvanceKind::of(cue.advance.at))
+        (effective != AdvanceKind::of(shown_point(cue)))
             .then(|| hint(t!("flow.read_as", point = effective.label())))
     });
     let point_row = FieldRow::new(label).own(true).sub().child(line).children(explain).children(read_as);

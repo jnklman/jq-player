@@ -10,6 +10,8 @@ different in the app, not how the code changed). The Release workflow turns
 "Unreleased" into the new version's section (see scripts/changelog.mjs).
 -->
 
+- Cues that are over as soon as they fire (MIDI, OSC, jumps, …), and rate cues, no longer show an empty choice for when
+  the next cue starts after "start following cue" is switched on, and rate cues offer their end for it.
 ## Unreleased
 
 ### Added
