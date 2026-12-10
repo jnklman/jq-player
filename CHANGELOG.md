@@ -176,6 +176,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Screen readers read a cue's number along with its title in the cue list.
 - Enter in the "Go to" field while it is empty no longer marks it as an error.
 - The playhead panel shows the next cue from its top, also when the text of the one before was scrolled down.
+- In the waveform dialog, the scrollbar stays visible, and its keys work, while it has the keyboard focus, also when the
+  pointer leaves the waveform.
 
 ## 0.6.0 – 2026-12-09
 

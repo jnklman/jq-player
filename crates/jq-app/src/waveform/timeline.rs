@@ -5,8 +5,8 @@
 //! The timeline keeps its own scroll offset and draws everything in the view's coordinates: the peaks one column per
 //! device pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. A column always
 //! covers the same stretch of the file and the picture moves by whole device pixels, so scrolling shifts it without
-//! changing it (it would flicker otherwise). Its scrollbar is drawn by hand: a thumb on the hover scrollbar, dragged
-//! or moved with the keys when focused.
+//! changing it (it would flicker otherwise). Its scrollbar is drawn by hand: a thumb shown under the pointer, dragged,
+//! or moved with the keys while focused (and then shown too).
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -769,7 +769,9 @@ impl Render for Timeline {
         });
 
         let scrollbar = (self.scroll_range() > 0.0
-            && (self.hovered || matches!(self.press, Some(Press::Thumb(..)))))
+            && (self.hovered
+                || matches!(self.press, Some(Press::Thumb(..)))
+                || self.scrollbar.is_focused(window)))
         .then(|| {
             let range = self.scroll_range();
             let thumb = div()
@@ -921,6 +923,8 @@ pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     /// Scrolled by any fraction of a pixel, the columns only move: each keeps its height.
@@ -1012,6 +1016,41 @@ mod tests {
             assert_eq!(drawn, laid_out, "drawn again with the new width");
             assert!((left - 0.75).abs() < 1e-3, "{width}: {left}");
         }
+    }
+
+    /// The scrollbar goes with the pointer, but stays while the keys scroll it.
+    #[gpui_kit::test]
+    fn the_scrollbar_stays_while_focused(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Host(cx.new(Timeline::new), px(400.0)));
+        let timeline = window.read_with(cx, |host, _| host.0.clone()).unwrap();
+        let frame = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("timeline-scrollbar").is_some()
+            })
+            .unwrap()
+        };
+        timeline.update(cx, |timeline, cx| {
+            timeline.show(shown(false), cx);
+            let peaks = Stretch { from: 0.0, to: 100.0, peaks: vec![0.5; 8000] };
+            let file = timeline.shown.clone().unwrap().file;
+            Peaks::put(Path::new(""), &file, 0, timeline.buckets, Load::Ready(Arc::new(peaks)), cx);
+        });
+        frame(cx);
+        timeline.update(cx, |timeline, cx| {
+            timeline.zoom = 4.0;
+            cx.notify();
+        });
+        assert!(!frame(cx), "no pointer, no focus");
+        window.update(cx, |_, window, cx| window.focus(&timeline.read(cx).scrollbar.clone(), cx)).unwrap();
+        assert!(frame(cx));
+        cx.update_window(window.into(), |_, window, cx| window.press("right", cx)).unwrap();
+        assert_eq!(timeline.read_with(cx, |timeline, _| timeline.scroll_left), 40.0);
+        assert!(frame(cx));
+        window.update(cx, |_, window, cx| window.blur(cx)).unwrap();
+        assert!(!frame(cx));
     }
 
     /// Locked or given another file in the middle of a drag, the handle is let go and nothing is sent.
