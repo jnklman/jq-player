@@ -432,6 +432,12 @@ impl Controller {
 
     /// Leaves the voice's next loop; with `all` every loop after it as well.
     /// With `stop` the voice ends at the exit after `STOP_FADE`.
+    ///
+    /// A voice played through a stretcher (pitch apart from the rate) is heard
+    /// about 140 ms after the file is read, and an exit acts on what is read:
+    /// [`LoopExit::Immediate`] is heard that much later (varispeed: 64 file
+    /// frames). [`LoopExit::AtLoopEnd`] and [`LoopExit::AtNextMark`] are heard
+    /// at their place, but come too late for it when sent that shortly before.
     pub fn exit_loop(
         &mut self,
         id: VoiceId,
@@ -478,7 +484,9 @@ impl Controller {
         self.send(Command::SetDuck { id, gain, frames, curve })
     }
 
-    /// Moves a voice to `frame` (clamped to its end), crossfading.
+    /// Moves a voice to `frame` (clamped to its end), crossfading. Heard as
+    /// late as an immediate exit (see [`Controller::exit_loop`]) while the voice
+    /// plays through a stretcher; on a paused voice at once.
     pub fn seek(&mut self, id: VoiceId, frame: usize, crossfade_frames: u32) -> Result<(), EngineError> {
         self.send(Command::Seek { id, frame, crossfade_frames, rearm: false })
     }

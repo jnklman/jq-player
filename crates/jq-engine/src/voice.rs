@@ -106,7 +106,8 @@ pub enum LoopExit {
     /// At the next mark inside the loop, jump to the loop end (crossfading);
     /// without a mark ahead, like [`LoopExit::AtLoopEnd`].
     AtNextMark { crossfade_frames: u32 },
-    /// Jump from the current position to the loop end right away, crossfading.
+    /// Jump from the current position to the loop end right away, crossfading
+    /// (heard later through a stretcher, see [`crate::Controller::exit_loop`]).
     Immediate { crossfade_frames: u32 },
 }
 

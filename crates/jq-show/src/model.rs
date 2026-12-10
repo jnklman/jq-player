@@ -1595,7 +1595,8 @@ pub enum DevampMode {
     LoopEnd,
     /// Leave at the next mark inside the vamp (e.g. a bar start).
     NextMark,
-    /// Short crossfade to the exit right away (emergency, missed cue).
+    /// Short crossfade to the exit right away (emergency, missed cue); heard
+    /// about 140 ms later while the pitch is kept apart from the rate.
     Immediate,
 }
 

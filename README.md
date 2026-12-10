@@ -59,7 +59,7 @@ in English and German.
 
 | Type | Function |
 |---|---|
-| **Sound** | One file: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. |
+| **Sound** | One file: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
 | **Group** | Nested cues, all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |

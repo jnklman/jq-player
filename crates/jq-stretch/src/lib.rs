@@ -78,7 +78,8 @@ impl Stretcher {
     }
 
     /// Input and output latency together: how far the output lags behind the
-    /// input at a time ratio of 1.
+    /// input at a time ratio of 1 (about 140 ms). What changes in the input, such
+    /// as a jump, is heard that much later.
     pub fn latency(&self) -> usize {
         self.input_latency() + self.output_latency()
     }
