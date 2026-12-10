@@ -54,6 +54,7 @@ different in the app, not how the code changed). The Release workflow turns
   as a reset) took over or the sounds have ended. What follows it still starts at the planned time.
 - The target "previous entry in the list" of control cues is now called "previous cue with sound", which is what it
   always meant: the nearest sound, playlist or group with one before the cue, not just any entry.
+- On the web remote, the preview button is switched off while previews are not possible because a cue runs.
 - Stopping a running volume, pan, rate or reset cue ends it and holds the level, balance or speed where it is;
   before, the change went on to its end. A fade-out stopped this way leaves the sound playing at the level reached.
 - Stopping or fading out the only cue still running in a group no longer starts the cue after the group. A stop or

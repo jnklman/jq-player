@@ -247,7 +247,7 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
         gaps[].cue gaps[].remaining gaps[].next.index gaps[].next.count gaps[].paused
         following[].cue following[].after following[].root following[].paused following[].remaining
         stopwatches[].id stopwatches[].elapsed stopwatches[].remaining stopwatches[].running
-        imports[].cue imports[].progress",
+        imports[].cue imports[].progress preview_busy",
     );
     assert_eq!(sent["active"][0]["level_db"], Value::Null, "silence");
     assert_eq!(

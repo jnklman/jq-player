@@ -174,6 +174,21 @@ describe('local preview', () => {
   });
 });
 
+describe('local preview while cues run', () => {
+  it('rests as long as the host refuses it', async () => {
+    const cues = [sound('a', { number: '1', title: 'Rain' })];
+    await loadShow(view(cues), runtime({ active: [active('a')], preview_busy: true }));
+    as('view', { preview: true });
+    const { user } = await renderUi(RemoteCueList);
+    await user.click(screen.getByRole('option'));
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled();
+
+    backend.state(runtime({ active: [active('a')] }));
+    await settle();
+    expect(screen.getByRole('button', { name: 'Preview' }), 'the host lets it while cues run').toBeEnabled();
+  });
+});
+
 describe('remote keys', () => {
   it('sends the global actions by the host bindings, only while the device operates', async () => {
     await showLoaded();

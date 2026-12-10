@@ -6,6 +6,7 @@
   import Play from '~icons/ph/play-fill';
   import Warning from '~icons/ph/warning-bold';
   import { Button } from '$lib/components/ui/button';
+  import { Tooltip } from '$lib/components/ui/tooltip';
 
   import PanelFrame from './components/layout/PanelFrame.svelte';
   import { api, type Cue, type CueId } from './lib/api';
@@ -37,6 +38,8 @@
 
   const mayPreview = $derived(ui.remote?.preview ?? false);
   const previewable = $derived(pickedCue?.type === 'sound' && !isPlaceholder(pickedCue));
+  /** Refused now: a cue runs (as the host's settings say). */
+  const previewBusy = $derived(ui.runtime?.preview_busy ?? false);
   /** The cue being previewed here and its WAV. */
   let listening = $state<{ cue: CueId; id: string; url: string; duration: number } | null>(null);
   let asking = $state(false);
@@ -189,9 +192,20 @@
         {pickedCue.title || t('group.untitled')}
       </span>
       {#if mayPreview && previewable}
-        <Button size="sm" variant="outline" disabled={asking || !ui.remote?.connected} onclick={listen}>
-          <Headphones class="size-3.5" />{t('remote.listen')}
-        </Button>
+        <Tooltip tip={previewBusy ? t('error.remote_preview_busy') : null}>
+          {#snippet child({ props })}
+            <span {...props}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={asking || previewBusy || !ui.remote?.connected}
+                onclick={listen}
+              >
+                <Headphones class="size-3.5" />{t('remote.listen')}
+              </Button>
+            </span>
+          {/snippet}
+        </Tooltip>
       {/if}
       {#if operates}
         <Button size="sm" disabled={!canControl()} onclick={setNext}>{t('remote.set_next')}</Button>

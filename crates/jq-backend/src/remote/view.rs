@@ -365,6 +365,8 @@ pub struct State<'a> {
     stopwatches: &'a [StopwatchState],
     /// The sound cues whose file is being copied.
     imports: Vec<Import>,
+    /// No preview on the device now: cues run.
+    preview_busy: bool,
 }
 
 #[derive(Serialize)]
@@ -429,6 +431,7 @@ impl<'a> State<'a> {
         Self {
             playhead: run.playhead,
             playhead_armed: state.playhead_armed,
+            preview_busy: state.preview_busy,
             go_rejected: run.go_rejected,
             any_paused: run.any_paused,
             active: run.active.iter().map(Active::of).collect(),

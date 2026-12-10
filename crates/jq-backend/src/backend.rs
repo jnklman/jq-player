@@ -203,6 +203,8 @@ pub struct RuntimeState {
     pub imports: Vec<ImportState>,
     /// A search for missing files (relink) is under way.
     pub searching: bool,
+    /// A remote device's preview is refused now, as cues run ([`Session::preview_busy`]).
+    pub preview_busy: bool,
 }
 
 /// The show view with its number, so a window can tell which of two views is
@@ -701,7 +703,13 @@ fn replace<S: EventSink>(
 fn runtime_state(s: &Session, now: Instant) -> RuntimeState {
     let run = s.runner.state(now);
     let playhead_armed = run.playhead.is_none_or(|id| s.runner.is_armed(id));
-    RuntimeState { run, playhead_armed, imports: s.imports(), searching: s.searching() }
+    RuntimeState {
+        run,
+        playhead_armed,
+        imports: s.imports(),
+        searching: s.searching(),
+        preview_busy: s.preview_busy(),
+    }
 }
 
 /// Number of the last show view sent (0: none yet). Only the show thread

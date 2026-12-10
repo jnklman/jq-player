@@ -1858,11 +1858,16 @@ impl Session {
     /// server renders itself, and whether cues run (it then renders gently);
     /// refused while cues run if the settings say so.
     pub fn remote_preview(&self, id: CueId) -> Result<(jq_core::PreviewSound, bool), Error> {
-        let busy = !self.runner.is_idle();
-        if self.settings.remote.preview_idle_only && busy {
+        if self.preview_busy() {
             return Err(AppError::RemotePreviewBusy.into());
         }
-        Ok((self.runner.preview_sound(id)?, busy))
+        Ok((self.runner.preview_sound(id)?, !self.runner.is_idle()))
+    }
+
+    /// Cues run and the settings let remote devices preview only while none
+    /// does.
+    pub fn preview_busy(&self) -> bool {
+        self.settings.remote.preview_idle_only && !self.runner.is_idle()
     }
 
     /// Queues the settings for writing; the show thread never waits for the

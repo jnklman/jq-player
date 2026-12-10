@@ -802,6 +802,8 @@ export interface RuntimeState {
   following: FollowState[];
   /** Sound cues whose file is being copied into the media folder, 0…1. */
   imports: { cue: CueId; progress: number }[];
+  /** `localPreview` is refused now: cues run and the host lets devices preview only while none does. */
+  preview_busy: boolean;
   /** The show's stopwatches in its order, in whole seconds as shown (so the state changes only once a second while
    * one runs): `elapsed` since the last reset (rounded down), `remaining` a countdown's time left (rounded up, 0 for
    * the second it runs out, negative in overtime; null for one counting up). */
