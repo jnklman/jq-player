@@ -29,12 +29,10 @@ fn app_error_text(error: &AppError) -> String {
     match error {
         A::NoShow => t!("error.no_show"),
         A::NoReply => t!("error.no_reply"),
-        A::BackendLocked => t!("error.backend_locked"),
         A::ThreadEnded => t!("error.thread_ended"),
         A::WriterPanicked => t!("notice.writer_panicked"),
         A::PeakCacheNotCleared { error } => t!("error.peak_cache_not_cleared", error = error),
         A::MediaDirNotFound { path } => t!("error.media_dir_not_found", path = path),
-        A::FileManagerFailed { error } => t!("error.file_manager_failed", error = error),
         A::LibraryFile { path, error } => {
             t!("error.library_file", path = path, error = library_error_text(error))
         }
@@ -155,12 +153,10 @@ fn app_error_text(error: &AppError) -> String {
         A::UpdateInstallFailed { error } => t!("error.update_install_failed", error = detail_text(error)),
         A::UpdateBusy => t!("error.update_busy"),
         A::UpdateLocked => t!("error.update_locked"),
-        A::UpdateInstalling => t!("error.update_installing"),
         A::UpdateUnsaved => t!("error.update_unsaved"),
         A::UpdateNonePending => t!("error.update_none_pending"),
         A::UpdateWritesPending => t!("error.update_writes_pending"),
         A::UpdatePortable => t!("error.update_portable"),
-        A::UpdateRpm => t!("error.update_rpm"),
         A::UpdateNotBundled => t!("error.update_not_bundled"),
     }
 }
@@ -347,7 +343,6 @@ pub fn library_error_text(error: &LibraryError) -> String {
             t!("library_error.template", preset = preset, problem = problem)
         }
         L::Cue { preset, problem } => cue_problem_text(preset, problem),
-        L::PresetNotFound { .. } => t!("error.preset_not_found"),
         L::NoName => t!("library_error.no_name"),
         L::NoTitle { preset } => t!("library_error.no_title", preset = preset),
         L::Draft { .. } => t!("library_error.draft"),

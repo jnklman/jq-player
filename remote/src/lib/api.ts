@@ -623,12 +623,10 @@ export type CommandError =
   // The app and its show thread
   | { kind: 'no_show' }
   | { kind: 'no_reply' }
-  | { kind: 'backend_locked' }
   | { kind: 'thread_ended' }
   | { kind: 'writer_panicked' }
   | { kind: 'peak_cache_not_cleared'; error: string }
   | { kind: 'media_dir_not_found'; path: string }
-  | { kind: 'file_manager_failed'; error: string }
   // Cue libraries
   | { kind: 'library_file'; path: string; error: LibraryError }
   | { kind: 'library_io'; path: string; error: string }
@@ -732,12 +730,10 @@ export type CommandError =
   | { kind: 'update_install_failed'; error: Detail }
   | { kind: 'update_busy' }
   | { kind: 'update_locked' }
-  | { kind: 'update_installing' }
   | { kind: 'update_unsaved' }
   | { kind: 'update_none_pending' }
   | { kind: 'update_writes_pending' }
   | { kind: 'update_portable' }
-  | { kind: 'update_rpm' }
   | { kind: 'update_not_bundled' }
   // Show edits and show files
   | { kind: 'cue_not_found' }
@@ -1033,7 +1029,6 @@ export type LibraryError =
   | { kind: 'param'; preset: string; param: string; problem: ParamProblem }
   | { kind: 'template'; preset: string; error: TemplateError }
   | { kind: 'cue'; preset: string; problem: PresetCueProblem }
-  | { kind: 'preset_not_found'; preset: string }
   /** The library has no name in any language. */
   | { kind: 'no_name' }
   /** A preset has no title in any language. */

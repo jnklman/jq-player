@@ -41,7 +41,6 @@ pub enum AppError {
     // The app and its show thread
     NoShow,
     NoReply,
-    BackendLocked,
     ThreadEnded,
     WriterPanicked,
     PeakCacheNotCleared {
@@ -49,9 +48,6 @@ pub enum AppError {
     },
     MediaDirNotFound {
         path: String,
-    },
-    FileManagerFailed {
-        error: String,
     },
 
     // Cue libraries
@@ -240,12 +236,10 @@ pub enum AppError {
     },
     UpdateBusy,
     UpdateLocked,
-    UpdateInstalling,
     UpdateUnsaved,
     UpdateNonePending,
     UpdateWritesPending,
     UpdatePortable,
-    UpdateRpm,
     UpdateNotBundled,
 }
 

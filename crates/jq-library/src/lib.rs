@@ -65,9 +65,6 @@ pub enum LibraryError {
         preset: String,
         problem: CueProblem,
     },
-    PresetNotFound {
-        preset: String,
-    },
     /// The library has no name in any language.
     NoName,
     /// Saving a cue as a preset: the draft does not fit the cue.

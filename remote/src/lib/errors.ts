@@ -33,8 +33,6 @@ function commandErrorText(e: CommandError): string {
       return t('error.no_show');
     case 'no_reply':
       return t('error.no_reply');
-    case 'backend_locked':
-      return t('error.backend_locked');
     case 'thread_ended':
       return t('error.thread_ended');
     case 'writer_panicked':
@@ -43,8 +41,6 @@ function commandErrorText(e: CommandError): string {
       return t('error.peak_cache_not_cleared', { error: e.error });
     case 'media_dir_not_found':
       return t('error.media_dir_not_found', { path: e.path });
-    case 'file_manager_failed':
-      return t('error.file_manager_failed', { error: e.error });
     case 'library_file':
       return t('error.library_file', { path: e.path, error: libraryErrorText(e.error) });
     case 'library_io':
@@ -226,8 +222,6 @@ function commandErrorText(e: CommandError): string {
       return t('error.update_busy');
     case 'update_locked':
       return t('error.update_locked');
-    case 'update_installing':
-      return t('error.update_installing');
     case 'update_unsaved':
       return t('error.update_unsaved');
     case 'update_none_pending':
@@ -236,8 +230,6 @@ function commandErrorText(e: CommandError): string {
       return t('error.update_writes_pending');
     case 'update_portable':
       return t('error.update_portable');
-    case 'update_rpm':
-      return t('error.update_rpm');
     case 'update_not_bundled':
       return t('error.update_not_bundled');
     case 'cue_not_found':
@@ -438,8 +430,6 @@ export function libraryErrorText(e: LibraryError): string {
       });
     case 'cue':
       return cueProblemText(e.preset, e.problem);
-    case 'preset_not_found':
-      return t('error.preset_not_found');
     case 'no_name':
       return t('library_error.no_name');
     case 'no_title':
