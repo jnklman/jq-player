@@ -112,8 +112,6 @@ pub enum Action {
     RestartCue(CueId),
     /// Leaves the innermost loop or vamp of one cue at its end.
     ExitLoopCue(CueId),
-    /// Brings one cue's level and pan back to its own at once.
-    ResetCue(CueId),
     /// The hotkey or MIDI control of a cue was released: fires its second
     /// trigger if it has [`jq_show::Cue::release_trigger`].
     ReleaseCue(CueId),
@@ -1160,9 +1158,6 @@ impl Runner {
             }
             Action::ExitLoopCue(id) => {
                 self.exit_loops(&self.with_descendants(id), ExitLoop::default());
-            }
-            Action::ResetCue(id) => {
-                self.apply_reset(&self.cue_hit(id), Duration::ZERO);
             }
             Action::ReleaseCue(id) => {
                 if self.show.cue(id).is_some_and(|c| c.release_trigger) && self.is_running_tree(id) {

@@ -1004,8 +1004,6 @@ export type Action =
   | { action: 'restart_cue'; cue: CueId }
   /** Leaves the innermost loop or vamp of a cue at its end. */
   | { action: 'exit_loop_cue'; cue: CueId }
-  /** Brings a cue's level and pan back to its own at once. */
-  | { action: 'reset_cue'; cue: CueId }
   /** The cue's hotkey or MIDI control was released: fires its second trigger if it has `release_trigger`. */
   | { action: 'release_cue'; cue: CueId }
   /** Breaks off what a running cue (a group: anything in it) would still start by its advance; it plays on. */

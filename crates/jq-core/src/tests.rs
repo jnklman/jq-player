@@ -4246,7 +4246,7 @@ fn reset_leaves_a_cue_fading_out_to_a_stop() {
     rig.run(20);
     rig.runner.take_notices();
     rig.act(Action::FadeCue(id));
-    rig.act(Action::ResetCue(id));
+    rig.runner.control(Control::Reset { cue: id, fade: 0.0 }, rig.now());
     assert_eq!(
         rig.runner.take_notices(),
         [Notice::FadingNoEffect { cue: number("1"), ignores: FadingIgnores::Reset }]
@@ -5397,7 +5397,7 @@ fn stopping_a_fade_out_keeps_the_cue_running_where_it_is() {
     assert_eq!(rig.active(), ["1"]);
     assert!((level_of(&rig, "1") - held).abs() < 0.01);
     // No longer on its way to a stop: a reset brings it back.
-    rig.act(Action::ResetCue(id_of(&rig, "1")));
+    rig.runner.control(Control::Reset { cue: id_of(&rig, "1"), fade: 0.0 }, rig.now());
     rig.run(100);
     assert!(level_of(&rig, "1").abs() < 0.01);
 }
