@@ -23,7 +23,7 @@ use crate::theme::{DISABLED, StyleExt, color, over, radius, space, text};
 /// How long the button takes to sink or rise.
 const PRESS: Duration = Duration::from_millis(100);
 /// How far the button sinks, the height of its ledge.
-const LEDGE: f32 = 4.0;
+pub const LEDGE: f32 = 4.0;
 
 /// A transport button's colours: face, text and ledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +64,24 @@ pub fn transport_button(
         .min_h(space(24.0))
 }
 
+/// How far a button on a ledge has sunk onto it: all of it while `down`, with a short transition both ways, kept by `id`.
+pub fn sunk(id: impl Into<SharedString>, down: bool, window: &mut Window, cx: &mut App) -> Pixels {
+    let policy = Transition::new(PRESS).easing(EASE_IN_OUT);
+    let target = px(if down { LEDGE } else { 0.0 });
+    transition((ElementId::Name(id.into()), "sunk"), target, policy, window, cx)
+}
+
+/// What shows of the ledge under a button that has [`sunk`] so far.
+pub fn ledge(colour: Hsla, sunk: Pixels) -> BoxShadow {
+    BoxShadow {
+        color: colour,
+        offset: point(px(0.0), px(LEDGE) - sunk),
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }
+}
+
 /// A button in a transport [`Look`] on its ledge, at any size (the start screen's "Open show"), its corners `rounded`;
 /// the caller gives the size and layout.
 #[allow(clippy::too_many_arguments)]
@@ -81,14 +99,7 @@ pub fn ledge_button(
     let look = if enabled { look } else { look.disabled() };
     let pressed = window.use_keyed_state(ElementId::Name(format!("{id}-pressed").into()), cx, |_, _| false);
     let down = enabled && *pressed.read(cx);
-    let policy = Transition::new(PRESS).easing(EASE_IN_OUT);
-    let sunk = transition(
-        (ElementId::Name(id.clone()), "sunk"),
-        px(if down { LEDGE } else { 0.0 }),
-        policy,
-        window,
-        cx,
-    );
+    let sunk = sunk(id.clone(), down, window, cx);
     let focus = focus_handle(format!("{id}-focus"), window, cx);
     let ring = focus_visible(&focus, window, cx);
     let set = move |pressed: &Entity<bool>, value: bool, cx: &mut App| {
@@ -100,13 +111,7 @@ pub fn ledge_button(
         })
     };
     let (press, release, release_out) = (pressed.clone(), pressed.clone(), pressed);
-    let mut shadows = vec![BoxShadow {
-        color: rgb(look.ledge).into(),
-        offset: point(px(0.0), px(LEDGE) - sunk),
-        blur_radius: px(0.0),
-        spread_radius: px(0.0),
-        inset: false,
-    }];
+    let mut shadows = vec![ledge(rgb(look.ledge).into(), sunk)];
     if flash {
         // The ring is a box shadow drawn above the ledge.
         let ring: Hsla = rgb(color::STOP_SOFT).into();

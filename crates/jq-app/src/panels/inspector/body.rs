@@ -283,9 +283,10 @@ impl InspectorBody {
 
     /// The tabs for the edited cues.
     pub(super) fn tabs(&self, cx: &App) -> Vec<TabDef> {
-        let top_level = self.edit.single().is_some_and(|cue| {
-            self.store.read(cx).show.as_ref().is_some_and(|show| show.position(cue.id).is_some())
-        });
+        let top_level = self
+            .edit
+            .single()
+            .is_some_and(|cue| self.store.read(cx).show.as_ref().is_some_and(|show| show.is_root(cue.id)));
         inspector_tabs(self.edit.cues(), top_level)
     }
 

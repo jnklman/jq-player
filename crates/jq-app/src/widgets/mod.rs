@@ -27,14 +27,14 @@ mod tooltip;
 mod transport;
 mod typing;
 
-pub use bar::{Part, fill_bar};
+pub use bar::{Part, fill_bar, progress_fill};
 pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, clear_outline, clear_outline_content, colour_transition, destructive, eased,
-    field_focus_visible, focus_outline, ghost, ghost_with, grouped, icon_button, keyboard_input, link,
-    outline, outline_content, outline_icon, pill, pill_button, pointer_pressed, primary, switch,
-    toggle_group, toggle_group_with, track_input,
+    field_focus_visible, focus_handle, focus_outline, focus_visible, ghost, ghost_with, grouped, icon_button,
+    keyboard_input, link, outline, outline_content, outline_icon, pill, pill_button, pointer_pressed,
+    primary, switch, toggle_group, toggle_group_with, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, close_button, dialog_body,
@@ -65,7 +65,7 @@ pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
 pub use text_menu::text_menu;
 pub use textarea::{text_area, text_area_state};
 pub use tooltip::{Side, Tip, TipExt, hide as hide_tips, layer as tip_layer, pinned};
-pub use transport::{Look, ledge_button, transport_button, transport_hint};
+pub use transport::{LEDGE, Look, ledge, ledge_button, sunk, transport_button, transport_hint};
 pub use typing::{commit_typing, commit_typing_in_place, sends_on_blur};
 
 use gpui_kit::component::Icon as IconElement;

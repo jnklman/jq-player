@@ -6,17 +6,18 @@ use crate::widgets::{Button, layered};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, Role, SharedString, Stateful,
-    Window, div, px, relative, rgb,
+    TestSupportExt, Window, div, px, relative, rgb,
 };
 use jq_core::Action;
 use jq_show::{Cue, CueId};
 
 use crate::assets::Icon;
 use crate::control::pan_label;
-use crate::cue::{loop_label, pass_label, rate_label, transpose_label, vamp_spans};
+use crate::cue::{cue_label, loop_label, pass_label, rate_label, transpose_label, vamp_spans};
 use crate::format;
 use crate::i18n::t;
 use crate::model::{Active, FadeOut, Follow, Gap, RunState, ShowModel, Waiting};
+use crate::panels::board::page_name;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
@@ -175,11 +176,6 @@ fn row(kind: &'static str, cue: CueId) -> Stateful<Div> {
         .border_color(rgb(color::LINE))
 }
 
-/// The cue's number, monospaced and semibold.
-fn number_cell(number: &str, tint: u32) -> Div {
-    div().flex_none().mono().font_weight(FontWeight::SEMIBOLD).text_color(rgb(tint)).child(number.to_owned())
-}
-
 /// The cue's title, taking the room left and cut off at its end.
 fn title_cell(title: &str) -> Div {
     div().min_w_0().flex_1().truncate().child(title.to_owned())
@@ -190,9 +186,39 @@ impl Rows<'_> {
         self.show.and_then(|show| show.cue(id))
     }
 
-    /// Number and title of a cue (empty if it is gone).
+    /// How texts name a cue (its number, without one its title) and its title (empty if it is gone).
     fn names(&self, id: CueId) -> (String, String) {
-        self.cue(id).map_or_else(Default::default, |cue| (cue.number.clone(), cue.title.clone()))
+        self.cue(id).map_or_else(Default::default, |cue| (cue_label(cue), cue.title.clone()))
+    }
+
+    /// The cue's number, monospaced and semibold; of a cue of the soundboard, which has none, the soundboard's icon
+    /// with the page in its tooltip.
+    fn number_cell(&self, id: CueId, tint: u32) -> AnyElement {
+        let page = self.show.and_then(|show| {
+            let on = show.board_page(id)?;
+            let at = show.pages().iter().position(|page| page.id == on.id)?;
+            Some(t!("board.page_of", page = page_name(on, at)))
+        });
+        match page {
+            Some(page) => div()
+                .id("from-board")
+                .role(Role::Image)
+                .aria_label(page.clone())
+                .flex()
+                .flex_none()
+                .text_color(rgb(tint))
+                .child(icon(Icon::SquaresFour, px(16.0)))
+                .with_tip(Tip::new(page))
+                .test_support()
+                .into_any_element(),
+            None => div()
+                .flex_none()
+                .mono()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(tint))
+                .children(self.cue(id).map(|cue| cue.number.clone()))
+                .into_any_element(),
+        }
     }
 
     /// Fade (only with `fade`), pause or resume and stop of one running cue.
@@ -282,7 +308,7 @@ impl Rows<'_> {
             .flex()
             .items_center()
             .gap(space(2.5))
-            .child(number_cell(&number, color::PRIMARY))
+            .child(self.number_cell(id, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
             .children(badges(active, cue).into_iter().enumerate().map(|(i, look)| look.draw(("badge", i))));
 
@@ -433,7 +459,7 @@ impl Rows<'_> {
             .px(space(4.0))
             .py(space(3.0))
             .when(gap.paused, |this| this.bg(rgb(color::ROW_PAUSED)))
-            .child(number_cell(&number, color::PRIMARY))
+            .child(self.number_cell(gap.cue, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
             .child(number_badge("item", item, color::PRIMARY))
             .child(left.draw("left"))
@@ -454,7 +480,7 @@ impl Rows<'_> {
             .pr(space(4.0))
             .pl(space(if nested { 8.0 } else { 4.0 }))
             .when(wait.paused, |this| this.bg(rgb(color::ROW_PAUSED)))
-            .child(number_cell(&number, color::PRIMARY))
+            .child(self.number_cell(wait.cue, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
             .child(left.draw("left"))
             .children(self.cue_buttons(wait.cue, &number, wait.paused, None))
@@ -463,7 +489,7 @@ impl Rows<'_> {
     /// A cue a chain starts next, dimmed, with the time until then; its button breaks the chain off here.
     pub fn follow(&self, follow: &Follow) -> Stateful<Div> {
         let (number, title) = self.names(follow.cue);
-        let after = self.cue(follow.after).map(|cue| cue.number.clone());
+        let after = self.cue(follow.after).map(cue_label);
         let tint = if follow.paused { color::PAUSE_SOFT } else { color::MUTED_FOREGROUND };
         let state = if follow.paused { t!("active.paused_lower") } else { t!("active.follows") };
         let look = match follow.remaining {
@@ -485,7 +511,7 @@ impl Rows<'_> {
             .pr(space(4.0))
             .pl(space(8.0))
             .opacity(0.7)
-            .child(number_cell(&number, color::MUTED_FOREGROUND))
+            .child(self.number_cell(follow.cue, color::MUTED_FOREGROUND))
             .child(title_cell(&title).text_color(rgb(color::FG_2)))
             .child(
                 div()

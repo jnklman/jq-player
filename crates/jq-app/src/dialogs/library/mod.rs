@@ -995,7 +995,7 @@ mod tests {
         let libraries = Arc::new(Libraries::load(None, None, None));
         let store =
             cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))).with_libraries(libraries));
-        let place = Place { index: Some(0), group: None };
+        let place = Place::at(0);
         let window = cx.add_window(move |window, cx| LibraryDialog::new(store, place, window, cx));
         (window, rx)
     }

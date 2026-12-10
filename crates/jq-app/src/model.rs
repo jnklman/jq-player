@@ -11,7 +11,7 @@ pub use jq_core::{
     KeepAliveState as KeepAlive, PassState as Pass, PreviewState as Preview, RepeatState,
     StopwatchState as WatchState, WaitingState as Waiting,
 };
-use jq_show::{Cue, CueId, CueKind};
+use jq_show::{BoardPage, Cue, CueId, PageId};
 
 use crate::layout::Mode;
 
@@ -50,45 +50,45 @@ impl ShowModel {
         self.index.get(&id).copied()
     }
 
-    /// Every cue, groups' cues after their group.
+    /// Every cue, the soundboard's after the list's, groups' cues after their group.
     pub fn all_cues(&self) -> Vec<&Cue> {
-        fn walk<'a>(list: &'a [Cue], all: &mut Vec<&'a Cue>) {
-            for cue in list {
-                all.push(cue);
-                if let CueKind::Group(group) = &cue.kind {
-                    walk(&group.cues, all);
-                }
-            }
-        }
-        let mut all = Vec::new();
-        walk(self.cues(), &mut all);
-        all
+        self.view.show.all()
     }
 
-    /// The cue `id`, also inside groups.
+    /// The cue `id`, also inside groups and on the soundboard.
     pub fn cue(&self, id: CueId) -> Option<&Cue> {
-        if let Some(i) = self.position(id) {
-            return self.cues().get(i);
+        match self.position(id) {
+            Some(i) => self.cues().get(i),
+            None => self.view.show.cue(id),
         }
-        self.siblings_of(id).iter().find(|cue| cue.id == id)
+    }
+
+    /// Whether the cue is in no group: in the main list, or a soundboard button's own.
+    pub fn is_root(&self, id: CueId) -> bool {
+        self.position(id).is_some() || self.view.show.is_root(id)
+    }
+
+    /// The soundboard's pages.
+    pub fn pages(&self) -> &[BoardPage] {
+        &self.view.show.soundboard
+    }
+
+    /// The soundboard page that has the cue, on a button of its own or in such a button's group.
+    pub fn board_page(&self, id: CueId) -> Option<&BoardPage> {
+        if self.position(id).is_some() {
+            return None;
+        }
+        self.view.show.button_of(id).map(|(page, _)| page)
     }
 
     pub fn info(&self, id: CueId) -> Option<&CueInfo> {
         self.view.cue_info.get(&id)
     }
 
-    /// The list holding the cue `id`: the main list or a group's; empty if there is no such cue.
+    /// The list holding the cue `id`: the main list or a group's, for a button's own cue only itself; empty if there is
+    /// no such cue.
     pub fn siblings_of(&self, id: CueId) -> &[Cue] {
-        fn find(list: &[Cue], id: CueId) -> Option<&[Cue]> {
-            if list.iter().any(|cue| cue.id == id) {
-                return Some(list);
-            }
-            list.iter().find_map(|cue| match &cue.kind {
-                CueKind::Group(group) => find(&group.cues, id),
-                _ => None,
-            })
-        }
-        find(&self.view.show.cues, id).unwrap_or(&[])
+        self.view.show.siblings(id).unwrap_or(&[])
     }
 }
 
@@ -116,6 +116,8 @@ pub struct RunState {
     pub searching: bool,
     /// How much of the cues that can be started directly is in memory.
     pub preload: jq_core::PreloadState,
+    /// The soundboard's open page; `None` without pages.
+    pub page: Option<PageId>,
     /// The cue on the preview output.
     pub preview: Option<Preview>,
     /// When it was right (`None` in tests): bars move on from then.
@@ -159,6 +161,7 @@ impl RunState {
             imports,
             searching,
             preload,
+            page: run.page,
             preview: run.preview,
             at: Some(at),
         }

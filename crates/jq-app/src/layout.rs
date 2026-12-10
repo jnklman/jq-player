@@ -164,7 +164,7 @@ pub fn default_layout(mode: Mode) -> Layout {
                 ),
             ],
         ),
-        hidden: vec![hidden, PanelId::Stopwatches],
+        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard],
         windows: Vec::new(),
     }
 }
@@ -263,7 +263,8 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
     let mut root = root;
     for id in PanelId::ALL {
         if !seen.contains(&id) && !hidden.contains(&id) && !windows.iter().any(|window| window.panel == id) {
-            root = added(root, id);
+            // A layout stored before there was a soundboard keeps its shape.
+            if id == PanelId::Soundboard { hidden.push(id) } else { root = added(root, id) }
         }
     }
     Layout { root, hidden, windows }
@@ -585,7 +586,7 @@ mod tests {
             ],
         );
         assert_eq!(layout.root, expected);
-        assert_eq!(layout.hidden, [PanelId::Inspector, PanelId::Stopwatches]);
+        assert_eq!(layout.hidden, [PanelId::Inspector, PanelId::Stopwatches, PanelId::Soundboard]);
         assert_eq!(
             layout.windows,
             [Detached {
@@ -608,7 +609,14 @@ mod tests {
         let layout = restore(Some(&stored), Mode::Edit);
         assert_eq!(
             layout.hidden,
-            [PanelId::Transport, PanelId::Active, PanelId::Inspector, PanelId::Playhead]
+            [
+                PanelId::Transport,
+                PanelId::Active,
+                PanelId::Inspector,
+                PanelId::Playhead,
+                // Hidden where the stored layout does not know it yet.
+                PanelId::Soundboard,
+            ]
         );
         // The lone cue list plus the stopwatches, added at the right.
         assert_eq!(

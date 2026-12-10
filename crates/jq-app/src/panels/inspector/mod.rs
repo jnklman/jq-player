@@ -6,9 +6,13 @@
 //! always edit the cues they were made for. The body that goes is kept for one more frame: a field being typed in loses
 //! the focus as it goes and commits to the cue it was made for.
 //!
+//! What is selected on the soundboard and is no cue (a button that starts one of the list, an empty cell, a page) has
+//! fields of its own ([`board`]).
+//!
 //! There is no boundary that keeps a failing field from taking the panel with it: a panic in GPUI takes the process
 //! down, so the code must not panic.
 
+mod board;
 mod body;
 mod control_main;
 mod edit;
@@ -37,11 +41,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Role, Subscription, TestSupportExt, Window, div, px, rgb};
+use gpui_kit::{
+    AnyEntity, AnyView, Context, Entity, Role, Subscription, TestSupportExt, Window, div, px, rgb,
+};
 use jq_core::Action;
 use jq_core::keys::ControlAction;
 use jq_show::{Cue, CueId, CueKind};
 
+use board::BoardBody;
 pub use body::InspectorBody;
 pub use tabs::InspectorTab;
 
@@ -59,10 +66,12 @@ use crate::widgets::{Tip, TipExt, icon, outline, outline_content};
 pub struct Inspector {
     store: Entity<Store>,
     body: Option<Entity<InspectorBody>>,
+    /// Instead of `body`: what is selected on the soundboard and is no cue of its own.
+    board: Option<Entity<BoardBody>>,
     /// The key of the cues the body was made for.
     key: String,
     /// The body that went last frame, until its fields have committed.
-    retired: Option<Entity<InspectorBody>>,
+    retired: Option<AnyEntity>,
     /// The tab chosen last, shared by every body of every inspector.
     remembered: Rc<Cell<InspectorTab>>,
     /// The one cue it shows (the group dialog's), instead of following the selection.
@@ -96,6 +105,7 @@ impl Inspector {
         let mut inspector = Self {
             store,
             body: None,
+            board: None,
             key: String::new(),
             retired: None,
             remembered: REMEMBERED.with(Rc::clone),
@@ -112,14 +122,18 @@ impl Inspector {
         self.follow(window, cx);
     }
 
-    /// The cues to inspect: the pinned cue; else the selection of the main list if it has several, else the
-    /// selected cue.
+    /// The cues to inspect: the pinned cue; else the own cue of the button selected on the soundboard; else the
+    /// selection of the main list if it has several, else the selected cue.
     fn cues(&self, store: &Store) -> Vec<Cue> {
         let Some(show) = store.show.as_ref() else {
             return Vec::new();
         };
         if let Some(id) = self.pinned {
             return show.cue(id).cloned().into_iter().collect();
+        }
+        if store.board.is_some() {
+            let own = store.picked_button().and_then(|(_, button)| button.own_cue());
+            return own.cloned().into_iter().collect();
         }
         let ids = store.selected();
         if ids.len() > 1 {
@@ -134,12 +148,19 @@ impl Inspector {
     /// A new body when the cues changed.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cues = self.cues(self.store.read(cx));
-        let key = edit::key_of(&cues);
+        // What of the soundboard is no cue.
+        let pick = self.store.read(cx).board.filter(|_| self.pinned.is_none() && cues.is_empty());
+        let key = pick.map_or_else(|| edit::key_of(&cues), |pick| format!("{pick:?}"));
         if key == self.key {
             return;
         }
         self.key = key;
-        self.retired = self.body.take();
+        let body = self.body.take().map(Entity::into_any);
+        self.retired = body.or(self.board.take().map(Entity::into_any));
+        if let Some(pick) = pick {
+            let store = self.store.clone();
+            self.board = Some(cx.new(|cx| BoardBody::new(store, pick, cx)));
+        }
         if !cues.is_empty() {
             let (store, remembered) = (self.store.clone(), self.remembered.clone());
             self.body = Some(cx.new(|cx| InspectorBody::new(store, cues, remembered, window, cx)));
@@ -215,8 +236,17 @@ impl Render for Inspector {
             })
             .detach();
         }
-        let content = match &self.body {
-            Some(body) => div().flex().flex_col().flex_1().min_h_0().child(body.clone()),
+        // In show mode a click on a button plays it.
+        let buttons = self
+            .store
+            .read(cx)
+            .show
+            .as_ref()
+            .is_some_and(|show| show.mode() == Mode::Edit && !show.pages().is_empty());
+        let empty = if buttons { t!("inspector.click_cue_or_button") } else { t!("inspector.click_cue") };
+        let shown = self.body.clone().map(AnyView::from).or(self.board.clone().map(AnyView::from));
+        let content = match shown {
+            Some(body) => div().flex().flex_col().flex_1().min_h_0().child(body),
             // 13 px in `muted_foreground`, `space(4)` around it.
             None => div().flex().flex_col().child(
                 div()
@@ -225,7 +255,7 @@ impl Render for Inspector {
                     .p(space(4.0))
                     .text(text::arbitrary(13.0))
                     .text_color(rgb(color::MUTED_FOREGROUND))
-                    .child(t!("inspector.click_cue"))
+                    .child(empty)
                     .test_support(),
             ),
         };

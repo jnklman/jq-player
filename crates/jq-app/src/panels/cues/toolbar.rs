@@ -19,7 +19,7 @@ use jq_core::keys::ControlAction;
 use jq_show::{ControlKind, CueKind};
 
 use crate::assets::Icon;
-use crate::commands::{self, Add, Files};
+use crate::commands::{self, Add, Files, Place};
 use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::keys::bound_keys;
@@ -113,6 +113,16 @@ pub(crate) fn add_groups() -> Vec<(String, Vec<AddEntry>)> {
         // Opens the library dialog for the place.
         (t!("add.library_group"), vec![entry("add.library", Icon::Books, Adds::Library)]),
     ]
+}
+
+/// [`add_groups`] without what can't be added at `place`, and without the groups that leaves empty.
+pub(crate) fn add_groups_at(place: Place) -> Vec<(String, Vec<AddEntry>)> {
+    let mut groups = add_groups();
+    for (_, entries) in &mut groups {
+        entries.retain(|(_, _, adds)| !matches!(adds, Adds::Cue(add) if !commands::can_add(*add, place)));
+    }
+    groups.retain(|(_, entries)| !entries.is_empty());
+    groups
 }
 
 /// The count in show mode: cues without the scene markers, "in N scenes" if there are any.

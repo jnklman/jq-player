@@ -1,11 +1,13 @@
-//! The "Trigger" tab: the hotkey and MIDI trigger of one top-level cue (in the look of the settings' shortcut table),
+//! The "Trigger" tab: the hotkey and MIDI trigger of one cue in no group (in the look of the settings' shortcut table),
 //! triggering again on release, and what a trigger does while the cue runs.
+
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
-use jq_show::{Cue, CueId, CueKind, DevampMode, ExitLoop, LoopLevel, SecondTrigger};
+use jq_show::{Chord, Cue, CueId, CueKind, DevampMode, ExitLoop, LoopLevel, MidiTrigger, SecondTrigger};
 
 use super::edit::{CueEdit, patch};
 use super::effect::exit_loop_fields;
@@ -47,17 +49,21 @@ fn choice_of(trigger: &SecondTrigger) -> SecondTrigger {
     }
 }
 
+/// What a MIDI control is being learned for, if anything.
+pub fn learning(store: &Store) -> Option<LearnTarget> {
+    store.show.as_ref()?.view.midi.learning
+}
+
 /// The cue a MIDI control is being learned for, if any.
 pub fn learning_cue(store: &Store) -> Option<CueId> {
-    match store.show.as_ref()?.view.midi.learning? {
+    match learning(store)? {
         LearnTarget::Cue { cue } => Some(cue),
         LearnTarget::Action { .. } | LearnTarget::Button { .. } | LearnTarget::Page { .. } => None,
     }
 }
 
-/// Learns the next MIDI control for `cue`, or with `None` stops learning.
-pub fn midi_learn(store: &Entity<Store>, cue: Option<CueId>, cx: &App) {
-    let target = cue.map(|cue| LearnTarget::Cue { cue });
+/// Learns the next MIDI control for `target`, or with `None` stops learning.
+pub fn midi_learn(store: &Entity<Store>, target: Option<LearnTarget>, cx: &App) {
     store.read(cx).send(|reply| Request::MidiLearn(target, reply), cx);
 }
 
@@ -71,10 +77,10 @@ pub fn trigger_tab(
     cx: &mut App,
 ) -> Vec<FieldGroup> {
     let single = edit.single().cloned();
-    // Hotkeys, MIDI triggers and release apply to top-level cues only.
+    // Hotkeys, MIDI triggers and release apply to cues in no group only.
     let top_level = single
         .as_ref()
-        .is_some_and(|cue| store.read(cx).show.as_ref().is_some_and(|show| show.position(cue.id).is_some()));
+        .is_some_and(|cue| store.read(cx).show.as_ref().is_some_and(|show| show.is_root(cue.id)));
     let plays = edit.cues().iter().all(plays_media);
     let mut groups = Vec::new();
     if let Some(cue) = single.as_ref().filter(|_| top_level) {
@@ -83,7 +89,19 @@ pub fn trigger_tab(
             let show = store.show.as_ref();
             info.hotkey_shared.iter().filter_map(|&id| show?.cue(id)).map(cue_label).collect()
         });
-        let keys = keys_row(cue, rows, store, shared, window, cx);
+        let (hotkey, midi) = (rows.setter.clone(), rows.setter.clone());
+        let keys = Keys {
+            target: LearnTarget::Cue { cue: cue.id },
+            hotkey: cue.hotkey.clone(),
+            midi: cue.midi_trigger,
+            shared,
+            locked: rows.locked,
+            set_hotkey: Rc::new(move |next: Option<Chord>, cx| {
+                hotkey.set(patch(move |cue| cue.hotkey = next.clone()), false, cx)
+            }),
+            forget_midi: Rc::new(move |cx| midi.set(patch(|cue| cue.midi_trigger = None), false, cx)),
+        };
+        let keys = keys_row(keys, store, window, cx);
         let mut group = FieldGroup::new(t!("trigger.keys")).row(FieldRow::bare().child(keys));
         if rows.linked {
             group = group.aside(own_mark(t!("trigger.own").into(), true));
@@ -156,30 +174,36 @@ fn cells(left: impl IntoElement, right: impl IntoElement) -> Div {
         .child(div().flex().flex_1().min_w_0().child(right))
 }
 
+/// What a changed hotkey is handed to.
+type SetHotkey = Rc<dyn Fn(Option<Chord>, &mut App)>;
+
+/// What has a hotkey and a MIDI trigger: a cue, or a button or page of the soundboard.
+pub struct Keys {
+    pub target: LearnTarget,
+    pub hotkey: Option<Chord>,
+    pub midi: Option<MidiTrigger>,
+    /// What else has the hotkey.
+    pub shared: Vec<String>,
+    pub locked: bool,
+    pub set_hotkey: SetHotkey,
+    pub forget_midi: Rc<dyn Fn(&mut App)>,
+}
+
 /// The hotkey and MIDI table: captions, the key field, the MIDI trigger or "Learn", the hints below.
-fn keys_row(
-    cue: &Cue,
-    rows: &Rows,
-    store: &Entity<Store>,
-    shared: Vec<String>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+pub fn keys_row(keys: Keys, store: &Entity<Store>, window: &mut Window, cx: &mut App) -> AnyElement {
     let label: SharedString = t!("cuerow.hotkey").into();
     let capture = window.use_keyed_state(ElementId::Name("hotkey-capture".into()), cx, {
         let label = label.clone();
         move |window, cx| KeyCapture::new(label, window, cx)
     });
-    let setter = rows.setter.clone();
+    let set = keys.set_hotkey.clone();
     capture.update(cx, |field, cx| {
         field.set_name(label.clone(), cx);
-        field.on_change(move |hotkey, _, cx| {
-            setter.set(patch(move |cue| cue.hotkey = hotkey.clone()), false, cx);
-        });
-        field.show(cue.hotkey.clone(), Some(t!("trigger.unassigned").into()), rows.locked, false, cx);
+        field.on_change(move |hotkey, _, cx| set(hotkey, cx));
+        field.show(keys.hotkey.clone(), Some(t!("trigger.unassigned").into()), keys.locked, false, cx);
     });
-    let midi = midi_cell(cue, rows, store, cx);
-    let shared = (!shared.is_empty()).then(|| hint(t!("trigger.shared", cues = shared.join(", "))));
+    let midi = midi_cell(&keys, store, cx);
+    let shared = (!keys.shared.is_empty()).then(|| hint(t!("trigger.shared", cues = keys.shared.join(", "))));
     div()
         .id("trigger-keys")
         .flex()
@@ -196,18 +220,18 @@ fn keys_row(
 
 /// The MIDI cell: "Press on the controller …" with Cancel while learning, the learned control with its ×, or
 /// "Learn" (disabled without a MIDI input, with the tooltip saying so).
-fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElement {
-    let id = cue.id;
-    let enabled = !rows.locked;
-    let (port, learning) = {
+fn midi_cell(keys: &Keys, store: &Entity<Store>, cx: &App) -> AnyElement {
+    let target = keys.target;
+    let enabled = !keys.locked;
+    let (port, learns) = {
         let store = store.read(cx);
         (
             store.show.as_ref().is_some_and(|show| show.view.midi.port.is_some()),
-            learning_cue(store) == Some(id),
+            learning(store) == Some(target),
         )
     };
     let cell = div().flex().min_w_0().items_center().gap(space(1.0));
-    if learning {
+    if learns {
         let press = learning_note("midi-learning", cx);
         let store = store.clone();
         let cancel_label: SharedString = t!("common.cancel").into();
@@ -220,9 +244,9 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
             .on_click(move |_, _, cx| midi_learn(&store, None, cx));
         return cell.child(press).child(cancel).into_any_element();
     }
-    if let Some(trigger) = &cue.midi_trigger {
+    if let Some(trigger) = &keys.midi {
         let shown = midi_label("midi-trigger", trigger);
-        let setter = rows.setter.clone();
+        let forget = keys.forget_midi.clone();
         // A 24 px ghost icon button.
         let remove = ghost("midi-trigger-remove", enabled)
             .size(space(6.0))
@@ -230,12 +254,12 @@ fn midi_cell(cue: &Cue, rows: &Rows, store: &Entity<Store>, cx: &App) -> AnyElem
             .rounded(radius::MD)
             .accessibility_label(t!("trigger.remove_midi"))
             .child(icon(Icon::X, px(14.0 * 1.2)))
-            .on_click(move |_, _, cx| setter.set(patch(|cue| cue.midi_trigger = None), false, cx));
+            .on_click(move |_, _, cx| forget(cx));
         return cell.child(shown).child(remove).into_any_element();
     }
     let store = store.clone();
     let learn = small_button("midi-learn", t!("trigger.learn"), enabled && port)
-        .on_click(move |_, _, cx| midi_learn(&store, Some(id), cx));
+        .on_click(move |_, _, cx| midi_learn(&store, Some(target), cx));
     let wrap = div().id("midi-learn-wrap").flex().child(learn);
     let wrap = if port { wrap } else { wrap.with_tip(Tip::new(t!("trigger.no_midi_input"))) };
     cell.child(wrap).into_any_element()

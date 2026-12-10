@@ -277,7 +277,7 @@ impl CueList {
                     cx.notify();
                 }
                 // The selected cue's row is shown first, so the menu opens beside it.
-                StoreEvent::CueMenu => {
+                StoreEvent::CueMenu if store.read(cx).board.is_none() => {
                     if let Some(id) = store.read(cx).selection.selected {
                         this.reveal = Some((id, Scroll::Instant));
                     }
@@ -609,7 +609,7 @@ impl CueList {
                 let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
             }
         };
-        let place = Place { index: Some(slot), group: None };
+        let place = Place::at(slot);
         let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
         cx.spawn(async move |_, cx| {
             added.await;
@@ -1650,12 +1650,13 @@ mod tests {
                 }
             })
         });
-        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link.
+        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link, put on
+        // the soundboard.
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
-            window.click(("menu-item", 11usize), cx);
+            window.click(("menu-item", 12usize), cx);
         })
         .unwrap();
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::SavePreset(id)));

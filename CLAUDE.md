@@ -135,6 +135,13 @@
   control has an accessible name (`accessibility_label`; a tooltip is not one). The skill `.claude/skills/gpui-kit`
   has the details.
 
+- **Soundboard** (`Show::soundboard`, `crates/jq-show/src/board.rs`): pages of buttons, each with a cue of its own or a
+  link to a cue of the list. `show.cues`, `index_of` and `ShowModel::position` are the main list only; what concerns
+  every cue in no group (triggers, media, checks) goes over `Show::roots()`/`is_root`. Own cues have no number, so name
+  a cue with `cue_label`. Edits are `EditOp::Board` (an add command goes into a cell inside `BoardOp::Fill`); the open
+  page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
+  and `panels/inspector/board.rs` the fields of links, empty cells and pages.
+
 ## Commands
 
 - `cargo run` (the program), `cargo test --workspace`, `cargo clippy --workspace --all-targets` (without

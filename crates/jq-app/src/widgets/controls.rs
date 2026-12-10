@@ -393,7 +393,7 @@ pub fn keyboard_input(cx: &App) -> bool {
 }
 
 /// Whether `focus` shows the focus ring: focused, and the last press came from the keyboard (`:focus-visible`).
-pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+pub fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && keyboard_input(cx)
 }
 
@@ -416,7 +416,7 @@ pub fn field_focus_visible(key: ElementId, focus: &FocusHandle, window: &mut Win
 }
 
 /// A focus handle that lives with the element `key` names.
-pub(super) fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub fn focus_handle(key: String, window: &mut Window, cx: &mut App) -> FocusHandle {
     window.use_keyed_state(ElementId::Name(key.into()), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 

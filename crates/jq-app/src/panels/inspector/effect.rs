@@ -53,7 +53,8 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                     if let CueKind::StartStop(control) = &mut cue.kind {
                         control.action = *action;
                         // A start cannot start all running cues or those on an output: as `convert` does for a
-                        // new start cue, it takes the previous entry then.
+                        // new start cue, it takes the previous entry then (on a button of the soundboard the show
+                        // makes that "chosen cues").
                         if *action == StartStopAction::Start
                             && matches!(control.targets, Targets::All(_) | Targets::Output { .. })
                         {

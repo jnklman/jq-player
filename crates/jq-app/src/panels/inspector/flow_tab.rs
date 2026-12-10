@@ -5,6 +5,7 @@ use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{AdvanceAt, Cue, CueId, CueKind, Repeat, SecondTrigger, Targets};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
+use super::goto::cue_name;
 use super::rows::{
     FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
 };
@@ -60,6 +61,14 @@ pub fn flow_tab(
     );
     let mut groups = vec![FieldGroup::new(t!("type.start")).row(pre_wait)];
 
+    // Nothing follows on the soundboard: a button's own cue starts and ends by itself.
+    let buttons = edit.single().is_some_and(|cue| {
+        let show = store.read(cx).show.as_ref();
+        show.is_some_and(|show| show.position(cue.id).is_none() && show.is_root(cue.id))
+    });
+    if buttons {
+        return groups;
+    }
     let (exits, top_level) = match store.read(cx).show.as_ref() {
         Some(show) => {
             (exit_choices(show, edit.single()), edit.cues().iter().all(|cue| show.position(cue.id).is_some()))
@@ -88,7 +97,7 @@ fn exit_choices(show: &ShowModel, single: Option<&Cue>) -> Vec<(CueId, String)> 
         Targets::Previous(_) => loop_cues(previous_of(show, cue)),
         _ => Vec::new(),
     };
-    found.into_iter().map(|exit| (exit.id, format!("{} \u{b7} {}", exit.number, exit.title))).collect()
+    found.into_iter().map(|exit| (exit.id, cue_name(exit))).collect()
 }
 
 /// "Then": whether the next cue starts by itself, at which point (with its seconds), and for a loop exit cue which

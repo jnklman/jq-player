@@ -30,7 +30,7 @@ use crate::control::type_label;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::panels::cues::drag::{self, FileDrag, FileDrop, FilesLook};
-use crate::panels::cues::toolbar::{Adds, add_groups};
+use crate::panels::cues::toolbar::{Adds, add_groups_at};
 use crate::panels::inspector::Inspector;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
@@ -237,7 +237,7 @@ impl GroupDialog {
         }
         let children = self.children(cx);
         let index = self.index(&children).map_or(children.len(), |at| at + 1);
-        let place = Place { index: Some(index), group: Some(self.group) };
+        let place = Place::in_group(self.group, index);
         let added = commands::add_cue(&self.store, what, place, window, cx);
         self.select_added(added, cx);
     }
@@ -249,7 +249,7 @@ impl GroupDialog {
         }
         let children = self.children(cx);
         let index = self.index(&children).map_or(children.len(), |at| at + 1);
-        let place = Place { index: Some(index), group: Some(self.group) };
+        let place = Place::in_group(self.group, index);
         self.store.update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::Library(place), cx));
     }
 
@@ -327,7 +327,7 @@ impl GroupDialog {
                 let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
             }
         };
-        let place = Place { index: Some(index), group: Some(self.group) };
+        let place = Place::in_group(self.group, index);
         let group = self.group;
         let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
         cx.spawn(async move |_, cx| {
@@ -512,14 +512,14 @@ impl GroupDialog {
                 this.add(Adding::Cue(Add::Control(ControlKind::Volume)), window, cx);
             }))
             .child(outline_content().child(t!("group.add_volume")));
-        let this = cx.entity().downgrade();
+        let (this, group) = (cx.entity().downgrade(), self.group);
         let more =
             outline("group-add-more", !locked)
                 .accessibility_label(t!("group.add_more"))
                 .child(outline_content().child(t!("group.add_more")).child(
                     div().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(Icon::CaretDown, px(14.0))),
                 ))
-                .menu(Anchor::TopLeft, move |menu, _, _| add_menu(menu, this.clone()));
+                .menu(Anchor::TopLeft, move |menu, _, _| add_menu(menu, group, this.clone()));
         div()
             .flex()
             .flex_col()
@@ -529,32 +529,15 @@ impl GroupDialog {
     }
 }
 
-/// The entries of a group's add menu (the cue list's without what only the main list takes): headings with their names
-/// and what each adds, groups left out where none is left.
-fn group_entries() -> Vec<(String, Vec<(String, Adds)>)> {
-    add_groups()
-        .into_iter()
-        .map(|(heading, entries)| {
-            let entries = entries
-                .into_iter()
-                .filter(|(_, _, adds)| !matches!(adds, Adds::Cue(add) if commands::main_list_only(*add)))
-                .map(|(label, _, adds)| (label, adds))
-                .collect::<Vec<_>>();
-            (heading, entries)
-        })
-        .filter(|(_, entries)| !entries.is_empty())
-        .collect()
-}
-
-/// The add menu of a group: [`group_entries`] without icons.
-fn add_menu(menu: Menu, dialog: WeakEntity<GroupDialog>) -> Menu {
+/// The add menu of `group` (the cue list's without what only the main list takes), without icons.
+fn add_menu(menu: Menu, group: CueId, dialog: WeakEntity<GroupDialog>) -> Menu {
     let mut menu = menu.accessibility_label(t!("group.add_more"));
-    for (i, (heading, entries)) in group_entries().into_iter().enumerate() {
+    for (i, (heading, entries)) in add_groups_at(Place::in_group(group, 0)).into_iter().enumerate() {
         if i > 0 {
             menu = menu.separator();
         }
         menu = menu.heading(heading);
-        for (label, adds) in entries {
+        for (label, _, adds) in entries {
             let dialog = dialog.clone();
             menu = menu.item(MenuItem::new(label).on_click(move |window, cx| {
                 let what = match adds {
@@ -970,8 +953,11 @@ mod tests {
             matches!(ops[..], [EditOp::AddControl { kind: ControlKind::Volume, index: Some(1), targets: None, group: Some(g) }] if g == group),
             "{ops:?}"
         );
-        let entries: Vec<Adds> =
-            group_entries().into_iter().flat_map(|(_, entries)| entries).map(|(_, adds)| adds).collect();
+        let entries: Vec<Adds> = add_groups_at(Place::in_group(group, 0))
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .map(|(_, _, adds)| adds)
+            .collect();
         assert!(!entries.contains(&Adds::Cue(Add::Group)) && !entries.contains(&Adds::Cue(Add::Scene)));
         assert!(
             entries.contains(&Adds::Cue(Add::Wait))

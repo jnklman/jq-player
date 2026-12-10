@@ -5,9 +5,9 @@
 //! dialog) and the actions bound in the settings' key bindings (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the
 //! actions on the selected cue, "Go to", …). The main view takes them before the focused element sees them (capture
 //! phase), so a focused control never also acts on them: a button reached with Tab does not click on Space as well, and
-//! GO does not depend on what has the focus. Cue hotkeys come last (a key bound to an action is never a hotkey): a
-//! press starts every top-level cue with that key; the cues among them with a release trigger are released when the key
-//! goes up (or the window loses the keys).
+//! GO does not depend on what has the focus. Hotkeys come last (a key bound to an action is never a hotkey): a press
+//! starts every top-level cue and soundboard button with that key, whichever page is open, and opens the page with it;
+//! the cues among them with a release trigger are released when the key goes up (or the window loses the keys).
 //!
 //! Who keeps a key: a text field in edit mode keeps everything but Esc; in show mode GO and panic win even over a text
 //! field, which keeps its other keys. Buttons, switches and toggles keep nothing, except a control of a dialog reached
@@ -24,7 +24,7 @@
 use gpui_kit::{Keystroke, Modifiers, PhysicalKey, Window};
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
-use jq_show::{Chord, Cue, CueId};
+use jq_show::{Chord, CueId, PageId, Show};
 
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -90,6 +90,8 @@ pub enum Key {
     Step(Action),
     /// Moves the selection (or, following it, the playhead); `extend` moves the end of a range.
     Move(Move, bool),
+    /// Moves the soundboard's selection by so many columns and rows.
+    OnBoard(i8, i8),
     /// Deletes the selected cues (edit mode).
     Delete,
     FocusGoto,
@@ -112,7 +114,7 @@ pub enum Key {
     NewShow,
     /// Ctrl+O.
     OpenShow,
-    /// Starts the cues whose hotkey this is ([`hotkey_cues`]).
+    /// Starts the cues and opens the soundboard page whose hotkey this is ([`hotkeys`]).
     Hotkey,
     /// Taken and left without effect (Ctrl+N and Ctrl+O behind a dialog, which would stay open on another show).
     Nothing,
@@ -121,7 +123,7 @@ pub enum Key {
 impl Key {
     /// Whether a held key does it again on every repeat.
     pub fn repeats(self) -> bool {
-        matches!(self, Key::Step(_) | Key::Move(..))
+        matches!(self, Key::Step(_) | Key::Move(..) | Key::OnBoard(..))
     }
 }
 
@@ -131,12 +133,14 @@ pub struct Situation<'a> {
     pub mode: Mode,
     pub focused: Focused,
     pub keys: &'a [KeyBinding],
-    /// The top-level cues, whose hotkeys the window takes.
-    pub cues: &'a [Cue],
-    /// The selected cue (the inspector's).
+    /// Its cues, buttons and pages have the hotkeys the window takes.
+    pub show: &'a Show,
+    /// The selected cue (the inspector's), also the one a selected soundboard button starts.
     pub selected: Option<CueId>,
-    /// Some cue is selected (also only a marked one).
+    /// Some cue (also only a marked one) or soundboard button is selected.
     pub has_selection: bool,
+    /// The selection is on the soundboard: the arrows move it there.
+    pub on_board: bool,
     /// A dialog is open.
     pub in_dialog: bool,
     /// The topmost dialog steps through its draft with undo and redo.
@@ -263,6 +267,15 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     if now.in_dialog && ((plain && list_move.is_some()) || ctrl_move || keystroke.key == "delete") {
         return None;
     }
+    if plain && now.on_board && editing && !now.in_dialog {
+        match keystroke.key.as_str() {
+            "left" => return Some(Key::OnBoard(-1, 0)),
+            "right" => return Some(Key::OnBoard(1, 0)),
+            "up" => return Some(Key::OnBoard(0, -1)),
+            "down" => return Some(Key::OnBoard(0, 1)),
+            _ => {}
+        }
+    }
     if plain && let Some(to) = list_move {
         return Some(Key::Move(to, extend));
     }
@@ -284,9 +297,9 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     if plain && (keystroke.key == "menu" || (modifiers.shift && keystroke.key == "f10")) {
         return (editing && !now.in_dialog).then_some(Key::CueMenu);
     }
-    // Cue hotkeys come last.
+    // Hotkeys come last.
     let Some(bound) = bound else {
-        return hotkey_cues(now.cues, press).next().map(|_| Key::Hotkey);
+        return (!hotkeys(now.show, press).is_empty()).then_some(Key::Hotkey);
     };
     if bound == ControlAction::FocusGoto {
         return (!now.in_dialog).then_some(Key::FocusGoto);
@@ -299,9 +312,33 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     Some(if repeating(bound) { Key::Step(action) } else { Key::Act(action) })
 }
 
-/// The cues `press` is the hotkey of; a key several cues have starts them all.
-pub fn hotkey_cues<'a>(cues: &'a [Cue], press: &'a Press) -> impl Iterator<Item = &'a Cue> {
-    cues.iter().filter(|cue| cue.hotkey.as_ref().is_some_and(|hotkey| matches(hotkey, press)))
+/// What a hotkey does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hotkeys {
+    /// The cues it starts: the list's with that key and those of the soundboard's buttons with it, whichever page is
+    /// open. Each with whether it is released when the key goes up.
+    pub cues: Vec<(CueId, bool)>,
+    /// The soundboard page it opens.
+    pub page: Option<PageId>,
+}
+
+impl Hotkeys {
+    fn is_empty(&self) -> bool {
+        self.cues.is_empty() && self.page.is_none()
+    }
+}
+
+/// What `press` is the hotkey of; a key several cues have starts them all, one cue only once.
+pub fn hotkeys(show: &Show, press: &Press) -> Hotkeys {
+    let mut cues: Vec<(CueId, bool)> = Vec::new();
+    let pressed = |hotkey: Option<&Chord>| hotkey.is_some_and(|hotkey| matches(hotkey, press));
+    for trigger in show.triggers().filter(|trigger| pressed(trigger.hotkey)) {
+        if !cues.iter().any(|(id, _)| *id == trigger.cue.id) {
+            cues.push((trigger.cue.id, trigger.cue.release_trigger));
+        }
+    }
+    let page = show.soundboard.iter().find(|page| pressed(page.hotkey.as_ref())).map(|page| page.id);
+    Hotkeys { cues, page }
 }
 
 /// Whether `press` is the chord: the same key, Ctrl (or Cmd), Shift and Alt alike.
@@ -551,18 +588,21 @@ pub fn bound_keys(keys: &[KeyBinding], actions: &[ControlAction]) -> String {
 #[cfg(test)]
 mod tests {
     use jq_core::keys::default_keys;
-    use jq_show::{CueKind, WaitCue};
+    use jq_show::{BoardButton, BoardPage, Cell, Cue, CueKind, WaitCue};
 
     use super::*;
+
+    static NO_SHOW: std::sync::LazyLock<Show> = std::sync::LazyLock::new(Show::default);
 
     fn situation<'a>(mode: Mode, focused: Focused, keys: &'a [KeyBinding]) -> Situation<'a> {
         Situation {
             mode,
             focused,
             keys,
-            cues: &[],
+            show: &NO_SHOW,
             selected: None,
             has_selection: false,
+            on_board: false,
             in_dialog: false,
             dialog_undo: false,
             player: false,
@@ -762,7 +802,7 @@ mod tests {
             hotkey: chord,
             ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
         };
-        let cues = [
+        let cues = vec![
             cue(Some(Chord::new("KeyR", "r"))),
             cue(Some(Chord::new("F5", "").shift())),
             cue(Some(Chord::new("KeyR", "r"))),
@@ -770,8 +810,9 @@ mod tests {
             // A bound key (FADE ALL) is never a hotkey.
             cue(Some(Chord::new("KeyF", "f"))),
         ];
+        let show = Show { cues, ..Show::default() };
         let take = |name, mode, focused, in_dialog| {
-            let now = Situation { cues: &cues, in_dialog, ..situation(mode, focused, &keys) };
+            let now = Situation { show: &show, in_dialog, ..situation(mode, focused, &keys) };
             global_key(&press(name), &now)
         };
         assert_eq!(take("r", Mode::Show, Focused::Control, false), Some(Key::Hotkey));
@@ -782,9 +823,48 @@ mod tests {
         assert_eq!(take("r", Mode::Show, Focused::TextField, false), None);
         assert_eq!(take("r", Mode::Edit, Focused::Tabbed, true), None);
         assert_eq!(take("f", Mode::Show, Focused::Control, false), Some(Key::Act(Action::FadeAll)));
-        let r = press("r");
-        let started: Vec<CueId> = hotkey_cues(&cues, &r).map(|cue| cue.id).collect();
-        assert_eq!(started, [cues[0].id, cues[2].id]);
+        let started = hotkeys(&show, &press("r"));
+        assert_eq!(started.cues, [(show.cues[0].id, false), (show.cues[2].id, false)]);
+        assert_eq!(started.page, None);
+    }
+
+    /// A button's key starts its cue, its own or the list's, and a page's key opens it.
+    #[test]
+    fn soundboard_hotkeys() {
+        let wait = || Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
+        let key = |code: &str| Some(Chord::new(code, ""));
+        let held = Cue { hotkey: key("KeyR"), release_trigger: true, ..wait() };
+        let listed = Cue { hotkey: key("KeyT"), ..wait() };
+        let mut page = BoardPage::new("Stings".into());
+        page.hotkey = key("KeyR");
+        let mut link = BoardButton::link(Cell::new(1, 0), listed.id);
+        let jq_show::ButtonContent::Link(content) = &mut link.content else { unreachable!() };
+        content.hotkey = key("KeyT");
+        page.buttons = vec![BoardButton::own(Cell::new(0, 0), held.clone()), link];
+        let id = page.id;
+        let show = Show { cues: vec![listed.clone()], soundboard: vec![page], ..Show::default() };
+        assert_eq!(
+            hotkeys(&show, &press("r")),
+            Hotkeys { cues: vec![(held.id, true)], page: Some(id) },
+            "its own cue, and the page"
+        );
+        assert_eq!(hotkeys(&show, &press("t")).cues, [(listed.id, false)], "the same cue only once");
+        let now = Situation { show: &show, ..situation(Mode::Show, Focused::Control, &[]) };
+        assert_eq!(global_key(&press("t"), &now), Some(Key::Hotkey));
+    }
+
+    /// With something of the soundboard selected, the arrows move that selection; not behind a dialog.
+    #[test]
+    fn the_arrows_on_the_soundboard() {
+        let take = |name, on_board, in_dialog| {
+            let now = Situation { on_board, in_dialog, ..situation(Mode::Edit, Focused::Control, &[]) };
+            global_key(&press(name), &now)
+        };
+        assert_eq!(take("left", true, false), Some(Key::OnBoard(-1, 0)));
+        assert_eq!(take("down", true, false), Some(Key::OnBoard(0, 1)));
+        assert_eq!(take("left", false, false), None);
+        assert_eq!(take("down", false, false), Some(Key::Move(Move::By(1), false)));
+        assert_eq!(take("down", true, true), None);
     }
 
     #[test]
@@ -865,11 +945,12 @@ mod tests {
         );
         assert_eq!(global_key(&physical("enter", None, "Enter"), &now), None);
         assert_eq!(global_key(&physical("down", None, "Numpad2"), &now), Some(Key::Move(Move::By(1), false)));
-        let cues = [Cue {
+        let cues = vec![Cue {
             hotkey: Some(Chord::new("KeyY", "z")),
             ..Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
         }];
-        let now = Situation { cues: &cues, ..situation(Mode::Show, Focused::Control, &[]) };
+        let show = Show { cues, ..Show::default() };
+        let now = Situation { show: &show, ..situation(Mode::Show, Focused::Control, &[]) };
         assert_eq!(global_key(&physical("z", Some("z"), "KeyY"), &now), Some(Key::Hotkey));
         assert_eq!(global_key(&physical("y", Some("y"), "KeyZ"), &now), None);
     }

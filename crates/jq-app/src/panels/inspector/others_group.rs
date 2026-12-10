@@ -3,12 +3,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
-use jq_show::{Cue, OthersAction, OthersEffect, OthersScope};
+use jq_show::{Cue, CueId, OthersAction, OthersEffect, OthersScope};
 
 use super::edit::{CueEdit, patch};
 use super::rows::{FieldGroup, FieldRow, Rows, number_field, toggle_row};
 use crate::cue::others_label;
 use crate::i18n::t;
+use crate::model::ShowModel;
 use crate::options::others_choices;
 use crate::store::Store;
 use crate::theme::space;
@@ -35,7 +36,7 @@ pub fn others_after(cue: &Cue, next: OthersChoice, show: OthersEffect) -> Option
     }
 }
 
-/// The group; `top_level`: every edited cue is in the main list (inside a group the show's default does nothing).
+/// The group. The show's default is for the cues of the main list: inside a group and on the soundboard it does nothing.
 pub fn others_group(
     edit: &CueEdit,
     rows: &Rows,
@@ -43,11 +44,15 @@ pub fn others_group(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldGroup {
-    let (show_others, top_level) =
-        store.read(cx).show.as_ref().map_or((OthersEffect::default(), true), |show| {
-            (show.view.show.others, edit.cues().iter().all(|cue| show.position(cue.id).is_some()))
+    let (show_others, top_level, buttons) =
+        store.read(cx).show.as_ref().map_or((OthersEffect::default(), true, false), |show| {
+            let all = |is: fn(&ShowModel, CueId) -> bool| edit.cues().iter().all(|cue| is(show, cue.id));
+            let top_level = all(|show, id| show.position(id).is_some());
+            (show.view.show.others, top_level, !top_level && all(ShowModel::is_root))
         });
-    let show_label = if top_level {
+    let show_label = if buttons {
+        t!("others_group.show_default_board")
+    } else if top_level {
         t!("others_group.show_default", effect = others_label(show_others.effect))
     } else {
         t!("others_group.show_default_group")

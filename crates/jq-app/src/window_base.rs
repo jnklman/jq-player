@@ -15,8 +15,9 @@ use gpui_kit::{
 use jq_core::{Action, EscapeMode};
 use jq_show::CueId;
 
+use crate::board;
 use crate::commands;
-use crate::keys::{Focused, Key, Press, Situation, global_key, hotkey_cues};
+use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys};
 use crate::no_focus;
 use crate::notices::Notices;
 use crate::store::{Store, StoreEvent};
@@ -145,9 +146,13 @@ impl WindowBase {
             mode: show.mode(),
             focused,
             keys: &settings.keys,
-            cues: &show.view.show.cues,
-            selected: current.selection.selected,
-            has_selection: !current.selected().is_empty(),
+            show: &show.view.show,
+            selected: current.target_cue(),
+            has_selection: match current.board {
+                Some(_) => current.picked_button().is_some(),
+                None => !current.selected().is_empty(),
+            },
+            on_board: current.board.is_some(),
             in_dialog,
             dialog_undo: dialogs.undo().is_some(),
             player: dialogs.space().is_some(),
@@ -189,6 +194,7 @@ impl WindowBase {
         store.update(cx, |store, cx| match key {
             Key::Act(action) | Key::Step(action) => store.act(action),
             Key::Move(to, extend) => store.move_selection(to, extend, cx),
+            Key::OnBoard(columns, rows) => board::step(store, columns, rows, cx),
             Key::Delete => commands::remove(store, false, cx),
             Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
             Key::CueMenu => cx.emit(StoreEvent::CueMenu),
@@ -213,18 +219,23 @@ impl WindowBase {
         None
     }
 
-    /// Starts the cues whose hotkey was pressed; those with a release trigger are released when the key goes up.
+    /// Starts the cues and opens the soundboard page whose hotkey was pressed; the cues with a release trigger are
+    /// released when the key goes up.
     fn start_hotkey(&self, store: &Entity<Store>, press: &Press, cx: &gpui_kit::App) {
         let store = store.read(cx);
         let Some(show) = store.show.as_ref() else {
             return;
         };
         let mut releasing = Vec::new();
-        for cue in hotkey_cues(&show.view.show.cues, press) {
-            store.act(Action::StartCue(cue.id));
-            if cue.release_trigger {
-                releasing.push(cue.id);
+        let Hotkeys { cues, page } = hotkeys(&show.view.show, press);
+        for (cue, releases) in cues {
+            store.act(Action::StartCue(cue));
+            if releases {
+                releasing.push(cue);
             }
+        }
+        if let Some(page) = page {
+            store.act(Action::OpenPage(page));
         }
         if !releasing.is_empty() {
             self.held.borrow_mut().insert(press.id(), releasing);

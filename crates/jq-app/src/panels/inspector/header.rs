@@ -6,8 +6,8 @@ use crate::widgets::{Button, Colors};
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Context, FontWeight, PathBuilder, Pixels, Role, TestSupportExt,
-    Window, canvas, div, point, px, rgb, transparent_black,
+    AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, PathBuilder, Pixels, Role,
+    TestSupportExt, Window, canvas, div, point, px, rgb, transparent_black,
 };
 use jq_backend::session::EditOp;
 use jq_show::{Cue, CueKind};
@@ -19,6 +19,7 @@ use crate::commands;
 use crate::control::{CONTROL_KINDS, control_label, type_color, type_title};
 use crate::cue::cue_label;
 use crate::i18n::t;
+use crate::panels::board::page_name;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, ColorField, PopoverExt, badge, button, clear_outline_content, icon, outline, parse_hex, select,
@@ -26,42 +27,14 @@ use crate::widgets::{
 };
 
 impl InspectorBody {
-    /// The colour swatch (32 × 14 px, bordered in `line_strong`, the cues' colour or diagonal stripes for none or
-    /// mixed) that opens the colour field in a popover.
+    /// The [`color_swatch`] of the cues, striped also where they differ, that opens the colour field in a popover.
     fn swatch(&self, cx: &mut Context<Self>) -> AnyElement {
         let value = self.edit.value(|cue| cue.color.clone());
         let fill = value.clone().shown().flatten().as_deref().and_then(parse_hex);
         let locked = self.edit.locked();
         let this = cx.entity().downgrade();
         let setter = Self::setter(cx);
-        // The swatch keeps its look under the pointer and while pressed: the button's hover and press fill is the
-        // swatch's own (or none over the stripes), its border the swatch's.
-        let still = fill.unwrap_or(transparent_black());
-        let trigger: Button = button("swatch", color::FG, None)
-            .custom(
-                Colors::new()
-                    .color(rgb(color::LINE_STRONG).into())
-                    .foreground(rgb(color::FG).into())
-                    .hover(still)
-                    .active(still),
-            )
-            .bg(still)
-            .accessibility_label(t!("field.color"))
-            .disabled(locked)
-            .relative()
-            .flex_none()
-            .h(space(8.0))
-            .w(space(3.5))
-            .rounded(radius::SM)
-            .border_1()
-            .border_color(rgb(color::LINE_STRONG))
-            .p_0()
-            .when(fill.is_none(), |this| {
-                this.child(
-                    canvas(|_, _, _| {}, |bounds, _, window, _| stripes(bounds, window)).absolute().inset_0(),
-                )
-            });
-        trigger
+        color_swatch(fill, locked)
             .popover(gpui_kit::Anchor::TopLeft, move |window, cx| {
                 let (value, locked) = this
                     .upgrade()
@@ -115,7 +88,13 @@ impl InspectorBody {
         let head = match self.edit.single() {
             Some(cue) => {
                 let scene = matches!(cue.kind, CueKind::Scene(_));
-                let number = (!scene).then(|| {
+                // A cue of the soundboard has no number; the line below says where it is.
+                let page = self.store.read(cx).show.as_ref().and_then(|show| {
+                    let on = show.board_page(cue.id)?;
+                    let at = show.pages().iter().position(|page| page.id == on.id)?;
+                    Some(t!("board.page_of", page = page_name(on, at)))
+                });
+                let number = (!scene && page.is_none()).then(|| {
                     text_input(&self.number, locked)
                         .aria_label(t!("header_cue.number"))
                         .w(space(16.0))
@@ -160,6 +139,18 @@ impl InspectorBody {
                     div().flex().items_center().gap(space(2.0)).child(swatch).children(number).child(title),
                 )
                 .child(line().child(kind).child(self.script_field()))
+                .children(page.map(|page| {
+                    div()
+                        .id("board-page-of")
+                        .flex()
+                        .items_center()
+                        .gap(space(1.5))
+                        .text(text::XS)
+                        .text_color(rgb(color::MUTED_FOREGROUND))
+                        .child(icon(Icon::SquaresFour, px(14.0)))
+                        .child(page)
+                        .test_support()
+                }))
                 .when(scene, |this| {
                     this.child(
                         div()
@@ -262,6 +253,38 @@ pub fn type_counts(cues: &[Cue]) -> Vec<(&CueKind, usize)> {
         }
     }
     counts
+}
+
+/// The colour swatch of a head: 14 × 32 px, bordered in `line_strong`, filled with the colour or with diagonal stripes
+/// for none. What it opens is the caller's.
+pub(super) fn color_swatch(fill: Option<Hsla>, locked: bool) -> Button {
+    // The swatch keeps its look under the pointer and while pressed: the button's hover and press fill is the
+    // swatch's own (or none over the stripes), its border the swatch's.
+    let still = fill.unwrap_or(transparent_black());
+    button("swatch", color::FG, None)
+        .custom(
+            Colors::new()
+                .color(rgb(color::LINE_STRONG).into())
+                .foreground(rgb(color::FG).into())
+                .hover(still)
+                .active(still),
+        )
+        .bg(still)
+        .accessibility_label(t!("field.color"))
+        .disabled(locked)
+        .relative()
+        .flex_none()
+        .h(space(8.0))
+        .w(space(3.5))
+        .rounded(radius::SM)
+        .border_1()
+        .border_color(rgb(color::LINE_STRONG))
+        .p_0()
+        .when(fill.is_none(), |this| {
+            this.child(
+                canvas(|_, _, _| {}, |bounds, _, window, _| stripes(bounds, window)).absolute().inset_0(),
+            )
+        })
 }
 
 /// Stripes in `line` rising to the right, 3 px wide and 6 px apart across them.

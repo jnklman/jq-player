@@ -15,6 +15,7 @@ use jq_backend::writer::Writer;
 use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
 use jq_show::CueId;
 
+use crate::board::Pick;
 use crate::bridge::Inbox;
 use crate::dialogs::DialogKind;
 use crate::dialogs::clash::{Choices, Clash};
@@ -53,6 +54,9 @@ pub struct Store {
     failures: (async_channel::Sender<Error>, async_channel::Receiver<Error>),
     /// The cue list's selection (view state of this window).
     pub selection: Selection,
+    /// What is selected on the soundboard (edit mode); while something is, the list's selection is not the one the
+    /// inspector and the keys go by.
+    pub board: Option<Pick>,
     /// Waiting for the view of the revision a command answered with.
     after_edit: Vec<(u64, AfterEdit)>,
     /// Questions waiting for the main view to put them on screen.
@@ -107,7 +111,7 @@ pub enum StoreEvent {
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
-    /// The Menu key: the cue list opens its context menu at the selected cue.
+    /// The Menu key: the cue list, or the soundboard where something of it is selected, opens its context menu there.
     CueMenu,
     /// Open this dialog (the main view does, on the window's dialog host).
     OpenDialog(DialogKind),
@@ -135,6 +139,7 @@ impl Store {
             registry: None,
             failures: async_channel::unbounded(),
             selection: Selection::default(),
+            board: None,
             after_edit: Vec::new(),
             asked: Vec::new(),
             opening: false,
@@ -265,6 +270,7 @@ impl Store {
 
     /// Selects one cue or none.
     pub fn select(&mut self, id: Option<CueId>, cx: &mut Context<Self>) {
+        self.board = None;
         let action = self.selection.select(id, self.selection_mode(), self.state.playhead);
         self.send_action(action);
         cx.notify();
@@ -272,18 +278,21 @@ impl Store {
 
     /// Selects these cues, the first the selected one.
     pub fn select_all(&mut self, ids: &[CueId], cx: &mut Context<Self>) {
+        self.board = None;
         self.selection.select_all(ids);
         cx.notify();
     }
 
     /// Ctrl-click.
     pub fn toggle_selected(&mut self, id: CueId, cx: &mut Context<Self>) {
+        self.board = None;
         self.selection.toggle(id);
         cx.notify();
     }
 
     /// Shift-click.
     pub fn extend_selection(&mut self, to: CueId, cx: &mut Context<Self>) {
+        self.board = None;
         let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
             return;
@@ -295,6 +304,7 @@ impl Store {
 
     /// Selects a scene marker with its cues.
     pub fn select_scene(&mut self, id: CueId, cx: &mut Context<Self>) {
+        self.board = None;
         if let Some(show) = self.show.as_ref() {
             self.selection.select_scene(id, show.cues());
             cx.notify();
@@ -303,6 +313,7 @@ impl Store {
 
     /// The selection keys; the row the selection reaches scrolls into view.
     pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
+        self.board = None;
         let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
             return;
@@ -324,6 +335,7 @@ impl Store {
         let Some((action, id)) = self.selection.goto(number, show.cues(), mode, self.state.playhead) else {
             return false;
         };
+        self.board = None;
         self.send_action(action);
         cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
         cx.notify();
@@ -500,7 +512,8 @@ impl Store {
             }
             self.layout_seen = seen;
         }
-        self.show = model;
+        let old = std::mem::replace(&mut self.show, model);
+        self.settle_pick(old.as_ref().map(|old| &old.view.show));
         let Some(show) = self.show.as_ref() else {
             self.selection = Selection::default();
             self.after_edit.clear();
@@ -675,8 +688,11 @@ impl Store {
             self.set_show(ShowModel::of(show), cx);
         }
         if let Some((state, at)) = inbox.state {
-            let before = self.state.playhead;
+            let (before, page) = (self.state.playhead, self.state.page);
             self.state = RunState::new(state, at);
+            if self.state.page != page {
+                self.page_opened(self.state.page);
+            }
             let playhead = self.state.playhead;
             // The selection follows the playhead: whenever it moves (or the mode is chosen), its cue is selected; past
             // the end, none is.

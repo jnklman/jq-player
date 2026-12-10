@@ -1,0 +1,634 @@
+//! The inspector of what is selected on the soundboard and is no cue of its own: a button that starts a cue of the
+//! list ([`link_fields`](BoardBody::link_fields)), an empty cell (what can go there) and a page (name, colour, grid, how
+//! it is opened). A button's own cue has the fields of every cue ([`super::body`]).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui_kit::component::Disableable;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, MouseButton, Pixels, ScrollHandle,
+    SharedString, Subscription, TestSupportExt, Window, canvas, div, px, rgb,
+};
+use jq_backend::session::{BoardOp, EditOp, LearnTarget};
+use jq_show::{BoardPage, ButtonContent, ButtonId, ButtonLink, Cue, CueId};
+
+use super::goto::{cue_choices, cue_name};
+use super::header::color_swatch;
+use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field, small_button, warning};
+use super::trigger_tab::{Keys, keys_row, learning, midi_learn};
+use crate::assets::Icon;
+use crate::board::{self, BoardCell, Pick};
+use crate::commands::{self, Add, Place};
+use crate::control::{type_color, type_title};
+use crate::cue::cue_label;
+use crate::i18n::t;
+use crate::layout::Mode;
+use crate::panels::board::{menu, page_name};
+use crate::store::Store;
+use crate::theme::{StyleExt, color, radius, space, text};
+use crate::widgets::{
+    Button, Choice, ColorField, Colors, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, badge, button,
+    hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or, smooth_wheel,
+};
+
+/// The panel's padding on both sides together.
+const PADDING: Pixels = px(32.0);
+
+/// What is edited, as the fields show it.
+#[derive(Clone, Debug, PartialEq)]
+enum Subject {
+    Link(ButtonId, ButtonLink),
+    Page(BoardPage),
+    Cell(BoardCell),
+}
+
+impl Subject {
+    fn of(store: &Store, pick: Pick) -> Option<Self> {
+        let show = &store.show.as_ref()?.view.show;
+        match pick {
+            Pick::Cell(page, cell) => Some(Self::Cell(BoardCell { page: Some(page), cell })),
+            Pick::Page(page) => show.page(page).cloned().map(Self::Page),
+            Pick::Button(id) => match &show.button(id)?.content {
+                ButtonContent::Link(link) => Some(Self::Link(id, link.clone())),
+                ButtonContent::Cue(_) => None,
+            },
+        }
+    }
+
+    /// The edit that brings the show to it; a cell has none.
+    fn op(&self) -> Option<EditOp> {
+        let op = match self.clone() {
+            Self::Link(button, link) => BoardOp::SetLink { button, link },
+            Self::Page(page) => BoardOp::SetPage { page },
+            Self::Cell(_) => return None,
+        };
+        Some(EditOp::Board(op))
+    }
+
+    fn learns(&self) -> Option<LearnTarget> {
+        match self {
+            Self::Link(button, _) => Some(LearnTarget::Button { button: *button }),
+            Self::Page(page) => Some(LearnTarget::Page { page: page.id }),
+            Self::Cell(_) => None,
+        }
+    }
+}
+
+type Change = Box<dyn FnOnce(&mut Subject)>;
+
+/// Writes into the subject of the body it was made for.
+type Write = Rc<dyn Fn(Change, &mut App)>;
+
+/// A change to a link.
+fn link(change: impl FnOnce(&mut ButtonLink) + 'static) -> Change {
+    Box::new(move |subject| {
+        if let Subject::Link(_, link) = subject {
+            change(link)
+        }
+    })
+}
+
+/// A change to a page.
+fn page(change: impl FnOnce(&mut BoardPage) + 'static) -> Change {
+    Box::new(move |subject| {
+        if let Subject::Page(page) = subject {
+            change(page)
+        }
+    })
+}
+
+/// An empty text is none.
+fn some_text(text_: String) -> Option<String> {
+    Some(text_.trim().to_owned()).filter(|text_| !text_.is_empty())
+}
+
+/// The box of the head, over the fields.
+fn head() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .px(space(4.0))
+        .pt(space(3.0))
+        .pb(space(2.5))
+        .border_b_1()
+        .border_color(rgb(color::LINE))
+}
+
+pub struct BoardBody {
+    store: Entity<Store>,
+    pick: Pick,
+    /// The subject as the show has it.
+    current: Option<Subject>,
+    /// What the fields edit: `current` with the changes sent but not yet in the show.
+    draft: Option<Subject>,
+    locked: bool,
+    scroll: ScrollHandle,
+    bar: HoverBar,
+    width: Option<Pixels>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl BoardBody {
+    /// For `pick`, which is not a button's own cue.
+    pub fn new(store: Entity<Store>, pick: Pick, cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![
+            cx.observe(&store, |this, _, cx| this.refresh(cx)),
+            // A body that goes ends a learn for its button or page.
+            cx.on_release(|this, cx| {
+                let target = this.current.as_ref().and_then(Subject::learns);
+                if target.is_some() && learning(this.store.read(cx)) == target {
+                    midi_learn(&this.store, None, cx);
+                }
+            }),
+        ];
+        let mut body = Self {
+            store,
+            pick,
+            current: None,
+            draft: None,
+            locked: false,
+            scroll: ScrollHandle::new(),
+            bar: HoverBar::default(),
+            width: None,
+            _subscriptions: subscriptions,
+        };
+        body.refresh(cx);
+        body
+    }
+
+    /// Follows the show; keeps the last when the subject is gone (the body about to go).
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        self.locked = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Show);
+        let now = Subject::of(store, self.pick);
+        if now.is_some() && now != self.current {
+            self.draft.clone_from(&now);
+            self.current = now;
+        }
+        cx.notify();
+    }
+
+    fn set(&mut self, change: Change, cx: &mut Context<Self>) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        change(draft);
+        // It may be gone when a field commits as the body goes.
+        let (Some(op), true) = (draft.op(), Subject::of(self.store.read(cx), self.pick).is_some()) else {
+            return;
+        };
+        let this = cx.entity().downgrade();
+        let refused = move |_: &mut Store, cx: &mut Context<Store>| {
+            let _ = this.update(cx, |body, cx| {
+                body.draft.clone_from(&body.current);
+                cx.notify();
+            });
+        };
+        self.store.update(cx, |store, cx| store.edit_or(op, |_, _| {}, refused, cx));
+        cx.notify();
+    }
+
+    fn writer(cx: &Context<Self>) -> Write {
+        let this = cx.entity().downgrade();
+        Rc::new(move |change, cx| {
+            let _ = this.update(cx, |body, cx| body.set(change, cx));
+        })
+    }
+
+    /// A text field that is sent when it is left.
+    #[allow(clippy::too_many_arguments)]
+    fn text_field(
+        &self,
+        key: &'static str,
+        name: String,
+        value: &str,
+        placeholder: String,
+        on_change: impl Fn(String, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<TextField> {
+        let field = window.use_keyed_state(ElementId::Name(key.into()), cx, {
+            let name = name.clone();
+            move |window, cx| TextField::new(name, window, cx)
+        });
+        field.update(cx, |field, cx| {
+            field.set_name(name, cx);
+            field.on_change(move |text_, _, cx| on_change(text_, cx));
+            field.configure(placeholder, false, window, cx);
+            field.show(value, self.locked, window, cx);
+        });
+        field
+    }
+
+    /// The colour as a swatch that opens the colour field.
+    fn color_row(&self, value: Option<String>, set: impl Fn(Option<String>, &mut App) + 'static) -> FieldRow {
+        let fill = value.as_deref().and_then(parse_hex);
+        let locked = self.locked;
+        let shown = fill.unwrap_or(rgb(color::HOVER).into());
+        let set = Rc::new(set);
+        let trigger: Button = button("board-color", color::FG, None)
+            .custom(
+                Colors::new()
+                    .color(rgb(color::LINE_STRONG).into())
+                    .foreground(rgb(color::FG).into())
+                    .hover(shown)
+                    .active(shown),
+            )
+            .bg(shown)
+            .accessibility_label(t!("field.color"))
+            .disabled(locked)
+            .h(space(8.0))
+            .w(space(16.0))
+            .rounded(radius::MD)
+            .border_1()
+            .border_color(rgb(color::LINE_STRONG));
+        FieldRow::new(t!("field.color")).child(div().flex().child(trigger.popover(
+            Anchor::TopLeft,
+            move |window, cx| {
+                let (set, value) = (set.clone(), value.clone());
+                cx.new(|cx| ColorField::new(value, false, locked, move |next, cx| set(next, cx), window, cx))
+            },
+        )))
+    }
+
+    /// The fields of a button that starts a cue of the list.
+    fn link_fields(
+        &self,
+        id: ButtonId,
+        own: &ButtonLink,
+        write: &Write,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<FieldGroup> {
+        let (cue, choices, shared) = {
+            let Some(show) = self.store.read(cx).show.as_ref() else {
+                return Vec::new();
+            };
+            let cue = show.cue(own.cue).cloned();
+            let mut choices = cue_choices(show, |cue| !cue.is_scene());
+            if cue.is_none() {
+                choices.insert(0, Choice::new(own.cue, t!("board.cue_deleted")));
+            }
+            let shared = own.hotkey.as_ref().map_or_else(Vec::new, |key| {
+                let triggers = show.view.show.triggers();
+                let same = triggers.filter(|other| other.hotkey.is_some_and(|other| other.same(key)));
+                // This button is among them.
+                let mut cues: Vec<&Cue> = same.map(|other| other.cue).collect();
+                if let Some(at) = cues.iter().position(|other| other.id == own.cue) {
+                    cues.remove(at);
+                }
+                cues.into_iter().map(cue_label).collect()
+            });
+            (cue, choices, shared)
+        };
+        let set = write.clone();
+        let target = select(
+            "board-link-cue",
+            choices,
+            &own.cue,
+            self.locked,
+            t!("board.starts"),
+            move |next: CueId, _, cx| set(link(move |link| link.cue = next), cx),
+        );
+        let store = self.store.clone();
+        let listed = own.cue;
+        let show_in_list = small_button("board-show-in-list", t!("board.show_in_list"), cue.is_some())
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.show_cue(listed, cx)));
+        let starts = FieldRow::new(t!("board.starts"))
+            .child(target)
+            .children(cue.is_none().then(|| warning(t!("board.cue_deleted_hint"))))
+            .child(div().flex().child(show_in_list));
+        let title = cue.as_ref().map(|cue| cue.title.clone()).unwrap_or_default();
+        let set = write.clone();
+        let label = self.text_field(
+            "board-link-label",
+            t!("board.label"),
+            own.label.as_deref().unwrap_or_default(),
+            title,
+            move |text_, cx| set(link(move |link| link.label = some_text(text_)), cx),
+            window,
+            cx,
+        );
+        let label = FieldRow::new(t!("board.label")).child(label).child(hint(t!("board.label_hint")));
+        let set = write.clone();
+        let colour =
+            self.color_row(own.color.clone(), move |next, cx| set(link(move |link| link.color = next), cx));
+        let (hotkey, midi) = (write.clone(), write.clone());
+        let keys = Keys {
+            target: LearnTarget::Button { button: id },
+            hotkey: own.hotkey.clone(),
+            midi: own.midi_trigger,
+            shared,
+            locked: self.locked,
+            set_hotkey: Rc::new(move |next, cx| hotkey(link(move |link| link.hotkey = next), cx)),
+            forget_midi: Rc::new(move |cx| midi(link(|link| link.midi_trigger = None), cx)),
+        };
+        let keys = keys_row(keys, &self.store, window, cx);
+        vec![
+            FieldGroup::new(t!("board.button")).row(starts).row(label).row(colour),
+            FieldGroup::new(t!("trigger.keys"))
+                .row(FieldRow::bare().child(keys).child(hint(t!("board.link_keys_hint")))),
+        ]
+    }
+
+    /// What can go into an empty cell: the add buttons, and a cue of the list to start.
+    fn cell_fields(&self, at: BoardCell, cx: &App) -> Vec<FieldGroup> {
+        let place = Place::on_board(at);
+        // With the icon the add menu has for it.
+        let labelled = |glyph: Icon, label: String| {
+            let glyph = div()
+                .flex()
+                .flex_none()
+                .text_color(rgb(color::MUTED_FOREGROUND))
+                .child(icon(glyph, px(16.0)));
+            outline_content().child(glyph).child(label)
+        };
+        let store = self.store.clone();
+        let sound = outline("board-add-sound", !self.locked)
+            .accessibility_label(t!("type.sound"))
+            .on_click(move |_, window, cx| {
+                commands::add_files_at(&store, commands::Files::Sounds, place, window, cx)
+            })
+            .child(labelled(Icon::Waveform, t!("type.sound")));
+        let store = self.store.clone();
+        let placeholder = outline("board-add-placeholder", !self.locked)
+            .accessibility_label(t!("board.add_placeholder"))
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| commands::add_at(store, Add::Placeholder, place, cx))
+            })
+            .child(labelled(Icon::FileDashed, t!("board.add_placeholder")));
+        let store = self.store.clone();
+        let more =
+            outline("board-add-more", !self.locked)
+                .accessibility_label(t!("group.add_more"))
+                .child(outline_content().child(t!("group.add_more")).child(
+                    div().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(Icon::CaretDown, px(14.0))),
+                ))
+                .menu(Anchor::TopLeft, move |menu, _, _| {
+                    menu::add_entries(menu.accessibility_label(t!("group.add_more")), &store, at)
+                });
+        let add = div().flex().flex_wrap().gap(space(1.5)).child(sound).child(placeholder).child(more);
+        let choices = self
+            .store
+            .read(cx)
+            .show
+            .as_ref()
+            .map(|show| cue_choices(show, |cue| !cue.is_scene()))
+            .unwrap_or_default();
+        let none = choices.is_empty();
+        let store = self.store.clone();
+        let listed = select_or(
+            "board-cell-cue",
+            choices,
+            None,
+            t!("board.choose_cue").into(),
+            self.locked || none,
+            t!("board.start_listed"),
+            move |cue: CueId, _, cx| store.update(cx, |store, cx| board::add_link(store, at, cue, cx)),
+        );
+        vec![
+            FieldGroup::new(t!("board.own_sound"))
+                .row(FieldRow::bare().child(add).child(hint(t!("board.own_sound_hint")))),
+            FieldGroup::new(t!("board.start_listed"))
+                .row(FieldRow::bare().child(listed).child(hint(t!("board.start_listed_hint")))),
+        ]
+    }
+
+    /// The settings of a page below its head.
+    fn page_fields(
+        &self,
+        own: &BoardPage,
+        write: &Write,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<FieldGroup> {
+        let least = own.least_size();
+        let mut size = |key: &'static str, label: String, value: u8, least: u8, most: u8, rows: bool| {
+            let field = number_field(key, label.into(), window, cx);
+            let set = write.clone();
+            field.update(cx, |field, cx| {
+                field.on_change(move |next, _, cx| {
+                    if let Some(next) = next {
+                        let next = next as u8;
+                        set(page(move |page| if rows { page.rows = next } else { page.columns = next }), cx)
+                    }
+                });
+                let spec = NumberSpec {
+                    min: Some(least.into()),
+                    max: Some(most.into()),
+                    step: 1.0,
+                    integer: true,
+                    optional: false,
+                };
+                field.configure(spec, None, SharedString::default(), window, cx);
+                field.show(Some(value.into()), self.locked, window, cx);
+            });
+            div().w(space(20.0)).child(field)
+        };
+        let columns =
+            size("board-columns", t!("board.columns"), own.columns, least.0, BoardPage::MAX_COLUMNS, false);
+        let rows = size("board-rows", t!("board.rows"), own.rows, least.1, BoardPage::MAX_ROWS, true);
+        let grid = div()
+            .flex()
+            .items_center()
+            .gap(space(2.0))
+            .text(text::arbitrary(13.0))
+            .text_color(rgb(color::MUTED_FOREGROUND))
+            .child(columns)
+            .child("×")
+            .child(rows);
+        let (hotkey, midi) = (write.clone(), write.clone());
+        let shared = own.hotkey.as_ref().map_or_else(Vec::new, |key| {
+            let Some(show) = self.store.read(cx).show.as_ref() else {
+                return Vec::new();
+            };
+            let same = |other: &Option<jq_show::Chord>| other.as_ref().is_some_and(|other| other.same(key));
+            let triggers = show.view.show.triggers();
+            let cues = triggers
+                .filter(|other| other.hotkey.is_some_and(|other| other.same(key)))
+                .map(|other| cue_label(other.cue));
+            let pages = show.pages().iter().enumerate().filter(|(_, page)| page.id != own.id);
+            let pages = pages.filter(|(_, page)| same(&page.hotkey)).map(|(i, page)| page_name(page, i));
+            cues.chain(pages).collect()
+        });
+        let keys = Keys {
+            target: LearnTarget::Page { page: own.id },
+            hotkey: own.hotkey.clone(),
+            midi: own.midi_trigger,
+            shared,
+            locked: self.locked,
+            set_hotkey: Rc::new(move |next, cx| hotkey(page(move |page| page.hotkey = next), cx)),
+            forget_midi: Rc::new(move |cx| midi(page(|page| page.midi_trigger = None), cx)),
+        };
+        let keys = keys_row(keys, &self.store, window, cx);
+        vec![
+            FieldGroup::new(t!("board.grid"))
+                .row(FieldRow::bare().child(grid).child(hint(t!("board.grid_hint")))),
+            FieldGroup::new(t!("board.open_page"))
+                .row(FieldRow::bare().child(keys).child(hint(t!("board.page_keys_hint")))),
+        ]
+    }
+
+    /// The head of a page, as a cue's: its colour and name, and below them that it is a page.
+    fn page_header(&self, own: &BoardPage, write: &Write, window: &mut Window, cx: &mut App) -> AnyElement {
+        let index = {
+            let show = self.store.read(cx).show.as_ref();
+            show.and_then(|show| show.pages().iter().position(|each| each.id == own.id)).unwrap_or_default()
+        };
+        let set = write.clone();
+        let name = self.text_field(
+            "board-page-name",
+            t!("board.page_name"),
+            &own.name,
+            t!("board.page_number", number = index + 1),
+            move |text_, cx| set(page(move |page| page.name = text_.trim().to_owned()), cx),
+            window,
+            cx,
+        );
+        let (value, locked, set) = (own.color.clone(), self.locked, write.clone());
+        let swatch = color_swatch(value.as_deref().and_then(parse_hex), locked).popover(
+            Anchor::TopLeft,
+            move |window, cx| {
+                let (value, set) = (value.clone(), set.clone());
+                let pick = move |next, cx: &mut App| set(page(move |page| page.color = next), cx);
+                cx.new(|cx| ColorField::new(value, false, locked, pick, window, cx))
+            },
+        );
+        head()
+            .gap(space(2.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space(2.0))
+                    .child(swatch)
+                    .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(name)),
+            )
+            // As high as the script field beside a cue's badge, which puts the badge where a cue has it.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(space(7.0))
+                    .child(badge("board-type", t!("board.page"), color::MUTED_FOREGROUND).test_support()),
+            )
+            .into_any_element()
+    }
+
+    /// The head: what is selected, and where.
+    fn header(&self, subject: &Subject, write: &Write, window: &mut Window, cx: &mut App) -> AnyElement {
+        let store = self.store.read(cx);
+        let show = store.show.as_ref();
+        let pages = show.map_or(&[][..], |show| show.pages());
+        let place =
+            |id| pages.iter().enumerate().find(|(_, page)| page.id == id).map(|(i, page)| page_name(page, i));
+        let (title, kind, at) = match subject {
+            Subject::Page(page) => return self.page_header(page, write, window, cx),
+            Subject::Cell(at) => (
+                t!("board.empty_cell", column = at.cell.column + 1, row = at.cell.row + 1),
+                None,
+                at.page.and_then(place).map(|page| t!("board.page_of", page = page)),
+            ),
+            Subject::Link(id, link) => {
+                let cue = show.and_then(|show| show.cue(link.cue));
+                let on = show.and_then(|show| board::find_button(&show.view.show, *id));
+                (
+                    cue.map_or_else(|| t!("board.cue_deleted"), cue_name),
+                    cue.map(|cue| badge("board-type", type_title(&cue.kind), type_color(&cue.kind))),
+                    on.and_then(|(page, _)| place(page.id)).map(|page| t!("board.page_of", page = page)),
+                )
+            }
+        };
+        head()
+            .gap(space(1.5))
+            .child(
+                div()
+                    .id("board-subject")
+                    .truncate()
+                    .text(text::SM)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space(2.0))
+                    .text(text::XS)
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .children(kind)
+                    .children(at),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for BoardBody {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(subject) = self.draft.clone() else {
+            return div().into_any_element();
+        };
+        let write = Self::writer(cx);
+        let rows = Rows {
+            narrow: self.width.is_some_and(|width| Rows::narrow_at(width - PADDING)),
+            linked: false,
+            locked: self.locked,
+            // Its rows write through `write`, not into a cue.
+            setter: Setter::new(|_, _, _| {}, |_| None),
+            reveal: None,
+            places: Rc::new(RefCell::new(HashMap::new())),
+        };
+        let found = match &subject {
+            Subject::Link(id, link) => self.link_fields(*id, link, &write, window, cx),
+            Subject::Cell(at) => self.cell_fields(*at, cx),
+            Subject::Page(page) => self.page_fields(page, &write, window, cx),
+        };
+        let header = self.header(&subject, &write, window, cx);
+        let this = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let width = bounds.size.width;
+                let _ = this.update(cx, |this, _| {
+                    if this.width != Some(width) {
+                        this.width = Some(width);
+                        // `notify` does nothing while drawing.
+                        window.request_animation_frame();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        );
+        let panel = div().flex().flex_col().px(space(4.0)).pb(space(4.0)).children(groups(found, &rows, cx));
+        let scroller = scroll_scope(
+            &self.scroll,
+            div()
+                .id("board-inspector-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.scroll)
+                .child(panel),
+        );
+        let area = div()
+            .id("board-inspector-area")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(measure.absolute().top_0().left_0().size_full())
+            .child(smooth_wheel("board-inspector-wheel", &self.scroll))
+            .child(scroller)
+            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+        div().flex().flex_col().flex_1().min_h_0().child(header).child(area).into_any_element()
+    }
+}
