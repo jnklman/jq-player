@@ -130,6 +130,7 @@ export function show(cues: Cue[], extra: Partial<Show> = {}): Show {
     devices: [],
     stopwatches: [],
     cues,
+    board: [],
     ...extra,
   };
 }

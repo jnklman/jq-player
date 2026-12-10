@@ -44,6 +44,14 @@ struct Show<'a> {
     devices: Vec<Device<'a>>,
     stopwatches: &'a [Stopwatch],
     cues: Vec<Cue<'a>>,
+    board: Vec<BoardPage<'a>>,
+}
+
+/// A soundboard page: the cues its buttons have of their own, shown while they run.
+#[derive(Serialize)]
+struct BoardPage<'a> {
+    name: &'a str,
+    cues: Vec<Cue<'a>>,
 }
 
 /// A network device by its name; where it is stays here.
@@ -217,6 +225,15 @@ impl<'a> Show<'a> {
             devices: show.devices.iter().map(|d| Device { id: &d.id, name: &d.name }).collect(),
             stopwatches: &show.stopwatches,
             cues: Cue::all(&show.cues),
+            board: show
+                .soundboard
+                .iter()
+                .map(|page| BoardPage {
+                    name: &page.name,
+                    cues: page.buttons.iter().filter_map(|button| button.own_cue()).map(Cue::of).collect(),
+                })
+                .filter(|page| !page.cues.is_empty())
+                .collect(),
         }
     }
 }

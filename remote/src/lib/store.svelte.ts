@@ -185,7 +185,7 @@ export function cues(): Cue[] {
   return ui.view?.show.cues ?? [];
 }
 
-/** Every cue (groups' cues included) and a lookup by id, rebuilt only when the show changes. */
+/** Every cue (groups' cues and those of soundboard buttons included) and a lookup by id, rebuilt only when the show changes. */
 const index = $derived.by(() => {
   const all: Cue[] = [];
   const walk = (list: Cue[]) =>
@@ -194,7 +194,12 @@ const index = $derived.by(() => {
       if (cue.type === 'group') walk(cue.cues);
     });
   walk(cues());
-  return { all, byId: new Map(all.map((cue) => [cue.id, cue])) };
+  const pages = (ui.view?.show.board ?? []).flatMap((page) => {
+    const before = all.length;
+    walk(page.cues);
+    return all.slice(before).map((cue) => [cue.id, page.name] as const);
+  });
+  return { all, byId: new Map(all.map((cue) => [cue.id, cue])), pages: new Map(pages) };
 });
 
 /** Every cue, groups' cues included. */
@@ -205,6 +210,16 @@ export function allCues(): Cue[] {
 /** Also finds cues inside groups. */
 export function cueById(id: CueId | null | undefined): Cue | undefined {
   return id ? index.byId.get(id) : undefined;
+}
+
+/** The soundboard page with the button whose own cue this is (or is in); undefined for a cue of the list. */
+export function boardPageOf(id: CueId): string | undefined {
+  return index.pages.get(id);
+}
+
+/** What labels call the cue: its number, or its title if it has none. */
+export function cueName(cue: Cue): string {
+  return cue.number || cue.title;
 }
 
 /** The list holding cue `id`: the main list or a group's; empty if there is no such cue. */

@@ -327,6 +327,13 @@ export interface Show {
   devices: NetDevice[];
   stopwatches: Stopwatch[];
   cues: Cue[];
+  /** The soundboard's pages with the cues their buttons have of their own, in no order; pages without any are left out. */
+  board: BoardPage[];
+}
+
+export interface BoardPage {
+  name: string;
+  cues: Cue[];
 }
 
 /**
@@ -531,6 +538,11 @@ export type CommandError =
   | { kind: 'others_fade'; max: number }
   | { kind: 'others_duck' }
   | { kind: 'hotkey_main_only' }
+  // The soundboard
+  | { kind: 'not_on_board' }
+  | { kind: 'board_full'; free: number; wanted: number }
+  | { kind: 'button_not_found' }
+  | { kind: 'page_not_found' }
   | { kind: 'hotkey_fixed'; key: Chord }
   | { kind: 'hotkey_global'; key: Chord; action: ControlAction }
   | { kind: 'midi_main_only' }

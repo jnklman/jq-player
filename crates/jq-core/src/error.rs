@@ -149,6 +149,15 @@ pub enum AppError {
     },
     OthersDuck,
     HotkeyMainOnly,
+    // The soundboard
+    /// Scenes and waits do nothing on a button.
+    NotOnBoard,
+    BoardFull {
+        free: usize,
+        wanted: usize,
+    },
+    ButtonNotFound,
+    PageNotFound,
     HotkeyFixed {
         key: Chord,
     },

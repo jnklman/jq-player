@@ -51,7 +51,7 @@ fn choice_of(trigger: &SecondTrigger) -> SecondTrigger {
 pub fn learning_cue(store: &Store) -> Option<CueId> {
     match store.show.as_ref()?.view.midi.learning? {
         LearnTarget::Cue { cue } => Some(cue),
-        LearnTarget::Action { .. } => None,
+        LearnTarget::Action { .. } | LearnTarget::Button { .. } | LearnTarget::Page { .. } => None,
     }
 }
 

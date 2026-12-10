@@ -61,3 +61,12 @@ describe('RunningRow', () => {
     expect(backend.actions).toEqual([{ action: 'fade_cue', cue: 's' }]);
   });
 });
+
+describe('a soundboard sound', () => {
+  it('shows the soundboard icon with its page instead of a number and is named by its title', async () => {
+    await loadShow(view([], { show: { board: [{ name: 'Stings', cues: [sound('Thunder')] }] } }), runtime());
+    await renderUi(RunningRow, { running: active('Thunder') });
+    expect(screen.getByRole('img', { name: 'Soundboard, page “Stings”' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Stop .*Thunder/ })).toBeInTheDocument();
+  });
+});

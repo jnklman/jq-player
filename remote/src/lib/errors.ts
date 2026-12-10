@@ -139,6 +139,14 @@ function commandErrorText(e: CommandError): string {
       return t('error.others_fade', { max: e.max });
     case 'others_duck':
       return t('error.others_duck');
+    case 'not_on_board':
+      return t('error.not_on_board');
+    case 'board_full':
+      return t('error.board_full', { count: e.wanted, free: e.free });
+    case 'button_not_found':
+      return t('error.button_not_found');
+    case 'page_not_found':
+      return t('error.page_not_found');
     case 'hotkey_main_only':
       return t('error.hotkey_main_only');
     case 'hotkey_fixed':

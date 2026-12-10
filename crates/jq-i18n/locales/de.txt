@@ -12,6 +12,8 @@ edit.group_title = Gruppe
 keepalive.reason = Show geöffnet
 
 # Titles of new cues (jq-backend session)
+session.title.page = Seite {number}
+session.title.page_copy = {name} (Kopie)
 session.title.playlist = Playlist
 session.title.group = Gruppe
 session.title.wait = Warten

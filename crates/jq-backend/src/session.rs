@@ -20,12 +20,12 @@ use jq_media::loudness::Loudness;
 use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck};
 use jq_show::{
-    Advance, AdvanceAt, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef, Editor, GoToCue,
-    GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice, Numbering, OscCue,
-    OscMessage, OthersEffect, Output, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword,
-    Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction,
-    Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers,
-    number_inside,
+    Advance, AdvanceAt, ButtonContent, ButtonId, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef,
+    Editor, GoToCue, GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice,
+    Numbering, OscCue, OscMessage, OthersEffect, Output, PageId, ParamValue, PlaylistCue, PositionTo,
+    PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset,
+    SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing,
+    check_values, new_numbers, number_inside,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -35,6 +35,10 @@ use crate::library::{Libraries, PresetKey};
 use crate::midi_out::{MidiOutput, Opened};
 use crate::save_as::Prepared;
 use crate::writer::{Key, Writer};
+
+mod board;
+
+pub use board::BoardOp;
 
 const MAX_VOICES: usize = 64;
 /// One preview at a time, plus room for one that is still stopping.
@@ -66,6 +70,8 @@ const MAX_FADE: f64 = 600.0;
 /// Edits sent by the UI; each one is a single undo step.
 #[derive(Debug)]
 pub enum EditOp {
+    /// Changes the soundboard.
+    Board(BoardOp),
     /// Replaces the cue with the same id.
     UpdateCue {
         cue: Box<Cue>,
@@ -464,8 +470,20 @@ pub struct MidiView {
 /// What the next MIDI control is learned for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LearnTarget {
-    Action { action: ControlAction },
-    Cue { cue: CueId },
+    Action {
+        action: ControlAction,
+    },
+    Cue {
+        cue: CueId,
+    },
+    /// A soundboard button that starts a cue of the list.
+    Button {
+        button: ButtonId,
+    },
+    /// Opens a page of the soundboard.
+    Page {
+        page: PageId,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -796,6 +814,8 @@ pub struct Session {
     /// Copies an edit plans (source, target, stored path); queued once the
     /// edit succeeds.
     planned: Vec<(PathBuf, PathBuf, String)>,
+    /// New cues go on the soundboard, not into the list (while [`BoardOp::Fill`] runs).
+    board_place: Option<board::Place>,
     /// A search for missing files under way, and whether to copy what is
     /// found outside the media folder.
     search: Option<(Receiver<Found>, bool)>,
@@ -901,6 +921,7 @@ impl Session {
             copier: Copier::new(),
             copies: Vec::new(),
             planned: Vec::new(),
+            board_place: None,
             search: None,
             found: None,
             prewarmer: Prewarmer::new(peaks, PREWARM_QUIET),
@@ -919,7 +940,7 @@ impl Session {
         // Looked at here, so what is missing is told with the show.
         let media_dir = session.file.media_dir();
         session.media_dir_exists = media_dir.is_dir();
-        let files = session.editor.show().cues.iter().flat_map(Cue::media_files);
+        let files = session.editor.show().roots().flat_map(Cue::media_files);
         session.states = paths::check_files(&media_dir, files.map(String::as_str));
         session.refresh_media(true);
         for issue in &session.issues {
@@ -2258,9 +2279,18 @@ impl Session {
                 LearnTarget::Cue { cue } => {
                     let Some(mut learned) = self.editor.show().cue(cue).cloned() else { return true };
                     learned.midi_trigger = Some(event.trigger);
-                    if let Err(e) = self.edit(EditOp::UpdateCue { cue: Box::new(learned) }, notices) {
-                        notices.push(Notice::LearnFailed { error: e });
-                    }
+                    self.learn(EditOp::UpdateCue { cue: Box::new(learned) }, notices);
+                }
+                LearnTarget::Button { button } => {
+                    let content = self.editor.show().button(button).map(|button| &button.content);
+                    let Some(ButtonContent::Link(link)) = content else { return true };
+                    let link = jq_show::ButtonLink { midi_trigger: Some(event.trigger), ..link.clone() };
+                    self.learn(EditOp::Board(BoardOp::SetLink { button, link }), notices);
+                }
+                LearnTarget::Page { page } => {
+                    let Some(mut page) = self.editor.show().page(page).cloned() else { return true };
+                    page.midi_trigger = Some(event.trigger);
+                    self.learn(EditOp::Board(BoardOp::SetPage { page }), notices);
                 }
             }
             return true;
@@ -2269,6 +2299,12 @@ impl Session {
             self.runner.handle(action, now);
         }
         false
+    }
+
+    fn learn(&mut self, op: EditOp, notices: &mut Vec<Notice>) {
+        if let Err(error) = self.edit(op, notices) {
+            notices.push(Notice::LearnFailed { error });
+        }
     }
 
     /// Waits for the next MIDI control to bind it to a global action or a
@@ -2285,9 +2321,12 @@ impl Session {
                 if self.settings.show_mode {
                     return Err(AppError::ShowModeLocked.into());
                 }
-                if self.editor.show().index_of(cue).is_none() {
+                if !self.editor.show().is_root(cue) {
                     return Err(AppError::MidiMainOnly.into());
                 }
+            }
+            Some(LearnTarget::Button { .. } | LearnTarget::Page { .. }) if self.settings.show_mode => {
+                return Err(AppError::ShowModeLocked.into());
             }
             _ => {}
         }
@@ -2356,6 +2395,9 @@ impl Session {
         }
         self.planned.clear();
         match op {
+            // What it wraps has shown the change already.
+            EditOp::Board(op @ BoardOp::Fill { .. }) => return self.edit_board(op, notices),
+            EditOp::Board(op) => self.edit_board(op, notices)?,
             EditOp::UpdateCue { mut cue } => {
                 check_scene(self.editor.show(), &mut cue)?;
                 check_go_to(self.editor.show(), &cue)?;
@@ -2636,7 +2678,7 @@ impl Session {
             }
             EditOp::RelinkFile { old_path, path, import } => {
                 let mut ids = Vec::new();
-                for cue in &self.editor.show().cues {
+                for cue in self.editor.show().roots() {
                     collect_media_users(cue, &old_path, &mut ids);
                 }
                 if ids.is_empty() {
@@ -2645,7 +2687,7 @@ impl Session {
                 let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
                 let auto = self.editor.show().normalize_on_import;
                 self.editor.change(|show| {
-                    for cue in &mut show.cues {
+                    for cue in show.roots_mut() {
                         replace_media_path(cue, &old_path, &stored, auto);
                     }
                 });
@@ -2714,9 +2756,12 @@ impl Session {
             EditOp::Move { ids, to } => {
                 self.editor.move_to(&ids, to);
             }
-            EditOp::Duplicate { id, linked } => {
-                self.editor.duplicate(id, linked);
-            }
+            EditOp::Duplicate { id, linked } => match self.duplicate_button(id, linked) {
+                Some(done) => done?,
+                None => {
+                    self.editor.duplicate(id, linked);
+                }
+            },
             EditOp::LinkCues { source, ids } => self.editor.link(source, &ids)?,
             EditOp::UnlinkCues { ids } => self.editor.unlink(&ids),
             EditOp::Copy { ids } => {
@@ -2846,11 +2891,10 @@ impl Session {
         let problems = self.problems(cue);
         let show = self.editor.show();
         let hotkey_shared: Vec<CueId> = match &cue.hotkey {
-            Some(key) if show.index_of(cue.id).is_some() => show
-                .cues
-                .iter()
-                .filter(|c| c.id != cue.id && c.hotkey.as_ref().is_some_and(|k| k.same(key)))
-                .map(|c| c.id)
+            Some(key) if show.is_root(cue.id) => show
+                .triggers()
+                .filter(|other| other.cue.id != cue.id && other.hotkey.is_some_and(|k| k.same(key)))
+                .map(|other| other.cue.id)
                 .collect(),
             _ => Vec::new(),
         };
@@ -3067,7 +3111,7 @@ impl Session {
         let media = self.file.media_dir();
         self.issues = paths::media_issues(self.editor.show(), &self.states);
         let (mut files, mut watched) = (Vec::new(), Vec::new());
-        for file in self.editor.show().cues.iter().flat_map(Cue::media_files) {
+        for file in self.editor.show().roots().flat_map(Cue::media_files) {
             let path = paths::resolve(&media, file);
             match self.media.get_mut(file) {
                 None => {
@@ -3168,6 +3212,9 @@ impl Session {
         if self.clipboard.is_empty() {
             return Ok(());
         }
+        if let Some(done) = after.and_then(|id| self.paste_on_board(id, linked)) {
+            return done;
+        }
         let show = self.editor.show();
         let (group, index) = match after {
             None => (None, None),
@@ -3198,6 +3245,13 @@ impl Session {
         let index = show.siblings(first).and_then(|list| list.iter().position(|c| c.id == first));
         let group = show.parent(first).map(|g| g.id);
         let removed = self.copies(ids)?;
+        if let Some(done) = self.replace_on_board(first, ids) {
+            done?;
+            if swap {
+                self.clipboard = removed;
+            }
+            return Ok(());
+        }
         self.editor.delete(ids);
         if let Err(e) = self.paste_at(group, index, false) {
             self.editor.revert();
@@ -3268,6 +3322,9 @@ impl Session {
         mut new: Vec<Cue>,
         also: impl FnOnce(&mut Show),
     ) -> Result<(), Error> {
+        if let Some(place) = self.board_place.take() {
+            return self.place_on_board(place, new, also);
+        }
         let show = self.editor.show();
         if group.is_some() && new.iter().any(Cue::is_scene) {
             return Err(AppError::SceneMainOnly.into());
@@ -3327,8 +3384,8 @@ fn numbers_inside(cue: &Cue) -> Vec<String> {
 
 /// The stored paths the cues of `shows` and `clipboard` use, each once and
 /// sorted (the undo history holds many copies of the same show).
-fn media_in<'a>(shows: impl Iterator<Item = &'a Show>, clipboard: &[Cue]) -> Vec<String> {
-    let cues = shows.flat_map(|s| &s.cues).chain(clipboard);
+fn media_in<'a>(shows: impl Iterator<Item = &'a Show>, clipboard: &'a [Cue]) -> Vec<String> {
+    let cues = shows.flat_map(Show::roots).chain(clipboard);
     let files: std::collections::BTreeSet<&String> = cues.flat_map(Cue::media_files).collect();
     files.into_iter().cloned().collect()
 }
@@ -3820,36 +3877,20 @@ fn check_pairs(
     }
 }
 
-/// Refuses a hotkey or MIDI trigger outside the main list or on what the
+/// Refuses a hotkey or MIDI trigger on a cue inside a group or on what the
 /// app or a global shortcut uses; an empty hotkey becomes none.
 fn check_triggers(show: &Show, settings: &LocalSettings, cue: &mut Cue) -> Result<(), Error> {
-    if cue.hotkey.as_ref().is_some_and(|k| k.code.trim().is_empty()) {
-        cue.hotkey = None;
-    }
     if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {
         return Err(AppError::NextItemPlaylistOnly.into());
     }
-    let main = show.index_of(cue.id).is_some();
-    if let Some(key) = &cue.hotkey {
-        if !main {
-            return Err(AppError::HotkeyMainOnly.into());
-        }
-        if keys::is_fixed(key) {
-            return Err(AppError::HotkeyFixed { key: key.clone() }.into());
-        }
-        if let Some(action) = keys::bound(&settings.keys, key) {
-            return Err(AppError::HotkeyGlobal { key: key.clone(), action }.into());
-        }
+    let root = show.is_root(cue.id);
+    if cue.hotkey.as_ref().is_some_and(|k| !k.code.trim().is_empty()) && !root {
+        return Err(AppError::HotkeyMainOnly.into());
     }
-    if let Some(trigger) = cue.midi_trigger {
-        if !main {
-            return Err(AppError::MidiMainOnly.into());
-        }
-        if let Some(action) = midi::bound(&settings.midi, trigger) {
-            return Err(AppError::MidiGlobal { action }.into());
-        }
+    if cue.midi_trigger.is_some() && !root {
+        return Err(AppError::MidiMainOnly.into());
     }
-    Ok(())
+    board::check_trigger(settings, &mut cue.hotkey, cue.midi_trigger)
 }
 
 /// Hotkeys and MIDI triggers that never fire, e.g. after this machine's
@@ -3860,7 +3901,7 @@ fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue) -> Vec<Cue
     if cue.hotkey.is_none() && cue.midi_trigger.is_none() {
         return problems;
     }
-    let main = show.index_of(cue.id).is_some();
+    let main = show.is_root(cue.id);
     if let Some(key) = &cue.hotkey {
         if key.code.trim().is_empty() {
             problems.push(CueProblem::HotkeyNoKey);
@@ -4048,6 +4089,8 @@ pub struct ImportState {
 
 #[cfg(test)]
 mod tests {
+    use jq_show::{BoardPage, Cell};
+
     use super::*;
 
     fn device(max_channels: Option<u16>) -> DeviceProbe {
@@ -6008,5 +6051,210 @@ mod tests {
             edit(&mut session, EditOp::SavePreset { id, library: x32, draft, link: false }),
             Err(Error::App(AppError::LibraryNotOwn))
         ));
+    }
+
+    fn board(session: &mut Session, op: BoardOp) -> Result<(), Error> {
+        edit(session, EditOp::Board(op))
+    }
+
+    /// Carries out an op that adds cues with them on buttons.
+    fn fill(session: &mut Session, cell: Cell, op: EditOp) -> Result<(), Error> {
+        let page = session.show().soundboard.first().map(|page| page.id);
+        board(session, BoardOp::Fill { page, cell, op: Box::new(op) })
+    }
+
+    /// The cells of the first page's buttons and the titles of their cues, row by row.
+    fn board_titles(session: &Session) -> Vec<(u8, u8, String)> {
+        let show = session.show();
+        let mut titles: Vec<_> = show.soundboard[0]
+            .buttons
+            .iter()
+            .map(|b| (b.cell.row, b.cell.column, show.cue(b.cue_id()).unwrap().title.clone()))
+            .collect();
+        titles.sort();
+        titles
+    }
+
+    #[test]
+    fn files_dropped_on_the_board_fill_cells_and_are_known_everywhere() {
+        let dir = tempdir("board-files");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let media = session.media_dir();
+        std::fs::create_dir_all(&media).unwrap();
+        let paths: Vec<PathBuf> = ["a.wav", "b.wav", "c.wav"].iter().map(|name| media.join(name)).collect();
+        paths.iter().for_each(|path| std::fs::write(path, b"x").unwrap());
+        let sounds = |paths: &[PathBuf]| EditOp::AddSounds {
+            paths: paths.to_vec(),
+            index: None,
+            import: Import::default(),
+            group: None,
+        };
+        fill(&mut session, Cell::new(4, 0), sounds(&paths[..2])).unwrap();
+        let show = session.show();
+        assert_eq!((show.soundboard.len(), show.cues.len()), (1, 0), "a first page, nothing in the list");
+        assert_eq!(board_titles(&session), [(0, 4, "a".into()), (1, 0, "b".into())]);
+        let cue = session.show().board_cues().next().unwrap().clone();
+        assert_eq!((cue.number.as_str(), cue.second_trigger), ("", SecondTrigger::Restart));
+        let used = session.used_media().unwrap().files;
+        assert_eq!(used, ["a.wav", "b.wav"], "the clean-up leaves them");
+        assert!(session.media.contains_key("a.wav"), "their lengths are read");
+
+        // Relinked like a cue of the list.
+        let op = EditOp::RelinkFile {
+            old_path: "a.wav".into(),
+            path: paths[2].clone(),
+            import: Import::default(),
+        };
+        edit(&mut session, op).unwrap();
+        assert_eq!(session.show().cue(cue.id).unwrap().media_files(), ["c.wav"]);
+
+        save(&mut session, &writer).unwrap();
+        let before = session.show().clone();
+        drop(session);
+        let mut session = open_session(&dir, &writer);
+        assert_eq!(session.show(), &before, "saved and read again");
+        edit(&mut session, EditOp::Delete { ids: vec![cue.id] }).unwrap();
+        assert_eq!(session.show().buttons().count(), 1);
+        assert!(session.used_media().unwrap().files.contains(&"c.wav".to_owned()), "undo brings it back");
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(session.show(), &before);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cues_move_between_the_list_and_the_board_by_the_clipboard() {
+        let dir = tempdir("board-clipboard");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let placeholder = || EditOp::AddPlaceholder { index: None, group: None };
+        edit(&mut session, placeholder()).unwrap();
+        let listed = session.show().cues[0].id;
+        edit(&mut session, EditOp::Copy { ids: vec![listed] }).unwrap();
+        let paste = || EditOp::Paste { after: None, linked: false };
+        fill(&mut session, Cell::new(1, 1), paste()).unwrap();
+        let own = session.show().board_cues().next().unwrap().id;
+        assert_ne!(own, listed);
+
+        // A copy of the button and what is pasted "after" it go beside it, never into the list.
+        edit(&mut session, EditOp::Duplicate { id: own, linked: false }).unwrap();
+        edit(&mut session, EditOp::Paste { after: Some(own), linked: false }).unwrap();
+        let cells: Vec<Cell> = session.show().buttons().map(|button| button.cell).collect();
+        assert_eq!(cells, [Cell::new(1, 1), Cell::new(2, 1), Cell::new(3, 1)]);
+        assert_eq!(session.show().cues.len(), 1);
+
+        // In place of a button, as one step.
+        edit(&mut session, EditOp::PasteReplace { ids: vec![own], swap: false }).unwrap();
+        assert!(session.show().cue(own).is_none());
+        assert!(session.show().soundboard[0].at(Cell::new(1, 1)).is_some());
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert!(session.show().cue(own).is_some());
+
+        // Back into the list it gets a number again.
+        edit(&mut session, EditOp::Cut { ids: vec![own] }).unwrap();
+        edit(&mut session, paste()).unwrap();
+        assert_eq!(numbers(&session.show().cues), ["1", "2"]);
+        assert_eq!(session.show().buttons().count(), 2);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn buttons_swap_and_pages_keep_room_for_them() {
+        let dir = tempdir("board-cells");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let goto = || EditOp::AddGoto { index: None, group: None };
+        fill(&mut session, Cell::new(0, 0), goto()).unwrap();
+        fill(&mut session, Cell::new(4, 3), goto()).unwrap();
+        board(&mut session, BoardOp::AddPage).unwrap();
+        let (first, second) = (session.show().soundboard[0].id, session.show().soundboard[1].id);
+        let ids: Vec<ButtonId> = session.show().buttons().map(|button| button.id).collect();
+        let place = |session: &Session, id: ButtonId| {
+            let page = session.show().soundboard.iter().position(|p| p.buttons.iter().any(|b| b.id == id));
+            (page.unwrap(), session.show().button(id).unwrap().cell)
+        };
+        let step = |button, page, cell| BoardOp::MoveButton { button, page, cell };
+        board(&mut session, step(ids[0], first, Cell::new(4, 3))).unwrap();
+        assert_eq!(place(&session, ids[0]), (0, Cell::new(4, 3)));
+        assert_eq!(place(&session, ids[1]), (0, Cell::new(0, 0)));
+        board(&mut session, step(ids[0], second, Cell::new(2, 2))).unwrap();
+        assert_eq!(place(&session, ids[0]), (1, Cell::new(2, 2)));
+        assert!(board(&mut session, step(ids[0], second, Cell::new(5, 0))).is_err(), "outside the grid");
+
+        let small = BoardPage { columns: 1, rows: 1, ..session.show().soundboard[1].clone() };
+        board(&mut session, BoardOp::SetPage { page: BoardPage { buttons: vec![], ..small } }).unwrap();
+        let page = &session.show().soundboard[1];
+        assert_eq!((page.columns, page.rows, page.buttons.len()), (3, 3, 1));
+
+        board(&mut session, BoardOp::DuplicatePage { page: second }).unwrap();
+        board(&mut session, BoardOp::MovePage { page: second, to: 0 }).unwrap();
+        assert_eq!(session.show().soundboard[0].id, second);
+        board(&mut session, BoardOp::DeletePage { page: second }).unwrap();
+        assert_eq!(session.show().soundboard.len(), 2);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(session.show().soundboard[0].buttons.len(), 1, "page and buttons in one step");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_full_page_grows_and_then_refuses() {
+        let dir = tempdir("board-full");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let placeholder = || EditOp::AddPlaceholder { index: None, group: None };
+        for _ in 0..21 {
+            fill(&mut session, Cell::new(0, 0), placeholder()).unwrap();
+        }
+        assert_eq!(session.show().soundboard[0].rows, 5);
+        for _ in 21..50 {
+            fill(&mut session, Cell::new(0, 0), placeholder()).unwrap();
+        }
+        let refused = fill(&mut session, Cell::new(0, 0), placeholder());
+        assert!(matches!(refused, Err(Error::App(AppError::BoardFull { free: 0, wanted: 1 }))));
+        let wait = EditOp::AddWait { index: None, group: None };
+        assert!(matches!(fill(&mut session, Cell::new(0, 0), wait), Err(Error::App(AppError::NotOnBoard))));
+        // A refused one leaves nothing behind that would send the next cue to the board.
+        edit(&mut session, placeholder()).unwrap();
+        assert_eq!(session.show().cues.len(), 1);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_button_starting_a_listed_cue_has_triggers_of_its_own() {
+        let dir = tempdir("board-link");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+        let listed = session.show().cues[0].id;
+        let links = BoardOp::AddLinks { page: None, cell: Cell::new(0, 0), cues: vec![listed] };
+        board(&mut session, links).unwrap();
+        let button = session.show().buttons().next().unwrap().id;
+        let key = Chord::new("KeyB", "b");
+        let with = |hotkey: &Chord| BoardOp::SetLink {
+            button,
+            link: jq_show::ButtonLink { hotkey: Some(hotkey.clone()), ..jq_show::ButtonLink::new(listed) },
+        };
+        assert!(board(&mut session, with(&Chord::new("Space", " "))).is_err(), "GO's key");
+        board(&mut session, with(&key)).unwrap();
+
+        // Another cue with the key is told about it.
+        let fill_op = EditOp::AddPlaceholder { index: None, group: None };
+        fill(&mut session, Cell::new(1, 0), fill_op).unwrap();
+        let mut own = session.show().board_cues().next().unwrap().clone();
+        own.hotkey = Some(key);
+        let id = own.id;
+        edit(&mut session, EditOp::UpdateCue { cue: Box::new(own) }).unwrap();
+        assert_eq!(session.view().cue_info[&id].hotkey_shared, [listed]);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

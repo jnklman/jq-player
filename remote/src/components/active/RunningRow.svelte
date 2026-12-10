@@ -9,10 +9,11 @@
   import { fmtDb, fmtRunning, fmtTime, meterPercent, nearEnd } from '../../lib/format';
   import { fmtNumber, t } from '../../lib/i18n/index.svelte';
   import { rateLabel, transposeLabel } from '../../lib/speed';
-  import { canControl, cueById, ui } from '../../lib/store.svelte';
+  import { canControl, cueById, cueName, ui } from '../../lib/store.svelte';
   import { bar, tw } from '../../lib/ui';
   import Numbers from '../Numbers.svelte';
   import CueButtons from './CueButtons.svelte';
+  import CueNumber from './CueNumber.svelte';
   import NextItemButton from './NextItemButton.svelte';
   import PanMeter from './PanMeter.svelte';
 
@@ -20,6 +21,7 @@
   let { running }: { running: ActiveState } = $props();
 
   const cue = $derived(cueById(running.cue));
+  const name = $derived(cue && cueName(cue));
   const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
   const times = $derived(fmtRunning(running.elapsed, running.remaining));
   // In the silence between two loop passes the bar fills with the silence instead of standing at the end.
@@ -49,7 +51,7 @@
   ]}
 >
   <div class="flex items-center gap-2.5">
-    <span class="font-mono font-semibold text-primary">{cue?.number}</span>
+    <CueNumber cue={running.cue} />
     <span class="min-w-0 grow truncate font-semibold">{cue?.title}</span>
     {#if running.item}
       <Badge variant="outline" class="text-primary">
@@ -120,7 +122,7 @@
         style:transform="scaleX({meterPercent(running.level_db, ui.view!.show.level_limits) / 100})"
       ></span>
     </span>
-    <PanMeter {pan} label={t('active.pan_label', { number: cue?.number ?? '' })} />
+    <PanMeter {pan} label={t('active.pan_label', { number: name ?? '' })} />
     <span class="w-13 shrink-0 text-right text-[11px] text-muted-foreground">{panLabel(pan)}</span>
   </div>
   <div class="flex flex-wrap items-center gap-1.5">
@@ -128,7 +130,7 @@
       <Tooltip
         tip={t('active.jump_back_tip', { secs: back })}
         class={buttonVariants({ class: [jumpBtn, 'rounded-r-none'] })}
-        aria-label={t('active.jump_back_label', { number: cue?.number ?? '', secs: back })}
+        aria-label={t('active.jump_back_label', { number: name ?? '', secs: back })}
         disabled={!canControl()}
         onclick={() => api.action({ action: 'jump_back', cue: running.cue })}
       >
@@ -137,7 +139,7 @@
       <Tooltip
         tip={t('active.jump_forward_tip', { secs: forward })}
         class={buttonVariants({ class: [jumpBtn, 'rounded-none border-x-0'] })}
-        aria-label={t('active.jump_forward_label', { number: cue?.number ?? '', secs: forward })}
+        aria-label={t('active.jump_forward_label', { number: name ?? '', secs: forward })}
         disabled={!canControl()}
         onclick={() => api.action({ action: 'jump_forward', cue: running.cue })}
       >
@@ -146,7 +148,7 @@
       <Tooltip
         tip={t('active.jump_end_tip', { secs: toEnd })}
         class={buttonVariants({ class: [jumpBtn, 'rounded-l-none'] })}
-        aria-label={t('active.jump_end_label', { number: cue?.number ?? '', secs: toEnd })}
+        aria-label={t('active.jump_end_label', { number: name ?? '', secs: toEnd })}
         disabled={!canControl()}
         onclick={() => api.action({ action: 'jump_end', cue: running.cue })}
       >
@@ -154,15 +156,9 @@
       </Tooltip>
     </span>
     {#if running.item}
-      <NextItemButton cue={running.cue} number={cue?.number} enabled={running.has_next} />
+      <NextItemButton cue={running.cue} number={name} enabled={running.has_next} />
     {/if}
     <span class="grow"></span>
-    <CueButtons
-      cue={running.cue}
-      number={cue?.number}
-      paused={running.paused}
-      fade
-      fading={running.fading_out === 'stop'}
-    />
+    <CueButtons cue={running.cue} number={name} paused={running.paused} fade fading={running.fading_out === 'stop'} />
   </div>
 </div>

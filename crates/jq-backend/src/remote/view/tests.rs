@@ -189,6 +189,7 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.devices[].id view.show.devices[].name
         view.show.stopwatches[].id view.show.stopwatches[].name view.show.stopwatches[].countdown
         view.show.level_limits.max_db view.show.level_limits.min_db
+        view.show.board
         view.show.cues[sound].type view.show.cues[sound].placeholder view.show.cues[sound].start
         view.show.cues[sound].end view.show.cues[sound].loop view.show.cues[sound].vamps[].start
         view.show.cues[sound].vamps[].end view.show.cues[sound].fade_in view.show.cues[sound].fade_out
@@ -299,4 +300,21 @@ fn a_cue_that_cannot_play_as_set_carries_a_warning() {
 fn without_a_show_the_view_is_null() {
     let event = backend::ShowEvent { revision: 8, view: None };
     assert_eq!(serde_json::to_string(&ShowEvent::of(&event)).unwrap(), r#"{"revision":8,"view":null}"#);
+}
+
+#[test]
+fn the_cues_of_buttons_come_by_page_without_their_triggers() {
+    let mut view = full_view();
+    let mut cue = jq_show::Cue::new(CueKind::GoTo(jq_show::GoToCue::default()));
+    cue.title = "Back".into();
+    cue.hotkey = Some(jq_show::Chord::new("KeyB", "secret"));
+    let mut page = jq_show::BoardPage::new("Stings".into());
+    page.buttons.push(jq_show::BoardButton::own(jq_show::Cell::new(0, 0), cue));
+    view.show.soundboard = vec![jq_show::BoardPage::new("Empty".into()), page];
+    let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)) };
+    let sent = serde_json::to_value(ShowEvent::of(&event)).unwrap();
+    let board = &sent["view"]["show"]["board"];
+    assert_eq!((board.as_array().unwrap().len(), &board[0]["name"]), (1, &json!("Stings")));
+    assert_eq!(board[0]["cues"][0]["title"], "Back");
+    assert!(!board.to_string().contains("secret"), "{board}");
 }
