@@ -16,7 +16,7 @@ use crate::control::pan_label;
 use crate::cue::{loop_label, pass_label, rate_label, transpose_label, vamp_spans};
 use crate::format;
 use crate::i18n::t;
-use crate::model::{Active, Follow, Gap, RunState, ShowModel, Waiting};
+use crate::model::{Active, FadeOut, Follow, Gap, RunState, ShowModel, Waiting};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
@@ -71,7 +71,7 @@ pub fn speed_label(active: &Active) -> Option<String> {
 }
 
 /// The badges after a running cue's title: playlist item, loop (or the silence before the next pass), speed,
-/// loading, paused.
+/// loading, fading out to a stop (or to the next item), paused.
 pub fn badges(active: &Active, cue: Option<&Cue>) -> Vec<BadgeLook> {
     let mut badges = Vec::new();
     if let Some(item) = active.item {
@@ -99,16 +99,29 @@ pub fn badges(active: &Active, cue: Option<&Cue>) -> Vec<BadgeLook> {
     if active.loading {
         badges.push(BadgeLook::new(t!("status.loading"), color::MUTED_FOREGROUND));
     }
+    if let Some(fade) = active.fading_out {
+        let text = match fade {
+            FadeOut::Stop => t!("status.fading_out"),
+            FadeOut::NextItem => t!("status.next_item"),
+        };
+        badges.push(match active.remaining {
+            Some(remaining) => BadgeLook::timed(text, remaining, color::FADE),
+            None => BadgeLook::new(text, color::FADE),
+        });
+    }
     if active.paused {
         badges.push(BadgeLook::new(t!("status.paused"), color::PAUSE_SOFT));
     }
     badges
 }
 
-/// The progress bar's fill: paused, in the silence between two loop passes, looping, near its end, else playing.
+/// The progress bar's fill: paused, fading out to a stop, in the silence between two loop passes, looping, near its
+/// end, else playing.
 pub fn bar_fill(active: &Active, warn: bool) -> Hsla {
     if active.paused {
         rgb(color::PAUSE).into()
+    } else if active.fading_out.is_some() {
+        rgb(color::FADE).into()
     } else if active.loop_gap.is_some() {
         alpha(color::VAMP_SOFT, 0.5)
     } else if active.looping {
@@ -166,15 +179,15 @@ impl Rows<'_> {
         self.cue(id).map_or_else(Default::default, |cue| (cue.number.clone(), cue.title.clone()))
     }
 
-    /// Pause or resume, fade (optional) and stop of one running cue.
-    fn cue_buttons(&self, cue: CueId, number: &str, paused: bool, fade: bool) -> Vec<AnyElement> {
-        let small = |id: &'static str, foreground: u32, border: u32| {
-            clear_outline(id, foreground, border, true).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
+    /// Pause or resume, fade (`None`: without it, else whether it is enabled) and stop of one running cue.
+    fn cue_buttons(&self, cue: CueId, number: &str, paused: bool, fade: Option<bool>) -> Vec<AnyElement> {
+        let small = |id: &'static str, foreground: u32, border: u32, enabled: bool| {
+            clear_outline(id, foreground, border, enabled).px(space(3.0)).font_weight(FontWeight::SEMIBOLD)
         };
         let mut buttons = Vec::new();
-        if fade {
+        if let Some(enabled) = fade {
             buttons.push(
-                small("fade", color::FADE, color::FADE_LINE)
+                small("fade", color::FADE, color::FADE_LINE, enabled)
                     .accessibility_label(t!("active.fade_cue", number = number))
                     .child(clear_outline_content().child(t!("type.fade")))
                     .on_click(send(self.store, Action::FadeCue(cue)))
@@ -187,7 +200,7 @@ impl Rows<'_> {
             (t!("active.pause_cue", number = number), t!("control.pause"))
         };
         buttons.push(
-            small("pause", color::PAUSE_SOFT, color::PAUSE_LINE)
+            small("pause", color::PAUSE_SOFT, color::PAUSE_LINE, true)
                 .min_w(space(17.0))
                 .accessibility_label(pause_name)
                 .child(clear_outline_content().child(pause_label))
@@ -195,7 +208,7 @@ impl Rows<'_> {
                 .into_any_element(),
         );
         buttons.push(
-            small("stop", color::STOP_SOFT, color::STOP_LINE)
+            small("stop", color::STOP_SOFT, color::STOP_LINE, true)
                 .accessibility_label(t!("active.stop_cue", number = number))
                 .child(clear_outline_content().child(t!("type.stop")))
                 .on_click(send(self.store, Action::StopCue(cue)))
@@ -221,7 +234,8 @@ impl Rows<'_> {
         let cue = self.cue(id);
         let (number, title) = self.names(id);
         let settings = self.show.map(|show| &show.view.settings);
-        let warn = format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
+        let warn = active.fading_out.is_some()
+            || format::near_end(active.remaining, settings.map_or(10.0, |settings| settings.end_warning));
         let (elapsed, remaining) = format::running(active.elapsed, active.remaining);
         let spans = match (cue, self.show) {
             (Some(cue), Some(show)) => vamp_spans(cue, show.info(id)),
@@ -354,7 +368,12 @@ impl Rows<'_> {
             .child(jumps)
             .when(active.item.is_some(), |this| this.child(self.next_item(id, &number, active.has_next)))
             .child(div().flex_1())
-            .children(self.cue_buttons(id, &number, active.paused, true));
+            .children(self.cue_buttons(
+                id,
+                &number,
+                active.paused,
+                Some(active.fading_out != Some(FadeOut::Stop)),
+            ));
 
         row("running", id)
             .flex_col()
@@ -363,7 +382,9 @@ impl Rows<'_> {
             .px(space(4.0))
             .py(space(3.0))
             .when(active.paused, |this| this.bg(rgb(color::ROW_PAUSED)))
-            .when(!active.paused && active.looping, |this| this.bg(rgb(color::ROW_VAMP)))
+            .when(!active.paused && active.looping && active.fading_out.is_none(), |this| {
+                this.bg(rgb(color::ROW_VAMP))
+            })
             .child(head)
             .child(times)
             .child(meters)
@@ -388,7 +409,7 @@ impl Rows<'_> {
             .child(badge("item", item, color::PRIMARY))
             .child(left.draw("left"))
             .child(self.next_item(gap.cue, &number, true))
-            .children(self.cue_buttons(gap.cue, &number, gap.paused, false))
+            .children(self.cue_buttons(gap.cue, &number, gap.paused, None))
     }
 
     /// A cue counting down its pre-wait; `nested` under the running cue of its chain.
@@ -407,7 +428,7 @@ impl Rows<'_> {
             .child(number_cell(&number, color::PRIMARY))
             .child(title_cell(&title).font_weight(FontWeight::SEMIBOLD))
             .child(left.draw("left"))
-            .children(self.cue_buttons(wait.cue, &number, wait.paused, false))
+            .children(self.cue_buttons(wait.cue, &number, wait.paused, None))
     }
 
     /// A cue a chain starts next, dimmed, with the time until then; its button breaks the chain off here.
@@ -520,7 +541,9 @@ mod tests {
             ..looping.clone()
         };
         assert_eq!(bar_fill(&silent, true), alpha(color::VAMP_SOFT, 0.5));
-        let paused = Active { paused: true, ..silent };
+        let fading = Active { fading_out: Some(FadeOut::Stop), ..silent.clone() };
+        assert_eq!(bar_fill(&fading, false), rgb(color::FADE).into());
+        let paused = Active { paused: true, ..fading };
         assert_eq!(bar_fill(&paused, true), rgb(color::PAUSE).into());
     }
 
@@ -568,6 +591,19 @@ mod tests {
         assert_eq!(speed_label(&Active::default()), None);
         let both = Active { rate: 120.0, transpose: -1.5, ..Active::default() };
         assert_eq!(speed_label(&both), Some(format!("{} · {}", rate_label(120.0), transpose_label(-1.5))));
+    }
+
+    #[test]
+    fn a_fade_out_to_a_stop_has_a_badge_with_the_time_left() {
+        let badge = |fading_out| {
+            let active = Active { fading_out, remaining: Some(2.4), ..Active::default() };
+            badges(&active, None).pop()
+        };
+        let stops = badge(Some(FadeOut::Stop)).unwrap();
+        assert_eq!((stops.text, stops.color), (t!("status.fading_out"), color::FADE));
+        assert_eq!(stops.time, Some(format::time(Some(2.4))));
+        assert_eq!(badge(Some(FadeOut::NextItem)).unwrap().text, t!("status.next_item"));
+        assert_eq!(badge(None), None);
     }
 
     #[test]

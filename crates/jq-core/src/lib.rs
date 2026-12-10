@@ -20,8 +20,9 @@ pub use media_lock::MediaLock;
 pub use notice::{CueName, DeviceRole, FadingIgnores, Level, Notice};
 pub use peaks::{PeakCache, Prewarmer};
 pub use runner::{
-    Action, ActiveState, Control, FadingState, FollowState, GapState, ItemState, LoopGapState, NoPreview,
-    PassState, PreviewSound, PreviewState, RepeatState, Runner, State, StopwatchState, WaitingState,
+    Action, ActiveState, Control, FadeOut, FadingState, FollowState, GapState, ItemState, LoopGapState,
+    NoPreview, PassState, PreviewSound, PreviewState, RepeatState, Runner, State, StopwatchState,
+    WaitingState,
 };
 pub use settings::{
     DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,

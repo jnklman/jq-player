@@ -690,6 +690,8 @@ fn status_cell(look: &CueLook) -> Stateful<Div> {
     };
     let info_colour = if status.paused {
         color::PAUSE_SOFT
+    } else if status.fading_out {
+        color::FADE
     } else if status.vamp {
         color::VAMP_SOFT
     } else {

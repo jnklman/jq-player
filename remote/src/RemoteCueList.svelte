@@ -162,14 +162,26 @@
             >
               {status.text}
             </span>
-            {#if status.info}<span class="shrink-0 font-semibold text-primary">{status.info}</span>{/if}
+            {#if status.info}
+              <span
+                class={[
+                  'shrink-0 font-semibold',
+                  status.paused ? 'text-pause-soft' : status.fadingOut ? 'text-fade' : 'text-primary',
+                ]}
+              >
+                {status.info}
+              </span>
+            {/if}
             <span class="grow"></span>
             {#if arrow}<span class="shrink-0 text-[11px] text-muted-foreground">↓ {arrow}</span>{/if}
           </span>
           {#if status.progress != null}
             <span class="{bar} mt-1 ml-6">
               <span
-                class={['block h-full w-full origin-left', status.paused ? 'bg-pause' : 'bg-progress']}
+                class={[
+                  'block h-full w-full origin-left',
+                  status.paused ? 'bg-pause' : status.fadingOut ? 'bg-fade' : 'bg-progress',
+                ]}
                 style:transform="scaleX({status.progress})"
               ></span>
             </span>

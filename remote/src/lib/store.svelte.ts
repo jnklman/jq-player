@@ -9,6 +9,7 @@ import {
   type CueId,
   events,
   type FadingState,
+  type FollowState,
   type GapState,
   type KeyBinding,
   type RuntimeState,
@@ -257,6 +258,11 @@ export function fadingFor(id: CueId): FadingState | undefined {
 
 export function gapFor(id: CueId): GapState | undefined {
   return ui.runtime?.gaps.find((gap) => gap.cue === id);
+}
+
+/** The chain a cue waits for to be started by. */
+export function followFor(id: CueId): FollowState | undefined {
+  return ui.runtime?.following.find((follow) => follow.cue === id);
 }
 
 /** How far a sound cue's file is copied into the media folder (0…1), while it is. */

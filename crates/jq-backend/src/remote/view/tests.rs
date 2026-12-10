@@ -240,6 +240,7 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
         "playhead playhead_armed go_rejected any_paused
         active[].cue active[].elapsed active[].remaining active[].progress active[].level_db active[].pan
         active[].rate active[].transpose active[].looping active[].has_next active[].paused active[].loading
+        active[].fading_out
         active[].item.index active[].item.count active[].pass.pass active[].pass.count active[].pass.vamp
         active[].loop_gap.remaining active[].loop_gap.progress
         waiting[].cue waiting[].remaining waiting[].paused waiting[].root

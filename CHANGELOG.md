@@ -24,6 +24,9 @@ different in the app, not how the code changed). The Release workflow turns
 - The next cue can start some time after the end of a cue ("after the end", in seconds). What was called "after the end"
   is now "with the end" and works as before.
 - Presets can be taken off "Recently used" in the cue library one by one, and the list can be cleared.
+- A cue that fades out to a stop (by a volume cue, its fade button, FADE ALL, panic or an exclusive cue) says "Fading
+  out" in the running cues and in the cue list, also on the web remote, and its remaining time counts down to the end of
+  the fade. A playlist fading to its next item says "Next item".
 
 ### Changed
 

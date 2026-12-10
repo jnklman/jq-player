@@ -7,7 +7,7 @@ use std::time::Instant;
 use jq_backend::backend::{RuntimeState, ShowEvent};
 pub use jq_backend::session::{CueInfo, ImportState as Import, PresetState, ShowView as View};
 pub use jq_core::{
-    ActiveState as Active, FadingState as Fading, FollowState as Follow, GapState as Gap,
+    ActiveState as Active, FadeOut, FadingState as Fading, FollowState as Follow, GapState as Gap,
     KeepAliveState as KeepAlive, PassState as Pass, PreviewState as Preview, RepeatState,
     StopwatchState as WatchState, WaitingState as Waiting,
 };
@@ -197,6 +197,11 @@ impl RunState {
 
     pub fn waiting(&self, cue: CueId) -> Option<&Waiting> {
         self.waiting.iter().find(|waiting| waiting.cue == cue)
+    }
+
+    /// The chain the cue waits for to be started by.
+    pub fn following(&self, cue: CueId) -> Option<&Follow> {
+        self.following.iter().find(|follow| follow.cue == cue)
     }
 
     /// Copy progress (0…1) of a file being copied in, by stored path.

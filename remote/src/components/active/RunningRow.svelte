@@ -19,7 +19,7 @@
   let { running }: { running: ActiveState } = $props();
 
   const cue = $derived(cueById(running.cue));
-  const warn = $derived(nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
+  const warn = $derived(!!running.fading_out || nearEnd(running.remaining, ui.view?.settings.end_warning ?? 10));
   const times = $derived(fmtRunning(running.elapsed, running.remaining));
   // In the silence between two loop passes the bar fills with the silence instead of standing at the end.
   const gap = $derived(running.loop_gap);
@@ -44,7 +44,7 @@
 <div
   class={[
     'flex flex-col gap-2 border-b border-line px-4 py-3',
-    running.paused ? 'bg-row-paused' : running.looping && 'bg-row-vamp',
+    running.paused ? 'bg-row-paused' : running.looping && !running.fading_out && 'bg-row-vamp',
   ]}
 >
   <div class="flex items-center gap-2.5">
@@ -69,6 +69,12 @@
     {/if}
     {#if speed}<Badge variant="outline" class="text-fade">{speed}</Badge>{/if}
     {#if running.loading}<Badge variant="outline" class="text-muted-foreground">{t('status.loading')}</Badge>{/if}
+    {#if running.fading_out}
+      <Badge variant="outline" class="text-fade">
+        {t(running.fading_out === 'stop' ? 'status.fading_out' : 'status.next_item')}
+        {#if running.remaining != null}<span class="font-mono">{fmtTime(running.remaining)}</span>{/if}
+      </Badge>
+    {/if}
     {#if running.paused}<Badge variant="outline" class="text-pause-soft">{t('status.paused')}</Badge>{/if}
   </div>
   <div class="flex items-center gap-3">
@@ -79,13 +85,15 @@
           'block h-full w-full origin-left',
           running.paused
             ? 'bg-pause'
-            : gap
-              ? 'bg-vamp-soft/50'
-              : running.looping
-                ? 'bg-vamp'
-                : warn
-                  ? 'bg-fade'
-                  : 'bg-progress',
+            : running.fading_out
+              ? 'bg-fade'
+              : gap
+                ? 'bg-vamp-soft/50'
+                : running.looping
+                  ? 'bg-vamp'
+                  : warn
+                    ? 'bg-fade'
+                    : 'bg-progress',
         ]}
         style:transform="scaleX({gap?.progress ?? running.progress})"
       ></span>
@@ -148,6 +156,12 @@
       <NextItemButton cue={running.cue} number={cue?.number} enabled={running.has_next} />
     {/if}
     <span class="grow"></span>
-    <CueButtons cue={running.cue} number={cue?.number} paused={running.paused} fade />
+    <CueButtons
+      cue={running.cue}
+      number={cue?.number}
+      paused={running.paused}
+      fade
+      fading={running.fading_out === 'stop'}
+    />
   </div>
 </div>

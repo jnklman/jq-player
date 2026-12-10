@@ -305,7 +305,8 @@ struct Preview {
 pub struct ActiveState {
     pub cue: CueId,
     pub elapsed: f64,
-    /// `None` for endless loops.
+    /// Until the fade-out under way or the cue's own end is over, whichever
+    /// comes first; `None` for endless loops.
     pub remaining: Option<f64>,
     /// Position within the start–end range, 0…1.
     pub progress: f32,
@@ -334,6 +335,19 @@ pub struct ActiveState {
     /// Waits for its file's start to be read; plays once it is (at most
     /// `START_WAIT` later).
     pub loading: bool,
+    /// A fade-out to a stop is under way (not the cue's own at its end).
+    pub fading_out: Option<FadeOut>,
+}
+
+/// What ends with a fade-out to a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FadeOut {
+    /// The cue: a volume cue, its fade action, FADE ALL, panic, an exclusive
+    /// cue.
+    Stop,
+    /// The playlist's item; the next one follows.
+    NextItem,
 }
 
 impl Default for ActiveState {
@@ -356,6 +370,7 @@ impl Default for ActiveState {
             loop_gap: None,
             paused: false,
             loading: false,
+            fading_out: None,
         }
     }
 }
@@ -523,6 +538,9 @@ struct Active {
     /// Fading out to a stop (fade out, FADE ALL, panic, exclusive): a reset
     /// leaves it alone, or it would undo the stop.
     stopping: bool,
+    /// The time left of that fade; `None` without one (or with the short
+    /// blend of a hard stop).
+    fade_left: Option<FadeLeft>,
     /// What was ended where it was and not moved since; the engine tells the
     /// values ([`Event::Frozen`]).
     frozen: Vec<Held>,
@@ -542,7 +560,37 @@ struct Active {
     excluded: bool,
 }
 
+/// Time left of a fade-out to a stop; it stands while the cue or the fade is
+/// paused.
+#[derive(Clone, Copy, Debug)]
+struct FadeLeft {
+    /// Left at `since`, or all along while the fade stands (`None`).
+    left: Duration,
+    since: Option<Instant>,
+}
+
+impl FadeLeft {
+    fn at(&self, now: Instant) -> Duration {
+        self.left.saturating_sub(self.since.map_or(Duration::ZERO, |at| now.saturating_duration_since(at)))
+    }
+
+    /// Lets the fade stand or go on.
+    fn hold(&mut self, held: bool, now: Instant) {
+        if held != self.since.is_none() {
+            *self = Self { left: self.at(now), since: (!held).then_some(now) };
+        }
+    }
+}
+
 impl Active {
+    /// The voice fades out to a stop over `d` from `now` on. A paused one
+    /// ends at once.
+    fn fade_to_stop(&mut self, d: Duration, now: Instant) {
+        self.stopping = true;
+        self.fade_left =
+            (!d.is_zero() && self.paused_at.is_none()).then_some(FadeLeft { left: d, since: Some(now) });
+    }
+
     /// The pass through the loop over the range, from 1.
     fn range_pass(&self) -> u32 {
         self.pass.map_or(1, |p| p.pass)
@@ -1053,8 +1101,8 @@ impl Runner {
             }
             Action::FadeAll => {
                 self.cancel_all();
-                self.active.iter_mut().for_each(|a| a.stopping = true);
                 let d = secs(self.settings.fade_all);
+                self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
                 let c = self.decibel(Shape::SlowTop);
                 self.send(|e| e.fade_all(d, c));
             }
@@ -1066,7 +1114,7 @@ impl Runner {
                     self.send(|e| e.stop_all());
                 } else {
                     self.panic_until = Some(now + fade);
-                    self.active.iter_mut().for_each(|a| a.stopping = true);
+                    self.active.iter_mut().for_each(|a| a.fade_to_stop(fade, now));
                     let c = self.decibel(Shape::Linear);
                     self.send(|e| e.fade_all(fade, c));
                 }
@@ -1105,8 +1153,9 @@ impl Runner {
                     .iter_mut()
                     .filter(|a| ids.contains(&a.cue) && !a.stopping)
                     .map(|a| {
-                        a.stopping = true;
-                        (cancel_follow(a), if a.fade_out > 0.0 { a.fade_out } else { fade_all })
+                        let d = secs(if a.fade_out > 0.0 { a.fade_out } else { fade_all });
+                        a.fade_to_stop(d, now);
+                        (cancel_follow(a), d)
                     })
                     .collect();
                 if running
@@ -1120,7 +1169,7 @@ impl Runner {
                 for (v, d) in voices {
                     let c = self.decibel(Shape::SlowTop);
                     self.take_over(v, Held::Gain);
-                    self.send(|e| e.fade_out(v, secs(d), c));
+                    self.send(|e| e.fade_out(v, d, c));
                 }
             }
             Action::JumpBack(id) => {
@@ -1212,7 +1261,7 @@ impl Runner {
                     duration: Some(fade),
                     curve: FadeCurve::default(),
                 };
-                self.apply_volume(&self.cue_hit(cue), &f, relative, None);
+                self.apply_volume(&self.cue_hit(cue), &f, relative, None, now);
             }
             Control::Pan { cue, pan, fade, relative } => {
                 self.apply_pan(&self.cue_hit(cue), pan, relative, secs(fade), PanCurve::SCurve);
@@ -1289,6 +1338,16 @@ impl Runner {
                 _ => continue,
             }
             held.extend(f.moves.iter().filter(|m| !m.over).copied());
+        }
+        // A fade to a stop stands with its voice, and with the cue that does it.
+        let fades = self.fading.iter().filter(|f| f.paused_at.is_some()).flat_map(|f| &f.moves);
+        let standing: Vec<VoiceId> =
+            fades.filter(|m| !m.over && m.ramp == Held::Gain).map(|m| m.voice).collect();
+        for a in &mut self.active {
+            let held = a.paused_at.is_some() || standing.contains(&a.voice);
+            if let Some(left) = &mut a.fade_left {
+                left.hold(held, now);
+            }
         }
         for v in voices {
             self.send(|e| if pause { e.pause(v) } else { e.resume(v) });
@@ -1638,10 +1697,20 @@ impl Runner {
         (frame, per_sec)
     }
 
-    /// Seconds (real time, at the rate of now) until a voice ends; `None`
+    /// Seconds until a voice ends: by itself ([`Runner::remaining_in_file`])
+    /// or with the fade-out to a stop under way.
+    fn remaining(&self, a: &Active, now: Instant) -> Option<f64> {
+        let in_file = self.remaining_in_file(a, now);
+        match a.fade_left.map(|left| left.at(now).as_secs_f64()) {
+            Some(fade) => Some(in_file.map_or(fade, |left| left.min(fade))),
+            None => in_file,
+        }
+    }
+
+    /// Seconds (real time, at the rate of now) until a voice ends by itself; `None`
     /// while a vamp or endless loop is open. A counted loop counts all its
     /// passes, or up to the end of the one it is on once it was left early.
-    fn remaining(&self, a: &Active, now: Instant) -> Option<f64> {
+    fn remaining_in_file(&self, a: &Active, now: Instant) -> Option<f64> {
         let rate = self.engine.config().sample_rate as f64;
         let speed = (a.rate_now as f64).max(0.01);
         let range_frames = a.end_frame.saturating_sub(a.start_frame).max(1);
@@ -1799,6 +1868,10 @@ impl Runner {
                     }),
                     paused: a.paused_at.is_some(),
                     loading: a.loading && a.started.is_none(),
+                    fading_out: a.fade_left.map(|_| match a.continues {
+                        true => FadeOut::NextItem,
+                        false => FadeOut::Stop,
+                    }),
                 }
             })
             .collect();
@@ -2097,7 +2170,7 @@ impl Runner {
         };
         // The cue is over at once (or broke): what waits for its end starts now.
         let mut ended = false;
-        self.affect_others(&cue, go);
+        self.affect_others(&cue, now, go);
 
         match &cue.kind {
             CueKind::Playlist(_) => {
@@ -2152,7 +2225,7 @@ impl Runner {
             }
             CueKind::Volume(f) => {
                 let hit = self.hit(id, &f.targets);
-                let (duration, voices) = self.apply_volume(&hit, f, false, Some(id));
+                let (duration, voices) = self.apply_volume(&hit, f, false, Some(id), now);
                 self.fading_for(id, now, duration, voices);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
@@ -2370,7 +2443,7 @@ impl Runner {
     /// another GO, outside its own tree (on its outputs only, if so set).
     /// The show's setting stands in only for top-level cues; a group's
     /// cues act on the others by a setting of their own.
-    fn affect_others(&mut self, cue: &Cue, go: u64) {
+    fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
         let top = self.show.index_of(cue.id).is_some();
         let Some(effect) = cue.others.or(top.then_some(self.show.others)) else { return };
         if effect.effect == OthersAction::None || cue.media_files().is_empty() {
@@ -2386,12 +2459,14 @@ impl Runner {
         match effect.effect {
             OthersAction::None => {}
             OthersAction::FadeStop => {
+                let fade = secs(effect.fade);
                 let (voices, mut cues): (Vec<VoiceId>, Vec<CueId>) = self
                     .active
                     .iter_mut()
                     .filter(|a| !a.excluded && hit(&a.output, a.go, a.cue))
                     .map(|a| {
-                        (a.excluded, a.stopping) = (true, true);
+                        a.excluded = true;
+                        a.fade_to_stop(fade, now);
                         (cancel_follow(a), a.cue)
                     })
                     .unzip();
@@ -2414,7 +2489,7 @@ impl Runner {
                 for v in voices {
                     let c = self.decibel(Shape::SlowTop);
                     self.take_over(v, Held::Gain);
-                    self.send(|e| e.fade_out(v, secs(effect.fade), c));
+                    self.send(|e| e.fade_out(v, fade, c));
                 }
             }
             OthersAction::Duck => {
@@ -2564,6 +2639,7 @@ impl Runner {
             speed_moved: false,
             frame_at: None,
             stopping: false,
+            fade_left: None,
             frozen: Vec::new(),
             normalize_db,
             base_db,
@@ -2619,12 +2695,12 @@ impl Runner {
         }
         let a = &mut self.active[i];
         // Stopping, so that a reset or "fade to" leaves the fade alone.
-        a.stopping = true;
-        let (voice, fade) = (a.voice, a.fade_out);
+        let (voice, fade) = (a.voice, secs(a.fade_out));
+        a.fade_to_stop(fade, now);
         self.take_over(voice, Held::Gain);
-        if fade > 0.0 {
+        if !fade.is_zero() {
             let c = self.decibel(Shape::SlowTop);
-            self.send(|e| e.fade_out(voice, secs(fade), c));
+            self.send(|e| e.fade_out(voice, fade, c));
         } else {
             self.send(|e| e.stop(voice));
         }
@@ -2827,7 +2903,7 @@ impl Runner {
         for m in ended.into_iter().flat_map(|f| f.moves).filter(|m| !m.over) {
             let Some(a) = self.active.iter_mut().find(|a| a.voice == m.voice) else { continue };
             if m.ramp == Held::Gain {
-                a.stopping = false;
+                (a.stopping, a.fade_left) = (false, None);
             }
             if !a.frozen.contains(&m.ramp) {
                 a.frozen.push(m.ramp);
@@ -3053,6 +3129,7 @@ impl Runner {
         f: &VolumeCue,
         relative: bool,
         by: Option<CueId>,
+        now: Instant,
     ) -> (Duration, Vec<(VoiceId, Held)>) {
         let mut longest = Duration::ZERO;
         let stop = f.action == VolumeAction::FadeStop;
@@ -3114,7 +3191,12 @@ impl Runner {
                     }
                     self.send(|e| e.ramp(voice, gain, d, c, false));
                 }
-                VolumeAction::FadeStop => self.send(|e| e.fade_out(voice, d, c)),
+                VolumeAction::FadeStop => {
+                    if let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) {
+                        a.fade_to_stop(d, now);
+                    }
+                    self.send(|e| e.fade_out(voice, d, c));
+                }
             }
         }
         (longest, voices.into_iter().map(|v| (v, Held::Gain)).collect())

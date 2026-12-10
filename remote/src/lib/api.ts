@@ -707,6 +707,7 @@ export interface ShowView {
 export interface ActiveState {
   cue: CueId;
   elapsed: number;
+  /** Until a fade-out under way or the cue's own end is over, whichever comes first; null for endless loops. */
   remaining: number | null;
   /** Position within start–end, 0…1. */
   progress: number;
@@ -732,6 +733,9 @@ export interface ActiveState {
   paused: boolean;
   /** Waits (at most 2 s) for its streamed file's start to be read, instead of playing silence; elapsed stays 0. */
   loading: boolean;
+  /** A fade-out under way that ends the cue ('stop') or only the playlist's item ('next_item'), over when `remaining`
+   * is; not the cue's own fade-out at its end. */
+  fading_out: 'stop' | 'next_item' | null;
 }
 
 /** A playlist item: `index` its position in the playing order (0-based, counted anew each pass). */

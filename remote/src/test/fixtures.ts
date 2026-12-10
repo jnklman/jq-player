@@ -202,6 +202,7 @@ export function active(
     loop_gap: null,
     paused: false,
     loading: false,
+    fading_out: null,
     ...extra,
   };
 }

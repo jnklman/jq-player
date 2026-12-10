@@ -119,7 +119,7 @@ mod tests {
     use jq_show::{Cue, CueId, CueKind, Show};
 
     use super::*;
-    use crate::model::{Active, Follow, ShowModel, View, Waiting};
+    use crate::model::{Active, FadeOut, Follow, ShowModel, View, Waiting};
 
     fn show(numbers: &[&str]) -> ShowModel {
         let cues = numbers
@@ -158,6 +158,30 @@ mod tests {
 
     fn row(kind: &'static str, cue: CueId) -> ElementId {
         ElementId::NamedChild(ElementId::Uuid(cue.0).into(), kind.into())
+    }
+
+    /// A cue fading out to a stop can be paused and stopped but not faded once more; a playlist fading to its next
+    /// item still ends by its fade button.
+    #[gpui_kit::test]
+    fn a_fading_cue_is_not_faded_again(cx: &mut TestAppContext) {
+        let model = show(&["1"]);
+        let one = model.cues()[0].id;
+        let (window, store, _rx) = panel(cx, model);
+        for (fading_out, disabled) in [(FadeOut::Stop, true), (FadeOut::NextItem, false)] {
+            store.update(cx, |store, cx| {
+                store.state.active =
+                    vec![Active { cue: one, fading_out: Some(fading_out), ..Active::default() }];
+                cx.notify();
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let mut disabled_now =
+                    |id| window.within(row("running", one)).find(id).disabled() == Some(true);
+                assert_eq!(disabled_now("fade"), disabled);
+                assert!(!disabled_now("pause") && !disabled_now("stop"));
+            })
+            .unwrap();
+        }
     }
 
     /// Without anything running the panel says so; a running cue's buttons send their actions, the next item

@@ -386,6 +386,7 @@ struct Active {
     loop_gap: Option<LoopGap>,
     paused: bool,
     loading: bool,
+    fading_out: Option<jq_core::FadeOut>,
 }
 
 #[derive(Serialize)]
@@ -495,6 +496,7 @@ impl Active {
             loop_gap: active.loop_gap.map(|g| LoopGap { remaining: g.remaining, progress: g.progress }),
             paused: active.paused,
             loading: active.loading,
+            fading_out: active.fading_out,
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::control::control_status;
 use crate::cue::{advance_badge, effective_at, is_placeholder, loop_label, loops, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
-use crate::model::{Progress, RunState, ShowModel};
+use crate::model::{FadeOut, Progress, RunState, ShowModel};
 use crate::problems::{problem_text, timing_text};
 
 /// The status column of a cue.
@@ -22,13 +22,15 @@ pub struct Status {
     pub vamp: bool,
     /// Cannot play as set (no file, no target).
     pub bad: bool,
-    /// Close to the end (`settings.end_warning`).
+    /// Close to the end (`settings.end_warning`), or fading out.
     pub warn: bool,
     /// The bar shows copying, not playback.
     pub copying: bool,
     pub paused: bool,
     /// The bar shows the silence between two loop passes.
     pub silent: bool,
+    /// On its way out: `info` says so.
+    pub fading_out: bool,
 }
 
 impl Status {
@@ -57,6 +59,20 @@ pub fn is_running(cue: &Cue, state: &RunState) -> bool {
     busy || matches!(&cue.kind, CueKind::Group(group) if group.cues.iter().any(|inner| is_running(inner, state)))
 }
 
+/// True while a running cue fades out to a stop; a group: all that runs in it, with nothing to come.
+fn fading_out(cue: &Cue, state: &RunState) -> bool {
+    if let Some(active) = state.active(cue.id) {
+        return active.fading_out == Some(FadeOut::Stop);
+    }
+    let CueKind::Group(group) = &cue.kind else { return false };
+    let mut live = group
+        .cues
+        .iter()
+        .filter(|inner| is_running(inner, state) || state.following(inner.id).is_some())
+        .peekable();
+    live.peek().is_some() && live.all(|inner| fading_out(inner, state))
+}
+
 /// True while the cue plays, fades or sits in a gap (a group: anything in it); a pre-wait does not tint the row yet.
 pub fn row_running(cue: &Cue, state: &RunState) -> bool {
     let id = cue.id;
@@ -80,6 +96,11 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
         let (elapsed, remaining) = running(active.elapsed, active.remaining);
         let info = if active.paused {
             Some(t!("status.paused"))
+        } else if let Some(fade) = active.fading_out {
+            Some(match fade {
+                FadeOut::Stop => t!("status.fading_out"),
+                FadeOut::NextItem => t!("status.next_item"),
+            })
         } else if let Some(gap) = active.loop_gap {
             Some(t!("status.loop_gap", time = secs(gap.remaining)))
         } else if active.loading {
@@ -93,14 +114,17 @@ fn running_status(show: &ShowModel, state: &RunState, cue: &Cue) -> Option<Statu
         } else {
             None
         };
+        let fading_out = active.fading_out.is_some();
         return Some(Status {
             text: format!("{elapsed} / \u{2212}{remaining}"),
             info,
             progress: Some(state.active_progress(active)),
-            silent: active.loop_gap.is_some(),
-            vamp: active.looping,
-            warn: near_end(active.remaining, show.view.settings.end_warning),
+            // On its way out, that is what counts.
+            silent: active.loop_gap.is_some() && !fading_out,
+            vamp: active.looping && !fading_out,
+            warn: fading_out || near_end(active.remaining, show.view.settings.end_warning),
             paused: active.paused,
+            fading_out,
             ..Status::default()
         });
     }
@@ -186,6 +210,13 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
                 GroupMode::All => t!("status.simultaneous"),
                 GroupMode::Sequence => t!("status.sequential"),
             };
+            if live && fading_out(cue, state) {
+                return Status {
+                    warn: true,
+                    fading_out: true,
+                    ..Status::text(t!("status.running")).info(Some(t!("status.fading_out")))
+                };
+            }
             if live && is_running(cue, state) {
                 return Status::text(t!("status.running")).info(Some(mode));
             }
@@ -382,6 +413,40 @@ mod tests {
         let paused = cue_status(&show, &state, &fade, true);
         assert!(paused.paused && paused.info == Some(t!("status.paused")));
         assert!(row_running(&fade, &state));
+    }
+
+    #[test]
+    fn a_cue_fading_out_to_a_stop_says_so() {
+        let music = sound("a.wav");
+        let other = sound("b.wav");
+        let group = Cue::new(CueKind::Group(jq_show::GroupCue {
+            cues: vec![music.clone(), other.clone()],
+            ..Default::default()
+        }));
+        let show = model(vec![group.clone()], HashMap::new());
+        let fading = Active {
+            cue: music.id,
+            remaining: Some(30.0),
+            looping: true,
+            fading_out: Some(FadeOut::Stop),
+            ..Active::default()
+        };
+        let mut state = RunState { active: vec![fading.clone()], ..RunState::default() };
+        let out = cue_status(&show, &state, &music, true);
+        assert_eq!(out.info, Some(t!("status.fading_out")));
+        assert!(out.fading_out && out.warn && !out.vamp);
+        assert_eq!(cue_status(&show, &state, &group, true).info, Some(t!("status.fading_out")));
+        // A group in which something plays on, or is still to come, does not end.
+        state.following = vec![Follow { cue: other.id, after: music.id, ..Follow::default() }];
+        assert!(!cue_status(&show, &state, &group, true).fading_out);
+        state.following.clear();
+        state.active.push(Active { cue: other.id, ..Active::default() });
+        assert!(!cue_status(&show, &state, &group, true).fading_out);
+        // The pause and the next item have their own words.
+        state.active = vec![Active { paused: true, ..fading.clone() }];
+        assert_eq!(cue_status(&show, &state, &music, true).info, Some(t!("status.paused")));
+        state.active = vec![Active { fading_out: Some(FadeOut::NextItem), ..fading }];
+        assert_eq!(cue_status(&show, &state, &music, true).info, Some(t!("status.next_item")));
     }
 
     #[test]

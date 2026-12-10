@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { active, runtime, sound, view } from '../../test/fixtures';
 import { renderUi } from '../../test/render';
-import { loadShow } from '../../test/store';
+import { asControl, loadShow } from '../../test/store';
 import RunningRow from './RunningRow.svelte';
 
 /** The fill of the progress bar (the bar next to the times). */
@@ -29,5 +29,22 @@ describe('RunningRow', () => {
     expect(screen.getByText(/Pause before pass 2/)).toHaveTextContent('1.5 s');
     // It takes the place of the pass badge.
     expect(screen.queryByText('Loop 1/3')).toBeNull();
+  });
+
+  it('says that the cue fades out and offers no second fade', async () => {
+    await loadShow(view([sound('s')]), runtime());
+    asControl();
+    const fading = active('s', { remaining: 2.4, fading_out: 'stop' });
+    const first = await renderUi(RunningRow, { running: fading });
+    expect(screen.getByText(/Fading out/)).toHaveTextContent('2.4 s');
+    expect(fill(first.container)).toHaveClass('bg-fade');
+    expect(screen.getByRole('button', { name: /^Fade out cue/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Stop cue/ })).toBeEnabled();
+    first.unmount();
+
+    // A playlist on its way to its next item can still be faded out.
+    await renderUi(RunningRow, { running: { ...fading, fading_out: 'next_item' } });
+    expect(screen.getByText(/Next item/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Fade out cue/ })).toBeEnabled();
   });
 });

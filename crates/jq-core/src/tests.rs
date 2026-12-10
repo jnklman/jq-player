@@ -3028,6 +3028,110 @@ fn pausing_a_fade_cue_holds_its_fade() {
     assert!(rig.active().is_empty(), "the fade goes on and stops it");
 }
 
+/// What the state says of a cue's fade-out to a stop: what ends, and when.
+fn fading_out(rig: &Rig, number: &str) -> Option<(FadeOut, f64)> {
+    let a = active_state(rig, number)?;
+    Some((a.fading_out?, a.remaining.unwrap()))
+}
+
+fn about(found: Option<(FadeOut, f64)>, what: FadeOut, secs: f64) -> bool {
+    found.is_some_and(|(is, left)| is == what && (left - secs).abs() < 0.03)
+}
+
+#[test]
+fn a_fade_out_to_a_stop_shows_when_it_ends_the_cue() {
+    let forever = || with_sound(sound("1", "len5000.wav"), |s| s.loop_mode = LoopMode::Forever);
+    // Whatever starts it.
+    type Start = fn(&mut Rig);
+    let started: [(&str, Start); 4] = [
+        ("fade", |rig| rig.act(Action::FadeCue(id_of(rig, "1")))),
+        ("fade all", |rig| rig.act(Action::FadeAll)),
+        ("panic", |rig| rig.act(Action::Panic)),
+        ("volume cue or exclusive", |rig| rig.act(Action::Go)),
+    ];
+    for exclusive in [false, true] {
+        for (name, start) in started {
+            let target = forever();
+            let mut second = match exclusive {
+                true => sound("2", "len5000.wav"),
+                false => fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.4)),
+            };
+            if exclusive {
+                second.others = Some(effect(OthersAction::FadeStop, 0.4));
+            }
+            let mut rig = Rig::new(vec![target, second]);
+            let mut settings = rig.runner.settings().clone();
+            (settings.fade_all, settings.panic_fade) = (0.4, 0.4);
+            rig.runner.set_settings(settings);
+            rig.act(Action::Go);
+            rig.run(100);
+            let before = active_state(&rig, "1").unwrap();
+            assert_eq!((before.fading_out, before.remaining), (None, None), "{name}");
+            start(&mut rig);
+            rig.run(100);
+            let found = fading_out(&rig, "1");
+            assert!(about(found, FadeOut::Stop, 0.3), "{name}: {found:?}");
+            rig.run(350);
+            assert!(active_state(&rig, "1").is_none(), "{name}: over when it said");
+        }
+    }
+}
+
+#[test]
+fn the_time_left_of_a_fade_out_stands_while_paused_and_ends_with_the_file() {
+    let target = sound("1", "len1000.wav");
+    let out = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(0.5));
+    let mut rig = Rig::new(vec![target, out]);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Go);
+    rig.run(100);
+    // The cue, the volume cue, and both at once.
+    let (cue, by) = (id_of(&rig, "1"), id_of(&rig, "2"));
+    rig.act(Action::PauseCue(cue));
+    rig.run(200);
+    assert!(about(fading_out(&rig, "1"), FadeOut::Stop, 0.4), "{:?}", fading_out(&rig, "1"));
+    rig.act(Action::PauseCue(by));
+    rig.act(Action::ResumeCue(cue));
+    rig.run(200);
+    assert!(about(fading_out(&rig, "1"), FadeOut::Stop, 0.4), "{:?}", fading_out(&rig, "1"));
+    rig.act(Action::ResumeCue(by));
+    rig.run(100);
+    assert!(about(fading_out(&rig, "1"), FadeOut::Stop, 0.3), "{:?}", fading_out(&rig, "1"));
+    // Stopping the volume cue keeps the cue: no word of an end any more.
+    rig.act(Action::StopCue(by));
+    rig.run(50);
+    assert_eq!(active_state(&rig, "1").unwrap().fading_out, None);
+
+    // The file ends before the fade.
+    let mut rig = Rig::new(vec![sound("1", "len500.wav")]);
+    let mut settings = rig.runner.settings().clone();
+    settings.fade_all = 5.0;
+    rig.runner.set_settings(settings);
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.act(Action::FadeAll);
+    rig.run(100);
+    assert!(about(fading_out(&rig, "1"), FadeOut::Stop, 0.3), "{:?}", fading_out(&rig, "1"));
+}
+
+#[test]
+fn a_fade_to_the_next_item_ends_only_the_item_unless_the_playlist_is_faded() {
+    let mut list = playlist("1", &["len2000.wav", "len2000.wav"], 0.0, false);
+    if let CueKind::Playlist(p) = &mut list.kind {
+        p.fade_out = 0.4;
+    }
+    let id = list.id;
+    let mut rig = Rig::new(vec![list]);
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.act(Action::NextItem(id));
+    rig.run(100);
+    assert!(about(fading_out(&rig, "1"), FadeOut::NextItem, 0.3), "{:?}", fading_out(&rig, "1"));
+    rig.act(Action::FadeCue(id));
+    assert!(about(fading_out(&rig, "1"), FadeOut::Stop, 0.3), "{:?}", fading_out(&rig, "1"));
+}
+
 // M3: advance points, loop exits, go-to cues, Repeat and the chain display.
 
 fn with_sound(mut c: Cue, f: impl FnOnce(&mut SoundCue)) -> Cue {

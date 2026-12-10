@@ -9,7 +9,18 @@ import { fmtRunning, fmtSecs, fmtTime, nearEnd } from './format';
 import { t } from './i18n/index.svelte';
 import { midiSummary } from './midi';
 import { speedSummary } from './speed';
-import { activeFor, allCues, cues, fadingFor, gapFor, importFor, isRunning, previousOf, ui } from './store.svelte';
+import {
+  activeFor,
+  allCues,
+  cues,
+  fadingFor,
+  followFor,
+  gapFor,
+  importFor,
+  isRunning,
+  previousOf,
+  ui,
+} from './store.svelte';
 
 export interface CueStatus {
   text: string;
@@ -21,13 +32,15 @@ export interface CueStatus {
   vamp?: boolean;
   /** Cannot play as set (no file, no target). */
   bad?: boolean;
-  /** Close to the end (`settings.end_warning`). */
+  /** Close to the end (`settings.end_warning`), or fading out. */
   warn?: boolean;
   /** The progress bar shows copying, not playback. */
   copying?: boolean;
   paused?: boolean;
   /** The progress bar shows the silence between two loop passes, not the position. */
   silent?: boolean;
+  /** On its way out: `info` says so. */
+  fadingOut?: boolean;
 }
 
 /**
@@ -39,6 +52,15 @@ export function cueStatus(cue: Cue, live = true): CueStatus {
   return (live ? runningStatus(cue) : undefined) ?? restingStatus(cue, live);
 }
 
+/** True while a running cue fades out to a stop; a group: all that runs in it, with nothing to come. */
+function fadingOut(cue: Cue): boolean {
+  const active = activeFor(cue.id);
+  if (active) return active.fading_out === 'stop';
+  if (cue.type !== 'group') return false;
+  const live = cue.cues.filter((inner) => isRunning(inner) || followFor(inner.id));
+  return live.length > 0 && live.every(fadingOut);
+}
+
 function runningStatus(cue: Cue): CueStatus | undefined {
   const active = activeFor(cue.id);
   if (active) {
@@ -47,22 +69,26 @@ function runningStatus(cue: Cue): CueStatus | undefined {
       text: `${elapsed} / −${remaining}`,
       info: active.paused
         ? t('status.paused')
-        : active.loop_gap
-          ? t('status.loop_gap', { time: fmtSecs(active.loop_gap.remaining) })
-          : active.loading
-            ? t('status.loading')
-            : active.item
-              ? `${active.item.index + 1}/${active.item.count}`
-              : active.pass
-                ? passLabel(active.pass)
-                : active.looping
-                  ? loopLabel(cue)
-                  : undefined,
+        : active.fading_out
+          ? t(active.fading_out === 'stop' ? 'status.fading_out' : 'status.next_item')
+          : active.loop_gap
+            ? t('status.loop_gap', { time: fmtSecs(active.loop_gap.remaining) })
+            : active.loading
+              ? t('status.loading')
+              : active.item
+                ? `${active.item.index + 1}/${active.item.count}`
+                : active.pass
+                  ? passLabel(active.pass)
+                  : active.looping
+                    ? loopLabel(cue)
+                    : undefined,
       progress: active.loop_gap?.progress ?? active.progress,
-      silent: !!active.loop_gap,
-      vamp: active.looping,
-      warn: nearEnd(active.remaining, ui.view?.settings.end_warning ?? 10),
+      // On its way out, that is what counts.
+      silent: !!active.loop_gap && !active.fading_out,
+      vamp: active.looping && !active.fading_out,
+      warn: !!active.fading_out || nearEnd(active.remaining, ui.view?.settings.end_warning ?? 10),
       paused: active.paused,
+      fadingOut: !!active.fading_out,
     };
   }
   const fading = fadingFor(cue.id);
@@ -117,6 +143,9 @@ function restingStatus(cue: Cue, live: boolean): CueStatus {
       return { text: fmtSecs(cue.duration) };
     case 'group': {
       const mode = cue.mode === 'all' ? t('status.simultaneous') : t('status.sequential');
+      if (live && fadingOut(cue)) {
+        return { text: t('status.running'), info: t('status.fading_out'), warn: true, fadingOut: true };
+      }
       if (live && isRunning(cue)) return { text: t('status.running'), info: mode };
       return { text: t('status.cues', { count: cue.cues.length }), info: mode, bad: info?.missing };
     }

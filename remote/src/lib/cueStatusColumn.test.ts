@@ -51,6 +51,28 @@ describe('a running cue', () => {
     expect(cueStatus(s).info).toBe('Paused');
   });
 
+  it('says that it fades out, and to what end', () => {
+    const other = sound('o');
+    const g = group('g', [s, other]);
+    showing([g]);
+    const fading = active('s', { looping: true, remaining: 30, fading_out: 'stop' });
+    ui.runtime = runtime({ active: [fading] });
+    expect(cueStatus(s)).toMatchObject({ info: 'Fading out', fadingOut: true, warn: true, vamp: false });
+    expect(cueStatus(g)).toMatchObject({ text: 'running', info: 'Fading out' });
+    // A group in which something plays on, or is still to come, does not end.
+    ui.runtime = runtime({ active: [fading, active('o')] });
+    expect(cueStatus(g).fadingOut).toBeUndefined();
+    ui.runtime = runtime({
+      active: [fading],
+      following: [{ cue: 'o', after: 's', root: 's', paused: false, remaining: 1 }],
+    });
+    expect(cueStatus(g).fadingOut).toBeUndefined();
+    ui.runtime = runtime({ active: [{ ...fading, fading_out: 'next_item' }] });
+    expect(cueStatus(s).info).toBe('Next item');
+    ui.runtime = runtime({ active: [{ ...fading, paused: true }] });
+    expect(cueStatus(s).info).toBe('Paused');
+  });
+
   it('is tinted only while it plays, fades or waits in a gap', () => {
     const g = group('g', [s]);
     showing([g]);
