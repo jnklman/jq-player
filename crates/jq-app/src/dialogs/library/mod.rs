@@ -24,7 +24,7 @@ use gpui_kit::component::Disableable;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, ClickEvent, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, KeyDownEvent, MouseButton, Render, Role, ScrollHandle, SharedString, Subscription,
     TestSupportExt, Window, div, px, rgb,
 };
@@ -32,6 +32,7 @@ use jq_backend::library::{Prefs, PresetKey};
 use jq_library::Library;
 use uuid::Uuid;
 
+use super::edit::after_typing;
 use crate::assets::Icon;
 use crate::commands::{self, Place};
 use crate::i18n::t;
@@ -52,7 +53,7 @@ pub use params::{ParamsEvent, PresetParams};
 const WIDTH: f32 = 1056.0;
 /// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 672.0;
-/// The scopes' column (`13rem`) and the preset's (`19rem`).
+/// The widths of the scopes' column and the preset's.
 const NAV_WIDTH: f32 = 208.0;
 const ASIDE_WIDTH: f32 = 304.0;
 /// The search field's key context: Up and Down there move through the list (`keys::bind_overlay_keys` frees them).
@@ -146,14 +147,14 @@ impl LibraryDialog {
         let params = cx.new(|_| PresetParams::new("library-param"));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&query, window, |this, _, event: &InputEvent, window, cx| match event {
+            cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => this.insert(window, cx),
+                InputEvent::PressEnter { .. } => this.insert(cx),
                 _ => {}
             }),
-            cx.subscribe_in(&params, window, |this, _, event: &ParamsEvent, window, cx| match event {
+            cx.subscribe(&params, |this, _, event: &ParamsEvent, cx| match event {
                 ParamsEvent::Changed => cx.notify(),
-                ParamsEvent::Submit => this.insert(window, cx),
+                ParamsEvent::Submit => this.insert(cx),
             }),
         ];
         Self {
@@ -216,8 +217,8 @@ impl LibraryDialog {
         cx.notify();
     }
 
-    /// Inserts the picked preset with its parameters at the place (`insert`); the dialog closes once it is in.
-    fn insert(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    /// Inserts the picked preset with its parameters at the place; the dialog closes once it is in.
+    fn insert(&mut self, cx: &mut Context<Self>) {
         let shown = Shown::of(self.store.read(cx));
         let list = self.shown(&shown, cx);
         let Some((_, entry)) = self.picked_in(&list) else {
@@ -273,7 +274,7 @@ impl LibraryDialog {
         if in_list && keys.key == "enter" {
             cx.stop_propagation();
             window.prevent_default();
-            self.insert(window, cx);
+            self.insert(cx);
             return;
         }
         let shown = Shown::of(self.store.read(cx));
@@ -350,7 +351,7 @@ impl LibraryDialog {
             .into_any_element()
     }
 
-    /// The scopes (`<nav>`): all, recent, favorites, then each library with its categories under a line.
+    /// The scopes: all, recent, favorites, then each library with its categories under a line.
     fn nav(&self, shown: &Shown, searching: bool, cx: &mut Context<Self>) -> AnyElement {
         let mut items = vec![
             self.scope_button(
@@ -439,12 +440,12 @@ impl LibraryDialog {
             &self.nav.0,
             &self.nav.1,
             |this: &mut Self| &mut this.nav.1,
-            vec![content.into_any_element()],
+            div().id("library-nav-scroll").child(content),
             cx,
         )
     }
 
-    /// A preset of the list (`role="option"`): its type's icon, title and where it is from, the star.
+    /// A preset of the list: its type's icon, title and where it is from, the star.
     fn row(
         &mut self,
         at: usize,
@@ -504,6 +505,7 @@ impl LibraryDialog {
         div()
             .id(("library-preset", at))
             .relative()
+            .flex_none()
             .role(Role::ListBoxOption)
             .aria_selected(picked)
             .aria_label(preset_title(entry.preset(), &Values::new()))
@@ -533,7 +535,7 @@ impl LibraryDialog {
                 cx.listener(move |this, e: &ClickEvent, window, cx| {
                     this.pick(Some(&entry), window, cx);
                     if e.click_count() == 2 {
-                        this.insert(window, cx);
+                        this.insert(cx);
                     }
                 })
             })
@@ -572,7 +574,7 @@ impl LibraryDialog {
         }
     }
 
-    /// The picked preset (`<aside>`): title, origin, description, parameters, device and "Insert".
+    /// The picked preset: title, origin, description, parameters, device and "Insert".
     fn aside(&self, picked: Option<&Entry>, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = picked else {
             return empty(t!("library.pick")).id("library-pick").test_support().into_any_element();
@@ -652,7 +654,10 @@ impl LibraryDialog {
             .px(space(3.0))
             .accessibility_label(t!("library.insert"))
             .disabled(problems > 0 || locked || self.inserting)
-            .on_click(cx.listener(|this, _, window, cx| this.insert(window, cx)))
+            .on_click(cx.listener(|_, _, window, cx| {
+                // With a number still being typed.
+                after_typing(window, cx, |this, _, cx| this.insert(cx));
+            }))
             .child(outline_content().child(t!("library.insert")));
         div()
             .flex()
@@ -664,7 +669,7 @@ impl LibraryDialog {
                 &self.aside.0,
                 &self.aside.1,
                 |this: &mut Self| &mut this.aside.1,
-                vec![content.into_any_element()],
+                div().id("library-aside-scroll").child(content),
                 cx,
             )))
             .child(
@@ -715,18 +720,18 @@ pub(crate) fn type_icon(kind: &str) -> Option<Icon> {
 }
 
 /// What an empty list says: 13 px in `muted_foreground`, `space(4)` around it.
-fn empty(text_: String) -> gpui_kit::Div {
+fn empty(text_: String) -> Div {
     div().p(space(4.0)).text(text::arbitrary(13.0)).text_color(rgb(color::MUTED_FOREGROUND)).child(text_)
 }
 
-/// A scrolling column with the hover scrollbar; its children are the scroller's own, so
-/// [`ScrollHandle::scroll_to_item`] reaches each.
+/// A scrolling column with the hover scrollbar. `scroller` is what scrolls: its children are the ones
+/// [`ScrollHandle::scroll_to_item`] reaches.
 fn area<V: 'static>(
     id: &'static str,
     scroll: &ScrollHandle,
     shown: &HoverBar,
     bar: fn(&mut V) -> &mut HoverBar,
-    children: Vec<AnyElement>,
+    scroller: impl StatefulInteractiveElement + Styled + IntoElement,
     cx: &mut Context<V>,
 ) -> AnyElement {
     div()
@@ -740,15 +745,13 @@ fn area<V: 'static>(
         .child(smooth_wheel((id, 0usize), scroll))
         .child(scroll_scope(
             scroll,
-            div()
-                .id((id, 1usize))
+            scroller
                 .flex()
                 .flex_col()
                 .size_full()
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
-                .track_scroll(scroll)
-                .children(children),
+                .track_scroll(scroll),
         ))
         .children(shown.scrollbar(scroll, Instant::now()))
         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| bar(this).hover(*hovered, cx)))
@@ -763,7 +766,7 @@ impl DialogView for LibraryDialog {
         t!("library.title").into()
     }
 
-    /// The search field (`autofocus`).
+    /// The search field.
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.query.read(cx).focus_handle(cx)
     }
@@ -829,8 +832,6 @@ impl Render for LibraryDialog {
             .aria_label(t!("library.presets"))
             .test_support()
             .track_focus(&self.list_focus)
-            .flex()
-            .flex_col()
             .p(space(1.0))
             .children(rows);
         let middle = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(search_field).child(
@@ -839,7 +840,7 @@ impl Render for LibraryDialog {
                 &self.list.0,
                 &self.list.1,
                 |this: &mut Self| &mut this.list.1,
-                vec![presets.into_any_element()],
+                presets,
                 cx,
             )),
         );
@@ -1031,7 +1032,7 @@ mod tests {
             assert_eq!(window.find("library-insert").disabled(), Some(true));
         })
         .unwrap();
-        window.update(cx, |dialog, window, cx| dialog.insert(window, cx)).unwrap();
+        window.update(cx, |dialog, _, cx| dialog.insert(cx)).unwrap();
         assert!(requests.try_iter().next().is_none());
     }
 
@@ -1048,5 +1049,58 @@ mod tests {
             assert!(window.try_find(("library-preset", 1usize)).is_none());
         })
         .unwrap();
+    }
+
+    /// The picked row stays in view: End scrolls the list down to it, Home back up.
+    #[gpui_kit::test]
+    fn the_list_follows_the_picked_row(cx: &mut TestAppContext) {
+        let (window, _) = dialog(cx, false);
+        let list = window.update(cx, |dialog, _, _| dialog.list_focus.clone()).unwrap();
+        let press = |key: &str, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.focus(&list, cx);
+                window.press(key, cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            window.update(cx, |dialog, _, _| dialog.list.0.offset().y).unwrap()
+        };
+        assert!(press("end", cx) < px(0.0));
+        assert!(press("home", cx) > px(-10.0));
+    }
+
+    /// A parameter's number still being typed is inserted, not the one before.
+    #[gpui_kit::test]
+    fn inserts_the_number_being_typed(cx: &mut TestAppContext) {
+        use jq_library::ParamKind;
+        let (window, requests) = dialog(cx, false);
+        let (label, id, typed) = window
+            .update(cx, |dialog, window, cx| {
+                let shown = Shown::of(dialog.store.read(cx));
+                let found = shown.all.iter().find_map(|entry| {
+                    let params = &entry.preset().params;
+                    params.iter().find_map(|param| match param.kind {
+                        ParamKind::Int { max, default, .. } if max != default => Some((entry, param, max)),
+                        _ => None,
+                    })
+                });
+                let (entry, param, max) = found.expect("a preset with a whole number");
+                dialog.pick(Some(entry), window, cx);
+                (localized(&param.label), param.id.clone(), max)
+            })
+            .unwrap();
+        crate::dialogs::test_support::type_into_field(window, &label, &typed.to_string(), cx);
+        cx.update_window(window.into(), |_, window, cx| window.click("library-insert", cx)).unwrap();
+        let inserted = requests.try_iter().find_map(|request| match request {
+            Request::Edit(op, _) => match *op {
+                EditOp::AddPreset { params, .. } => params.get(&id).cloned(),
+                _ => None,
+            },
+            _ => None,
+        });
+        cx.run_until_parked();
+        assert_eq!(inserted, Some(jq_show::ParamValue::Number(typed as f64)));
     }
 }

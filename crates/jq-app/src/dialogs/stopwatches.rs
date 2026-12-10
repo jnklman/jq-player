@@ -9,11 +9,10 @@ use gpui_kit::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle, SharedString,
     Subscription, TestSupportExt, WeakEntity, Window, div, px,
 };
-use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_show::Stopwatch;
 
-use super::edit::{Draft, edit_footer, leave};
+use super::edit::{Draft, edit_footer, leave, send_edit};
 use crate::assets::Icon;
 use crate::format::watch_time;
 use crate::i18n::t;
@@ -93,13 +92,20 @@ impl StopwatchesDialog {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&from, window, move |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    this.set_countdown(&id, window, cx);
-                }
+            cx.subscribe_in(&from, window, move |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::Blur | InputEvent::PressEnter { .. } => this.set_countdown(&id, window, cx),
+                _ => {}
             }),
         ];
         Row { id: watch.id, name, countdown: watch.countdown, from, _subscriptions: subscriptions }
+    }
+
+    /// A countdown's start as its field has it: what was typed, where that is readable and not the old one as shown.
+    fn countdown(row: &Row, cx: &App) -> Option<f64> {
+        let old = row.countdown?;
+        let typed = row.from.read(cx).value();
+        if typed.as_ref() == watch_time(old) { Some(old) } else { typed_countdown(&typed).or(Some(old)) }
     }
 
     /// The draft as the show keeps it.
@@ -109,7 +115,7 @@ impl StopwatchesDialog {
             .map(|row| Stopwatch {
                 id: row.id.clone(),
                 name: row.name.read(cx).value().to_string(),
-                countdown: row.countdown,
+                countdown: Self::countdown(row, cx),
             })
             .collect()
     }
@@ -148,15 +154,12 @@ impl StopwatchesDialog {
         let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
             return;
         };
-        if row.countdown.is_none() {
+        let Some(secs) = Self::countdown(row, cx) else {
             return;
-        }
-        let typed = row.from.read(cx).value().to_string();
-        if let Some(secs) = typed_countdown(&typed) {
-            row.countdown = Some(secs);
-        }
-        let shown = watch_time(row.countdown.unwrap_or(DEFAULT_COUNTDOWN));
-        if shown != typed {
+        };
+        row.countdown = Some(secs);
+        let shown = watch_time(secs);
+        if row.from.read(cx).value().as_ref() != shown {
             row.from.update(cx, |from, cx| from.set_value(shown, window, cx));
         }
         cx.notify();
@@ -191,21 +194,7 @@ impl StopwatchesDialog {
         }
         self.saving = true;
         let op = EditOp::SetStopwatches { stopwatches: self.draft_watches(cx) };
-        let answer = self.store.read(cx).request(|reply| Request::Edit(Box::new(op), reply), cx);
-        cx.spawn(async move |this, cx| {
-            let result = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.saving = false;
-                match result {
-                    Some(Ok(_)) => cx.emit(DismissEvent),
-                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
-                    None => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
     }
 
     fn row_view(&self, i: usize, row: &Row, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -274,7 +263,7 @@ impl DialogView for StopwatchesDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(self.draft(cx), &self.host, Self::apply, window, cx);
+        leave(Self::draft, &self.host, Self::apply, window, cx);
     }
 }
 
@@ -326,6 +315,7 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
+    use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
 
     use super::*;
@@ -442,5 +432,21 @@ mod tests {
         })
         .unwrap();
         assert!(edits(&rx).is_empty());
+    }
+
+    /// A countdown's start still being typed is applied with the rest.
+    #[gpui_kit::test]
+    fn applies_a_start_still_being_typed(cx: &mut TestAppContext) {
+        let show = Stopwatch { id: "sw".into(), name: "Show".into(), countdown: Some(900.0) };
+        let (window, rx) = dialog(cx, vec![show], false);
+        let field = t!("stopwatches.countdown_from", name = "Show");
+        crate::dialogs::test_support::type_into_field(window, &field, "2:30", cx);
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        let ops = edits(&rx);
+        cx.run_until_parked();
+        assert!(
+            matches!(&ops[..], [EditOp::SetStopwatches { stopwatches }] if stopwatches[0].countdown == Some(150.0)),
+            "{ops:?}"
+        );
     }
 }

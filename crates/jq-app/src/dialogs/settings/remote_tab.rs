@@ -17,7 +17,7 @@ use jq_core::keys::KeyBinding;
 
 use super::SettingsDialog;
 use super::search::Panel;
-use super::tabs::{Status, live_input, show_live, status_bar, with_hints};
+use super::tabs::{Status, live_input, show_live, small, status_bar, with_hints};
 use crate::assets::Icon;
 use crate::audio_setup::positive_or_none;
 use crate::i18n::t;
@@ -26,8 +26,8 @@ use crate::notices::notice_text;
 use crate::problems::action_name;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, Tip, TipExt, checkbox, checkbox_with, destructive, hint, icon_button, outline_content, primary,
-    select, stepping, text_input,
+    Choice, Tip, TipExt, checkbox, checkbox_with, destructive, hint, icon_button, primary, select, stepping,
+    text_input,
 };
 
 /// What the tab keeps between frames: the port field and where the server is found.
@@ -122,7 +122,7 @@ fn copy_url(this: &mut SettingsDialog, url: String, cx: &mut Context<SettingsDia
     .detach();
 }
 
-/// When a device was last there (`seen`).
+/// When a device was last there.
 fn seen(client: &remote::clients::ClientInfo) -> String {
     if client.connected > 0 {
         t!("remote_tab.connected", count = client.connected)
@@ -144,17 +144,6 @@ fn own_keys(keys: &[KeyBinding]) -> String {
         .map(|binding| format!("{} {}", action_name(binding.action), key_text(&binding.chord)))
         .collect();
     t!("remote_tab.own_keys", keys = list.join(" · "))
-}
-
-/// The small buttons (`space(7)` high, `text::XS`): the primary one and the destructive one.
-fn small(button: crate::widgets::Button, label: String) -> crate::widgets::Button {
-    let label: SharedString = label.into();
-    button
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .child(outline_content().text(text::XS).child(label))
 }
 
 /// A checkbox that writes into the draft's remote settings.

@@ -19,7 +19,7 @@ use crate::i18n::t;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{Tip, TipExt, hint};
 
-/// A tab of the settings dialog (`SettingsTab`).
+/// A tab of the settings dialog.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     #[default]
@@ -96,7 +96,7 @@ impl SettingsTab {
     }
 }
 
-/// The search's words (`SettingsView.words`): every one must be in a row's text, case ignored.
+/// The search's words: every one must be in a row's text, case ignored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Search {
     words: Vec<String>,
@@ -107,7 +107,7 @@ impl Search {
         Self { words: query.split_whitespace().map(str::to_lowercase).collect() }
     }
 
-    /// Whether a search runs (`searching`).
+    /// Whether a search runs.
     pub fn active(&self) -> bool {
         !self.words.is_empty()
     }
@@ -118,7 +118,7 @@ impl Search {
     }
 }
 
-/// A row's mark for settings that behave unlike the rest (`SettingsBadge`).
+/// A row's mark for settings that behave unlike the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Badge {
     /// Saved with the show.
@@ -153,8 +153,8 @@ enum Row {
     Marked(Box<Row>, Reveal),
 }
 
-/// A group of rows with its title (`SettingGroup`), the title's badge, what it acts on (`scope`) and what sits at
-/// the title row's right (`aside`: a note or fields of the whole group).
+/// A group of rows with its title, the title's badge, what it acts on (`scope`) and what sits at the title row's
+/// right (`aside`: a note or fields of the whole group).
 struct Group {
     title: Option<String>,
     badge: Option<Badge>,
@@ -165,7 +165,7 @@ struct Group {
     empty: Option<String>,
 }
 
-/// What a tab adds its groups and rows to (`SettingsPanel`); see the module documentation.
+/// What a tab adds its groups and rows to; see the module documentation.
 pub struct Panel<'a> {
     tab: SettingsTab,
     search: &'a Search,
@@ -251,7 +251,7 @@ impl<'a> Panel<'a> {
         self.description = Some(text_);
     }
 
-    /// The state of what the tab sets up (`StatusBar`), above its settings; left out while searching.
+    /// The state of what the tab sets up, above its settings; left out while searching.
     pub fn status(&mut self, build: impl FnOnce() -> AnyElement) {
         self.above(build);
     }
@@ -326,7 +326,7 @@ impl<'a> Panel<'a> {
         });
     }
 
-    /// What the current group says while it has no rows (`{:else}` of its list); not shown while searching.
+    /// What the current group says while it has no rows; not shown while searching.
     pub fn empty(&mut self, text_: String) {
         if self.open
             && !self.search.active()
@@ -336,7 +336,7 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// A setting (`SettingRow`): `label`, the words `keywords` the search finds besides it, and its control.
+    /// A setting: `label`, the words `keywords` the search finds besides it, and its control.
     pub fn row(&mut self, label: String, keywords: String, build: impl FnOnce() -> AnyElement) {
         self.row_with(label, keywords, None, build);
     }
@@ -552,8 +552,8 @@ fn setting_row(
         .pt(space(1.5))
         .text(text::arbitrary(13.0))
         .text_color(rgb(color::FG_2))
-        // A text box of its own, at most the column's width: a bare text in a flex row keeps to one line in GPUI,
-        // where the browser wraps it.
+        // A text box of its own, at most the column's width: a bare text in a flex row keeps to one line
+        // instead of wrapping.
         .child(div().max_w_full().min_w_0().child(label_.clone()))
         .children(badge_.map(badge));
     div()

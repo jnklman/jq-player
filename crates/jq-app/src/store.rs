@@ -112,6 +112,8 @@ pub enum StoreEvent {
     OpenDialog(DialogKind),
     /// A question waits in [`Store::asked`] (the main view puts it on its dialog host).
     Ask,
+    /// Another show was opened in place of the open one: what belongs to the old one closes.
+    ShowReplaced,
 }
 
 impl EventEmitter<StoreEvent> for Store {}
@@ -187,7 +189,7 @@ impl Store {
         self.writer.clone()
     }
 
-    /// Asks whether to leave the show (`ui.leaving = …`).
+    /// Asks whether to leave the show.
     pub fn leave(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
         self.asked.push(Asked::Leave(leaving));
         cx.emit(StoreEvent::Ask);
@@ -536,7 +538,7 @@ impl Store {
         }
     }
 
-    /// Shows a cue library file to be installed (`ui.libraryImport = path`).
+    /// Shows a cue library file to be installed.
     pub fn import_library(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         self.library_import = Some(path);
         self.open_dialog(DialogKind::LibraryImport, cx);
@@ -547,9 +549,16 @@ impl Store {
         self.show.as_ref().map_or(&self.new_show, |show| &show.view.settings.new_show).clone()
     }
 
-    /// Opens a dialog (`ui.*Open = true`).
+    /// Opens a dialog.
     pub fn open_dialog(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
         cx.emit(StoreEvent::OpenDialog(kind));
+    }
+
+    /// Another show is open now ([`StoreEvent::ShowReplaced`]); questions still waiting were about the old one and go
+    /// unanswered.
+    pub fn show_replaced(&mut self, cx: &mut Context<Self>) {
+        self.asked.retain(|asked| matches!(asked, Asked::Leave(_)));
+        cx.emit(StoreEvent::ShowReplaced);
     }
 
     /// Asks in a question dialog; the answer's index, `None` if the dialog went without one.

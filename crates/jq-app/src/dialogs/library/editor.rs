@@ -59,7 +59,7 @@ enum Target {
 }
 
 impl Target {
-    /// Written in one language (the others kept); the author, website and search words are not [`Text`]s.
+    /// Written in a text area of several lines.
     fn multiline(&self) -> bool {
         matches!(self, Target::Description | Target::PresetDescription(_))
     }
@@ -83,8 +83,8 @@ pub struct LibraryEditorDialog {
     store: Entity<Store>,
     host: WeakEntity<DialogHost>,
     id: Uuid,
-    /// The library as stored (`initial`), with its search words as typed.
-    initial: Option<(Library, Keywords)>,
+    /// The library as stored.
+    initial: Option<Library>,
     draft: Option<Library>,
     keywords: Keywords,
     languages: Vec<String>,
@@ -93,31 +93,22 @@ pub struct LibraryEditorDialog {
     open: Option<String>,
     fields: HashMap<Target, (Field, Subscription)>,
     numbers: HashMap<Number, Entity<NumberField>>,
-    saving: bool,
     close: FocusHandle,
     scroll: ScrollHandle,
     bar: HoverBar,
 }
 
-/// Search words as typed, by preset and language (`keywords`).
+/// Search words as typed, by preset and language.
 type Keywords = BTreeMap<String, BTreeMap<String, String>>;
 
 impl EventEmitter<DismissEvent> for LibraryEditorDialog {}
 
 /// A preset's search words by language as one text each.
 fn preset_keywords(library: &Library) -> Keywords {
-    library
-        .presets
-        .iter()
-        .map(|preset| {
-            let texts =
-                preset.keywords.iter().map(|(lang, words)| (lang.clone(), words.join(", "))).collect();
-            (preset.id.clone(), texts)
-        })
-        .collect()
+    library.presets.iter().map(|preset| (preset.id.clone(), keyword_text(&preset.keywords))).collect()
 }
 
-/// Why the draft cannot be stored (`problem`); `None` if it can.
+/// Why the draft cannot be stored; `None` if it can.
 fn problem(library: &Library) -> Option<String> {
     if library.name.is_empty() {
         return Some(t!("library_edit.need_name"));
@@ -214,7 +205,6 @@ impl LibraryEditorDialog {
             open: None,
             fields: HashMap::new(),
             numbers: HashMap::new(),
-            saving: false,
             close: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
@@ -247,13 +237,12 @@ impl LibraryEditorDialog {
             return;
         };
         let library = (*stored).clone();
-        let keywords = preset_keywords(&library);
-        self.keywords = keywords.clone();
+        self.keywords = preset_keywords(&library);
         self.draft = Some(library.clone());
-        self.initial = Some((library, keywords));
+        self.initial = Some(library);
     }
 
-    /// The draft as it will be stored, its search words parsed (`result`).
+    /// The draft as it will be stored, its search words parsed.
     fn result(&self) -> Option<Library> {
         let mut library = self.draft.clone()?;
         for preset in &mut library.presets {
@@ -264,7 +253,7 @@ impl LibraryEditorDialog {
 
     fn dirty(&self) -> bool {
         match (&self.result(), &self.initial) {
-            (Some(result), Some((initial, _))) => {
+            (Some(result), Some(initial)) => {
                 let mut initial = initial.clone();
                 for preset in &mut initial.presets {
                     preset.keywords = parse_keywords(&keyword_text(&preset.keywords));
@@ -280,7 +269,7 @@ impl LibraryEditorDialog {
             dirty: self.dirty(),
             valid: self.draft.as_ref().is_some_and(|draft| problem(draft).is_none()),
             locked: false,
-            saving: self.saving,
+            saving: false,
             stays: true,
         }
     }
@@ -434,13 +423,13 @@ impl LibraryEditorDialog {
         }
     }
 
-    /// The field of `target` under its label (`<Label class={field}>`).
+    /// The field of `target` under its label.
     fn labelled(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::Div {
         let label = self.field_label(&target);
         field(label, self.field(target, window, cx))
     }
 
-    /// Writes in another language: every field shows its text in it (`lang = code`).
+    /// Writes in another language: every field shows its text in it.
     fn write_in(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         if code == self.lang {
             return;
@@ -990,7 +979,6 @@ impl LibraryEditorDialog {
     }
 }
 
-/// Search words by language as typed, from the stored ones (one preset's).
 impl Languages for LibraryEditorDialog {
     fn languages(&self) -> &[String] {
         &self.languages
@@ -1020,7 +1008,7 @@ impl DialogView for LibraryEditorDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(self.draft_state(), &self.host, Self::apply, window, cx);
+        leave(|this, _| this.draft_state(), &self.host, Self::apply, window, cx);
     }
 }
 

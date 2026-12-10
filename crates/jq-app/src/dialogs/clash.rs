@@ -23,7 +23,7 @@ use crate::widgets::{
 /// The dialog's width.
 const WIDTH: gpui_kit::Pixels = px(640.0);
 
-/// A picked file whose name is taken when copied in (`ImportClash`).
+/// A picked file whose name is taken when copied in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clash {
     pub path: PathBuf,

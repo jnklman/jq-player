@@ -224,15 +224,12 @@ impl NewShowDialog {
         }
     }
 
-    /// Creates the show. A number still being typed is taken first, which reaches the options only after this event.
+    /// Creates the show.
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        commit_typing(window, cx);
-        cx.defer_in(window, |this, window, cx| {
-            if this.draft(cx).can_apply() {
-                let name = this.name.read(cx).value().trim().to_owned();
-                shows::create_show(&this.store, name, this.options.clone(), window, cx);
-            }
-        });
+        if self.draft(cx).can_apply() {
+            let name = self.name.read(cx).value().trim().to_owned();
+            shows::create_show(&self.store, name, self.options.clone(), window, cx);
+        }
     }
 
     fn choose_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {

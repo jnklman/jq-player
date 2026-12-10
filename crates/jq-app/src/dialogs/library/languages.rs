@@ -12,13 +12,12 @@ use crate::library::lang;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{Choice, button, select_or};
 
-/// Languages offered for the texts of a library (`OFFERED_LANGUAGES`): any can be written in, the program shows
-/// English and German.
-pub const OFFERED_LANGUAGES: [&str; 15] =
+/// Languages offered for the texts of a library: any can be written in, the program shows English and German.
+const OFFERED_LANGUAGES: [&str; 15] =
     ["en", "de", "fr", "es", "it", "nl", "pl", "cs", "da", "sv", "nb", "fi", "pt", "ja", "zh"];
 
 /// A language by its name in the program's language; its code in capitals if it is not offered.
-pub fn language_name(code: &str) -> String {
+fn language_name(code: &str) -> String {
     if OFFERED_LANGUAGES.contains(&code) {
         translate(&format!("library_edit.lang.{code}"), &[])
     } else {
@@ -45,7 +44,7 @@ pub fn library_languages(library: &Library) -> Vec<String> {
     codes
 }
 
-/// A localized text with `typed` in `lang`; emptied, that language is left out (`LocalizedField`'s `set`).
+/// A localized text with `typed` in `lang`; emptied, that language is left out.
 pub fn set_text(text: &mut Text, lang: &str, typed: String) {
     if typed.trim().is_empty() {
         text.0.remove(lang);

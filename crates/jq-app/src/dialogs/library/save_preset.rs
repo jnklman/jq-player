@@ -45,7 +45,7 @@ const WIDTH: f32 = 720.0;
 /// The dialog's height, at most the window less 32 px.
 const HEIGHT: f32 = 736.0;
 
-/// The library it goes to: one of the operator's own or a new one (`NEW`).
+/// The library it goes to: one of the operator's own or a new one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Target {
     Library(Uuid),
@@ -192,7 +192,7 @@ impl SavePresetDialog {
             .collect()
     }
 
-    /// Why it cannot be saved (`problem`); `None` if it can.
+    /// Why it cannot be saved; `None` if it can.
     fn problem(&self) -> Option<String> {
         if self.target == Target::New && !has_text(&self.new_name) {
             return Some(t!("save_preset.need_library"));
@@ -228,7 +228,7 @@ impl SavePresetDialog {
         self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
     }
 
-    /// Always changed: closing asks (`dirty`).
+    /// Always changed: closing asks.
     fn draft(&self, cx: &App) -> Draft {
         Draft {
             dirty: true,
@@ -404,7 +404,7 @@ impl SavePresetDialog {
         }
     }
 
-    /// The field of `slot` under its label (`<Label class={field}>`, `LocalizedField`).
+    /// The field of `slot` under its label.
     fn labelled(
         &mut self,
         slot: Slot,
@@ -462,8 +462,8 @@ impl SavePresetDialog {
         cx.emit(DismissEvent);
     }
 
-    /// Saves the preset (`save`): a new library made first (kept as the target if the save is then refused); done,
-    /// a notice says where it went and the dialog closes; refused, the refusal shows and the dialog stays.
+    /// Saves the preset: a new library made first (kept as the target if the save is then refused); done, a notice says
+    /// where it went and the dialog closes; refused, the refusal shows and the dialog stays.
     fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if !self.draft(cx).can_apply() {
             return;
@@ -819,7 +819,7 @@ impl DialogView for SavePresetDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(self.draft(cx), &self.host, Self::apply, window, cx);
+        leave(Self::draft, &self.host, Self::apply, window, cx);
     }
 }
 

@@ -9,11 +9,10 @@ use gpui_kit::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle, SharedString,
     Subscription, TestSupportExt, WeakEntity, Window, div, px,
 };
-use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_show::Output;
 
-use super::edit::{Draft, edit_footer, leave};
+use super::edit::{Draft, edit_footer, leave, send_edit};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -131,21 +130,7 @@ impl OutputsDialog {
         }
         self.saving = true;
         let op = EditOp::SetOutputs { outputs: self.draft_outputs(cx) };
-        let answer = self.store.read(cx).request(|reply| Request::Edit(Box::new(op), reply), cx);
-        cx.spawn(async move |this, cx| {
-            let result = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.saving = false;
-                match result {
-                    Some(Ok(_)) => cx.emit(DismissEvent),
-                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
-                    None => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
     }
 
     fn row_view(&self, i: usize, row: &Row, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -194,7 +179,7 @@ impl DialogView for OutputsDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(self.draft(cx), &self.host, Self::apply, window, cx);
+        leave(Self::draft, &self.host, Self::apply, window, cx);
     }
 }
 
@@ -243,6 +228,7 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
+    use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
 
     use super::*;

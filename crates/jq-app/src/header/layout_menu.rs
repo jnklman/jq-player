@@ -42,12 +42,12 @@ pub fn choice_enabled(layout: &Layout, id: PanelId, choice: Placement) -> bool {
     choice == Placement::Main || layout.can_leave(id)
 }
 
-/// The choices offered (`placements`): without overlays, none.
+/// The choices offered: without overlays, not that one.
 fn choices() -> impl Iterator<Item = Placement> {
     Placement::ALL.into_iter().filter(|choice| *choice != Placement::Overlay || panel_windows::overlays())
 }
 
-/// Where the panel shows as being (`shown`): without overlays, an overlay of the layout opens as a normal window.
+/// Where the panel shows as being: without overlays, an overlay of the layout opens as a normal window.
 fn shown(layout: &Layout, id: PanelId) -> Placement {
     match layout.placement(id) {
         Placement::Overlay if !panel_windows::overlays() => Placement::Window,
@@ -60,7 +60,7 @@ fn change_layout(store: &Entity<Store>, change: impl FnOnce(&mut Layout) -> bool
     store.update(cx, |store, cx| store.change_layout(change, cx));
 }
 
-/// The round button and its menu (`align="end"`).
+/// The round button and its menu, lined up with the button's end.
 pub fn layout_menu(store: Entity<Store>) -> MenuTrigger {
     pill_button("layout", Icon::Layout)
         .accessibility_label(t!("layout.view"))

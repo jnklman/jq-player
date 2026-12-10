@@ -158,12 +158,17 @@ fn switch_proceed(store: Entity<Store>, load: Load) -> Proceed {
     })
 }
 
-/// A [`Load`] that sends `make`'s request and waits for its answer.
+/// A [`Load`] that sends `make`'s request and waits for its answer; what belongs to the show before it then closes.
 fn load(store: &Entity<Store>, make: impl Fn(jq_backend::backend::Reply) -> Request + 'static) -> Load {
     let store = store.clone();
     Rc::new(move |cx| {
         let answer = store.read(cx).request(&make, cx);
-        cx.spawn(async move |_| answered(answer.await).map(drop))
+        let store = store.clone();
+        cx.spawn(async move |cx| {
+            answered(answer.await)?;
+            store.update(cx, |store, cx| store.show_replaced(cx));
+            Ok(())
+        })
     })
 }
 

@@ -9,14 +9,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, Pixels, ScrollHandle, SharedString, TestSupportExt, Window,
-    canvas, div, point, px, rgb,
+    AnyElement, App, ClickEvent, Context, Entity, Pixels, ScrollHandle, TestSupportExt, Window, canvas, div,
+    point, px, rgb,
 };
 use jq_backend::error::AppError;
 use jq_backend::library::{LibrarySummary, Source};
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel};
+use super::tabs::small;
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::errors::error_text;
@@ -26,11 +27,11 @@ use crate::library::{
     remove_library,
 };
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{Button, Tip, TipExt, ghost, hint, icon, outline, outline_content, switch};
+use crate::theme::{StyleExt, color, font, space, text};
+use crate::widgets::{Tip, TipExt, ghost, hint, icon, outline, switch};
 
 /// Keeps the rows after the list of libraries where they are when the list changes length (a new library, a copy, one
-/// installed or removed): the browser's scroll anchoring, which GPUI lacks. Without it a new row pushes "New library"
+/// installed or removed), as GPUI has no scroll anchoring. Without it a new row pushes "New library"
 /// down under the pointer that clicked it. A marker in the "New library" row remembers where it was drawn and how long
 /// the list was; drawn again after the list changed while it was in view, it scrolls by how far it moved (the next
 /// frame shows it, the editor opening over it meanwhile).
@@ -55,7 +56,8 @@ impl ListAnchor {
                         let target = (offset.y - (y - was)).clamp(-most, px(0.0));
                         scroll.set_offset(point(offset.x, target));
                         anchor.set(Some((count, y + (target - offset.y))));
-                        window.refresh();
+                        // Asked for while drawing, where a refresh does nothing.
+                        window.request_animation_frame();
                         return;
                     }
                 }
@@ -68,18 +70,21 @@ impl ListAnchor {
     }
 }
 
-/// A small button: `space(7)` high, `text::XS`.
-fn small(button: Button, label: String) -> Button {
-    let label: SharedString = label.into();
-    button
-        .min_h(space(7.0))
-        .px(space(2.5))
-        .rounded(radius::MD)
-        .accessibility_label(label.clone())
-        .child(outline_content().text(text::XS).child(label))
+/// Reads the libraries folder again, off the UI thread, and shows what is in it.
+fn rescan(store: &Entity<Store>, cx: &mut App) {
+    let Some(libraries) = store.read(cx).libraries().cloned() else {
+        return;
+    };
+    let reading = cx.background_executor().spawn(async move { libraries.rescan() });
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        reading.await;
+        store.update(cx, |store, cx| store.change_libraries(|_| Ok(()), cx));
+    })
+    .detach();
 }
 
-/// A row's facts (`meta`): author, revision, preset count and languages.
+/// A row's facts: author, revision, preset count and languages.
 fn meta(library: &LibrarySummary) -> String {
     [
         (!library.author.is_empty()).then(|| t!("library.by", author = library.author.as_str())),
@@ -93,7 +98,7 @@ fn meta(library: &LibrarySummary) -> String {
     .join(" · ")
 }
 
-/// Opens library `id` to edit (`ui.libraryEditor = id`).
+/// Opens library `id` to edit.
 fn edit(store: &Entity<Store>, id: uuid::Uuid, cx: &mut App) {
     store.update(cx, |store, cx| store.open_dialog(DialogKind::LibraryEditor(id), cx));
 }
@@ -149,7 +154,7 @@ fn library_row(
 
     let mut controls: Vec<AnyElement> = Vec::new();
     if let (Some(library_id), true) = (library.id, library.active) {
-        // `<Label>` around the switch: a click on its text switches too.
+        // The label is part of the switch: a click on its text switches too.
         let enabled = library.enabled;
         let set = move |store: &Entity<Store>, on: bool, cx: &mut App| {
             store.update(cx, |store, cx| {
@@ -303,20 +308,10 @@ pub fn library_tab(
                 small(ghost("library-open-folder", true), t!("library_tab.open_folder"))
                     .on_click(on(&store, |store, _, cx| open_library_folder(store, cx))),
             )
-            .child(small(ghost("library-rescan", true), t!("library_tab.rescan")).on_click(on(
-                &store,
-                |store, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.change_libraries(
-                            |libraries| {
-                                libraries.rescan();
-                                Ok(())
-                            },
-                            cx,
-                        )
-                    })
-                },
-            )));
+            .child(
+                small(ghost("library-rescan", true), t!("library_tab.rescan"))
+                    .on_click(on(&store, |store, _, cx| rescan(store, cx))),
+            );
         div()
             .flex()
             .flex_col()

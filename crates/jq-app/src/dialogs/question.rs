@@ -16,7 +16,7 @@ use crate::widgets::{
     fit_buttons, outline, outline_content, primary,
 };
 
-/// An answer (`Choice`).
+/// An answer to choose.
 pub struct Answer {
     pub label: String,
     /// The default answer: focused, the primary button.

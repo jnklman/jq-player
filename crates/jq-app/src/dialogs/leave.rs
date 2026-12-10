@@ -33,7 +33,7 @@ pub struct LeaveDialog {
 
 impl EventEmitter<DismissEvent> for LeaveDialog {}
 
-/// Why leaving asks, one line each (`reasons`).
+/// Why leaving asks, one line each.
 pub fn reasons(check: &CloseCheck) -> Vec<String> {
     let mut reasons = Vec::new();
     if check.show_mode {
@@ -181,7 +181,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_every_reason_in_the_web_uis_order() {
+    fn says_every_reason_in_order() {
         let calm =
             CloseCheck { show_mode: false, show_mode_locked: false, dirty: false, running: 0, imports: 0 };
         assert!(reasons(&calm).is_empty());

@@ -314,6 +314,15 @@ impl DialogHost {
         cx.notify();
     }
 
+    /// Closes every open dialog of type `V`, without asking it.
+    pub fn close_all<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let of_type = |shown: &&Shown| shown.view.entity_type() == TypeId::of::<V>();
+        let ids: Vec<EntityId> = self.open_dialogs().filter(of_type).map(|shown| shown.id).collect();
+        for id in ids {
+            self.close(id, window, cx);
+        }
+    }
+
     /// The open dialogs, the last one on top (not those closing).
     fn open_dialogs(&self) -> impl DoubleEndedIterator<Item = &Shown> {
         self.stack.iter().filter(|shown| shown.closing.is_none())

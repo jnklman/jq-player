@@ -1,7 +1,7 @@
-//! The autosave found after a crash: asked while the show has a recovery not yet decided on (`view.recovery`), whether
-//! to restore it or discard it (`recover_autosave`). A question with no ×; neither Esc nor the overlay answers it. Both
-//! buttons stay disabled from the choice until the show no longer has the recovery, when the dialog closes itself (a
-//! refusal is an error notice and lets choose again). The focus starts on the first button, "Discard".
+//! The autosave found after a crash: asked while the show has a recovery not yet decided on, whether to restore it or
+//! discard it (`recover_autosave`). A question with no ×; neither Esc nor the overlay answers it. Both buttons stay
+//! disabled from the choice until the show no longer has the recovery, when the dialog closes itself (a refusal is an
+//! error notice and lets choose again). The focus starts on the first button, "Discard".
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::*;
@@ -31,7 +31,7 @@ pub struct RecoveryDialog {
 
 impl EventEmitter<DismissEvent> for RecoveryDialog {}
 
-/// Whether the show waits for the recovery to be decided (`ui.view.recovery != null`).
+/// When the autosave was written, while the show waits for it to be decided on.
 pub fn pending(store: &Store) -> Option<u64> {
     store.show.as_ref().and_then(|show| show.view.recovery)
 }
@@ -57,7 +57,7 @@ impl RecoveryDialog {
         }
     }
 
-    /// `decide`: restores (`apply`) or discards the autosave.
+    /// Restores (`apply`) or discards the autosave.
     fn decide(&mut self, apply: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;

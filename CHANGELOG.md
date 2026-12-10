@@ -119,6 +119,17 @@ different in the app, not how the code changed). The Release workflow turns
 - Clicking the notice about a missing file of a playlist shows its items, and the one of a group no longer keeps the
   program busy drawing.
 - Screen readers read a cue's number along with its title in the cue list.
+- Opening another show while a dialog of the old one is open (settings, outputs, devices, stopwatches, waveform, group)
+  closes the dialog, so applying it can no longer write the old show's values into the new one.
+- A number or time still being typed when "Apply", "Done" or "Insert" is clicked, or a dialog is closed, is no longer
+  lost (settings, stopwatches, waveform dialog, libraries and saving a preset).
+- In the waveform dialog, a time still being typed no longer undoes what a button does (setting the start or end at
+  the cursor, adding or removing a vamp).
+- Settings changed while the ones before are still being applied are kept.
+- The group dialog no longer deletes or duplicates a cue that an undo has taken out of the group.
+- Moving through the list of presets with the arrow keys, Home and End scrolls it along.
+- The undo button takes back a text still being typed, instead of the change before it.
+- Closing the settings right after starting to learn a MIDI control no longer leaves the program waiting for one.
 
 ## 0.6.0 – 2026-12-09
 

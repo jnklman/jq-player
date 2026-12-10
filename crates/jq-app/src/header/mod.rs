@@ -144,12 +144,13 @@ impl Header {
         .detach();
     }
 
-    fn edit(&self, op: EditOp, cx: &Context<Self>) {
+    /// Undo or redo; what the focused field holds is sent first, so it is the newest change and not made after it.
+    fn history(&self, op: EditOp, window: &mut Window, cx: &mut Context<Self>) {
+        crate::widgets::commit_typing(window, cx);
         self.store.read(cx).send(|reply| Request::Edit(Box::new(op), reply), cx);
     }
 
-    /// Row 1: menus, history and save; the clock; the window's buttons. `grid-cols-[1fr_auto_1fr] gap-4 px-5
-    /// pt-2.5 pb-1.5`.
+    /// Row 1: menus, history and save; the clock in the middle; the window's buttons.
     fn title_row(&self, view: Option<&View>, window_controls: Div, cx: &Context<Self>) -> Stateful<Div> {
         let controls = view.map(|view| Controls::of(view, self.just_saved(), self.saving));
         let ctrl = t!("key.ctrl");
@@ -173,7 +174,9 @@ impl Header {
                             .with_tip(
                                 Tip::new(t!("header.undo")).keys(format!("{ctrl} + Z")).side(Side::Bottom),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Undo, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.history(EditOp::Undo, window, cx)),
+                            ),
                     )
                     .child(
                         icon_button("redo", Icon::ArrowUUpRight, 16.8, controls.can_redo)
@@ -182,7 +185,9 @@ impl Header {
                             .with_tip(
                                 Tip::new(t!("header.redo")).keys(format!("{ctrl} + Y")).side(Side::Bottom),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| this.edit(EditOp::Redo, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.history(EditOp::Redo, window, cx)),
+                            ),
                     )
                 })
                 .when(controls.save, |this| {
@@ -258,11 +263,7 @@ impl Header {
         }
         let mut tip = t!("header.remote_connected", count = connected);
         if waiting > 0 {
-            tip = format!(
-                "{tip}
-{}",
-                t!("header.remote_waiting", count = waiting)
-            );
+            tip = format!("{tip}\n{}", t!("header.remote_waiting", count = waiting));
         }
         let foreground = if waiting > 0 { color::FADE_SOFT } else { color::MUTED_FOREGROUND };
         Some(
@@ -719,6 +720,42 @@ mod render_tests {
         ));
         // Taken out before parking: the audio menu's listing and the menus send nothing that waits.
         while requests.try_recv().is_ok() {}
+        cx.run_until_parked();
+    }
+
+    /// The header above a text field.
+    struct Page {
+        header: Entity<Header>,
+        field: Entity<crate::widgets::TextField>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.header.clone()).child(div().h(px(40.0)).child(self.field.clone()))
+        }
+    }
+
+    /// The undo button sends what is being typed first, so that is what it takes back.
+    #[gpui_kit::test]
+    fn undo_sends_the_text_being_typed_first(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let view = View { name: "Show".into(), can_undo: true, ..View::default() };
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let window = cx.add_window(|window, cx| {
+            let sender = store.read(cx).backend().clone();
+            let field = cx.new(|cx| {
+                let mut field = crate::widgets::TextField::new("Title", window, cx);
+                field.on_change(move |_, _, _| drop(sender.send(Request::Action(jq_core::Action::StopAll))));
+                field.show("Cue", false, window, cx);
+                field
+            });
+            Page { header: cx.new(|cx| Header::new(store, cx)), field }
+        });
+        crate::dialogs::test_support::type_into_field(window, "Title", "Intro", cx);
+        cx.update_window(window.into(), |_, window, cx| window.click("undo", cx)).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Request::Action(_))), "the text");
+        assert!(matches!(rx.try_recv(), Ok(Request::Edit(op, _)) if matches!(*op, EditOp::Undo)));
         cx.run_until_parked();
     }
 }

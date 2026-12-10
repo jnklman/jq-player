@@ -84,10 +84,12 @@ impl PanelWindow {
         });
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| {
-                if *event == StoreEvent::Ask && window.is_window_active() {
+            cx.subscribe_in(&store, window, |this, store, event: &StoreEvent, window, cx| match event {
+                StoreEvent::Ask if window.is_window_active() => {
                     dialogs::ask_waiting(store, &this.base.dialogs, Take::Questions, window, cx);
                 }
+                StoreEvent::ShowReplaced => dialogs::show_replaced(&this.base.dialogs, window, cx),
+                _ => {}
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.moved(window, cx)),
             cx.on_release(move |_, cx| frame::set_chrome(window_id, None, cx)),

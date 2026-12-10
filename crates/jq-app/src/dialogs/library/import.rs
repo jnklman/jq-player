@@ -1,8 +1,8 @@
 //! A cue library file to install: opened by the settings' "Install library …" with the file picked, and at start with a
 //! library file given on the command line (double-clicked in the file manager); it works without a show. The file is
-//! read off the UI thread (`inspect_library`); then its name, author, revision, preset count and devices, description,
+//! read off the UI thread; then its name, author, revision, preset count and devices, description,
 //! homepage, how it compares with what is installed, and its presets by category. "Install" (or "Replace" where it is
-//! installed already) copies it into the libraries folder (`install_library`, also off the UI thread), says so in a
+//! installed already) copies it into the libraries folder (also off the UI thread), says so in a
 //! notice and closes; a refusal is an error notice.
 
 use std::path::PathBuf;
@@ -103,8 +103,7 @@ impl LibraryImportDialog {
         .detach();
     }
 
-    /// `install`: copies the file into the libraries folder, says so and closes; a refusal is an error notice and
-    /// keeps the dialog.
+    /// Copies the file into the libraries folder, says so and closes; a refusal is an error notice and keeps the dialog.
     fn install(&mut self, cx: &mut Context<Self>) {
         let Read::Ready(inspection) = &self.read else {
             return;
@@ -118,7 +117,7 @@ impl LibraryImportDialog {
         self.installing = true;
         cx.notify();
         let name = localized(&inspection.library.name);
-        let path = self.path.clone();
+        let (path, asked) = (self.path.clone(), self.path.clone());
         let done = cx.background_executor().spawn(async move { libraries.install(&path) });
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
@@ -132,6 +131,10 @@ impl LibraryImportDialog {
                 Err(e) => store.fail(e, cx),
             });
             let _ = this.update(cx, |this, cx| {
+                // Another file is shown by now ([`Self::show_file`]): it stays.
+                if this.path != asked {
+                    return;
+                }
                 this.installing = false;
                 if installed {
                     cx.emit(DismissEvent);
@@ -368,7 +371,7 @@ impl LibraryImportDialog {
     }
 }
 
-/// The presets by category (`groups`): the library's categories in their order, then those of no known category
+/// The presets by category: the library's categories in their order, then those of no known category
 /// under "Other"; empty categories left out. Each preset by its index.
 fn groups(library: &Library) -> Vec<(String, Vec<usize>)> {
     let in_category = |category: Option<&str>| -> Vec<usize> {
@@ -566,5 +569,37 @@ mod tests {
         .unwrap();
         let groups = groups(&library);
         assert_eq!(groups, vec![("A".to_owned(), vec![1]), (t!("library.uncategorized"), vec![0])]);
+    }
+
+    /// Another file opened while one is being installed: the dialog stays and shows it.
+    #[gpui_kit::test]
+    fn a_file_shown_during_an_install_stays(cx: &mut TestAppContext) {
+        let (installed, file) = library_file("second", 1);
+        let second = file.with_file_name("second.jqlibrary");
+        std::fs::copy(&file, &second).unwrap();
+        let (window, _) = dialog(cx, installed.clone(), file);
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let view = window.root(cx).unwrap();
+        cx.update(|cx| {
+            let closed = closed.clone();
+            cx.subscribe(&view, move |_, _: &DismissEvent, _| closed.set(true)).detach();
+        });
+        cx.run_until_parked();
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.install(cx);
+                assert!(dialog.installing);
+                dialog.show_file(second.clone(), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!closed.get());
+        window
+            .update(cx, |dialog, _, _| {
+                assert_eq!(dialog.path, second);
+                assert!(matches!(dialog.read, Read::Ready(_)) && !dialog.installing);
+            })
+            .unwrap();
+        let _ = std::fs::remove_dir_all(installed.parent().unwrap());
     }
 }

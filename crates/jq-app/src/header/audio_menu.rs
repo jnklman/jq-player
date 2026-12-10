@@ -317,8 +317,7 @@ impl Render for AudioMenu {
             t!("midi_fields.device"),
             move |device, _, cx| {
                 let _ = menu.update(cx, |menu, cx| {
-                    let setup = menu.setup.clone();
-                    setup.set_device(&mut menu.draft, &device);
+                    menu.setup.set_device(&mut menu.draft, &device);
                     menu.apply(cx);
                 });
             },

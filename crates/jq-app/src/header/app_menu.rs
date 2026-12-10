@@ -20,11 +20,11 @@ use crate::widgets::{MenuExt, MenuItem, MenuTrigger, Side, Tip, TipExt, button};
 /// What the menu offers, from the show's state.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AppMenuState {
-    /// A show is being picked or opened (`ui.openingShow`): no new show, open or save as meanwhile.
+    /// A show is being picked or opened: no new show, open or save as meanwhile.
     pub opening: bool,
-    /// The show is being saved as a new one (`ui.savingAs`).
+    /// The show is being saved as a new one.
     pub saving_as: bool,
-    /// Show mode: no "save as" (`locked`).
+    /// Show mode: no "save as".
     pub show_mode: bool,
 }
 

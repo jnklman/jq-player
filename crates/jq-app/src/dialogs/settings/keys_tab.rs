@@ -216,7 +216,7 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Gives `action` its default keys again (`reset`).
+    /// Gives `action` its default keys again.
     fn reset_keys(&mut self, action: ControlAction, cx: &mut Context<Self>) {
         let defaults =
             self.store.read(cx).show.as_ref().map(|show| show.view.default_keys.clone()).unwrap_or_default();
@@ -235,7 +235,7 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Removes the learned MIDI control of `action` (`unbind`): saved at once, as the backend has the settings.
+    /// Removes the learned MIDI control of `action`: saved at once, as the backend has the settings.
     fn unbind(&mut self, action: ControlAction, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let Some(mut settings) = store.show.as_ref().map(|show| show.view.settings.clone()) else {
@@ -245,8 +245,8 @@ impl SettingsDialog {
         store.send(|reply| Request::SetSettings(Box::new(settings), reply), cx);
     }
 
-    /// Starts or ends learning a MIDI control for `action` (`learn`). A MIDI input chosen in the draft but not applied
-    /// yet is opened first, applying nothing else; if it does not open, nothing is learned.
+    /// Starts or ends learning a MIDI control for `action`. A MIDI input chosen in the draft but not applied yet is
+    /// opened first, applying nothing else; if it does not open, nothing is learned.
     fn learn(&mut self, action: ControlAction, on: bool, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let target = on.then_some(LearnTarget::Action { action });
@@ -264,7 +264,10 @@ impl SettingsDialog {
             let answer = answer.await;
             let dialog = this.clone();
             let opened = move |store: &mut Store, cx: &mut Context<Store>| {
-                let _ = dialog.update(cx, |dialog, _| dialog.initial.midi_port = port.clone());
+                if dialog.update(cx, |dialog, _| dialog.initial.midi_port = port.clone()).is_err() {
+                    // Closed meanwhile: nothing would end the learning.
+                    return;
+                }
                 let midi = store.show.as_ref().map(|show| show.view.midi.clone()).unwrap_or_default();
                 if midi.port.is_some() {
                     store.send(|reply| Request::MidiLearn(target, reply), cx);
@@ -358,7 +361,7 @@ fn ghost_icon(id: impl Into<ElementId>, glyph: Icon, label: String) -> crate::wi
         .child(icon(glyph, px(14.0 * 1.2)))
 }
 
-/// Whether the filter shows `action` (`shown`).
+/// Whether the filter shows `action`.
 fn shown(
     action: ControlAction,
     filter: Filter,
@@ -598,7 +601,7 @@ pub(super) fn stuck_head(
     )
 }
 
-/// What a row of the table shows (`ShortcutRow`'s props).
+/// What a row of the table shows.
 struct Row {
     action: ControlAction,
     name: String,
@@ -615,8 +618,8 @@ struct Row {
     message: Option<(bool, String)>,
 }
 
-/// A global action in the table (`ShortcutRow`): its name (bold, with the fixed key and the changed dot), two key
-/// fields, the MIDI cell, the reset button while changed, and the note on the last change below the fields.
+/// A global action in the table: its name (bold, with the fixed key and the changed dot), two key fields, the MIDI
+/// cell, the reset button while changed, and the note on the last change below the fields.
 fn shortcut_row(this: &mut SettingsDialog, row: Row, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let action = row.action;
     let id = |part: &str| ElementId::Name(format!("shortcut-{action:?}-{part}").into());

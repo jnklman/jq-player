@@ -4,18 +4,20 @@
 //! player instead of GO (where GO does not win: `crate::keys`). A cue deleted meanwhile closes it; closing it stops the
 //! cue's preview. In show mode nothing can be changed, but the file can be played.
 
+use std::rc::Rc;
+
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle, SharedString,
-    Subscription, TestSupportExt, WeakEntity, Window, div, px, rgb,
+    App, ClickEvent, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle,
+    SharedString, Subscription, TestSupportExt, WeakEntity, Window, div, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_core::Action;
 use jq_show::{Cue, CueId, CueKind, SoundCue, Vamp};
 
-use super::edit::{Draft, edit_footer_with, leave};
+use super::edit::{Draft, edit_footer_with, leave, send_edit};
 use crate::assets::Icon;
 use crate::cue::rate_label;
 use crate::draft_history::DraftHistory;
@@ -31,8 +33,8 @@ use crate::waveform::timeline::{Shown, Timeline, TimelineEvent};
 use crate::waveform::{Edge, Times, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, checkbox, close_button,
-    dialog_body, dialog_box, dialog_header_with, field, ghost, hint, icon, kbd, mark_list, outline,
-    outline_content, outline_icon, primary, select,
+    commit_typing, dialog_body, dialog_box, dialog_header_with, field, ghost, hint, icon, kbd, mark_list,
+    outline, outline_content, outline_icon, primary, select,
 };
 
 /// "Before the end" plays from this many seconds before the end.
@@ -68,6 +70,18 @@ fn sound(cue: &Cue) -> Option<&SoundCue> {
         CueKind::Sound(sound) => Some(sound),
         _ => None,
     }
+}
+
+/// Where a sound with `times` ends: its end, at most the file's (of `duration` seconds).
+fn end_of(times: &Times, duration: f64) -> f64 {
+    times.end.unwrap_or(duration).min(duration)
+}
+
+/// Where the vamp drawn as the `i`th of `before` is in `times` now. What was typed in a vamp's field since may have
+/// changed one vamp and sorted them anew: if it is not there as drawn, it is the one that was not drawn.
+fn vamp_at(times: &Times, before: &[Vamp], i: usize) -> Option<usize> {
+    let same = times.vamps.iter().position(|vamp| *vamp == before[i]);
+    same.or_else(|| times.vamps.iter().position(|vamp| !before.contains(vamp)))
 }
 
 /// Whether the waveform dialog can show `cue`: a sound cue whose file is there.
@@ -204,6 +218,25 @@ impl WaveformDialog {
         self.commit(next, cx);
     }
 
+    /// Where the sound ends: its end, else the file's.
+    fn end(&self, cx: &App) -> f64 {
+        end_of(&self.shown(cx), self.timeline.read(cx).duration(cx))
+    }
+
+    /// A click handler running `f` once what a field still holds is in the draft, which would otherwise follow later
+    /// and undo what `f` did.
+    fn on_press(
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let this = cx.entity().downgrade();
+        move |_, window, cx| {
+            // Outside the dialog's update: the field writes into the draft at once.
+            commit_typing(window, cx);
+            let _ = this.update(cx, |this, cx| f(this, cx));
+        }
+    }
+
     fn play_from(&self, secs: f64, cx: &App) {
         self.store.read(cx).post(Request::PreviewAt(self.cue, secs.max(0.0), None));
     }
@@ -272,28 +305,13 @@ impl WaveformDialog {
         }
         self.saving = true;
         let op = EditOp::UpdateCue { cue: Box::new(cue) };
-        let answer = self.store.read(cx).request(|reply| Request::Edit(Box::new(op), reply), cx);
-        cx.spawn(async move |this, cx| {
-            let result = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.saving = false;
-                match result {
-                    Some(Ok(_)) => cx.emit(DismissEvent),
-                    Some(Err(e)) => this.store.update(cx, |store, cx| store.fail(e, cx)),
-                    None => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
     }
 
     /// Play/Stop, from the start, before the end, the range; trimming; where it plays or the cursor; the zoom.
-    fn toolbar(&self, duration: f64, end: f64, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toolbar(&self, duration: f64, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let preview_set = self.preview_set(cx);
         let preview = self.preview(cx);
-        let shown = self.shown(cx);
         let small = |glyph: Icon| icon(glyph, px(14.0));
         let tipped = |id: &'static str, tip: String, button: crate::widgets::Button| {
             div().id(id).flex().with_tip(Tip::new(tip)).child(button)
@@ -316,16 +334,15 @@ impl WaveformDialog {
                 .accessibility_label(label.clone())
                 .toggled(preview.is_some())
                 .disabled(!preview_set)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))
+                .on_click(Self::on_press(Self::toggle_play, cx))
                 .child(outline_content().child(small(glyph)).child(label)),
         );
-        let start = shown.start;
         let from_start = tipped(
             "wave-from-start-tip",
             t!("wave.from_start_tip"),
             outline("wave-from-start", preview_set)
                 .accessibility_label(t!("wave.from_start"))
-                .on_click(cx.listener(move |this, _, _, cx| this.play_from(start, cx)))
+                .on_click(Self::on_press(|this, cx| this.play_from(this.shown(cx).start, cx), cx))
                 .child(outline_content().child(small(Icon::SkipBackFill)).child(t!("wave.from_start"))),
         );
         let before_end = tipped(
@@ -333,12 +350,11 @@ impl WaveformDialog {
             t!("wave.before_end_tip", secs = END_LEAD),
             outline("wave-before-end", preview_set && duration > 0.0)
                 .accessibility_label(t!("shortcuts.before_end"))
-                .on_click(cx.listener(move |this, _, _, cx| this.play_from(end - END_LEAD, cx)))
+                .on_click(Self::on_press(|this, cx| this.play_from(this.end(cx) - END_LEAD, cx), cx))
                 .child(
                     outline_content().child(small(Icon::SkipForwardFill)).child(t!("shortcuts.before_end")),
                 ),
         );
-        let cue = self.cue;
         let range = tipped(
             "wave-range-tip",
             t!("wave.range_tip"),
@@ -346,9 +362,13 @@ impl WaveformDialog {
                 .min_h(space(8.0))
                 .px(space(3.0))
                 .accessibility_label(t!("wave.range"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.store.read(cx).post(Request::PreviewAt(cue, start, Some(end)))
-                }))
+                .on_click(Self::on_press(
+                    |this, cx| {
+                        let (start, end) = (this.shown(cx).start, this.end(cx));
+                        this.store.read(cx).post(Request::PreviewAt(this.cue, start, Some(end)));
+                    },
+                    cx,
+                ))
                 .child(
                     outline_content().child(icon(Icon::SpeakerHighFill, px(16.0))).child(t!("wave.range")),
                 ),
@@ -359,7 +379,7 @@ impl WaveformDialog {
             t!("wave.trim_start_tip"),
             outline("wave-trim-start", can_trim)
                 .accessibility_label(t!("wave.trim_start"))
-                .on_click(cx.listener(|this, _, _, cx| this.trim(Edge::Start, cx)))
+                .on_click(Self::on_press(|this, cx| this.trim(Edge::Start, cx), cx))
                 .child(outline_content().child(small(Icon::ArrowLineRight)).child(t!("wave.trim_start"))),
         )
         .ml(space(3.0));
@@ -368,7 +388,7 @@ impl WaveformDialog {
             t!("wave.trim_end_tip"),
             outline("wave-trim-end", can_trim)
                 .accessibility_label(t!("wave.trim_end"))
-                .on_click(cx.listener(|this, _, _, cx| this.trim(Edge::End, cx)))
+                .on_click(Self::on_press(|this, cx| this.trim(Edge::End, cx), cx))
                 .child(outline_content().child(small(Icon::ArrowLineLeft)).child(t!("wave.trim_end"))),
         );
         let playhead = preview.filter(|preview| preview.playing).map(|preview| preview.position);
@@ -470,16 +490,19 @@ impl WaveformDialog {
             .child(
                 outline_icon(SharedString::from(id.to_owned()), Icon::Crosshair, enabled)
                     .accessibility_label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(at) = here {
-                            this.change(|times| apply(times, at), cx);
-                        }
-                    })),
+                    .on_click(Self::on_press(
+                        move |this, cx| {
+                            if let Some(at) = here {
+                                this.change(|times| apply(times, at), cx);
+                            }
+                        },
+                        cx,
+                    )),
             )
             .into_any_element()
     }
 
-    /// A number field in seconds (to the millisecond, `step 0.01`, optional) bound to the draft by `set`.
+    /// A number field in seconds (to the millisecond, in steps of 0.01, optional) bound to the draft by `set`.
     #[allow(clippy::too_many_arguments)]
     fn seconds(
         &self,
@@ -508,17 +531,16 @@ impl WaveformDialog {
         field
     }
 
-    /// The fields (`WaveformTimes`): start, end, the fades, the end fade and curve; beside them vamps and marks.
+    /// The fields: start, end, the fades, the end fade and curve; beside them vamps and marks.
     fn times(
         &self,
         here: Option<f64>,
-        end: f64,
+        duration: f64,
         locked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let times = self.shown(cx);
-        let start = times.start;
         let row = |field: Entity<NumberField>, button: gpui_kit::AnyElement| {
             div().flex().gap(space(1.5)).child(div().flex_1().min_w_0().child(field)).child(button)
         };
@@ -565,7 +587,7 @@ impl WaveformDialog {
                 t!("wave.start_to_pos"),
                 here,
                 locked,
-                move |t, at| t.start = at.min(end - 0.01),
+                move |t, at| t.start = at.min(end_of(t, duration) - 0.01),
                 cx,
             )
             .into_any_element();
@@ -576,7 +598,7 @@ impl WaveformDialog {
                 t!("wave.end_to_pos"),
                 here,
                 locked,
-                move |t, at| t.end = Some(at.max(start + 0.01)),
+                |t, at| t.end = Some(at.max(t.start + 0.01)),
                 cx,
             )
             .into_any_element();
@@ -587,7 +609,7 @@ impl WaveformDialog {
                 t!("wave.fade_in_to_pos"),
                 here,
                 locked,
-                move |t, at| t.fade_in = round_ms((at - start).max(0.0)),
+                |t, at| t.fade_in = round_ms((at - t.start).max(0.0)),
                 cx,
             )
             .into_any_element();
@@ -599,7 +621,7 @@ impl WaveformDialog {
                 here,
                 locked,
                 move |t, at| {
-                    t.fade_out = round_ms((end - at).max(0.0));
+                    t.fade_out = round_ms((end_of(t, duration) - at).max(0.0));
                     t.end_fade = true;
                 },
                 cx,
@@ -634,31 +656,29 @@ impl WaveformDialog {
             .child(div().self_end().pb(space(2.0)).child(end_fade))
             .child(field(label(t!("field.curve")), curve));
 
-        let vamps: Vec<_> = times
-            .vamps
-            .iter()
-            .enumerate()
-            .map(|(i, vamp)| self.vamp_row(i, *vamp, here, locked, window, cx).into_any_element())
+        let vamps: Vec<_> = (0..times.vamps.len())
+            .map(|i| self.vamp_row(i, &times.vamps, here, locked, window, cx).into_any_element())
             .collect();
-        let add_vamp = {
-            let list = times.vamps.clone();
-            div().id("wf-vamp-add-tip").flex().with_tip(Tip::new(t!("wave.add_vamp_tip"))).child(
-                outline("wf-vamp-add", !locked)
-                    .accessibility_label(t!("sound_main.add_vamp"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        // At the position (or after the last vamp), 4 s long.
-                        let from = here.or(list.last().map(|vamp| vamp.end)).unwrap_or(start);
+        let add_vamp = div().id("wf-vamp-add-tip").flex().with_tip(Tip::new(t!("wave.add_vamp_tip"))).child(
+            outline("wf-vamp-add", !locked)
+                .accessibility_label(t!("sound_main.add_vamp"))
+                .on_click(Self::on_press(
+                    move |this, cx| {
                         this.change(
                             |times| {
+                                // At the position (or after the last vamp), 4 s long.
+                                let after = times.vamps.last().map_or(times.start, |vamp| vamp.end);
+                                let from = here.unwrap_or(after);
                                 times.vamps.push(Vamp { start: from, end: round_ms(from + 4.0) });
                                 times.vamps.sort_by(|left, right| left.start.total_cmp(&right.start));
                             },
                             cx,
                         );
-                    }))
-                    .child(outline_content().child(t!("sound_main.add_vamp"))),
-            )
-        };
+                    },
+                    cx,
+                ))
+                .child(outline_content().child(t!("sound_main.add_vamp"))),
+        );
         let this = cx.entity().downgrade();
         let marks = mark_list(
             "wf",
@@ -700,15 +720,16 @@ impl WaveformDialog {
     fn vamp_row(
         &self,
         i: usize,
-        vamp: Vamp,
+        vamps: &[Vamp],
         here: Option<f64>,
         locked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let number = i + 1;
-        let set_edge = move |times: &mut Times, start: bool, value: f64| {
-            if let Some(vamp) = times.vamps.get_mut(i) {
+        let (number, vamp) = (i + 1, vamps[i]);
+        let before: Rc<[Vamp]> = vamps.into();
+        let set_edge = |times: &mut Times, at: usize, start: bool, value: f64| {
+            if let Some(vamp) = times.vamps.get_mut(at) {
                 if start {
                     vamp.start = value;
                 } else {
@@ -730,7 +751,7 @@ impl WaveformDialog {
                 locked,
                 move |times, secs| {
                     if let Some(secs) = secs {
-                        set_edge(times, start, round_ms(secs));
+                        set_edge(times, i, start, round_ms(secs));
                     }
                 },
                 window,
@@ -746,7 +767,14 @@ impl WaveformDialog {
             t!("wave.vamp_start_to_pos", number = number),
             here,
             locked,
-            move |times, at| set_edge(times, true, at),
+            {
+                let before = before.clone();
+                move |times, at| {
+                    if let Some(i) = vamp_at(times, &before, i) {
+                        set_edge(times, i, true, at);
+                    }
+                }
+            },
             cx,
         );
         let end_here = self.at_here(
@@ -755,7 +783,14 @@ impl WaveformDialog {
             t!("wave.vamp_end_to_pos", number = number),
             here,
             locked,
-            move |times, at| set_edge(times, false, at),
+            {
+                let before = before.clone();
+                move |times, at| {
+                    if let Some(i) = vamp_at(times, &before, i) {
+                        set_edge(times, i, false, at);
+                    }
+                }
+            },
             cx,
         );
         let remove = ghost(("wf-vamp-remove", i), !locked)
@@ -763,16 +798,19 @@ impl WaveformDialog {
             .flex_none()
             .rounded(radius::MD)
             .accessibility_label(t!("sound_main.vamp_remove", number = number))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.change(
-                    |times| {
-                        if i < times.vamps.len() {
-                            times.vamps.remove(i);
-                        }
-                    },
-                    cx,
-                )
-            }))
+            .on_click(Self::on_press(
+                move |this, cx| {
+                    this.change(
+                        |times| {
+                            if let Some(i) = vamp_at(times, &before, i) {
+                                times.vamps.remove(i);
+                            }
+                        },
+                        cx,
+                    )
+                },
+                cx,
+            ))
             .child(div().flex().child(icon(Icon::X, px(16.0))));
         div()
             .id(("wf-vamp", i))
@@ -817,7 +855,7 @@ impl DialogView for WaveformDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(self.draft_state(cx), &self.host, Self::apply, window, cx);
+        leave(Self::draft_state, &self.host, Self::apply, window, cx);
     }
 
     fn claims_undo(&self) -> bool {
@@ -878,14 +916,9 @@ impl Render for WaveformDialog {
             floor_db: show.view.show.level_limits.min_db,
         };
         let rate = sound.speed.rate;
-        let title = format!(
-            "{} · {}",
-            t!("wave.title", number = cue.number.as_str()),
-            if cue.title.is_empty() { t!("group.untitled") } else { cue.title.clone() }
-        );
+        let title = self.label(cx);
         self.timeline.update(cx, |timeline, cx| timeline.show(shown, cx));
         let duration = self.timeline.read(cx).duration(cx);
-        let end = self.shown(cx).end.unwrap_or(duration).min(duration);
         let here = self.here(cx);
 
         let header_title = div().flex().items_baseline().child(title).when(locked, |this| {
@@ -919,11 +952,11 @@ impl Render for WaveformDialog {
             .min_h_0()
             .gap(space(3.0))
             .p(space(4.0))
-            .child(self.toolbar(duration, end, locked, cx))
+            .child(self.toolbar(duration, locked, cx))
             .child(self.timeline.clone())
             .child(hints)
             .children(rate_hint)
-            .child(self.times(here, end, locked, window, cx));
+            .child(self.times(here, duration, locked, window, cx));
         let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         dialog_box("waveform-dialog", px(WIDTH), window)
             .track_focus(&self.focus)
@@ -941,7 +974,7 @@ impl Render for WaveformDialog {
     }
 }
 
-/// A key with a text and an icon in it (`<Kbd>Ctrl +<MouseScroll/></Kbd>`), drawn as [`kbd`] draws one.
+/// A key with a text and an icon in it, drawn as [`kbd`] draws one.
 fn kbd_with(label: String, glyph: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
@@ -1170,5 +1203,41 @@ mod tests {
         .unwrap();
         assert_eq!(window.read_with(cx, |dialog, _| dialog.draft.start).unwrap(), 0.0);
         assert!(updates(&rx).is_empty());
+    }
+
+    /// A time still being typed goes with "Done".
+    #[gpui_kit::test]
+    fn done_takes_the_time_being_typed(cx: &mut TestAppContext) {
+        let (window, rx, _) = dialog(cx, false);
+        crate::dialogs::test_support::type_into_field(window, &t!("wave.start_s"), "5", cx);
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        let sent = updates(&rx);
+        let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+        let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+        assert_eq!(sound.start, 5.0);
+    }
+
+    /// Removing a vamp while a time of another is being typed: the typed one stays with its new time.
+    #[gpui_kit::test]
+    fn removing_a_vamp_keeps_the_time_typed_in_another(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog(cx, false);
+        window
+            .update(cx, |dialog, _, cx| {
+                dialog.draft.vamps = vec![Vamp { start: 4.0, end: 8.0 }, Vamp { start: 10.0, end: 12.0 }];
+                cx.notify();
+            })
+            .unwrap();
+        // Typed so that the second vamp comes before the first.
+        crate::dialogs::test_support::type_into_field(
+            window,
+            &t!("sound_main.vamp_start", number = 2),
+            "2",
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| window.click(("wf-vamp-remove", 0usize), cx))
+            .unwrap();
+        cx.run_until_parked();
+        let vamps = window.read_with(cx, |dialog, _| dialog.draft.vamps.clone()).unwrap();
+        assert_eq!(vamps, [Vamp { start: 2.0, end: 12.0 }]);
     }
 }

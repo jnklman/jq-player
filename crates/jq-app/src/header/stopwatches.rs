@@ -17,14 +17,13 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{PopoverExt, ghost, icon, outline, outline_content, pill, popover_panel};
 
-/// A stopwatch's button: `flex min-h-7 items-center gap-1.5 rounded-full border border-input bg-secondary px-2.5
-/// text-xs hover:bg-accent`; a click opens its [`WatchPopover`].
+/// A stopwatch's button, a pill with its icon, name and time; a click opens its [`WatchPopover`].
 pub fn watch_button(i: usize, watch: Watch, store: &Entity<Store>) -> impl IntoElement {
     let store = store.clone();
     let (id, name) = (watch.id.clone(), watch.name.clone());
-    watch_pill(i, watch).popover(Anchor::TopLeft, move |window, cx| {
+    watch_pill(i, watch).popover(Anchor::TopLeft, move |_, cx| {
         let (store, id, name) = (store.clone(), id.clone(), name.clone());
-        cx.new(|cx| WatchPopover::new(store, id, name, window, cx))
+        cx.new(|cx| WatchPopover::new(store, id, name, cx))
     })
 }
 
@@ -68,7 +67,7 @@ pub struct WatchPopover {
 }
 
 impl WatchPopover {
-    fn new(store: Entity<Store>, id: String, name: String, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<Store>, id: String, name: String, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&store, |_, _, cx| cx.notify());
         Self { store, id, name, focus: cx.focus_handle(), _observe: observe }
     }

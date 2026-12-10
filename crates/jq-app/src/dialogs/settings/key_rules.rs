@@ -21,7 +21,7 @@ pub struct ActionGroup {
 
 use ControlAction as A;
 
-/// `ACTION_GROUPS`.
+/// The global actions in the table's groups, in order.
 pub const ACTION_GROUPS: [ActionGroup; 8] = [
     ActionGroup {
         id: "flow",

@@ -22,8 +22,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Axis, BoxShadow, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity,
-    Window, div, point, px, rgb,
+    KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, TestSupportExt,
+    WeakEntity, Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_core::LocalSettings;
@@ -87,22 +87,21 @@ impl SettingsDialog {
     ) -> Self {
         let initial = store.read(cx).show.as_ref().map(|show| show.view.settings.clone()).unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("common.search")));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => this.open_first_hit(window, cx),
                 _ => {}
             }),
+            // Leaving the dialog ends a pending learn.
+            cx.on_release(|this, cx| {
+                let store = this.store.read(cx);
+                if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
+                    store.send(|reply| Request::MidiLearn(None, reply), cx);
+                }
+            }),
         ];
-        let mut subscriptions = subscriptions;
-        // Leaving the dialog ends a pending learn.
-        subscriptions.push(cx.on_release(|this, cx| {
-            let store = this.store.read(cx);
-            if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
-                store.send(|reply| Request::MidiLearn(None, reply), cx);
-            }
-        }));
         let fields = Fields::new(&mut subscriptions, window, cx);
         let mut dialog = Self {
             store,
@@ -131,7 +130,7 @@ impl SettingsDialog {
         dialog
     }
 
-    /// Lists the draft host's devices (`AudioSetup.load`); only the latest listing's answer is kept. A failure is an
+    /// Lists the draft host's devices; only the latest listing's answer is kept. A failure is an
     /// error notice.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loads += 1;
@@ -161,7 +160,7 @@ impl SettingsDialog {
         .detach();
     }
 
-    /// Lists the draft host's devices if another host's are listed (`follow`, after the draft was set back).
+    /// Lists the draft host's devices if another host's are listed (after the draft was set back).
     fn follow(&mut self, cx: &mut Context<Self>) {
         if self.listed.as_ref() != Some(&self.draft.host) {
             self.load(cx);
@@ -188,7 +187,7 @@ impl SettingsDialog {
         }
     }
 
-    /// Opens `tab` and ends the search (`SettingsView.open`); it starts at its top.
+    /// Opens `tab` and ends the search; it starts at its top.
     fn open_tab(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         if !self.query(cx).is_empty() {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
@@ -219,8 +218,7 @@ impl SettingsDialog {
         }
     }
 
-    /// After the frame that drew the row to reveal: scrolls it to the middle (`scrollIntoView({ block: 'center' })`)
-    /// and focuses the first control in it.
+    /// After the frame that drew the row to reveal: scrolls it to the middle and focuses the first control in it.
     fn reveal_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.revealing = None;
         cx.notify();
@@ -254,6 +252,7 @@ impl SettingsDialog {
             return;
         };
         let settings = with_edits(&current, &self.draft);
+        let sent = self.draft.clone();
         let answer = store.request(|reply| Request::SetSettings(Box::new(settings), reply), cx);
         self.saving = true;
         cx.notify();
@@ -262,31 +261,34 @@ impl SettingsDialog {
             let answer = answer.await;
             // Not inside an update of the dialog: `settle` updates it, at once where the view is there already.
             let dialog = this.clone();
-            let settle = move |applied: bool| {
+            let settle = move |sent: Option<LocalSettings>| {
                 move |store: &mut Store, cx: &mut Context<Store>| {
-                    let settings =
-                        applied.then(|| store.show.as_ref().map(|show| show.view.settings.clone()));
-                    let _ = dialog.update(cx, |dialog, cx| dialog.settle(settings.flatten(), cx));
+                    let applied =
+                        sent.and_then(|sent| Some((store.show.as_ref()?.view.settings.clone(), sent)));
+                    let _ = dialog.update(cx, |dialog, cx| dialog.settle(applied, cx));
                 }
             };
             store.update(cx, |store, cx| match answer {
-                Some(Ok(revision)) => store.when_shown(revision, settle(true), cx),
+                Some(Ok(revision)) => store.when_shown(revision, settle(Some(sent)), cx),
                 Some(Err(e)) => {
                     store.fail(e, cx);
-                    settle(false)(store, cx);
+                    settle(None)(store, cx);
                 }
-                None => settle(false)(store, cx),
+                None => settle(None)(store, cx),
             });
         })
         .detach();
     }
 
-    /// After applying: what the backend runs is the baseline and the draft.
-    fn settle(&mut self, applied: Option<LocalSettings>, cx: &mut Context<Self>) {
+    /// After applying (`applied`: what the backend runs now and the draft as it was sent): what the backend runs is the
+    /// baseline, and the draft too unless it was edited meanwhile.
+    fn settle(&mut self, applied: Option<(LocalSettings, LocalSettings)>, cx: &mut Context<Self>) {
         self.saving = false;
-        if let Some(settings) = applied {
-            self.initial = settings.clone();
-            self.draft = settings;
+        if let Some((settings, sent)) = applied {
+            if self.draft == sent {
+                self.draft = settings.clone();
+            }
+            self.initial = settings;
             self.follow(cx);
         }
         cx.notify();
@@ -305,7 +307,7 @@ impl SettingsDialog {
         }
     }
 
-    /// The search field and the tab list (`SettingsNav`).
+    /// The search field and the tab list.
     fn nav(
         &self,
         panels: &[(SettingsTab, usize)],
@@ -527,7 +529,7 @@ impl DialogView for SettingsDialog {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(self.draft_state(cx), &self.host, Self::apply, window, cx);
+        leave(Self::draft_state, &self.host, Self::apply, window, cx);
     }
 
     /// Esc in the search field with a query clears it instead of closing the dialog.
@@ -602,7 +604,10 @@ impl Render for SettingsDialog {
             .child(measure)
             .children(stuck)
             .children(self.bar.scrollbar(&self.scroll, std::time::Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)));
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
         let nav = self.nav(&hits, &search, cx);
         let draft = self.draft_state(cx);
         let changes: usize = changed_fields(&self.draft, &self.initial).iter().map(|(_, count)| count).sum();
@@ -643,12 +648,6 @@ impl Render for SettingsDialog {
             ))
             .test_support()
             .into_any_element()
-    }
-}
-
-impl Focusable for SettingsDialog {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.close.clone()
     }
 }
 

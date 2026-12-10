@@ -23,7 +23,7 @@ use crate::dialogs::DialogKind;
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::t;
 use crate::show_settings::{Change, SettingsFields, SettingsOwner, heading, section};
-use crate::store::Store;
+use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
     Tip, TipExt, checkbox, field, ghost, hint, icon, outline, outline_content, popover_panel, primary,
@@ -111,6 +111,12 @@ impl ShowMenu {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(current));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
+            // Its name field holds the old show's name.
+            cx.subscribe(&store, |_, _, event: &StoreEvent, cx| {
+                if *event == StoreEvent::ShowReplaced {
+                    cx.emit(DismissEvent);
+                }
+            }),
             cx.subscribe_in(&name, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::PressEnter { .. } => this.rename(cx),
                 InputEvent::Change => cx.notify(),

@@ -16,7 +16,7 @@ use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{Choice, hint, kbd, link, stepping, text_input, with_missing};
 
-/// The addresses OSC takes (`commands`), shown as they are typed.
+/// The addresses OSC takes, shown as they are typed.
 const OSC_COMMANDS: [&str; 7] = [
     "/go",
     "/stop",

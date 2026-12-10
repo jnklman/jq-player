@@ -19,7 +19,7 @@ use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, field, hint, 
 pub enum ParamsEvent {
     /// A value changed ([`PresetParams::values`] has it).
     Changed,
-    /// Enter in a text field whose value can be used (`onsubmit`).
+    /// Enter in a text field whose value can be used.
     Submit,
 }
 
@@ -115,7 +115,7 @@ impl PresetParams {
                         Control::Number(self.number(name, spec, unit, id, &mut subscriptions, window, cx))
                     }
                     ParamKind::Text { max_len, .. } => {
-                        // `maxlength`: typing stops at the most characters the parameter takes.
+                        // Typing stops at the most characters the parameter takes.
                         let most = *max_len;
                         let input = cx.new(|cx| {
                             InputState::new(window, cx)
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(changes.get(), 0, "showing values is no change");
     }
 
-    /// A text takes no more characters than the parameter allows (`maxlength`): typing stops there.
+    /// A text takes no more characters than the parameter allows: typing stops there.
     #[gpui_kit::test]
     fn typing_stops_at_a_texts_most_characters(cx: &mut TestAppContext) {
         crate::theme::init_test(cx);

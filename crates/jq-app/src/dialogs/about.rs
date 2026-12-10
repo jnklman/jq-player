@@ -32,7 +32,7 @@ use crate::widgets::{
     ghost, hint, icon, outline, outline_content, primary, tracked,
 };
 
-/// Where the source code is (`SOURCE`).
+/// Where the source code is.
 const SOURCE: &str = "https://github.com/jnklman/jq-player";
 /// The dialog's size, with [`HEIGHT`].
 const WIDTH: f32 = 640.0;

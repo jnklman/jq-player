@@ -589,3 +589,24 @@ fn a_new_library_leaves_the_button_in_place(cx: &mut TestAppContext) {
     assert_eq!(libraries.view().libraries.iter().filter(|library| library.own).count(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A number still being typed is applied with the rest; a setting changed while the answer is awaited stays changed.
+#[gpui_kit::test]
+fn applies_what_is_being_typed_and_keeps_later_edits(cx: &mut TestAppContext) {
+    let (window, rx) = dialog(cx, Some(SettingsTab::Show));
+    window.update(cx, |dialog, _, _| dialog.draft.wheel = jq_core::WheelMode::Playhead).unwrap();
+    crate::dialogs::test_support::type_into_field(window, &format!("{} (s)", t!("action.fade_all")), "4", cx);
+    cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+    let sent = sent(&rx);
+    let [settings] = &sent[..] else { panic!("one change: {sent:?}") };
+    assert_eq!((settings.fade_all, settings.wheel), (4.0, jq_core::WheelMode::Playhead));
+    window
+        .update(cx, |dialog, _, cx| {
+            dialog.draft.panic_fade = 1.5;
+            dialog.settle(Some((settings.clone(), settings.clone())), cx);
+            assert_eq!((dialog.draft.fade_all, dialog.draft.panic_fade), (4.0, 1.5));
+            let state = dialog.draft_state(cx);
+            assert!(state.dirty && !state.saving);
+        })
+        .unwrap();
+}

@@ -8,7 +8,7 @@
 //! Audio files dragged from the file manager onto the list become sound cues of the group where they are dropped (as
 //! the cue list takes them: `panels::cues::drag::FileDrop`), the first one picked.
 //!
-//! The dialog edits the show directly: undo and redo stay the show's (`SHOW_HISTORY`), Delete removes the picked cue
+//! The dialog edits the show directly: undo and redo stay the show's, Delete removes the picked cue
 //! (not while typing or in show mode), and a group deleted meanwhile closes it. Show mode locks the buttons; the
 //! inspector locks itself.
 
@@ -36,8 +36,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
 use crate::widgets::{
     DialogView, HoverBar, KEY_CAPTURE, Menu, MenuExt, MenuItem, Tip, TipExt, button, close_button,
-    destructive, dialog_body, dialog_box, dialog_footer, dialog_header_with, ghost, hint, icon, outline,
-    outline_content, primary,
+    commit_typing, destructive, dialog_body, dialog_box, dialog_footer, dialog_header_with, ghost, hint,
+    icon, outline, outline_content, primary,
 };
 
 /// The dialog's width.
@@ -126,9 +126,8 @@ impl GroupDialog {
         }
     }
 
-    /// Shows the group `group` from now on (`ui.groupOpen` set again), its first cue picked.
-    /// A group inside the shown one is gone into (the back button returns), one around it is gone back to, any other
-    /// starts afresh.
+    /// Shows the group `group` from now on, its first cue picked. A group inside the shown one is gone into (the back
+    /// button returns), one around it is gone back to, any other starts afresh.
     pub fn show_group(&mut self, group: CueId, cx: &mut Context<Self>) {
         if group == self.group {
             return;
@@ -142,6 +141,8 @@ impl GroupDialog {
             self.outer.clear();
         }
         self.group = group;
+        // Files dropped onto the group before go there without a row here.
+        self.dropped = None;
         self.selected = cues_of(self.store.read(cx), group).and_then(|cues| cues.first()).map(|cue| cue.id);
         cx.notify();
     }
@@ -160,6 +161,7 @@ impl GroupDialog {
                 cues.first().map(|cue| cue.id)
             };
             self.group = outer;
+            self.dropped = None;
             self.selected = picked;
             cx.notify();
             return true;
@@ -167,7 +169,7 @@ impl GroupDialog {
         false
     }
 
-    /// The back button (`ghost` `icon-sm`, as the ×): up to the group the shown one was opened from; there at the top
+    /// The back button (a ghost button, as the ×): up to the group the shown one was opened from; there at the top
     /// level too, disabled, so the title stays in its place.
     fn back_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let label = match self.outer.last() {
@@ -203,12 +205,32 @@ impl GroupDialog {
         children.iter().position(|cue| cue.id == selected)
     }
 
+    /// The picked cue, while it is one of the group's: an undo can take it out of the group.
+    fn picked(&self, children: &[Cue]) -> Option<CueId> {
+        self.selected.filter(|_| self.index(children).is_some())
+    }
+
     fn select(&mut self, id: Option<CueId>, cx: &mut Context<Self>) {
         self.selected = id;
         cx.notify();
     }
 
-    /// New cues go after the picked one (else at the end) and become picked (`add`).
+    /// Picks the cue `added` gives once it is there, unless the dialog shows another group by then.
+    fn select_added(&self, added: impl Future<Output = Option<CueId>> + 'static, cx: &mut Context<Self>) {
+        let group = self.group;
+        cx.spawn(async move |this, cx| {
+            if let Some(id) = added.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.group == group {
+                        this.select(Some(id), cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// New cues go after the picked one (else at the end) and become picked.
     fn add(&mut self, what: Adding, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked(cx) {
             return;
@@ -217,12 +239,7 @@ impl GroupDialog {
         let index = self.index(&children).map_or(children.len(), |at| at + 1);
         let place = Place { index: Some(index), group: Some(self.group) };
         let added = commands::add_cue(&self.store, what, place, window, cx);
-        cx.spawn(async move |this, cx| {
-            if let Some(id) = added.await {
-                let _ = this.update(cx, |this, cx| this.select(Some(id), cx));
-            }
-        })
-        .detach();
+        self.select_added(added, cx);
     }
 
     /// The library dialog, to add a cue from a preset after the picked one.
@@ -236,18 +253,14 @@ impl GroupDialog {
         self.store.update(cx, |store, cx| store.open_dialog(crate::dialogs::DialogKind::Library(place), cx));
     }
 
-    /// The copy goes right after the original and becomes picked (`duplicate`).
-    fn duplicate(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selected.filter(|_| !self.locked(cx)) else {
+    /// The copy goes right after the original, with what is typed in the inspector, and becomes picked.
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.picked(&self.children(cx)).filter(|_| !self.locked(cx)) else {
             return;
         };
+        commit_typing(window, cx);
         let copied = self.store.update(cx, |store, cx| commands::duplicate_cue(store, id, cx));
-        cx.spawn(async move |this, cx| {
-            if let Some(copy) = copied.await {
-                let _ = this.update(cx, |this, cx| this.select(Some(copy), cx));
-            }
-        })
-        .detach();
+        self.select_added(copied, cx);
     }
 
     /// The picked cue one place up (`by` −1) or down.
@@ -264,10 +277,10 @@ impl GroupDialog {
         }
     }
 
-    /// Deletes the picked cue; the next one (else the one before) is picked (`remove`).
+    /// Deletes the picked cue; the next one (else the one before) is picked.
     fn remove(&mut self, cx: &mut Context<Self>) {
         let children = self.children(cx);
-        let (Some(id), false) = (self.selected, self.locked(cx)) else {
+        let (Some(id), false) = (self.picked(&children), self.locked(cx)) else {
             return;
         };
         let next = self
@@ -315,12 +328,13 @@ impl GroupDialog {
             }
         };
         let place = Place { index: Some(index), group: Some(self.group) };
+        let group = self.group;
         let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
         cx.spawn(async move |_, cx| {
             let added = added.await;
             let _ = this.update(cx, |this, cx| {
                 this.files_landed(drop, cx);
-                if let Some(id) = added {
+                if let Some(id) = added.filter(|_| this.group == group) {
                     this.select(Some(id), cx);
                 }
             });
@@ -358,7 +372,7 @@ impl GroupDialog {
         self.store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
     }
 
-    /// Delete removes the picked cue (`onkeydown`): not while typing (a text field, a key field recording), not in a
+    /// Delete removes the picked cue: not while typing (a text field, a key field recording), not in a
     /// menu, not with modifiers. The dialog only gets the key while it is on top and the focus is inside it.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &e.keystroke;
@@ -368,7 +382,7 @@ impl GroupDialog {
         let typing = window.context_stack().iter().any(|context| {
             context.contains("Input") || context.contains("PopupMenu") || context.contains(KEY_CAPTURE)
         });
-        if typing || self.selected.is_none() || self.locked(cx) {
+        if typing || self.picked(&self.children(cx)).is_none() || self.locked(cx) {
             return;
         }
         cx.stop_propagation();
@@ -465,10 +479,10 @@ impl GroupDialog {
             )
     }
 
-    /// The buttons below the list (`<fieldset disabled={locked}>`).
+    /// The buttons below the list, `locked` in show mode.
     fn buttons(&self, children: &[Cue], locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let index = self.index(children);
-        let picked = self.selected.is_some() && !locked;
+        let picked = index.is_some() && !locked;
         let up = outline("group-up", !locked && index.is_some_and(|at| at > 0))
             .accessibility_label(t!("group.move_up"))
             .on_click(cx.listener(|this, _, _, cx| this.shift(-1, cx)))
@@ -479,7 +493,7 @@ impl GroupDialog {
             .child(outline_content().child(icon(Icon::CaretDown, px(16.0))));
         let duplicate = outline("group-duplicate", picked)
             .accessibility_label(t!("group.duplicate"))
-            .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.duplicate(window, cx)))
             .child(outline_content().child(t!("group.duplicate")));
         let delete = destructive("group-delete", picked)
             .accessibility_label(t!("common.delete"))
@@ -1065,5 +1079,36 @@ mod tests {
         });
         cx.run_until_parked();
         window.update(cx, |dialog, _, _| assert_eq!(dialog.group, outer_id)).unwrap();
+    }
+
+    /// The picked cue leaves the group (an undo): nothing is picked any more, so Delete does nothing.
+    #[gpui_kit::test]
+    fn a_cue_gone_from_the_group_is_not_acted_on(cx: &mut TestAppContext) {
+        let (window, store, requests, group, ids) = dialog(cx, 2, false);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("group-cue", 1usize), cx);
+        })
+        .unwrap();
+        store.update(cx, |store, cx| {
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            let cue = view.show.cues.iter_mut().find(|cue| cue.id == group).unwrap();
+            let CueKind::Group(inner) = &mut cue.kind else { panic!("a group") };
+            let moved = inner.cues.pop().unwrap();
+            assert_eq!(moved.id, ids[1]);
+            view.show.cues.push(moved);
+            store.show = Some(ShowModel::new(view));
+            cx.notify();
+        });
+        let close = window.update(cx, |dialog, _, _| dialog.close.clone()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("group-delete").disabled(), Some(true));
+            assert_eq!(window.find("group-duplicate").disabled(), Some(true));
+            window.focus(&close, cx);
+            window.press("delete", cx);
+        })
+        .unwrap();
+        assert!(edits(&requests).is_empty());
     }
 }

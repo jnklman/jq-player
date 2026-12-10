@@ -1,17 +1,22 @@
 //! What every dialog that edits a draft shares: the footer with "Cancel", which discards the draft, and the apply
 //! button, which sends it (disabled while it is sent, in show mode and while the draft is not valid, then with a
 //! tooltip saying why); closing any other way (×, Esc, a click outside) asks about unsaved changes first ([`leave`]). A
-//! dialog that stays open on applying (`closeOnApply={false}`, the settings) has nothing to apply until the next
-//! change, and its "Cancel" says "Close" while nothing is changed.
+//! dialog that stays open on applying (the settings) has nothing to apply until the next change, and its "Cancel" says
+//! "Close" while nothing is changed. What a field still holds is taken into the draft before either.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, DismissEvent, Div, EventEmitter, WeakEntity, Window, div};
+use gpui_kit::{AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, WeakEntity, Window, div};
+use jq_backend::backend::Request;
+use jq_backend::session::EditOp;
 
 use super::question::{Unsaved, ask_unsaved};
 use crate::i18n::t;
+use crate::store::Store;
 use crate::theme::space;
-use crate::widgets::{DialogHost, Tip, TipExt, dialog_footer, outline, outline_content, primary};
+use crate::widgets::{
+    DialogHost, Tip, TipExt, commit_typing_in_place, dialog_footer, outline, outline_content, primary,
+};
 
 /// The state of a dialog's draft.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,7 +29,7 @@ pub struct Draft {
     pub locked: bool,
     /// Being sent.
     pub saving: bool,
-    /// Applying keeps the dialog open (`closeOnApply={false}`).
+    /// Applying keeps the dialog open.
     pub stays: bool,
 }
 
@@ -42,6 +47,49 @@ impl Draft {
 
 /// A handler of the dialog's view `V`.
 type Handler<V> = fn(&mut V, &mut Window, &mut Context<V>);
+
+/// Runs `then` on the dialog once its draft has what the focused field holds: a field sends it only when it is left,
+/// and the dialog hears of it after this event.
+pub fn after_typing<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    then: impl FnOnce(&mut V, &mut Window, &mut Context<V>) + 'static,
+) {
+    let this = cx.entity().downgrade();
+    // Outside the dialog's update: a field may write into the draft at once.
+    window.defer(cx, move |window, cx| {
+        commit_typing_in_place(window, cx);
+        window.defer(cx, move |window, cx| {
+            let _ = this.update(cx, |this, cx| then(this, window, cx));
+        });
+    });
+}
+
+/// Sends a dialog's draft as the edit `op` of the show; `saved` then ends its "saving". Done, the dialog closes;
+/// refused, the refusal shows as a notice and the dialog stays.
+pub fn send_edit<V: EventEmitter<DismissEvent>>(
+    store: &Entity<Store>,
+    op: EditOp,
+    saved: fn(&mut V),
+    cx: &mut Context<V>,
+) {
+    let answer = store.read(cx).request(|reply| Request::Edit(Box::new(op), reply), cx);
+    let store = store.clone();
+    cx.spawn(async move |this, cx| {
+        let result = answer.await;
+        let _ = this.update(cx, |this, cx| {
+            saved(this);
+            match result {
+                Some(Ok(_)) => cx.emit(DismissEvent),
+                Some(Err(e)) => store.update(cx, |store, cx| store.fail(e, cx)),
+                None => {}
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
 
 /// The footer: "Cancel" (`cancel`) and the apply button (`apply`; `invalid_tip` says why it is disabled).
 pub fn edit_footer<V: 'static>(
@@ -66,7 +114,7 @@ pub fn edit_footer_with<V: 'static>(
     edit_footer_status(draft, label, invalid_tip, None, cancel, apply, cx)
 }
 
-/// An [`edit_footer_with`] with `status` at its left (`status`: how much was changed).
+/// An [`edit_footer_with`] with `status` at its left (how much was changed).
 pub fn edit_footer_status<V: 'static>(
     draft: Draft,
     label: String,
@@ -82,7 +130,7 @@ pub fn edit_footer_status<V: 'static>(
         .px(space(3.0))
         .accessibility_label(label.clone())
         .disabled(!enabled)
-        .on_click(cx.listener(move |this, _, window, cx| apply(this, window, cx)))
+        .on_click(cx.listener(move |_, _, window, cx| after_typing(window, cx, apply)))
         .child(outline_content().child(label));
     // The tooltip explains the disabled button, so it sits on a wrapper.
     let apply = div()
@@ -102,29 +150,32 @@ pub fn edit_footer_status<V: 'static>(
         .child(apply)
 }
 
-/// `leave`: closes the dialog, but with changes not applied (and not in show mode) asks first whether to keep editing,
-/// discard them or apply them (`apply`, offered while the draft is valid).
+/// Closes the dialog, but with changes not applied (and not in show mode) asks first whether to keep editing, discard
+/// them or apply them (`apply`, offered while the draft is valid).
 pub fn leave<V: EventEmitter<DismissEvent>>(
-    draft: Draft,
+    draft: fn(&V, &App) -> Draft,
     host: &WeakEntity<DialogHost>,
     apply: Handler<V>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let host = host.upgrade();
-    let Some(host) = host.filter(|_| draft.dirty && !draft.locked) else {
-        cx.emit(DismissEvent);
-        return;
-    };
-    let this = cx.entity().downgrade();
-    let answered = move |answer: Unsaved, window: &mut Window, cx: &mut gpui_kit::App| {
-        let _ = this.update(cx, |this, cx| match answer {
-            Unsaved::Apply => apply(this, window, cx),
-            Unsaved::Discard => cx.emit(DismissEvent),
-            Unsaved::Stay => {}
-        });
-    };
-    ask_unsaved(&host, draft.valid, answered, window, cx);
+    let host = host.clone();
+    after_typing(window, cx, move |this, window, cx| {
+        let draft = draft(this, cx);
+        let Some(host) = host.upgrade().filter(|_| draft.dirty && !draft.locked) else {
+            cx.emit(DismissEvent);
+            return;
+        };
+        let this = cx.entity().downgrade();
+        let answered = move |answer: Unsaved, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match answer {
+                Unsaved::Apply => apply(this, window, cx),
+                Unsaved::Discard => cx.emit(DismissEvent),
+                Unsaved::Stay => {}
+            });
+        };
+        ask_unsaved(&host, draft.valid, answered, window, cx);
+    });
 }
 
 #[cfg(test)]

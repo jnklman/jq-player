@@ -8,7 +8,7 @@ use gpui_kit::{
     px, rgb,
 };
 use jq_backend::error::{AppError, Error};
-use jq_core::{EscapeMode, LocalSettings, OpenLast, WatchMode, WheelMode};
+use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, WatchMode, WheelMode};
 
 use super::SettingsDialog;
 use super::keys_tab::KeysFields;
@@ -24,18 +24,28 @@ use crate::model::View;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::waveform::peaks::Peaks;
 use crate::widgets::{
-    Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Tip, TipExt, checkbox,
-    digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select, stepping, text_input,
+    Button, Choice, NumberEvent, NumberField, NumberSpec, Part, SliderField, SliderSpec, Tip, TipExt,
+    checkbox, digits_only, fill_bar, ghost, hint, icon, link, outline, outline_content, select, stepping,
+    text_input,
 };
 
-/// Levels offered for the keep-alive noise in dBFS, as the backend checks them (`KEEP_ALIVE_RANGE`).
-const KEEP_ALIVE: (f64, f64) = (-96.0, -50.0);
-/// The peak cache's limit (`LIMIT`): the bar's full width.
+/// The peak cache's limit: the bar's full width.
 const PEAK_LIMIT: u64 = 500 * 1024 * 1024;
-/// The languages offered, each named in itself (`LANGUAGES`), so it can be found in any.
+/// The languages offered, each named in itself, so it can be found in any.
 const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("de", "Deutsch")];
 /// The selects' greatest width, in spacing steps (360 px).
 pub(super) const SELECT_WIDTH: f32 = 90.0;
+
+/// A small button: `space(7)` high, `text::XS`.
+pub(super) fn small(button: Button, label: String) -> Button {
+    let label: SharedString = label.into();
+    button
+        .min_h(space(7.0))
+        .px(space(2.5))
+        .rounded(radius::MD)
+        .accessibility_label(label.clone())
+        .child(outline_content().text(text::XS).child(label))
+}
 
 /// A seconds field of the flow tab.
 #[derive(Clone, Copy)]
@@ -174,7 +184,7 @@ impl Fields {
             window,
             cx,
         );
-        let (min, max) = KEEP_ALIVE;
+        let (min, max) = KEEP_ALIVE_RANGE.into_inner();
         let name = t!("device.keep_alive_level");
         let keep_alive = cx.new(|cx| {
             let spec = SliderSpec { min, max, step: 1.0, reset: Some(-80.0) };

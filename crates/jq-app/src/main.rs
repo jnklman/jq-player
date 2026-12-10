@@ -186,6 +186,7 @@ impl Root {
                     };
                     dialogs::ask_waiting(store, &this.base.dialogs, take, window, cx)
                 }
+                StoreEvent::ShowReplaced => dialogs::show_replaced(&this.base.dialogs, window, cx),
                 _ => {}
             }),
         ];
