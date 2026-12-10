@@ -97,6 +97,13 @@ and `FREETYPE2_NO_PKG_CONFIG=1`).
 (gpui-pre's `physical_key`, above), from the XKB keycode (the evdev code + 8, on X11 and Wayland alike), with the
 modifiers held, which `keystroke_from_xkb` reduces.
 
+`src/linux/x11/held_keys.rs` and `src/linux/x11/client.rs` (start-up, `process_x11_events`, `KeyPress`): a key press
+says whether it is an automatic repeat (`KeyDownEvent::is_held`), as on Wayland and the other systems; upstream never
+does on X11. The server is asked for detectable auto-repeat (a held key repeats as presses without releases), and a
+press of a key that is already down is a repeat. The keys are noted as the server sends them, before an input method
+takes or delays them, and forgotten when the keyboard focus is lost. jq-app starts a cue only once per press by it
+(`crates/jq-app/src/window_base.rs`).
+
 `src/linux/platform.rs` (`publish_layout_labels`), `src/linux/x11/client.rs` (start-up and
 `handle_keyboard_layout_change`) and `src/linux/wayland/client.rs` (`handle_keyboard_layout_change`, which also runs
 when the keymap arrives): gpui-pre's `layout_labels`, the unshifted character of every key with a physical key code on

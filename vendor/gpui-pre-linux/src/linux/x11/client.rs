@@ -50,6 +50,8 @@ use super::{
     pressed_button_from_mask, xcb_flush,
 };
 
+use super::held_keys::HeldKeys; // jq-player patch
+
 use crate::linux::{
     DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
     is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key, physical_key_code,
@@ -241,6 +243,8 @@ pub struct X11ClientState {
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
+    // jq-player patch: the keys that are down, for `KeyDownEvent::is_held`.
+    held_keys: HeldKeys,
 }
 
 #[derive(Clone)]
@@ -458,6 +462,22 @@ impl X11Connection {
             ),
         )?;
 
+        // jq-player patch: a held key repeats as presses only, its release comes once, when it goes up. Without this the
+        // server sends a release and a press for each repeat, and a release that is read before its press has arrived
+        // reaches the app.
+        get_reply(
+            || "Failed to turn on detectable auto-repeat",
+            xcb_connection.xkb_per_client_flags(
+                xkb::ID::USE_CORE_KBD.into(),
+                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+                0u8.into(),
+                0u8.into(),
+                0u8.into(),
+            ),
+        )
+        .log_err();
+
         let xkb_context = new_xkb_context()?;
         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
         let xkb_state = {
@@ -558,6 +578,7 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: Xdnd::default(),
+                held_keys: HeldKeys::default(),
             })
         })));
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -754,6 +775,13 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                // jq-player patch: noted as the server sends it, before an input method takes or delays it.
+                match &event {
+                    Event::KeyPress(event) => state.held_keys.press(event.detail, event.time),
+                    Event::KeyRelease(event) => state.held_keys.release(event.detail, event.time),
+                    Event::FocusOut(_) => state.held_keys.clear(),
+                    _ => {}
+                }
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -1220,10 +1248,12 @@ impl X11Client {
                     }
                     keystroke
                 };
+                // jq-player patch: upstream never says that a key is held.
+                let is_held = state.held_keys.is_repeat(event.detail);
                 drop(state);
                 let input = PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 });
                 // jq-player patch: the physical key (`gpui::physical_key`).

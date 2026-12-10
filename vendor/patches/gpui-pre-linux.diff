@@ -353,11 +353,15 @@ index 8e19289..e2d306d 100644
          if self.is_blocked() {
              return;
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
-index c5dae36..0ee37f8 100644
+index c5dae36..d6107e0 100644
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
-@@ -52,7 +52,7 @@ use super::{
+@@ -50,9 +50,11 @@ use super::{
+     pressed_button_from_mask, xcb_flush,
+ };
  
++use super::held_keys::HeldKeys; // jq-player patch
++
  use crate::linux::{
      DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
 -    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
@@ -365,7 +369,39 @@ index c5dae36..0ee37f8 100644
      log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
      platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
      reveal_path_internal,
-@@ -476,6 +476,8 @@ impl X11Connection {
+@@ -241,6 +243,8 @@ pub struct X11ClientState {
+     pub(crate) clipboard: Clipboard,
+     pub(crate) clipboard_item: Option<ClipboardItem>,
+     pub(crate) xdnd_state: Xdnd,
++    // jq-player patch: the keys that are down, for `KeyDownEvent::is_held`.
++    held_keys: HeldKeys,
+ }
+ 
+ #[derive(Clone)]
+@@ -458,6 +462,22 @@ impl X11Connection {
+             ),
+         )?;
+ 
++        // jq-player patch: a held key repeats as presses only, its release comes once, when it goes up. Without this the
++        // server sends a release and a press for each repeat, and a release that is read before its press has arrived
++        // reaches the app.
++        get_reply(
++            || "Failed to turn on detectable auto-repeat",
++            xcb_connection.xkb_per_client_flags(
++                xkb::ID::USE_CORE_KBD.into(),
++                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
++                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
++                0u8.into(),
++                0u8.into(),
++                0u8.into(),
++            ),
++        )
++        .log_err();
++
+         let xkb_context = new_xkb_context()?;
+         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
+         let xkb_state = {
+@@ -476,6 +496,8 @@ impl X11Connection {
              .layout_get_name(layout_idx)
              .to_string();
          let keyboard_layout = LinuxKeyboardLayout::new(layout_name.into());
@@ -374,7 +410,29 @@ index c5dae36..0ee37f8 100644
  
          let resource_database = x11rb::resource_manager::new_from_default(&xcb_connection)
              .context("Failed to create resource database")?;
-@@ -977,17 +979,19 @@ impl X11Client {
+@@ -556,6 +578,7 @@ impl X11Connection {
+                 clipboard,
+                 clipboard_item: None,
+                 xdnd_state: Xdnd::default(),
++                held_keys: HeldKeys::default(),
+             })
+         })));
+         // From here on, `Drop` removes whatever was registered if a later step fails.
+@@ -752,6 +775,13 @@ impl X11Client {
+ 
+             for event in events.into_iter() {
+                 let mut state = self.0.borrow_mut();
++                // jq-player patch: noted as the server sends it, before an input method takes or delays it.
++                match &event {
++                    Event::KeyPress(event) => state.held_keys.press(event.detail, event.time),
++                    Event::KeyRelease(event) => state.held_keys.release(event.detail, event.time),
++                    Event::FocusOut(_) => state.held_keys.clear(),
++                    _ => {}
++                }
+                 if !state.has_xim() {
+                     drop(state);
+                     self.handle_event(event);
+@@ -977,17 +1007,19 @@ impl X11Client {
                          )
                          .log_err();
                      }
@@ -399,7 +457,7 @@ index c5dae36..0ee37f8 100644
                  } else if event.type_ == state.atoms.XdndDrop {
                      xdnd_send_finished(
                          &state.xcb_connection,
-@@ -1037,8 +1041,17 @@ impl X11Client {
+@@ -1037,8 +1069,17 @@ impl X11Client {
                          paths: gpui::ExternalPaths(paths),
                      });
                      drop(state);
@@ -419,14 +477,18 @@ index c5dae36..0ee37f8 100644
                  }
              }
              Event::ConfigureNotify(event) => {
-@@ -1208,11 +1221,15 @@ impl X11Client {
+@@ -1207,12 +1248,18 @@ impl X11Client {
+                     }
                      keystroke
                  };
++                // jq-player patch: upstream never says that a key is held.
++                let is_held = state.held_keys.is_repeat(event.detail);
                  drop(state);
 -                window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
 +                let input = PlatformInput::KeyDown(gpui::KeyDownEvent {
                      keystroke,
-                     is_held: false,
+-                    is_held: false,
++                    is_held,
                      prefer_character_input: false,
 -                }));
 +                });
@@ -437,7 +499,7 @@ index c5dae36..0ee37f8 100644
              }
              Event::KeyRelease(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1234,7 +1251,11 @@ impl X11Client {
+@@ -1234,7 +1281,11 @@ impl X11Client {
                      keystroke
                  };
                  drop(state);
@@ -450,7 +512,7 @@ index c5dae36..0ee37f8 100644
              }
              Event::XinputButtonPress(event) => {
                  let window = self.get_window(event.event)?;
-@@ -1616,6 +1637,8 @@ impl X11Client {
+@@ -1616,6 +1667,8 @@ impl X11Client {
  
      fn handle_keyboard_layout_change(&self) {
          let mut state = self.0.borrow_mut();
@@ -459,7 +521,7 @@ index c5dae36..0ee37f8 100644
          let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
          let keymap = state.xkb.get_keymap();
          let layout_name = keymap.layout_get_name(layout_idx);
-@@ -2438,18 +2461,26 @@ fn xdnd_send_finished(
+@@ -2438,18 +2491,26 @@ fn xdnd_send_finished(
      xcb_connection.flush().log_err();
  }
  
@@ -488,6 +550,112 @@ index c5dae36..0ee37f8 100644
          sequence: 0,
          response_type: xproto::CLIENT_MESSAGE_EVENT,
      };
+diff --git b/src/linux/x11/held_keys.rs b/src/linux/x11/held_keys.rs
+new file mode 100644
+index 0000000..100c752
+--- /dev/null
++++ b/src/linux/x11/held_keys.rs
+@@ -0,0 +1,100 @@
++//! jq-player patch: which keys are down, so that a key press says whether it is an automatic repeat
++//! (`KeyDownEvent::is_held`), as on Wayland, Windows and macOS.
++
++use std::collections::{HashMap, HashSet};
++
++/// The longest time in milliseconds (the server's) between the release and the press of an automatic repeat, for a
++/// server that sends both for each one.
++const REPEAT_GAP: u32 = 20;
++
++/// The keys that are down, by X11 keycode: modifiers may change while a key repeats, its code stays.
++#[derive(Debug, Default)]
++pub(crate) struct HeldKeys {
++    down: HashSet<u8>,
++    /// The keys among `down` whose last press was a repeat.
++    repeating: HashSet<u8>,
++    /// When keys went up, on the server's clock.
++    released: HashMap<u8, u32>,
++}
++
++impl HeldKeys {
++    pub(crate) fn press(&mut self, code: u8, time: u32) {
++        let again = self
++            .released
++            .remove(&code)
++            .is_some_and(|released| time.wrapping_sub(released) <= REPEAT_GAP);
++        if !self.down.insert(code) || again {
++            self.repeating.insert(code);
++        }
++    }
++
++    pub(crate) fn release(&mut self, code: u8, time: u32) {
++        self.down.remove(&code);
++        self.repeating.remove(&code);
++        self.released.insert(code, time);
++    }
++
++    /// Forgets every key. After the keyboard focus is lost, releases no longer arrive.
++    pub(crate) fn clear(&mut self) {
++        *self = Self::default();
++    }
++
++    /// Whether the last press of this key was an automatic repeat.
++    pub(crate) fn is_repeat(&self, code: u8) -> bool {
++        self.repeating.contains(&code)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const SPACE: u8 = 65;
++    const SHIFT: u8 = 50;
++
++    /// Presses a key and says whether that was a repeat.
++    fn press(keys: &mut HeldKeys, code: u8, time: u32) -> bool {
++        keys.press(code, time);
++        keys.is_repeat(code)
++    }
++
++    #[test]
++    fn a_held_key_repeats_until_it_is_released() {
++        let mut keys = HeldKeys::default();
++        assert!(!press(&mut keys, SPACE, 1000));
++        assert!(press(&mut keys, SPACE, 1660));
++        assert!(press(&mut keys, SPACE, 1700));
++        keys.release(SPACE, 1710);
++        assert!(!press(&mut keys, SPACE, 1800));
++    }
++
++    #[test]
++    fn another_key_does_not_end_the_repeat() {
++        let mut keys = HeldKeys::default();
++        assert!(!press(&mut keys, SPACE, 1000));
++        assert!(!press(&mut keys, SHIFT, 1100));
++        assert!(press(&mut keys, SPACE, 1660));
++        keys.release(SHIFT, 1670);
++        assert!(press(&mut keys, SPACE, 1700));
++    }
++
++    #[test]
++    fn a_release_and_press_at_once_are_a_repeat() {
++        let mut keys = HeldKeys::default();
++        assert!(!press(&mut keys, SPACE, u32::MAX - 5));
++        keys.release(SPACE, u32::MAX);
++        assert!(press(&mut keys, SPACE, 0));
++        keys.release(SPACE, 40);
++        assert!(press(&mut keys, SPACE, 40));
++        keys.release(SPACE, 50);
++        assert!(!press(&mut keys, SPACE, 100));
++    }
++
++    #[test]
++    fn a_lost_focus_forgets_the_keys() {
++        let mut keys = HeldKeys::default();
++        keys.press(SPACE, 1000);
++        keys.clear();
++        assert!(!press(&mut keys, SPACE, 1010));
++    }
++}
 diff --git a/src/linux/x11/window.rs b/src/linux/x11/window.rs
 index fd5fe9d..35e5044 100644
 --- a/src/linux/x11/window.rs
@@ -513,3 +681,15 @@ index fd5fe9d..35e5044 100644
      pub fn handle_input(&self, input: PlatformInput) {
          if self.is_blocked() {
              return;
+diff --git a/src/linux/x11.rs b/src/linux/x11.rs
+index f9b9727..10b8b08 100644
+--- a/src/linux/x11.rs
++++ b/src/linux/x11.rs
+@@ -2,6 +2,7 @@ mod client;
+ mod clipboard;
+ mod display;
+ mod event;
++mod held_keys; // jq-player patch
+ mod window;
+ mod xim_handler;
+ 

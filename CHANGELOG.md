@@ -42,6 +42,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Linux (X11): holding down the GO key, a cue's hotkey or another key that acts once per press no longer triggers it
+  again and again.
 - MP3 files with a variable bitrate that do not state their length (stream recordings, files cut by simple tools) are
   no longer cut short: they show and play their whole length. The stored waveforms are made anew once for this.
 - A slow or hanging drive no longer holds up GO while a show is saved or its media files are looked up after an edit.
