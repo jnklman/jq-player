@@ -1569,6 +1569,7 @@ notice.remote_clients_not_saved = The devices of the web remote were not saved: 
 notice.remote_join_request = “{name}” asks for remote access (Settings → Web remote).
 
 # App
+start.not_answering = jQ Player is already running but does not answer. If its window does not come back, end it with the system’s task manager and start it again.
 app.no_focus = No focus!
 app.no_focus_text = Keyboard GO and hotkeys do not work. Click into the window to continue.
 

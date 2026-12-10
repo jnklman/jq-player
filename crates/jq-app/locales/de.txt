@@ -1567,6 +1567,7 @@ notice.remote_clients_not_saved = Die Geräte der Web-Fernsteuerung wurden nicht
 notice.remote_join_request = „{name}“ bittet um Fernzugriff (Einstellungen → Web-Fernsteuerung).
 
 # App
+start.not_answering = jQ Player läuft bereits, antwortet aber nicht. Falls das Fenster nicht zurückkommt, das Programm im Task-Manager des Systems beenden und neu starten.
 app.no_focus = Kein Fokus!
 app.no_focus_text = Tastatur-GO und Hotkeys wirken nicht. Zum Fortfahren ins Fenster klicken.
 

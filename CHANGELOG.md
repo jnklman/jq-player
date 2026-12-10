@@ -182,6 +182,8 @@ different in the app, not how the code changed). The Release workflow turns
   why at least 2 are needed.
 - After changing the language, the hints in empty fields and the names that screen readers read for fields already shown
   change too.
+- Starting jQ Player (or opening a show file) while another copy is running that does not answer now says so in a
+  message, instead of doing nothing.
 
 ## 0.6.0 – 2026-12-09
 

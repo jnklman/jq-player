@@ -33,6 +33,7 @@ mod media;
 mod midi;
 mod model;
 mod no_focus;
+mod not_answering;
 mod notices;
 mod options;
 mod osc;
@@ -317,6 +318,8 @@ fn main() {
         single_instance::Claim::Forwarded => return,
         single_instance::Claim::Unreachable(error) => {
             eprintln!("jQ Player is already running but does not answer: {error}");
+            let config = paths::config_dir();
+            not_answering::tell(&jq_backend::backend::settings_file(config.as_deref()));
             std::process::exit(1);
         }
         single_instance::Claim::Alone(error) => {
