@@ -69,6 +69,9 @@ different in the app, not how the code changed). The Release workflow turns
 - Pre-waits and follow times that run out at the same moment start their cues in the right order.
 - The times in a long chain of waits, pre-waits and follow times no longer add up to a delay.
 - Pausing a volume, pan or rate cue no longer also holds a newer fade or move of the same sound.
+- GO on a cue whose file could not be loaded (a lost network drive, say) reports it at once instead of trying again
+  first, which could hold up the show for seconds. The file is read again in the background, so a repaired one plays
+  at the next GO.
 - A MIDI output that hangs no longer holds up GO, stops and fades. A MIDI cue that cannot be sent is reported a moment
   later, and one that waited more than 5 seconds for a hanging output is not sent any more.
 - A playlist that finds no free voice for its next item goes on to the cue after it.

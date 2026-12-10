@@ -43,6 +43,14 @@ impl MediaLoader for FileLoader {
     }
 }
 
+/// A file that could not be loaded.
+struct Failure {
+    error: Detail,
+    stamp: Option<FileStamp>,
+    /// It left the files wanted since: wanted again, it is read again.
+    retry: bool,
+}
+
 /// The file's stamp is taken before reading it, so a change during the load
 /// shows up as a differing stamp afterwards; `None` if it changed while being
 /// read.
@@ -52,7 +60,8 @@ pub struct BufferCache {
     loader: Arc<dyn MediaLoader>,
     sample_rate: u32,
     ready: HashMap<PathBuf, (Arc<AudioBuffer>, Option<FileStamp>)>,
-    failed: HashMap<PathBuf, (Detail, Option<FileStamp>)>,
+    /// Also while one is read again, so a GO never waits for it.
+    failed: HashMap<PathBuf, Failure>,
     /// Files queued for the loader thread and still wanted; it skips the
     /// others, and their results are dropped.
     pending: Arc<Mutex<HashSet<PathBuf>>>,
@@ -110,9 +119,17 @@ impl BufferCache {
 
     /// Queues `path` for background decoding unless it is known already.
     pub fn request(&mut self, path: &Path) {
-        if self.ready.contains_key(path) || self.failed.contains_key(path) || self.waiting.contains(path) {
+        if self.ready.contains_key(path) || self.waiting.contains(path) {
             return;
         }
+        // A failed file is read again once each time it becomes wanted.
+        if self.failed.get_mut(path).is_none_or(|f| std::mem::take(&mut f.retry)) {
+            self.read(path);
+        }
+    }
+
+    /// Queues `path` for the loader thread unless it is queued already.
+    fn read(&self, path: &Path) {
         if lock(&self.pending).insert(path.to_owned()) {
             let _ = self.requests.send(path.to_owned());
         }
@@ -134,16 +151,17 @@ impl BufferCache {
                     }
                 } else {
                     // Not watched: nobody to ask, so it is just read again.
-                    self.request(&path);
+                    self.read(&path);
                 }
                 continue;
             };
             match result {
                 Ok(buf) => {
+                    self.failed.remove(&path);
                     self.ready.insert(path, (buf, stamp));
                 }
-                Err(e) => {
-                    self.failed.insert(path, (e, stamp));
+                Err(error) => {
+                    self.failed.insert(path, Failure { error, stamp, retry: false });
                 }
             }
         }
@@ -157,7 +175,7 @@ impl BufferCache {
     pub fn check(&mut self, stamps: Stamps) -> Vec<PathBuf> {
         self.stamps = stamps;
         let mut stale: Vec<PathBuf> = (self.ready.iter().map(|(p, (_, s))| (p, *s)))
-            .chain(self.failed.iter().map(|(p, (_, s))| (p, *s)))
+            .chain(self.failed.iter().map(|(p, f)| (p, f.stamp)))
             .filter(|(p, s)| self.is_outdated(p, *s))
             .map(|(p, _)| p.clone())
             .collect();
@@ -229,33 +247,58 @@ impl BufferCache {
         !lock(&self.pending).is_empty()
     }
 
+    /// Why the file could not be loaded, as last read.
     pub fn error(&self, path: &Path) -> Option<&Detail> {
-        self.failed.get(path).map(|(e, _)| e)
+        self.failed.get(path).map(|f| &f.error)
+    }
+
+    /// Like [`BufferCache::error`], but `None` while the file is being read
+    /// again.
+    pub fn settled_error(&self, path: &Path) -> Option<&Detail> {
+        self.error(path).filter(|_| !lock(&self.pending).contains(path))
     }
 
     /// Returns the buffer, decoding synchronously if it is not armed yet.
-    /// The bool says whether it had to be loaded on the spot.
+    /// The bool says whether it had to be loaded on the spot. A file known to
+    /// fail is not tried here (a lost drive takes seconds to answer): its
+    /// error is returned at once and the file read again in the background,
+    /// so once repaired it plays the next time.
     pub fn get_now(&mut self, path: &Path) -> Result<(Arc<AudioBuffer>, bool), Detail> {
         self.poll();
         if let Some((b, _)) = self.ready.get(path) {
             return Ok((b.clone(), false));
         }
+        if let Some(f) = self.failed.get(path) {
+            let error = f.error.clone();
+            self.read(path);
+            return Err(error);
+        }
         // A background load of the file still under way is not needed.
         lock(&self.pending).remove(path);
         self.waiting.remove(path);
         let stamp = paths::stamp(path);
-        let buf = load(&*self.loader, path, self.sample_rate)?;
-        self.failed.remove(path);
+        let buf = match load(&*self.loader, path, self.sample_rate) {
+            Ok(buf) => buf,
+            Err(error) => {
+                let failure = Failure { error: error.clone(), stamp, retry: false };
+                self.failed.insert(path.to_owned(), failure);
+                return Err(error);
+            }
+        };
         self.ready.insert(path.to_owned(), (buf.clone(), stamp));
         Ok((buf, true))
     }
 
-    /// Drops every buffer not in `keep`; also forgets failures, so a fixed
-    /// file is tried again.
+    /// Drops every buffer not in `keep`. Failures stay known, for a GO on
+    /// such a file, but are read again once the file is wanted again; a
+    /// failed file being read again still is.
     pub fn retain(&mut self, keep: &HashSet<PathBuf>) {
-        lock(&self.pending).retain(|p| keep.contains(p));
+        let failed = &mut self.failed;
+        lock(&self.pending).retain(|p| keep.contains(p) || failed.contains_key(p));
         self.ready.retain(|p, _| keep.contains(p));
-        self.failed.retain(|p, _| keep.contains(p));
+        for (_, f) in failed.iter_mut().filter(|(p, _)| !keep.contains(*p)) {
+            f.retry = true;
+        }
         self.underruns.retain(|p, _| keep.contains(p));
         self.waiting.retain(|p| keep.contains(p));
         self.suspects.retain(|p| keep.contains(p));

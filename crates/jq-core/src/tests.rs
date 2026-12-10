@@ -10,10 +10,13 @@ use crate::*;
 const RATE: u32 = 1000;
 
 /// Loader that makes constant buffers; `len<N>.wav` has N frames, files
-/// named `missing*` fail, `panic*` panic. Records every load.
+/// named `missing*` fail, `panic*` panic. Records every load, with its thread.
 #[derive(Default)]
 struct FakeLoader {
     loads: Mutex<Vec<PathBuf>>,
+    threads: Mutex<Vec<std::thread::ThreadId>>,
+    /// `missing*` files load after all.
+    repaired: std::sync::atomic::AtomicBool,
     /// The streams handed out, so a test can play the reader thread.
     streams: Mutex<Vec<Arc<jq_engine::stream::StreamData>>>,
 }
@@ -21,8 +24,9 @@ struct FakeLoader {
 impl MediaLoader for FakeLoader {
     fn load(&self, path: &Path, rate: u32) -> Result<AudioBuffer, jq_i18n::Detail> {
         self.loads.lock().unwrap().push(path.to_owned());
+        self.threads.lock().unwrap().push(std::thread::current().id());
         let name = path.file_stem().unwrap().to_str().unwrap();
-        if name.starts_with("missing") {
+        if name.starts_with("missing") && !self.repaired.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("nicht gefunden".into());
         }
         assert!(!name.starts_with("panic"), "a decoder bug");
@@ -5479,4 +5483,65 @@ fn after_a_long_stall_a_chain_counts_from_now() {
     assert!(rig.active().is_empty());
     rig.run(20);
     assert_eq!(rig.active(), ["4"]);
+}
+
+/// Runs until the loader thread has nothing left to do (in real time).
+fn wait_loaded(rig: &mut Rig) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rig.runner.is_lively() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        rig.run(10);
+    }
+    assert!(!rig.runner.is_lively());
+}
+
+#[test]
+fn a_file_known_to_fail_is_read_again_in_the_background_only() {
+    let own = std::thread::current().id();
+    let read_here = |rig: &Rig| rig.loader.threads.lock().unwrap().iter().filter(|t| **t == own).count();
+    let loads =
+        |rig: &Rig| rig.loader.loads.lock().unwrap().iter().filter(|p| p.ends_with("missing.wav")).count();
+    let failed = |rig: &mut Rig| {
+        let notices = rig.runner.take_notices();
+        notices.iter().filter(|n| matches!(n, Notice::CueFailed { .. })).count()
+    };
+    // On the playhead, read ahead of its GO, and started directly, where the
+    // first start has to read it on the spot.
+    for armed in [true, false] {
+        let mut cues: Vec<Cue> =
+            (0..5).map(|i| sound(&i.to_string(), &format!("len{}.wav", 500 + i))).collect();
+        cues.insert(if armed { 0 } else { 5 }, sound("broken", "missing.wav"));
+        let mut rig = Rig::new(cues);
+        let id = id_of(&rig, "broken");
+        wait_loaded(&mut rig);
+        rig.act(if armed { Action::Go } else { Action::StartCue(id) });
+        let first = usize::from(!armed);
+        assert_eq!((failed(&mut rig), read_here(&rig)), (1, first));
+        for again in 1..4 {
+            wait_loaded(&mut rig);
+            let before = loads(&rig);
+            rig.act(Action::StartCue(id));
+            assert_eq!((failed(&mut rig), read_here(&rig)), (1, first), "told at once, {again}");
+            wait_loaded(&mut rig);
+            assert_eq!(loads(&rig), before + 1, "read again once, {again}");
+        }
+        // Repaired: read again by this start, it plays at the next.
+        rig.loader.repaired.store(true, std::sync::atomic::Ordering::Relaxed);
+        rig.act(Action::StartCue(id));
+        wait_loaded(&mut rig);
+        rig.act(Action::StartCue(id));
+        rig.run(20);
+        assert_eq!(rig.active(), ["broken"]);
+    }
+}
+
+#[test]
+fn a_repaired_file_is_armed_once_the_playhead_comes_back() {
+    let cues = ["missing.wav", "len1.wav", "len2.wav", "len3.wav", "len4.wav"];
+    let mut rig = Rig::new(cues.iter().enumerate().map(|(i, f)| sound(&i.to_string(), f)).collect());
+    wait_loaded(&mut rig);
+    rig.act(Action::PlayheadNext);
+    rig.loader.repaired.store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.act(Action::PlayheadPrev);
+    rig.wait_armed(id_of(&rig, "0"));
 }

@@ -3431,7 +3431,7 @@ impl Runner {
 
     fn start_preview_when_loaded(&mut self) {
         let Some(p) = self.preview.as_ref().filter(|p| p.voice.is_none()) else { return };
-        if let Some(e) = self.cache.error(&p.path) {
+        if let Some(e) = self.cache.settled_error(&p.path) {
             self.notices.push(Notice::PreviewNotLoadable { error: e.clone() });
             self.preview = None;
             return;
