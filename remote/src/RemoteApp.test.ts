@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { errorText } from '$lib/errors';
 import { canControl, type RemoteState, ui } from '$lib/store.svelte';
 
 import { hostKeys, onRemoteKey, withKey } from './keys';
@@ -242,5 +243,20 @@ describe('own keys', () => {
     ]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(backend.actions, 'recording a key is not operating').toEqual([]);
+  });
+
+  it('say why the host refuses them', async () => {
+    await showLoaded();
+    as('control');
+    const refusal = { kind: 'key_taken', key: chord('F2'), action: 'go' };
+    backend.on('set_own_keys', () => {
+      throw refusal;
+    });
+    const { user } = await renderUi(RemoteApp);
+    await user.click(screen.getByRole('button', { name: 'Keys of this device' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(dialog).toHaveTextContent(errorText(refusal));
   });
 });

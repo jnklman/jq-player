@@ -47,6 +47,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- The web remote says why it refuses a device's own keys, instead of "[object Object]".
 - On a Windows touchscreen, a finger can drag sliders, the handles and the scrollbar of the waveform, scrollbars, the
   dividers between panels, panels by their titles, cues by their handles, the colour picker and the grip that resizes
   a text field. Before, it scrolled or did nothing there.

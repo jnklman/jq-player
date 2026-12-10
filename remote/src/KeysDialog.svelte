@@ -11,6 +11,7 @@
   import KeyCapture from './components/KeyCapture.svelte';
   import { hostKeys, keysOf, REMOTE_ACTIONS, type RemoteAction, withKey } from './keys';
   import { api, type KeyBinding } from './lib/api';
+  import { errorText } from './lib/errors';
   import { t } from './lib/i18n/index.svelte';
   import { ACTION_NAMES, keyText, PANIC_KEY } from './lib/keys.svelte';
   import { ui } from './lib/store.svelte';
@@ -41,7 +42,7 @@
       await api.setOwnKeys(own ? $state.snapshot(draft) : null);
       onclose();
     } catch (e) {
-      error = String(e);
+      error = errorText(e);
     } finally {
       saving = false;
     }
