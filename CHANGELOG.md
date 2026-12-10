@@ -81,6 +81,8 @@ different in the app, not how the code changed). The Release workflow turns
   value is shown during the pause, and the cue no longer starts again with a moment of the old speed or pitch.
 - "Volume +" (also relative volume over OSC) brings back a cue that was faded to silence, and is heard at the first
   step after "Volume −" went below the show's minimum level.
+- Grouping cues keeps what a second trigger of the first cue does (stop, fade out, exit loop, …, also on releasing the
+  key): the group does it now, and ungrouping gives it back to the cue. "Next item" stays with its playlist.
 - Pausing a rate cue right after its start now also holds the rate when the cue it changes has to switch to
   keeping its pitch first.
 - A group no longer goes on to its next cue while a cue inside it still waits for its time after the one before,

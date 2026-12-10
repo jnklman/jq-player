@@ -4,7 +4,9 @@
 use jq_i18n::t;
 
 use crate::error::ShowError;
-use crate::model::{Advance, AdvanceAt, Cue, CueId, CueKind, GroupCue, GroupMode, LinkId, Show, Targets};
+use crate::model::{
+    Advance, AdvanceAt, Cue, CueId, CueKind, GroupCue, GroupMode, LinkId, SecondTrigger, Show, Targets,
+};
 use crate::number::new_numbers;
 
 const UNDO_LIMIT: usize = 200;
@@ -279,8 +281,8 @@ impl Editor {
     /// Dissolves groups: each one's cues take its place in its list, and it
     /// plays as before as far as possible. The group's advance and pre-wait
     /// go to its cues (an all-at-once group's cues chain at their start; the
-    /// pre-waits stay exact while they don't decrease), its hotkey and MIDI
-    /// trigger and passes to the first one (main list only). Control cues
+    /// pre-waits stay exact while they don't decrease), its hotkey, MIDI
+    /// trigger, passes and second trigger to the first one (main list only). Control cues
     /// aiming at the group (also as the entry before them) aim at its cues, a
     /// go-to cue at the first. Ids that aren't groups are left alone. Returns
     /// the cues that came out, in list order.
@@ -305,7 +307,8 @@ impl Editor {
     /// Groups don't nest, so neither groups nor cues inside one are taken. It
     /// plays as before: the group continues like the last cue and takes the
     /// first one's hotkey, MIDI trigger and passes (the others' are dropped,
-    /// inside a group they would do nothing). Control cues acting on the entry
+    /// inside a group they would do nothing), and its second trigger with the
+    /// release; only "next item" stays with its playlist. Control cues acting on the entry
     /// before them that would now hit another one keep their target by name; a
     /// go-to cue to the first cue goes to the group (one to another of the
     /// cues loses its target, which must be in the main list). The group gets
@@ -354,7 +357,12 @@ impl Editor {
                 group.passes = first.passes;
                 group.hotkey = first.hotkey.clone();
                 group.midi_trigger = first.midi_trigger;
-                group.release_trigger = first.release_trigger;
+            }
+            if let Some(first) = cues.first_mut()
+                && first.second_trigger != SecondTrigger::NextItem
+            {
+                group.second_trigger = std::mem::take(&mut first.second_trigger);
+                group.release_trigger = std::mem::take(&mut first.release_trigger);
             }
             for c in &mut cues {
                 c.hotkey = None;
@@ -453,7 +461,14 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
         first.passes = group.passes;
         first.hotkey = group.hotkey;
         first.midi_trigger = group.midi_trigger;
-        first.release_trigger = group.release_trigger;
+        // Without one of the group's, the cue's own counts again.
+        let given = group.second_trigger != SecondTrigger::Ignore;
+        if given || first.second_trigger != SecondTrigger::NextItem {
+            first.release_trigger = group.release_trigger;
+        }
+        if given {
+            first.second_trigger = group.second_trigger;
+        }
     }
     let freed: Vec<CueId> = cues.iter().map(|c| c.id).collect();
     list.splice(at..at, cues);
@@ -490,7 +505,7 @@ mod tests {
     use super::*;
     use crate::model::{
         Advance, ControlKind, DevampMode, ExitLoop, ExitLoopCue, FadeCurve, GoToCue, GroupCue, GroupMode,
-        LinkId, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
+        LinkId, LoopLevel, PlaylistCue, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
     };
 
     impl Editor {
@@ -857,6 +872,55 @@ mod tests {
         assert_eq!(titles(&e), ["a", "b", "", "d", "c", ""]);
         assert_eq!(e.show().cue(b).unwrap().hotkey.as_ref().map(|k| k.code.as_str()), Some("KeyB"));
         assert_eq!(e.show().cue(d).unwrap().advance, Advance::new(AdvanceAt::After { secs: 2.0 }));
+    }
+
+    #[test]
+    fn a_group_takes_the_first_cues_second_trigger_and_gives_it_back() {
+        let exit = ExitLoop { mode: DevampMode::Immediate, level: LoopLevel::All, stop: true };
+        for second in [
+            SecondTrigger::Ignore,
+            SecondTrigger::Stop,
+            SecondTrigger::FadeOut,
+            SecondTrigger::ExitLoop { exit },
+            SecondTrigger::NextItem,
+        ] {
+            let stays = second == SecondTrigger::NextItem;
+            let mut e = Editor::new(Show::default());
+            let mut first =
+                if stays { Cue::new(CueKind::Playlist(PlaylistCue::new(Vec::new()))) } else { sound("a") };
+            first.hotkey = Some(crate::Chord::new("KeyA", "a"));
+            (first.second_trigger, first.release_trigger) = (second, true);
+            let mut next = sound("b");
+            next.second_trigger = SecondTrigger::Restart;
+            let (a, b) = (e.insert(0, first), e.insert(1, next));
+            let before = e.show().cues.clone();
+
+            let g = e.group(&[a, b]).unwrap();
+            let trigger = |id| {
+                let cue = e.show().cue(id).unwrap();
+                (cue.second_trigger, cue.release_trigger)
+            };
+            let (with, without) = ((second, true), (SecondTrigger::Ignore, false));
+            assert_eq!((trigger(g), trigger(a)), if stays { (without, with) } else { (with, without) });
+            assert_eq!(trigger(b).0, SecondTrigger::Restart, "only the first cue's");
+            e.ungroup(&[g]);
+            assert_eq!(e.show().cues, before);
+        }
+    }
+
+    #[test]
+    fn an_ungrouped_cue_gets_the_second_trigger_set_on_the_group() {
+        let mut e = Editor::new(Show::default());
+        let mut playlist = Cue::new(CueKind::Playlist(PlaylistCue::new(Vec::new())));
+        playlist.second_trigger = SecondTrigger::NextItem;
+        let a = e.insert(0, playlist);
+        let g = e.group(&[a]).unwrap();
+        let mut group = e.show().cue(g).unwrap().clone();
+        (group.second_trigger, group.release_trigger) = (SecondTrigger::Stop, true);
+        e.update(group);
+        e.ungroup(&[g]);
+        let cue = e.show().cue(a).unwrap();
+        assert_eq!((cue.second_trigger, cue.release_trigger), (SecondTrigger::Stop, true));
     }
 
     #[test]
