@@ -42,6 +42,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Devices on the web remote only get what their page shows of a show: no file names or folders, no names of audio and
   MIDI devices, no network addresses and no other settings of this computer. Errors name a file without its folder.
 - The web remote uses the same fonts as the program, so symbols in cue titles look the same on both.
+- Closing a panel's own window closes the panel instead of putting it back into the main window. The layout menu shows
+  it again; the window's menu still has "Back to the main window".
 - On the arrows between cues, "before the end" now reads "End −2 s" instead of only "−2 s".
 - Several quick steps in a number field (arrow keys or arrow buttons) are undone together.
 - A running volume, pan, rate or reset cue ends as soon as nothing it changes is left to it, because a newer cue (such

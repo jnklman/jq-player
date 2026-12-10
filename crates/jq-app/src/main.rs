@@ -1059,7 +1059,8 @@ mod tests {
     }
 
     /// A panel put into a window of its own opens one, with the window menu in its title row; the keys work there as
-    /// in the main window; "Back to the main window" closes it and puts the panel back, and so does closing the window.
+    /// in the main window; "Back to the main window" closes it and puts the panel back, closing the window hides
+    /// the panel.
     #[gpui_kit::test]
     fn a_panel_goes_into_a_window_of_its_own_and_back(cx: &mut TestAppContext) {
         use crate::layout::Placement;
@@ -1094,7 +1095,10 @@ mod tests {
         .unwrap();
         settle(cx, &rx);
         assert!(panel_windows(cx, main).is_empty());
-        assert_eq!(store.read_with(cx, |store, _| store.layout.placement(PanelId::Active)), Placement::Main);
+        assert_eq!(
+            store.read_with(cx, |store, _| store.layout.placement(PanelId::Active)),
+            Placement::Hidden
+        );
     }
 
     /// Without a show no panel window stays open.

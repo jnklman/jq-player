@@ -7,7 +7,8 @@
 //! What kind of window it is and its opacity are read from the layout. An overlay lets through what lies behind it by
 //! its opacity, panel and content alike; it turns solid while the pointer is in the window, except while the window
 //! menu is open, whose slider shows the opacity it sets: the change fades in 300 ms. Moving or resizing the window is
-//! kept in the layout; closing it puts the panel back into the main window.
+//! kept in the layout; closing it hides the panel, which the layout menu shows again (the window menu puts it back
+//! into the main window).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -42,10 +43,11 @@ pub struct PanelWindow {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Puts the panel back into the main window (closing the window, its ×), what its focused field holds sent first.
-fn back_to_main(store: &Entity<Store>, id: PanelId, window: &mut Window, cx: &mut App) {
+/// Closes the panel (the window's ×): it is hidden until the layout menu shows it again. What its focused field holds
+/// is sent first.
+fn close_panel(store: &Entity<Store>, id: PanelId, window: &mut Window, cx: &mut App) {
     commit_typing(window, cx);
-    store.update(cx, |store, cx| store.change_layout(|layout| layout.place(id, Placement::Main), cx));
+    store.update(cx, |store, cx| store.change_layout(|layout| layout.place(id, Placement::Hidden), cx));
 }
 
 /// Whether panel `id`'s window is an overlay now.
@@ -65,7 +67,7 @@ impl PanelWindow {
                 let buttons: &[WindowButton] =
                     if overlay(store.read(cx), id) { &[WindowButton::Close] } else { &WindowButton::ALL };
                 let closing = store.clone();
-                let close: Close = Rc::new(move |window, cx| back_to_main(&closing, id, window, cx));
+                let close: Close = Rc::new(move |window, cx| close_panel(&closing, id, window, cx));
                 div()
                     .flex()
                     .flex_none()
@@ -76,10 +78,10 @@ impl PanelWindow {
             })
         };
         frame::set_chrome(window_id, Some(chrome), cx);
-        // Alt+F4, the system's caption button, the window manager: the panel goes back, which closes the window.
+        // Alt+F4, the system's caption button, the window manager: the panel is hidden, which closes the window.
         let closing = store.clone();
         window.on_window_should_close(cx, move |window, cx| {
-            back_to_main(&closing, id, window, cx);
+            close_panel(&closing, id, window, cx);
             false
         });
         let subscriptions = vec![
