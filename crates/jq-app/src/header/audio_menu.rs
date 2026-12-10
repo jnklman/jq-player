@@ -17,7 +17,7 @@ use jq_backend::backend::Request;
 use jq_core::LocalSettings;
 
 use crate::assets::Icon;
-use crate::audio_setup::{AudioSetup, list_devices, positive_or_none};
+use crate::audio_setup::{AudioSetup, MIN_CHANNELS, list_devices, positive_or_none, typed_channels};
 use crate::errors::detail_text;
 use crate::format::device_detail;
 use crate::i18n::t;
@@ -86,7 +86,7 @@ impl AudioMenu {
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&channels, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.draft.channels = positive_or_none(&input.read(cx).value());
+                    this.draft.channels = typed_channels(&input.read(cx).value());
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } | InputEvent::Blur => {
@@ -215,6 +215,12 @@ impl AudioMenu {
             self.follow(cx);
         }
         cx.notify();
+    }
+
+    /// The channels field holds fewer than can be set; leaving it makes it [`MIN_CHANNELS`].
+    fn typed_too_few(&self, cx: &App) -> bool {
+        let typed = self.channels.read(cx).value();
+        positive_or_none(&typed).is_some_and(|channels| channels < MIN_CHANNELS)
     }
 
     fn reset_channels_field(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -353,6 +359,8 @@ impl Render for AudioMenu {
                 .text(text::XS)
                 .text_color(rgb(color::STOP_SOFT))
                 .child(t!("device.only_channels", count = count))
+        } else if self.typed_too_few(cx) {
+            hint(t!("device.min_channels", count = MIN_CHANNELS))
         } else {
             hint(t!("device.description"))
         };
@@ -435,6 +443,37 @@ mod tests {
         view.show.show_mode_locked = true;
         let locks = Locks::of(&view, false, false);
         assert!(!locks.locked && locks.fields_locked, "retry still works");
+    }
+
+    /// One channel typed is told to be too few, and sent as two, which the backend takes.
+    #[gpui_kit::test]
+    fn one_channel_typed_becomes_two(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        use jq_backend::backend::Request;
+        use jq_backend::channel::Backend;
+
+        use crate::model::ShowModel;
+
+        crate::theme::init_test(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+        let window = cx.add_window(|window, cx| AudioMenu::new(store, window, cx));
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        window.update(cx, |menu, window, cx| window.focus(&menu.channels.focus_handle(cx), cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.input("1", cx)).unwrap();
+        cx.run_until_parked();
+        assert!(window.read_with(cx, |menu, cx| menu.typed_too_few(cx)).unwrap());
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx)).unwrap();
+        let sent: Vec<_> = rx
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::SetSettings(settings, _) => Some(settings.channels),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [Some(2)]);
+        let shown = window.read_with(cx, |menu, cx| menu.channels.read(cx).value().to_string()).unwrap();
+        assert_eq!(shown, "2");
     }
 
     /// A refused device change settles the menu from the store's answer without updating the menu inside its own

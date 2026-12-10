@@ -1017,6 +1017,7 @@ device.reload_tip = Erneut nach Geräten suchen, z. B. nachdem eines angeschlo
 device.channels = Kanäle
 device.channels_keywords = Channels
 device.default = Standard
+device.min_channels = Mindestens {count}: Jeder Ausgang spielt auf einem Kanalpaar.
 device.only_channels = Das Gerät hat nur {count} Kanäle
 device.currently = Aktuell {count} Kanäle
 device.up_to = bis {count} Kanäle

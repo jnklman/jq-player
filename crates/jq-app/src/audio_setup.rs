@@ -294,6 +294,14 @@ pub fn preview_overlaps(draft: &LocalSettings, view: &View) -> bool {
         && view.show.outputs.iter().any(|output| output_pair(draft, &output.id).abs_diff(preview) < 2)
 }
 
+/// Fewest channels that can be set: outputs play on pairs of channels, and the backend refuses less.
+pub const MIN_CHANNELS: u16 = 2;
+
+/// The device's channels typed into a field, at least [`MIN_CHANNELS`]; none is the device's default.
+pub fn typed_channels(text: &str) -> Option<u16> {
+    positive_or_none(text).map(|channels| channels.max(MIN_CHANNELS))
+}
+
 /// A whole number above 0 typed into a field; anything else is none.
 pub fn positive_or_none(text: &str) -> Option<u16> {
     let text = text.trim();
@@ -412,6 +420,9 @@ mod tests {
         assert_eq!(positive_or_none("0"), None);
         assert_eq!(positive_or_none("-2"), None);
         assert_eq!(positive_or_none(""), None);
+        // Too few channels become the fewest, so nothing the backend refuses is ever sent.
+        let typed = ["", "0", "1", "2", "16"].map(typed_channels);
+        assert_eq!(typed, [None, None, Some(2), Some(2), Some(16)]);
     }
 
     #[test]

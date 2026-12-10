@@ -178,6 +178,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The playhead panel shows the next cue from its top, also when the text of the one before was scrolled down.
 - In the waveform dialog, the scrollbar stays visible, and its keys work, while it has the keyboard focus, also when the
   pointer leaves the waveform.
+- The number of channels of the audio device can no longer be set to 1, which was refused when applied; the field says
+  why at least 2 are needed.
 
 ## 0.6.0 – 2026-12-09
 

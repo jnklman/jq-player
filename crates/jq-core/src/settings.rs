@@ -353,6 +353,9 @@ impl SettingsFile {
                     let g = &mut file.general;
                     (g.jump_back, g.jump_forward, g.jump_end) = (jump, jump, jump);
                 }
+                // Fewer than two channels cannot be set, and any change of the settings would be refused along with
+                // them: the device's default instead.
+                file.general.channels = file.general.channels.filter(|&channels| channels >= 2);
                 Ok(Some(file))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -516,6 +519,16 @@ mod tests {
         let bak = dir.join("settings.json.bak");
         assert!(std::fs::read_to_string(bak).unwrap().contains("\"x\""));
         assert!(LocalSettings::load(&path, "a").is_ok());
+    }
+
+    #[test]
+    fn too_few_channels_in_the_file_are_the_default() {
+        let path = tempdir("channels").join("settings.json");
+        for (stored, read) in [(0, None), (1, None), (2, Some(2)), (8, Some(8))] {
+            std::fs::write(&path, format!(r#"{{"channels": {stored}}}"#)).unwrap();
+            assert_eq!(LocalSettings::load(&path, "a").unwrap().channels, read);
+            assert_eq!(LocalSettings::load_general(&path).unwrap().channels, read);
+        }
     }
 
     #[test]

@@ -17,7 +17,7 @@ use super::ports::PortFields;
 use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
-use crate::audio_setup::{AudioSetup, positive_or_none};
+use crate::audio_setup::{AudioSetup, MIN_CHANNELS, typed_channels};
 use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
@@ -177,7 +177,7 @@ impl Fields {
             .collect();
         let channels = live_input(
             Some(t!("device.default")),
-            |draft, typed| draft.channels = positive_or_none(typed),
+            |draft, typed| draft.channels = typed_channels(typed),
             |draft| channels_text(draft.channels),
             subscriptions,
             window,
@@ -518,19 +518,20 @@ fn device_tab(
                 .map(|max| format!(" · {}", t!("device.up_to", count = max)));
             hint(format!("{known}{}", max.unwrap_or_default()))
         };
-        div()
+        let field = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(space(2.5))
             .child(div().w(space(24.0)).child(stepping(
                 input,
-                2,
+                u32::from(MIN_CHANNELS),
                 this.setup.main_max(&draft, &view).map(u32::from),
                 text_input(input, false).aria_label(SharedString::from(label)),
             )))
-            .child(note)
-            .into_any_element()
+            .child(note);
+        let fewest = hint(t!("device.min_channels", count = MIN_CHANNELS));
+        with_hints(field.into_any_element(), [fewest.into_any_element()])
     });
 
     let label = t!("device.buffer");
