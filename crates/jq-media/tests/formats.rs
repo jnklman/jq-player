@@ -250,6 +250,29 @@ fn every_format_has_a_waveform_and_a_loudness() {
     }
 }
 
+/// Damage in the middle of a file costs the packets it hits, not the file:
+/// its length stays about the same, wherever the damage lies.
+#[test]
+fn damaged_packets_are_skipped() {
+    let damaged = std::env::temp_dir().join(format!("jq-media-damaged-{}", std::process::id()));
+    for (file, rate) in [("adts.aac", 44_100), ("alac.m4a", 44_100), ("cbr.mp3", 48_000)] {
+        let intact = std::fs::read(path(file)).unwrap();
+        let frames = decode_all(file, rate).len() / 2;
+        for at in (intact.len() / 4..intact.len() / 2).step_by(97) {
+            let mut bytes = intact.clone();
+            bytes[at..at + 12].fill(0xff);
+            std::fs::write(&damaged, bytes).unwrap();
+            let left = decode_file(&damaged, rate).unwrap_or_else(|e| panic!("{file}, damage at {at}: {e}"));
+            assert!(
+                left.frames() + 3 * 4096 >= frames,
+                "{file}, damage at {at}: {} of {frames}",
+                left.frames()
+            );
+        }
+    }
+    std::fs::remove_file(damaged).ok();
+}
+
 /// Whether symphonia on its own (its probe and its decoders, without what
 /// jq-media adds) opens `file` and makes a decoder for it.
 fn symphonia_alone_reads(file: &str) -> bool {

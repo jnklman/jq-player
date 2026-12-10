@@ -19,7 +19,7 @@ use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::units::{Time, TimeBase};
 
-use crate::{MediaError, open_format, push_stereo};
+use crate::{MediaError, open_format, push_stereo, stated_secs};
 
 /// Chunks kept loaded ahead of a playing position (about 14 s at 48 kHz),
 /// so a slow or busy disk has time to catch up.
@@ -93,10 +93,7 @@ impl StreamDecoder {
         let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(no_track)?;
         let source_rate = params.sample_rate.ok_or_else(no_track)?;
         let decoder = crate::make_decoder(path, params)?;
-        let from_duration = track.time_base.zip(track.duration).and_then(|(tb, d)| tb.calc_duration(d));
-        let duration = from_duration
-            .map(|t| t.as_secs_f64())
-            .or_else(|| track.num_frames.map(|n| n as f64 / source_rate as f64));
+        let duration = stated_secs(track);
         let (track_id, time_base) = (track.id, track.time_base);
         let target_rate = target_rate.unwrap_or(source_rate);
         let mut d = Self {
@@ -141,6 +138,21 @@ impl StreamDecoder {
 
     pub fn target_rate(&self) -> u32 {
         self.target_rate
+    }
+
+    /// Output frames the length in the file header comes to.
+    fn stated_frames(&self) -> Option<usize> {
+        let secs = self.duration.filter(|s| s.is_finite() && *s > 0.0)?;
+        // Rounded: the seconds stand for a whole number of source frames.
+        let source = (secs.min(MAX_STREAM_SECS) * self.source_rate as f64).round() as usize;
+        Some(self.output_frames(source))
+    }
+
+    /// Output frames that `source` source frames give, started ones counted.
+    /// In integers: a length in floating point is often a hair above the
+    /// whole number and would be rounded up by one.
+    fn output_frames(&self, source: usize) -> usize {
+        (source as u128 * self.target_rate as u128).div_ceil(self.source_rate as u128) as usize
     }
 
     /// Appends up to `frames` stereo frames to `out`; fewer only at the end.
@@ -237,10 +249,19 @@ impl StreamDecoder {
                 buf.copy_to_slice_interleaved(&mut self.packet);
                 buf.spec().channels().count().max(1)
             }
-            // A corrupt packet is skipped, like every common player does.
-            Err(SymError::DecodeError(_)) => return Ok(()),
+            // A corrupt packet is skipped, like every common player does. An
+            // I/O error is one too: the packet ended before its contents did
+            // (the file itself was read by `next_packet`).
+            Err(SymError::DecodeError(_) | SymError::IoError(_)) => return Ok(()),
             Err(e) => return Err(decode_err(e)),
         };
+        // Float files can hold NaN and infinite samples. One would spread in
+        // the resampler and spoil the loudness of everything after it.
+        for sample in &mut self.packet {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
+        }
         let frames = self.packet.len() / channels;
         // Placed by its own timestamp, not by where the seek landed: a
         // decoder may put out nothing for the first packets after a reset
@@ -248,7 +269,7 @@ impl StreamDecoder {
         let skip = match self.seek_to {
             Some(target) => {
                 let at = self.ts_frames(packet.pts.get());
-                let skip = (target as i64 - at).clamp(0, frames as i64) as usize;
+                let skip = (target as i64).saturating_sub(at).clamp(0, frames as i64) as usize;
                 if skip < frames {
                     self.seek_to = None;
                 }
@@ -270,9 +291,8 @@ impl StreamDecoder {
     /// Runs the resampler over the waiting input; with `last`, also over the
     /// rest and its delay, until the output has the resampled length.
     fn resample(&mut self, last: bool) -> Result<(), MediaError> {
+        let wanted = self.output_frames(self.fed);
         let Some(r) = self.resampler.as_mut() else { return Ok(()) };
-        let ratio = self.target_rate as f64 / self.source_rate as f64;
-        let wanted = (self.fed as f64 * ratio).ceil() as usize;
         loop {
             let need = r.input_frames_next();
             let have = self.input.len() / 2;
@@ -335,18 +355,20 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
 /// the chunks that playback needs and drops the others. Needs a file whose
 /// header states its length.
 pub fn open_stream(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaError> {
-    let decoder = StreamDecoder::open(path, Some(target_rate))?;
-    let secs = decoder
-        .duration()
-        .filter(|s| s.is_finite() && *s > 0.0)
-        .ok_or_else(|| MediaError::NoAudioTrack { path: path.to_owned() })?;
-    let data = Arc::new(StreamData::new((secs.min(MAX_STREAM_SECS) * target_rate as f64).ceil() as usize));
+    start(StreamDecoder::open(path, Some(target_rate))?)
+}
+
+/// [`open_stream`] with the file opened already (and nothing read yet).
+pub(crate) fn start(decoder: StreamDecoder) -> Result<AudioBuffer, MediaError> {
+    let (path, target_rate) = (decoder.path.clone(), decoder.target_rate);
+    let Some(frames) = decoder.stated_frames() else { return Err(MediaError::NoAudioTrack { path }) };
+    let data = Arc::new(StreamData::new(frames));
     let reader_data = data.clone();
-    let source = Source { path: path.to_owned(), target_rate, stamp: stamp(path) };
+    let source = Source { stamp: stamp(&path), path: path.clone(), target_rate };
     std::thread::Builder::new()
         .name("jq-stream".into())
         .spawn(move || read_chunks(&reader_data, source, decoder))
-        .map_err(|source| MediaError::Io { path: path.to_owned(), source })?;
+        .map_err(|source| MediaError::Io { path, source })?;
     Ok(AudioBuffer::streamed(target_rate, data))
 }
 
@@ -461,14 +483,18 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
                     data.set_frames(chunk * CHUNK_FRAMES + frames);
                 }
                 next = Some(chunk + 1);
-                if frames > 0 {
+                // An empty first chunk (a header with no audio after it) counts
+                // as loaded: it stays wanted and would be read over and over.
+                if frames > 0 || chunk == 0 {
                     samples.shrink_to_fit();
                     retired.extend(data.store(chunk, samples).map(|r| (now, r)));
                     loaded.insert(chunk);
                 }
             }
             Err(_) => {
-                next = None;
+                // Opened again for the next try: after a lost connection or
+                // an unplugged drive the old file handle never works again.
+                decoder = None;
                 failed.insert(chunk, now + ERROR_PAUSE);
             }
         }

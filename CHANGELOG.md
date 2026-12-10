@@ -43,6 +43,12 @@ different in the app, not how the code changed). The Release workflow turns
 - Pausing a rate cue right after its start now also holds the rate when the cue it changes has to switch to
   keeping its pitch first.
 - Jumping within a long cue that is still loading no longer leaves it silent for up to two seconds.
+- A damaged spot in a sound file (AAC, Apple Lossless and others) is skipped instead of making the whole file
+  unplayable, and a file with a damaged sample gets its loudness measured.
+- Files with a damaged header can no longer crash or hang the program, and a long file with nothing after its
+  header no longer keeps the processor busy.
+- A long file on a network or removable drive plays on once the drive is back after a short interruption.
+- Audio devices whose samples have 24 bits (some ASIO drivers and PulseAudio outputs) can be opened.
 
 ## 0.6.0 – 2026-12-09
 

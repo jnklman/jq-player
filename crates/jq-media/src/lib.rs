@@ -12,6 +12,7 @@ mod wav64;
 mod wav_mpeg;
 
 use std::fs::File;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -22,7 +23,7 @@ use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters, AudioDe
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
@@ -133,18 +134,31 @@ pub const STREAM_AFTER: f64 = 30.0;
 /// Longest stretch (seconds) [`decode_file`] reserves memory for in advance.
 const MAX_RESERVE_SECS: f64 = 600.0;
 
+/// Sample rates read. A header naming another one is damaged; taken at its
+/// word, it would size the resampler's buffers (up to gigabytes).
+const RATES: RangeInclusive<u32> = 100..=3_072_000;
+
+/// Most samples (frames × channels) per packet a header may announce; the
+/// decoders reserve that much. Real files stay far below.
+const MAX_PACKET_SAMPLES: u64 = 1 << 24;
+
 /// Loads `path` for playback at `target_rate`: long files as a stream,
 /// others completely into RAM.
 pub fn load(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaError> {
-    match probe_duration(path)? {
-        Some(secs) if secs >= STREAM_AFTER => stream::open_stream(path, target_rate),
-        _ => decode_file(path, target_rate),
+    let decoder = stream::StreamDecoder::open(path, Some(target_rate))?;
+    match decoder.duration() {
+        Some(secs) if secs >= STREAM_AFTER => stream::start(decoder),
+        _ => decode_all(decoder),
     }
 }
 
 /// Decodes `path` completely and returns a stereo buffer at `target_rate`.
 pub fn decode_file(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaError> {
-    let mut decoder = stream::StreamDecoder::open(path, Some(target_rate))?;
+    decode_all(stream::StreamDecoder::open(path, Some(target_rate))?)
+}
+
+fn decode_all(mut decoder: stream::StreamDecoder) -> Result<AudioBuffer, MediaError> {
+    let target_rate = decoder.target_rate();
     // Reserved up front and trimmed at the end: grown by doubling, the
     // buffer could hold up to twice the memory it needs.
     // A header that claims an absurd length must not reserve it all.
@@ -179,7 +193,7 @@ pub fn waveform_range(path: &Path, from: f64, to: f64, buckets: usize) -> Result
     let from = from.max(0.0);
     let frames = ((to.min(from + RANGE_MAX_SECS) - from).max(0.0) * rate).round() as usize;
     decoder.seek((from * rate).round() as usize)?;
-    let mut samples = Vec::with_capacity(frames * 2);
+    let mut samples = Vec::new();
     while samples.len() < frames * 2 {
         let want = (frames - samples.len() / 2).min(1 << 16);
         if decoder.read(&mut samples, want)? == 0 {
@@ -251,11 +265,18 @@ pub(crate) fn codecs() -> &'static CodecRegistry {
 }
 
 /// A decoder for `params` of the file `path`. A codec symphonia knows but
-/// cannot decode is named in the error.
+/// cannot decode is named in the error; numbers no real file has are refused
+/// (see [`RATES`] and [`MAX_PACKET_SAMPLES`]).
 pub(crate) fn make_decoder(
     path: &Path,
     params: &AudioCodecParameters,
 ) -> Result<Box<dyn AudioDecoder>, MediaError> {
+    let channels = params.channels.as_ref().map_or(1, |c| c.count()) as u64;
+    let packet_samples = params.max_frames_per_packet.unwrap_or(0).saturating_mul(channels);
+    if params.sample_rate.is_some_and(|rate| !RATES.contains(&rate)) || packet_samples > MAX_PACKET_SAMPLES {
+        let source = SymError::DecodeError("implausible sample rate or packet size");
+        return Err(MediaError::Decode { path: path.to_owned(), source });
+    }
     codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(|source| {
         match (&source, codec_name(params.codec)) {
             (SymError::Unsupported(_), Some(codec)) => {
@@ -325,12 +346,17 @@ pub fn probe_duration(path: &Path) -> Result<Option<f64>, MediaError> {
     let no_track = || MediaError::NoAudioTrack { path: path.to_owned() };
     let track = format.default_track(TrackType::Audio).ok_or_else(no_track)?;
     make_decoder(path, track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(no_track)?)?;
+    Ok(stated_secs(track))
+}
+
+/// Length of `track` in seconds, if the container states it.
+pub(crate) fn stated_secs(track: &Track) -> Option<f64> {
     let from_duration = track.time_base.zip(track.duration).and_then(|(tb, d)| tb.calc_duration(d));
     let from_frames = || {
         let rate = track.codec_params.as_ref()?.audio()?.sample_rate?;
         Some(track.num_frames? as f64 / rate as f64)
     };
-    Ok(from_duration.map(|t| t.as_secs_f64()).or_else(from_frames))
+    from_duration.map(|t| t.as_secs_f64()).or_else(from_frames)
 }
 
 /// Appends `samples` (interleaved, `channels` per frame) to `out` as stereo:
@@ -466,7 +492,6 @@ mod tests {
         dir
     }
 
-    /// A 440 Hz-ish sweep of `frames` mono frames.
     #[test]
     fn long_files_are_streamed_and_short_ones_decoded() {
         let dir = test_dir("load");
@@ -516,6 +541,7 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// `frames` mono frames of a sine with a slow ramp on it.
     fn tone(frames: usize) -> Vec<i16> {
         (0..frames).map(|i| ((i as f32 * 0.0627).sin() * 12_000.0 + (i % 997) as f32) as i16).collect()
     }
@@ -624,6 +650,96 @@ mod tests {
         }
         assert_eq!(data.underruns(), 0);
         drop(buf);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stream_is_as_long_as_its_decoded_file() {
+        let dir = test_dir("frames");
+        let path = dir.join("tone.wav");
+        // Lengths whose seconds times the rate end a hair above a whole number.
+        let rounded_up = |frames: &usize| (*frames as f64 / 48_000.0 * 48_000.0) > *frames as f64;
+        let lengths: Vec<usize> = (48_000..49_000).filter(rounded_up).step_by(10).take(5).collect();
+        assert_eq!(lengths.len(), 5);
+        for frames in lengths {
+            write_test_wav(&path, 48_000, 1, &tone(frames));
+            assert_eq!(stream::open_stream(&path, 48_000).unwrap().frames(), frames);
+            assert_eq!(decode_file(&path, 48_000).unwrap().frames(), frames);
+            let resampled = decode_file(&path, 44_100).unwrap().frames();
+            assert_eq!(resampled, (frames * 147).div_ceil(160));
+            assert_eq!(stream::open_stream(&path, 44_100).unwrap().frames(), resampled);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stream_without_any_audio_is_ready_and_empty() {
+        let dir = test_dir("no-data");
+        let path = dir.join("header.wav");
+        write_test_wav(&path, 8_000, 1, &tone(8_000 * 60));
+        // Cut off right after the header, which still says 60 s.
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(44).unwrap();
+        let buf = load(&path, 8_000).unwrap();
+        assert!(buf.stream().is_some());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !buf.is_ready_at(0) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(buf.is_ready_at(0), "the reader reads the empty start over and over");
+        assert_eq!(buf.frames(), 0);
+        drop(buf);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_float_samples_are_silence() {
+        use crate::loudness::Loudness;
+        let dir = test_dir("nan");
+        let path = dir.join("float.wav");
+        let sine = |i: usize| 0.5 * (i as f32 * 0.1).sin();
+        let write = |damaged: &[(usize, f32)]| {
+            let mut samples: Vec<f32> = (0..48_000).map(sine).collect();
+            for &(i, sample) in damaged {
+                samples[i] = sample;
+            }
+            write_test_wav(&path, 48_000, 2, &vec![0; samples.len() * 2]);
+            // Its 16-bit stereo frames become 32-bit float mono ones.
+            let mut bytes = std::fs::read(&path).unwrap()[..44].to_vec();
+            bytes[20] = 3;
+            bytes[22] = 1;
+            bytes[34] = 32;
+            bytes.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+            std::fs::write(&path, bytes).unwrap();
+        };
+        write(&[]);
+        let intact = Loudness::measure(&path, &|| true).unwrap();
+        write(&[(10_000, f32::NAN), (20_000, f32::INFINITY), (30_000, f32::NEG_INFINITY)]);
+        let damaged = Loudness::measure(&path, &|| true).unwrap();
+        assert!((damaged.lufs.unwrap() - intact.lufs.unwrap()).abs() < 0.1, "{damaged:?}, not {intact:?}");
+        assert!(damaged.peak_db.unwrap() < 0.0, "{damaged:?}");
+        let peaks = peaks::Peaks::build(&path, &|| true).unwrap().overview(10).peaks;
+        assert!(peaks.iter().all(|&peak| (0.49..0.51).contains(&peak)), "{peaks:?}");
+        let samples = decode_file(&path, 44_100).unwrap();
+        assert!(samples.samples().iter().all(|s| s.is_finite()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn implausible_headers_are_refused() {
+        let dir = test_dir("implausible");
+        let path = dir.join("rate.wav");
+        for rate in [1, 50, 500_000_000] {
+            write_test_wav(&path, rate, 1, &tone(1000));
+            assert_eq!(probe_duration(&path).unwrap_err().reason(), Detail::MediaCorrupt, "{rate} Hz");
+            assert_eq!(load(&path, 48_000).unwrap_err().reason(), Detail::MediaCorrupt, "{rate} Hz");
+        }
+        // A packet of 4 billion frames, in the description at the start of a CAF file.
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats/pcm24.caf");
+        let mut caf = std::fs::read(fixture).unwrap();
+        caf[40..44].fill(0xff);
+        let path = dir.join("packet.caf");
+        std::fs::write(&path, caf).unwrap();
+        assert_eq!(load(&path, 48_000).unwrap_err().reason(), Detail::MediaCorrupt);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

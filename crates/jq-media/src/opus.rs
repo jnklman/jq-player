@@ -118,12 +118,14 @@ impl Head {
 /// A libopus multistream decoder.
 struct Libopus(NonNull<ffi::OpusMSDecoder>);
 
-// The decoder is plain memory, used by one thread at a time.
+// SAFETY: the decoder is plain memory, tied to no thread, and only used
+// through `&mut OpusDecoder`, so by one thread at a time.
 unsafe impl Send for Libopus {}
 unsafe impl Sync for Libopus {}
 
 impl Drop for Libopus {
     fn drop(&mut self) {
+        // SAFETY: created by libopus and destroyed only here.
         unsafe { ffi::opus_multistream_decoder_destroy(self.0.as_ptr()) }
     }
 }
@@ -162,6 +164,8 @@ impl OpusDecoder {
         let Some(head) = head else { return unsupported_error("opus: unsupported channel mapping") };
         let (layout, mapping) = head.layout();
         let mut error = 0;
+        // SAFETY: `mapping` has an entry per channel, as libopus reads it; the
+        // error goes to a local.
         let decoder = unsafe {
             ffi::opus_multistream_decoder_create(
                 RATE as i32,
@@ -177,6 +181,7 @@ impl OpusDecoder {
             _ => return decode_error("opus: invalid stream layout"),
         };
         if head.gain != 0 {
+            // SAFETY: a live decoder; the request takes one int.
             let set = unsafe {
                 ffi::opus_multistream_decoder_ctl(
                     decoder.0.as_ptr(),
@@ -204,6 +209,7 @@ impl OpusDecoder {
 
 impl AudioDecoder for OpusDecoder {
     fn reset(&mut self) {
+        // SAFETY: a live decoder; the request takes no argument.
         unsafe { ffi::opus_multistream_decoder_ctl(self.decoder.0.as_ptr(), ffi::OPUS_RESET_STATE) };
     }
 
@@ -220,6 +226,8 @@ impl AudioDecoder for OpusDecoder {
         let Ok(len) = i32::try_from(packet.data.len()) else { return decode_error("opus: packet too long") };
         // An empty packet is a lost one: libopus conceals it.
         let data = if packet.data.is_empty() { std::ptr::null() } else { packet.data.as_ptr() };
+        // SAFETY: `data` has `len` bytes (or is null for a lost packet) and
+        // `pcm` room for `MAX_FRAMES` frames of every channel.
         let frames = unsafe {
             ffi::opus_multistream_decode_float(
                 self.decoder.0.as_ptr(),

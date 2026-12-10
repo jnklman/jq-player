@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
-    BufferSize, Device, DeviceDirection, DeviceId, FromSample, Host, HostId, SampleFormat, SizedSample,
+    BufferSize, Device, DeviceDirection, DeviceId, FromSample, Host, HostId, I24, SampleFormat, SizedSample,
     StreamConfig, SupportedBufferSize,
 };
 use jq_engine::{Controller, EngineConfig, Mixer};
@@ -192,13 +192,13 @@ struct Shared {
     /// Xruns reported by the stream since the last `take_errors`. The error
     /// callback may run on the audio thread, so it only counts.
     xruns: AtomicU32,
-    /// How many other errors may still be formatted before the next
-    /// `take_errors` (formatting allocates).
-    error_budget: AtomicU32,
+    /// Other errors since the last `take_errors`; only the first
+    /// [`MAX_ERRORS`] are formatted (which allocates) and listed.
+    error_count: AtomicU32,
     /// Why the device is lost, while it is.
     lost: Mutex<Option<Detail>>,
     /// The device as last opened again, until [`AudioOutput::refresh`]
-    /// takes it: "Standardgerät" may now be another one.
+    /// takes it: the system default may now be another one.
     reopened: Mutex<Option<OutputInfo>>,
     /// Frames of the last callback; 0 before the first.
     callback_frames: AtomicU32,
@@ -498,8 +498,6 @@ impl AudioOutput {
         &self.info
     }
 
-    /// Why the device is lost while the output runs silently and tries to
-    /// open it again; `None` while it plays.
     /// Frames per callback as the device runs it; `None` before the first
     /// callback (and for the null output).
     pub fn callback_frames(&self) -> Option<u32> {
@@ -529,6 +527,8 @@ impl AudioOutput {
         }
     }
 
+    /// Why the device is lost while the output runs silently and tries to
+    /// open it again; `None` while it plays.
     pub fn lost(&self) -> Option<Detail> {
         self.shared.lost.lock().ok()?.clone()
     }
@@ -544,7 +544,7 @@ impl AudioOutput {
     /// Stream errors (xruns, device lost) since the last call.
     pub fn take_errors(&self) -> Vec<Detail> {
         let mut errors = self.shared.errors.lock().map(|mut e| std::mem::take(&mut *e)).unwrap_or_default();
-        self.shared.error_budget.store(0, Ordering::Relaxed);
+        self.shared.error_count.store(0, Ordering::Relaxed);
         let xruns = self.shared.xruns.swap(0, Ordering::Relaxed);
         if xruns > 0 {
             errors.push(Detail::AudioXruns { count: xruns });
@@ -594,8 +594,11 @@ fn supervise(
     let mut changes_seen = changes_at_open;
     let mut next_follow = Instant::now();
     // The engine keeps its sample rate and channels, so the stream must too.
+    // So does the host, unless the device's id brings it along (also one that
+    // `hosts` leaves out, and that could then not be picked by its name).
+    let host_by_id = spec.device.as_deref().and_then(host_of).is_some();
     let pinned = OutputSpec {
-        host: Some(info.host.clone()),
+        host: spec.host.clone().or_else(|| (!host_by_id).then(|| info.host.clone())),
         channels: Some(stream_channels),
         sample_rate: Some(info.sample_rate),
         ..spec
@@ -695,7 +698,10 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
     let (host, device) = resolve(spec)?;
     let default = device.default_output_config()?;
     let format = default.sample_format();
-    if !matches!(format, SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32 | SampleFormat::U16) {
+    if !matches!(
+        format,
+        SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I24 | SampleFormat::I32 | SampleFormat::U16
+    ) {
         return Err(AudioError::UnsupportedFormat(format!("{format:?}")));
     }
     let max_channels = capacity(&host, &device);
@@ -722,11 +728,10 @@ fn prepare(spec: &OutputSpec) -> Result<Prepared, AudioError> {
     // The engine needs a stereo pair at least; a mono device gets the mix of both.
     let engine_channels = config.channels.max(MIN_ENGINE_CHANNELS);
     let listing = device_info(&device, max_channels);
-    let (name, detail) = describe(&device);
     let info = OutputInfo {
         host: host.id().name().to_string(),
-        device: name,
-        device_detail: detail,
+        device: listing.name.clone(),
+        device_detail: listing.description.clone(),
         sample_rate: config.sample_rate,
         channels: engine_channels,
         max_channels,
@@ -750,6 +755,7 @@ fn start(prepared: &Prepared, lent: Lent, shared: &Arc<Shared>) -> Result<Up, Au
     let stream = match prepared.format {
         SampleFormat::F32 => build_stream::<f32>(device, config, lent, shared, p, pro_audio)?,
         SampleFormat::I16 => build_stream::<i16>(device, config, lent, shared, p, pro_audio)?,
+        SampleFormat::I24 => build_stream::<I24>(device, config, lent, shared, p, pro_audio)?,
         SampleFormat::I32 => build_stream::<i32>(device, config, lent, shared, p, pro_audio)?,
         SampleFormat::U16 => build_stream::<u16>(device, config, lent, shared, p, pro_audio)?,
         f => return Err(AudioError::UnsupportedFormat(format!("{f:?}"))),
@@ -810,17 +816,18 @@ pub fn list_devices(host: Option<&str>) -> Result<Vec<DeviceInfo>, AudioError> {
 
 fn device_info(device: &Device, max_channels: Option<u16>) -> DeviceInfo {
     let (name, description) = describe(device);
+    let default = device.default_output_config().ok();
     DeviceInfo {
         id: device_id(device),
         name,
         description,
-        default_config: device.default_output_config().ok().map(|c| DefaultConfig {
+        default_config: default.as_ref().map(|c| DefaultConfig {
             sample_rate: c.sample_rate(),
             channels: c.channels(),
             sample_format: format!("{:?}", c.sample_format()),
         }),
         max_channels,
-        buffer_range: device.default_output_config().ok().and_then(|c| match *c.buffer_size() {
+        buffer_range: default.as_ref().and_then(|c| match *c.buffer_size() {
             SupportedBufferSize::Range { min, max } => Some((min, max)),
             SupportedBufferSize::Unknown => None,
         }),
@@ -835,7 +842,7 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
     if host.id().name() != "ALSA" {
         // Inputs ("JACK Input") claim output configs too. PipeWire lists other
         // apps' playback streams (ours included) as outputs; its sinks are
-        // the `Duplex` nodes. Its `*_default` nodes repeat "Standardgerät".
+        // the `Duplex` nodes. Its `*_default` nodes repeat the default device.
         let wanted = if host.id().name() == "PipeWire" {
             |direction| direction == DeviceDirection::Duplex
         } else {
@@ -868,8 +875,8 @@ fn listed_devices(host: &Host) -> Result<Vec<Device>, AudioError> {
 }
 
 /// Which ALSA PCMs are listed: each card's devices as `hw:`; `Some(named)`,
-/// true if addressed by card id rather than index. `default` is the UI's
-/// "Standardgerät" already; `plughw:`, `dmix:`, `front:`, `surround*:` … only
+/// true if addressed by card id rather than index. `default` is what the UI
+/// offers as the default device already; `plughw:`, `dmix:`, `front:`, `surround*:` … only
 /// repeat the same hardware through plugins; `pipewire`/`pulse` are better
 /// served by their own hosts (through ALSA they mix multichannel streams down
 /// and underrun); the rest (rate converters, upmix, OSS, usbstream) are no
@@ -894,6 +901,14 @@ fn describe(device: &Device) -> (String, String) {
         Ok(desc) => (desc.name().to_string(), desc.to_string()),
         Err(_) => ("?".into(), "?".into()),
     }
+}
+
+/// A mixed sample in the device's format. Full scale is one step too high
+/// for an integer: cpal's I24 would wrap around to the most negative value (a
+/// loud click at every clipped peak), so integers stop just below it.
+fn device_sample<T: SizedSample + FromSample<f32>>(s: f32) -> T {
+    const INT_MAX: f32 = 1.0 - 1.0 / (1 << 23) as f32;
+    T::from_sample(if T::FORMAT.is_float() { s } else { s.min(INT_MAX) })
 }
 
 fn build_stream<T>(
@@ -929,7 +944,7 @@ where
             let keep_alive = f32::from_bits(frames.keep_alive.load(Ordering::Relaxed));
             let mut out_sample = |s: f32| {
                 let s = if keep_alive > 0.0 { (s + noise.sample() * keep_alive).clamp(-1.0, 1.0) } else { s };
-                T::from_sample(s)
+                device_sample(s)
             };
             if engine_channels == channels {
                 for out in data.chunks_mut(scratch.len()) {
@@ -957,8 +972,8 @@ where
 
 /// A stream's error callback. Never blocks: if the list is busy, the error is
 /// dropped. Some hosts call it on the audio thread: xruns (the storm case)
-/// are only counted, the rare other errors are formatted within a small
-/// budget that `take_errors` refills. An error that ends the stream is only
+/// are only counted, of the rare other errors the first few between two
+/// `take_errors` are formatted. An error that ends the stream is only
 /// marked: the device is then reported lost, which would say it twice.
 fn stream_error(err: &cpal::Error, pulse: &Pulse, shared: &Shared) {
     let kind = err.kind();
@@ -971,7 +986,7 @@ fn stream_error(err: &cpal::Error, pulse: &Pulse, shared: &Shared) {
         shared.xruns.fetch_add(1, Ordering::Relaxed);
         return;
     }
-    if shared.error_budget.fetch_add(1, Ordering::Relaxed) >= MAX_ERRORS as u32 {
+    if shared.error_count.fetch_add(1, Ordering::Relaxed) >= MAX_ERRORS as u32 {
         return;
     }
     if let Ok(mut e) = shared.errors.try_lock() {
@@ -998,7 +1013,7 @@ fn resolve(spec: &OutputSpec) -> Result<(Host, Device), AudioError> {
     Ok((host, device))
 }
 
-/// Most channels the device takes, if it tells. PipeWire's "Standardgerät"
+/// Most channels the device takes, if it tells. PipeWire's default output
 /// claims stereo, so the sink it points at is asked instead.
 fn capacity(host: &Host, device: &Device) -> Option<u16> {
     #[cfg(not(target_os = "linux"))]
@@ -1185,6 +1200,16 @@ mod tests {
         assert!(ints.iter().filter(|&&i| i != 0).count() > samples.len() / 3);
         assert!(ints.split(|&i| i != 0).map(<[i16]>::len).max().unwrap_or(0) < 20);
         assert!(ints.iter().all(|i| i.abs() <= 2));
+    }
+
+    #[test]
+    fn full_scale_does_not_wrap_around_in_any_format() {
+        assert_eq!((device_sample::<f32>(1.0), device_sample::<f32>(-1.0)), (1.0, -1.0));
+        assert_eq!((device_sample::<i16>(1.0), device_sample::<i16>(-1.0)), (i16::MAX, i16::MIN));
+        assert_eq!((device_sample::<u16>(1.0), device_sample::<u16>(-1.0)), (u16::MAX, u16::MIN));
+        assert!(device_sample::<i32>(1.0) > i32::MAX - 512);
+        let i24 = |s| device_sample::<I24>(s).inner();
+        assert_eq!((i24(1.0), i24(0.5), i24(-1.0)), ((1 << 23) - 1, 1 << 22, -(1 << 23)));
     }
 
     #[test]

@@ -13,12 +13,11 @@ use std::path::Path;
 
 use symphonia::core::audio::Channels;
 use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::AudioCodecId;
-use symphonia::core::codecs::audio::AudioCodecParameters;
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F64LE, CODEC_ID_PCM_S16LE, CODEC_ID_PCM_S24LE, CODEC_ID_PCM_S32LE,
     CODEC_ID_PCM_U8,
 };
+use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters};
 use symphonia::core::errors::{Error, Result, SeekErrorKind};
 use symphonia::core::formats::prelude::*;
 use symphonia::core::formats::well_known::FORMAT_ID_WAVE;
@@ -182,7 +181,11 @@ fn find_w64(r: &mut (impl Read + Seek)) -> io::Result<Option<Layout>> {
         } else if &chunk[..4] == b"data" {
             return Ok(pcm.map(|pcm| Layout { pcm, data_start: start, data_len: len }));
         }
-        r.seek(SeekFrom::Start(start + len.next_multiple_of(8)))?;
+        // A size that leads past any file (or, wrapped around, back to here).
+        let Some(next) = len.checked_next_multiple_of(8).and_then(|len| start.checked_add(len)) else {
+            return Ok(None);
+        };
+        r.seek(SeekFrom::Start(next))?;
     }
 }
 
@@ -417,5 +420,9 @@ mod tests {
         assert_eq!(find_layout(&mut data_first).unwrap(), None);
         let mut w64_no_data = w64(&[(b"fmt ", fmt(1, 2, 16))]);
         assert_eq!(find_layout(&mut w64_no_data).unwrap(), None);
+        // A chunk of size -1, which would lead back to its own start.
+        let mut endless = w64(&[(b"levl", vec![0; 8])]);
+        endless.get_mut()[56..64].fill(0xff);
+        assert_eq!(find_layout(&mut endless).unwrap(), None);
     }
 }

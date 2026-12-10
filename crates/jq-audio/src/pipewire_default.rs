@@ -1,4 +1,4 @@
-//! The sink behind PipeWire's "Standardgerät": cpal's default node claims
+//! The sink behind PipeWire's default output: cpal's default node claims
 //! stereo whatever the sink has, so its channel count comes from the sink
 //! the `default` metadata names.
 
