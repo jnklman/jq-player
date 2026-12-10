@@ -43,7 +43,7 @@ pub struct Detached {
     pub rect: [Option<f64>; 4],
 }
 
-/// Where a panel is (`Placement`): in the main window, in a window of its own (of a kind), or switched off.
+/// Where a panel is: in the main window, in a window of its own (of a kind), or switched off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     Main,
@@ -87,7 +87,7 @@ impl Mode {
     }
 }
 
-/// The least opacity of an overlay (`MIN_OPACITY`).
+/// The least opacity of an overlay.
 pub const MIN_OPACITY: f64 = 0.05;
 
 /// A side of a panel or of the whole workspace.
@@ -177,7 +177,7 @@ pub fn restore(stored: Option<&Value>, mode: Mode) -> Layout {
 /// Scales sizes to sum to 100; unusable ones become equal shares.
 fn scaled(sizes: &[f64]) -> Vec<f64> {
     let total: f64 = sizes.iter().sum();
-    if total.is_nan() || total <= 0.0 || sizes.iter().any(|size| size.is_nan() || *size < 0.0) {
+    if !total.is_finite() || total <= 0.0 || sizes.iter().any(|size| *size < 0.0) {
         return vec![100.0 / sizes.len() as f64; sizes.len()];
     }
     sizes.iter().map(|size| size * 100.0 / total).collect()
@@ -269,7 +269,7 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
     Layout { root, hidden, windows }
 }
 
-/// The tree without `id`; `None` if nothing is left (`without`).
+/// The tree without `id`; `None` if nothing is left.
 pub fn without(node: &Node, id: PanelId) -> Option<Node> {
     fn drop(node: &Node, id: PanelId) -> Option<Node> {
         match node {
@@ -288,7 +288,7 @@ pub fn without(node: &Node, id: PanelId) -> Option<Node> {
 }
 
 /// Moves panel `id` onto `target`: next to it on the given side, or for [`DropZone::Center`] into its place, swapping
-/// the two (`moved`).
+/// the two.
 pub fn moved(root: &Node, id: PanelId, target: PanelId, zone: DropZone) -> Node {
     if id == target {
         return root.clone();
@@ -352,7 +352,7 @@ fn panel_node(id: PanelId) -> Node {
     Node::Panel(id)
 }
 
-/// Moves panel `id` to an edge of the workspace, spanning its full width or height (`docked`).
+/// Moves panel `id` to an edge of the workspace, spanning its full width or height.
 pub fn docked(root: &Node, id: PanelId, edge: Edge) -> Node {
     let Some(rest) = without(root, id) else {
         return root.clone();
@@ -385,7 +385,7 @@ impl Node {
 }
 
 impl Layout {
-    /// New sizes of the split at `path` after dragging a divider (`resize`); whether anything changed.
+    /// New sizes of the split at `path` after dragging a divider; whether anything changed.
     pub fn resize(&mut self, path: &[usize], new: Vec<f64>) -> bool {
         match self.root.split_at_mut(path) {
             Some(Node::Split { children, sizes, .. }) if new.len() == children.len() && *sizes != new => {
@@ -396,7 +396,7 @@ impl Layout {
         }
     }
 
-    /// Where the panel is (`placement`).
+    /// Where the panel is.
     pub fn placement(&self, id: PanelId) -> Placement {
         if self.hidden.contains(&id) {
             return Placement::Hidden;
@@ -413,8 +413,8 @@ impl Layout {
         self.placement(id) != Placement::Main || without(&self.root, id).is_some()
     }
 
-    /// Moves a panel to the main window (at the right edge), into a window of its own or switches it off
-    /// (`place`); whether anything changed.
+    /// Moves a panel to the main window (at the right edge), into a window of its own or switches it off;
+    /// whether anything changed.
     pub fn place(&mut self, id: PanelId, placement: Placement) -> bool {
         let from = self.placement(id);
         if from == placement || !self.can_leave(id) {
@@ -451,7 +451,7 @@ impl Layout {
         self.windows.iter().find(|window| window.panel == id)
     }
 
-    /// The operator moved or resized panel `id`'s window to `rect` (`x`, `y`, `width`, `height`, logical pixels;
+    /// The operator moved or resized panel `id`'s window to `rect` (`x`, `y`, `width`, `height`, logical pixels);
     /// whether anything changed.
     pub fn window_moved(&mut self, id: PanelId, rect: [f64; 4]) -> bool {
         let rect = rect.map(Some);
@@ -636,6 +636,7 @@ mod tests {
         assert_eq!(children.len(), 3);
         assert_eq!(sizes, [50.0, 12.5, 37.5]);
         assert_eq!(scaled(&[f64::NAN, 1.0]), [50.0, 50.0]);
+        assert_eq!(scaled(&[f64::MAX, f64::MAX]), [50.0, 50.0], "a sum beyond all numbers");
     }
 
     #[test]

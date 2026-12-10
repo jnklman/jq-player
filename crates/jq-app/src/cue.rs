@@ -126,7 +126,7 @@ pub fn loops(cue: &Cue) -> bool {
     matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == LoopMode::Forever)
 }
 
-/// The kind of an advance point (`AdvanceKind`), without its seconds or loop exit.
+/// The kind of an advance point, without its seconds or loop exit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AdvanceKind {
     Start,
@@ -211,7 +211,7 @@ pub fn loop_cues(target: Option<&Cue>) -> Vec<&Cue> {
     }
 }
 
-/// Cue types that are over as soon as they fire (`INSTANT`).
+/// Cue types that are over as soon as they fire.
 fn instant(kind: &CueKind) -> bool {
     matches!(
         kind,

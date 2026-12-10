@@ -68,7 +68,7 @@ pub fn curve_choices() -> Vec<Choice<FadeCurve>> {
     ]
 }
 
-/// The kind of a loop or repeat count (`CountKind`).
+/// The kind of a loop or repeat count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CountKind {
     Off,
@@ -148,7 +148,6 @@ pub fn loop_options() -> Vec<Toggle<CountKind>> {
 }
 
 /// The GOs a cue's repeat takes.
-#[allow(dead_code, reason = "the flow tab's repeat row, a later step of the inspector")]
 pub fn repeat_options() -> Vec<Toggle<CountKind>> {
     vec![
         Toggle { value: CountKind::Off, label: t!("options.off").into() },

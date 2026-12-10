@@ -87,6 +87,16 @@ different in the app, not how the code changed). The Release workflow turns
 - A remote device that sends huge or very many requests no longer slows the program down.
 - A damaged file can no longer stop the lengths of other files from being read.
 - A favorite set while the libraries are read from disk is kept.
+- The program starts also when a file or folder with an unreadable name (not valid Unicode) is opened with it.
+- Quitting no longer hangs if the part of the program that runs the show has stopped responding.
+- After the window changed its size, the panels take their final sizes at once instead of with the next redraw.
+- Switching between edit and show mode while a panel is being dragged no longer puts it into the other mode's layout.
+- A level below -60 dB or above 12 dB can be made a parameter of a library preset.
+- When exporting a library, the file dialog offers library files and adds their extension (on Windows it then also
+  asks before replacing one).
+- An update that could not be started no longer leaves its installer in the temporary folder, and a resize of the
+  panels just before an update is kept.
+- Starting the program twice at the same moment after a crash no longer runs it twice (Linux).
 
 ## 0.6.0 – 2026-12-09
 

@@ -32,8 +32,7 @@ pub struct WindowBase {
     pub notices: Option<Entity<Notices>>,
     /// The last focus was placed by the pointer, not by Tab.
     pub pointer: Rc<Cell<bool>>,
-    /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them
-    /// (`held`).
+    /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them.
     held: Rc<RefCell<HashMap<String, Vec<CueId>>>>,
     /// The window's edge as last set on the system's side: alert, overlay ([`no_focus::set_border`]).
     border: Cell<Option<(bool, bool)>>,
@@ -166,11 +165,11 @@ impl WindowBase {
             Key::Nothing => return None,
             _ => {}
         }
-        // The topmost dialog's own keys: its player, its draft's history.
         if key == Key::Hotkey {
             self.start_hotkey(store, &press, cx);
             return None;
         }
+        // The topmost dialog's own keys: its player, its draft's history.
         let dialogs = self.dialogs.read(cx);
         match key {
             Key::Player => {

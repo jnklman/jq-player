@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::i18n::t;
 use crate::library::{lang, normalize};
 
-/// A value of the cue that can become a parameter (`PresetCandidate`).
+/// A value of the cue that can become a parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     /// Unique within the cue: the pointer, with the address part.
@@ -111,7 +111,7 @@ fn all_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// A number as JavaScript writes it (`String(value)`): "2" for 2.0.
+/// A number in its shortest form: "2" for 2.0.
 fn number_text(value: f64) -> String {
     format!("{value}")
 }
@@ -292,8 +292,8 @@ fn candidates_at(cue: &Cue, prefix: &str, place_prefix: &str) -> Vec<Candidate> 
                     shown: number_text(level),
                     param: param(
                         ParamKind::Float {
-                            min: -60.0,
-                            max: 12.0,
+                            min: level.min(-60.0),
+                            max: level.max(12.0),
                             default: level,
                             step: None,
                             unit: "dB".to_owned(),
@@ -460,6 +460,12 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].shown, "2");
         assert!(matches!(found[0].param.kind, ParamKind::Int { min: 0, max: 600, default: 2, .. }));
+        // A level outside the usual range (a fade to silence) is still within its parameter's.
+        let volume =
+            json("volume", serde_json::json!({ "targets": [], "action": "fade_to", "volume_db": -120.0 }));
+        let found = candidates(&volume);
+        assert_eq!(found[0].pointer, "/volume_db");
+        assert!(matches!(found[0].param.kind, ParamKind::Float { min: -120.0, max: 12.0, .. }));
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub fn next_vamp(vamps: &[Vamp], start: f64, end: Option<f64>) -> Option<Vamp> {
     (to > from).then_some(Vamp { start: from, end: to })
 }
 
-/// Marks sorted, each time (to the millisecond) once (`tidy`).
+/// Marks sorted, each time (to the millisecond) once.
 pub fn tidy(marks: impl IntoIterator<Item = f64>) -> Vec<f64> {
     let mut list: Vec<f64> = marks.into_iter().map(round_ms).collect();
     list.sort_by(f64::total_cmp);

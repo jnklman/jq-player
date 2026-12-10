@@ -24,7 +24,7 @@ use crate::notices::{Shelf, WARNING_TIME};
 use crate::selection::{Move, Selection, selection_follows};
 use crate::shows::Leaving;
 
-/// Wait after the last resize before storing the layout (`SAVE_DELAY_MS`).
+/// Wait after the last resize before storing the layout.
 const LAYOUT_SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// What runs once the view showing an edit has arrived: given the store with that view.
@@ -54,27 +54,27 @@ pub struct Store {
     pub selection: Selection,
     /// Waiting for the view of the revision a command answered with.
     after_edit: Vec<(u64, AfterEdit)>,
-    /// Questions waiting for the main view to put them on screen (`ui.question`, `ui.clashQuestion`).
+    /// Questions waiting for the main view to put them on screen.
     pub asked: Vec<Asked>,
-    /// A show is being picked, created or opened (`ui.openingShow`): one at a time.
+    /// A show is being picked, created or opened: one at a time.
     pub opening: bool,
-    /// The show is being saved as a new one (`ui.savingAs`).
+    /// The show is being saved as a new one.
     pub saving_as: bool,
     /// Closing the window is being checked or asked about: one question at a time, however often × is clicked.
     pub quitting: bool,
-    /// The show the start screen offers to open (`startup_show`); taken when it asks.
+    /// The show the start screen offers to open; taken when it asks.
     pub startup_offer: Option<std::path::PathBuf>,
     /// How the last new show was created, as the program started; once a show is open its settings say it
     /// ([`Store::new_show_options`]).
     pub new_show: NewShowOptions,
-    /// A cue library file to show to be installed (`ui.libraryImport`), taken by its dialog
+    /// A cue library file to show to be installed, taken by its dialog
     /// ([`DialogKind::LibraryImport`]).
     pub library_import: Option<std::path::PathBuf>,
     /// Where the settings and autosave writes go, flushed before the program ends.
     writer: Option<Writer>,
     /// The cue libraries, read and changed in place: they live in memory.
     libraries: Option<std::sync::Arc<Libraries>>,
-    /// The libraries as last listed (`libraries.view`), kept current by their changes.
+    /// The libraries as last listed, kept current by their changes.
     pub library_view: Option<LibrariesView>,
 }
 
@@ -85,7 +85,7 @@ pub enum Asked {
     Question(Ask, async_channel::Sender<usize>),
     /// Asks what to do with files whose names are taken: a choice per clashing file, `None` if cancelled.
     Clashes(Vec<Clash>, async_channel::Sender<Option<Choices>>),
-    /// Whether to leave the show (`ui.leaving`, the `LeaveDialog`).
+    /// Whether to leave the show (the leave dialog).
     Leave(Leaving),
 }
 
@@ -217,7 +217,7 @@ impl Store {
         self.show.as_ref().map_or_else(SelectionMode::default, |show| show.view.settings.selection_mode)
     }
 
-    /// The selected cues of the main list, in list order (`selection()`).
+    /// The selected cues of the main list, in list order.
     pub fn selected(&self) -> Vec<CueId> {
         self.show.as_ref().map_or_else(Vec::new, |show| self.selection.ids(show.cues()))
     }
@@ -228,7 +228,7 @@ impl Store {
         }
     }
 
-    /// Selects one cue or none (`select`).
+    /// Selects one cue or none.
     pub fn select(&mut self, id: Option<CueId>, cx: &mut Context<Self>) {
         let action = self.selection.select(id, self.selection_mode(), self.state.playhead);
         self.send_action(action);
@@ -349,7 +349,7 @@ impl Store {
         cx.notify();
     }
 
-    /// Shows the rejection of a command as an error notice (`attempt`).
+    /// Shows the rejection of a command as an error notice.
     pub fn fail(&mut self, error: impl Into<Error>, cx: &mut Context<Self>) {
         self.notices.fail(error.into());
         cx.notify();
@@ -398,7 +398,7 @@ impl Store {
         self.edit_or(op, then, |_, _| {}, cx);
     }
 
-    /// [`Store::edit`] that also says when the edit was refused (`attempt`'s `false`): `refused` runs after the
+    /// [`Store::edit`] that also says when the edit was refused: `refused` runs after the
     /// refusal is shown, never at once (always from a task, outside any update but the store's).
     pub fn edit_or(
         &self,
@@ -552,7 +552,7 @@ impl Store {
         cx.emit(StoreEvent::OpenDialog(kind));
     }
 
-    /// Asks in a question dialog (`ask`); the answer's index, `None` if the dialog went without one.
+    /// Asks in a question dialog; the answer's index, `None` if the dialog went without one.
     pub fn ask(&mut self, ask: Ask, cx: &mut Context<Self>) -> impl Future<Output = Option<usize>> + use<> {
         let (sender, answer) = async_channel::bounded(1);
         self.asked.push(Asked::Question(ask, sender));

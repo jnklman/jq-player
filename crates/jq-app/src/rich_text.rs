@@ -11,7 +11,7 @@ use gpui_kit::{FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, Underl
 const ORDER: [(Format, &str); 4] =
     [(Format::Bold, "**"), (Format::Underline, "__"), (Format::Strike, "~~"), (Format::Italic, "*")];
 
-/// A format of the detail text (`Format`).
+/// A format of the detail text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Bold,
@@ -54,7 +54,7 @@ impl Styles {
     }
 }
 
-/// A piece of the text in one style, without its markers (`Segment`).
+/// A piece of the text in one style, without its markers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Segment {
     pub text: String,
@@ -89,7 +89,7 @@ fn closing(line: &[char], from: usize, marker: &[char]) -> Option<usize> {
     None
 }
 
-/// A piece of the text in one style at byte `from` of the whole text (`Piece`); `marker` for the markers themselves,
+/// A piece of the text in one style at byte `from` of the whole text; `marker` for the markers themselves,
 /// in the styles around them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {

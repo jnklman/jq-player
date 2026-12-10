@@ -130,7 +130,7 @@ pub fn targets_mut(kind: &mut CueKind) -> Option<&mut Targets> {
     }
 }
 
-/// Whether a control cue of `kind` can act on `cue` (`targetable`): start/stop and pause on any cue, loop exits on
+/// Whether a control cue of `kind` can act on `cue`: start/stop and pause on any cue, loop exits on
 /// sound cues and groups, the others on sound, playlist and group cues.
 pub fn targetable(kind: ControlKind, cue: &Cue) -> bool {
     match kind {
@@ -184,7 +184,7 @@ pub fn target_mode(targets: &Targets) -> TargetMode {
     }
 }
 
-/// The targets a newly chosen mode starts with: no cues yet, or the first output (`first_output`, "main" without one).
+/// The targets a newly chosen mode starts with: no cues yet, or the first output ("main" without one).
 pub fn targets_for(mode: TargetMode, first_output: Option<&str>) -> Targets {
     match mode {
         TargetMode::Previous => Targets::Previous(PreviousKeyword::Previous),
@@ -212,7 +212,7 @@ pub enum PositionKind {
     PreviousMark,
 }
 
-/// Every [`PositionKind`] with its name (`optionsOf(positionLabels)`).
+/// Every [`PositionKind`] with its name.
 pub fn position_choices() -> Vec<Choice<PositionKind>> {
     vec![
         Choice::new(PositionKind::Absolute, t!("position.absolute")),
@@ -223,7 +223,7 @@ pub fn position_choices() -> Vec<Choice<PositionKind>> {
     ]
 }
 
-/// The kind of a jump (`to.to`).
+/// The kind of a jump.
 pub fn position_kind(to: PositionTo) -> PositionKind {
     match to {
         PositionTo::Absolute { .. } => PositionKind::Absolute,

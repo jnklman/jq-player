@@ -22,7 +22,7 @@ use crate::model::ShowModel;
 use crate::pick::{self, Filter, Pick};
 use crate::store::Store;
 
-/// A missing file (`MissingMediaFile`): its stored path and the cues using it, each named once.
+/// A missing file: its stored path and the cues using it, each named once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingFile {
     pub path: String,
@@ -84,7 +84,7 @@ pub fn can_change_folder(store: &Store) -> bool {
         && state.gaps.is_empty()
 }
 
-/// The files being copied in, overall: how many and their mean progress in percent (`copying`).
+/// The files being copied in, overall: how many and their mean progress in percent.
 pub fn copying(store: &Store) -> Option<(usize, u32)> {
     let imports = &store.state.imports;
     if imports.is_empty() {
@@ -191,7 +191,7 @@ pub fn decide(
     }
 }
 
-/// The extensions the file picker offers for audio (`AUDIO`).
+/// The extensions the file picker offers for audio.
 pub const AUDIO: &[&str] = &[
     "wav", "w64", "flac", "mp3", "mp2", "ogg", "oga", "opus", "m4a", "aac", "aif", "aiff", "caf", "mp4",
     "mov",

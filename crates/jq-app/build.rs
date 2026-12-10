@@ -1,7 +1,8 @@
 //! Reads the UI's text catalogs (`locales/{en,de}.txt`) into Rust. One `key = text` per line; `#` starts a comment
 //! line; `\n` in a text is a line break; `{name}` is filled in from an argument, and a text with plural forms has the
 //! keys `key.one` and `key.other`. English is authoritative: German must have every key of it, with the same
-//! placeholders, and no other; no key may come twice, and a `.one` form needs its `.other`. Writes `$OUT_DIR/catalogs.rs` with one `&[(&str, &str)]` per language.
+//! placeholders, and no other; no key may come twice, and a `.one` form needs its `.other`. Writes
+//! `$OUT_DIR/catalogs.rs` with one `&[(&str, &str)]` per language.
 //!
 //! The web remote's page takes the texts it uses from the same files (`remote/scripts/catalogs.mjs`).
 //!

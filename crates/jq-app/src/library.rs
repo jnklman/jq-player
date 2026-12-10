@@ -26,7 +26,7 @@ pub fn lang() -> &'static str {
     jq_i18n::language().code()
 }
 
-/// `text` in the current language, else English, else its first language; "" if it has none (`localized`).
+/// `text` in the current language, else English, else its first language; "" if it has none.
 pub fn localized(text: &Text) -> String {
     text.get(lang()).to_owned()
 }
@@ -66,7 +66,7 @@ pub fn preset_title(preset: &Preset, values: &Values) -> String {
     if filled.0.is_empty() { localized(&preset.title) } else { filled.get(lang()).to_owned() }
 }
 
-/// A preset's title with its default values filled in, in `lang` (`presetTitle(preset, undefined, lang)`); the
+/// A preset's title with its default values filled in, in `lang`; the
 /// title as written in `lang` where it cannot be filled in.
 pub fn preset_title_in(preset: &Preset, lang: &str) -> String {
     let filled = jq_library::title_text(preset, &param_values(preset, &Values::new()));
@@ -100,7 +100,7 @@ pub fn problem_text(problem: &ParamProblem) -> String {
     }
 }
 
-/// A preset of a library (`PresetEntry`), by its place in the library.
+/// A preset of a library, by its place in the library.
 #[derive(Clone)]
 pub struct Entry {
     pub library: Arc<Library>,
@@ -132,7 +132,7 @@ impl Entry {
             .unwrap_or_default()
     }
 
-    /// The preset's cue type (`preset.cue.type`).
+    /// The preset's cue type.
     pub fn cue_type(&self) -> &str {
         self.preset().cue.get("type").and_then(|kind| kind.as_str()).unwrap_or_default()
     }
@@ -182,7 +182,7 @@ fn base_letter(c: char) -> char {
     LETTERS.iter().find(|(accented, _)| accented.contains(c)).map_or(c, |&(_, base)| base)
 }
 
-/// Lower case, without accents, so "Lautstarke" finds "Lautstärke" (`normalize`). Combining marks are dropped.
+/// Lower case, without accents, so "Lautstarke" finds "Lautstärke". Combining marks are dropped.
 pub fn normalize(text: &str) -> String {
     text.chars()
         .flat_map(char::to_lowercase)
@@ -214,7 +214,7 @@ fn search_text(entry: &Entry, lang: &str) -> String {
     normalize(&parts.join(" "))
 }
 
-/// The entries every word of `query` is found in; all with an empty query (`search`).
+/// The entries every word of `query` is found in; all with an empty query.
 pub fn search(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     let query = normalize(query);
     let words: Vec<&str> = query.split_whitespace().collect();
@@ -355,7 +355,7 @@ pub fn open_library_folder(store: &Entity<Store>, cx: &mut App) {
     }
 }
 
-/// Asks whether to remove an installed library (by id, or a file that cannot be read by its name) and removes it a
+/// Asks whether to remove an installed library (by id, or a file that cannot be read by its name) and removes it; a
 /// refusal is an error notice.
 pub fn remove_library(store: &Entity<Store>, summary: &LibrarySummary, cx: &mut App) {
     let name = if summary.id.is_some() { localized(&summary.name) } else { summary.file.clone() };

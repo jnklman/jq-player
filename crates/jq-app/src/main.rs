@@ -229,7 +229,7 @@ impl Root {
 }
 
 impl Root {
-    /// What a second start handed over (`second_instance`): a library file is shown to be installed, the window comes
+    /// What a second start handed over: a library file is shown to be installed, the window comes
     /// to the front, a show file is opened in place of the open show (asking first as opening does).
     fn forwarded(
         &mut self,
@@ -251,34 +251,24 @@ impl Root {
     }
 }
 
-/// Hands what a second start handed over to the main window ([`Root::forwarded`]).
-fn forward_to_main(forwarded: single_instance::Forwarded, cx: &mut App) {
-    let Some(main) = panel_windows::main_window(cx).and_then(|main| main.downcast::<gpui_kit::base::Root>())
-    else {
-        return;
-    };
+/// Calls `act` with the main window's view, while that window is open.
+fn with_main(cx: &mut App, act: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>)) {
+    let Some(main) = panel_windows::main_window(cx) else { return };
     let _ = main.update(cx, |root, window, cx| {
-        if let Ok(view) = root.view().clone().downcast::<Root>() {
-            view.update(cx, |view, cx| view.forwarded(forwarded, window, cx));
-        }
+        let Ok(root) = root.downcast::<gpui_kit::base::Root>() else { return };
+        let Ok(view) = root.read(cx).view().clone().downcast::<Root>() else { return };
+        view.update(cx, |view, cx| act(view, window, cx));
     });
 }
 
 /// Runs a key that belongs to the main window, pressed in another window: the main window comes to the front for the
 /// ones that pick a file.
 pub fn run_in_main(key: Key, cx: &mut App) {
-    let Some(main) = panel_windows::main_window(cx).and_then(|main| main.downcast::<gpui_kit::base::Root>())
-    else {
-        return;
-    };
-    let _ = main.update(cx, |root, window, cx| {
-        let Ok(view) = root.view().clone().downcast::<Root>() else {
-            return;
-        };
+    with_main(cx, |view, window, cx| {
         if key != Key::Save {
             window.activate_window();
         }
-        view.update(cx, |view, cx| view.main_key(key, window, cx));
+        view.main_key(key, window, cx);
     });
 }
 
@@ -334,8 +324,8 @@ fn main() {
         }
     };
     let cwd = std::env::current_dir().unwrap_or_default();
-    let started = bridge::start(jq_backend::startup::show_arg(std::env::args().skip(1), &cwd));
-    let library = jq_backend::startup::library_arg(std::env::args().skip(1), &cwd);
+    let started = bridge::start(jq_backend::startup::show_arg(std::env::args_os().skip(1), &cwd));
+    let library = jq_backend::startup::library_arg(std::env::args_os().skip(1), &cwd);
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         // Windows: the AppUserModelID the installers give the shortcuts, so the taskbar groups them with the window.
         cx.set_app_identity(APP_ID, "jQ Player");
@@ -389,7 +379,7 @@ fn main() {
             // Later starts, once the window is there to take them.
             if let Some(forwards) = forwards {
                 while let Ok(forwarded) = forwards.recv().await {
-                    cx.update(|cx| forward_to_main(forwarded, cx));
+                    cx.update(|cx| with_main(cx, |view, window, cx| view.forwarded(forwarded, window, cx)));
                 }
             }
         })

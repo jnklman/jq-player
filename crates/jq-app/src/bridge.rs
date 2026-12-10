@@ -85,7 +85,7 @@ pub struct Started {
     pub registry: remote::Registry,
     /// The settings and autosave writes, flushed before the program ends.
     pub writer: Writer,
-    /// The last show, for the start screen to offer (`startup_show`).
+    /// The last show, for the start screen to offer.
     pub offer: Option<PathBuf>,
     /// The cue libraries, shared with the show thread.
     pub libraries: Arc<Libraries>,

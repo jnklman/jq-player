@@ -40,7 +40,7 @@ impl ShowModel {
         if self.view.settings.show_mode { Mode::Show } else { Mode::Edit }
     }
 
-    /// The main list (`cues()`): groups' cues are inside their group.
+    /// The main list: groups' cues are inside their group.
     pub fn cues(&self) -> &[Cue] {
         &self.view.show.cues
     }

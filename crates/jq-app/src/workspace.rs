@@ -22,25 +22,26 @@ use gpui_kit::{
 };
 
 use crate::i18n::t;
-use crate::layout::{DOCK_SIZE, Direction, DropZone, Edge, Node, docked, moved};
+use crate::layout::{DOCK_SIZE, Direction, DropZone, Edge, Mode, Node, docked, moved};
 use crate::panels::PanelId;
 use crate::panes::{FitHeights, HANDLE, KEY_STEP, adjusted, min_shares, min_size, room, validated};
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
 use crate::widgets::{colour_transition, eased, keyboard_input, primary};
 
-/// Pointer travel (px) before a press on a title counts as a drag (`THRESHOLD`).
+/// Pointer travel (px) before a press on a title counts as a drag.
 const THRESHOLD: f32 = 6.0;
-/// How far (px) the edge zones reach from the margin into the panels (`EDGE_REACH`).
+/// How far (px) the edge zones reach from the margin into the panels.
 const EDGE_REACH: f32 = 12.0;
 /// The key context of a divider: reached with Tab, it keeps the arrow keys, Home and End.
 pub const DIVIDER_CONTEXT: &str = "Divider";
 
-/// What the panels' frames need of the workspace: whether the layout is being edited, how a title starts moving its
-/// panel, and the heights the panels that keep their content's height reported. Absent outside the main window (tests,
-/// a panel drawn elsewhere): nothing is movable. How a press on a title starts moving its panel.
+/// How a press on a title starts moving its panel.
 type StartMove = Rc<dyn Fn(PanelId, Point<Pixels>, &mut Window, &mut App)>;
 
+/// What the panels' frames need of the workspace: whether the layout is being edited, how a title starts moving its
+/// panel, and the heights the panels that keep their content's height reported. Absent outside the main window (tests,
+/// a panel drawn elsewhere): nothing is movable.
 #[derive(Default)]
 pub struct Arrange {
     editing: bool,
@@ -50,7 +51,7 @@ pub struct Arrange {
 
 impl Global for Arrange {}
 
-/// Whether the layout is being edited (`layout.editing`; not saved).
+/// Whether the layout is being edited (not saved).
 pub fn editing(cx: &App) -> bool {
     cx.try_global::<Arrange>().is_some_and(|arrange| arrange.editing)
 }
@@ -99,9 +100,9 @@ pub enum Drop {
 /// Where the parts of the workspace were drawn last.
 #[derive(Default)]
 struct Rects {
-    /// The workspace with its margin (`main`).
+    /// The workspace with its margin.
     outer: Bounds<Pixels>,
-    /// The panels inside the margin (`area`).
+    /// The panels inside the margin.
     area: Bounds<Pixels>,
     panels: HashMap<PanelId, Bounds<Pixels>>,
     /// Each split by its path, with the direction it ran.
@@ -190,7 +191,7 @@ fn nearest(distances: [(Edge, f32); 4]) -> (Edge, f32) {
         .fold((Edge::Left, f32::INFINITY), |best, next| if next.1 < best.1 { next } else { best })
 }
 
-/// Where panel `dragged` would land with the pointer at `at` (`aim`): near the margin of the workspace (`outer`,
+/// Where panel `dragged` would land with the pointer at `at`: near the margin of the workspace (`outer`,
 /// with the panels in `area`) docked at that edge; on another panel in its outer third beside it on the nearest
 /// side, else in its place.
 pub fn aim(
@@ -225,7 +226,7 @@ pub fn aim(
     Some(Drop::Panel { target, zone, rect })
 }
 
-/// The part of `rect` the dragged panel would take: `share` of it at `edge`, all of it in the middle (`preview`).
+/// The part of `rect` the dragged panel would take: `share` of it at `edge`, all of it in the middle.
 pub fn preview(rect: Bounds<Pixels>, edge: Option<Edge>, share: f32) -> Bounds<Pixels> {
     let Bounds { origin, size: whole } = rect;
     let (width, height) = (whole.width * share, whole.height * share);
@@ -260,6 +261,8 @@ pub struct Workspace {
     /// The dividers' focus handles, by split path and the pane before them.
     dividers: HashMap<(Vec<usize>, usize), FocusHandle>,
     gesture: Option<Gesture>,
+    /// The mode whose layout is shown; none without a show.
+    mode: Option<Mode>,
     /// The divider under the pointer.
     hovered: Option<(Vec<usize>, usize)>,
     _subscriptions: Vec<Subscription>,
@@ -274,7 +277,15 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| this.press_title(id, at, cx));
         }));
         let subscriptions = vec![
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&store, |this, store, cx| {
+                let mode = store.read(cx).show.as_ref().map(|show| show.mode());
+                if this.mode != mode {
+                    this.mode = mode;
+                    // The other mode has a layout of its own, where what is dragged may not be or be elsewhere.
+                    this.gesture = None;
+                }
+                cx.notify();
+            }),
             cx.observe_global::<Arrange>(|_, cx| cx.notify()),
             // The window lost the focus (Alt+Tab): no release comes, so the drag ends here, dropping nothing.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -284,6 +295,7 @@ impl Workspace {
             }),
         ];
         Self {
+            mode: store.read(cx).show.as_ref().map(|show| show.mode()),
             store,
             panels,
             rects: Rc::default(),
@@ -341,7 +353,7 @@ impl Workspace {
     }
 
     /// The arrow keys move a divider reached with Tab by [`KEY_STEP`] (with Shift all the way), Home and End all the
-    /// way to one side (paneforge's keys).
+    /// way to one side.
     fn divider_key(
         &mut self,
         path: &[usize],
@@ -526,7 +538,7 @@ impl Workspace {
             (true, _, _) => rgb(color::PRIMARY),
             (false, true, _) => rgb(color::RING),
             (false, false, true) => rgb(color::LINE_STRONG),
-            // Transparent: the colour fades in and out, as the browser mixes from `transparent`.
+            // Transparent: the colour fades in and out.
             _ => Rgba { a: 0.0, ..rgb(color::LINE_STRONG) },
         };
         let id = ElementId::Name(name.into());
@@ -743,7 +755,8 @@ impl Render for Workspace {
                     let mut rects = rects.borrow_mut();
                     rects.outer = bounds;
                     if rects.refresh {
-                        window.refresh();
+                        // Asked for from outside the drawing: `Window::refresh` while drawing does nothing.
+                        window.on_next_frame(|window, _| window.refresh());
                     }
                 },
                 |_, _, _, _| {},
@@ -770,10 +783,71 @@ fn collect_dividers(node: &Node, path: &mut Vec<usize>, found: &mut impl FnMut((
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::bounds;
+    use gpui_kit::{TestAppContext, VisualTestContext, WindowHandle, bounds};
 
     use super::*;
-    use crate::layout::{Mode, default_layout};
+    use crate::layout::{Placement, default_layout};
+    use crate::model::{ShowModel, View};
+
+    fn show(mode: Mode) -> Option<ShowModel> {
+        let mut view = View::default();
+        view.settings.show_mode = mode == Mode::Show;
+        Some(ShowModel::new(view))
+    }
+
+    /// A workspace alone in its window, with a show in edit mode.
+    fn open(cx: &mut TestAppContext) -> (WindowHandle<Workspace>, Entity<Store>) {
+        crate::theme::init_test(cx);
+        // Its queue is gone: what it sends goes nowhere.
+        let (tx, _) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), show(Mode::Edit)));
+        let window = cx.add_window(|window, cx| Workspace::new(store.clone(), window, cx));
+        (window, store)
+    }
+
+    /// A window drawn at a new size is drawn again by itself, with the least shares for that size.
+    #[gpui_kit::test]
+    fn a_new_size_is_drawn_again(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let (window, _store) = open(cx);
+        let frame = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.simulate_next_frame(cx)
+            })
+            .unwrap()
+        };
+        assert!((0..10).any(|_| frame(cx) == 0), "it settles");
+        VisualTestContext::from_window(window.into(), cx).simulate_resize(size(px(700.0), px(500.0)));
+        assert!(frame(cx) > 0, "another frame is asked for");
+    }
+
+    /// Show mode switched while a panel is dragged (from the remote, say): the other mode's layout stays as it is.
+    #[gpui_kit::test]
+    fn switching_the_mode_ends_a_drag(cx: &mut TestAppContext) {
+        let (window, store) = open(cx);
+        window
+            .update(cx, |workspace, _, _| {
+                workspace.gesture = Some(Gesture::Move(Moving {
+                    panel: PanelId::Inspector,
+                    from: at(0.0, 0.0),
+                    at: at(50.0, 50.0),
+                    started: true,
+                    drop: Some(Drop::Edge { edge: Edge::Left, rect: rect(0.0, 0.0, 100.0, 100.0) }),
+                }));
+            })
+            .unwrap();
+        store.update(cx, |store, cx| {
+            store.set_show(show(Mode::Show), cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        window.update(cx, |workspace, _, cx| workspace.released(cx)).unwrap();
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.layout.placement(PanelId::Inspector), Placement::Hidden);
+            assert_eq!(store.layout.root, default_layout(Mode::Show).root);
+        });
+    }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         bounds(point(px(x), px(y)), size(px(w), px(h)))

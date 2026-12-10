@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use gpui_kit::{App, AsyncApp, Entity, Task, Window};
+use gpui_kit::{App, AsyncApp, Entity, FutureExt, Task, Window};
 use jq_backend::backend::{CloseCheck, Request};
 use jq_backend::error::{AppError, Error};
 use jq_backend::save_as::save_as;
@@ -24,7 +24,7 @@ use crate::pick::{self, Filter, Pick};
 use crate::store::Store;
 use crate::widgets::commit_typing;
 
-/// How long the show thread has to say what closing would interrupt.
+/// How long the show thread has to say what closing would interrupt, and to answer what quitting still asks of it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the writes still queued may take on quitting.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,7 +41,7 @@ pub enum LeaveKind {
 /// Leaves, saving first if asked (`true`); a failure keeps the show open, and leaving can be tried again.
 pub type Proceed = Rc<dyn Fn(bool, &mut App) -> Task<Result<(), Error>>>;
 
-/// A pending question before the show is closed or replaced (`Leaving`).
+/// A pending question before the show is closed or replaced.
 pub struct Leaving {
     pub kind: LeaveKind,
     pub check: CloseCheck,
@@ -93,7 +93,7 @@ fn store_shows_dir(store: &Entity<Store>, cx: &App) -> Option<PathBuf> {
     store.read(cx).show.as_ref().and_then(|show| shows_dir(&show.view.path))
 }
 
-/// Runs `task` unless another one is under way (`exclusive`), so a slow load cannot be started twice. What is typed
+/// Runs `task` unless another one is under way, so a slow load cannot be started twice. What is typed
 /// in a field is sent first, so it is saved or asked about like any change.
 fn exclusive(
     store: &Entity<Store>,
@@ -251,7 +251,7 @@ pub fn save_show_as(
     });
 }
 
-/// Closing the window or "Quit": asks first where that would interrupt something (`close_requested`), else ends the
+/// Closing the window or "Quit": asks first where that would interrupt something, else ends the
 /// program. One question at a time, however often it is asked for.
 pub fn quit(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     if store.read(cx).quitting {
@@ -272,7 +272,8 @@ pub fn quit(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// Saves (only quitting if that works) or drops the autosave, then ends the program (`confirm_close`).
+/// Saves (only quitting if that works) or drops the autosave, then ends the program. A show thread that does not answer
+/// in time does not keep the program open: the autosave is then offered on the next start.
 fn quit_proceed(store: Entity<Store>) -> Proceed {
     Rc::new(move |save, cx| {
         let saved = save.then(|| store.read(cx).request(Request::Save, cx));
@@ -283,7 +284,10 @@ fn quit_proceed(store: Entity<Store>) -> Proceed {
                 answered(saved.await)?;
             }
             if let Some(discarded) = discarded {
-                answered(discarded.await)?;
+                let executor = cx.background_executor().clone();
+                if let Ok(discarded) = discarded.with_timeout(CHECK_TIMEOUT, &executor).await {
+                    answered(discarded)?;
+                }
             }
             exit(&store, cx).await;
             Ok(())
@@ -291,13 +295,19 @@ fn quit_proceed(store: Entity<Store>) -> Proceed {
     })
 }
 
-/// Ends the program once the settings and autosave writes still queued are on disk. If the disk does not respond
-/// within [`FLUSH_TIMEOUT`], the operator decides (`flush_writes`): wait longer (also Esc) or quit and possibly lose
-/// them.
-async fn exit(store: &Entity<Store>, cx: &mut AsyncApp) {
-    // A resize still waiting to be stored goes first, into the writes flushed below.
-    store.update(cx, |store, cx| store.flush_layout(cx)).await;
+/// Queues what still waits to be stored before the program ends: a resize of the layout and the main window's place.
+/// A show thread that does not answer in time loses the resize.
+pub async fn queue_pending(store: &Entity<Store>, cx: &mut AsyncApp) {
+    let layout = store.update(cx, |store, cx| store.flush_layout(cx));
+    let executor = cx.background_executor().clone();
+    let _ = layout.with_timeout(CHECK_TIMEOUT, &executor).await;
     cx.update(crate::main_window::flush);
+}
+
+/// Ends the program once the settings and autosave writes still queued are on disk. If the disk does not respond
+/// within [`FLUSH_TIMEOUT`], the operator decides: wait longer (also Esc) or quit and possibly lose them.
+async fn exit(store: &Entity<Store>, cx: &mut AsyncApp) {
+    queue_pending(store, cx).await;
     if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
         loop {
             let writer = writer.clone();

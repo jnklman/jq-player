@@ -43,7 +43,7 @@ pub fn copy(store: &mut Store, cx: &mut Context<Store>) {
     }
 }
 
-/// Cuts (`cut`) or deletes the selection; the cue taking the first one's place is selected.
+/// Cuts or deletes the selection; the cue taking the first one's place is selected.
 pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     let ids = store.selected();
     let Some(&first) = ids.first() else {
@@ -195,7 +195,7 @@ pub fn unlink_cues(store: &mut Store, ids: Vec<CueId>, cx: &mut Context<Store>) 
     }
 }
 
-/// Writes changed cues as one undo step (`edit({ op: 'update_cues' })`); `refused` runs if the backend refuses.
+/// Writes changed cues as one undo step; `refused` runs if the backend refuses.
 pub fn update_cues(
     store: &mut Store,
     cues: Vec<Cue>,
@@ -269,7 +269,7 @@ pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     );
 }
 
-/// What the toolbar's add buttons and menu add (`AddItem` without the ones that pick files or open a dialog).
+/// What the toolbar's add buttons and menu add (without the ones that pick files or open a dialog).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add {
     Control(ControlKind),
@@ -298,7 +298,7 @@ pub fn add_at(store: &mut Store, what: Add, index: Option<usize>, cx: &mut Conte
     }
 }
 
-/// Where a new cue goes (`Place`): at `index` (`None`: the end) of the main list, or of the group `group`.
+/// Where a new cue goes: at `index` (`None`: the end) of the main list, or of the group `group`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub index: Option<usize>,

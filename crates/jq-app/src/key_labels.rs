@@ -187,8 +187,8 @@ mod platform {
 mod tests {
     use super::*;
 
-    #[test]
     /// One process-wide table: only a key no other test names.
+    #[test]
     fn a_layout_replaces_what_was_known() {
         let layout = || HashMap::from([("IntlBackslash".to_owned(), "<".to_owned())]);
         assert!(replace(layout()));

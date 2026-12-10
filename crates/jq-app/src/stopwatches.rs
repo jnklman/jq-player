@@ -14,7 +14,7 @@ pub const MAX_COUNTDOWN: f64 = 360_000.0;
 /// Start time of a new countdown: 15 minutes, an interval.
 pub const DEFAULT_COUNTDOWN: f64 = 900.0;
 
-/// `WatchView`: a stopwatch as the header and the panel show it.
+/// A stopwatch as the header and the panel show it.
 #[derive(Debug, PartialEq)]
 pub struct Watch {
     pub id: String,
@@ -51,7 +51,7 @@ pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
         .collect()
 }
 
-/// Starts, stops, restarts or resets a stopwatch (`api.stopwatch`), fire and forget.
+/// Starts, stops, restarts or resets a stopwatch, fire and forget.
 pub fn act(store: &Store, id: &str, action: StopwatchAction) {
     store.post(Request::Stopwatch(id.to_owned(), action));
 }

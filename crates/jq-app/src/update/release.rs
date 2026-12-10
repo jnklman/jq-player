@@ -34,7 +34,7 @@ pub struct Release {
 }
 
 /// The release `json` offers if it is newer than `current`: the file of the first of `targets` it has. A newer
-/// release without a file for this copy is an error (`update_no_download`), not "up to date".
+/// release without a file for this copy is an error, not "up to date".
 pub fn newer(json: &str, current: &str, targets: &[String]) -> Result<Option<Release>, Detail> {
     let manifest: Manifest = serde_json::from_str(json).map_err(|e| Detail::text(e.to_string()))?;
     let parse = |version: &str| {

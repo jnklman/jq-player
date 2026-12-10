@@ -105,9 +105,15 @@ mod system {
     use gpui_kit::{App, Task, Window};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    use super::{Pick, patterns};
+    use super::{Filter, Pick, patterns};
 
-    /// Our window as the portal knows it (this frontend runs on X11, also under Wayland).
+    fn portal_filter(filter: &Filter) -> FileFilter {
+        patterns(filter.extensions)
+            .iter()
+            .fold(FileFilter::new(&filter.name), |all, extension| all.glob(&format!("*.{extension}")))
+    }
+
+    /// Our window as the portal knows it; none on Wayland, where it would take the surface's exported handle.
     fn identifier(window: &Window) -> Option<WindowIdentifier> {
         // `Window` has a `window_handle` of its own (GPUI's handle), so the trait's is named.
         match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -132,8 +138,7 @@ mod system {
             .multiple(multiple)
             .directory(directory);
         if let Some(filter) = &pick.filter {
-            let globs = patterns(filter.extensions).into_iter().map(|extension| format!("*.{extension}"));
-            request = request.filter(globs.fold(FileFilter::new(&filter.name), |all, glob| all.glob(&glob)));
+            request = request.filter(portal_filter(filter));
         }
         let start = pick.start().map(PathBuf::from);
         cx.spawn(async move |_| {
@@ -163,11 +168,14 @@ mod system {
         window: &Window,
         cx: &mut App,
     ) -> Task<Result<Option<PathBuf>, String>> {
-        let request = SaveFileRequest::default()
+        let mut request = SaveFileRequest::default()
             .identifier(identifier(window))
             .modal(true)
             .title(pick.title.as_deref())
             .current_name(name.as_str());
+        if let Some(filter) = &pick.filter {
+            request = request.filter(portal_filter(filter));
+        }
         let start = pick.start().map(PathBuf::from);
         cx.spawn(async move |_| {
             let request = match start {
@@ -234,6 +242,9 @@ mod system {
         let mut dialog = AsyncFileDialog::new().set_parent(window).set_file_name(name);
         if let Some(title) = &pick.title {
             dialog = dialog.set_title(title);
+        }
+        if let Some(filter) = &pick.filter {
+            dialog = dialog.add_filter(&filter.name, &patterns(filter.extensions));
         }
         if let Some(start) = pick.start() {
             dialog = dialog.set_directory(start);

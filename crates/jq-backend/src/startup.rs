@@ -81,18 +81,22 @@ pub fn open(
 }
 
 /// The show file among the command-line arguments (opened from the file manager), relative to `cwd`.
-pub fn show_arg(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<PathBuf> {
+pub fn show_arg(args: impl IntoIterator<Item = impl Into<PathBuf>>, cwd: &Path) -> Option<PathBuf> {
     arg_with(args, cwd, jq_show::SHOW_FILE_EXTENSION)
 }
 
 /// The same for a cue library file.
-pub fn library_arg(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<PathBuf> {
+pub fn library_arg(args: impl IntoIterator<Item = impl Into<PathBuf>>, cwd: &Path) -> Option<PathBuf> {
     arg_with(args, cwd, jq_library::EXTENSION)
 }
 
-fn arg_with(args: impl IntoIterator<Item = String>, cwd: &Path, extension: &str) -> Option<PathBuf> {
+fn arg_with(
+    args: impl IntoIterator<Item = impl Into<PathBuf>>,
+    cwd: &Path,
+    extension: &str,
+) -> Option<PathBuf> {
     args.into_iter()
-        .map(PathBuf::from)
+        .map(Into::into)
         .find(|path| path.extension().is_some_and(|ext| ext == extension))
         .map(|path| cwd.join(path))
 }

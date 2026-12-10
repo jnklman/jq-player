@@ -36,7 +36,7 @@ fn is_host_id(device: &str) -> bool {
     })
 }
 
-/// The devices listed for the draft's host (`AudioSetup` without its loading, which the menu does).
+/// The devices listed for the draft's host (the menu loads them).
 #[derive(Clone, Debug, Default)]
 pub struct AudioSetup {
     pub devices: Option<AudioDevices>,

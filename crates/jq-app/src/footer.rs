@@ -25,7 +25,7 @@ impl Footer {
         Self { store }
     }
 
-    /// The folder's name, which opens the menu (`Popover.Trigger`).
+    /// The folder's name, which opens the menu.
     fn folder(&self, root: SharedString, foreground: u32) -> impl IntoElement {
         let store = self.store.clone();
         let name = t!("footer.media_folder_named", name = root);
@@ -68,7 +68,7 @@ impl Footer {
             })
     }
 
-    /// The `link` button after the status (`variant="link"`), opening the relink dialog.
+    /// The link button after the status, opening the relink dialog.
     fn relink(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let group: SharedString = "relink".into();
         let label = t!("footer.relink");

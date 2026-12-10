@@ -32,7 +32,7 @@ pub fn plain_number(value: f64) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
-    // 12 significant digits, as `toPrecision(12)`, then the shortest form of that.
+    // 12 significant digits, then the shortest form of that.
     let magnitude = value.abs().log10().floor() as i32;
     let decimals = (11 - magnitude).max(0) as usize;
     let rounded: f64 = format!("{value:.decimals$}").parse().unwrap_or(value);

@@ -9,6 +9,7 @@ use gpui_kit::{
 use jq_show::{LevelLimits, Numbering, OthersAction, OthersEffect, OthersScope, ShowPreset};
 
 use crate::i18n::t;
+use crate::options::others_choices;
 use crate::theme::{color, font as fonts, space};
 use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, tracked};
 
@@ -148,11 +149,6 @@ impl SettingsFields {
         cx: &Context<V>,
     ) -> Div {
         let others = settings.others;
-        let effects = vec![
-            Choice::new(OthersAction::None, t!("others.none")),
-            Choice::new(OthersAction::FadeStop, t!("others.fade_stop")),
-            Choice::new(OthersAction::Duck, t!("others.duck")),
-        ];
         let scopes = vec![
             Choice::new(OthersScope::All, t!("options.others_scope.all")),
             Choice::new(OthersScope::Output, t!("options.others_scope.output")),
@@ -160,7 +156,7 @@ impl SettingsFields {
         let (set_effect, set_scope) = (cx.entity().downgrade(), cx.entity().downgrade());
         let effect = select(
             "others",
-            effects,
+            others_choices(),
             &others.effect,
             locked,
             t!("showmenu.other_cues"),

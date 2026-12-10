@@ -89,7 +89,7 @@ pub fn lost(store: &Store, window: &Window, cx: &App) -> bool {
 
 /// What goes over the window while the focus is lost: the red edge (4 px in `stop`, inside the window, rounded as
 /// Windows 11 rounds the window, square while maximized and elsewhere, where the window has square corners) and, in the
-/// main window (`warning`), the box at the bottom.
+/// main window, the box at the bottom.
 pub fn layer(warning: bool, window: &Window) -> AnyElement {
     let corner = if cfg!(windows) && !window.is_maximized() { px(8.0) } else { px(0.0) };
     let edge = div().absolute().inset_0().rounded(corner).border(px(4.0)).border_color(rgb(color::STOP));

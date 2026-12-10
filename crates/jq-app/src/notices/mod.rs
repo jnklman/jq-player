@@ -18,10 +18,10 @@ pub use text::{notice_key, notice_text};
 
 use crate::errors::error_text;
 
-/// How long a warning stays (`setTimeout(…, 8000)`).
+/// How long a warning stays.
 pub const WARNING_TIME: Duration = Duration::from_secs(8);
 
-/// How many notices are shown at once: the newest one and four before it (`slice(-4)`).
+/// How many notices are shown at once: the newest one and four before it.
 const SHOWN: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,12 +45,12 @@ pub enum Message {
     Notice(Notice),
     /// A command's rejection.
     Error(Error),
-    /// A warning or error of the UI's own (`notify({ level, message })`), by the key of its text and the values
+    /// A warning or error of the UI's own, by the key of its text and the values
     /// filled into it.
     Text(&'static str, Vec<(&'static str, String)>),
 }
 
-/// A notice on screen (`ShownNotice`).
+/// A notice on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub id: u64,
@@ -89,7 +89,7 @@ impl Shelf {
         &self.shown
     }
 
-    /// Shows a notice in place of one with the same key (`notify`); the id it got.
+    /// Shows a notice in place of one with the same key; the id it got.
     pub fn notify(&mut self, notice: Notice) -> u64 {
         let level = match notice.level() {
             jq_core::Level::Warning => Level::Warning,
@@ -134,7 +134,7 @@ impl Shelf {
         self.show(level, format!("text:{key}:{id}"), Message::Text(key, args))
     }
 
-    /// Shows the rejection of a command (`attempt`'s `show`); the same one again takes its place.
+    /// Shows the rejection of a command; the same one again takes its place.
     pub fn fail(&mut self, error: Error) -> u64 {
         self.show(Level::Error, format!("error:{error:?}"), Message::Error(error))
     }

@@ -141,11 +141,11 @@ pub struct Situation<'a> {
     pub in_dialog: bool,
     /// The topmost dialog steps through its draft with undo and redo.
     pub dialog_undo: bool,
-    /// The topmost dialog takes Space for its player (`ui.waveformOpen`).
+    /// The topmost dialog takes Space for its player.
     pub player: bool,
 }
 
-/// The step actions, which repeat while their key is held (`REPEATING`).
+/// The step actions, which repeat while their key is held.
 fn repeating(action: ControlAction) -> bool {
     use ControlAction as C;
     matches!(action, C::VolumeUp | C::VolumeDown | C::PanLeft | C::PanRight | C::RateUp | C::RateDown)

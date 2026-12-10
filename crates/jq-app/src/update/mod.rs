@@ -29,7 +29,7 @@ const STARTUP_DELAY: Duration = Duration::from_secs(10);
 /// How long queued settings and autosave writes may take before installing.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What the About dialog shows (`UpdateState`).
+/// What the About dialog shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpdateState {
     Idle,
@@ -105,7 +105,7 @@ async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     rx.recv().await.ok()
 }
 
-/// Looks for a newer release (`check_update`); the About dialog shows the outcome. The release found, if any.
+/// Looks for a newer release; the About dialog shows the outcome. The release found, if any.
 pub fn check(cx: &mut App) -> gpui_kit::Task<Option<String>> {
     let updater = Updater::global(cx);
     if updater.read(cx).busy() {
@@ -191,14 +191,17 @@ fn installable() -> Result<bundle::Bundle, Error> {
     bundle::current().ok_or_else(|| AppError::UpdateNotBundled.into())
 }
 
-/// Downloads and installs the release the last check found, then the program ends and the new version starts
-/// (`install_update`). Checked before the download and again right before installing, since the download takes a
-/// while: the show, and that what is still queued is on disk.
+/// Downloads and installs the release the last check found, then the program ends and the new version starts.
+/// Checked before the download and again right before installing, since the download takes a while: the
+/// show, and that what is still queued is on disk.
 pub fn install(store: &Entity<Store>, cx: &mut App) {
     let updater = Updater::global(cx);
+    // A second click before the button went: the first one's run goes on.
+    if updater.read(cx).busy() {
+        return;
+    }
     let refused = match installable() {
         Err(error) => Some(error),
-        Ok(_) if updater.read(cx).busy() => Some(AppError::UpdateInstalling.into()),
         Ok(_) if updater.read(cx).pending.is_none() => Some(AppError::UpdateNonePending.into()),
         Ok(_) => None,
     };
@@ -261,6 +264,7 @@ async fn install_steps(
     // Meanwhile a cue may have started or show mode been locked.
     allows(cx.update(|cx| crate::shows::close_check(store, cx)).await)?;
     // The program ends for the installer: what is still queued goes to disk first.
+    crate::shows::queue_pending(store, cx).await;
     if let Some(writer) = store.read_with(cx, |store, _| store.writer()) {
         let flushed = cx.background_executor().spawn(async move { writer.flush(FLUSH_TIMEOUT) }).await;
         if !flushed {
@@ -334,5 +338,18 @@ mod tests {
         // A build of its own is refused before anything else.
         let UpdateState::Failed(error) = state else { panic!("{state:?}") };
         assert_eq!(error, AppError::UpdateNotBundled.into());
+    }
+
+    /// A second click on "Install and restart" leaves the first one's run alone.
+    #[gpui_kit::test]
+    fn installing_twice_goes_on_with_the_first(cx: &mut gpui_kit::TestAppContext) {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(jq_backend::channel::Backend::new(tx), None));
+        cx.update(|cx| {
+            let updater = Updater::global(cx);
+            updater.update(cx, |this, _| this.state = UpdateState::Installing(Some(40)));
+            install(&store, cx);
+            assert_eq!(updater.read(cx).state, UpdateState::Installing(Some(40)));
+        });
     }
 }

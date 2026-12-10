@@ -8,7 +8,6 @@ use gpui_kit::{App, Hsla, Pixels, px, rgb};
 
 /// The palette, as `0xrrggbb` (`rgb(color::PANEL)`); with alpha through [`alpha`]. The remote page's `styles.css` has
 /// the same colours under the same names, but for the window buttons'.
-#[allow(dead_code)]
 pub mod color {
     pub const CANVAS: u32 = 0x0e1013;
     pub const PANEL: u32 = 0x14171b;
@@ -80,7 +79,6 @@ pub mod color {
     pub const RING: u32 = PRIMARY;
 }
 
-#[allow(dead_code)]
 /// `color` at `opacity` (0–1), e.g. `alpha(color::PRIMARY, 0.15)`.
 pub fn alpha(color: u32, opacity: f32) -> Hsla {
     let mut color: Hsla = rgb(color).into();
@@ -115,7 +113,6 @@ pub fn over(color: u32, opacity: f32, under: u32) -> u32 {
 
 /// The sans and the monospaced font: bundled, so every machine draws them alike. The sans is Inter as jQ Sans, with the
 /// symbols it lacks that titles use ("──", shapes, arrows, …) baked in (`fonts/build.py`), so no system font fills in.
-#[allow(dead_code)]
 pub mod font {
     pub const SANS: &str = "jQ Sans";
     pub const MONO: &str = "JetBrains Mono";
@@ -181,7 +178,6 @@ pub mod shadow {
 }
 
 /// The text sizes (Tailwind's scale), with their line heights (`SM` = 14 px on 20 px).
-#[allow(dead_code)]
 pub mod text {
     use gpui_kit::{Pixels, px};
 
@@ -194,7 +190,6 @@ pub mod text {
     pub const XS: Size = Size { size: px(12.0), line: px(16.0) };
     pub const SM: Size = Size { size: px(14.0), line: px(20.0) };
     pub const BASE: Size = Size { size: px(16.0), line: px(24.0) };
-    pub const LG: Size = Size { size: px(18.0), line: px(28.0) };
     pub const XL: Size = Size { size: px(20.0), line: px(28.0) };
     pub const XL2: Size = Size { size: px(24.0), line: px(32.0) };
 
@@ -211,7 +206,6 @@ pub mod text {
 }
 
 /// The corner radii (Tailwind's scale: `MD` = 6 px).
-#[allow(dead_code)]
 pub mod radius {
     use gpui_kit::{Pixels, px};
 
@@ -220,7 +214,6 @@ pub mod radius {
     pub const MD: Pixels = px(6.0);
     pub const LG: Pixels = px(8.0);
     pub const XL: Pixels = px(12.0);
-    pub const XL2: Pixels = px(16.0);
     pub const FULL: Pixels = px(9999.0);
 }
 
@@ -258,8 +251,7 @@ pub fn load_fonts(cx: &mut App) {
 
 /// Maps the palette onto gpui-component's theme, so its components draw in the app's colours where a region uses them
 /// as they are; anything else a region sets on the component. Also the window's frame (gpui-component draws it, with a
-/// shadow and resize edges, as the window has no system one): 10 px corners and a 1 px `line_strong` edge; square while
-/// maximized.
+/// shadow and resize edges, as the window has no system one): square, with a 1 px `line_strong` edge.
 pub fn style_components(cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
 
@@ -335,7 +327,6 @@ mod tests {
 
     use super::*;
 
-    /// gpui-component draws in the app's fonts, on a 16 px rem.
     #[test]
     fn faded_colours_mix_with_what_is_under_them() {
         assert_eq!(over(0xffffff, 0.45, 0x000000), 0x737373);
@@ -343,6 +334,7 @@ mod tests {
         assert_eq!(over(0x3fd18f, 0.0, 0x16181d), 0x16181d);
     }
 
+    /// gpui-component draws in the app's fonts, on a 16 px rem.
     #[gpui_kit::test]
     fn components_use_the_bundled_fonts_on_tailwinds_rem(cx: &mut TestAppContext) {
         init_test(cx);

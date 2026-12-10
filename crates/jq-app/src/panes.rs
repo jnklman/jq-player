@@ -1,7 +1,6 @@
 //! The sizes of a split's panes: a stored share per pane (percent of the split), each held at its least share
 //! ([`min_shares`]: high enough for the panels that need a height of their own, wide enough for those with a least
-//! width, 8 % otherwise), the result shown ([`validated`]) and moved by a divider ([`adjusted`]). The rules are
-//! paneforge's, without collapsible panes.
+//! width, 8 % otherwise), the result shown ([`validated`]) and moved by a divider ([`adjusted`]).
 
 use std::collections::HashMap;
 
@@ -11,13 +10,13 @@ use crate::panels::PanelId;
 /// Thickness (px) of a divider between panes.
 pub const HANDLE: f32 = 16.0;
 
-/// Smallest pane, in percent of its split (`MIN_SIZE`).
+/// Smallest pane, in percent of its split.
 pub const MIN_SHARE: f64 = 8.0;
 
-/// What a divider moves by per arrow key (paneforge's default `keyboardResizeBy`), in percent.
+/// What a divider moves by per arrow key in percent.
 pub const KEY_STEP: f64 = 10.0;
 
-/// Shares closer than this count as equal (paneforge compares to ten decimals).
+/// Shares closer than this count as equal.
 const EPSILON: f64 = 1e-9;
 
 /// The least height (px) of the panels that keep their content's height, as last measured.

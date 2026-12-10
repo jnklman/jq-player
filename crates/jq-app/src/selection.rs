@@ -30,7 +30,7 @@ pub enum Move {
     NextScene,
 }
 
-/// Selecting moves the playhead there (`select`).
+/// Selecting moves the playhead there.
 fn playhead_follows(mode: SelectionMode) -> bool {
     matches!(mode, SelectionMode::PlayheadFollows | SelectionMode::Linked)
 }
@@ -50,13 +50,13 @@ impl Selection {
         self.selected == Some(id) || self.marked.contains(&id)
     }
 
-    /// The selected cues of the main list, in list order (`selection()`).
+    /// The selected cues of the main list, in list order.
     pub fn ids(&self, list: &[Cue]) -> Vec<CueId> {
         list.iter().map(|cue| cue.id).filter(|&id| self.contains(id)).collect()
     }
 
-    /// Selects one cue (or none), ending a multi-selection; with the playhead following, it moves there
-    /// (`select`).
+    /// Selects one cue (or none), ending a multi-selection; with the playhead following, it moves
+    /// there.
     pub fn select(
         &mut self,
         id: Option<CueId>,

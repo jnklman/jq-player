@@ -8,8 +8,9 @@
 //! writes its working folder and arguments as JSON and closes. The listener is a thread of its own and passes what it
 //! reads on through a channel; it never touches the UI.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -22,9 +23,17 @@ pub struct Forwarded {
 }
 
 impl Forwarded {
-    /// This start's working folder and arguments.
+    /// This start's working folder and arguments. JSON holds only Unicode: in a path that is not, the odd bytes are
+    /// replaced, and the running program says it cannot find that file.
     pub fn this_start() -> Self {
-        Self { cwd: std::env::current_dir().unwrap_or_default(), args: std::env::args().skip(1).collect() }
+        Self::new(&std::env::current_dir().unwrap_or_default(), std::env::args_os().skip(1))
+    }
+
+    fn new(cwd: &Path, args: impl Iterator<Item = OsString>) -> Self {
+        Self {
+            cwd: cwd.to_string_lossy().into_owned().into(),
+            args: args.map(|arg| arg.to_string_lossy().into_owned()).collect(),
+        }
     }
 
     /// A cue library file among the arguments.
@@ -249,6 +258,7 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
+    use std::fs::File;
     use std::io::ErrorKind;
     use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -261,6 +271,10 @@ mod platform {
         if let Some(dir) = endpoint.0.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        // One start at a time: of two that find a stale socket, the second would otherwise remove the first one's new
+        // one, and both would run. Released at the end of this function, or with a start that ends.
+        let lock = File::create(endpoint.0.with_extension("lock"))?;
+        lock.lock()?;
         match UnixListener::bind(&endpoint.0) {
             Ok(listener) => Ok(Some(listener)),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
@@ -323,6 +337,45 @@ mod tests {
             assert!(matches!(claim_at(&endpoint, &second), Claim::Forwarded), "start {i}");
             assert_eq!(received.recv_blocking().unwrap(), second);
         }
+    }
+
+    /// A file name of the system's that is not Unicode (a lone surrogate on Windows, a stray byte elsewhere).
+    fn not_unicode() -> OsString {
+        #[cfg(windows)]
+        {
+            std::os::windows::ffi::OsStringExt::from_wide(&[0x41, 0xd800])
+        }
+        #[cfg(not(windows))]
+        {
+            std::os::unix::ffi::OsStringExt::from_vec(vec![0x41, 0xff])
+        }
+    }
+
+    /// A crashed run leaves its socket behind; of several starts at once, one takes it over.
+    #[cfg(not(windows))]
+    #[test]
+    fn one_of_several_starts_takes_over_a_stale_socket() {
+        let endpoint = test_endpoint("stale");
+        drop(std::os::unix::net::UnixListener::bind(&endpoint.0).unwrap());
+        let this = Forwarded { cwd: "/home/op".into(), args: vec![] };
+        let claims: Vec<Claim> = std::thread::scope(|scope| {
+            let starts: Vec<_> = (0..8).map(|_| scope.spawn(|| claim_at(&endpoint, &this))).collect();
+            starts.into_iter().map(|start| start.join().unwrap()).collect()
+        });
+        assert_eq!(claims.iter().filter(|claim| matches!(claim, Claim::First(_))).count(), 1);
+        assert_eq!(claims.iter().filter(|claim| matches!(claim, Claim::Forwarded)).count(), 7);
+    }
+
+    #[test]
+    fn a_start_with_a_path_that_is_not_unicode_hands_over() {
+        let endpoint = test_endpoint("not-unicode");
+        let first = Forwarded { cwd: "/first".into(), args: vec![] };
+        let Claim::First(received) = claim_at(&endpoint, &first) else { panic!("the first start listens") };
+        let cwd = Path::new("/home").join(not_unicode());
+        let args = [not_unicode(), "/shows/a.jqshow".into()];
+        let second = Forwarded::new(&cwd, args.into_iter());
+        assert!(matches!(claim_at(&endpoint, &second), Claim::Forwarded));
+        assert_eq!(received.recv_blocking().unwrap().show(), Some(PathBuf::from("/shows/a.jqshow")));
     }
 
     #[test]

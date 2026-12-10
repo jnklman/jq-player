@@ -39,7 +39,8 @@ fn temp_dir(version: &str) -> std::io::Result<PathBuf> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let dir =
         std::env::temp_dir().join(format!("jq-player-{version}-updater-{}-{stamp}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    // Must be new: in a temporary folder all users share, one made before by somebody else could swap the installer.
+    std::fs::create_dir(&dir)?;
     Ok(dir)
 }
 
@@ -60,6 +61,7 @@ pub fn run(bundle: Bundle, version: &str, bytes: &[u8]) -> Result<(), Detail> {
 #[cfg(windows)]
 mod platform {
     use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
 
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
@@ -76,14 +78,23 @@ mod platform {
             Bundle::Msi => ("msi", true),
             Bundle::AppImage | Bundle::Deb => return Err(Detail::UpdateWrongFormat),
         };
-        let file = temp_dir(version).map_err(io)?.join(format!("jQ Player_{version}_installer.{extension}"));
-        std::fs::write(&file, bytes).map_err(io)?;
+        let dir = temp_dir(version).map_err(io)?;
+        let file = dir.join(format!("jQ Player_{version}_installer.{extension}"));
+        let started = std::fs::write(&file, bytes).and_then(|()| start(&file, msi));
+        if started.is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        started.map_err(io)
+    }
+
+    /// Starts the installer `file`; an error also when the operator refuses the elevation.
+    fn start(file: &Path, msi: bool) -> std::io::Result<()> {
         let (program, parameters) = if msi {
             let system = std::env::var("SYSTEMROOT")
                 .map_or_else(|_| "msiexec.exe".to_owned(), |root| format!(r"{root}\System32\msiexec.exe"));
             (system.into(), format!("/i \"{}\" /passive /promptrestart AUTOLAUNCHAPP=True", file.display()))
         } else {
-            (file.clone().into_os_string(), "/P /UPDATE /R".to_owned())
+            (file.as_os_str().to_owned(), "/P /UPDATE /R".to_owned())
         };
         let (program, parameters) = (wide(program), wide(parameters));
         // SAFETY: NUL-terminated wide strings that outlive the call; no window, no folder.
@@ -97,11 +108,8 @@ mod platform {
                 SW_SHOW,
             )
         };
-        // Values up to 32 are errors (the user refused the elevation, say).
-        if result as isize <= 32 {
-            return Err(io(std::io::Error::last_os_error()));
-        }
-        Ok(())
+        // Values up to 32 are errors.
+        if result as isize <= 32 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
     }
 }
 
@@ -151,10 +159,10 @@ mod platform {
     fn install_deb(version: &str, bytes: &[u8]) -> Result<PathBuf, Detail> {
         let dir = temp_dir(version).map_err(io)?;
         let package = dir.join("jq-player.deb");
-        std::fs::write(&package, bytes).map_err(io)?;
-        let status = Command::new("pkexec").arg("dpkg").arg("-i").arg(&package).status();
+        let status = std::fs::write(&package, bytes)
+            .map(|()| Command::new("pkexec").arg("dpkg").arg("-i").arg(&package).status());
         let _ = std::fs::remove_dir_all(&dir);
-        match status {
+        match status.map_err(io)? {
             Ok(status) if status.success() => Ok(PathBuf::from("/usr/bin/jq-player")),
             _ => Err(Detail::UpdatePackageFailed),
         }
