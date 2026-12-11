@@ -20,12 +20,12 @@ use jq_media::loudness::Loudness;
 use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck};
 use jq_show::{
-    Advance, AdvanceAt, ButtonContent, ButtonId, Chord, ControlKind, Cue, CueId, CueKind, DeviceTemplateRef,
-    Editor, GoToCue, GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue, MidiMessage, NetDevice,
-    Numbering, OscCue, OscMessage, OthersEffect, Output, PageId, ParamValue, PlaylistCue, PositionTo,
-    PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger, Show, ShowError, ShowFile, ShowPreset,
-    SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue, check_timing,
-    check_values, new_numbers, number_inside,
+    Advance, AdvanceAt, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId,
+    CueKind, DeviceTemplateRef, Editor, GoToCue, GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue,
+    MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, Output, PageId, ParamValue,
+    PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger, Show, ShowError,
+    ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue,
+    check_timing, check_values, new_numbers, number_inside,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -476,7 +476,7 @@ pub enum LearnTarget {
     Cue {
         cue: CueId,
     },
-    /// A soundboard button that starts a cue of the list.
+    /// A soundboard button without a cue of its own.
     Button {
         button: ButtonId,
     },
@@ -534,8 +534,6 @@ pub struct CueInfo {
     /// Repeat can never apply: the cue ignores a GO while running, and never
     /// ends by itself.
     pub repeat_blocked: bool,
-    /// Other cues with the same hotkey (it starts them all).
-    pub hotkey_shared: Vec<CueId>,
     /// How a cue made from a library preset compares with it.
     pub preset: Option<PresetState>,
 }
@@ -2282,10 +2280,17 @@ impl Session {
                     self.learn(EditOp::UpdateCue { cue: Box::new(learned) }, notices);
                 }
                 LearnTarget::Button { button } => {
-                    let content = self.editor.show().button(button).map(|button| &button.content);
-                    let Some(ButtonContent::Link(link)) = content else { return true };
-                    let link = jq_show::ButtonLink { midi_trigger: Some(event.trigger), ..link.clone() };
-                    self.learn(EditOp::Board(BoardOp::SetLink { button, link }), notices);
+                    let midi_trigger = Some(event.trigger);
+                    let op = match self.editor.show().button(button).map(|button| button.content.clone()) {
+                        Some(ButtonContent::Link(link)) => {
+                            BoardOp::SetLink { button, link: ButtonLink { midi_trigger, ..link } }
+                        }
+                        Some(ButtonContent::Action(action)) => {
+                            BoardOp::SetAction { button, action: ButtonAction { midi_trigger, ..action } }
+                        }
+                        Some(ButtonContent::Cue(_)) | None => return true,
+                    };
+                    self.learn(EditOp::Board(op), notices);
                 }
                 LearnTarget::Page { page } => {
                     let Some(mut page) = self.editor.show().page(page).cloned() else { return true };
@@ -2889,19 +2894,10 @@ impl Session {
         let (target_missing, repeat_blocked) = (target_missing(self.editor.show(), cue), repeat_blocked(cue));
         let mut info = self.media_info(cue);
         let problems = self.problems(cue);
-        let show = self.editor.show();
-        let hotkey_shared: Vec<CueId> = match &cue.hotkey {
-            Some(key) if show.is_root(cue.id) => show
-                .triggers()
-                .filter(|other| other.cue.id != cue.id && other.hotkey.is_some_and(|k| k.same(key)))
-                .map(|other| other.cue.id)
-                .collect(),
-            _ => Vec::new(),
-        };
-        if target_missing || repeat_blocked || !problems.is_empty() || !hotkey_shared.is_empty() {
+        if target_missing || repeat_blocked || !problems.is_empty() {
             let info = info.get_or_insert_default();
-            (info.target_missing, info.repeat_blocked, info.problems, info.hotkey_shared) =
-                (target_missing, repeat_blocked, problems, hotkey_shared);
+            (info.target_missing, info.repeat_blocked, info.problems) =
+                (target_missing, repeat_blocked, problems);
         }
         if let Some(reference) = &cue.preset {
             info.get_or_insert_default().preset = Some(self.preset_state(cue, reference));
@@ -6069,7 +6065,7 @@ mod tests {
         let mut titles: Vec<_> = show.soundboard[0]
             .buttons
             .iter()
-            .map(|b| (b.cell.row, b.cell.column, show.cue(b.cue_id()).unwrap().title.clone()))
+            .map(|b| (b.cell.row, b.cell.column, show.cue(b.cue_id().unwrap()).unwrap().title.clone()))
             .collect();
         titles.sort();
         titles
@@ -6240,19 +6236,44 @@ mod tests {
         let key = Chord::new("KeyB", "b");
         let with = |hotkey: &Chord| BoardOp::SetLink {
             button,
-            link: jq_show::ButtonLink { hotkey: Some(hotkey.clone()), ..jq_show::ButtonLink::new(listed) },
+            link: ButtonLink { hotkey: Some(hotkey.clone()), ..ButtonLink::new(listed) },
         };
         assert!(board(&mut session, with(&Chord::new("Space", " "))).is_err(), "GO's key");
         board(&mut session, with(&key)).unwrap();
+        assert_eq!(session.show().buttons().next().unwrap().hotkey(), Some(&key));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
-        // Another cue with the key is told about it.
-        let fill_op = EditOp::AddPlaceholder { index: None, group: None };
-        fill(&mut session, Cell::new(1, 0), fill_op).unwrap();
-        let mut own = session.show().board_cues().next().unwrap().clone();
-        own.hotkey = Some(key);
-        let id = own.id;
-        edit(&mut session, EditOp::UpdateCue { cue: Box::new(own) }).unwrap();
-        assert_eq!(session.view().cue_info[&id].hotkey_shared, [listed]);
+    #[test]
+    fn a_button_can_do_an_action_instead_of_starting_a_cue() {
+        let dir = tempdir("board-action");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let add = |page, action| BoardOp::AddAction { page, cell: Cell::new(1, 0), action };
+        board(&mut session, add(None, jq_show::BoardAction::FadeAll)).unwrap();
+        let page = session.show().soundboard[0].id;
+        board(&mut session, add(Some(page), jq_show::BoardAction::OpenPage(page))).unwrap();
+        let buttons: Vec<_> = session.show().buttons().map(|b| (b.id, b.cell, b.content.clone())).collect();
+        assert_eq!(buttons[1].1, Cell::new(2, 0), "the next free cell");
+
+        let (button, ButtonContent::Action(action)) = (buttons[0].0, &buttons[0].2) else { unreachable!() };
+        let with = |hotkey, label: &str| BoardOp::SetAction {
+            button,
+            action: ButtonAction { hotkey: Some(hotkey), label: Some(label.into()), ..action.clone() },
+        };
+        assert!(board(&mut session, with(Chord::new("Space", " "), "")).is_err(), "GO's key");
+        board(&mut session, with(Chord::new("KeyB", "b"), " ")).unwrap();
+        session.learning = Some(LearnTarget::Button { button });
+        session.handle_midi(&[0x90, 60, 100], &mut Vec::new());
+        let ButtonContent::Action(action) = &session.show().button(button).unwrap().content else {
+            unreachable!()
+        };
+        assert_eq!((action.label.as_deref(), action.action), (None, jq_show::BoardAction::FadeAll));
+        assert!(action.hotkey.is_some() && action.midi_trigger.is_some());
+        let link = ButtonLink::new(CueId::new());
+        assert!(board(&mut session, BoardOp::SetLink { button, link }).is_err(), "it stays an action");
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

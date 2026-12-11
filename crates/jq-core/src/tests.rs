@@ -5999,7 +5999,7 @@ fn with_board(buttons: usize) -> (Rig, Vec<CueId>, Vec<CueId>) {
         }
         show.soundboard.push(made);
     }
-    let ids = |page: usize| show.soundboard[page].buttons.iter().map(BoardButton::cue_id).collect();
+    let ids = |page: usize| show.soundboard[page].buttons.iter().filter_map(BoardButton::cue_id).collect();
     let (first, second) = (ids(0), ids(1));
     rig.runner.set_show(show);
     (rig, first, second)
@@ -6176,13 +6176,17 @@ fn midi_presses_buttons_and_opens_pages() {
     show.soundboard[0].buttons.push(button);
     let own = show.cue_mut(first[0]).unwrap();
     (own.midi_trigger, own.release_trigger) = (Some(trigger), true);
+    let mut fade = BoardButton::action(Cell::new(2, 0), BoardAction::FadeAll);
+    let ButtonContent::Action(action) = &mut fade.content else { unreachable!() };
+    action.midi_trigger = Some(trigger);
+    show.soundboard[0].buttons.push(fade);
     show.soundboard[1].midi_trigger = Some(trigger);
     let page = show.soundboard[1].id;
     let actions = |pressed| midi::actions(&show, &[], midi::MidiEvent { trigger, pressed });
     assert_eq!(
         actions(true),
-        [Action::StartCue(listed), Action::StartCue(first[0]), Action::OpenPage(page)],
-        "a cue and the button that starts it: once"
+        [Action::FadeAll, Action::StartCue(listed), Action::StartCue(first[0]), Action::OpenPage(page)],
+        "what fades out first, a cue and the button that starts it once"
     );
     assert_eq!(actions(false), [Action::ReleaseCue(first[0])]);
     rig.runner.set_show(show);

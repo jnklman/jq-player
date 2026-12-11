@@ -1,7 +1,7 @@
 //! The soundboard: the show's buttons on a grid, on pages. The tabs of the pages are above the grid, "Fade board" in the
 //! title row.
 //!
-//! - Show mode: a press starts the button's cue at once, not on release (the GO lockout does not apply); a cue with a
+//! - Show mode: a press starts the button's cue or does its action at once, not on release (the GO lockout does not apply); a cue with a
 //!   release trigger is released when the press ends, wherever the pointer is then. A finger presses like the mouse;
 //!   where the grid scrolls, it presses when it has rested for a moment or lifts, and scrolls when it moves before.
 //!   Several fingers press and hold several buttons, each by itself, and reach the tabs and the title row's buttons
@@ -264,20 +264,21 @@ impl Soundboard {
         self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Edit)
     }
 
-    /// Show mode: a press starts the button's cue. One whose cue was deleted goes down like any other.
+    /// Show mode: a press starts the button's cue or does its action. One whose cue was deleted goes down like any
+    /// other. `release`: the cue to release when the press ends.
     fn press(
         &mut self,
         finger: Option<TouchId>,
         button: ButtonId,
-        cue: Option<CueId>,
-        releases: bool,
+        does: Option<Action>,
+        release: Option<CueId>,
         cx: &mut Context<Self>,
     ) {
         self.let_go(finger, cx);
-        if let Some(cue) = cue {
-            self.store.read(cx).act(Action::StartCue(cue));
+        if let Some(action) = does {
+            self.store.read(cx).act(action);
         }
-        self.pressed.push(Pressed { finger, button, release: cue.filter(|_| releases) });
+        self.pressed.push(Pressed { finger, button, release });
         cx.notify();
     }
 
@@ -462,7 +463,7 @@ impl Soundboard {
                 .with_tip(Tip::new(t!("board.add")))
                 .menu(Anchor::TopRight, move |menu, _, cx| {
                     let at = add_cell(store.read(cx));
-                    menu::add_entries(menu.accessibility_label(t!("board.add")), &store, at)
+                    menu::add_entries(menu.accessibility_label(t!("board.add")), &store, at, cx)
                 })
         });
         div().flex().items_center().gap(space(1.5)).children(add).child(fade).child(stop)
@@ -663,7 +664,7 @@ impl Soundboard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (id, cue) = (button.id, look.cue);
+        let (id, cue, does) = (button.id, look.cue, look.press);
         // Where it would go, as a dragged row of the cue list: tinted, what is in it faded.
         let dragged = self.dragging.is_some_and(|dragging| dragging.button == id);
         let selected = editing && !dragged && self.store.read(cx).board == Some(Pick::Button(id));
@@ -673,7 +674,7 @@ impl Soundboard {
         let ring = focus_visible(&focus, window, cx);
         // As the transport buttons do.
         let sunk = sunk(format!("board-button-{}", id.0), down, window, cx);
-        let releases = look.releases;
+        let release = cue.filter(|_| look.releases);
         let element = face_box(BaseButton::new(("board-button", index)), &face, scale)
             .accessibility_label(look.label())
             .track_focus(&focus)
@@ -703,16 +704,16 @@ impl Soundboard {
                     cx.listener(move |this, _, window, cx| {
                         // No focus from a press: the keys stay the window's.
                         window.prevent_default();
-                        this.press(None, id, cue, releases, cx);
+                        this.press(None, id, does, release, cx);
                     }),
                 )
                 .on_touch_press(cx.listener(move |this, e: &TouchPressEvent, _, cx| {
-                    this.press(Some(e.id), id, cue, releases, cx);
+                    this.press(Some(e.id), id, does, release, cx);
                 }))
                 // The pointer's press already started it.
                 .on_click(move |e, _, cx| {
-                    if let (ClickEvent::Keyboard(_), Some(cue)) = (e, cue) {
-                        store.read(cx).act(Action::StartCue(cue));
+                    if let (ClickEvent::Keyboard(_), Some(action)) = (e, does) {
+                        store.read(cx).act(action);
                     }
                 });
             return wrap.child(element).children(focused).into_any_element();
@@ -1188,7 +1189,7 @@ mod tests {
             usize::from(cell.row) * usize::from(show.soundboard[0].columns) + usize::from(cell.column)
         };
         let (held, other_at) = (index(first.cell), index(cell));
-        let (cue, other) = (first.cue_id(), other.id);
+        let (cue, other) = (first.cue_id().unwrap(), other.id);
         let (window, store, requests) = panel(cx, show.clone(), true);
         store.update(cx, |store, cx| {
             store.state.active = vec![crate::model::Active { cue, ..Default::default() }];
@@ -1285,7 +1286,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_board_is_faded_and_stopped_while_it_sounds(cx: &mut TestAppContext) {
         let show = board();
-        let cue = show.soundboard[0].buttons[0].cue_id();
+        let cue = show.soundboard[0].buttons[0].cue_id().unwrap();
         let (window, store, requests) = panel(cx, show, true);
         let click_both = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
@@ -1308,7 +1309,7 @@ mod tests {
     fn own_cue(show: &mut Show) -> &mut jq_show::Cue {
         match &mut show.soundboard[0].buttons[0].content {
             jq_show::ButtonContent::Cue(cue) => cue,
-            jq_show::ButtonContent::Link(_) => unreachable!(),
+            _ => unreachable!(),
         }
     }
 
@@ -1332,7 +1333,7 @@ mod tests {
             window.click(("board-cell", 7usize), cx);
         })
         .unwrap();
-        assert_eq!(actions(&requests), [Action::StartCue(button.cue_id())]);
+        assert_eq!(actions(&requests), [Action::StartCue(button.cue_id().unwrap())]);
         assert_eq!(picked(cx), Some(Pick::Cell(page, Cell::new(2, 1))));
     }
 

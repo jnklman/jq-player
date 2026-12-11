@@ -4,7 +4,7 @@
 //! (`jq-midi`).
 
 use jq_i18n::{Detail, MidiValue};
-use jq_show::{MidiMessage, MscCommand, Show};
+use jq_show::{MidiMessage, MscCommand, Show, Triggered};
 use serde::{Deserialize, Serialize};
 
 pub use jq_show::MidiTrigger;
@@ -70,29 +70,35 @@ pub fn bound(bindings: &[MidiBinding], trigger: MidiTrigger) -> Option<ControlAc
 }
 
 /// What a MIDI event does: a globally bound control only its action (when
-/// pressed), any other starts the cues and presses the buttons with that
+/// pressed), any other presses the buttons and starts the cues with that
 /// trigger and opens the soundboard page that has it; releasing it fires the
-/// release trigger of the cues that have one.
+/// release trigger of the cues that have one. The actions of buttons come
+/// first: a control that fades everything out and starts a cue leaves that
+/// cue playing.
 pub fn actions(show: &Show, bindings: &[MidiBinding], event: MidiEvent) -> Vec<Action> {
     if let Some(action) = bound(bindings, event.trigger) {
         return if event.pressed { action.action(None).into_iter().collect() } else { Vec::new() };
     }
+    let triggers = || show.triggers().filter(|trigger| trigger.midi == Some(event.trigger));
+    let buttons = triggers().filter_map(|trigger| match trigger.does {
+        Triggered::Action(button) if event.pressed => Some(button.action.into()),
+        _ => None,
+    });
     let mut started = std::collections::HashSet::new();
-    let cues = show
-        .triggers()
-        .filter(|trigger| trigger.midi == Some(event.trigger))
+    let cues = triggers()
+        .filter_map(|trigger| trigger.cue())
         // A cue with the trigger and a button that starts it: once.
-        .filter(|trigger| started.insert(trigger.cue.id))
-        .filter_map(|trigger| match event.pressed {
-            true => Some(Action::StartCue(trigger.cue.id)),
-            false => trigger.cue.release_trigger.then_some(Action::ReleaseCue(trigger.cue.id)),
+        .filter(|cue| started.insert(cue.id))
+        .filter_map(|cue| match event.pressed {
+            true => Some(Action::StartCue(cue.id)),
+            false => cue.release_trigger.then_some(Action::ReleaseCue(cue.id)),
         });
     let pages = show
         .soundboard
         .iter()
         .filter(|page| event.pressed && page.midi_trigger == Some(event.trigger))
         .map(|page| Action::OpenPage(page.id));
-    cues.chain(pages).collect()
+    buttons.chain(cues).chain(pages).collect()
 }
 
 /// Binds `trigger` to `action`, replacing the action's previous binding and

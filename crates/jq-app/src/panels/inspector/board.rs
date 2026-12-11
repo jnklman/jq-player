@@ -1,5 +1,5 @@
 //! The inspector of what is selected on the soundboard and is no cue of its own: a button that starts a cue of the
-//! list ([`link_fields`](BoardBody::link_fields)), an empty cell (what can go there) and a page (name, colour, grid, how
+//! list ([`link_fields`](BoardBody::link_fields)) or does an action, an empty cell (what can go there) and a page (name, colour, grid, how
 //! it is opened). A button's own cue has the fields of every cue ([`super::body`]).
 
 use std::cell::RefCell;
@@ -14,25 +14,26 @@ use gpui_kit::{
     SharedString, Subscription, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_backend::session::{BoardOp, EditOp, LearnTarget};
-use jq_show::{BoardPage, ButtonContent, ButtonId, ButtonLink, Cue, CueId};
+use jq_show::{BoardAction, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId};
 
 use super::goto::{cue_choices, cue_name};
 use super::header::color_swatch;
 use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field, small_button, warning};
-use super::trigger_tab::{Keys, keys_row, learning, midi_learn};
+use super::trigger_tab::{Keys, keys_row, learning, midi_learn, shared_with};
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Add, Place};
 use crate::control::{type_color, type_title};
-use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::layout::Mode;
+use crate::model::ShowModel;
 use crate::panels::board::{menu, page_name};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     Button, Choice, ColorField, Colors, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, badge, button,
     hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or, smooth_wheel,
+    with_missing,
 };
 
 /// The panel's padding on both sides together.
@@ -42,6 +43,7 @@ const PADDING: Pixels = px(32.0);
 #[derive(Clone, Debug, PartialEq)]
 enum Subject {
     Link(ButtonId, ButtonLink),
+    Action(ButtonId, ButtonAction),
     Page(BoardPage),
     Cell(BoardCell),
 }
@@ -54,6 +56,7 @@ impl Subject {
             Pick::Page(page) => show.page(page).cloned().map(Self::Page),
             Pick::Button(id) => match &show.button(id)?.content {
                 ButtonContent::Link(link) => Some(Self::Link(id, link.clone())),
+                ButtonContent::Action(action) => Some(Self::Action(id, action.clone())),
                 ButtonContent::Cue(_) => None,
             },
         }
@@ -63,6 +66,7 @@ impl Subject {
     fn op(&self) -> Option<EditOp> {
         let op = match self.clone() {
             Self::Link(button, link) => BoardOp::SetLink { button, link },
+            Self::Action(button, action) => BoardOp::SetAction { button, action },
             Self::Page(page) => BoardOp::SetPage { page },
             Self::Cell(_) => return None,
         };
@@ -71,7 +75,7 @@ impl Subject {
 
     fn learns(&self) -> Option<LearnTarget> {
         match self {
-            Self::Link(button, _) => Some(LearnTarget::Button { button: *button }),
+            Self::Link(button, _) | Self::Action(button, _) => Some(LearnTarget::Button { button: *button }),
             Self::Page(page) => Some(LearnTarget::Page { page: page.id }),
             Self::Cell(_) => None,
         }
@@ -92,6 +96,15 @@ fn link(change: impl FnOnce(&mut ButtonLink) + 'static) -> Change {
     })
 }
 
+/// A change to a button that does an action.
+fn action(change: impl FnOnce(&mut ButtonAction) + 'static) -> Change {
+    Box::new(move |subject| {
+        if let Subject::Action(_, action) = subject {
+            change(action)
+        }
+    })
+}
+
 /// A change to a page.
 fn page(change: impl FnOnce(&mut BoardPage) + 'static) -> Change {
     Box::new(move |subject| {
@@ -104,6 +117,11 @@ fn page(change: impl FnOnce(&mut BoardPage) + 'static) -> Change {
 /// An empty text is none.
 fn some_text(text_: String) -> Option<String> {
     Some(text_.trim().to_owned()).filter(|text_| !text_.is_empty())
+}
+
+/// The actions a button can do, for a select.
+fn action_choices(show: &ShowModel) -> Vec<Choice<BoardAction>> {
+    board::action_choices(show).into_iter().map(|(action, name)| Choice::new(action, name)).collect()
 }
 
 /// The box of the head, over the fields.
@@ -266,7 +284,8 @@ impl BoardBody {
         cx: &mut App,
     ) -> Vec<FieldGroup> {
         let (cue, choices, shared) = {
-            let Some(show) = self.store.read(cx).show.as_ref() else {
+            let store = self.store.read(cx);
+            let Some(show) = store.show.as_ref() else {
                 return Vec::new();
             };
             let cue = show.cue(own.cue).cloned();
@@ -274,16 +293,7 @@ impl BoardBody {
             if cue.is_none() {
                 choices.insert(0, Choice::new(own.cue, t!("board.cue_deleted")));
             }
-            let shared = own.hotkey.as_ref().map_or_else(Vec::new, |key| {
-                let triggers = show.view.show.triggers();
-                let same = triggers.filter(|other| other.hotkey.is_some_and(|other| other.same(key)));
-                // This button is among them.
-                let mut cues: Vec<&Cue> = same.map(|other| other.cue).collect();
-                if let Some(at) = cues.iter().position(|other| other.id == own.cue) {
-                    cues.remove(at);
-                }
-                cues.into_iter().map(cue_label).collect()
-            });
+            let shared = shared_with(store, own.hotkey.as_ref(), None, |other| other.button == Some(id));
             (cue, choices, shared)
         };
         let set = write.clone();
@@ -336,7 +346,67 @@ impl BoardBody {
         ]
     }
 
-    /// What can go into an empty cell: the add buttons, and a cue of the list to start.
+    /// The fields of a button that does an action.
+    fn action_fields(
+        &self,
+        id: ButtonId,
+        own: &ButtonAction,
+        write: &Write,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<FieldGroup> {
+        let (choices, name, shared) = {
+            let store = self.store.read(cx);
+            let Some(show) = store.show.as_ref() else {
+                return Vec::new();
+            };
+            let name = board::action_name(own.action, show);
+            // One that opens a deleted page is not among them.
+            let choices = with_missing(action_choices(show), Some(&own.action), name.clone());
+            let shared = shared_with(store, own.hotkey.as_ref(), None, |other| other.button == Some(id));
+            (choices, name, shared)
+        };
+        let set = write.clone();
+        let does = FieldRow::new(t!("board.action")).child(select(
+            "board-action",
+            choices,
+            &own.action,
+            self.locked,
+            t!("board.action"),
+            move |next: BoardAction, _, cx| set(action(move |action| action.action = next), cx),
+        ));
+        let set = write.clone();
+        let label = self.text_field(
+            "board-action-label",
+            t!("board.label"),
+            own.label.as_deref().unwrap_or_default(),
+            name,
+            move |text_, cx| set(action(move |action| action.label = some_text(text_)), cx),
+            window,
+            cx,
+        );
+        let label = FieldRow::new(t!("board.label")).child(label).child(hint(t!("board.action_label_hint")));
+        let set = write.clone();
+        let colour = self
+            .color_row(own.color.clone(), move |next, cx| set(action(move |action| action.color = next), cx));
+        let (hotkey, midi) = (write.clone(), write.clone());
+        let keys = Keys {
+            target: LearnTarget::Button { button: id },
+            hotkey: own.hotkey.clone(),
+            midi: own.midi_trigger,
+            shared,
+            locked: self.locked,
+            set_hotkey: Rc::new(move |next, cx| hotkey(action(move |action| action.hotkey = next), cx)),
+            forget_midi: Rc::new(move |cx| midi(action(|action| action.midi_trigger = None), cx)),
+        };
+        let keys = keys_row(keys, &self.store, window, cx);
+        vec![
+            FieldGroup::new(t!("board.button")).row(does).row(label).row(colour),
+            FieldGroup::new(t!("trigger.keys")).row(FieldRow::bare().child(keys)),
+        ]
+    }
+
+    /// What can go into an empty cell: the add buttons, a cue of the list to start, and an action.
     fn cell_fields(&self, at: BoardCell, cx: &App) -> Vec<FieldGroup> {
         let place = Place::on_board(at);
         // With the icon the add menu has for it.
@@ -369,8 +439,8 @@ impl BoardBody {
                 .child(outline_content().child(t!("group.add_more")).child(
                     div().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(Icon::CaretDown, px(14.0))),
                 ))
-                .menu(Anchor::TopLeft, move |menu, _, _| {
-                    menu::add_entries(menu.accessibility_label(t!("group.add_more")), &store, at)
+                .menu(Anchor::TopLeft, move |menu, _, cx| {
+                    menu::add_entries(menu.accessibility_label(t!("group.add_more")), &store, at, cx)
                 });
         let add = div().flex().flex_wrap().gap(space(1.5)).child(sound).child(placeholder).child(more);
         let choices = self
@@ -391,11 +461,25 @@ impl BoardBody {
             t!("board.start_listed"),
             move |cue: CueId, _, cx| store.update(cx, |store, cx| board::add_link(store, at, cue, cx)),
         );
+        let actions = self.store.read(cx).show.as_ref().map(action_choices).unwrap_or_default();
+        let store = self.store.clone();
+        let does = select_or(
+            "board-cell-action",
+            actions,
+            None,
+            t!("board.choose_action").into(),
+            self.locked,
+            t!("board.action"),
+            move |action: BoardAction, _, cx| {
+                store.update(cx, |store, cx| board::add_action(store, at, action, cx))
+            },
+        );
         vec![
             FieldGroup::new(t!("board.own_sound"))
                 .row(FieldRow::bare().child(add).child(hint(t!("board.own_sound_hint")))),
             FieldGroup::new(t!("board.start_listed"))
                 .row(FieldRow::bare().child(listed).child(hint(t!("board.start_listed_hint")))),
+            FieldGroup::new(t!("board.action")).row(FieldRow::bare().child(does)),
         ]
     }
 
@@ -443,19 +527,7 @@ impl BoardBody {
             .child("×")
             .child(rows);
         let (hotkey, midi) = (write.clone(), write.clone());
-        let shared = own.hotkey.as_ref().map_or_else(Vec::new, |key| {
-            let Some(show) = self.store.read(cx).show.as_ref() else {
-                return Vec::new();
-            };
-            let same = |other: &Option<jq_show::Chord>| other.as_ref().is_some_and(|other| other.same(key));
-            let triggers = show.view.show.triggers();
-            let cues = triggers
-                .filter(|other| other.hotkey.is_some_and(|other| other.same(key)))
-                .map(|other| cue_label(other.cue));
-            let pages = show.pages().iter().enumerate().filter(|(_, page)| page.id != own.id);
-            let pages = pages.filter(|(_, page)| same(&page.hotkey)).map(|(i, page)| page_name(page, i));
-            cues.chain(pages).collect()
-        });
+        let shared = shared_with(self.store.read(cx), own.hotkey.as_ref(), Some(own.id), |_| false);
         let keys = Keys {
             target: LearnTarget::Page { page: own.id },
             hotkey: own.hotkey.clone(),
@@ -543,6 +615,14 @@ impl BoardBody {
                     on.and_then(|(page, _)| place(page.id)).map(|page| t!("board.page_of", page = page)),
                 )
             }
+            Subject::Action(id, own) => {
+                let on = show.and_then(|show| board::find_button(&show.view.show, *id));
+                (
+                    show.map(|show| board::action_name(own.action, show)).unwrap_or_default(),
+                    Some(badge("board-type", t!("board.action"), color::MUTED_FOREGROUND)),
+                    on.and_then(|(page, _)| place(page.id)).map(|page| t!("board.page_of", page = page)),
+                )
+            }
         };
         head()
             .gap(space(1.5))
@@ -586,6 +666,7 @@ impl Render for BoardBody {
         };
         let found = match &subject {
             Subject::Link(id, link) => self.link_fields(*id, link, &write, window, cx),
+            Subject::Action(id, own) => self.action_fields(*id, own, &write, window, cx),
             Subject::Cell(at) => self.cell_fields(*at, cx),
             Subject::Page(page) => self.page_fields(page, &write, window, cx),
         };

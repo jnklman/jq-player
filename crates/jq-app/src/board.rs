@@ -10,10 +10,13 @@ use std::collections::HashSet;
 use gpui_kit::Context;
 use jq_backend::session::{BoardOp, EditOp};
 use jq_core::Action;
-use jq_show::{BoardButton, BoardPage, ButtonContent, ButtonId, Cell, CueId, PageId, Show};
+use jq_show::{BoardAction, BoardButton, BoardPage, ButtonContent, ButtonId, Cell, CueId, PageId, Show};
 
+use crate::i18n::t;
 use crate::layout::Placement;
+use crate::model::ShowModel;
 use crate::panels::PanelId;
+use crate::panels::board::page_name;
 use crate::selection::{Selection, selection_follows};
 use crate::store::{Scroll, Store, StoreEvent};
 
@@ -41,6 +44,37 @@ pub fn find_button(show: &Show, id: ButtonId) -> Option<(&BoardPage, &BoardButto
         let button = page.buttons.iter().find(|button| button.id == id)?;
         Some((page, button))
     })
+}
+
+/// What an action does, as its button says it; "PAUSE ALL" also where it would resume.
+pub fn action_name(action: BoardAction, show: &ShowModel) -> String {
+    match action {
+        BoardAction::Go => t!("action.go"),
+        BoardAction::FadeAll => t!("action.fade_all"),
+        BoardAction::TogglePauseAll => t!("action.pause_all"),
+        BoardAction::StopAll => t!("action.stop_all"),
+        BoardAction::Panic => t!("action.panic"),
+        BoardAction::PlayheadNext => t!("action.playhead_next"),
+        BoardAction::PlayheadPrev => t!("action.playhead_prev"),
+        BoardAction::FadeBoard => t!("board.fade"),
+        BoardAction::StopBoard => t!("board.stop"),
+        BoardAction::PageNext => t!("action.page_next"),
+        BoardAction::PagePrev => t!("action.page_prev"),
+        BoardAction::OpenPage(id) => {
+            let mut pages = show.pages().iter().enumerate();
+            match pages.find(|(_, page)| page.id == id) {
+                Some((i, page)) => t!("board.open_named", page = page_name(page, i)),
+                None => t!("board.page_deleted"),
+            }
+        }
+    }
+}
+
+/// The actions a button can do, with their names: the page openings last.
+pub fn action_choices(show: &ShowModel) -> Vec<(BoardAction, String)> {
+    let pages = show.pages().iter().map(|page| BoardAction::OpenPage(page.id));
+    let actions = BoardAction::ALL.into_iter().chain(pages);
+    actions.map(|action| (action, action_name(action, show))).collect()
 }
 
 /// The page a pick is on.
@@ -98,7 +132,7 @@ impl Store {
     /// The cue the actions on the selected cue act on: the one the selected button starts, else the cue list's.
     pub fn target_cue(&self) -> Option<CueId> {
         match self.board {
-            Some(_) => self.picked_button().map(|(_, button)| button.cue_id()),
+            Some(_) => self.picked_button().and_then(|(_, button)| button.cue_id()),
             None => self.selection.selected,
         }
     }
@@ -177,12 +211,12 @@ fn button_ids(store: &Store) -> HashSet<ButtonId> {
 
 /// Copies the cue of the selected button: its own, or the list's it starts.
 pub fn copy(store: &mut Store, cx: &mut Context<Store>) {
-    if let Some(id) = store.picked_button().map(|(_, button)| button.cue_id()) {
+    if let Some(id) = store.picked_button().and_then(|(_, button)| button.cue_id()) {
         store.edit(EditOp::Copy { ids: vec![id] }, |_, _| {}, cx);
     }
 }
 
-/// Whether the selected button can be cut: one that starts a cue of the list has nothing to put on the clipboard.
+/// Whether the selected button can be cut: one without a cue of its own has nothing to put on the clipboard.
 pub fn can_cut(store: &Store) -> bool {
     store.picked_button().is_some_and(|(_, button)| button.own_cue().is_some())
 }
@@ -218,6 +252,11 @@ pub fn duplicate(store: &mut Store, cx: &mut Context<Store>) {
         ButtonContent::Link(link) => {
             EditOp::Board(BoardOp::AddLinks { page: Some(page.id), cell: button.cell, cues: vec![link.cue] })
         }
+        ButtonContent::Action(action) => EditOp::Board(BoardOp::AddAction {
+            page: Some(page.id),
+            cell: button.cell,
+            action: action.action,
+        }),
     };
     edit(store, op, cx);
 }
@@ -226,6 +265,11 @@ pub fn duplicate(store: &mut Store, cx: &mut Context<Store>) {
 pub fn add_link(store: &mut Store, at: BoardCell, cue: CueId, cx: &mut Context<Store>) {
     let op = BoardOp::AddLinks { page: at.page, cell: at.cell, cues: vec![cue] };
     edit(store, EditOp::Board(op), cx);
+}
+
+/// Adds a button at `at` that does `action`.
+pub fn add_action(store: &mut Store, at: BoardCell, action: BoardAction, cx: &mut Context<Store>) {
+    edit(store, EditOp::Board(BoardOp::AddAction { page: at.page, cell: at.cell, action }), cx);
 }
 
 /// Whether buttons can start any of the cue list's selected cues: a cue in no group that is no scene marker.
@@ -438,7 +482,7 @@ pub(crate) mod tests {
             store.select(Some(listed), cx);
             store.pick(Pick::Button(own.id), cx);
             assert!(store.selected().is_empty());
-            assert_eq!(store.target_cue(), Some(own.cue_id()));
+            assert_eq!(store.target_cue(), own.cue_id());
             step(store, 1, 0, cx);
             assert_eq!(store.board, Some(Pick::Button(link.id)));
             assert_eq!(store.target_cue(), Some(listed), "the cue it starts");

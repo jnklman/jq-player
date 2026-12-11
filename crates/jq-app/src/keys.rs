@@ -24,7 +24,7 @@
 use gpui_kit::{Keystroke, Modifiers, PhysicalKey, Window};
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
-use jq_show::{Chord, CueId, PageId, Show};
+use jq_show::{Chord, CueId, PageId, Show, Triggered};
 
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -315,6 +315,9 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
 /// What a hotkey does.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hotkeys {
+    /// The actions of the soundboard's buttons with it. They come before the cues: a key that fades everything out and
+    /// starts a cue leaves that cue playing.
+    pub actions: Vec<Action>,
     /// The cues it starts: the list's with that key and those of the soundboard's buttons with it, whichever page is
     /// open. Each with whether it is released when the key goes up.
     pub cues: Vec<(CueId, bool)>,
@@ -324,21 +327,24 @@ pub struct Hotkeys {
 
 impl Hotkeys {
     fn is_empty(&self) -> bool {
-        self.cues.is_empty() && self.page.is_none()
+        self.actions.is_empty() && self.cues.is_empty() && self.page.is_none()
     }
 }
 
 /// What `press` is the hotkey of; a key several cues have starts them all, one cue only once.
 pub fn hotkeys(show: &Show, press: &Press) -> Hotkeys {
+    let mut actions = Vec::new();
     let mut cues: Vec<(CueId, bool)> = Vec::new();
     let pressed = |hotkey: Option<&Chord>| hotkey.is_some_and(|hotkey| matches(hotkey, press));
     for trigger in show.triggers().filter(|trigger| pressed(trigger.hotkey)) {
-        if !cues.iter().any(|(id, _)| *id == trigger.cue.id) {
-            cues.push((trigger.cue.id, trigger.cue.release_trigger));
+        match trigger.does {
+            Triggered::Cue(cue) if cues.iter().any(|(id, _)| *id == cue.id) => {}
+            Triggered::Cue(cue) => cues.push((cue.id, cue.release_trigger)),
+            Triggered::Action(button) => actions.push(button.action.into()),
         }
     }
     let page = show.soundboard.iter().find(|page| pressed(page.hotkey.as_ref())).map(|page| page.id);
-    Hotkeys { cues, page }
+    Hotkeys { actions, cues, page }
 }
 
 /// Whether `press` is the chord: the same key, Ctrl (or Cmd), Shift and Alt alike.
@@ -840,13 +846,16 @@ mod tests {
         let mut link = BoardButton::link(Cell::new(1, 0), listed.id);
         let jq_show::ButtonContent::Link(content) = &mut link.content else { unreachable!() };
         content.hotkey = key("KeyT");
-        page.buttons = vec![BoardButton::own(Cell::new(0, 0), held.clone()), link];
+        let mut fade = BoardButton::action(Cell::new(2, 0), jq_show::BoardAction::FadeAll);
+        let jq_show::ButtonContent::Action(content) = &mut fade.content else { unreachable!() };
+        content.hotkey = key("KeyR");
+        page.buttons = vec![BoardButton::own(Cell::new(0, 0), held.clone()), link, fade];
         let id = page.id;
         let show = Show { cues: vec![listed.clone()], soundboard: vec![page], ..Show::default() };
         assert_eq!(
             hotkeys(&show, &press("r")),
-            Hotkeys { cues: vec![(held.id, true)], page: Some(id) },
-            "its own cue, and the page"
+            Hotkeys { actions: vec![Action::FadeAll], cues: vec![(held.id, true)], page: Some(id) },
+            "its own cue, the action and the page"
         );
         assert_eq!(hotkeys(&show, &press("t")).cues, [(listed.id, false)], "the same cue only once");
         let now = Situation { show: &show, ..situation(Mode::Show, Focused::Control, &[]) };

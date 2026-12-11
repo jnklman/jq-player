@@ -1,5 +1,5 @@
 //! The soundboard: buttons on the grids of named pages. A button holds a cue of its own, which is in no list and has no
-//! number, or starts one of the cue list.
+//! number, starts one of the cue list, or does something to the whole show.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -89,6 +89,8 @@ pub enum ButtonContent {
     Cue(Box<Cue>),
     /// Starts a cue of the list, with that one's second trigger.
     Link(ButtonLink),
+    /// Does something to the whole show or the soundboard.
+    Action(ButtonAction),
 }
 
 /// What a button that starts a cue of the list has of its own.
@@ -113,6 +115,65 @@ impl ButtonLink {
     }
 }
 
+/// What a button without a cue does when it is pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardAction {
+    Go,
+    FadeAll,
+    /// Pauses everything if anything still plays, else resumes everything.
+    TogglePauseAll,
+    StopAll,
+    Panic,
+    PlayheadNext,
+    PlayheadPrev,
+    /// Fades out what the buttons play of their own.
+    FadeBoard,
+    StopBoard,
+    PageNext,
+    PagePrev,
+    /// Opens this page; it does nothing once that is deleted.
+    OpenPage(PageId),
+}
+
+impl BoardAction {
+    /// Every action but opening a certain page, in the order they are offered.
+    pub const ALL: [Self; 11] = [
+        Self::Go,
+        Self::FadeAll,
+        Self::TogglePauseAll,
+        Self::StopAll,
+        Self::Panic,
+        Self::PlayheadNext,
+        Self::PlayheadPrev,
+        Self::FadeBoard,
+        Self::StopBoard,
+        Self::PageNext,
+        Self::PagePrev,
+    ];
+}
+
+/// A button that does a [`BoardAction`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ButtonAction {
+    pub action: BoardAction,
+    /// Instead of the action's name.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub hotkey: Option<Chord>,
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub midi_trigger: Option<MidiTrigger>,
+}
+
+impl ButtonAction {
+    pub fn new(action: BoardAction) -> Self {
+        Self { action, label: None, color: None, hotkey: None, midi_trigger: None }
+    }
+}
+
 impl BoardButton {
     /// A button with a cue of its own. The cue loses what only the cue list has: numbers, passes and the next cue.
     pub fn own(cell: Cell, mut cue: Cue) -> Self {
@@ -132,26 +193,31 @@ impl BoardButton {
         Self { id: ButtonId::new(), cell, content: ButtonContent::Link(ButtonLink::new(cue)) }
     }
 
+    pub fn action(cell: Cell, action: BoardAction) -> Self {
+        Self { id: ButtonId::new(), cell, content: ButtonContent::Action(ButtonAction::new(action)) }
+    }
+
     /// The cue of its own.
     pub fn own_cue(&self) -> Option<&Cue> {
         match &self.content {
             ButtonContent::Cue(cue) => Some(cue),
-            ButtonContent::Link(_) => None,
+            ButtonContent::Link(_) | ButtonContent::Action(_) => None,
         }
     }
 
     fn own_cue_mut(&mut self) -> Option<&mut Cue> {
         match &mut self.content {
             ButtonContent::Cue(cue) => Some(cue),
-            ButtonContent::Link(_) => None,
+            ButtonContent::Link(_) | ButtonContent::Action(_) => None,
         }
     }
 
-    /// The cue it starts.
-    pub fn cue_id(&self) -> CueId {
+    /// The cue it starts, if it does.
+    pub fn cue_id(&self) -> Option<CueId> {
         match &self.content {
-            ButtonContent::Cue(cue) => cue.id,
-            ButtonContent::Link(link) => link.cue,
+            ButtonContent::Cue(cue) => Some(cue.id),
+            ButtonContent::Link(link) => Some(link.cue),
+            ButtonContent::Action(_) => None,
         }
     }
 
@@ -159,6 +225,7 @@ impl BoardButton {
         match &self.content {
             ButtonContent::Cue(cue) => cue.hotkey.as_ref(),
             ButtonContent::Link(link) => link.hotkey.as_ref(),
+            ButtonContent::Action(action) => action.hotkey.as_ref(),
         }
     }
 
@@ -166,6 +233,7 @@ impl BoardButton {
         match &self.content {
             ButtonContent::Cue(cue) => cue.midi_trigger,
             ButtonContent::Link(link) => link.midi_trigger,
+            ButtonContent::Action(action) => action.midi_trigger,
         }
     }
 
@@ -173,6 +241,7 @@ impl BoardButton {
         match &mut self.content {
             ButtonContent::Cue(cue) => (cue.hotkey, cue.midi_trigger) = (None, None),
             ButtonContent::Link(link) => (link.hotkey, link.midi_trigger) = (None, None),
+            ButtonContent::Action(action) => (action.hotkey, action.midi_trigger) = (None, None),
         }
     }
 }
@@ -243,8 +312,27 @@ impl BoardPage {
 pub struct Trigger<'a> {
     pub hotkey: Option<&'a Chord>,
     pub midi: Option<MidiTrigger>,
-    /// The cue it starts.
-    pub cue: &'a Cue,
+    /// The button that has them, if none of the list's cues does.
+    pub button: Option<ButtonId>,
+    pub does: Triggered<'a>,
+}
+
+/// What a [`Trigger`] does.
+#[derive(Clone, Copy, Debug)]
+pub enum Triggered<'a> {
+    Cue(&'a Cue),
+    /// Presses the soundboard button with this action.
+    Action(&'a ButtonAction),
+}
+
+impl<'a> Trigger<'a> {
+    /// The cue it starts, if it does.
+    pub fn cue(&self) -> Option<&'a Cue> {
+        match self.does {
+            Triggered::Cue(cue) => Some(cue),
+            Triggered::Action(_) => None,
+        }
+    }
 }
 
 impl Show {
@@ -300,14 +388,20 @@ impl Show {
 
     /// All that is started by a hotkey or MIDI control of its own, in the order of the list and the pages.
     pub fn triggers(&self) -> impl Iterator<Item = Trigger<'_>> {
-        let cues =
-            self.cues.iter().map(|cue| Trigger { hotkey: cue.hotkey.as_ref(), midi: cue.midi_trigger, cue });
+        let cues = self.cues.iter().map(|cue| Trigger {
+            hotkey: cue.hotkey.as_ref(),
+            midi: cue.midi_trigger,
+            button: None,
+            does: Triggered::Cue(cue),
+        });
         let buttons = self.buttons().filter_map(|button| {
-            let cue = match &button.content {
-                ButtonContent::Cue(cue) => cue,
-                ButtonContent::Link(link) => self.cue(link.cue)?,
+            let does = match &button.content {
+                ButtonContent::Cue(cue) => Triggered::Cue(cue),
+                ButtonContent::Link(link) => Triggered::Cue(self.cue(link.cue)?),
+                ButtonContent::Action(action) => Triggered::Action(action),
             };
-            Some(Trigger { hotkey: button.hotkey(), midi: button.midi_trigger(), cue })
+            let button_id = Some(button.id);
+            Some(Trigger { hotkey: button.hotkey(), midi: button.midi_trigger(), button: button_id, does })
         });
         cues.chain(buttons).filter(|trigger| trigger.hotkey.is_some() || trigger.midi.is_some())
     }
@@ -408,7 +502,7 @@ mod tests {
         assert_eq!(show.all().len(), 5);
         assert_eq!((show.index_of(first.id), show.next_after(first.id)), (None, None));
         assert!(show.is_root(first.id) && !show.is_root(inner));
-        assert_eq!(show.button_of(inner).map(|(_, button)| button.cue_id()), Some(group.id));
+        assert_eq!(show.button_of(inner).and_then(|(_, button)| button.cue_id()), Some(group.id));
         let files: Vec<_> = show.roots().flat_map(Cue::media_files).collect();
         assert_eq!(files, ["1.wav", "2.wav", "board.wav", "inner.wav"]);
     }
@@ -421,7 +515,7 @@ mod tests {
         let mut editor = Editor::new(show);
         editor.delete(&[listed, first, group.descendants()[0]]);
         let show = editor.show();
-        let left: Vec<CueId> = show.buttons().map(BoardButton::cue_id).collect();
+        let left: Vec<CueId> = show.buttons().filter_map(BoardButton::cue_id).collect();
         assert_eq!(left, [listed, group.id], "the button of the deleted cue says so");
         assert!(own(show, 1).descendants().is_empty());
         assert_eq!(show.cues[0].kind.targets(), Some(&Targets::Cues(vec![])));
@@ -441,10 +535,10 @@ mod tests {
         let copy = page.duplicate();
         assert!(copy.hotkey.is_none() && copy.buttons.iter().all(|button| button.hotkey().is_none()));
         let copied = copy.buttons[0].cue_id();
-        assert_ne!(copied, first);
+        assert_ne!(copied, Some(first));
         let targets = copy.buttons[3].own_cue().unwrap().kind.targets();
-        assert_eq!(targets, Some(&Targets::Cues(vec![copied])), "acts on the copy beside it");
-        assert_eq!(copy.buttons[1].cue_id(), show.cues[0].id, "still starts the cue of the list");
+        assert_eq!(targets, Some(&Targets::Cues(vec![copied.unwrap()])), "acts on the copy beside it");
+        assert_eq!(copy.buttons[1].cue_id(), Some(show.cues[0].id), "still starts the cue of the list");
     }
 
     #[test]
@@ -453,9 +547,9 @@ mod tests {
         let (first, second) = (show.cues[0].id, show.cues[1].id);
         let mut editor = Editor::new(show);
         let group = editor.group(&[first, second]).unwrap();
-        assert_eq!(editor.show().soundboard[0].buttons[1].cue_id(), group);
+        assert_eq!(editor.show().soundboard[0].buttons[1].cue_id(), Some(group));
         editor.ungroup(&[group]);
-        assert_eq!(editor.show().soundboard[0].buttons[1].cue_id(), first);
+        assert_eq!(editor.show().soundboard[0].buttons[1].cue_id(), Some(first));
     }
 
     #[test]
@@ -531,14 +625,21 @@ mod tests {
     }
 
     #[test]
-    fn triggers_name_the_cue_a_button_starts() {
+    fn triggers_name_the_cue_a_button_starts_or_its_action() {
         let mut show = show();
         let goto = Cue::new(CueKind::GoTo(GoToCue::default()));
         show.soundboard[0].buttons.push(BoardButton::own(Cell::new(4, 0), goto));
         let listed = show.cues[0].id;
         let ButtonContent::Link(link) = &mut show.soundboard[0].buttons[1].content else { unreachable!() };
         link.hotkey = Some(Chord::new("KeyA", "a"));
-        let started: Vec<CueId> = show.triggers().map(|trigger| trigger.cue.id).collect();
-        assert_eq!(started, [listed]);
+        let mut fade = BoardButton::action(Cell::new(4, 1), BoardAction::FadeAll);
+        let ButtonContent::Action(action) = &mut fade.content else { unreachable!() };
+        action.midi_trigger = Some(MidiTrigger::Note { channel: 0, note: 60 });
+        show.soundboard[0].buttons.push(fade);
+        let triggers: Vec<_> = show.triggers().collect();
+        assert_eq!(triggers.len(), 2);
+        assert_eq!(triggers[0].cue().map(|cue| cue.id), Some(listed));
+        let Triggered::Action(action) = triggers[1].does else { panic!("{triggers:?}") };
+        assert_eq!(action.action, BoardAction::FadeAll);
     }
 }

@@ -219,7 +219,7 @@ impl WindowBase {
         None
     }
 
-    /// Starts the cues and opens the soundboard page whose hotkey was pressed; the cues with a release trigger are
+    /// Does what the pressed hotkey is for: the actions of soundboard buttons, cues to start, a page to open; the cues with a release trigger are
     /// released when the key goes up.
     fn start_hotkey(&self, store: &Entity<Store>, press: &Press, cx: &gpui_kit::App) {
         let store = store.read(cx);
@@ -227,7 +227,10 @@ impl WindowBase {
             return;
         };
         let mut releasing = Vec::new();
-        let Hotkeys { cues, page } = hotkeys(&show.view.show, press);
+        let Hotkeys { actions, cues, page } = hotkeys(&show.view.show, press);
+        for action in actions {
+            store.act(action);
+        }
         for (cue, releases) in cues {
             store.act(Action::StartCue(cue));
             if releases {

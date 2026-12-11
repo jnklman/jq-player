@@ -591,8 +591,20 @@ mod tests {
             midi_trigger: Some(MidiTrigger::Program { channel: 0, program: 2 }),
             ..ButtonLink::new(show.cues[0].id)
         });
-        page.buttons =
-            vec![BoardButton::own(Cell::new(0, 0), Cue::new(CueKind::GoTo(GoToCue::default()))), link];
+        let mut action = BoardButton::action(Cell::new(2, 2), BoardAction::OpenPage(page.id));
+        action.content = ButtonContent::Action(ButtonAction {
+            label: Some("Stings".into()),
+            color: Some("#5b4a8a".into()),
+            hotkey: Some(Chord::new("F4", "F4")),
+            midi_trigger: Some(MidiTrigger::Program { channel: 0, program: 3 }),
+            ..ButtonAction::new(BoardAction::OpenPage(page.id))
+        });
+        page.buttons = vec![
+            BoardButton::own(Cell::new(0, 0), Cue::new(CueKind::GoTo(GoToCue::default()))),
+            link,
+            action,
+            BoardButton::action(Cell::new(3, 2), BoardAction::FadeAll),
+        ];
         show.soundboard.push(page);
         show
     }
@@ -844,10 +856,11 @@ mod tests {
 
     /// Every field of a show file, by where it is; those of every cue under `scene`.
     const FIELDS: &str = "
+action: action color hotkey label midi_trigger open_page
 advance: at start_next
 args: float int string
 at: at of secs
-buttons: column cue id link row
+buttons: action column cue id link row
 devices: host id name port template
 exit: level mode stop
 exit_loop: level mode stop targets

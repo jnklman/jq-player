@@ -7,15 +7,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
-use jq_show::{Chord, Cue, CueId, CueKind, DevampMode, ExitLoop, LoopLevel, MidiTrigger, SecondTrigger};
+use jq_show::{
+    Chord, Cue, CueId, CueKind, DevampMode, ExitLoop, LoopLevel, MidiTrigger, PageId, SecondTrigger, Trigger,
+    Triggered,
+};
 
 use super::edit::{CueEdit, patch};
 use super::effect::exit_loop_fields;
 use super::rows::{FieldGroup, FieldRow, Rows, own_mark, small_button, switch_row};
 use super::tabs::plays_media;
 use crate::assets::Icon;
+use crate::board::action_name;
 use crate::cue::{cue_label, second_trigger_label};
 use crate::i18n::t;
+use crate::panels::board::page_name;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
@@ -67,12 +72,11 @@ pub fn midi_learn(store: &Entity<Store>, target: Option<LearnTarget>, cx: &App) 
     store.read(cx).send(|reply| Request::MidiLearn(target, reply), cx);
 }
 
-/// The tab's groups; `info` is the one cue's (none for several).
+/// The tab's groups.
 pub fn trigger_tab(
     edit: &CueEdit,
     rows: &Rows,
     store: &Entity<Store>,
-    info: Option<&crate::model::CueInfo>,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<FieldGroup> {
@@ -84,10 +88,8 @@ pub fn trigger_tab(
     let plays = edit.cues().iter().all(plays_media);
     let mut groups = Vec::new();
     if let Some(cue) = single.as_ref().filter(|_| top_level) {
-        let shared: Vec<String> = info.map_or_else(Vec::new, |info| {
-            let store = store.read(cx);
-            let show = store.show.as_ref();
-            info.hotkey_shared.iter().filter_map(|&id| show?.cue(id)).map(cue_label).collect()
+        let shared = shared_with(store.read(cx), cue.hotkey.as_ref(), None, |other| {
+            other.cue().is_some_and(|other| other.id == cue.id)
         });
         let (hotkey, midi) = (rows.setter.clone(), rows.setter.clone());
         let keys = Keys {
@@ -140,6 +142,35 @@ pub fn trigger_tab(
         groups.push(FieldGroup::new(t!("trigger.loading")).row(keep));
     }
     groups
+}
+
+/// What else has the hotkey `key`: cues, soundboard buttons with an action and pages but `page`; `own` finds the trigger
+/// it is asked for.
+pub fn shared_with(
+    store: &Store,
+    key: Option<&Chord>,
+    page: Option<PageId>,
+    own: impl Fn(&Trigger) -> bool,
+) -> Vec<String> {
+    let Some((show, key)) = store.show.as_ref().zip(key) else {
+        return Vec::new();
+    };
+    let same = |other: Option<&Chord>| other.is_some_and(|other| other.same(key));
+    let triggers = show.view.show.triggers().filter(|other| same(other.hotkey) && !own(other));
+    let mut names: Vec<String> = triggers
+        .map(|other| match other.does {
+            Triggered::Cue(cue) => cue_label(cue),
+            Triggered::Action(button) => {
+                button.label.clone().unwrap_or_else(|| action_name(button.action, show))
+            }
+        })
+        .collect();
+    let pages = show.pages().iter().enumerate().filter(|(_, other)| Some(other.id) != page);
+    names.extend(pages.filter(|(_, page)| same(page.hotkey.as_ref())).map(|(i, page)| page_name(page, i)));
+    // A cue and a button that starts it.
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    names
 }
 
 /// What releasing the key does with the cue's second trigger.

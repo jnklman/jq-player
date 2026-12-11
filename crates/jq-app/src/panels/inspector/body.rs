@@ -470,9 +470,7 @@ impl Render for InspectorBody {
                 groups(found, &rows, cx)
             }
             InspectorTab::Trigger => {
-                let info = self.info(cx);
-                let found =
-                    trigger_tab::trigger_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
+                let found = trigger_tab::trigger_tab(&self.edit, &rows, &self.store, window, cx);
                 groups(found, &rows, cx)
             }
             InspectorTab::Notes => vec![notes_tab::notes_tab(&self.edit, &rows, window, cx)],

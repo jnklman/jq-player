@@ -1335,7 +1335,7 @@ fn the_soundboard_selection_has_its_fields(cx: &mut TestAppContext) {
     assert!(found("inspector-tab-trigger", cx) && found("board-page-of", cx));
     assert_eq!(
         body(window, cx).read_with(cx, |body, _| body.edit.ids().to_vec()),
-        [page.buttons[0].cue_id()]
+        [page.buttons[0].cue_id().unwrap()]
     );
 
     pick(Pick::Button(page.buttons[1].id), cx);

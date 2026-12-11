@@ -3,9 +3,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, FontWeight, Hsla, Pixels, Stateful, div, hsla, px, rgb};
-use jq_show::{BoardButton, ButtonContent, CueId};
+use jq_core::Action;
+use jq_show::{BoardAction, BoardButton, ButtonAction, ButtonContent, CueId};
 
 use crate::assets::Icon;
+use crate::board::action_name;
 use crate::control::type_title;
 use crate::format;
 use crate::i18n::t;
@@ -40,12 +42,14 @@ impl Doing {
 /// What a button shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ButtonLook {
-    /// The cue it starts; `None`: the list's cue it started was deleted.
+    /// What a press does; `None`: the cue it started or the page it opened was deleted.
+    pub press: Option<Action>,
+    /// The cue it starts, if it does.
     pub cue: Option<CueId>,
     pub title: String,
     pub color: Option<String>,
-    /// Starts a cue of the list.
-    pub link: bool,
+    /// What tells it from one with a cue of its own.
+    pub mark: Option<Icon>,
     pub hotkey: Option<String>,
     /// The line under the title: the time left while it plays, else what it is set to.
     pub status: String,
@@ -63,15 +67,17 @@ pub struct ButtonLook {
 impl ButtonLook {
     pub fn of(button: &BoardButton, show: &ShowModel, state: &RunState) -> Self {
         let hotkey = button.hotkey().map(key_text);
-        let link = matches!(button.content, ButtonContent::Link(_));
-        let (label, own_color) = match &button.content {
-            ButtonContent::Cue(_) => (None, None),
-            ButtonContent::Link(link) => (link.label.clone(), link.color.clone()),
+        let (mark, id, label, own_color) = match &button.content {
+            ButtonContent::Cue(cue) => (None, cue.id, None, None),
+            ButtonContent::Link(link) => {
+                (Some(Icon::LinkSimple), link.cue, link.label.clone(), link.color.clone())
+            }
+            ButtonContent::Action(action) => return Self { hotkey, ..Self::of_action(action, show, state) },
         };
-        let Some(cue) = show.cue(button.cue_id()) else {
+        let Some(cue) = show.cue(id) else {
             return Self {
                 title: label.unwrap_or_default(),
-                link,
+                mark,
                 hotkey,
                 status: t!("board.cue_deleted"),
                 bad: true,
@@ -100,10 +106,11 @@ impl ButtonLook {
         };
         let title = label.filter(|label| !label.is_empty()).unwrap_or_else(|| cue.title.clone());
         Self {
+            press: Some(Action::StartCue(cue.id)),
             cue: Some(cue.id),
             title: if title.is_empty() { type_title(&cue.kind) } else { title },
             color: own_color.or_else(|| cue.color.clone()),
-            link,
+            mark,
             hotkey,
             status: text,
             info: status.info,
@@ -112,6 +119,34 @@ impl ButtonLook {
             bad: status.bad,
             warnings: cue_warnings(show, cue),
             releases: cue.release_trigger,
+        }
+    }
+
+    /// A button without a cue: its action's name under a label of its own, else as its title.
+    fn of_action(own: &ButtonAction, show: &ShowModel, state: &RunState) -> Self {
+        let name = match own.action {
+            // What the press would do now.
+            BoardAction::TogglePauseAll if state.resumes() => t!("action.resume_all"),
+            action => action_name(action, show),
+        };
+        let page = match own.action {
+            BoardAction::OpenPage(id) => show.view.show.page(id),
+            _ => None,
+        };
+        let bad = matches!(own.action, BoardAction::OpenPage(_)) && page.is_none();
+        let label = own.label.clone().filter(|label| !label.is_empty());
+        let (title, status) = match label {
+            Some(label) => (label, name),
+            None => (name, String::new()),
+        };
+        Self {
+            press: (!bad).then(|| own.action.into()),
+            title,
+            color: own.color.clone().or_else(|| page.and_then(|page| page.color.clone())),
+            mark: Some(Icon::CursorClick),
+            status,
+            bad,
+            ..Self::default()
         }
     }
 
@@ -211,7 +246,7 @@ pub fn content(look: &ButtonLook, face: &Face, scale: Scale, play: bool, grip: b
         .flex_1()
         .items_center()
         .gap(px(4.0))
-        .children(look.link.then(|| mark(Icon::LinkSimple, soft)))
+        .children(look.mark.map(|glyph| mark(glyph, soft)))
         .children(
             (!look.warnings.is_empty() || look.bad)
                 .then(|| mark(Icon::WarningFill, rgb(color::STOP_SOFT).into())),
@@ -286,9 +321,10 @@ mod tests {
         let shown = model(show.clone());
         let looks: Vec<_> =
             shown.pages()[0].buttons.iter().map(|button| ButtonLook::of(button, &shown, &state)).collect();
-        assert_eq!((looks[0].title.as_str(), looks[0].link, looks[0].doing), ("Boom", false, Doing::Nothing));
+        assert_eq!((looks[0].title.as_str(), looks[0].mark, looks[0].doing), ("Boom", None, Doing::Nothing));
         assert_eq!(looks[0].hotkey.as_deref(), Some("F5"));
-        assert_eq!((looks[1].title.as_str(), looks[1].link, looks[1].bad), ("Rain", true, false));
+        let listed = (looks[1].title.as_str(), looks[1].mark, looks[1].bad);
+        assert_eq!(listed, ("Rain", Some(Icon::LinkSimple), false));
 
         let ButtonContent::Link(link) = &mut show.soundboard[0].buttons[1].content else { unreachable!() };
         link.label = Some("Weather".into());
@@ -300,8 +336,36 @@ mod tests {
         show.cues.clear();
         let shown = model(show);
         let look = ButtonLook::of(&shown.pages()[0].buttons[1], &shown, &state);
-        assert_eq!((look.cue, look.bad), (None, true));
+        assert_eq!((look.press, look.bad), (None, true));
         assert_eq!(look.status, t!("board.cue_deleted"));
+    }
+
+    #[test]
+    fn an_action_button_says_what_it_does() {
+        let mut show = board();
+        let page = show.soundboard[1].id;
+        show.soundboard[1].color = Some("#336699".into());
+        let state = RunState::default();
+        let look = |show: &jq_show::Show, own: ButtonAction| {
+            let button =
+                BoardButton { content: ButtonContent::Action(own), ..show.soundboard[0].buttons[0].clone() };
+            ButtonLook::of(&button, &model(show.clone()), &state)
+        };
+        let fade = ButtonAction::new(BoardAction::FadeAll);
+        let plain = look(&show, fade.clone());
+        assert_eq!((plain.title, plain.press), (t!("action.fade_all"), Some(Action::FadeAll)));
+        let named = look(&show, ButtonAction { label: Some("Out".into()), ..fade });
+        assert_eq!((named.title.as_str(), named.status), ("Out", t!("action.fade_all")));
+
+        let open = ButtonAction::new(BoardAction::OpenPage(page));
+        let opens = look(&show, open.clone());
+        assert_eq!(
+            (opens.title, opens.color),
+            (t!("board.open_named", page = "Beds"), Some("#336699".into()))
+        );
+        show.soundboard.pop();
+        let gone = look(&show, open);
+        assert_eq!((gone.press, gone.bad, gone.title), (None, true, t!("board.page_deleted")));
     }
 
     #[test]
@@ -310,7 +374,7 @@ mod tests {
         let button = &show.pages()[0].buttons[0];
         let mut state = RunState {
             active: vec![Active {
-                cue: button.cue_id(),
+                cue: button.cue_id().unwrap(),
                 elapsed: 2.0,
                 remaining: Some(4.0),
                 progress: 0.33,

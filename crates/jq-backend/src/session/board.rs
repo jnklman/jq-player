@@ -3,8 +3,8 @@
 use jq_core::{LocalSettings, Notice, keys, midi};
 use jq_i18n::t;
 use jq_show::{
-    BoardButton, BoardPage, ButtonContent, ButtonId, ButtonLink, Cell, Chord, Cue, CueId, CueKind,
-    MidiTrigger, PageId, SecondTrigger, Show,
+    BoardAction, BoardButton, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, Cell, Chord, Cue,
+    CueId, CueKind, MidiTrigger, PageId, SecondTrigger, Show,
 };
 
 use super::{EditOp, Session};
@@ -29,6 +29,17 @@ pub enum BoardOp {
     SetLink {
         button: ButtonId,
         link: ButtonLink,
+    },
+    /// Adds a button that does `action`, in the same cell as [`BoardOp::Fill`] would.
+    AddAction {
+        page: Option<PageId>,
+        cell: Cell,
+        action: BoardAction,
+    },
+    /// What a button without a cue does, and what it has of its own.
+    SetAction {
+        button: ButtonId,
+        action: ButtonAction,
     },
     /// To another cell; a button there takes its place.
     MoveButton {
@@ -102,16 +113,15 @@ impl Session {
             BoardOp::SetLink { button, mut link } => {
                 check_trigger(&self.settings, &mut link.hotkey, link.midi_trigger)?;
                 link.label = link.label.filter(|label| !label.trim().is_empty());
-                let Some(BoardButton { content: ButtonContent::Link(_), .. }) =
-                    self.editor.show().button(button)
-                else {
-                    return Err(AppError::ButtonNotFound.into());
-                };
-                self.editor.change(|show| {
-                    if let Some(button) = show.button_mut(button) {
-                        button.content = ButtonContent::Link(link);
-                    }
-                });
+                self.set_content(button, ButtonContent::Link(link))?;
+            }
+            BoardOp::AddAction { page, cell, action } => {
+                self.put_buttons(Place { page, cell }, vec![BoardButton::action(cell, action)], |_| {})?;
+            }
+            BoardOp::SetAction { button, mut action } => {
+                check_trigger(&self.settings, &mut action.hotkey, action.midi_trigger)?;
+                action.label = action.label.filter(|label| !label.trim().is_empty());
+                self.set_content(button, ButtonContent::Action(action))?;
             }
             BoardOp::MoveButton { button, page, cell } => self.move_button(button, page, cell)?,
             BoardOp::DeleteButtons { buttons } => {
@@ -178,6 +188,20 @@ impl Session {
         Ok(())
     }
 
+    /// Gives a button without a cue of its own new content of the same kind.
+    fn set_content(&mut self, id: ButtonId, content: ButtonContent) -> Result<(), Error> {
+        let old = self.editor.show().button(id).ok_or(AppError::ButtonNotFound)?;
+        if std::mem::discriminant(&old.content) != std::mem::discriminant(&content) {
+            return Err(AppError::ButtonNotFound.into());
+        }
+        self.editor.change(|show| {
+            if let Some(button) = show.button_mut(id) {
+                button.content = content;
+            }
+        });
+        Ok(())
+    }
+
     /// Does `edit` with new cues going to `place`.
     fn on_board(
         &mut self,
@@ -193,7 +217,7 @@ impl Session {
     /// The place of the button whose own cue `id` is: where a copy of it or what is pasted after it goes.
     fn place_of(&self, id: CueId) -> Option<Place> {
         let (page, button) = self.editor.show().button_of(id)?;
-        (button.cue_id() == id).then_some(Place { page: Some(page.id), cell: button.cell })
+        (button.cue_id() == Some(id)).then_some(Place { page: Some(page.id), cell: button.cell })
     }
 
     /// A copy of a button's own cue `id` in the next free cell. `None`: it is no such cue.

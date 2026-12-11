@@ -2,7 +2,7 @@
 //! page's. The add entries also open from the panel's add button.
 
 use gpui_kit::{App, Context, Entity, Window};
-use jq_show::{ButtonContent, Cue, PageId};
+use jq_show::{BoardAction, ButtonContent, Cue, PageId};
 
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
@@ -54,13 +54,14 @@ fn cell_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let Some(at) = store.read(cx).picked_cell() else {
         return menu;
     };
-    add_entries(menu.item(paste_item(store, cx)).separator(), store, at)
+    add_entries(menu.item(paste_item(store, cx)).separator(), store, at, cx)
 }
 
 /// What a button at `at` can hold, under the add menu's headings.
-pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell) -> Menu {
+pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell, cx: &App) -> Menu {
     let place = Place::on_board(at);
     let mut menu = menu;
+    let choices = store.read(cx).show.as_ref().map(board::action_choices).unwrap_or_default();
     for (i, (heading, entries)) in add_groups_at(place).into_iter().enumerate() {
         if i > 0 {
             menu = menu.separator();
@@ -75,7 +76,17 @@ pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell) -> Menu {
             }));
         }
     }
-    menu
+    let mut actions = SubMenu::default();
+    let mut opens = false;
+    for (action, name) in choices {
+        // The pages to open, apart from the rest.
+        if matches!(action, BoardAction::OpenPage(_)) && !std::mem::replace(&mut opens, true) {
+            actions = actions.separator();
+        }
+        let add = run(store, move |store, cx| board::add_action(store, at, action, cx));
+        actions = actions.item(MenuItem::new(name).on_click(add));
+    }
+    menu.separator().submenu_of(MenuItem::new(t!("board.action")).icon(Icon::CursorClick), actions)
 }
 
 fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
@@ -98,6 +109,7 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 )
                 .separator();
         }
+        ButtonContent::Action(_) => {}
     }
     let mut pages = SubMenu::default();
     for (i, page) in show.pages().iter().enumerate().filter(|(_, page)| page.id != on) {
@@ -115,6 +127,7 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         MenuItem::new(t!("cuemenu.copy"))
             .icon(Icon::Copy)
             .keys(ctrl("C"))
+            .disabled(button.cue_id().is_none())
             .on_click(run(store, commands::copy)),
     )
     .item(

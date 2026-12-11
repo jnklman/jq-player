@@ -12,10 +12,10 @@ use jq_engine::{
 };
 use jq_i18n::Detail;
 use jq_show::{
-    AdvanceAt, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode, LoopLevel, LoopMode,
-    OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo, RATE_MAX, RATE_MIN, Repeat,
-    SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch, StopwatchAction, Targets,
-    VolumeAction, VolumeCue,
+    AdvanceAt, BoardAction, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode,
+    LoopLevel, LoopMode, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo, RATE_MAX,
+    RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch,
+    StopwatchAction, Targets, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -145,6 +145,25 @@ pub enum Action {
     PanRight(CueId),
     RateUp(CueId),
     RateDown(CueId),
+}
+
+impl From<BoardAction> for Action {
+    fn from(action: BoardAction) -> Self {
+        match action {
+            BoardAction::Go => Self::Go,
+            BoardAction::FadeAll => Self::FadeAll,
+            BoardAction::TogglePauseAll => Self::TogglePauseAll,
+            BoardAction::StopAll => Self::StopAll,
+            BoardAction::Panic => Self::Panic,
+            BoardAction::PlayheadNext => Self::PlayheadNext,
+            BoardAction::PlayheadPrev => Self::PlayheadPrev,
+            BoardAction::FadeBoard => Self::FadeBoard,
+            BoardAction::StopBoard => Self::StopBoard,
+            BoardAction::PageNext => Self::PageNext,
+            BoardAction::PagePrev => Self::PagePrev,
+            BoardAction::OpenPage(page) => Self::OpenPage(page),
+        }
+    }
 }
 
 /// What remote control does with values (OSC), the way control cues do;
@@ -3949,10 +3968,10 @@ impl Runner {
         let open = self.page();
         let buttons = |open_page: bool| {
             let pages = show.soundboard.iter().filter(move |page| (Some(page.id) == open) == open_page);
-            pages.flat_map(|page| &page.buttons).map(|button| button.cue_id())
+            pages.flat_map(|page| &page.buttons).filter_map(|button| button.cue_id())
         };
         let kept = show.all().into_iter().filter(|cue| cue.keep_loaded).map(|cue| cue.id);
-        let triggered = show.triggers().map(|trigger| trigger.cue.id);
+        let triggered = show.triggers().filter_map(|trigger| trigger.cue()).map(|cue| cue.id);
         let played = self.played.iter().copied().filter(|id| show.cue(*id).is_some());
         let mut seen = HashSet::new();
         kept.chain(buttons(true))

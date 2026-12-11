@@ -25,6 +25,8 @@ different in the app, not how the code changed). The Release workflow turns
   - "Fade board" fades out what the soundboard plays and "Stop board" stops it at once; both leave the cue list alone.
     In the running cues, also on the web remote, its cues have the soundboard's icon where others have their number.
   - On a touchscreen (Windows), several fingers press and hold several buttons at once, and swiping scrolls the grid.
+  - Instead of starting a cue a button can do something else: GO, FADE ALL, PAUSE ALL, STOP ALL, move the playhead, fade
+    or stop the board, or open a page.
   - Shows with a soundboard cannot be opened by earlier versions.
 - Cues with a hotkey or MIDI trigger are loaded ahead wherever they are in the list, so they start at once. How much
   memory this may take is set under "Media files" in the settings; "Keep loaded" (inspector, "Trigger") gives a
