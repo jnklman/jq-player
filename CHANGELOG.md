@@ -35,6 +35,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- A cue list narrower than its columns scrolls diagonally with a touchpad or a finger, not only in one direction at a
+  time.
 - The buttons in the title row of a panel in its own window react to every click on Windows.
 - Drop-down lists and menus no longer grow across the window with a very long cue name; it is cut off instead.
 

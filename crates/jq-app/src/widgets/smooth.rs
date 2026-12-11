@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, DispatchPhase, ElementId, Entity, Global, HitboxBehavior, HitboxId, ScrollDelta, ScrollEvent,
-    ScrollHandle, Window, WindowId, canvas, point, px,
+    App, DispatchPhase, ElementId, Entity, Global, HitboxBehavior, HitboxId, Pixels, ScrollDelta,
+    ScrollEvent, ScrollHandle, Window, WindowId, canvas, point, px,
 };
 
 /// The cue list's travel per notch of a mouse wheel (`ScrollDelta::Lines`): three rows. A free-spinning wheel or a
@@ -178,18 +178,35 @@ fn can_move(handle: &ScrollHandle, down: bool) -> bool {
 /// before the area is laid out. Give the scrolling element `restrict_scroll_to_axis` as well: without it GPUI takes a
 /// sideways scroll, which this leaves alone, for one up or down. `id` keeps the glide between frames: unique within the view.
 pub fn smooth_wheel(id: impl Into<ElementId>, handle: &ScrollHandle) -> SmoothWheel {
-    SmoothWheel { id: id.into(), handle: handle.clone() }
+    SmoothWheel { id: id.into(), handle: handle.clone(), both_ways: false }
 }
 
 #[derive(IntoElement)]
 pub struct SmoothWheel {
     id: ElementId,
     handle: ScrollHandle,
+    both_ways: bool,
+}
+
+impl SmoothWheel {
+    /// For an area that scrolls both ways (`overflow_scroll`): a touchpad and a finger move it diagonally too, which
+    /// GPUI's own handlers do not. It takes no `restrict_scroll_to_axis` then.
+    pub fn both_ways(mut self) -> Self {
+        self.both_ways = true;
+        self
+    }
+}
+
+/// Where an area scrolled to `offset` gets along one axis by `delta`, of at most `most`; `None` where it stays.
+pub fn pan(offset: Pixels, delta: Pixels, most: Pixels) -> Option<Pixels> {
+    let next = (offset + delta).clamp(-most.max(px(0.0)), px(0.0));
+    (next != offset).then_some(next)
 }
 
 impl RenderOnce for SmoothWheel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let glider: Entity<Glider> = window.use_keyed_state(self.id, cx, |_, _| Glider::default());
+        let both_ways = self.both_ways;
         let handle = self.handle;
         let wheel_handle = handle.clone();
         let wheel_glider = glider.clone();
@@ -241,6 +258,18 @@ impl RenderOnce for SmoothWheel {
                         ScrollDelta::Lines(_) => {}
                         ScrollDelta::Pixels(pixels) => {
                             glider.update(cx, |glider, _| glider.cancel());
+                            if both_ways {
+                                let (offset, most) = (handle.offset(), handle.max_offset());
+                                let x = pan(offset.x, pixels.x, most.x);
+                                let y = pan(offset.y, pixels.y, most.y)
+                                    .filter(|_| !inner_takes(number, pixels.y < px(0.0), window, cx));
+                                if x.is_some() || y.is_some() {
+                                    cx.stop_propagation();
+                                    handle.set_offset(point(x.unwrap_or(offset.x), y.unwrap_or(offset.y)));
+                                    cx.notify(view);
+                                }
+                                return;
+                            }
                             // Mostly sideways: not this area's.
                             if pixels.y == px(0.0) || pixels.y.abs() < pixels.x.abs() {
                                 return;

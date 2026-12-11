@@ -2,7 +2,9 @@
 //! title row.
 //!
 //! - Show mode: a press starts the button's cue at once, not on release (the GO lockout does not apply); a cue with a
-//!   release trigger is released when the press ends, wherever the pointer is then. The tabs open their page.
+//!   release trigger is released when the press ends, wherever the pointer is then. A finger presses like the mouse;
+//!   where the grid scrolls, it presses when it has rested for a moment or lifts, and scrolls when it moves before.
+//!   The tabs open their page.
 //! - Edit mode: a press selects a button or an empty cell, a tab its page, and the inspector shows it; the selected
 //!   button has a play button. A button is dragged by its grip to another cell (swapping with what is there) or onto a
 //!   tab (the first free cell of that page): a copy of it follows the pointer, and the grid shows it faded where it
@@ -649,8 +651,9 @@ impl Soundboard {
         if !editing {
             let store = self.store.clone();
             let element = element
-                // A finger on a button presses it, it does not scroll the grid.
-                .touch_drag()
+                // A finger presses it as it comes down; where the grid scrolls, once it has rested for a moment or
+                // lifts, as one that moves at once scrolls.
+                .touch_press(scrolls(&self.scroll))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
@@ -768,6 +771,7 @@ impl Soundboard {
             .collect();
         let least = |count: u8, size: f32| px(f32::from(count) * (size + GAP) - GAP);
         let measured = self.grid.clone();
+        let (scroll, scrolled) = (self.scroll.clone(), scrolls(&self.scroll));
         let this = cx.entity().downgrade();
         let (columns, count, on) = (page.columns, page.rows, page.id);
         let grid = div()
@@ -785,8 +789,8 @@ impl Soundboard {
                             let (width, height) = cell_size(bounds, columns, count);
                             Scale::of(width, height)
                         };
-                        // Drawn again where the texts get another size.
-                        if scale(before) != scale(bounds) {
+                        // Drawn again where the texts get another size, or a finger on a button does something else.
+                        if scale(before) != scale(bounds) || scrolls(&scroll) != scrolled {
                             let this = this.clone();
                             window.defer(cx, move |_, cx| {
                                 let _ = this.update(cx, |_, cx| cx.notify());
@@ -866,6 +870,12 @@ impl Soundboard {
     }
 }
 
+/// Whether the grid is larger than its area, as it was last laid out.
+fn scrolls(handle: &ScrollHandle) -> bool {
+    let most = handle.max_offset();
+    most.x >= px(1.0) || most.y >= px(1.0)
+}
+
 /// Where the add menu puts a button: the selected cell, else the first free one of the open page.
 fn add_cell(store: &Store) -> BoardCell {
     store
@@ -940,7 +950,7 @@ impl Render for Soundboard {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .child(smooth_wheel("board-wheel", &self.scroll))
+            .child(smooth_wheel("board-wheel", &self.scroll).both_ways())
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, now))
             .children(self.bar.sideways_scrollbar(&self.scroll, now))
@@ -981,7 +991,10 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput, TestAppContext, WindowHandle, size};
+    use gpui_kit::{
+        ExternalPaths, FileDropEvent, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TouchClaim,
+        WindowHandle, size,
+    };
     use jq_backend::backend::Request;
     use jq_show::Show;
 
@@ -1324,20 +1337,66 @@ mod tests {
         assert!(window.read_with(cx, |board, _| board.dragging.is_none()).unwrap());
     }
 
-    /// Edit mode: a finger drags a button by its grip and scrolls the grid elsewhere; in show mode it presses it.
+    /// Show mode: a finger that moves on a button scrolls the grid where it is larger than the panel, also once the
+    /// panel got smaller or larger.
+    #[gpui_kit::test]
+    fn a_finger_scrolls_a_grid_that_does_not_fit(cx: &mut TestAppContext) {
+        let (window, ..) = panel(cx, board(), true);
+        for (height, claim) in
+            [(1000.0, TouchClaim::Press), (150.0, TouchClaim::PressOrPan), (1000.0, TouchClaim::Press)]
+        {
+            cx.simulate_window_resize(window.into(), size(px(1200.0), px(height)));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let button = window.find(("board-button", 0usize)).bounds();
+                assert_eq!(window.touch_claim(button.center()), Some(claim), "{height}");
+            })
+            .unwrap();
+        }
+    }
+
+    /// A touchpad or a finger scrolls a grid larger than the panel both ways at once.
+    #[gpui_kit::test]
+    fn the_grid_scrolls_diagonally(cx: &mut TestAppContext) {
+        let (window, ..) = panel(cx, board(), true);
+        cx.simulate_window_resize(window.into(), size(px(200.0), px(150.0)));
+        cx.run_until_parked();
+        let mut scroll = |x: f32, y: f32| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let position = point(px(100.0), px(100.0));
+                let delta = ScrollDelta::Pixels(point(px(x), px(y)));
+                let moved = gpui_kit::MouseMoveEvent { position, ..Default::default() };
+                window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+                let wheel = ScrollEvent { position, delta, ..Default::default() };
+                window.dispatch_event(PlatformInput::Scroll(wheel), cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            window.read_with(cx, |board, _| board.scroll.offset()).unwrap()
+        };
+        assert_eq!(scroll(-20.0, -10.0), point(px(-20.0), px(-10.0)));
+        assert_eq!(scroll(-5.0, -15.0), point(px(-25.0), px(-25.0)));
+        assert_eq!(scroll(100.0, 10.0), point(px(0.0), px(-15.0)), "as far as it goes");
+        assert_eq!(scroll(-7.0, 0.0), point(px(-7.0), px(-15.0)));
+    }
+
+    /// Edit mode: a finger drags a button by its grip and scrolls the grid elsewhere; in show mode, where the grid
+    /// fits, it presses it.
     #[gpui_kit::test]
     fn a_finger_drags_by_the_grip(cx: &mut TestAppContext) {
         for show_mode in [false, true] {
             let (window, ..) = panel(cx, board(), show_mode);
             cx.update_window(window.into(), |_, window, _| {
                 let cell = window.find(("board-button", 0usize)).bounds();
-                assert_eq!(window.takes_touch_drag(cell.center()), show_mode);
+                assert_eq!(window.touch_claim(cell.center()), show_mode.then_some(TouchClaim::Press));
                 assert_eq!(
                     window.within(("board-cell", 0usize)).try_find("board-grip").is_some(),
                     !show_mode
                 );
                 let corner = point(cell.right() - px(10.0), cell.top() + px(10.0));
-                assert!(window.takes_touch_drag(corner));
+                assert_eq!(window.takes_touch_drag(corner), !show_mode);
             })
             .unwrap();
         }

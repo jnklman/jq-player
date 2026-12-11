@@ -61,7 +61,7 @@ pub use reveal::DURATION as MOTION;
 pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
 pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
-pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, smooth_wheel};
+pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, pan, smooth_wheel};
 pub use text_menu::text_menu;
 pub use textarea::{text_area, text_area_state};
 pub use tooltip::{Side, Tip, TipExt, hide as hide_tips, layer as tip_layer, pinned};

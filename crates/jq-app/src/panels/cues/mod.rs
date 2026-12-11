@@ -55,7 +55,7 @@ use crate::layout::Mode;
 use crate::model::ShowModel;
 use crate::selection::Move;
 use crate::store::{Scroll, Store, StoreEvent};
-use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for};
+use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for, pan};
 
 /// The dragged row and the cover over the window: above menus, tooltips and notices.
 const DRAG_PRIORITY: usize = 400;
@@ -929,14 +929,15 @@ impl CueList {
     }
 
     /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the selection
-    /// and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's pixels go straight
-    /// through and end a glide.
+    /// and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's or a finger's pixels
+    /// move the list at once, in both directions, and end a glide.
     fn wheel_modes(&self) -> impl IntoElement {
         let store = self.store.clone();
         let pending = self.wheel.clone();
         let glider = self.glider.clone();
         let total = self.places.as_ref().map_or(0.0, Places::total);
         let list = self.list.clone();
+        let sideways = self.sideways.clone();
         canvas(
             // Its own hitbox, so the wheel is left alone where a dialog or popover covers the list.
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -945,6 +946,7 @@ impl CueList {
                 let pending = pending.clone();
                 let glider = glider.clone();
                 let list = list.clone();
+                let sideways = sideways.clone();
                 let view = window.current_view();
                 window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
@@ -955,6 +957,27 @@ impl CueList {
                         .show
                         .as_ref()
                         .map_or(WheelMode::Scroll, |show| show.view.settings.wheel);
+                    let scrolls = wheel == WheelMode::Scroll || e.modifiers.control;
+                    let rows_most = (total - f32::from(list.bounds().size.height)).max(0.0);
+                    if let (true, ScrollDelta::Pixels(delta)) = (scrolls, e.delta) {
+                        glider.borrow_mut().cancel();
+                        // Both here: the rows and what scrolls sideways are areas of their own, each of which would
+                        // leave a diagonal scroll to one direction at a time.
+                        let (rows, side) = (list.offset(), sideways.offset());
+                        let y = pan(rows.y, delta.y, px(rows_most));
+                        let x = pan(side.x, delta.x, sideways.max_offset().x);
+                        if let Some(y) = y {
+                            list.set_offset(point(rows.x, y));
+                        }
+                        if let Some(x) = x {
+                            sideways.set_offset(point(x, side.y));
+                        }
+                        if x.is_some() || y.is_some() {
+                            cx.stop_propagation();
+                            cx.notify(view);
+                        }
+                        return;
+                    }
                     // Sideways (a notch with nothing up or down, a touchpad's mostly so) is left to the area that
                     // scrolls sideways; `signum` of 0 is 1.
                     let delta = match e.delta {
@@ -966,21 +989,15 @@ impl CueList {
                     if delta == 0.0 {
                         return;
                     }
-                    if wheel == WheelMode::Scroll || e.modifiers.control {
-                        match e.delta {
-                            ScrollDelta::Lines(lines) => {
-                                cx.stop_propagation();
-                                let current = -f32::from(list.offset().y);
-                                let mut glider = glider.borrow_mut();
-                                let heading = glider.target().unwrap_or(current);
-                                // One notch is one step, however many lines the platform reports for it (X11: three).
-                                let most = (total - f32::from(list.bounds().size.height)).max(0.0);
-                                let target = (heading - lines.y.signum() * NOTCH).clamp(0.0, most);
-                                glider.glide_to(current, target, Instant::now(), WHEEL_GLIDE);
-                                cx.notify(view);
-                            }
-                            ScrollDelta::Pixels(_) => glider.borrow_mut().cancel(),
-                        }
+                    if scrolls {
+                        cx.stop_propagation();
+                        let current = -f32::from(list.offset().y);
+                        let mut glider = glider.borrow_mut();
+                        let heading = glider.target().unwrap_or(current);
+                        // One notch is one step, however many lines the platform reports for it (X11: three).
+                        let target = (heading + delta.signum() * NOTCH).clamp(0.0, rows_most);
+                        glider.glide_to(current, target, Instant::now(), WHEEL_GLIDE);
+                        cx.notify(view);
                         return;
                     }
                     cx.stop_propagation();
@@ -1265,6 +1282,32 @@ mod tests {
             px(MIN_WIDTH)
                 - window.read_entity(&view, |view, cx| view.0.read(cx).sideways.bounds().size.width)
         );
+    }
+
+    /// A touchpad or a finger scrolls a narrow list both ways at once.
+    #[gpui_kit::test]
+    fn a_narrow_list_scrolls_diagonally(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let cues = (1..=30).map(|n| cue(&n.to_string(), "Cue")).collect();
+        let store = store_with(cues, cx);
+        let (view, window) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| CueList::new(store, window, cx))));
+        window.update(|window, cx| window.render_frame(cx));
+        let at = window.update(|window, _| window.find(("cue", 0usize)).bounds().center());
+        window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+        for n in [1.0, 2.0] {
+            window.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(-10.0), px(-25.0))),
+                ..Default::default()
+            });
+            window.update(|window, cx| window.render_frame(cx));
+            let offsets = window.read_entity(&view, |view, cx| {
+                let list = view.0.read(cx);
+                (list.sideways.offset().x, list.list.offset().y)
+            });
+            assert_eq!(offsets, (px(-10.0 * n), px(-25.0 * n)));
+        }
     }
 
     /// The wheel scrolls also where nothing was followed or revealed yet, and as far as the list goes at its size now.

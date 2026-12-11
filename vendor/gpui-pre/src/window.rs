@@ -777,6 +777,18 @@ pub enum WindowControlArea {
     Min,
 }
 
+/// jq-player patch: what an element does with a finger that comes down on it, instead of leaving it to scroll.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum TouchClaim {
+    /// The finger drags the element ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag)).
+    Drag,
+    /// It presses the element at once
+    /// ([`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)).
+    Press,
+    /// It scrolls if it moves at once, else it presses the element.
+    PressOrPan,
+}
+
 /// An identifier for a [Hitbox] which also includes [HitboxBehavior].
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct HitboxId(u64);
@@ -1062,7 +1074,7 @@ pub(crate) struct Frame {
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
-    pub(crate) touch_drag_hitboxes: FxHashSet<HitboxId>, // jq-player patch
+    pub(crate) touch_claims: FxHashMap<HitboxId, TouchClaim>, // jq-player patch
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
@@ -1121,7 +1133,7 @@ impl Frame {
             scene: Scene::default(),
             hitboxes: Vec::new(),
             window_control_hitboxes: Vec::new(),
-            touch_drag_hitboxes: FxHashSet::default(),
+            touch_claims: FxHashMap::default(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
@@ -1154,7 +1166,7 @@ impl Frame {
         self.painted_images.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
-        self.touch_drag_hitboxes.clear();
+        self.touch_claims.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.focus = None;
@@ -2552,13 +2564,13 @@ impl Window {
             })
         });
         // jq-player patch
-        platform_window.on_hit_test_touch_drag({
+        platform_window.on_hit_test_touch_claim({
             let mut cx = cx.to_async();
             Box::new(move |position| {
                 handle
-                    .update(&mut cx, |_, window, _| window.takes_touch_drag(position))
+                    .update(&mut cx, |_, window, _| window.touch_claim(position))
                     .log_err()
-                    .unwrap_or(false)
+                    .flatten()
             })
         });
         platform_window.on_hit_test_native_view({
@@ -4744,12 +4756,12 @@ impl Window {
         let reused =
             &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
         // jq-player patch
-        self.next_frame.touch_drag_hitboxes.extend(
-            reused
-                .iter()
-                .map(|hitbox| hitbox.id)
-                .filter(|id| self.rendered_frame.touch_drag_hitboxes.contains(id)),
-        );
+        self.next_frame
+            .touch_claims
+            .extend(reused.iter().filter_map(|hitbox| {
+                let claim = self.rendered_frame.touch_claims.get(&hitbox.id)?;
+                Some((hitbox.id, *claim))
+            }));
         self.next_frame.hitboxes.extend(reused.iter().cloned());
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
@@ -6338,20 +6350,31 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_touch_drag_hitbox(&mut self, hitbox: &Hitbox) {
+        self.insert_touch_claim(hitbox, TouchClaim::Drag);
+    }
+
+    /// jq-player patch: as [`Self::insert_touch_drag_hitbox`], for any [`TouchClaim`].
+    pub fn insert_touch_claim(&mut self, hitbox: &Hitbox, claim: TouchClaim) {
         self.invalidator.debug_assert_prepaint();
-        self.next_frame.touch_drag_hitboxes.insert(hitbox.id);
+        self.next_frame.touch_claims.insert(hitbox.id, claim);
     }
 
     /// jq-player patch: whether an element at `position` takes touch drags itself
     /// ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag)), as the window was last drawn. What
     /// something in front blocks from the mouse does not count.
     pub fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
+        self.touch_claim(position) == Some(TouchClaim::Drag)
+    }
+
+    /// jq-player patch: what the frontmost element at `position` that claims fingers does with one, as
+    /// [`Self::takes_touch_drag`] finds it.
+    pub fn touch_claim(&self, position: Point<Pixels>) -> Option<TouchClaim> {
         let hit_test = self.rendered_frame.hit_test(position);
         hit_test
             .ids
             .iter()
             .take(hit_test.hover_hitbox_count)
-            .any(|id| self.rendered_frame.touch_drag_hitboxes.contains(id))
+            .find_map(|id| self.rendered_frame.touch_claims.get(id).copied())
     }
 
     /// Set a hitbox which will act as a control area of the platform window.

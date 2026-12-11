@@ -57,8 +57,12 @@ An element can take touch drags itself (`InteractiveElement::touch_drag` in `src
 `touch-action: none` says: a finger that comes down on it arrives as the mouse instead of scrolling the area around it.
 The element's hitbox is noted for the frame (`Window::insert_touch_drag_hitbox` in `src/window.rs`, for an element
 without `Interactivity`), and `Window::takes_touch_drag` answers for a position, by the hit test of the last frame, so
-what lies in front counts. A backend asks through `PlatformWindow::on_hit_test_touch_drag` (`src/platform.rs`, does
+what lies in front counts. A backend asks through `PlatformWindow::on_hit_test_touch_claim` (`src/platform.rs`, does
 nothing by default); only Windows does (below). jq-app marks every slider, handle, divider, scrollbar and grip.
+
+Or a finger presses an element as it comes down and holds it until it lifts (`InteractiveElement::touch_press`), as the
+soundboard's buttons need it; in an area that scrolls, one that moves at once scrolls instead. Which of these an element
+wants is its `TouchClaim` (`src/window.rs`; `Window::touch_claim` answers for a position).
 
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
@@ -69,7 +73,7 @@ hook, for touchpad contacts alone; a finger arrives as `WM_POINTERDOWN`. The ges
 the touch point, since the cursor does not follow such a finger.
 
 `src/touch.rs`, `src/events.rs` (`WM_POINTERDOWN`, `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERCAPTURECHANGED`,
-`handle_mouse_move_msg`) and `src/window.rs` (`WindowsWindowState::touches`, `on_hit_test_touch_drag`): a finger that
+`handle_mouse_move_msg`) and `src/window.rs` (`WindowsWindowState::touches`, `on_hit_test_touch_claim`): a finger that
 comes down on an element that takes touch drags (gpui-pre's `touch_drag`, above) is not handed to Direct Manipulation
 but becomes the mouse. Nothing is sent until it has moved 6 px (then the press where it came down and the moves), so a
 second finger before that makes a pinch of it, reckoned here; a finger lifted before that is a click, or a right click
@@ -77,6 +81,11 @@ when it was held half a second. The contact is answered without `DefWindowProc`,
 as well. A drag the system takes away ends with a move without the button, by which jq-app drops nothing. The fingers of
 one gesture go where its first one went. After a press the window is drawn at once, as listeners for the pointer
 are in place only from the next drawing on.
+
+A finger on an element that is pressed (`touch_press`) is the mouse's button from the moment it comes down. Where it may
+scroll instead (`TouchClaim::PressOrPan`), Direct Manipulation gets it as well and takes it away
+(`WM_POINTERCAPTURECHANGED`) when it scrolls; it presses when it has rested for 150 ms (a window timer; Direct
+Manipulation then lets go of it) or lifts before. One that comes down while the last scrolling runs on only stops that.
 
 `src/window.rs` (`WindowsDragDropHandler`): files dragged over a window from outside may be dropped only where the
 app prevented the default of the drag's move or release (`DispatchEventResult::default_prevented`), as a web page

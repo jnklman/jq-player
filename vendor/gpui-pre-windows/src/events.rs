@@ -19,7 +19,7 @@ use windows::{
 
 #[cfg(feature = "d3d11")]
 use crate::graphics::GraphicsSession;
-use crate::touch::TouchAction; // jq-player patch
+use crate::touch::{HOLD, TouchAction}; // jq-player patch
 use crate::*;
 use gpui::*;
 
@@ -33,6 +33,7 @@ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_GPUI_GPU_DEVICE_LOST + 1;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_GPUI_DISPLAYS_CHANGED + 1;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
+const TOUCH_HOLD_TIMER_ID: usize = 2; // jq-player patch
 
 /// Coordinates window draws on the UI thread. Owned by the platform and
 /// shared with every window (like `WindowsPlatformState::cursor_visible`),
@@ -312,6 +313,12 @@ impl WindowsWindowInner {
                 WindowsDispatcher::execute_runnable(runnable);
             }
             self.handle_paint_msg(handle)
+        } else if wparam.0 == TOUCH_HOLD_TIMER_ID {
+            // jq-player patch: a finger that waited to press or to scroll presses now.
+            unsafe { KillTimer(Some(handle), TOUCH_HOLD_TIMER_ID).log_err() };
+            let actions = self.state.touches.borrow_mut().held(Instant::now());
+            self.dispatch_touch(actions);
+            Some(0)
         } else {
             None
         }
@@ -1400,13 +1407,30 @@ impl WindowsWindowInner {
         }
         let position = self.touch_position(handle, lparam);
         let first = wparam.hiword() as u32 & POINTER_MESSAGE_FLAG_PRIMARY != 0;
-        let claimed = first && self.takes_touch_drag(position);
-        let (taken, actions) =
-            self.state
-                .touches
-                .borrow_mut()
-                .down(finger, position, Instant::now(), first, claimed);
+        let claim = first.then(|| self.touch_claim(position)).flatten();
+        // Such a finger may still scroll, so Direct Manipulation watches it too and takes it away when it does.
+        let pans = claim == Some(TouchClaim::PressOrPan);
+        // One that comes down while the last scrolling runs on only stops it.
+        let stops = pans && self.state.direct_manipulation.is_gliding();
+        let (taken, actions) = self.state.touches.borrow_mut().down(
+            finger,
+            position,
+            Instant::now(),
+            first,
+            claim,
+            stops,
+        );
         self.dispatch_touch(actions);
+        if pans {
+            self.state.direct_manipulation.on_pointer_down(wparam);
+            let wait = HOLD.as_millis() as u32;
+            if !stops && unsafe { SetTimer(Some(handle), TOUCH_HOLD_TIMER_ID, wait, None) } == 0 {
+                log::error!(
+                    "unable to create timer: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
         if !taken {
             self.state.direct_manipulation.on_pointer_down(wparam);
             return None;
@@ -1430,7 +1454,9 @@ impl WindowsWindowInner {
         let actions = {
             let mut touches = self.state.touches.borrow_mut();
             match msg {
-                WM_POINTERUPDATE => touches.moved(finger, self.touch_position(handle, lparam)),
+                WM_POINTERUPDATE => {
+                    touches.moved(finger, self.touch_position(handle, lparam), Instant::now())
+                }
                 WM_POINTERUP => {
                     touches.up(finger, self.touch_position(handle, lparam), Instant::now())
                 }
@@ -1452,13 +1478,14 @@ impl WindowsWindowInner {
     }
 
     // jq-player patch
-    fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
-        let Some(mut callback) = self.state.callbacks.hit_test_touch_drag.take() else {
-            return false;
-        };
-        let takes = callback(position);
-        self.state.callbacks.hit_test_touch_drag.set(Some(callback));
-        takes
+    fn touch_claim(&self, position: Point<Pixels>) -> Option<TouchClaim> {
+        let mut callback = self.state.callbacks.hit_test_touch_claim.take()?;
+        let claim = callback(position);
+        self.state
+            .callbacks
+            .hit_test_touch_claim
+            .set(Some(callback));
+        claim
     }
 
     // jq-player patch: tells the window what its fingers do.
@@ -1466,6 +1493,10 @@ impl WindowsWindowInner {
         for action in actions {
             let modifiers = current_modifiers();
             let input = match action {
+                TouchAction::Keep { finger } => {
+                    self.state.direct_manipulation.release(finger);
+                    continue;
+                }
                 TouchAction::Down {
                     button,
                     position,

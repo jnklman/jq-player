@@ -1371,10 +1371,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
     fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
-    /// jq-player patch: registers the callback that says whether an element at a position takes touch drags itself
-    /// ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag)). Only for a platform that turns
+    /// jq-player patch: registers the callback that says what the element at a position does with a finger itself
+    /// ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag),
+    /// [`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)). Only for a platform that turns
     /// fingers into scrolling before the window hears of them (Windows).
-    fn on_hit_test_touch_drag(&self, _callback: Box<dyn FnMut(Point<Pixels>) -> bool>) {}
+    fn on_hit_test_touch_claim(&self, _callback: Box<dyn FnMut(Point<Pixels>) -> Option<crate::TouchClaim>>) {}
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
     /// Adds a platform view beneath the window's rendered content, hidden

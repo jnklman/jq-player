@@ -421,7 +421,9 @@ pub(crate) struct Callbacks {
     pub(crate) should_close: Cell<Option<Box<dyn FnMut() -> bool>>>,
     pub(crate) close: Cell<Option<Box<dyn FnOnce()>>>,
     pub(crate) hit_test_window_control: Cell<Option<Box<dyn FnMut() -> Option<WindowControlArea>>>>,
-    pub(crate) hit_test_touch_drag: Cell<Option<Box<dyn FnMut(Point<Pixels>) -> bool>>>, // jq-player patch
+    // jq-player patch
+    pub(crate) hit_test_touch_claim:
+        Cell<Option<Box<dyn FnMut(Point<Pixels>) -> Option<TouchClaim>>>>,
     pub(crate) appearance_changed: Cell<Option<Box<dyn FnMut()>>>,
 }
 
@@ -1060,11 +1062,14 @@ impl PlatformWindow for WindowsWindow {
     }
 
     // jq-player patch
-    fn on_hit_test_touch_drag(&self, callback: Box<dyn FnMut(Point<Pixels>) -> bool>) {
+    fn on_hit_test_touch_claim(
+        &self,
+        callback: Box<dyn FnMut(Point<Pixels>) -> Option<TouchClaim>>,
+    ) {
         self.inner
             .state
             .callbacks
-            .hit_test_touch_drag
+            .hit_test_touch_claim
             .set(Some(callback));
     }
 
