@@ -1356,3 +1356,30 @@ fn the_soundboard_selection_has_its_fields(cx: &mut TestAppContext) {
     frame(window, cx);
     assert!(!found("board-page-of", cx) && found("inspector-tab-trigger", cx), "the list's cue again");
 }
+
+/// What the soundboard can have selected draws with an accessibility client connected (a touch connects one on
+/// Windows), where two elements with equal ids are a duplicate node, which ends a debug build.
+#[gpui_kit::test]
+fn the_soundboard_selection_has_ids_of_its_own(cx: &mut TestAppContext) {
+    use crate::board::Pick;
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let show = crate::board::tests::board();
+    let (first, second) = (show.soundboard[0].clone(), show.soundboard[1].clone());
+    let view = View { name: "Show".into(), show, ..View::default() };
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+    let (_view, vcx) = cx.add_window_view({
+        let store = store.clone();
+        |window, cx| Inspector::new(store, window, cx)
+    });
+    vcx.simulate_accessibility_activation();
+    let mut picks =
+        vec![Pick::Page(first.id), Pick::Page(second.id), Pick::Cell(second.id, jq_show::Cell::new(0, 0))];
+    picks.extend(first.buttons.iter().map(|button| Pick::Button(button.id)));
+    for pick in picks {
+        store.update(vcx, |store, cx| store.pick(pick, cx));
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        assert!(vcx.update(|window, _| window.is_a11y_active()));
+    }
+}

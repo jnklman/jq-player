@@ -1038,6 +1038,32 @@ mod tests {
         assert_eq!((at(0.0, 0.0), at(900.0, 900.0)), ((0, 0), (3, 2)), "outside");
     }
 
+    /// Every page draws in both modes with an accessibility client connected (a touch connects one on Windows), where two
+    /// elements with equal ids are a duplicate node, which ends a debug build.
+    #[gpui_kit::test]
+    fn the_pages_have_ids_of_their_own(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let show = board();
+        let pages: Vec<_> = show.soundboard.iter().map(|page| page.id).collect();
+        let (store, _requests) = store_of(cx, show);
+        let (_view, vcx) = cx.add_window_view({
+            let store = store.clone();
+            |window, cx| Soundboard::new(store, window, cx)
+        });
+        vcx.simulate_accessibility_activation();
+        for show_mode in [false, true] {
+            for page in &pages {
+                store.update(vcx, |store, cx| {
+                    store.show.as_mut().unwrap().view.settings.show_mode = show_mode;
+                    board::open_page(store, *page, !show_mode, cx);
+                });
+                vcx.update(|window, _| window.refresh());
+                vcx.run_until_parked();
+                assert!(vcx.update(|window, _| window.is_a11y_active()));
+            }
+        }
+    }
+
     /// Show mode: the cue starts with the press, once, and a cue that sounds while held ends with it.
     #[gpui_kit::test]
     fn a_press_starts_the_cue_at_once(cx: &mut TestAppContext) {
