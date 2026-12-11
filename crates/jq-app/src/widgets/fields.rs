@@ -1132,6 +1132,50 @@ mod tests {
         .unwrap();
     }
 
+    struct LongPicker(gpui_kit::Pixels);
+
+    impl Render for LongPicker {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let choices = vec![Choice::new(1, "One"), Choice::new(2, "A very long title ".repeat(40))];
+            div().size_full().p(px(40.0)).child(div().w(self.0).child(select(
+                "picker",
+                choices,
+                &1,
+                false,
+                "Picker",
+                |_, _, _| {},
+            )))
+        }
+    }
+
+    /// A very long choice is cut off: the list gets no wider than 400 px, or than its field where that is wider, and
+    /// its items stay one line high.
+    #[gpui_kit::test]
+    fn a_long_choice_does_not_widen_the_list(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        for (field, width) in [(200.0, 400.0), (600.0, 610.0)] {
+            let window = cx.add_window(move |_, _| LongPicker(px(field)));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("picker", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let (menu, item) =
+                    (window.find("menu").bounds(), window.find(("menu-item", 1usize)).bounds());
+                assert_eq!(menu.size.width, px(width), "under a field of {field}");
+                assert_eq!(item.size.width, px(width - 10.0));
+                assert_eq!(item.size.height, px(30.0));
+            })
+            .unwrap();
+        }
+    }
+
     struct Recorder(Rc<std::cell::RefCell<Vec<i32>>>);
 
     impl Render for Recorder {

@@ -33,6 +33,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Starting a cue that is not loaded yet no longer waits until its file is decoded.
 
+### Fixed
+
+- Drop-down lists and menus no longer grow across the window with a very long cue name; it is cut off instead.
+
 ## 0.7.0 – 2026-12-10
 
 ### Added
