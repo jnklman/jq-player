@@ -8,6 +8,8 @@ export interface Transport {
   invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** Calls `handler` with the payload of every `event` until the returned function is called. */
   listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn>;
+  /** Tells the backend that the page still holds a soundboard button down. */
+  holding(): void;
 }
 
 let current: Transport | null = null;
@@ -28,6 +30,10 @@ export function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<
   } catch (e) {
     return Promise.reject(e);
   }
+}
+
+export function holding() {
+  current?.holding();
 }
 
 export function listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {

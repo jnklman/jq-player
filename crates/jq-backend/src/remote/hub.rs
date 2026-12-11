@@ -17,40 +17,58 @@ use crate::language::EVENT_LANGUAGE_CHANGED;
 /// listened.
 pub type Frame = Option<Arc<str>>;
 
+/// The latest `show` frame, by what a device may do: only one that operates
+/// gets the soundboard's buttons.
+#[derive(Clone, Debug)]
+pub struct ShowFrame {
+    pub watching: Arc<str>,
+    pub operating: Arc<str>,
+}
+
 #[derive(Clone)]
-pub struct Hub(Arc<Feeds<watch::Sender<Frame>>>);
+pub struct Hub(Arc<Feeds<watch::Sender<Frame>, watch::Sender<Option<ShowFrame>>>>);
 
 /// One of each event kind the clients get.
-pub struct Feeds<T> {
+pub struct Feeds<T, S> {
     pub state: T,
-    pub show: T,
+    pub show: S,
     pub language: T,
 }
+
+/// The receivers of one client.
+pub type Receivers = Feeds<watch::Receiver<Frame>, watch::Receiver<Option<ShowFrame>>>;
 
 impl Default for Hub {
     fn default() -> Self {
         let feed = || watch::Sender::new(None);
-        Self(Arc::new(Feeds { state: feed(), show: feed(), language: feed() }))
+        Self(Arc::new(Feeds { state: feed(), show: watch::Sender::new(None), language: feed() }))
     }
 }
 
 impl Hub {
     /// The runtime state of `show` (up to 20 times a second).
     pub fn state(&self, state: &RuntimeState, show: &jq_show::Show) {
-        feed(&self.0.state, EVENT_STATE, || serde_json::to_string(&view::State::of(state, show)).ok());
+        feed(&self.0.state, || frame(EVENT_STATE, &view::State::of(state, show)));
     }
 
     /// The show view with its revision.
     pub fn show(&self, event: &ShowEvent) {
-        feed(&self.0.show, EVENT_SHOW, || serde_json::to_string(&view::ShowEvent::of(event)).ok());
+        feed(&self.0.show, || {
+            let watching = frame(EVENT_SHOW, &view::ShowEvent::of(event, false))?;
+            let operating = match view::has_board(event) {
+                true => frame(EVENT_SHOW, &view::ShowEvent::of(event, true))?,
+                false => watching.clone(),
+            };
+            Some(ShowFrame { watching, operating })
+        });
     }
 
     pub fn language(&self, info: &impl Serialize) {
-        feed(&self.0.language, EVENT_LANGUAGE_CHANGED, || serde_json::to_string(info).ok());
+        feed(&self.0.language, || frame(EVENT_LANGUAGE_CHANGED, info));
     }
 
     /// Receivers for a new client; they see the latest frames as unchanged.
-    pub fn subscribe(&self) -> Feeds<watch::Receiver<Frame>> {
+    pub fn subscribe(&self) -> Receivers {
         Feeds {
             state: self.0.state.subscribe(),
             show: self.0.show.subscribe(),
@@ -59,18 +77,22 @@ impl Hub {
     }
 }
 
+/// An event's frame.
+fn frame(name: &str, payload: &impl Serialize) -> Frame {
+    serde_json::to_string(payload).ok().map(|payload| Arc::from(protocol::event(name, &payload)))
+}
+
 /// Puts the event's frame into `sender` if anyone listens, else forgets the
 /// last one: a client coming later asks for the show (and with it the state)
 /// itself, and must not get a stale one first.
-fn feed(sender: &watch::Sender<Frame>, name: &str, payload: impl FnOnce() -> Option<String>) {
+fn feed<T>(sender: &watch::Sender<Option<T>>, frame: impl FnOnce() -> Option<T>) {
     if sender.receiver_count() == 0 {
         if sender.borrow().is_some() {
             sender.send_replace(None);
         }
         return;
     }
-    let frame = payload().map(|payload| Arc::from(protocol::event(name, &payload)));
-    sender.send_replace(frame);
+    sender.send_replace(frame());
 }
 
 #[cfg(test)]
@@ -79,8 +101,8 @@ mod tests {
 
     #[test]
     fn nothing_is_serialized_without_listeners() {
-        let sender = watch::Sender::new(None);
-        feed(&sender, EVENT_STATE, || panic!("serialized without a listener"));
+        let sender: watch::Sender<Frame> = watch::Sender::new(None);
+        feed(&sender, || panic!("serialized without a listener"));
         assert!(sender.borrow().is_none());
     }
 

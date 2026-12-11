@@ -177,6 +177,7 @@ export function runtime(extra: Partial<RuntimeState> = {}): RuntimeState {
     following: [],
     imports: [],
     preview_busy: false,
+    page: null,
     stopwatches: [],
     ...extra,
   };

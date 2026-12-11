@@ -68,7 +68,14 @@ describe('RemoteSocket', () => {
     const { socket, statuses } = setup();
     await expect(socket.invoke('get_show')).rejects.toBe('offline');
     MockSocket.last.frame(hello());
-    expect(statuses.at(-1)).toEqual({ connected: true, role: 'view', unknown: false, keys: null, preview: false });
+    expect(statuses.at(-1)).toEqual({
+      connected: true,
+      role: 'view',
+      unknown: false,
+      keys: null,
+      preview: false,
+      boards: [],
+    });
 
     const shown = socket.invoke('get_show');
     const refused = socket.invoke('action', { action: { action: 'go' } });
@@ -168,6 +175,7 @@ describe('RemoteSocket', () => {
       unknown: true,
       keys: null,
       preview: false,
+      boards: [],
     });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(MockSocket.all).toHaveLength(1);

@@ -1,12 +1,14 @@
 //! What the remote page and the server say to each other: JSON text frames
 //! over the WebSocket (see `remote/src/socket.ts` for the other side).
 //!
-//! Server → client: `hello {instance, client, name, role, keys, preview}`
-//! once, `role {role}` when the host changes it, `options {keys, preview}`
-//! when the device's own keys or its right to preview change, `event {name,
+//! Server → client: `hello {instance, client, name, role, keys, preview, boards}`
+//! once, `role {role}` when the host changes it, `options {keys, preview, boards}`
+//! when the device's own keys, its right to preview or its arrangement of the
+//! soundboard change, `event {name,
 //! payload}` (`show`, `state`, `language_changed`, `preview_progress`),
 //! `reply {id, ok | err}` and `ping` after two seconds without another frame.
-//! Client → server: `call {id, cmd, args}`. Which commands a client may call
+//! Client → server: `call {id, cmd, args}`, and `holding` every second while
+//! the page holds a soundboard button down (see `holds.rs`). Which commands a client may call
 //! depends on its role and is checked here, not in the page.
 
 use jq_core::Action;
@@ -14,6 +16,7 @@ use jq_core::keys::{ControlAction, KeyBinding, check_keys};
 use jq_show::{CueId, StopwatchAction};
 use serde::{Deserialize, Serialize};
 
+use super::boards::{self, BoardChange};
 use super::clients::DeviceOptions;
 use crate::error::{AppError, Error};
 
@@ -38,6 +41,8 @@ pub enum ClientMessage {
         #[serde(default)]
         args: serde_json::Value,
     },
+    /// The page still holds a button down.
+    Holding,
 }
 
 /// A command a client may call, checked against its role.
@@ -51,6 +56,11 @@ pub enum Call {
     SetOwnKeys(Option<Vec<KeyBinding>>),
     /// A preview of the cue on the device itself (if the host lets it).
     LocalPreview(CueId),
+    /// The device presses the soundboard button of a cue (`true`), or lets go of it: every press is followed by its
+    /// end, whether or not the cue goes by that.
+    HoldCue(CueId, bool),
+    /// How the device has the soundboard's buttons.
+    SetOwnBoard(BoardChange),
 }
 
 /// The global actions a device's keys may trigger: those of the whole show,
@@ -94,6 +104,12 @@ struct CueArgs {
 }
 
 #[derive(Deserialize)]
+struct HoldArgs {
+    cue: CueId,
+    held: bool,
+}
+
+#[derive(Deserialize)]
 struct KeysArgs {
     keys: Option<Vec<KeyBinding>>,
 }
@@ -102,7 +118,7 @@ struct KeysArgs {
 pub fn required_role(cmd: &str) -> Option<Role> {
     match cmd {
         "get_show" | "get_language" | "local_preview" => Some(Role::View),
-        "action" | "stopwatch" | "set_own_keys" => Some(Role::Control),
+        "action" | "stopwatch" | "set_own_keys" | "hold_cue" | "set_own_board" => Some(Role::Control),
         _ => None,
     }
 }
@@ -140,6 +156,15 @@ pub fn decode(role: Role, cmd: &str, args: serde_json::Value) -> Result<Call, Er
             let CueArgs { cue } = serde_json::from_value(args).map_err(bad)?;
             Call::LocalPreview(cue)
         }
+        "hold_cue" => {
+            let HoldArgs { cue, held } = serde_json::from_value(args).map_err(bad)?;
+            Call::HoldCue(cue, held)
+        }
+        "set_own_board" => {
+            let change = serde_json::from_value(args).map_err(bad)?;
+            boards::check(&change)?;
+            Call::SetOwnBoard(change)
+        }
         _ => return Err(AppError::RemoteNotAllowed.into()),
     })
 }
@@ -148,15 +173,18 @@ pub fn decode(role: Role, cmd: &str, args: serde_json::Value) -> Result<Call, Er
 pub fn hello(instance: &str, client: &str, name: &str, role: Role, options: &DeviceOptions) -> String {
     serde_json::json!({
         "type": "hello", "instance": instance, "client": client, "name": name, "role": role,
-        "keys": options.keys, "preview": options.preview,
+        "keys": options.keys, "preview": options.preview, "boards": options.boards,
     })
     .to_string()
 }
 
-/// The device's own keys (`null`: it uses the host's) or its right to
-/// preview changed.
+/// The device's own keys (`null`: it uses the host's), its right to preview or
+/// its arrangement of the soundboard changed.
 pub fn options(options: &DeviceOptions) -> String {
-    serde_json::json!({ "type": "options", "keys": options.keys, "preview": options.preview }).to_string()
+    serde_json::json!({
+        "type": "options", "keys": options.keys, "preview": options.preview, "boards": options.boards,
+    })
+    .to_string()
 }
 
 pub fn role(role: Role) -> String {
@@ -208,6 +236,7 @@ mod tests {
     fn each_role_may_call_only_its_commands() {
         let go = || json!({ "action": { "action": "go" } });
         let watch = || json!({ "id": "w", "action": "start" });
+        let nil = "00000000-0000-0000-0000-000000000000";
         // (command, args, pending, view, control)
         let table = [
             ("get_show", json!({}), false, true, true),
@@ -216,6 +245,8 @@ mod tests {
             ("stopwatch", watch(), false, false, true),
             ("set_own_keys", json!({ "keys": null }), false, false, true),
             ("local_preview", json!({ "cue": "00000000-0000-0000-0000-000000000000" }), false, true, true),
+            ("hold_cue", json!({ "cue": nil, "held": true }), false, false, true),
+            ("set_own_board", json!({ "show": nil, "page": null }), false, false, true),
             ("set_settings", json!({}), false, false, false),
             ("edit", json!({ "op": { "op": "undo" } }), false, false, false),
             ("open_show", json!({ "path": "/x" }), false, false, false),
@@ -236,6 +267,19 @@ mod tests {
         let call = decode(Role::Control, "stopwatch", json!({ "id": "w", "action": "reset" }));
         assert_eq!(call, Ok(Call::Stopwatch("w".into(), StopwatchAction::Reset)));
         assert!(decode(Role::Control, "action", json!({ "action": { "action": "nonsense" } })).is_err());
+    }
+
+    #[test]
+    fn an_arrangement_names_buttons_and_their_cells() {
+        let (show, page, button) = (uuid::Uuid::new_v4(), jq_show::PageId::new(), jq_show::ButtonId::new());
+        let args = |column: u8| {
+            let cells = json!({ button.0.to_string(): { "column": column, "row": 1 } });
+            json!({ "show": show, "page": page, "cells": cells })
+        };
+        let call = decode(Role::Control, "set_own_board", args(3)).unwrap();
+        let Call::SetOwnBoard(change) = call else { panic!("{call:?}") };
+        assert_eq!((change.page, change.cells[&button]), (Some(page), jq_show::Cell::new(3, 1)));
+        assert!(decode(Role::Control, "set_own_board", args(200)).is_err());
     }
 
     #[test]

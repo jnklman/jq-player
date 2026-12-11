@@ -19,7 +19,7 @@ import { loadShow, settle } from './test/store';
 const go = () => screen.getByRole('button', { name: /^GO/ });
 
 function as(role: RemoteState['role'], extra: Partial<RemoteState> = {}) {
-  ui.remote = { role, connected: true, locked: false, keys: null, preview: false, ...extra };
+  ui.remote = { role, connected: true, locked: false, keys: null, preview: false, boards: [], ...extra };
 }
 
 async function showLoaded() {

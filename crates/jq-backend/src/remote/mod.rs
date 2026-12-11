@@ -9,8 +9,10 @@
 //! - [`view`]: what the clients get of the show and its state.
 //! - [`clients`]: the devices and their roles; kept in `remote-clients.json`.
 
+mod boards;
 pub mod clients;
 pub mod connections;
+mod holds;
 pub mod hub;
 pub mod protocol;
 pub mod render;

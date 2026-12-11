@@ -173,7 +173,7 @@ fn take_common_fields(view: &mut Value) {
 #[test]
 fn a_device_gets_these_fields_of_the_show_and_no_others() {
     let event = backend::ShowEvent { revision: 7, view: Some(Box::new(full_view())) };
-    let mut sent = serde_json::to_value(ShowEvent::of(&event)).unwrap();
+    let mut sent = serde_json::to_value(ShowEvent::of(&event, true)).unwrap();
     take_common_fields(&mut sent);
     check_fields(
         &sent,
@@ -249,7 +249,7 @@ fn a_device_gets_these_fields_of_the_state_and_no_others() {
         gaps[].cue gaps[].remaining gaps[].next.index gaps[].next.count gaps[].paused
         following[].cue following[].after following[].root following[].paused following[].remaining
         stopwatches[].id stopwatches[].elapsed stopwatches[].remaining stopwatches[].running
-        imports[].cue imports[].progress preview_busy",
+        imports[].cue imports[].progress preview_busy page",
     );
     assert_eq!(sent["active"][0]["level_db"], Value::Null, "silence");
     assert_eq!(
@@ -264,7 +264,7 @@ fn nothing_a_device_gets_says_where_the_show_is_or_what_is_connected() {
     let view = full_view();
     let state = serde_json::to_string(&State::of(&full_state(&view.show), &view.show)).unwrap();
     let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)) };
-    let show = serde_json::to_string(&ShowEvent::of(&event)).unwrap();
+    let show = serde_json::to_string(&ShowEvent::of(&event, true)).unwrap();
     for sent in [show, state] {
         assert!(!sent.contains(SECRET), "{sent}");
         assert!(!sent.contains(".wav"), "{sent}");
@@ -299,7 +299,7 @@ fn a_cue_that_cannot_play_as_set_carries_a_warning() {
 #[test]
 fn without_a_show_the_view_is_null() {
     let event = backend::ShowEvent { revision: 8, view: None };
-    assert_eq!(serde_json::to_string(&ShowEvent::of(&event)).unwrap(), r#"{"revision":8,"view":null}"#);
+    assert_eq!(serde_json::to_string(&ShowEvent::of(&event, true)).unwrap(), r#"{"revision":8,"view":null}"#);
 }
 
 #[test]
@@ -312,9 +312,60 @@ fn the_cues_of_buttons_come_by_page_without_their_triggers() {
     page.buttons.push(jq_show::BoardButton::own(jq_show::Cell::new(0, 0), cue));
     view.show.soundboard = vec![jq_show::BoardPage::new("Empty".into()), page];
     let event = backend::ShowEvent { revision: 7, view: Some(Box::new(view)) };
-    let sent = serde_json::to_value(ShowEvent::of(&event)).unwrap();
+    let sent = serde_json::to_value(ShowEvent::of(&event, true)).unwrap();
     let board = &sent["view"]["show"]["board"];
     assert_eq!((board.as_array().unwrap().len(), &board[0]["name"]), (1, &json!("Stings")));
     assert_eq!(board[0]["cues"][0]["title"], "Back");
     assert!(!board.to_string().contains("secret"), "{board}");
+}
+
+/// Page "Stings" with a button of each kind, all their fields filled in.
+fn with_buttons() -> backend::ShowEvent {
+    let mut view = full_view();
+    let chord = Some(jq_show::Chord::new("KeyB", "secret"));
+    let goto = CueKind::GoTo(jq_show::GoToCue::default());
+    let own = jq_show::Cue { hotkey: chord.clone(), ..jq_show::Cue::new(goto) };
+    let mut page = jq_show::BoardPage::new("Stings".into());
+    (page.color, page.hotkey) = (Some("#336699".into()), chord.clone());
+    let button = |content| BoardButton { id: ButtonId::new(), cell: Cell::new(2, 1), content };
+    page.buttons = vec![
+        BoardButton::own(Cell::new(0, 0), own),
+        button(ButtonContent::Link(jq_show::ButtonLink {
+            label: Some("Rain".into()),
+            color: Some("#ff0000".into()),
+            hotkey: chord.clone(),
+            ..jq_show::ButtonLink::new(view.show.cues[0].id)
+        })),
+        button(ButtonContent::Action(jq_show::ButtonAction {
+            hotkey: chord,
+            ..jq_show::ButtonAction::new(BoardAction::OpenPage(page.id))
+        })),
+    ];
+    view.show.soundboard = vec![page];
+    backend::ShowEvent { revision: 7, view: Some(Box::new(view)) }
+}
+
+#[test]
+fn only_a_device_that_operates_gets_the_buttons() {
+    let mut event = with_buttons();
+    let sent = |event: &backend::ShowEvent, operates| {
+        let sent = serde_json::to_value(ShowEvent::of(event, operates)).unwrap();
+        sent["view"]["show"].clone()
+    };
+    let watching = sent(&event, false);
+    assert!(watching.get("soundboard").is_none());
+    assert_eq!(watching["board"][0]["name"], "Stings", "the names of what runs");
+
+    let board = &sent(&event, true)["soundboard"];
+    check_fields(
+        board,
+        "show pages[].id pages[].name pages[].color pages[].columns pages[].rows
+        pages[].buttons[].id pages[].buttons[].column pages[].buttons[].row pages[].buttons[].label
+        pages[].buttons[].color pages[].buttons[].cue pages[].buttons[].link pages[].buttons[].action.open_page",
+    );
+    assert!(!board.to_string().contains(SECRET), "no keys: {board}");
+
+    event.view.as_mut().unwrap().show.soundboard[0].buttons.clear();
+    assert!(!has_board(&event));
+    assert!(sent(&event, true).get("soundboard").is_none(), "nothing to press");
 }

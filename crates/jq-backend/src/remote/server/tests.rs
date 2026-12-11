@@ -240,6 +240,69 @@ async fn a_device_is_let_in_to_watch_then_to_operate_then_removed() {
     assert!(connect(port, Some(&cookie), &origin(port)).await.is_err(), "its token is worth nothing now");
 }
 
+/// Whatever becomes of a page, what it held is released: let go, its device demoted, its connection gone, and silent.
+#[tokio::test]
+async fn a_held_button_never_outlasts_the_page_that_holds_it() {
+    let f = fixture();
+    let port = f.server.port();
+    let (cookie, id) = join(port, "Tablet").await;
+    f.registry.set_role(&id, Role::Control).unwrap();
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    next(&mut socket).await;
+    let cue = jq_show::CueId::new();
+    let hold = |held: bool| serde_json::json!({ "cue": cue, "held": held });
+    let did = || f.actions.recv_timeout(Duration::from_millis(800)).ok();
+
+    call(&mut socket, 1, "hold_cue", hold(true)).await;
+    assert_eq!(did(), Some(Action::StartCue(cue)));
+    call(&mut socket, 2, "hold_cue", hold(false)).await;
+    assert_eq!(did(), Some(Action::ReleaseCue(cue)));
+
+    call(&mut socket, 3, "hold_cue", hold(true)).await;
+    f.registry.set_role(&id, Role::View).unwrap();
+    while next(&mut socket).await["type"] != "role" {}
+    assert_eq!(
+        [did(), did()],
+        [Some(Action::StartCue(cue)), Some(Action::ReleaseCue(cue))],
+        "may only watch"
+    );
+    let reply = call(&mut socket, 4, "hold_cue", hold(false)).await;
+    assert_eq!(reply["err"]["kind"], "remote_not_allowed");
+    assert_eq!(did(), None, "released already");
+
+    f.registry.set_role(&id, Role::Control).unwrap();
+    call(&mut socket, 5, "hold_cue", hold(true)).await;
+    let holding = serde_json::json!({ "type": "holding" }).to_string();
+    socket.send(tungstenite::Message::Text(holding.into())).await.unwrap();
+    assert_eq!([did(), did()], [Some(Action::StartCue(cue)), None]);
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(did(), Some(Action::ReleaseCue(cue)), "the connection ended");
+}
+
+#[tokio::test]
+async fn a_device_arranges_the_soundboard_for_itself() {
+    let f = fixture();
+    let port = f.server.port();
+    let (cookie, id) = join(port, "Tablet").await;
+    f.registry.set_role(&id, Role::Control).unwrap();
+    let mut socket = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    assert_eq!(next(&mut socket).await["boards"], serde_json::json!([]));
+    let (show, page, button) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+        "00000000-0000-0000-0000-000000000001",
+    );
+    let cells = serde_json::json!({ button: { "column": 1, "row": 2 } });
+    let change = serde_json::json!({ "show": show, "page": page, "cells": cells });
+    assert_eq!(call(&mut socket, 1, "set_own_board", change).await["ok"], serde_json::Value::Null);
+    let boards = serde_json::json!([{ "show": show, "pages": { page: cells } }]);
+    assert_eq!(next(&mut socket).await["boards"], boards);
+    drop(socket);
+    let mut again = connect(port, Some(&cookie), &origin(port)).await.unwrap();
+    assert_eq!(next(&mut again).await["boards"], boards, "kept");
+}
+
 #[tokio::test]
 async fn a_device_previews_a_cue_only_if_the_host_lets_it() {
     let f = fixture();

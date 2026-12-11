@@ -27,6 +27,9 @@ different in the app, not how the code changed). The Release workflow turns
   - On a touchscreen (Windows), several fingers press and hold several buttons at once, and swiping scrolls the grid.
   - Instead of starting a cue a button can do something else: GO, FADE ALL, PAUSE ALL, STOP ALL, move the playhead, fade
     or stop the board, or open a page.
+  - Web remote: devices that may operate the show get the soundboard too. Several fingers press and hold several buttons
+    at once, and a held sound ends when its finger lifts or the connection is lost. Each device turns its own pages or
+    follows the program's, and "Arrange" moves the buttons on that device only, until they are reset.
   - Shows with a soundboard cannot be opened by earlier versions.
 - Cues with a hotkey or MIDI trigger are loaded ahead wherever they are in the list, so they start at once. How much
   memory this may take is set under "Media files" in the settings; "Keep loaded" (inspector, "Trigger") gives a

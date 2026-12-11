@@ -4,16 +4,18 @@
 //! layout and no settings but the few the page goes by. Its types mirror
 //! these in `remote/src/lib/api.ts`.
 //!
-//! Every role gets the same: a device that only watches has the same panels,
-//! its buttons (with their keys and times) only do nothing.
+//! Every role gets the same but for the soundboard's buttons (`Soundboard`):
+//! a device that only watches has the same panels, whose buttons (with their
+//! keys and times) only do nothing, and no soundboard.
 
 use std::collections::HashMap;
 
 use jq_core::keys::KeyBinding;
 use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
 use jq_show::{
-    Advance, CueId, CueKind, DevampMode, GroupMode, LevelLimits, LoopLevel, LoopMode, MscCommand, Output,
-    PauseAction, PositionTo, StartStopAction, Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
+    Advance, BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, DevampMode, GroupMode,
+    LevelLimits, LoopLevel, LoopMode, MscCommand, Output, PageId, PauseAction, PositionTo, StartStopAction,
+    Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
 };
 use serde::Serialize;
 
@@ -45,6 +47,9 @@ struct Show<'a> {
     stopwatches: &'a [Stopwatch],
     cues: Vec<Cue<'a>>,
     board: Vec<BoardPage<'a>>,
+    /// Only for a device that operates, and only where there is a button.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    soundboard: Option<Soundboard<'a>>,
 }
 
 /// A soundboard page: the cues its buttons have of their own, shown while they run.
@@ -52,6 +57,46 @@ struct Show<'a> {
 struct BoardPage<'a> {
     name: &'a str,
     cues: Vec<Cue<'a>>,
+}
+
+/// The soundboard to operate.
+#[derive(Serialize)]
+struct Soundboard<'a> {
+    /// The show's id, by which a device keeps its own arrangement.
+    show: uuid::Uuid,
+    pages: Vec<ButtonPage<'a>>,
+}
+
+#[derive(Serialize)]
+struct ButtonPage<'a> {
+    id: PageId,
+    name: &'a str,
+    color: Option<&'a str>,
+    columns: u8,
+    rows: u8,
+    buttons: Vec<Button<'a>>,
+}
+
+#[derive(Serialize)]
+struct Button<'a> {
+    id: ButtonId,
+    #[serde(flatten)]
+    cell: Cell,
+    /// Instead of the cue's title and color, or the action's name.
+    label: Option<&'a str>,
+    color: Option<&'a str>,
+    #[serde(flatten)]
+    does: Does,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Does {
+    /// Starts the cue it has of its own.
+    Cue(CueId),
+    /// Starts this one of the list.
+    Link(CueId),
+    Action(BoardAction),
 }
 
 /// A network device by its name; where it is stays here.
@@ -201,16 +246,22 @@ enum MidiMessage<'a> {
 }
 
 impl<'a> ShowEvent<'a> {
-    pub fn of(event: &'a backend::ShowEvent) -> Self {
-        Self { revision: event.revision, view: event.view.as_deref().map(View::of) }
+    /// `operates`: for a device that does.
+    pub fn of(event: &'a backend::ShowEvent, operates: bool) -> Self {
+        Self { revision: event.revision, view: event.view.as_deref().map(|view| View::of(view, operates)) }
     }
 }
 
+/// Whether the show has a soundboard button, so that a device that operates gets more than one that watches.
+pub fn has_board(event: &backend::ShowEvent) -> bool {
+    event.view.as_deref().is_some_and(|view| view.show.buttons().next().is_some())
+}
+
 impl<'a> View<'a> {
-    fn of(view: &'a ShowView) -> Self {
+    fn of(view: &'a ShowView, operates: bool) -> Self {
         Self {
             name: &view.name,
-            show: Show::of(&view.show),
+            show: Show::of(&view.show, operates),
             settings: Settings::of(&view.settings),
             cue_info: view.cue_info.iter().map(|(id, info)| (*id, CueInfo::of(info))).collect(),
         }
@@ -218,7 +269,7 @@ impl<'a> View<'a> {
 }
 
 impl<'a> Show<'a> {
-    fn of(show: &'a jq_show::Show) -> Self {
+    fn of(show: &'a jq_show::Show, operates: bool) -> Self {
         Self {
             outputs: &show.outputs,
             level_limits: show.level_limits,
@@ -234,7 +285,35 @@ impl<'a> Show<'a> {
                 })
                 .filter(|page| !page.cues.is_empty())
                 .collect(),
+            soundboard: (operates && show.buttons().next().is_some()).then(|| Soundboard::of(show)),
         }
+    }
+}
+
+impl<'a> Soundboard<'a> {
+    fn of(show: &'a jq_show::Show) -> Self {
+        let page = |page: &'a jq_show::BoardPage| ButtonPage {
+            id: page.id,
+            name: &page.name,
+            color: page.color.as_deref(),
+            columns: page.columns,
+            rows: page.rows,
+            buttons: page.buttons.iter().map(Button::of).collect(),
+        };
+        Self { show: show.id, pages: show.soundboard.iter().map(page).collect() }
+    }
+}
+
+impl<'a> Button<'a> {
+    fn of(button: &'a BoardButton) -> Self {
+        let (label, color, does) = match &button.content {
+            ButtonContent::Cue(cue) => (None, None, Does::Cue(cue.id)),
+            ButtonContent::Link(link) => (link.label.as_deref(), link.color.as_deref(), Does::Link(link.cue)),
+            ButtonContent::Action(action) => {
+                (action.label.as_deref(), action.color.as_deref(), Does::Action(action.action))
+            }
+        };
+        Self { id: button.id, cell: button.cell, label, color, does }
     }
 }
 
@@ -384,6 +463,8 @@ pub struct State<'a> {
     imports: Vec<Import>,
     /// No preview on the device now: cues run.
     preview_busy: bool,
+    /// The soundboard page open in the program, for a device that follows it.
+    page: Option<PageId>,
 }
 
 #[derive(Serialize)]
@@ -450,6 +531,7 @@ impl<'a> State<'a> {
             playhead: run.playhead,
             playhead_armed: state.playhead_armed,
             preview_busy: state.preview_busy,
+            page: run.page,
             go_rejected: run.go_rejected,
             any_paused: run.any_paused,
             active: run.active.iter().map(Active::of).collect(),

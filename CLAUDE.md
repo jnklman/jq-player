@@ -103,12 +103,17 @@
   answers. The token is an HttpOnly cookie, WebSocket and join
   check `Origin`. The page reaches the backend only through `lib/transport.ts` (its `socket.ts`, put in place with
   `useTransport`; tests put the fake backend there). Buttons take `disabled={!canControl()}`. What devices get of the show and
-  its state is a view of its own (`view.rs`: structs with only what the page shows, the same for every role): no paths,
+  its state is a view of its own (`view.rs`: structs with only what the page shows, the same for every role but for the
+  soundboard's buttons, which only devices that operate get): no paths,
   file or audio/MIDI device names, addresses or other settings. A field is added only if the page shows it, also in
   `api.ts` and in the field lists of `view/tests.rs`; an error names a file without its folder. A device's own preview
   (`render.rs`): the show thread only says how the cue sounds (`PreviewSound`, the same as the host's preview); a
   thread of the server opens the file itself, renders it with an offline engine into a WAV file (cache folder,
-  `remote-previews`) and serves it (`/media/<id>.wav`, ranges) while rendering. In a development build the server
+  `remote-previews`) and serves it (`/media/<id>.wav`, ranges) while rendering. A soundboard button
+  is held by its device (`hold_cue`): `holds.rs` lets go of whatever a connection holds when it ends, says nothing for 3 s
+  (the page sends `holding` every second) or may no longer operate. A device's own arrangement of the buttons
+  (`boards.rs`, `set_own_board`) is kept in `clients.rs`, only those it moved. On the page `lib/pointers.ts` follows each
+  finger by itself (`click` is only for the first) and `lib/holds.svelte.ts` what they hold. In a development build the server
   takes the page from the Vite dev server (`cd remote && npm run dev`, port 1420).
 
 - **The program** (`crates/jq-app`, binary `jq-player`; GPUI through `gpui-kit`, which needs Rust 1.100): the port of

@@ -1,8 +1,9 @@
 //! The devices that asked to join, and what each may do. A device asks with
 //! a name and gets a random token (as a cookie); the host lets it in to
 //! watch or to operate, changes that, or removes it. A device that operates
-//! may bind keys of its own (else it has the host's), and the host may let
-//! a device preview cues (see `render.rs`). Let-in devices are
+//! may bind keys of its own (else it has the host's) and arrange the
+//! soundboard for itself (`boards.rs`), and the host may let a device preview
+//! cues (see `render.rs`). Let-in devices are
 //! kept (by the hash of their token, never the token itself) and known again
 //! after a restart; requests not answered yet are forgotten.
 
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
+use super::boards::{self, BoardChange, OwnBoard};
 use super::protocol::{Role, check_remote_keys};
 use crate::error::{AppError, Error};
 
@@ -43,6 +45,9 @@ pub struct StoredClient {
     /// sound); off unless the host allows it.
     #[serde(default)]
     pub preview: bool,
+    /// How it has arranged the soundboard, per show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boards: Vec<OwnBoard>,
 }
 
 /// What a let-in device has besides its role, as its pages see it.
@@ -52,11 +57,13 @@ pub struct DeviceOptions {
     pub keys: Option<Vec<KeyBinding>>,
     /// See [`StoredClient::preview`].
     pub preview: bool,
+    /// See [`StoredClient::boards`].
+    pub boards: Vec<OwnBoard>,
 }
 
 impl StoredClient {
     fn options(&self) -> DeviceOptions {
-        DeviceOptions { keys: self.keys.clone(), preview: self.preview }
+        DeviceOptions { keys: self.keys.clone(), preview: self.preview, boards: self.boards.clone() }
     }
 }
 
@@ -238,6 +245,7 @@ impl Registry {
                 role: Role::Pending,
                 keys: None,
                 preview: false,
+                boards: Vec::new(),
             };
             let mut entry = Entry::new(stored, true);
             (entry.address, entry.last_seen) = (address, Some(now_ms()));
@@ -292,6 +300,12 @@ impl Registry {
             check_remote_keys(keys)?;
         }
         self.change_let_in(id, |stored| stored.keys = keys)
+    }
+
+    /// Changes how device `id` has arranged a show's soundboard for itself.
+    pub fn arrange_board(&self, id: &str, change: BoardChange) -> Result<(), Error> {
+        boards::check(&change)?;
+        self.change_let_in(id, |stored| boards::arrange(&mut stored.boards, change))
     }
 
     /// Lets device `id` preview cues, or no longer.
@@ -556,6 +570,7 @@ mod tests {
                 role: Role::View,
                 keys: None,
                 preview: false,
+                boards: Vec::new(),
             },
             StoredClient {
                 id: "b".into(),
@@ -564,6 +579,7 @@ mod tests {
                 role: Role::Control,
                 keys: Some(keys),
                 preview: true,
+                boards: vec![OwnBoard { show: uuid::Uuid::nil(), pages: Default::default() }],
             },
         ];
         save(&path, &clients).unwrap();

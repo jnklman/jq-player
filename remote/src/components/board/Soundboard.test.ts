@@ -1,0 +1,222 @@
+import { fireEvent, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ButtonPage, SoundboardButton } from '../../lib/api';
+import { HOLDING_INTERVAL } from '../../lib/holds.svelte';
+import { setFollows, soundboard } from '../../lib/soundboard.svelte';
+import { ui } from '../../lib/store.svelte';
+import { remote } from '../../remote.svelte';
+import RemoteApp from '../../RemoteApp.svelte';
+import { backend } from '../../test/backend';
+import { active, runtime, sound, view } from '../../test/fixtures';
+import { renderUi } from '../../test/render';
+import { asControl, loadShow, settle } from '../../test/store';
+import Soundboard from './Soundboard.svelte';
+
+const face = { label: null, color: null };
+const cue = (id: string, column: number): SoundboardButton => ({ id, column, row: 0, ...face, cue: id });
+
+function pages(): ButtonPage[] {
+  const size = { color: null, columns: 4, rows: 2 };
+  return [
+    {
+      id: 'p1',
+      name: 'Act 1',
+      ...size,
+      buttons: [
+        cue('bell', 0),
+        cue('horn', 1),
+        { id: 'b-link', column: 2, row: 0, ...face, link: 'listed' },
+        { id: 'b-fade', column: 3, row: 0, ...face, action: 'fade_all' },
+        { id: 'b-open', column: 0, row: 1, ...face, action: { open_page: 'p2' } },
+      ],
+    },
+    { id: 'p2', name: 'Act 2', ...size, buttons: [cue('wind', 0)] },
+  ];
+}
+
+async function load(state = runtime()) {
+  const own = (id: string, title: string) => sound(id, { title });
+  const board = [
+    { id: 'p1', cues: [own('bell', 'Bell'), own('horn', 'Horn')] },
+    { id: 'p2', cues: [own('wind', 'Wind')] },
+  ];
+  const cues = [sound('listed', { title: 'Rain' })];
+  await loadShow(view(cues, { show: { board, soundboard: { show: 's', pages: pages() } } as never }), state);
+}
+
+const button = (name: RegExp) => screen.getByRole('button', { name });
+const down = (element: Element, pointerId: number) =>
+  fireEvent.pointerDown(element, { pointerId, pointerType: 'touch', button: 0 });
+const up = (pointerId: number) => fireEvent.pointerUp(window, { pointerId, pointerType: 'touch' });
+const held = () => backend.invoked('hold_cue').map(({ cue, held }) => `${held ? '+' : '-'}${cue as string}`);
+
+describe('Soundboard', () => {
+  beforeEach(async () => {
+    asControl();
+    setFollows(false);
+    await load();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('holds each button as long as its own finger is down', async () => {
+    await renderUi(Soundboard);
+    await down(button(/^Bell/), 1);
+    await down(button(/^Horn/), 2);
+    await down(button(/^Rain/), 3);
+    expect(held()).toEqual(['+bell', '+horn', '+listed']);
+    expect(button(/^Horn/)).toHaveAttribute('data-down');
+    await up(2);
+    expect(held().slice(3)).toEqual(['-horn']);
+    expect(button(/^Horn/)).not.toHaveAttribute('data-down');
+    expect(button(/^Bell/)).toHaveAttribute('data-down');
+    await up(1);
+    await up(3);
+    expect(held().slice(4)).toEqual(['-bell', '-listed']);
+  });
+
+  it('lets go of a button only with the last of its fingers', async () => {
+    await renderUi(Soundboard);
+    await down(button(/^Bell/), 1);
+    await down(button(/^Bell/), 2);
+    await up(1);
+    expect(held()).toEqual(['+bell', '+bell']);
+    await up(2);
+    expect(held().at(-1)).toBe('-bell');
+  });
+
+  it('tells the program that it still holds, until it no longer does', async () => {
+    await renderUi(Soundboard);
+    vi.useFakeTimers();
+    await down(button(/^Bell/), 1);
+    vi.advanceTimersByTime(3 * HOLDING_INTERVAL);
+    expect(backend.held).toBe(3);
+    await up(1);
+    vi.advanceTimersByTime(3 * HOLDING_INTERVAL);
+    expect(backend.held).toBe(3);
+  });
+
+  it('lets go when the controls are locked or the panel goes', async () => {
+    const { unmount } = await renderUi(Soundboard);
+    await down(button(/^Bell/), 1);
+    ui.remote!.locked = true;
+    await settle();
+    expect(held()).toEqual(['+bell', '-bell']);
+    expect(button(/^Bell/)).toBeDisabled();
+    ui.remote!.locked = false;
+    await settle();
+    await down(button(/^Horn/), 2);
+    unmount();
+    expect(held().at(-1)).toBe('-horn');
+  });
+
+  it('turns its own page with a button, while another finger holds a sound', async () => {
+    await renderUi(Soundboard);
+    await down(button(/^Bell/), 1);
+    await down(button(/Act 2/), 2);
+    await settle();
+    expect(button(/^Wind/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Bell/ })).not.toBeInTheDocument();
+    expect(held()).toEqual(['+bell']);
+    expect(backend.actions).toEqual([]);
+    await up(2);
+    await up(1);
+    expect(held()).toEqual(['+bell', '-bell']);
+  });
+
+  it('sends the action of a button once as it goes down', async () => {
+    await renderUi(Soundboard);
+    await down(button(/^FADE ALL/), 1);
+    expect(backend.actions).toEqual([{ action: 'fade_all' }]);
+    await up(1);
+    expect(backend.actions).toHaveLength(1);
+    expect(held()).toEqual([]);
+  });
+
+  it('is held with Enter, and started by a click no pointer made', async () => {
+    await renderUi(Soundboard);
+    await fireEvent.keyDown(button(/^Bell/), { key: 'Enter' });
+    await fireEvent.keyDown(button(/^Bell/), { key: 'Enter', repeat: true });
+    await fireEvent.keyUp(button(/^Bell/), { key: 'Enter' });
+    expect(held()).toEqual(['+bell', '-bell']);
+    await fireEvent.click(button(/^Bell/), { detail: 0 });
+    expect(backend.actions).toEqual([{ action: 'start_cue', cue: 'bell' }]);
+    await fireEvent.click(button(/^Bell/), { detail: 1 });
+    expect(backend.actions).toHaveLength(1);
+  });
+
+  it('follows the program’s page until the device turns one', async () => {
+    const { user } = await renderUi(Soundboard);
+    await backend.state(runtime({ page: 'p2' }));
+    expect(button(/^Bell/)).toBeInTheDocument();
+    setFollows(true);
+    await settle();
+    expect(button(/^Wind/)).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Act 1' }));
+    await backend.state(runtime({ page: 'p2' }));
+    expect(button(/^Bell/)).toBeInTheDocument();
+  });
+
+  it('fades and stops the board while it sounds', async () => {
+    const { user } = await renderUi(Soundboard);
+    expect(button(/^FADE BOARD/i)).toBeDisabled();
+    await backend.state(runtime({ active: [active('bell')] }));
+    await user.click(button(/^FADE BOARD/i));
+    await user.click(button(/^STOP BOARD/i));
+    expect(backend.actions).toEqual([{ action: 'fade_board' }, { action: 'stop_board' }]);
+  });
+
+  it('arranges the buttons without firing them, and resets them', async () => {
+    const { user } = await renderUi(Soundboard);
+    await user.click(button(/^Arrange/));
+    await down(button(/^Bell/), 1);
+    await up(1);
+    expect(button(/^Bell/)).toHaveAttribute('aria-pressed', 'true');
+    await down(button(/^Horn/), 1);
+    await up(1);
+    const cells = { bell: { column: 1, row: 0 }, horn: { column: 0, row: 0 } };
+    expect(backend.invoked('set_own_board')).toEqual([{ show: 's', page: 'p1', cells }]);
+    expect(held()).toEqual([]);
+    const names = [...document.querySelectorAll('[data-cell] button')].map((each) => each.textContent.trim());
+    expect(names[0]).toMatch(/^Horn/);
+
+    // A show sent meanwhile does not break off what was picked.
+    await down(button(/^Bell/), 1);
+    await up(1);
+    await load();
+    await settle();
+    expect(button(/^Bell/)).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(button(/^Reset page/));
+    expect(backend.invoked('set_own_board').at(-1)).toEqual({ show: 's', page: 'p1', cells: {} });
+    await user.click(button(/^Done/));
+    await down(button(/^Bell/), 1);
+    expect(held()).toEqual(['+bell']);
+    await up(1);
+  });
+
+  it('puts the buttons back where the program refuses the arrangement', async () => {
+    const { user } = await renderUi(Soundboard);
+    backend.on('set_own_board', () => Promise.reject({ kind: 'remote_not_allowed' }));
+    await user.click(button(/^Arrange/));
+    await down(button(/^Bell/), 1);
+    await up(1);
+    await down(button(/^Horn/), 1);
+    await up(1);
+    await settle();
+    expect(ui.remote!.boards).toEqual([]);
+  });
+
+  it('has a view of its own only where the device operates and the show has buttons', async () => {
+    remote.phase = 'live';
+    const { user } = await renderUi(RemoteApp);
+    await user.click(screen.getByRole('radio', { name: 'Soundboard' }));
+    expect(button(/^Bell/)).toBeEnabled();
+    expect(button(/^GO/)).toBeInTheDocument();
+    ui.remote!.role = 'view';
+    await settle();
+    expect(soundboard()).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Soundboard' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Bell/ })).not.toBeInTheDocument();
+  });
+});

@@ -1,7 +1,7 @@
 // What the remote page and the program's remote server exchange. The backend owns all show state; the page renders
 // what it receives and sends commands. Commands and events go over the page's WebSocket (`lib/transport.ts`,
-// `socket.ts`); the server lets only `get_show`, `get_language`, `action`, `stopwatch`, `set_own_keys` and
-// `local_preview` through, by the device's role (`crates/jq-backend/src/remote/protocol.rs`), and sends `show`,
+// `socket.ts`); the server lets only `get_show`, `get_language`, `action`, `stopwatch`, `hold_cue`,
+// `set_own_keys`, `set_own_board` and `local_preview` through, by the device's role (`crates/jq-backend/src/remote/protocol.rs`), and sends `show`,
 // `state`, `language_changed` and `preview_progress`.
 //
 // Show and state mirror crates/jq-backend/src/remote/view.rs, which sends nothing but what stands here: a field the page
@@ -10,6 +10,8 @@
 import { invoke, listen, type UnlistenFn } from './transport';
 
 export type CueId = string;
+export type PageId = string;
+export type ButtonId = string;
 
 /** Whether the next cue (its next sibling) starts by itself, and when. `at` is kept without `start_next`. */
 export interface Advance {
@@ -329,6 +331,63 @@ export interface Show {
   cues: Cue[];
   /** The soundboard's pages with the cues their buttons have of their own, in no order; pages without any are left out. */
   board: BoardPage[];
+  /** The soundboard's buttons: only for a device that operates, and only if there is one. */
+  soundboard?: Soundboard;
+}
+
+export interface Soundboard {
+  /** The show's id, by which the device's own arrangement is kept (`OwnBoard`). */
+  show: string;
+  /** All pages, also empty ones. */
+  pages: ButtonPage[];
+}
+
+export interface ButtonPage {
+  id: PageId;
+  name: string;
+  color: string | null;
+  columns: number;
+  rows: number;
+  /** In no order. */
+  buttons: SoundboardButton[];
+}
+
+/** A place on a page's grid, from 0. */
+export interface BoardCell {
+  column: number;
+  row: number;
+}
+
+export type SoundboardButton = BoardCell & {
+  id: ButtonId;
+  /** Instead of the cue's title and color, or the action's name. */
+  label: string | null;
+  color: string | null;
+} & ButtonDoes;
+
+/** What a button does: starts a cue of its own or one of the list (`link`; it may be deleted), or an action. */
+export type ButtonDoes = { cue: CueId } | { link: CueId } | { action: BoardAction };
+
+/** The plain ones are `Action`s of the same name, but for the pages': a device turns its own. `open_page`: the page may
+ * be deleted. */
+export type BoardAction =
+  | 'go'
+  | 'fade_all'
+  | 'toggle_pause_all'
+  | 'stop_all'
+  | 'panic'
+  | 'playhead_next'
+  | 'playhead_prev'
+  | 'fade_board'
+  | 'stop_board'
+  | 'page_next'
+  | 'page_prev'
+  | { open_page: PageId };
+
+/** Where this device has the buttons it moved, by page, in the show with the id `show`. */
+export interface OwnBoard {
+  show: string;
+  pages: Record<PageId, Record<ButtonId, BoardCell>>;
 }
 
 export interface BoardPage {
@@ -816,6 +875,8 @@ export interface RuntimeState {
   playhead_armed: boolean;
   /** GOs dropped by the GO lockout so far; flash GO when it changes. */
   go_rejected: number;
+  /** The soundboard page open in the program. */
+  page: PageId | null;
   /** Something is paused; the PAUSE ALL toggle then resumes. */
   any_paused: boolean;
   following: FollowState[];
@@ -838,6 +899,9 @@ export type Action =
   /** Esc: fades everything over the host's setting `panic_fade`; a second panic during the fade stops at once. */
   | { action: 'panic' }
   | { action: 'fade_all' }
+  /** Fades out or stops what the soundboard's buttons play of their own. */
+  | { action: 'fade_board' }
+  | { action: 'stop_board' }
   | { action: 'playhead_next' }
   | { action: 'playhead_prev' }
   | { action: 'set_playhead'; cue: CueId }
@@ -951,6 +1015,13 @@ export const api = {
   action: (action: Action) => invoke<void>('action', { action }),
   /** Fire-and-forget: starts, stops or resets a stopwatch of the show (by id). */
   stopwatch: (id: string, action: StopwatchAction) => invoke<void>('stopwatch', { id, action }),
+  /** A soundboard button that starts `cue` is pressed (`held`), or let go of; each press is followed by its end. What is
+   * held is let go of by the program when the page is gone (see `holds.svelte.ts`). */
+  holdCue: (cue: CueId, held: boolean) => invoke<void>('hold_cue', { cue, held }),
+  /** Role `control`: all buttons the device moved on a page of the soundboard (none: the page is as in the show again);
+   * without a page every page is reset. */
+  setOwnBoard: (show: string, page: PageId | null, cells: Record<ButtonId, BoardCell> = {}) =>
+    invoke<void>('set_own_board', { show, page, cells }),
   /** Role `control`: the device's own keys, which replace the host's there; only for the show's
    * global actions (`REMOTE_ACTIONS` in `src/keys.ts`) and by the rules of `settings.keys`, else refused
    * with the reason. null = the host's again. */

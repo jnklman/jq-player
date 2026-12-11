@@ -12,6 +12,7 @@ import {
   type FollowState,
   type GapState,
   type KeyBinding,
+  type OwnBoard,
   type RuntimeState,
   type ShowEvent,
   type ShowView,
@@ -40,6 +41,8 @@ export interface RemoteState {
   keys: KeyBinding[] | null;
   /** The host lets the device preview cues on itself (`api.localPreview`). */
   preview: boolean;
+  /** How the device has arranged the soundboard, per show. */
+  boards: OwnBoard[];
 }
 
 // The backend replaces these whole (a large show's view is several hundred
@@ -73,6 +76,13 @@ export const ui = $state({
 export function canControl(): boolean {
   const remote = ui.remote;
   return !!remote && remote.role === 'control' && remote.connected && !remote.locked;
+}
+
+/** Whether PAUSE ALL resumes, as the backend's toggle: nothing plays and something is paused. */
+export function pauseResumes(): boolean {
+  const { runtime } = ui;
+  if (!runtime?.any_paused) return false;
+  return ![...runtime.active, ...runtime.waiting, ...runtime.fading, ...runtime.gaps].some((each) => !each.paused);
 }
 
 /** The keys of the global actions here: the device's own if it has them, else the show's (`settings.keys`). */

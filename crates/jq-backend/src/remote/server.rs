@@ -23,7 +23,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::clients::{Lookup, Registry};
 use super::connections::{Gate, Limits, Peer};
-use super::hub::{Frame, Hub};
+use super::holds::Holds;
+use super::hub::{Frame, Hub, Receivers, ShowFrame};
 use super::protocol::{self, Call, ClientMessage, Role};
 use super::render::{Previews, Progress};
 use super::view;
@@ -349,12 +350,14 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
     let mut probe = tokio::time::interval_at(tokio::time::Instant::now() + limits.ping, limits.ping);
     probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut missed = 0;
+    // However this ends, the buttons the page holds down are let go.
+    let holds = Holds::new(shared.backend.clone());
 
     let hello = protocol::hello(&shared.instance, &id, &found.name, role, &options.borrow_and_update());
     if !send(&mut socket, hello).await {
         return;
     }
-    if role != Role::Pending && !send_latest(&mut socket, &mut feeds).await {
+    if role != Role::Pending && !send_latest(&mut socket, role, &mut feeds).await {
         return;
     }
     loop {
@@ -362,20 +365,26 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
             message = socket.recv(), if waiting < MAX_WAITING => {
                 missed = 0;
                 peer.link.heard();
+                holds.heard();
                 match message {
                     Some(Ok(Message::Text(text))) => {
                         // The role as it is now: a change may not have been taken below yet.
                         let now = (*roles.borrow()).unwrap_or(Role::Pending);
-                        let reply = call(&shared, &id, now, &text, &replies);
-                        waiting += usize::from(reply.is_none());
-                        reply
+                        match call(&shared, &id, now, &text, &holds, &replies) {
+                            Answer::Now(reply) => Some(reply),
+                            Answer::Later => {
+                                waiting += 1;
+                                None
+                            }
+                            Answer::None => None,
+                        }
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                     Some(Ok(_)) => None,
                 }
             }
             Ok(()) = feeds.state.changed() => seen(role, &mut feeds.state),
-            Ok(()) = feeds.show.changed() => seen(role, &mut feeds.show),
+            Ok(()) = feeds.show.changed() => seen_show(role, &mut feeds.show),
             Ok(()) = feeds.language.changed() => seen(role, &mut feeds.language),
             changed = roles.changed() => {
                 let now = if changed.is_ok() { *roles.borrow_and_update() } else { None };
@@ -385,12 +394,15 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>, found: Lookup, peer:
                     return;
                 };
                 let was = std::mem::replace(&mut role, now);
+                if now != Role::Control {
+                    holds.release_all();
+                }
                 peer.link.socket(now != Role::Pending);
                 if !send(&mut socket, protocol::role(now)).await {
                     return;
                 }
-                // Let in just now: what it may see from now on.
-                if was == Role::Pending && now != Role::Pending && !send_latest(&mut socket, &mut feeds).await {
+                // What it may see from now on.
+                if was != now && now != Role::Pending && !send_latest(&mut socket, now, &mut feeds).await {
                     return;
                 }
                 None
@@ -436,16 +448,22 @@ fn seen(role: Role, feed: &mut tokio::sync::watch::Receiver<Frame>) -> Option<St
     frame.map(|frame| frame.to_string())
 }
 
-/// What a client gets on connecting (or being let in): the latest show and
+/// The newest show, as the client may see it.
+fn seen_show(role: Role, feed: &mut tokio::sync::watch::Receiver<Option<ShowFrame>>) -> Option<String> {
+    let frame = feed.borrow_and_update().clone()?;
+    match role {
+        Role::Pending => None,
+        Role::View => Some(frame.watching.to_string()),
+        Role::Control => Some(frame.operating.to_string()),
+    }
+}
+
+/// What a client gets on connecting (or with another role): the latest show and
 /// state, if any are about.
-async fn send_latest(
-    socket: &mut WebSocket,
-    feeds: &mut super::hub::Feeds<tokio::sync::watch::Receiver<Frame>>,
-) -> bool {
-    for feed in [&mut feeds.show, &mut feeds.state] {
-        let frame = feed.borrow_and_update().clone();
+async fn send_latest(socket: &mut WebSocket, role: Role, feeds: &mut Receivers) -> bool {
+    for frame in [seen_show(role, &mut feeds.show), seen(role, &mut feeds.state)] {
         if let Some(frame) = frame
-            && !send(socket, frame.to_string()).await
+            && !send(socket, frame).await
         {
             return false;
         }
@@ -462,19 +480,29 @@ async fn deliver(socket: &mut WebSocket, message: Message) -> bool {
     matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(message)).await, Ok(Ok(())))
 }
 
-/// Runs a call; the reply at once, or (`None`) later through `replies` for
-/// one the show thread answers.
+/// How a client's message is answered.
+enum Answer {
+    Now(String),
+    /// Through `replies`: the show thread answers it.
+    Later,
+    None,
+}
+
+/// Runs a call.
 fn call(
     shared: &Arc<Shared>,
     client: &str,
     role: Role,
     text: &str,
+    holds: &Holds,
     replies: &mpsc::UnboundedSender<String>,
-) -> Option<String> {
-    let ClientMessage::Call { id, cmd, args } = match serde_json::from_str(text) {
-        Ok(message) => message,
+) -> Answer {
+    let (id, cmd, args) = match serde_json::from_str(text) {
+        Ok(ClientMessage::Call { id, cmd, args }) => (id, cmd, args),
+        // That it came says it all (`Holds::heard`).
+        Ok(ClientMessage::Holding) => return Answer::None,
         Err(e) => {
-            return Some(protocol::reply::<()>(
+            return Answer::Now(protocol::reply::<()>(
                 0,
                 Err(AppError::RemoteBadCall { error: e.to_string() }.into()),
             ));
@@ -482,19 +510,22 @@ fn call(
     };
     let call = match protocol::decode(role, &cmd, args) {
         Ok(call) => call,
-        Err(e) => return Some(protocol::reply::<()>(id, Err(e))),
+        Err(e) => return Answer::Now(protocol::reply::<()>(id, Err(e))),
     };
-    let done = |result: Result<(), Error>| Some(protocol::reply(id, result));
+    let done = |result: Result<(), Error>| Answer::Now(protocol::reply(id, result));
     match call {
         // Fire-and-forget, as from the app's own buttons.
         Call::Action(action) => done(shared.backend.send(Request::Action(action))),
         Call::Stopwatch(watch, action) => done(shared.backend.send(Request::Stopwatch(watch, action))),
         // Its open pages hear of it through the registry (an `options` frame).
         Call::SetOwnKeys(keys) => done(shared.registry.set_keys(client, keys)),
-        Call::GetLanguage => Some(protocol::reply(id, Ok((shared.language)()))),
+        Call::SetOwnBoard(change) => done(shared.registry.arrange_board(client, change)),
+        Call::HoldCue(cue, true) => done(holds.press(cue)),
+        Call::HoldCue(cue, false) => done(holds.release(cue)),
+        Call::GetLanguage => Answer::Now(protocol::reply(id, Ok((shared.language)()))),
         Call::LocalPreview(cue) => {
             if !shared.registry.may_preview(client) {
-                return Some(protocol::reply::<()>(id, Err(AppError::RemoteNotAllowed.into())));
+                return Answer::Now(protocol::reply::<()>(id, Err(AppError::RemoteNotAllowed.into())));
             }
             let (shared, client) = (shared.clone(), client.to_owned());
             // The show thread says how the cue sounds; the file is opened here, off the show thread.
@@ -505,15 +536,16 @@ fn call(
                 let url = format!("/media/{}.wav", render.id);
                 Ok(serde_json::json!({ "id": render.id, "url": url, "duration": render.duration }))
             });
-            None
+            Answer::Later
         }
         Call::GetShow => {
             let backend = shared.backend.clone();
             reply_later(id, replies, move || {
                 let event = backend.ask_blocking(Request::View, REPLY_TIMEOUT)?;
-                serde_json::to_value(view::ShowEvent::of(&event)).map_err(|e| e.to_string().into())
+                let seen = view::ShowEvent::of(&event, role == Role::Control);
+                serde_json::to_value(seen).map_err(|e| e.to_string().into())
             });
-            None
+            Answer::Later
         }
     }
 }

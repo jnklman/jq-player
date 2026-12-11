@@ -25,6 +25,7 @@ class Backend implements Transport {
   /** Forgets calls and handlers and closes the show (the revision keeps counting, as the backend's does). */
   reset() {
     this.calls = [];
+    this.held = 0;
     this.handlers.clear();
     this.view = null;
   }
@@ -67,6 +68,13 @@ class Backend implements Transport {
 
   invoke<T>(cmd: string, args?: Args): Promise<T> {
     return this.handle(cmd, args ?? {}) as Promise<T>;
+  }
+
+  /** How often the page said that it holds a button. */
+  held = 0;
+
+  holding() {
+    this.held += 1;
   }
 
   listen<T>(event: string, handler: (payload: T) => void): Promise<() => void> {
