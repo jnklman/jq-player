@@ -815,6 +815,8 @@ pub enum PlatformInput {
     LongPress(LongPressEvent),
     /// A direct touch drag claimed by an element.
     TouchDrag(TouchDragEvent),
+    /// jq-player patch: a finger besides the one that is the mouse presses an element.
+    TouchPress(crate::TouchPressEvent),
     /// A back-navigation gesture recognized by the platform.
     BackGesture(BackGestureEvent),
     /// Files were dragged and dropped onto the window.
@@ -838,6 +840,7 @@ impl PlatformInput {
             PlatformInput::Pinch(event) => Some(event),
             PlatformInput::LongPress(event) => Some(event),
             PlatformInput::TouchDrag(event) => Some(event),
+            PlatformInput::TouchPress(event) => Some(event), // jq-player patch
             PlatformInput::BackGesture(event) => Some(event),
             PlatformInput::FileDrop(event) => Some(event),
             PlatformInput::Touch(_) => None,
@@ -858,6 +861,7 @@ impl PlatformInput {
             PlatformInput::Pinch(_) => None,
             PlatformInput::LongPress(_) => None,
             PlatformInput::TouchDrag(_) => None,
+            PlatformInput::TouchPress(_) => None, // jq-player patch
             PlatformInput::BackGesture(_) => None,
             PlatformInput::FileDrop(_) => None,
             PlatformInput::Touch(_) => None,
@@ -880,6 +884,7 @@ impl PlatformInput {
             PlatformInput::Pinch(_) => "pinch",
             PlatformInput::LongPress(_) => "long_press",
             PlatformInput::TouchDrag(_) => "touch_drag",
+            PlatformInput::TouchPress(_) => "touch_press", // jq-player patch
             PlatformInput::BackGesture(_) => "back_gesture",
             PlatformInput::FileDrop(_) => "file_drop",
             PlatformInput::Touch(_) => "touch",

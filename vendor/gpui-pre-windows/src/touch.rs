@@ -1,11 +1,12 @@
 //! jq-player patch: fingers that take hold of an element which takes touch drags itself
 //! (`InteractiveElement::touch_drag`): what they do as mouse events, as the web's `touch-action: none` leaves them to
-//! the element; and fingers on one that is pressed and held (`InteractiveElement::touch_press`). All other fingers are
-//! Direct Manipulation's (`direct_manipulation.rs`).
+//! the element; and fingers on one that is pressed and held (`InteractiveElement::touch_press`): the first is the mouse,
+//! each further one presses by itself ([`Press`]). All other fingers are Direct Manipulation's
+//! (`direct_manipulation.rs`).
 
 use std::time::{Duration, Instant};
 
-use gpui::{MouseButton, Pixels, Point, TouchClaim, TouchPhase};
+use gpui::{MouseButton, Pixels, Point, TouchClaim, TouchId, TouchPhase};
 
 /// How far a finger moves before it drags; until then it may be a tap, and a second finger makes it a pinch.
 const SLOP: f64 = 6.0;
@@ -46,6 +47,82 @@ pub(crate) enum TouchAction {
     },
     /// Direct Manipulation, which watched this finger too, is to let go of it.
     Keep { finger: u32 },
+    /// A finger besides the one that is the mouse presses an element or ends that.
+    Press {
+        id: TouchId,
+        position: Point<Pixels>,
+        phase: TouchPhase,
+    },
+}
+
+/// A finger besides the first that came down on an element it presses.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    finger: u32,
+    /// The system gives a finger's number again to a later one; this is never given twice.
+    id: TouchId,
+    /// Where it came down.
+    start: Point<Pixels>,
+    position: Point<Pixels>,
+    since: Instant,
+    state: PressState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PressState {
+    /// It presses unless it scrolls, as [`Gesture::Waiting`].
+    Waiting {
+        slipped: bool,
+    },
+    Held,
+    /// It does nothing any more.
+    Over,
+}
+
+impl Press {
+    fn action(&self, phase: TouchPhase) -> TouchAction {
+        TouchAction::Press {
+            id: self.id,
+            position: if phase == TouchPhase::Started {
+                self.start
+            } else {
+                self.position
+            },
+            phase,
+        }
+    }
+
+    /// The finger is at `position`.
+    fn moved(&mut self, position: Point<Pixels>) {
+        self.position = position;
+        if let PressState::Waiting { slipped } = &mut self.state {
+            let distance = (position - self.start).magnitude();
+            if distance > TAP_SLIP {
+                self.state = PressState::Over;
+            } else {
+                *slipped |= distance > SLOP;
+            }
+        }
+    }
+
+    /// Presses if it rested long enough.
+    fn held(&mut self, now: Instant) -> Vec<TouchAction> {
+        if self.state != (PressState::Waiting { slipped: false }) || !rested(self.since, now) {
+            return Vec::new();
+        }
+        self.state = PressState::Held;
+        vec![
+            self.action(TouchPhase::Started),
+            TouchAction::Keep {
+                finger: self.finger,
+            },
+        ]
+    }
+}
+
+/// Whether a finger down since `since` rested for [`HOLD`]; the timer may come a little early.
+fn rested(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) + Duration::from_millis(20) >= HOLD
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,12 +160,70 @@ pub(crate) struct Touches {
     /// Every finger taken, also those that no longer do anything.
     fingers: Vec<u32>,
     last_tap: Option<Point<Pixels>>,
+    /// The fingers that press elements besides the one that is the mouse.
+    presses: Vec<Press>,
+    /// The id the last of them got.
+    last_press: u64,
 }
 
 impl Touches {
+    /// The fingers that press besides the one that is the mouse.
+    pub(crate) fn pressing(&self) -> Vec<u32> {
+        self.presses.iter().map(|press| press.finger).collect()
+    }
+
+    /// How long until a finger that rests presses ([`Self::held`]), where one may.
+    pub(crate) fn next_hold(&self, now: Instant) -> Option<Duration> {
+        let first = match self.gesture {
+            Gesture::Waiting {
+                since,
+                slipped: false,
+                ..
+            } => Some(since),
+            _ => None,
+        };
+        self.presses
+            .iter()
+            .filter(|press| press.state == PressState::Waiting { slipped: false })
+            .map(|press| press.since)
+            .chain(first)
+            .map(|since| (since + HOLD).saturating_duration_since(now))
+            .min()
+    }
+
+    /// A further finger came down on an element it presses.
+    fn press_down(
+        &mut self,
+        finger: u32,
+        position: Point<Pixels>,
+        now: Instant,
+        pans: bool,
+        stops: bool,
+    ) -> Vec<TouchAction> {
+        self.last_press += 1;
+        let press = Press {
+            finger,
+            id: TouchId(self.last_press),
+            start: position,
+            position,
+            since: now,
+            state: match (stops, pans) {
+                (true, _) => PressState::Over,
+                (_, true) => PressState::Waiting { slipped: false },
+                _ => PressState::Held,
+            },
+        };
+        self.presses.push(press);
+        if press.state == PressState::Held {
+            vec![press.action(TouchPhase::Started)]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// A finger came down; `claim`: what the element there does with it; `stops`: it only stops a scrolling that runs
     /// on. Says whether it is taken here: a gesture belongs to whoever has its first finger (`first`), so both fingers
-    /// of a pinch go the same way.
+    /// of a pinch go the same way; but one on an element it presses is always its own.
     pub(crate) fn down(
         &mut self,
         finger: u32,
@@ -98,10 +233,16 @@ impl Touches {
         claim: Option<TouchClaim>,
         stops: bool,
     ) -> (bool, Vec<TouchAction>) {
-        let mut actions = Vec::new();
+        // The end of an earlier finger of that number was not heard.
+        let mut actions = self.cancel_press(finger).unwrap_or_default();
+        if !first && let Some(claim @ (TouchClaim::Press | TouchClaim::PressOrPan)) = claim {
+            let pans = claim == TouchClaim::PressOrPan;
+            actions.extend(self.press_down(finger, position, now, pans, stops));
+            return (true, actions);
+        }
         if first {
             // The end of what came before was not heard.
-            actions = self.cancel_gesture();
+            actions.extend(self.cancel_gesture());
             self.fingers.clear();
             if claim.is_none() {
                 return (false, actions);
@@ -158,8 +299,16 @@ impl Touches {
         }
     }
 
-    /// Presses with a finger that rested long enough ([`HOLD`]).
+    /// Presses with each finger that rested long enough ([`HOLD`]).
     pub(crate) fn held(&mut self, now: Instant) -> Vec<TouchAction> {
+        let mut actions = self.first_held(now);
+        for press in &mut self.presses {
+            actions.extend(press.held(now));
+        }
+        actions
+    }
+
+    fn first_held(&mut self, now: Instant) -> Vec<TouchAction> {
         let Gesture::Waiting {
             finger,
             since,
@@ -168,8 +317,7 @@ impl Touches {
         else {
             return Vec::new();
         };
-        // The timer may come a little early.
-        if now.saturating_duration_since(since) + Duration::from_millis(20) < HOLD {
+        if !rested(since, now) {
             return Vec::new();
         }
         self.gesture = Gesture::Dragging(finger);
@@ -187,6 +335,10 @@ impl Touches {
         position: Point<Pixels>,
         now: Instant,
     ) -> Option<Vec<TouchAction>> {
+        if let Some(press) = self.presses.iter_mut().find(|press| press.finger == finger) {
+            press.moved(position);
+            return Some(press.held(now));
+        }
         if !self.fingers.contains(&finger) {
             return None;
         }
@@ -204,7 +356,7 @@ impl Touches {
             } else {
                 *slipped |= distance > SLOP;
                 // Windows' timers wait for the messages before them.
-                actions = self.held(now);
+                actions = self.first_held(now);
             }
             return Some(actions);
         }
@@ -270,6 +422,17 @@ impl Touches {
         now: Instant,
     ) -> Option<Vec<TouchAction>> {
         let mut actions = self.moved(finger, position, now)?;
+        if let Some(at) = self.presses.iter().position(|press| press.finger == finger) {
+            let press = self.presses.remove(at);
+            // Lifted before it rested long enough: a short press.
+            if matches!(press.state, PressState::Waiting { .. }) {
+                actions.push(press.action(TouchPhase::Started));
+            }
+            if press.state != PressState::Over {
+                actions.push(press.action(TouchPhase::Ended));
+            }
+            return Some(actions);
+        }
         self.fingers.retain(|other| *other != finger);
         match self.gesture {
             Gesture::Waiting {
@@ -338,6 +501,9 @@ impl Touches {
 
     /// The system took a finger away (`WM_POINTERCAPTURECHANGED`). `None`: not one taken here.
     pub(crate) fn cancelled(&mut self, finger: u32) -> Option<Vec<TouchAction>> {
+        if let Some(actions) = self.cancel_press(finger) {
+            return Some(actions);
+        }
         if !self.fingers.contains(&finger) {
             return None;
         }
@@ -365,6 +531,17 @@ impl Touches {
     /// Whether a finger drags: the mouse is not listened to meanwhile, as a move of it would end the drag.
     pub(crate) fn is_dragging(&self) -> bool {
         matches!(self.gesture, Gesture::Dragging(_))
+    }
+
+    /// Ends what a further finger does. `None`: it is none that presses.
+    fn cancel_press(&mut self, finger: u32) -> Option<Vec<TouchAction>> {
+        let at = self.presses.iter().position(|press| press.finger == finger)?;
+        let press = self.presses.remove(at);
+        Some(if press.state == PressState::Held {
+            vec![press.action(TouchPhase::Cancelled)]
+        } else {
+            Vec::new()
+        })
     }
 
     fn cancel_gesture(&mut self) -> Vec<TouchAction> {
@@ -623,5 +800,91 @@ mod tests {
         assert_eq!(stopped, (true, vec![]));
         assert_eq!(touches.held(now + HOLD), vec![]);
         assert_eq!(touches.up(6, here, now + HOLD), Some(vec![]));
+    }
+
+    fn pressed(id: u64, position: Point<Pixels>, phase: TouchPhase) -> TouchAction {
+        TouchAction::Press {
+            id: TouchId(id),
+            position,
+            phase,
+        }
+    }
+
+    #[test]
+    fn each_further_finger_presses_by_itself() {
+        use TouchPhase::{Cancelled, Ended, Started};
+        let now = Instant::now();
+        let mut touches = Touches::default();
+        let (a, b, c) = (at(10.0, 10.0), at(100.0, 10.0), at(200.0, 10.0));
+        touches.down(1, a, now, true, PRESS, false);
+        assert_eq!(
+            touches.down(2, b, now, false, PRESS, false),
+            (true, vec![pressed(1, b, Started)]),
+            "the first stays down"
+        );
+        assert!(touches.is_dragging());
+        assert_eq!(
+            touches.down(3, c, now, false, PRESS, false),
+            (true, vec![pressed(2, c, Started)])
+        );
+        // The first lifts; the others are still held, and another one may come.
+        assert_eq!(touches.up(1, a, now), Some(vec![moved(a, true), up(LEFT, a)]));
+        assert_eq!(
+            touches.down(1, a, now, false, PRESS, false),
+            (true, vec![pressed(3, a, Started)])
+        );
+        // Each ends by itself, where it is then.
+        let slid = at(150.0, 90.0);
+        assert_eq!(touches.moved(2, slid, now), Some(vec![]));
+        assert_eq!(touches.up(2, slid, now), Some(vec![pressed(1, slid, Ended)]));
+        assert_eq!(touches.cancelled(3), Some(vec![pressed(2, c, Cancelled)]));
+        assert_eq!(touches.pressing(), [1]);
+        // Its end was not heard, and the number comes again.
+        assert_eq!(
+            touches.down(1, b, now, true, PRESS, false),
+            (true, vec![pressed(3, a, Cancelled), down(LEFT, b, None)])
+        );
+        assert!(touches.pressing().is_empty());
+    }
+
+    #[test]
+    fn further_fingers_press_or_scroll() {
+        use TouchPhase::{Ended, Started};
+        let now = Instant::now();
+        let later = |millis| now + Duration::from_millis(millis);
+        let mut touches = Touches::default();
+        let (a, b) = (at(10.0, 10.0), at(100.0, 10.0));
+        assert_eq!(touches.next_hold(now), None);
+        touches.down(1, a, now, true, PRESS_OR_PAN, false);
+        let taken = touches.down(2, b, later(100), false, PRESS_OR_PAN, false);
+        assert_eq!(taken, (true, vec![]), "it may still scroll");
+        // Each rests for its own time.
+        assert_eq!(touches.next_hold(later(100)), Some(Duration::from_millis(50)));
+        assert_eq!(
+            touches.held(later(150)),
+            vec![down(LEFT, a, None), TouchAction::Keep { finger: 1 }]
+        );
+        assert_eq!(touches.next_hold(later(150)), Some(Duration::from_millis(100)));
+        assert_eq!(
+            touches.held(later(250)),
+            vec![pressed(1, b, Started), TouchAction::Keep { finger: 2 }]
+        );
+        assert_eq!(touches.next_hold(later(250)), None);
+        assert_eq!(touches.up(2, b, later(300)), Some(vec![pressed(1, b, Ended)]));
+        // A tap.
+        touches.down(3, b, now, false, PRESS_OR_PAN, false);
+        assert_eq!(
+            touches.up(3, b, now),
+            Some(vec![pressed(2, b, Started), pressed(2, b, Ended)])
+        );
+        // Scrolling, or only stopping it, presses nothing.
+        touches.down(4, b, now, false, PRESS_OR_PAN, false);
+        assert_eq!(touches.cancelled(4), Some(vec![]));
+        touches.down(5, b, now, false, PRESS_OR_PAN, false);
+        assert_eq!(touches.up(5, at(100.0, 60.0), later(200)), Some(vec![]));
+        touches.down(6, b, now, false, PRESS_OR_PAN, true);
+        assert_eq!(touches.held(later(200)), vec![]);
+        assert_eq!(touches.up(6, b, later(200)), Some(vec![]));
+        assert!(touches.is_dragging(), "the first is still down");
     }
 }

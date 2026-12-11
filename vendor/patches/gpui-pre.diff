@@ -13,10 +13,10 @@ index 3bd893f..245d1e8 100644
  
  impl std::fmt::Debug for Background {
 diff --git a/src/elements/div.rs b/src/elements/div.rs
-index 217e337..c6d742a 100644
+index 217e337..b79ec08 100644
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
-@@ -1305,6 +1305,25 @@ pub trait InteractiveElement: Sized {
+@@ -1305,6 +1305,37 @@ pub trait InteractiveElement: Sized {
          self
      }
  
@@ -39,18 +39,33 @@ index 217e337..c6d742a 100644
 +        self
 +    }
 +
++    /// jq-player patch: a further finger presses this element, which needs [`Self::touch_press`], while another one is
++    /// the mouse. The first finger arrives as the mouse.
++    fn on_touch_press(
++        mut self,
++        listener: impl Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static,
++    ) -> Self {
++        self.interactivity()
++            .touch_press_listeners
++            .push(Box::new(listener));
++        self
++    }
++
      /// Block non-scroll mouse interactions with elements behind this element's hitbox.
      /// The fluent API equivalent to [`Interactivity::block_mouse_except_scroll`].
      ///
-@@ -2275,6 +2294,7 @@ pub struct Interactivity {
+@@ -2275,6 +2306,10 @@ pub struct Interactivity {
      pub(crate) tooltip_builder: Option<TooltipBuilder>,
      pub(crate) tooltip_show_delay: Option<Duration>,
      pub(crate) window_control: Option<WindowControlArea>,
 +    pub(crate) touch_claim: Option<crate::TouchClaim>, // jq-player patch
++    // jq-player patch
++    pub(crate) touch_press_listeners:
++        Vec<Box<dyn Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static>>,
      pub(crate) hitbox_behavior: HitboxBehavior,
      pub(crate) tab_index: Option<isize>,
      pub(crate) tab_group: bool,
-@@ -2482,6 +2502,12 @@ impl Interactivity {
+@@ -2482,6 +2517,12 @@ impl Interactivity {
                              } else {
                                  None
                              };
@@ -63,7 +78,7 @@ index 217e337..c6d742a 100644
  
                              // Window prepaint checks whether the active tooltip is still hovered
                              // after this, so it needs the bounds from this frame rather than the
-@@ -2498,9 +2524,16 @@ impl Interactivity {
+@@ -2498,9 +2539,16 @@ impl Interactivity {
  
                              let scroll_offset =
                                  self.clamp_scroll_position(bounds, &style, window, cx);
@@ -83,7 +98,7 @@ index 217e337..c6d742a 100644
                              (result, element_state)
                          },
                      )
-@@ -2512,6 +2545,7 @@ impl Interactivity {
+@@ -2512,6 +2560,7 @@ impl Interactivity {
      fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
          self.hitbox_behavior != HitboxBehavior::Normal
              || self.window_control.is_some()
@@ -91,7 +106,7 @@ index 217e337..c6d742a 100644
              || style.mouse_cursor.is_some()
              || self.group.is_some()
              || self.scroll_offset.is_some()
-@@ -2655,6 +2689,9 @@ impl Interactivity {
+@@ -2655,6 +2704,9 @@ impl Interactivity {
                      tab_group = self.tab_index;
                  }
  
@@ -101,7 +116,7 @@ index 217e337..c6d742a 100644
                  window.with_element_opacity(style.opacity, |window| {
                      style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                          window.with_text_style(style.text_style().cloned(), |window| {
-@@ -2746,6 +2783,7 @@ impl Interactivity {
+@@ -2746,6 +2798,7 @@ impl Interactivity {
                          });
                      });
                  });
@@ -109,6 +124,61 @@ index 217e337..c6d742a 100644
  
                  ((), element_state)
              },
+@@ -2928,6 +2981,19 @@ impl Interactivity {
+             })
+         }
+ 
++        // jq-player patch: where the finger is, not the mouse, and whatever the last input was.
++        for listener in self.touch_press_listeners.drain(..) {
++            let hitbox = hitbox.clone();
++            window.on_mouse_event(move |event: &crate::TouchPressEvent, phase, window, cx| {
++                if phase == DispatchPhase::Bubble
++                    && event.phase == TouchPhase::Started
++                    && hitbox.is_hovered_at(event.position, window)
++                {
++                    listener(event, window, cx);
++                }
++            })
++        }
++
+         for listener in self.mouse_exit_listeners.drain(..) {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+diff --git a/src/gestures.rs b/src/gestures.rs
+index 665da3d..94355da 100644
+--- a/src/gestures.rs
++++ b/src/gestures.rs
+@@ -397,6 +397,30 @@ impl InputEvent for TouchDragEvent {
+ impl GestureEvent for TouchDragEvent {}
+ impl MouseEvent for TouchDragEvent {}
+ 
++/// jq-player patch: a finger presses an element that asked for it
++/// ([`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)) while another finger is the mouse.
++/// Elements hear of the start
++/// ([`InteractiveElement::on_touch_press`](crate::InteractiveElement::on_touch_press)); the end, wherever the finger is
++/// then, is for `Window::on_mouse_event`.
++#[derive(Clone, Debug)]
++pub struct TouchPressEvent {
++    /// Which finger; no two presses have the same.
++    pub id: crate::TouchId,
++    /// `Started`, `Ended` or, where the system took the finger away, `Cancelled`.
++    pub phase: TouchPhase,
++    /// Where the finger is.
++    pub position: Point<Pixels>,
++}
++
++impl Sealed for TouchPressEvent {}
++impl InputEvent for TouchPressEvent {
++    fn to_platform_input(self) -> PlatformInput {
++        PlatformInput::TouchPress(self)
++    }
++}
++impl GestureEvent for TouchPressEvent {}
++impl MouseEvent for TouchPressEvent {}
++
+ /// A back-navigation gesture, such as the iOS swipe from the leading screen
+ /// edge.
+ ///
 diff --git a/src/gpui.rs b/src/gpui.rs
 index 6fe0a39..54aa130 100644
 --- a/src/gpui.rs
@@ -130,6 +200,43 @@ index 6fe0a39..54aa130 100644
  pub use keymap::*;
  pub use path_builder::*;
  pub(crate) use path_winding::*;
+diff --git a/src/interactive.rs b/src/interactive.rs
+index 054c0a6..4785e8d 100644
+--- a/src/interactive.rs
++++ b/src/interactive.rs
+@@ -815,6 +815,8 @@ pub enum PlatformInput {
+     LongPress(LongPressEvent),
+     /// A direct touch drag claimed by an element.
+     TouchDrag(TouchDragEvent),
++    /// jq-player patch: a finger besides the one that is the mouse presses an element.
++    TouchPress(crate::TouchPressEvent),
+     /// A back-navigation gesture recognized by the platform.
+     BackGesture(BackGestureEvent),
+     /// Files were dragged and dropped onto the window.
+@@ -838,6 +840,7 @@ impl PlatformInput {
+             PlatformInput::Pinch(event) => Some(event),
+             PlatformInput::LongPress(event) => Some(event),
+             PlatformInput::TouchDrag(event) => Some(event),
++            PlatformInput::TouchPress(event) => Some(event), // jq-player patch
+             PlatformInput::BackGesture(event) => Some(event),
+             PlatformInput::FileDrop(event) => Some(event),
+             PlatformInput::Touch(_) => None,
+@@ -858,6 +861,7 @@ impl PlatformInput {
+             PlatformInput::Pinch(_) => None,
+             PlatformInput::LongPress(_) => None,
+             PlatformInput::TouchDrag(_) => None,
++            PlatformInput::TouchPress(_) => None, // jq-player patch
+             PlatformInput::BackGesture(_) => None,
+             PlatformInput::FileDrop(_) => None,
+             PlatformInput::Touch(_) => None,
+@@ -880,6 +884,7 @@ impl PlatformInput {
+             PlatformInput::Pinch(_) => "pinch",
+             PlatformInput::LongPress(_) => "long_press",
+             PlatformInput::TouchDrag(_) => "touch_drag",
++            PlatformInput::TouchPress(_) => "touch_press", // jq-player patch
+             PlatformInput::BackGesture(_) => "back_gesture",
+             PlatformInput::FileDrop(_) => "file_drop",
+             PlatformInput::Touch(_) => "touch",
 diff --git a/src/path_builder.rs b/src/path_builder.rs
 index 0e54d0b..4db40a0 100644
 --- a/src/path_builder.rs
@@ -914,7 +1021,7 @@ index 8173b28..e6e47ee 100644
                          }
                      }
 diff --git a/src/window.rs b/src/window.rs
-index 929e5bf..4a950e9 100644
+index 929e5bf..4a1250f 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -27,6 +27,7 @@ use crate::{
@@ -1159,3 +1266,12 @@ index 929e5bf..4a950e9 100644
      /// Set a hitbox which will act as a control area of the platform window.
      ///
      /// This method should only be called as part of the paint phase of element drawing.
+@@ -6673,6 +6813,8 @@ impl Window {
+                 self.mouse_position = touch_drag.start_position;
+                 PlatformInput::TouchDrag(touch_drag)
+             }
++            // jq-player patch: the mouse (another finger) stays where it is.
++            PlatformInput::TouchPress(press) => PlatformInput::TouchPress(press),
+             PlatformInput::BackGesture(back) => {
+                 self.mouse_position = back.start_position;
+                 PlatformInput::BackGesture(back)

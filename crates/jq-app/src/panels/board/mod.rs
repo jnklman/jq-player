@@ -4,7 +4,8 @@
 //! - Show mode: a press starts the button's cue at once, not on release (the GO lockout does not apply); a cue with a
 //!   release trigger is released when the press ends, wherever the pointer is then. A finger presses like the mouse;
 //!   where the grid scrolls, it presses when it has rested for a moment or lifts, and scrolls when it moves before.
-//!   The tabs open their page.
+//!   Several fingers press and hold several buttons, each by itself, and reach the tabs and the title row's buttons
+//!   meanwhile. The tabs open their page.
 //! - Edit mode: a press selects a button or an empty cell, a tab its page, and the inspector shows it; the selected
 //!   button has a play button. A button is dragged by its grip to another cell (swapping with what is there) or onto a
 //!   tab (the first free cell of that page): a copy of it follows the pointer, and the grid shows it faded where it
@@ -27,7 +28,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, DispatchPhase,
     DragMoveEvent, ElementId, Entity, FontWeight, MouseButton, MouseUpEvent, Pixels, Point, ScrollHandle,
-    SharedString, Subscription, TestSupportExt, Window, WindowId, canvas, div, point, px, rgb,
+    SharedString, Subscription, TestSupportExt, TouchId, TouchPhase, TouchPressEvent, Window, WindowId,
+    canvas, div, point, px, rgb,
 };
 use jq_core::Action;
 use jq_show::{BoardButton, BoardPage, ButtonId, Cell, CueId, PageId};
@@ -183,9 +185,11 @@ fn face_box<E: Styled>(element: E, face: &Face, scale: Scale) -> E {
         .p(scale.pad)
 }
 
-/// A button pressed with the pointer in show mode.
+/// A button pressed in show mode.
 #[derive(Clone, Copy)]
 struct Pressed {
+    /// The finger that presses it; `None`: the mouse, which the first finger is too.
+    finger: Option<TouchId>,
     button: ButtonId,
     /// The cue to release when the press ends.
     release: Option<CueId>,
@@ -198,7 +202,8 @@ pub struct Soundboard {
     /// The page whose tab was last scrolled into view.
     scrolled_tab: Option<PageId>,
     bar: HoverBar,
-    pressed: Option<Pressed>,
+    /// One per finger.
+    pressed: Vec<Pressed>,
     /// A button being dragged (edit mode).
     dragging: Option<Dragging>,
     /// The dragged button is over the grid, for its copy.
@@ -229,14 +234,12 @@ impl Soundboard {
             // The window lost the focus: nothing may tell when the press ends.
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
-                    this.let_go(cx);
+                    this.let_all_go(cx);
                 }
             }),
             // Nor once the panel is gone (hidden, moved to another window).
             cx.on_release(|this, cx| {
-                if let Some(cue) = this.pressed.take().and_then(|pressed| pressed.release) {
-                    this.store.read(cx).act(Action::ReleaseCue(cue));
-                }
+                this.release_all(cx);
             }),
         ];
         Self {
@@ -245,7 +248,7 @@ impl Soundboard {
             tabs_scroll: ScrollHandle::new(),
             scrolled_tab: None,
             bar: HoverBar::default(),
-            pressed: None,
+            pressed: Vec::new(),
             dragging: None,
             over_grid: Rc::default(),
             moved: None,
@@ -262,23 +265,53 @@ impl Soundboard {
     }
 
     /// Show mode: a press starts the button's cue. One whose cue was deleted goes down like any other.
-    fn press(&mut self, button: ButtonId, cue: Option<CueId>, releases: bool, cx: &mut Context<Self>) {
-        self.let_go(cx);
+    fn press(
+        &mut self,
+        finger: Option<TouchId>,
+        button: ButtonId,
+        cue: Option<CueId>,
+        releases: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.let_go(finger, cx);
         if let Some(cue) = cue {
             self.store.read(cx).act(Action::StartCue(cue));
         }
-        self.pressed = Some(Pressed { button, release: cue.filter(|_| releases) });
+        self.pressed.push(Pressed { finger, button, release: cue.filter(|_| releases) });
         cx.notify();
     }
 
-    /// The press ended.
-    fn let_go(&mut self, cx: &mut Context<Self>) {
-        if let Some(pressed) = self.pressed.take() {
-            if let Some(cue) = pressed.release {
-                self.store.read(cx).act(Action::ReleaseCue(cue));
-            }
+    /// The press of `finger` ended. A cue that another finger still holds goes on.
+    fn let_go(&mut self, finger: Option<TouchId>, cx: &mut Context<Self>) {
+        let Some(at) = self.pressed.iter().position(|pressed| pressed.finger == finger) else {
+            return;
+        };
+        let ended = self.pressed.remove(at);
+        let held = self.pressed.iter().any(|pressed| pressed.release == ended.release);
+        if let Some(cue) = ended.release.filter(|_| !held) {
+            self.store.read(cx).act(Action::ReleaseCue(cue));
+        }
+        cx.notify();
+    }
+
+    /// Every press ended.
+    fn let_all_go(&mut self, cx: &mut Context<Self>) {
+        if self.release_all(cx) {
             cx.notify();
         }
+    }
+
+    /// Releases every cue that is held; whether anything was pressed.
+    fn release_all(&mut self, cx: &App) -> bool {
+        let pressed = std::mem::take(&mut self.pressed);
+        let mut released = Vec::new();
+        for cue in pressed.iter().filter_map(|pressed| pressed.release) {
+            if !released.contains(&cue) {
+                released.push(cue);
+                self.store.read(cx).act(Action::ReleaseCue(cue));
+            }
+        }
+        !pressed.is_empty()
     }
 
     /// The cell of the open page that shows at `at` (window), or the nearest one of the grid there.
@@ -393,8 +426,12 @@ impl Soundboard {
             .is_some_and(|show| show.view.show.board_cues().any(|cue| is_running(cue, &now.state)));
         // As the buttons of the running cues.
         let all = |id: &'static str, tint: u32, line: u32, name: String, tip: String, action: Action| {
-            let store = self.store.clone();
+            let (store, pressed) = (self.store.clone(), self.store.clone());
             clear_outline(id, tint, line, sounding)
+                // Also while other fingers hold buttons, then as the finger comes down.
+                .when(sounding, |this| {
+                    this.touch_press(false).on_touch_press(move |_, _, cx| pressed.read(cx).act(action))
+                })
                 .px(space(3.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .accessibility_label(name.clone())
@@ -496,12 +533,19 @@ impl Soundboard {
                 });
                 let places = self.tabs.clone();
                 let (choose, menu, dropped) = (self.store.clone(), self.store.clone(), self.store.clone());
+                let pressed = self.store.clone();
                 Tab::new(("board-tab", i))
                     .selected(selected)
                     .set_position(i + 1, count)
                     .accessibility_label(SharedString::from(label))
                     .on_click(move |_, _, cx| {
                         choose.update(cx, |store, cx| board::open_page(store, id, editing, cx))
+                    })
+                    // Also while other fingers hold buttons.
+                    .when(!editing, |this| {
+                        this.touch_press(scrolls(&self.tabs_scroll)).on_touch_press(move |_, _, cx| {
+                            pressed.update(cx, |store, cx| board::open_page(store, id, false, cx))
+                        })
                     })
                     .when(editing, |this| {
                         this.on_mouse_down(MouseButton::Right, move |_, _, cx| {
@@ -623,7 +667,7 @@ impl Soundboard {
         // Where it would go, as a dragged row of the cue list: tinted, what is in it faded.
         let dragged = self.dragging.is_some_and(|dragging| dragging.button == id);
         let selected = editing && !dragged && self.store.read(cx).board == Some(Pick::Button(id));
-        let down = self.pressed.is_some_and(|pressed| pressed.button == id);
+        let down = self.pressed.iter().any(|pressed| pressed.button == id);
         let face = Face::of(look);
         let focus = focus_handle(format!("board-button-{}-focus", id.0), window, cx);
         let ring = focus_visible(&focus, window, cx);
@@ -659,9 +703,12 @@ impl Soundboard {
                     cx.listener(move |this, _, window, cx| {
                         // No focus from a press: the keys stay the window's.
                         window.prevent_default();
-                        this.press(id, cue, releases, cx);
+                        this.press(None, id, cue, releases, cx);
                     }),
                 )
+                .on_touch_press(cx.listener(move |this, e: &TouchPressEvent, _, cx| {
+                    this.press(Some(e.id), id, cue, releases, cx);
+                }))
                 // The pointer's press already started it.
                 .on_click(move |e, _, cx| {
                     if let (ClickEvent::Keyboard(_), Some(cue)) = (e, cue) {
@@ -771,7 +818,7 @@ impl Soundboard {
             .collect();
         let least = |count: u8, size: f32| px(f32::from(count) * (size + GAP) - GAP);
         let measured = self.grid.clone();
-        let (scroll, scrolled) = (self.scroll.clone(), scrolls(&self.scroll));
+        let areas = [&self.scroll, &self.tabs_scroll].map(|handle| (handle.clone(), scrolls(handle)));
         let this = cx.entity().downgrade();
         let (columns, count, on) = (page.columns, page.rows, page.id);
         let grid = div()
@@ -789,8 +836,10 @@ impl Soundboard {
                             let (width, height) = cell_size(bounds, columns, count);
                             Scale::of(width, height)
                         };
-                        // Drawn again where the texts get another size, or a finger on a button does something else.
-                        if scale(before) != scale(bounds) || scrolls(&scroll) != scrolled {
+                        // Drawn again where the texts get another size, or a finger on a button or a tab does
+                        // something else.
+                        let changed = areas.iter().any(|(handle, before)| scrolls(handle) != *before);
+                        if scale(before) != scale(bounds) || changed {
                             let this = this.clone();
                             window.defer(cx, move |_, cx| {
                                 let _ = this.update(cx, |_, cx| cx.notify());
@@ -852,21 +901,29 @@ impl Soundboard {
             .into_any_element()
     }
 
-    /// While a button is pressed: its release, wherever the pointer is then.
-    fn release_listener(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        self.pressed?;
+    /// Ends the presses, wherever the pointer or the finger is then. Always there: a press and its end may come before
+    /// the next drawing.
+    fn release_listener(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
+        let fingers = this.clone();
         let listener = canvas(
             |_, _, _| {},
             move |_, _, window, _| {
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        let _ = this.update(cx, |this, cx| this.let_go(cx));
+                        let _ = this.update(cx, |this, cx| this.let_go(None, cx));
+                    }
+                });
+                window.on_mouse_event(move |e: &TouchPressEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture
+                        && matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
+                    {
+                        let _ = fingers.update(cx, |this, cx| this.let_go(Some(e.id), cx));
                     }
                 });
             },
         );
-        Some(listener.absolute().size_0())
+        listener.absolute().size_0()
     }
 }
 
@@ -977,7 +1034,7 @@ impl Render for Soundboard {
             .min_h_0()
             .children(tabs)
             .child(area.children(listeners).children(zone))
-            .children(self.release_listener(cx));
+            .child(self.release_listener(cx));
         PanelFrame::new(PanelId::Soundboard.title())
             .panel(PanelId::Soundboard)
             .actions(self.actions(cx))
@@ -1115,6 +1172,75 @@ mod tests {
         assert!(store.read_with(cx, |store, _| store.board.is_none()), "nothing is selected");
     }
 
+    /// Show mode: fingers besides the first, which is the mouse, press and hold buttons by themselves, stop the board
+    /// and open pages, also right after a key press.
+    #[gpui_kit::test]
+    fn several_fingers_press_several_buttons(cx: &mut TestAppContext) {
+        let mut show = board();
+        own_cue(&mut show).release_trigger = true;
+        let first = show.soundboard[0].buttons[0].clone();
+        // Another held sound, under the second button.
+        let mut other = first.own_cue().unwrap().clone();
+        other.id = CueId::new();
+        let cell = show.soundboard[0].buttons[1].cell;
+        show.soundboard[0].buttons[1] = BoardButton::own(cell, other.clone());
+        let index = |cell: Cell| {
+            usize::from(cell.row) * usize::from(show.soundboard[0].columns) + usize::from(cell.column)
+        };
+        let (held, other_at) = (index(first.cell), index(cell));
+        let (cue, other) = (first.cue_id(), other.id);
+        let (window, store, requests) = panel(cx, show.clone(), true);
+        store.update(cx, |store, cx| {
+            store.state.active = vec![crate::model::Active { cue, ..Default::default() }];
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let finger = |id: u64, phase: TouchPhase, position: Point<Pixels>| {
+            PlatformInput::TouchPress(TouchPressEvent { id: TouchId(id), phase, position })
+        };
+        let send = |cx: &mut TestAppContext, event: PlatformInput| {
+            cx.update_window(window.into(), |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+            actions(&requests)
+        };
+        let (a, b, stop, tab) = cx
+            .update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                (
+                    window.find(("board-button", held)).bounds().center(),
+                    window.find(("board-button", other_at)).bounds().center(),
+                    window.find("board-stop").bounds().center(),
+                    window.find(("board-tab", 1usize)).bounds().center(),
+                )
+            })
+            .unwrap();
+        let key = gpui_kit::KeyDownEvent {
+            keystroke: gpui_kit::Keystroke::parse("f9").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let down = gpui_kit::MouseDownEvent { button: MouseButton::Left, position: a, ..Default::default() };
+        assert_eq!(send(cx, PlatformInput::MouseDown(down)), [Action::StartCue(cue)]);
+        send(cx, PlatformInput::KeyDown(key));
+        assert_eq!(send(cx, finger(1, TouchPhase::Started, b)), [Action::StartCue(other)]);
+        // A third on the first one's button starts it over; it goes on until both are gone.
+        assert_eq!(send(cx, finger(2, TouchPhase::Started, a)), [Action::StartCue(cue)]);
+        let up = MouseUpEvent { button: MouseButton::Left, position: a, ..Default::default() };
+        assert_eq!(send(cx, PlatformInput::MouseUp(up)), []);
+        assert_eq!(send(cx, finger(2, TouchPhase::Ended, b)), [Action::ReleaseCue(cue)]);
+        // The title row and the tabs, while the other is still held.
+        assert_eq!(send(cx, finger(3, TouchPhase::Started, stop)), [Action::StopBoard]);
+        assert_eq!(send(cx, finger(3, TouchPhase::Ended, stop)), [], "once");
+        let page = show.soundboard[1].id;
+        assert_eq!(send(cx, finger(4, TouchPhase::Started, tab)), [Action::OpenPage(page)]);
+        assert_eq!(send(cx, finger(1, TouchPhase::Cancelled, tab)), [Action::ReleaseCue(other)]);
+        assert!(window.read_with(cx, |board, _| board.pressed.is_empty()).unwrap());
+        // Everything is let go with the panel.
+        send(cx, finger(5, TouchPhase::Started, a));
+        send(cx, finger(6, TouchPhase::Started, b));
+        window.update(cx, |board, _, cx| board.let_all_go(cx)).unwrap();
+        assert_eq!(actions(&requests), [Action::ReleaseCue(cue), Action::ReleaseCue(other)]);
+    }
+
     /// Show mode: a button whose cue was deleted goes down and up again like any other, and starts nothing.
     #[gpui_kit::test]
     fn a_button_without_its_cue_still_goes_down(cx: &mut TestAppContext) {
@@ -1125,7 +1251,7 @@ mod tests {
             + usize::from(link.cell.column);
         let (window, _store, requests) = panel(cx, show, true);
         let pressed = |cx: &mut TestAppContext| {
-            window.read_with(cx, |board, _| board.pressed.map(|pressed| pressed.button)).unwrap()
+            window.read_with(cx, |board, _| board.pressed.first().map(|pressed| pressed.button)).unwrap()
         };
         let at = cx
             .update_window(window.into(), |_, window, cx| {

@@ -24,6 +24,7 @@ different in the app, not how the code changed). The Release workflow turns
     hidden. "Next soundboard page" and "Previous soundboard page" can be given keys and MIDI controls in the settings.
   - "Fade board" fades out what the soundboard plays and "Stop board" stops it at once; both leave the cue list alone.
     In the running cues, also on the web remote, its cues have the soundboard's icon where others have their number.
+  - On a touchscreen (Windows), several fingers press and hold several buttons at once, and swiping scrolls the grid.
   - Shows with a soundboard cannot be opened by earlier versions.
 - Cues with a hotkey or MIDI trigger are loaded ahead wherever they are in the list, so they start at once. How much
   memory this may take is set under "Media files" in the settings; "Keep loaded" (inspector, "Trigger") gives a

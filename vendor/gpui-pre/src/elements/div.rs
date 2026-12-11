@@ -1324,6 +1324,18 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// jq-player patch: a further finger presses this element, which needs [`Self::touch_press`], while another one is
+    /// the mouse. The first finger arrives as the mouse.
+    fn on_touch_press(
+        mut self,
+        listener: impl Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity()
+            .touch_press_listeners
+            .push(Box::new(listener));
+        self
+    }
+
     /// Block non-scroll mouse interactions with elements behind this element's hitbox.
     /// The fluent API equivalent to [`Interactivity::block_mouse_except_scroll`].
     ///
@@ -2295,6 +2307,9 @@ pub struct Interactivity {
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) touch_claim: Option<crate::TouchClaim>, // jq-player patch
+    // jq-player patch
+    pub(crate) touch_press_listeners:
+        Vec<Box<dyn Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static>>,
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
@@ -2963,6 +2978,19 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 listener(event, phase, &hitbox, window, cx);
+            })
+        }
+
+        // jq-player patch: where the finger is, not the mouse, and whatever the last input was.
+        for listener in self.touch_press_listeners.drain(..) {
+            let hitbox = hitbox.clone();
+            window.on_mouse_event(move |event: &crate::TouchPressEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.phase == TouchPhase::Started
+                    && hitbox.is_hovered_at(event.position, window)
+                {
+                    listener(event, window, cx);
+                }
             })
         }
 

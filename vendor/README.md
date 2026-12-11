@@ -62,7 +62,10 @@ nothing by default); only Windows does (below). jq-app marks every slider, handl
 
 Or a finger presses an element as it comes down and holds it until it lifts (`InteractiveElement::touch_press`), as the
 soundboard's buttons need it; in an area that scrolls, one that moves at once scrolls instead. Which of these an element
-wants is its `TouchClaim` (`src/window.rs`; `Window::touch_claim` answers for a position).
+wants is its `TouchClaim` (`src/window.rs`; `Window::touch_claim` answers for a position). The first finger arrives as
+the mouse; each further one on such an element as a `TouchPressEvent` (`src/gestures.rs`, `PlatformInput::TouchPress` in
+`src/interactive.rs`) with an id of its own, which leaves the mouse where it is: the element hears of its start
+(`InteractiveElement::on_touch_press`), a listener of the window (`Window::on_mouse_event`) of its end.
 
 ## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
@@ -86,6 +89,8 @@ A finger on an element that is pressed (`touch_press`) is the mouse's button fro
 scroll instead (`TouchClaim::PressOrPan`), Direct Manipulation gets it as well and takes it away
 (`WM_POINTERCAPTURECHANGED`) when it scrolls; it presses when it has rested for 150 ms (a window timer; Direct
 Manipulation then lets go of it) or lifts before. One that comes down while the last scrolling runs on only stops that.
+Further fingers do the same by themselves (`Press` in `src/touch.rs`), as `TouchPressEvent`s. Whenever a finger comes
+down, presses of fingers Windows no longer knows are ended (`end_lost_presses`), so nothing stays held.
 
 `src/window.rs` (`WindowsDragDropHandler`): files dragged over a window from outside may be dropped only where the
 app prevented the default of the drag's move or release (`DispatchEventResult::default_prevented`), as a web page

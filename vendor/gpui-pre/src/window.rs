@@ -6813,6 +6813,8 @@ impl Window {
                 self.mouse_position = touch_drag.start_position;
                 PlatformInput::TouchDrag(touch_drag)
             }
+            // jq-player patch: the mouse (another finger) stays where it is.
+            PlatformInput::TouchPress(press) => PlatformInput::TouchPress(press),
             PlatformInput::BackGesture(back) => {
                 self.mouse_position = back.start_position;
                 PlatformInput::BackGesture(back)
