@@ -35,6 +35,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- The buttons in the title row of a panel in its own window react to every click on Windows.
 - Drop-down lists and menus no longer grow across the window with a very long cue name; it is cut off instead.
 
 ## 0.7.0 – 2026-12-10
