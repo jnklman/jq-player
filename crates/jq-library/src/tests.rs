@@ -216,7 +216,11 @@ fn a_library_needs_the_lowest_version_that_holds_it() {
     assert_eq!(needed(wait(json!({ "at": "before_end", "secs": 2 }))), 1);
     let after = wait(json!({ "at": "after_end", "secs": 2 }));
     assert_eq!(needed(after.clone()), 2);
-    assert_eq!(needed(json!({ "type": "group", "cues": [after] })), 2, "inside groups too");
+    assert_eq!(needed(json!({ "type": "group", "cues": [after.clone()] })), 2, "inside groups too");
+    let board =
+        json!({ "type": "wait", "duration": 1.0, "others": { "effect": "fade_stop", "scope": "board" } });
+    assert_eq!(needed(board.clone()), 3);
+    assert_eq!(needed(json!({ "type": "group", "cues": [after, board] })), 3);
 }
 
 #[test]

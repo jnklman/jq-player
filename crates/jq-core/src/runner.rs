@@ -2504,7 +2504,7 @@ impl Runner {
     }
 
     /// Applies a starting cue's effect on the others: the cues running from
-    /// another GO, outside its own tree (on its outputs only, if so set).
+    /// another GO, outside its own tree (on its outputs or the soundboard only, if so set).
     /// The show's setting stands in only for top-level cues; a group's
     /// cues act on the others by a setting of their own.
     fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
@@ -2515,10 +2515,20 @@ impl Runner {
         }
         let own = self.with_descendants(cue.id);
         let outputs: Vec<String> = own.iter().filter_map(|id| self.output_of(*id)).collect();
+        let board: HashSet<CueId> = match effect.scope {
+            OthersScope::Board => {
+                self.show.board_cues().flat_map(|cue| self.with_descendants(cue.id)).collect()
+            }
+            OthersScope::All | OthersScope::Output => HashSet::new(),
+        };
         let hit = |output: &str, other_go: u64, other: CueId| {
             other_go != go
                 && !own.contains(&other)
-                && (effect.scope == OthersScope::All || outputs.iter().any(|o| o == output))
+                && match effect.scope {
+                    OthersScope::All => true,
+                    OthersScope::Output => outputs.iter().any(|o| o == output),
+                    OthersScope::Board => board.contains(&other),
+                }
         };
         match effect.effect {
             OthersAction::None => {}

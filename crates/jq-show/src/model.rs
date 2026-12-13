@@ -21,7 +21,8 @@ pub const VERSION: u32 = 3;
 ///   still 1, in 0.4 to 0.6), a next cue some time after the end.
 /// - 3: cues kept loaded, the soundboard.
 fn needed_version(show: &Show) -> u32 {
-    if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded) {
+    let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
+    if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
         3
     } else if show.numbering != Numbering::default()
         || show.devices.iter().any(|device| device.template.is_some())
@@ -946,6 +947,9 @@ pub enum OthersScope {
     All,
     /// Only cues on the same output.
     Output,
+    /// Only what the soundboard's buttons play of their own, so one sound of the board replaces another while the
+    /// cue list plays on.
+    Board,
 }
 
 /// Whether the next cue starts by itself, and when.

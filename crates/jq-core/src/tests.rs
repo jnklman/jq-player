@@ -6046,6 +6046,27 @@ fn a_board_sound_leaves_others_alone_unless_it_says_so() {
 }
 
 #[test]
+fn a_board_sound_exclusive_on_the_board_replaces_another_and_leaves_the_list() {
+    let (mut rig, first, _) = with_board(2);
+    let mut show = rig.runner.show().clone();
+    show.cues[0] = sound("1", "len5000.wav");
+    let listed = show.cues[0].id;
+    let board_only = OthersEffect { scope: OthersScope::Board, ..effect(OthersAction::FadeStop, 0.0) };
+    show.cue_mut(first[1]).unwrap().others = Some(board_only);
+    rig.runner.set_show(show);
+    rig.act(Action::Go);
+    rig.act(Action::StartCue(first[0]));
+    rig.run(50);
+    rig.act(Action::StartCue(first[1]));
+    rig.run(50);
+    let mut active: Vec<CueId> = rig.runner.state(rig.now()).active.iter().map(|a| a.cue).collect();
+    active.sort_unstable();
+    let mut expected = vec![listed, first[1]];
+    expected.sort_unstable();
+    assert_eq!(active, expected, "the other board sound stopped, the list's plays on");
+}
+
+#[test]
 fn fading_the_board_leaves_the_list_playing() {
     let (mut rig, first, _) = with_board(2);
     let mut show = rig.runner.show().clone();

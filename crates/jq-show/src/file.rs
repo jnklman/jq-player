@@ -850,6 +850,8 @@ mod tests {
         };
         assert_eq!(with(&|show| show.devices = vec![device.clone()]), 2);
         assert_eq!(with(&|show| show.cues[0].keep_loaded = true), 3);
+        let board_only = OthersEffect { scope: OthersScope::Board, ..OthersEffect::default() };
+        assert_eq!(with(&|show| show.cues[0].others = Some(board_only)), 3);
         assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
         fs::remove_dir_all(dir).unwrap();
     }

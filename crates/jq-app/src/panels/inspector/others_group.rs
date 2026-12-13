@@ -114,6 +114,7 @@ pub fn others_group(
     let scopes = vec![
         Toggle { value: OthersScope::All, label: t!("options.others_scope.all").into() },
         Toggle { value: OthersScope::Output, label: t!("options.others_scope.output").into() },
+        Toggle { value: OthersScope::Board, label: t!("options.others_scope.board").into() },
     ];
     let setter = rows.setter.clone();
     let scope = toggle_row(

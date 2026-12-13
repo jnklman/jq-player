@@ -109,6 +109,7 @@ options.exit_level.innermost = innermost loop/vamp
 options.exit_level.all = all loops and vamps
 options.others_scope.all = all outputs
 options.others_scope.output = same output
+options.others_scope.board = soundboard
 
 # Inspector tabs and notices
 inspector.tab.playback = Playback

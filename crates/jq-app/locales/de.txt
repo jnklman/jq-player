@@ -109,6 +109,7 @@ options.exit_level.innermost = nächster Loop/Vamp
 options.exit_level.all = alle Loops und Vamps
 options.others_scope.all = alle Outputs
 options.others_scope.output = gleicher Output
+options.others_scope.board = Soundboard
 
 # Inspector tabs and notices
 inspector.tab.playback = Wiedergabe
