@@ -30,6 +30,8 @@ different in the app, not how the code changed). The Release workflow turns
   - Web remote: devices that may operate the show get the soundboard too. Several fingers press and hold several buttons
     at once, and a held sound ends when its finger lifts or the connection is lost. Each device turns its own pages or
     follows the program's, and "Arrange" moves the buttons on that device only, until they are reset.
+  - OSC presses and releases buttons (`/board/press/{page}/{cell}`), fades or stops the board (`/board/fade`,
+    `/board/stop`) and turns the pages (`/board/page/next`, `/board/page/previous`, `/board/page/{page}`).
   - Shows with a soundboard cannot be opened by earlier versions.
 - Cues with a hotkey or MIDI trigger are loaded ahead wherever they are in the list, so they start at once. How much
   memory this may take is set under "Media files" in the settings; "Keep loaded" (inspector, "Trigger") gives a

@@ -115,8 +115,12 @@ the show.
   | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue |
   | `/cue/{no}/position s`, `/cue/{no}/position/relative s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
+  | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
+  | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |
+  | `/board/page/next`, `/board/page/previous`, `/board/page/{page}` | Turn the program's soundboard page |
 
-  A 0 argument (button release) is ignored for addresses without a value.
+  A page is given by its number (from 1) or its name. A 0 argument (button release) is ignored for
+  addresses without a value, except that it releases a soundboard button.
 
 - **Web remote** (Settings › Web remote, off by default): tablets, phones and other computers on
   the show network open `http://<address>:<port>/` in a browser (shown with a QR code) and see

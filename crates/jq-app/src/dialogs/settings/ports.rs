@@ -17,7 +17,7 @@ use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{Choice, hint, kbd, link, show_placeholder, stepping, text_input, with_missing};
 
 /// The addresses OSC takes, shown as they are typed.
-const OSC_COMMANDS: [&str; 7] = [
+const OSC_COMMANDS: [&str; 9] = [
     "/go",
     "/stop",
     "/panic",
@@ -25,6 +25,8 @@ const OSC_COMMANDS: [&str; 7] = [
     "/playhead/next",
     "/playhead/previous",
     "/cue/{No.}/start|stop|fade|playhead",
+    "/board/press/{Page}/{Cell}",
+    "/board/page/next|previous|{Page}",
 ];
 
 /// The MIDI and OSC tabs' fields, and the MIDI ports found when the dialog opened.
