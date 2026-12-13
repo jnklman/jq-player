@@ -13,6 +13,7 @@ pub mod peaks;
 mod preload;
 mod runner;
 mod settings;
+mod trim;
 mod watch;
 
 pub use keepalive::{KeepAlive, KeepAliveState};

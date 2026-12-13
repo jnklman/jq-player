@@ -292,7 +292,9 @@ impl BufferCache {
 
     fn put(&mut self, path: PathBuf, ready: Ready) {
         self.frames.insert(path.clone(), ready.buffer.frames());
-        self.ready.insert(path, ready);
+        if let Some(before) = self.ready.insert(path, ready) {
+            let_go(before.buffer);
+        }
     }
 
     /// Takes the watcher's snapshot: buffers and failures of files that
@@ -309,7 +311,9 @@ impl BufferCache {
         stale.extend(self.waiting.drain());
         self.suspects.clear();
         for path in &stale {
-            self.ready.remove(path);
+            if let Some(ready) = self.ready.remove(path) {
+                let_go(ready.buffer);
+            }
             self.frames.remove(path);
             self.failed.remove(path);
             self.underruns.remove(path);
@@ -424,7 +428,9 @@ impl BufferCache {
     pub fn retain(&mut self, keep: &HashSet<PathBuf>) {
         let failed = &mut self.failed;
         lock(&self.pending).retain(|job| keep.contains(&job.path) || failed.contains_key(&job.path));
-        self.ready.retain(|p, _| keep.contains(p));
+        for (_, ready) in self.ready.extract_if(|p, _| !keep.contains(p)) {
+            let_go(ready.buffer);
+        }
         for (_, f) in failed.iter_mut().filter(|(p, _)| !keep.contains(*p)) {
             f.retry = true;
         }
@@ -445,6 +451,13 @@ fn load(
     catch_unwind(AssertUnwindSafe(|| loader.load(path, sample_rate, hold)))
         .unwrap_or(Err(Detail::MediaCorrupt))
         .map(Arc::new)
+}
+
+/// Drops the cache's hold on a buffer; if no voice plays it, its memory is given back to the system.
+fn let_go(buffer: Arc<AudioBuffer>) {
+    if Arc::into_inner(buffer).is_some() {
+        crate::trim::soon();
+    }
 }
 
 /// Waits until the parts of a stream at `starts` are loaded, not longer than [`STREAM_START`] or until `overtaken`.

@@ -1504,6 +1504,9 @@ impl Runner {
             self.notices.push(Notice::Underrun { file: name, ms });
         }
         let events: Vec<Event> = self.engine.poll_events().collect();
+        if frees_buffer(&events) {
+            crate::trim::soon();
+        }
         for event in events {
             match event {
                 Event::Started(v) => {
@@ -1587,6 +1590,9 @@ impl Runner {
 
         let preview_events: Vec<Event> =
             self.preview_engine.as_mut().map(|e| e.poll_events().collect()).unwrap_or_default();
+        if frees_buffer(&preview_events) {
+            crate::trim::soon();
+        }
         for event in &preview_events {
             self.preview_event(event, now);
         }
@@ -4298,6 +4304,13 @@ fn effective_at(cue: &Cue) -> AdvanceAt {
 pub(crate) fn stopwatch_named<'a>(show: &'a Show, name: &str) -> Option<&'a Stopwatch> {
     let lower = name.to_lowercase();
     show.stopwatches.iter().find(|w| w.id == name || w.name.to_lowercase() == lower)
+}
+
+/// Whether dropping `events` frees a buffer: one of a voice that is gone, which neither the cache nor another voice holds.
+fn frees_buffer(events: &[Event]) -> bool {
+    events.iter().any(|event| {
+        matches!(event, Event::Finished { buffer, .. } | Event::Rejected { buffer, .. } if Arc::strong_count(buffer) == 1)
+    })
 }
 
 /// The cue's own volume, without what a volume cue set.

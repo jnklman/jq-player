@@ -50,6 +50,8 @@ different in the app, not how the code changed). The Release workflow turns
   time.
 - The buttons in the title row of a panel in its own window react to every click on Windows.
 - Drop-down lists and menus no longer grow across the window with a very long cue name; it is cut off instead.
+- On Linux, memory of sounds no longer loaded is given back to the system: before, the program went on taking as
+  much as it had ever needed, also after the memory for loading ahead was lowered.
 
 ## 0.7.0 – 2026-12-10
 
