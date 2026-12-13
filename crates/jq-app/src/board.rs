@@ -4,10 +4,12 @@
 //!
 //! The soundboard and the cue list share one selection as far as the inspector and the keys go: selecting on the one
 //! takes it from the other (the list keeps its own where it follows the playhead).
+//!
+//! Cues of the list dragged by their handles onto a cell become buttons there ([`ListDrag`]).
 
 use std::collections::HashSet;
 
-use gpui_kit::Context;
+use gpui_kit::{App, AppContext, Context, Entity, Global, Pixels, Point, WindowId};
 use jq_backend::session::{BoardOp, EditOp};
 use jq_core::Action;
 use jq_show::{BoardAction, BoardButton, BoardPage, ButtonContent, ButtonId, Cell, CueId, PageId, Show};
@@ -26,6 +28,62 @@ pub struct BoardCell {
     /// `None`: the soundboard has no page yet, so a first one is made.
     pub page: Option<PageId>,
     pub cell: Cell,
+}
+
+/// Cues of the list being dragged by their handles, shared by the cue list and the soundboard: the list says which
+/// and where the pointer is, the soundboard (in the same window, in edit mode) the cell under it. Let go there, the
+/// list adds buttons for them ([`add_cues`]) instead of moving them.
+#[derive(Default)]
+pub struct ListDrag {
+    pub over: Option<CuesDragged>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CuesDragged {
+    /// In list order.
+    pub cues: Vec<CueId>,
+    /// The pointer (window).
+    pub at: Point<Pixels>,
+    pub window: WindowId,
+    /// Buttons with copies of their own instead of ones that start them (Ctrl held).
+    pub copy: bool,
+    /// The cell under the pointer, set by the soundboard.
+    pub target: Option<BoardCell>,
+}
+
+struct SharedListDrag(Entity<ListDrag>);
+
+impl Global for SharedListDrag {}
+
+/// The program's one [`ListDrag`].
+pub fn list_drag(cx: &mut App) -> Entity<ListDrag> {
+    if !cx.has_global::<SharedListDrag>() {
+        let drag = cx.new(|_| ListDrag::default());
+        cx.set_global(SharedListDrag(drag));
+    }
+    cx.global::<SharedListDrag>().0.clone()
+}
+
+/// The cues of the list being dragged, if any.
+pub fn list_drag_read(cx: &App) -> Option<Vec<CueId>> {
+    let shared = cx.try_global::<SharedListDrag>()?;
+    Some(shared.0.read(cx).over.as_ref()?.cues.clone())
+}
+
+/// How many buttons the cues `ids` of the list become: scene markers become none.
+pub fn buttons_for(show: &ShowModel, ids: &[CueId]) -> usize {
+    show.cues().iter().filter(|cue| ids.contains(&cue.id) && !cue.is_scene()).count()
+}
+
+/// Adds buttons at `at` and the free cells after it for the list's cues `cues`: ones that start them, or with
+/// copies of their own (`copy`).
+pub fn add_cues(store: &mut Store, at: BoardCell, cues: Vec<CueId>, copy: bool, cx: &mut Context<Store>) {
+    let BoardCell { page, cell } = at;
+    let op = match copy {
+        true => BoardOp::AddCopies { page, cell, cues },
+        false => BoardOp::AddLinks { page, cell, cues },
+    };
+    edit(store, EditOp::Board(op), cx);
 }
 
 /// What is selected on the soundboard.

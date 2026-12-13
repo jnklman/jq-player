@@ -6247,6 +6247,46 @@ mod tests {
     }
 
     #[test]
+    fn listed_cues_are_copied_onto_buttons_with_their_references() {
+        let dir = tempdir("board-copies");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        for _ in 0..2 {
+            edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+        }
+        edit(&mut session, EditOp::AddGoto { index: None, group: None }).unwrap();
+        let ids: Vec<CueId> = session.show().cues.iter().map(|cue| cue.id).collect();
+        let (first, stop, goto) = (ids[0], ids[1], ids[2]);
+        session.editor.change(|show| {
+            show.cues[0].hotkey = Some(Chord::new("KeyB", "b"));
+            show.cues[1].kind = CueKind::StartStop(jq_show::StartStopCue {
+                targets: Targets::Cues(vec![first]),
+                action: jq_show::StartStopAction::Stop,
+                from: None,
+            });
+            if let CueKind::GoTo(go) = &mut show.cues[2].kind {
+                go.target = Some(first);
+            }
+        });
+        let copies = BoardOp::AddCopies { page: None, cell: Cell::new(0, 0), cues: vec![goto, stop, first] };
+        board(&mut session, copies).unwrap();
+        let show = session.show();
+        assert_eq!(show.cues.len(), 3, "the list keeps its cues");
+        let own: Vec<&Cue> = show.board_cues().collect();
+        assert_eq!(own.len(), 3);
+        assert!(own.iter().all(|cue| cue.number.is_empty() && cue.hotkey.is_none()), "no number, no key");
+        assert!(own.iter().all(|cue| !ids.contains(&cue.id)));
+        let CueKind::StartStop(control) = &own[1].kind else { panic!("in list order: {:?}", own[1].kind) };
+        assert_eq!(control.targets, Targets::Cues(vec![own[0].id]), "it acts on the copy");
+        let CueKind::GoTo(go) = &own[2].kind else { panic!("{:?}", own[2].kind) };
+        assert_eq!(go.target, Some(first), "only the list's cues can be gone to");
+        assert_eq!(show.cues[0].hotkey, Some(Chord::new("KeyB", "b")), "the original keeps its key");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_button_can_do_an_action_instead_of_starting_a_cue() {
         let dir = tempdir("board-action");
         let (writer, _) = Writer::spawn();

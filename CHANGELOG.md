@@ -19,7 +19,8 @@ different in the app, not how the code changed). The Release workflow turns
   - A button has a sound (or another cue) of its own or starts a cue of the list. Pressed again while it plays, a
     sound starts over; the inspector changes that and everything else, as for any cue.
   - In edit mode, audio files are dropped onto the cells, and buttons are dragged to another cell or page. "Put on the
-    soundboard" in the cue list's menu adds buttons that start the selected cues.
+    soundboard" in the cue list's menu adds buttons that start the selected cues, and so do cues dragged by their
+    handles onto a cell; with Ctrl held they become copies of their own.
   - Buttons and pages can have a hotkey and a MIDI trigger, which work whichever page is open and with the panel
     hidden. "Next soundboard page" and "Previous soundboard page" can be given keys and MIDI controls in the settings.
   - "Fade board" fades out what the soundboard plays and "Stop board" stops it at once; both leave the cue list alone.

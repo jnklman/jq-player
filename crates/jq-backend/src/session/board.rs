@@ -25,6 +25,12 @@ pub enum BoardOp {
         cell: Cell,
         cues: Vec<CueId>,
     },
+    /// Adds buttons with copies of these cues of the list of their own, in the same cells as [`BoardOp::Fill`].
+    AddCopies {
+        page: Option<PageId>,
+        cell: Cell,
+        cues: Vec<CueId>,
+    },
     /// What a button that starts a cue of the list has of its own.
     SetLink {
         button: ButtonId,
@@ -105,6 +111,15 @@ impl Session {
                 let listed = show.cues.iter().filter(|cue| cues.contains(&cue.id) && !cue.is_scene());
                 let buttons: Vec<BoardButton> =
                     listed.map(|cue| BoardButton::link(Cell::new(0, 0), cue.id)).collect();
+                if buttons.is_empty() {
+                    return Err(AppError::NotOnBoard.into());
+                }
+                self.put_buttons(Place { page, cell }, buttons, |_| {})?;
+            }
+            BoardOp::AddCopies { page, cell, cues } => {
+                let show = self.editor.show();
+                let listed = show.cues.iter().filter(|cue| cues.contains(&cue.id) && !cue.is_scene());
+                let buttons = BoardButton::copies(listed);
                 if buttons.is_empty() {
                     return Err(AppError::NotOnBoard.into());
                 }

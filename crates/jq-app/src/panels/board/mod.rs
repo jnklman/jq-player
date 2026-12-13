@@ -212,6 +212,10 @@ pub struct Soundboard {
     moved: Option<(u64, ButtonId, PageId, Cell)>,
     /// Audio files dragged over the window (edit mode).
     files: FileDrop,
+    /// The cell cues dragged from the list would go to.
+    from_list: Option<BoardCell>,
+    /// The window the panel was last drawn in.
+    window: WindowId,
     /// Where the grid was drawn (window).
     grid: Rc<Shared<Bounds<Pixels>>>,
     /// Where the tabs were drawn, for the Menu key.
@@ -223,6 +227,7 @@ pub struct Soundboard {
 
 impl Soundboard {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let list_drag = board::list_drag(cx);
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe(&store, |this, store, event, cx| {
@@ -241,6 +246,7 @@ impl Soundboard {
             cx.on_release(|this, cx| {
                 this.release_all(cx);
             }),
+            cx.observe(&list_drag, |this, shared, cx| this.cues_dragged(&shared, cx)),
         ];
         Self {
             store,
@@ -253,6 +259,8 @@ impl Soundboard {
             over_grid: Rc::default(),
             moved: None,
             files: FileDrop::default(),
+            from_list: None,
+            window: window.window_handle().window_id(),
             grid: Rc::default(),
             tabs: Rc::default(),
             menu_key: false,
@@ -323,6 +331,31 @@ impl Soundboard {
             .then(|| cell_at(grid, page.columns, page.rows, at))
     }
 
+    /// Cues of the list dragged by their handles moved: the cell under the pointer is where they would go, in edit
+    /// mode and in this window. It is told to the list, which adds them there when they are let go.
+    fn cues_dragged(&mut self, shared: &Entity<board::ListDrag>, cx: &mut Context<Self>) {
+        let here = self.window;
+        let target = shared.read(cx).over.as_ref().filter(|over| over.window == here).and_then(|over| {
+            let page = self.store.read(cx).open_page()?.id;
+            let cell = self.cell_under(over.at, cx).filter(|_| self.editing(cx))?;
+            Some(BoardCell { page: Some(page), cell })
+        });
+        let before = shared.read(cx).over.as_ref().and_then(|over| over.target);
+        if before != target {
+            // Without telling the observers: only this one draws it.
+            shared.update(cx, |shared, _| {
+                if let Some(over) = shared.over.as_mut() {
+                    over.target = target;
+                }
+            });
+        }
+        // Drawn again once they leave as well.
+        if before != target || self.from_list != target {
+            self.from_list = target;
+            cx.notify();
+        }
+    }
+
     /// The pointer moved with a button: it shows in the cell there.
     fn drag_moved(&mut self, e: &DragMoveEvent<Dragged>, window: &mut Window, cx: &mut Context<Self>) {
         if cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand) {
@@ -391,13 +424,20 @@ impl Soundboard {
         }
     }
 
-    /// The cells the files over the panel would fill.
+    /// The cells the files over the panel, or the cues dragged from the list, would fill.
     fn files_cells(&self, page: &BoardPage, cx: &App) -> Vec<Cell> {
-        let (Some(to), Some(files)) = (self.files_cell(cx), self.files.drag.as_ref()) else {
+        let files = self.files_cell(cx).zip(self.files.drag.as_ref()).map(|(to, files)| {
+            (to.cell, files.paths.iter().filter(|path| crate::media::is_audio_file(path)).count())
+        });
+        let listed = self.from_list.filter(|to| to.page == Some(page.id)).and_then(|to| {
+            let store = self.store.read(cx);
+            let shared = board::list_drag_read(cx)?;
+            Some((to.cell, board::buttons_for(store.show.as_ref()?, &shared)))
+        });
+        let Some((from, count)) = files.or(listed) else {
             return Vec::new();
         };
-        let count = files.paths.iter().filter(|path| crate::media::is_audio_file(path)).count();
-        page.free_from(to.cell).into_iter().take(count).collect()
+        page.free_from(from).into_iter().take(count).collect()
     }
 
     /// Where the Menu key opens the menu: at the selected cell, or under the selected page's tab.
@@ -968,6 +1008,7 @@ fn inner_ring(colour: u32, width: f32) -> BoxShadow {
 
 impl Render for Soundboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = window.window_handle().window_id();
         let editing = self.editing(cx);
         if !editing {
             self.files.drag = None;

@@ -48,6 +48,7 @@ use self::rows::{CueLook, Hooks, Phase, Relations, SceneLook, is_scene};
 use self::toolbar::Toolbar;
 use super::PanelId;
 use super::frame::{PanelFrame, in_panel_window};
+use crate::board;
 use crate::commands;
 use crate::commands::Place;
 use crate::i18n::t;
@@ -244,6 +245,8 @@ pub struct CueList {
     sideways: ScrollHandle,
     /// Rows being moved.
     drag: Option<RowDrag>,
+    /// The rows being moved as the soundboard sees them, which can take them.
+    list_drag: Entity<board::ListDrag>,
     /// The order shown after a move until the show's answer arrives (its revision then).
     moved: Option<(u64, Vec<CueId>)>,
     /// Rows sliding to their new places.
@@ -314,6 +317,7 @@ impl CueList {
             bar: HoverBar::default(),
             sideways,
             drag: None,
+            list_drag: board::list_drag(cx),
             moved: None,
             shifts: drag::Shifts::default(),
             scrolled_at: None,
@@ -443,8 +447,15 @@ impl CueList {
         cx.notify();
     }
 
-    /// The pointer moved while a handle is pressed (`pressed`: the left button still is).
-    fn pointer_moved(&mut self, at: Point<Pixels>, pressed: bool, window: &Window, cx: &mut Context<Self>) {
+    /// The pointer moved while a handle is pressed (`pressed`: the left button still is; `copy`: Ctrl is held).
+    fn pointer_moved(
+        &mut self,
+        at: Point<Pixels>,
+        pressed: bool,
+        copy: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
@@ -462,8 +473,29 @@ impl CueList {
             crate::widgets::hide_tips(window, cx);
         }
         drag.at = at;
+        let cues = drag.moving.clone();
+        let window = window.window_handle().window_id();
+        self.list_drag.update(cx, |shared, cx| {
+            let target = shared.over.as_ref().and_then(|over| over.target);
+            shared.over = Some(board::CuesDragged { cues, at, window, copy, target });
+            cx.notify();
+        });
         self.place_gap(Instant::now(), cx);
         cx.notify();
+    }
+
+    /// The cell of the soundboard the dragged rows are over.
+    fn over_board(&self, cx: &App) -> Option<board::BoardCell> {
+        self.list_drag.read(cx).over.as_ref().and_then(|over| over.target)
+    }
+
+    /// The rows are no longer dragged: the soundboard forgets them.
+    fn end_list_drag(&self, cx: &mut App) {
+        self.list_drag.update(cx, |shared, cx| {
+            if shared.over.take().is_some() {
+                cx.notify();
+            }
+        });
     }
 
     /// Moves the gap to where the pointer is, the rows between sliding.
@@ -479,7 +511,9 @@ impl CueList {
         let rows = self.rows_bounds.get();
         let y = f32::from(drag.at.y - rows.origin.y) - f32::from(self.list.offset().y);
         let stay = list.iter().filter(|cue| !drag.moving.contains(&cue.id)).map(row_height);
-        let slot = drag::slot_at(stay, row_height(&list[pressed]), y);
+        // Over the soundboard the rows stay where they were.
+        let over_board = self.list_drag.read(cx).over.as_ref().is_some_and(|over| over.target.is_some());
+        let slot = if over_board { drag.start } else { drag::slot_at(stay, row_height(&list[pressed]), y) };
         if slot == drag.slot {
             return;
         }
@@ -501,13 +535,21 @@ impl CueList {
     }
 
     /// The handle let go: the cues go to the gap (a single cue only if it moved, a group always) as one move, shown
-    /// in their new order until the show's answer arrives.
-    fn released(&mut self, cx: &mut Context<Self>) {
+    /// in their new order until the show's answer arrives. Over a cell of the soundboard they become buttons there
+    /// instead, with copies of their own if `copy` (Ctrl held).
+    fn released(&mut self, copy: bool, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
         self.shifts.clear();
+        let target = self.over_board(cx);
+        self.end_list_drag(cx);
         cx.notify();
+        if let Some(target) = target.filter(|_| drag.started) {
+            let cues = drag.moving;
+            self.store.update(cx, |store, cx| board::add_cues(store, target, cues, copy, cx));
+            return;
+        }
         if !drag.started || (drag.moving.len() == 1 && drag.slot == drag.start) {
             return;
         }
@@ -535,6 +577,7 @@ impl CueList {
 
     fn cancel_drag(&mut self, cx: &mut Context<Self>) {
         self.drag = None;
+        self.end_list_drag(cx);
         self.shifts.clear();
         cx.notify();
     }
@@ -643,7 +686,8 @@ impl CueList {
         let most = (places.total() - f32::from(rows.size.height)).max(0.0);
         let step = match (&self.drag, self.files.over()) {
             (Some(drag), _) if drag.started => {
-                let beside = drag.at.x >= rows.left() && drag.at.x <= rows.right();
+                let beside =
+                    drag.at.x >= rows.left() && drag.at.x <= rows.right() && self.over_board(cx).is_none();
                 let direction = if beside {
                     drag::auto_scroll(top, bottom, f32::from(drag.at.y), scrolled, most)
                 } else {
@@ -912,14 +956,16 @@ impl CueList {
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         let pressed = e.pressed_button == Some(MouseButton::Left);
-                        let _ =
-                            moving.update(cx, |this, cx| this.pointer_moved(e.position, pressed, window, cx));
+                        let copy = e.modifiers.secondary(cx);
+                        let _ = moving
+                            .update(cx, |this, cx| this.pointer_moved(e.position, pressed, copy, window, cx));
                     }
                 });
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        let _ = releasing.update(cx, |this, cx| this.released(cx));
+                        let copy = e.modifiers.secondary(cx);
+                        let _ = releasing.update(cx, |this, cx| this.released(copy, cx));
                     }
                 });
             },
@@ -1767,6 +1813,90 @@ mod tests {
         .unwrap();
         assert!(matches!(&edits(&rx)[..], [EditOp::Move { ids: moved, to: 1 }] if moved == &ids[..1]));
         assert!(store.read_with(cx, |store, _| store.selected()).is_empty(), "no click");
+    }
+
+    /// The cue list with the soundboard under it, in one window.
+    struct Beside {
+        list: Entity<CueList>,
+        board: Entity<crate::panels::board::Soundboard>,
+    }
+
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(div().h(px(400.0)).w_full().child(self.list.clone()))
+                .child(div().flex_1().w_full().child(self.board.clone()))
+        }
+    }
+
+    /// Rows dragged by their handles onto a cell of the soundboard become buttons there, which start them, or with
+    /// Ctrl copies of their own; the list keeps its order, and its rows stay put while the pointer is over the board.
+    #[gpui_kit::test]
+    fn rows_dragged_onto_the_soundboard_become_buttons(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        for copy in [false, true] {
+            let (store, _, rx) = editing(cues.clone(), cx);
+            let page = jq_show::BoardPage::new("Stings".into());
+            let page_id = page.id;
+            store.update(cx, |store, _| store.show.as_mut().unwrap().view.show.soundboard.push(page));
+            let window = cx.add_window({
+                let store = store.clone();
+                |window, cx| Beside {
+                    list: cx.new(|cx| CueList::new(store.clone(), window, cx)),
+                    board: cx.new(|cx| crate::panels::board::Soundboard::new(store, window, cx)),
+                }
+            });
+            // Each event an update of its own, as in the program: the board hears of the drag when one ends.
+            let mut step = |act: &dyn Fn(&mut Window, &mut App)| {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    act(window, cx);
+                    window.render_frame(cx);
+                })
+                .unwrap();
+            };
+            let found =
+                std::rc::Rc::new(std::cell::Cell::new((Pixels::ZERO, Point::default(), Point::default())));
+            let place = found.clone();
+            step(&move |window, _| {
+                let top = window.find(("cue", 0usize)).bounds().top();
+                let cell = window.find(("board-cell", 6usize)).bounds().center();
+                place.set((top, handle_of(window, 1), cell));
+            });
+            let (top, from, cell) = found.get();
+            step(&|window, cx| window.pointer_down(from, MouseButton::Left, cx));
+            step(&|window, cx| {
+                window.pointer_move(from + point(px(0.0), px(20.0)), Some(MouseButton::Left), cx)
+            });
+            if copy {
+                step(&|window, cx| window.change_modifiers(gpui_kit::Modifiers::secondary_key(cx), cx));
+            }
+            step(&|window, cx| window.pointer_move(cell, Some(MouseButton::Left), cx));
+            step(&|window, cx| {
+                window.pointer_move(cell + point(px(1.0), px(0.0)), Some(MouseButton::Left), cx)
+            });
+            step(&|window, _| {
+                assert_eq!(window.find(("cue", 1usize)).bounds().top(), top + px(CUE_ROW), "the rows stay");
+            });
+            step(&|window, cx| window.pointer_up(cell, MouseButton::Left, cx));
+            use jq_backend::session::BoardOp;
+            let (to, onto) = (Some(page_id), jq_show::Cell::new(1, 1));
+            let edits = edits(&rx);
+            let added = match &edits[..] {
+                [EditOp::Board(BoardOp::AddCopies { page, cell, cues })] if copy => {
+                    (*page, *cell, cues.clone())
+                }
+                [EditOp::Board(BoardOp::AddLinks { page, cell, cues })] if !copy => {
+                    (*page, *cell, cues.clone())
+                }
+                other => panic!("copy {copy}: {other:?}"),
+            };
+            assert_eq!(added, (to, onto, vec![ids[1]]));
+        }
     }
 
     /// A chain arrow goes with the row it starts from: dragged by its start, it points into the row shown below the

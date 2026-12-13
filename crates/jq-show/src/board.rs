@@ -189,6 +189,40 @@ impl BoardButton {
         Self { id: ButtonId::new(), cell, content: ButtonContent::Cue(Box::new(cue)) }
     }
 
+    /// Buttons with copies of `cues` of their own, without the hotkeys and MIDI triggers, which stay with the
+    /// originals. References between the copies follow, but a go-to cue keeps leading to the list's cue: only those
+    /// can be gone to. A copy is no instance of its original.
+    pub fn copies<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Vec<Self> {
+        fn keep_go_to(copy: &mut Cue, original: &Cue) {
+            match (&mut copy.kind, &original.kind) {
+                (CueKind::GoTo(copy), CueKind::GoTo(original)) => copy.target = original.target,
+                (CueKind::Group(copy), CueKind::Group(original)) => {
+                    copy.cues
+                        .iter_mut()
+                        .zip(&original.cues)
+                        .for_each(|(copy, original)| keep_go_to(copy, original));
+                }
+                _ => {}
+            }
+        }
+        let originals: Vec<&Cue> = cues.into_iter().collect();
+        let mut map = std::collections::HashMap::new();
+        let mut copies: Vec<Cue> = originals
+            .iter()
+            .map(|cue| {
+                let mut copy = (*cue).clone();
+                copy.assign_new_ids(&mut map);
+                (copy.hotkey, copy.midi_trigger) = (None, None);
+                copy
+            })
+            .collect();
+        for (copy, original) in copies.iter_mut().zip(&originals) {
+            copy.remap_references(&map);
+            keep_go_to(copy, original);
+        }
+        copies.into_iter().map(|copy| Self::own(Cell::new(0, 0), copy)).collect()
+    }
+
     pub fn link(cell: Cell, cue: CueId) -> Self {
         Self { id: ButtonId::new(), cell, content: ButtonContent::Link(ButtonLink::new(cue)) }
     }

@@ -13,6 +13,9 @@
 //! - Let go, the cues go to the gap as one `move` (a single cue only if it moved, a group always), and the list shows
 //!   the new order until the show's answer arrives ([`moved_order`]). The window losing the focus or a release the
 //!   window did not hear drops nothing.
+//! - Over a cell of the soundboard in the same window (edit mode) the rows stay where they were and the cells the cues
+//!   would fill are marked there; let go, they become buttons that start them, with Ctrl ones with copies of their
+//!   own ([`crate::board::ListDrag`]).
 //!
 //! Dropping files: [`FileDrop`] follows them for a list that takes them (the cue list, a group dialog's list), which
 //! shows where they go by a row standing for them: the gap's look with the cue they become ([`FileDrag::look`]), placed
