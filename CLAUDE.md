@@ -70,7 +70,7 @@
   `needed_version` there: a show is written with the lowest version that holds all it uses, and a program refuses a
   version above its own as too new before it reads the rest. What a missing field means never changes. The test
   `the_fields_of_the_file_are_those_its_version_stands_for` fails on a new field. The same rule holds for
-  `.jqlibrary` files (`VERSION` in `crates/jq-library/src/format.rs`, so far unchanged).
+  `.jqlibrary` files (`VERSION` and `needed_version` in `crates/jq-library/src/format.rs`).
 
 - **Changelog:** `CHANGELOG.md` (English only, shown on GitHub, not in the app). Every change users
   notice gets a line under `## Unreleased` (`### Added`/`### Changed`/`### Removed`/`### Fixed`) in the
