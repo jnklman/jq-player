@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.8.0 – 2026-12-15
+
 ### Added
 
 - Soundboard: a panel of buttons that start sounds at once, whatever the cue list is doing. It is hidden at first;
