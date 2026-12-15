@@ -35,6 +35,6 @@ strip = true
 # GPUI, patched so elements can be painted scaled and key events tell the physical key, and its
 # Windows and Linux backends (vendor/README.md).
 [patch.crates-io]
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui = { path = "vendor/gpui" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }

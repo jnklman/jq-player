@@ -3,7 +3,7 @@
 // rested for a moment or lifts; one that moves before scrolls.
 
 /** How long a finger rests before it presses where the area scrolls, in ms (as in the program, `HOLD` in
- * `vendor/gpui-pre-windows/src/touch.rs`). */
+ * `vendor/gpui_platform_windows/src/touch.rs`). */
 export const REST = 150;
 /** How far it may slip meanwhile, in px. */
 const SLOP = 8;

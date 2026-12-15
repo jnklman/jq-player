@@ -1,6 +1,6 @@
-# Patterns (gpui-kit 0.13.0, gpui-pre 0.3.16)
+# Patterns (gpui-kit 1.0.0, gpui 0.3.0)
 
-Snippets use the names as they exist in 0.13.0; ones marked *(unverified)* were not compiled.
+Snippets use the names as they exist in 0.13.0 (jq-app's code using them builds with 1.0.0); ones marked *(unverified)* were not compiled.
 
 ## App setup
 
@@ -33,7 +33,7 @@ gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
 - Window without system decorations: `WindowDecorations::Client`, `titlebar.appears_transparent = true`,
   `app_owns_titlebar_drag = true`; gpui-component draws the frame (shadow, resize edges, `theme.window_radius`).
 - In tests, `TestAppContext::add_window` stays synchronous. To go through `open_window` itself (as `main.rs`'s tests
-  do), `cx.run_until_parked()` and then poll the task once with a no-op waker; `block_test` needs gpui-pre's own
+  do), `cx.run_until_parked()` and then poll the task once with a no-op waker; `block_test` needs GPUI's own
   test-support feature, which gpui-kit's does not turn on.
 - Closing: the app owns it. `window.on_window_should_close(cx, |window, cx| -> bool)` guards the platform close (do
   it in the `open_window` builder); `cx.on_window_closed(|cx, window_id| ...)` (keep the `Subscription`) to quit when
@@ -75,7 +75,7 @@ Never edit through `Theme::global_mut` (it skips the token/base sync). Our own d
 
 ## Keys, actions, focus
 
-Dispatch order of a key-down (gpui-pre `window.rs` `dispatch_key_event`):
+Dispatch order of a key-down (GPUI `window.rs` `dispatch_key_event`):
 1. `cx.intercept_keystrokes` callbacks (app-wide, every window, before anything; `KeystrokeEvent` has the keystroke
    and the focused `context_stack`, **no** `is_held`); `cx.stop_propagation()` ends dispatch.
 2. Key bindings matched against the focused path's key contexts → their Action is dispatched along that path; a
@@ -146,7 +146,7 @@ to opt out) and never take focus from a click. Mouse-down on a tracked element f
 - Exit animations: `base::Presence::new(id, present).transition(..).sample(window, cx)`; render while
   `should_render()`.
 - Scale (`zoom-in-95`): `.scale(f32)` and `.transform_origin(point(x, y))` (fractions of the element's size, middle by
-  default) exist only through our patched gpui-pre (`vendor/README.md`); only painting is scaled, not layout or hit
+  default) exist only through our patched GPUI (`vendor/README.md`); only painting is scaled, not layout or hit
   testing, and a `deferred` child is not scaled with its parent. Menus, popovers and dialogs use it via
   `widgets/reveal.rs` (`reveal`, `zoom_in`, `origin`; `leaving` for the exit, while the owner keeps drawing the
   closed surface, input-free, on the executor's clock: tests `advance_clock(widgets::MOTION)` past it).
@@ -162,7 +162,7 @@ to opt out) and never take focus from a click. Mouse-down on a tracked element f
 
 ## Title bar (custom header)
 
-`window.start_window_move()` is a no-op on Windows (gpui-pre's default `PlatformWindow` impl); Windows moves windows
+`window.start_window_move()` is a no-op on Windows (GPUI's default `PlatformWindow` impl); Windows moves windows
 only through hit-testing. Follow gpui-component's `TitleBar`:
 
 ```rust
@@ -213,7 +213,7 @@ fn sends_undo(cx: &mut TestAppContext) {
 - Final geometry with motion: `cx.update(|cx| cx.set_reduce_motion(true))`.
 - No text widths in the default test platform: assert structure (columns line up, ids exist), not text-driven widths.
   Pixel tests: `HeadlessAppContext::with_platform(text_system, assets, || gpui_platform::current_headless_renderer())`
-  + `capture_screenshot` (Linux WGPU/macOS Metal) *(unverified here; needs `gpui-pre-platform` test-support)*.
+  + `capture_screenshot` (Linux WGPU/macOS Metal) *(unverified here; needs `gpui_platform` test-support)*.
 
 ## Performance
 

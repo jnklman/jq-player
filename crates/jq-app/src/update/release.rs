@@ -121,7 +121,7 @@ mod tests {
 
     /// Signs as the packaging does (Tauri's key format): the `.sig` file's text in base64.
     fn signed(bytes: &[u8], trusted: &str) -> (String, String) {
-        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
         let signature =
             minisign::sign(Some(&pair.pk), &pair.sk, Cursor::new(bytes), Some(trusted), None).unwrap();
         let encode = |text: String| base64::engine::general_purpose::STANDARD.encode(text);

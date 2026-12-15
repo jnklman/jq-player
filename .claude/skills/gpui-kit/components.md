@@ -1,7 +1,7 @@
-# Components and primitives (gpui-kit 0.13.0)
+# Components and primitives (gpui-kit 1.0.0)
 
 Paths: `gpui_kit::component::<module>::<Type>` (styled) and `gpui_kit::base::<Type>` (unstyled). Builder method lists
-are the public ones in the 0.13.0 source; grep the file before relying on a signature.
+are the public ones in the 1.0.0 source; grep the file before relying on a signature.
 
 ## Styled components that map onto the web UI's shadcn ones
 
@@ -55,7 +55,7 @@ region uses a component that reads them: `primary_hover/_active`, all `button_*`
 Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, `font_size` (16 px; also the rem size),
 `mono_font_size` (13), `radius`, `radius_lg`, `shadow`, `focus_ring`, `scrollbar_mode`, `motion` (`MotionTokens`).
 
-## Known gaps found in this project (0.13.0)
+## Known gaps found in this project (0.13.0; tooltips, toggle groups, `Button`'s pressed style and the locales re-checked for 1.0.0)
 
 - Managed tooltips are `pub(crate)` → `widgets::tooltip` (bits-ui timing: 500 ms delay, 300 ms skip-delay, fade in with
   8 px slide only after a delayed open, fade out where it was). The Base `TooltipOverlay` cannot express "close now
@@ -74,10 +74,11 @@ Non-colour fields: `font_family` (default `.SystemUIFont`), `mono_font_family`, 
   moves, cleared by a press, as `:focus-visible`). Box shadows can't draw it (they fill under a transparent control).
 - `base::ToggleGroup` has no roving focus (arrows) and no accessible name setter; `widgets::toggle_group` moves the
   focus with Left/Right itself and makes only the chosen item a Tab stop, as bits-ui does.
-- gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it): pass texts explicitly
+- gpui-component's built-in strings have no German (`locales/ui.yml`: en, zh-*, it, ja, pt-BR, ru, es, fr, da, ar, uk): pass texts explicitly
   (`ok_text`, `placeholder`, ...) from `t!`.
-- `Button` (styled) sets its own `active` style (colours only) and replaces any the caller gives, so a press can't move
-  or reshape it → `widgets::transport_button` is `base::Button` with its pressed state kept in keyed state (moved in a
+- `Button` (styled) sets its own `active` style (colours only) and replaces any the caller gives; since 1.0
+  `Button::active(|style| ..)` adds a pressed style of the caller's, but it is not animated, so a press can't move
+  or reshape it in a `transition` → `widgets::transport_button` is `base::Button` with its pressed state kept in keyed state (moved in a
   `transition`). A `prevent_default` in the caller's `on_mouse_down` (no focus on click) does not stop GPUI's own
   `active` state: element listeners registered later run first in the bubble phase.
 - No `letter-spacing` in GPUI's text → `widgets::tracked` (shapes the text once, keeps its kerning, places each

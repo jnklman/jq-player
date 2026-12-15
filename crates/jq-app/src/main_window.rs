@@ -91,7 +91,7 @@ fn screens(cx: &App) -> Vec<Bounds<Pixels>> {
 
 /// Whether the main window opens hidden and is shown by activating it. On Windows GPUI shows a window at its normal
 /// size and maximizes it afterwards, so it flashes there for a few frames; opened hidden, activating it shows it
-/// maximized at once (vendored `gpui-pre-windows`, `set_window_placement`). Elsewhere the system places it itself.
+/// maximized at once (vendored `gpui_platform_windows`, `set_window_placement`). Elsewhere the system places it itself.
 pub fn opens_hidden(bounds: WindowBounds) -> bool {
     cfg!(windows) && matches!(bounds, WindowBounds::Maximized(_))
 }

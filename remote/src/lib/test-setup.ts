@@ -22,7 +22,9 @@ class NoResizeObserver {
 }
 globalThis.ResizeObserver ??= NoResizeObserver as unknown as typeof ResizeObserver;
 globalThis.IntersectionObserver ??= NoResizeObserver as unknown as typeof IntersectionObserver;
-window.matchMedia ??= ((query: string) => ({
+// No query matches, so the tests see the narrow layout (as on a phone). jsdom's own `matchMedia` would match against
+// its 1024×768 window, which counts as wide.
+window.matchMedia = ((query: string) => ({
   matches: false,
   media: query,
   onchange: null,

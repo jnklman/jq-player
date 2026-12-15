@@ -1,0 +1,1281 @@
+diff --git a/src/color.rs b/src/color.rs
+index 3bd893f..245d1e8 100644
+--- a/src/color.rs
++++ b/src/color.rs
+@@ -783,7 +783,8 @@ pub struct Background {
+     pub(crate) gradient_angle_or_pattern_height: f32,
+     pub(crate) colors: [LinearColorStop; 2],
+     /// Padding for alignment for repr(C) layout.
+-    pad: u32,
++    /// jq-player patch: the scene keeps a moving fill's number here (see `crate::FillMotion`).
++    pub(crate) pad: u32,
+ }
+ 
+ impl std::fmt::Debug for Background {
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index 7d67693..7f8c3bd 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -1305,6 +1305,37 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+ 
++    /// jq-player patch: this element follows a finger itself, as the web's `touch-action: none` says: a finger that
++    /// comes down on it (unless something in front blocks the mouse) arrives as the mouse, instead of scrolling the
++    /// area around it. For sliders, handles and whatever else is dragged. Matters only where the platform turns
++    /// fingers into scrolling (Windows); elsewhere it does nothing.
++    fn touch_drag(mut self) -> Self {
++        self.interactivity().touch_claim = Some(crate::TouchClaim::Drag);
++        self
++    }
++
++    /// jq-player patch: a finger presses this element as it comes down and holds it until it lifts, as the mouse's
++    /// button does, instead of clicking it when it lifts. Where the element is in an area that scrolls, `pans` leaves
++    /// a finger that moves at once to the scrolling: it presses when it was held for a moment, or when it lifts
++    /// before. Like [`Self::touch_drag`], it matters only on Windows.
++    fn touch_press(mut self, pans: bool) -> Self {
++        self.interactivity().touch_claim =
++            Some(if pans { crate::TouchClaim::PressOrPan } else { crate::TouchClaim::Press });
++        self
++    }
++
++    /// jq-player patch: a further finger presses this element, which needs [`Self::touch_press`], while another one is
++    /// the mouse. The first finger arrives as the mouse.
++    fn on_touch_press(
++        mut self,
++        listener: impl Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static,
++    ) -> Self {
++        self.interactivity()
++            .touch_press_listeners
++            .push(Box::new(listener));
++        self
++    }
++
+     /// Block non-scroll mouse interactions with elements behind this element's hitbox.
+     /// The fluent API equivalent to [`Interactivity::block_mouse_except_scroll`].
+     ///
+@@ -2275,6 +2306,10 @@ pub struct Interactivity {
+     pub(crate) tooltip_builder: Option<TooltipBuilder>,
+     pub(crate) tooltip_show_delay: Option<Duration>,
+     pub(crate) window_control: Option<WindowControlArea>,
++    pub(crate) touch_claim: Option<crate::TouchClaim>, // jq-player patch
++    // jq-player patch
++    pub(crate) touch_press_listeners:
++        Vec<Box<dyn Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static>>,
+     pub(crate) hitbox_behavior: HitboxBehavior,
+     pub(crate) tab_index: Option<isize>,
+     pub(crate) tab_group: bool,
+@@ -2482,6 +2517,12 @@ impl Interactivity {
+                             } else {
+                                 None
+                             };
++                            // jq-player patch
++                            if let Some(claim) = self.touch_claim
++                                && let Some(hitbox) = hitbox.as_ref()
++                            {
++                                window.insert_touch_claim(hitbox, claim);
++                            }
+ 
+                             // Window prepaint checks whether the active tooltip is still hovered
+                             // after this, so it needs the bounds from this frame rather than the
+@@ -2498,9 +2539,16 @@ impl Interactivity {
+ 
+                             let scroll_offset =
+                                 self.clamp_scroll_position(bounds, &style, window, cx);
+-                            let result = window.with_element_opacity(style.opacity, |window| {
+-                                f(&style, scroll_offset, hitbox, window, cx)
+-                            });
++                            // jq-player patch: the element's scale (`Style::scale`), as its opacity.
++                            let result = window.with_element_scale(
++                                style.scale,
++                                style.scale_origin(bounds),
++                                |window| {
++                                    window.with_element_opacity(style.opacity, |window| {
++                                        f(&style, scroll_offset, hitbox, window, cx)
++                                    })
++                                },
++                            );
+                             (result, element_state)
+                         },
+                     )
+@@ -2512,6 +2560,7 @@ impl Interactivity {
+     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
+         self.hitbox_behavior != HitboxBehavior::Normal
+             || self.window_control.is_some()
++            || self.touch_claim.is_some() // jq-player patch
+             || style.mouse_cursor.is_some()
+             || self.group.is_some()
+             || self.scroll_offset.is_some()
+@@ -2655,6 +2704,9 @@ impl Interactivity {
+                     tab_group = self.tab_index;
+                 }
+ 
++                // jq-player patch: the element's scale (`Style::scale`) around all it paints.
++                let scale_origin = style.scale_origin(bounds);
++                window.with_element_scale(style.scale, scale_origin, |window| {
+                 window.with_element_opacity(style.opacity, |window| {
+                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+                         window.with_text_style(style.text_style().cloned(), |window| {
+@@ -2746,6 +2798,7 @@ impl Interactivity {
+                         });
+                     });
+                 });
++                });
+ 
+                 ((), element_state)
+             },
+@@ -2928,6 +2981,19 @@ impl Interactivity {
+             })
+         }
+ 
++        // jq-player patch: where the finger is, not the mouse, and whatever the last input was.
++        for listener in self.touch_press_listeners.drain(..) {
++            let hitbox = hitbox.clone();
++            window.on_mouse_event(move |event: &crate::TouchPressEvent, phase, window, cx| {
++                if phase == DispatchPhase::Bubble
++                    && event.phase == TouchPhase::Started
++                    && hitbox.is_hovered_at(event.position, window)
++                {
++                    listener(event, window, cx);
++                }
++            })
++        }
++
+         for listener in self.mouse_exit_listeners.drain(..) {
+             let hitbox = hitbox.clone();
+             window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
+diff --git a/src/gestures.rs b/src/gestures.rs
+index 24062d2..a0b2101 100644
+--- a/src/gestures.rs
++++ b/src/gestures.rs
+@@ -397,6 +397,30 @@ impl InputEvent for TouchDragEvent {
+ impl GestureEvent for TouchDragEvent {}
+ impl MouseEvent for TouchDragEvent {}
+ 
++/// jq-player patch: a finger presses an element that asked for it
++/// ([`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)) while another finger is the mouse.
++/// Elements hear of the start
++/// ([`InteractiveElement::on_touch_press`](crate::InteractiveElement::on_touch_press)); the end, wherever the finger is
++/// then, is for `Window::on_mouse_event`.
++#[derive(Clone, Debug)]
++pub struct TouchPressEvent {
++    /// Which finger; no two presses have the same.
++    pub id: crate::TouchId,
++    /// `Started`, `Ended` or, where the system took the finger away, `Cancelled`.
++    pub phase: TouchPhase,
++    /// Where the finger is.
++    pub position: Point<Pixels>,
++}
++
++impl Sealed for TouchPressEvent {}
++impl InputEvent for TouchPressEvent {
++    fn to_platform_input(self) -> PlatformInput {
++        PlatformInput::TouchPress(self)
++    }
++}
++impl GestureEvent for TouchPressEvent {}
++impl MouseEvent for TouchPressEvent {}
++
+ /// A back-navigation gesture, such as the iOS swipe from the leading screen
+ /// edge.
+ ///
+diff --git a/src/gpui.rs b/src/gpui.rs
+index 012d6a1..1aa62dc 100644
+--- a/src/gpui.rs
++++ b/src/gpui.rs
+@@ -41,6 +41,8 @@ mod global;
+ mod input;
+ mod inspector;
+ mod interactive;
++// jq-player patch: the physical key of the key event being dispatched.
++mod physical_key;
+ mod key_dispatch;
+ mod keymap;
+ mod path_builder;
+@@ -130,6 +132,7 @@ pub use gpui_util::arc_cow::ArcCow;
+ pub use input::*;
+ pub use inspector::*;
+ pub use interactive::*;
++pub use physical_key::*; // jq-player patch
+ pub use keymap::*;
+ pub use path_builder::*;
+ pub(crate) use path_winding::*;
+diff --git a/src/interactive.rs b/src/interactive.rs
+index 054c0a6..4785e8d 100644
+--- a/src/interactive.rs
++++ b/src/interactive.rs
+@@ -815,6 +815,8 @@ pub enum PlatformInput {
+     LongPress(LongPressEvent),
+     /// A direct touch drag claimed by an element.
+     TouchDrag(TouchDragEvent),
++    /// jq-player patch: a finger besides the one that is the mouse presses an element.
++    TouchPress(crate::TouchPressEvent),
+     /// A back-navigation gesture recognized by the platform.
+     BackGesture(BackGestureEvent),
+     /// Files were dragged and dropped onto the window.
+@@ -838,6 +840,7 @@ impl PlatformInput {
+             PlatformInput::Pinch(event) => Some(event),
+             PlatformInput::LongPress(event) => Some(event),
+             PlatformInput::TouchDrag(event) => Some(event),
++            PlatformInput::TouchPress(event) => Some(event), // jq-player patch
+             PlatformInput::BackGesture(event) => Some(event),
+             PlatformInput::FileDrop(event) => Some(event),
+             PlatformInput::Touch(_) => None,
+@@ -858,6 +861,7 @@ impl PlatformInput {
+             PlatformInput::Pinch(_) => None,
+             PlatformInput::LongPress(_) => None,
+             PlatformInput::TouchDrag(_) => None,
++            PlatformInput::TouchPress(_) => None, // jq-player patch
+             PlatformInput::BackGesture(_) => None,
+             PlatformInput::FileDrop(_) => None,
+             PlatformInput::Touch(_) => None,
+@@ -880,6 +884,7 @@ impl PlatformInput {
+             PlatformInput::Pinch(_) => "pinch",
+             PlatformInput::LongPress(_) => "long_press",
+             PlatformInput::TouchDrag(_) => "touch_drag",
++            PlatformInput::TouchPress(_) => "touch_press", // jq-player patch
+             PlatformInput::BackGesture(_) => "back_gesture",
+             PlatformInput::FileDrop(_) => "file_drop",
+             PlatformInput::Touch(_) => "touch",
+diff --git a/src/path_builder.rs b/src/path_builder.rs
+index 0e54d0b..4db40a0 100644
+--- a/src/path_builder.rs
++++ b/src/path_builder.rs
+@@ -402,6 +402,27 @@ impl Path {
+         self.even_odd
+     }
+ 
++    /// jq-player patch: the path scaled by `scale` and then moved by `offset`, in logical
++    /// pixels (an element's [`crate::ElementTransform`]). `scale` must not be negative.
++    pub(crate) fn transformed(&self, scale: f32, offset: Point<f32>) -> Self {
++        let place = |p: Point<f32>| point(p.x * scale + offset.x, p.y * scale + offset.y);
++        let stretch = |p: Point<f32>| point(p.x * scale, p.y * scale);
++        Self {
++            curves: self
++                .curves
++                .iter()
++                .map(|curve| PathCurve {
++                    p0: place(curve.p0),
++                    p1: place(curve.p1),
++                    a: stretch(curve.a),
++                    b: stretch(curve.b),
++                    ..*curve
++                })
++                .collect(),
++            even_odd: self.even_odd,
++        }
++    }
++
+     /// Bin the curves into tiles in device pixels, for painting at the given
+     /// display scale.
+     pub(crate) fn bin(&self, scale: f32) -> PathTiles {
+diff --git b/src/physical_key.rs b/src/physical_key.rs
+new file mode 100644
+index 0000000..fb6b97a
+--- /dev/null
++++ b/src/physical_key.rs
+@@ -0,0 +1,86 @@
++//! jq-player patch: the physical key of the key event being dispatched.
++//!
++//! [`Keystroke::key`] names a key by what it means (and, for character keys, by the character the layout gives it),
++//! so the platform backends drop which key was pressed; and its modifiers leave out Shift where Shift made the
++//! character ("!" for Shift+1). The backends put both here, the key as the web's `KeyboardEvent.code` ("KeyZ",
++//! "Digit1", "Numpad1", "NumpadEnter"), around the dispatch of each key press and release, so a key listener can
++//! ask for them with [`physical_key`]. `Keystroke`, the key events and GPUI's key binding matching are unchanged.
++
++use std::cell::RefCell;
++use std::sync::Mutex;
++
++use crate::{Keystroke, Modifiers, PlatformInput};
++
++/// A key press or release as the web tells it (`KeyboardEvent`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PhysicalKey {
++    /// The key's place on the keyboard, as `KeyboardEvent.code` names it: "KeyZ" is the key right of left Shift on a
++    /// US keyboard, whatever the layout types with it.
++    pub code: &'static str,
++    /// Every modifier held, Shift included where the keystroke leaves it out.
++    pub modifiers: Modifiers,
++}
++
++thread_local! {
++    static CURRENT: RefCell<Option<(Keystroke, PhysicalKey)>> = const { RefCell::new(None) };
++}
++
++/// The physical key of the key press or release being dispatched with `keystroke`; `None` when the backend does not
++/// know it, or for a keystroke that is not the one the platform is dispatching (one replayed by GPUI after a pending
++/// multi-key binding).
++pub fn physical_key(keystroke: &Keystroke) -> Option<PhysicalKey> {
++    CURRENT.with_borrow(|current| {
++        current
++            .as_ref()
++            .filter(|(current, _)| current == keystroke)
++            .map(|(_, key)| *key)
++    })
++}
++
++/// Makes `code` (with `modifiers`) the physical key of `input`, a key press or release, until it is dropped: a backend
++/// holds it while it dispatches `input`; tests can do the same. What was there before is restored on drop, so scopes
++/// may nest.
++#[must_use = "the key is only known while the scope is held"]
++pub struct PhysicalKeyScope {
++    previous: Option<(Keystroke, PhysicalKey)>,
++}
++
++impl PhysicalKeyScope {
++    /// Sets the physical key of `input`'s keystroke; other input, or no code, clears it.
++    pub fn new(input: &PlatformInput, code: Option<&'static str>, modifiers: Modifiers) -> Self {
++        let keystroke = match input {
++            PlatformInput::KeyDown(event) => Some(&event.keystroke),
++            PlatformInput::KeyUp(event) => Some(&event.keystroke),
++            _ => None,
++        };
++        let entry = keystroke
++            .zip(code)
++            .map(|(keystroke, code)| (keystroke.clone(), PhysicalKey { code, modifiers }));
++        Self {
++            previous: CURRENT.replace(entry),
++        }
++    }
++}
++
++impl Drop for PhysicalKeyScope {
++    fn drop(&mut self) {
++        CURRENT.set(self.previous.take());
++    }
++}
++
++/// The character each character key types on the keyboard layout in use, unshifted, by its physical key
++/// ([`PhysicalKey::code`]): what is printed on the key ("z" for "KeyY" on a German layout). A backend that knows the
++/// layout ([`set_layout_labels`]: Linux, on X11 and Wayland) keeps it current as the layout changes, before it calls
++/// the `on_keyboard_layout_change` observers; empty where none does (Windows asks the system itself).
++pub fn layout_labels() -> Vec<(&'static str, String)> {
++    LAYOUT_LABELS.lock().map(|labels| labels.clone()).unwrap_or_default()
++}
++
++/// Sets what [`layout_labels`] answers; for the platform backends.
++pub fn set_layout_labels(labels: Vec<(&'static str, String)>) {
++    if let Ok(mut current) = LAYOUT_LABELS.lock() {
++        *current = labels;
++    }
++}
++
++static LAYOUT_LABELS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+diff --git a/src/platform.rs b/src/platform.rs
+index 5607135..7af88f7 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1371,6 +1371,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
+     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
+     fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
++    /// jq-player patch: registers the callback that says what the element at a position does with a finger itself
++    /// ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag),
++    /// [`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)). Only for a platform that turns
++    /// fingers into scrolling before the window hears of them (Windows).
++    fn on_hit_test_touch_claim(&self, _callback: Box<dyn FnMut(Point<Pixels>) -> Option<crate::TouchClaim>>) {}
+     fn on_close(&self, callback: Box<dyn FnOnce()>);
+ 
+     /// Adds a platform view beneath the window's rendered content, hidden
+diff --git a/src/scene.rs b/src/scene.rs
+index b9f2d82..981a74b 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -11,7 +11,8 @@ use crate::{
+ };
+ use smallvec::SmallVec;
+ use std::{
+-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
++    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice,
++    time::{Duration, Instant}, // jq-player patch: `Instant`
+ };
+ 
+ #[expect(missing_docs)]
+@@ -65,6 +66,11 @@ pub struct Scene {
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
++    /// jq-player patch: the quads filled up to an edge that moves between redraws (see [`FillMotion`]).
++    fills: Vec<MovingFill>,
++    /// jq-player patch: the scale of the element being painted, applied to every primitive
++    /// inserted through [`Self::insert_primitive`] (see [`ElementTransform`]).
++    pub(crate) transform: ElementTransform,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -84,11 +90,25 @@ impl Scene {
+         self.surfaces.clear();
+         self.native_views.clear();
+         self.animations.clear();
++        self.fills.clear(); // jq-player patch
++        self.transform = ElementTransform::IDENTITY; // jq-player patch
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+     /// sprite's color is taken as its color before the animation's alpha.
+     pub(crate) fn insert_animated_sprite(
++        &mut self,
++        sprite: MonochromeSprite,
++        mut animation: SpriteAnimation,
++    ) {
++        // jq-player patch: the sprite and every pose of its animation are scaled with the element.
++        animation.transform = self.transform;
++        let sprite = self.transform.apply_monochrome_sprite(sprite);
++        self.insert_animated_sprite_untransformed(sprite, animation);
++    }
++
++    /// Inserts an animated sprite whose transform was applied already, as a replay does.
++    fn insert_animated_sprite_untransformed(
+         &mut self,
+         mut sprite: MonochromeSprite,
+         mut animation: SpriteAnimation,
+@@ -100,6 +120,33 @@ impl Scene {
+         }
+     }
+ 
++    /// jq-player patch: inserts a quad filled with `color` up to the edge `motion` gives, which
++    /// [`Self::advance_animations`] keeps moving. The quad's background is replaced.
++    pub(crate) fn insert_moving_fill(&mut self, mut quad: Quad, color: Hsla, motion: FillMotion) {
++        quad.background = crate::linear_gradient(
++            90.,
++            crate::linear_color_stop(color, 0.),
++            crate::linear_color_stop(color.opacity(0.), 0.),
++        );
++        motion.fill(&mut quad, motion.since);
++        if let Primitive::Quad(quad) = self.transform.apply(quad.into()) {
++            self.insert_moving_fill_untransformed(quad, motion);
++        }
++    }
++
++    /// jq-player patch: inserts a moving fill whose transform was applied already, as a replay does.
++    fn insert_moving_fill_untransformed(&mut self, mut quad: Quad, motion: FillMotion) {
++        quad.background.pad = self.fills.len() as u32 + 1;
++        let width = quad.bounds.size.width;
++        if self.try_insert_primitive(quad.into()) {
++            self.fills.push(MovingFill {
++                motion,
++                width,
++                quad_index: usize::MAX,
++            });
++        }
++    }
++
+     /// How long the window may wait between presents of this scene while only
+     /// its animations need a frame: `None` when nothing in it animates, and
+     /// zero when an animation wants every frame.
+@@ -112,18 +159,28 @@ impl Scene {
+                     .min_frame_interval()
+                     .unwrap_or_default()
+             })
++            // jq-player patch
++            .chain(self.fills.iter().filter_map(MovingFill::frame_interval))
+             .min()
+     }
+ 
+     /// Moves every animated sprite to its pose at `elapsed` time on the app's
+     /// synced animation clock, without the scene being rebuilt.
+-    pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
++    /// jq-player patch: and every moving fill to where it is at `now`.
++    pub(crate) fn advance_animations(&mut self, elapsed: Duration, now: Instant) {
++        for fill in &self.fills {
++            if let Some(quad) = self.quads.get_mut(fill.quad_index) {
++                fill.motion.fill(quad, now);
++            }
++        }
+         for animation in &self.animations {
+             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
+                 continue;
+             };
+             let pose = animation.transformation.at(elapsed);
+-            sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
++            sprite.transformation = animation
++                .transform
++                .apply_matrix(pose.into_matrix(animation.center, animation.scale_factor));
+             sprite.color = animation.base_color.opacity(pose.alpha_factor());
+         }
+     }
+@@ -218,7 +275,9 @@ impl Scene {
+     }
+ 
+     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+-        self.try_insert_primitive(primitive.into());
++        // jq-player patch: scaled with the element being painted.
++        let primitive = self.transform.apply(primitive.into());
++        self.try_insert_primitive(primitive);
+     }
+ 
+     /// Returns whether the primitive was kept, rather than clipped away.
+@@ -292,9 +351,17 @@ impl Scene {
+                         && let Some(animation) =
+                             prev_scene.animations.get(sprite.animation.0 as usize)
+                     {
+-                        self.insert_animated_sprite(*sprite, *animation);
++                        self.insert_animated_sprite_untransformed(*sprite, *animation);
++                    } else if let Primitive::Quad(quad) = primitive
++                        && let Some(fill) = (quad.background.pad as usize)
++                            .checked_sub(1)
++                            .and_then(|index| prev_scene.fills.get(index))
++                    {
++                        // jq-player patch: as an animated sprite.
++                        self.insert_moving_fill_untransformed(*quad, fill.motion);
+                     } else {
+-                        self.insert_primitive(primitive.clone());
++                        // jq-player patch: replayed as painted, its transform applied already.
++                        self.try_insert_primitive(primitive.clone());
+                     }
+                 }
+                 PaintOperation::StartLayer => self.push_layer(),
+@@ -332,6 +399,17 @@ impl Scene {
+                 }
+             }
+         }
++        // jq-player patch: as the animations above.
++        if !self.fills.is_empty() {
++            for (index, quad) in self.quads.iter().enumerate() {
++                if let Some(fill) = (quad.background.pad as usize)
++                    .checked_sub(1)
++                    .and_then(|number| self.fills.get_mut(number))
++                {
++                    fill.quad_index = index;
++                }
++            }
++        }
+     }
+ 
+     /// Drops every occurrence of a native view but the one painted first,
+@@ -1101,6 +1179,8 @@ pub(crate) struct SpriteAnimation {
+     scale_factor: f32,
+     base_color: Hsla,
+     sprite_index: usize,
++    /// jq-player patch: the element's scale, applied after each pose.
++    transform: ElementTransform,
+ }
+ 
+ impl SpriteAnimation {
+@@ -1115,10 +1195,63 @@ impl SpriteAnimation {
+             scale_factor,
+             base_color: Hsla::default(),
+             sprite_index: usize::MAX,
++            transform: ElementTransform::IDENTITY,
+         }
+     }
+ }
+ 
++/// jq-player patch: how far a fill reaches across its quad, and how fast its edge moves: the window
++/// moves it right before every present, so a progress bar runs smoothly without a redraw (see
++/// [`crate::Window::paint_moving_fill`]).
++#[derive(Copy, Clone, Debug, PartialEq)]
++pub struct FillMotion {
++    /// The share of the width filled at `since`, from the left.
++    pub fraction: f32,
++    /// What the share grows by per second (0: it stands).
++    pub per_second: f32,
++    /// When `fraction` was right.
++    pub since: Instant,
++}
++
++impl FillMotion {
++    /// The share filled at `now`, within 0 … 1.
++    pub fn at(&self, now: Instant) -> f32 {
++        let elapsed = now.saturating_duration_since(self.since).as_secs_f32();
++        (self.fraction + self.per_second * elapsed).clamp(0., 1.)
++    }
++
++    /// Puts the edge where it is at `now`. The fill is a gradient to transparent across the one
++    /// device pixel the edge lies in, so it moves by parts of a pixel.
++    fn fill(&self, quad: &mut Quad, now: Instant) {
++        let edge = self.at(now);
++        // An empty bar shows nothing, not half a pixel of its edge.
++        let half = if edge > 0. {
++            0.5 / quad.bounds.size.width.0.max(1.)
++        } else {
++            0.
++        };
++        let [from, to] = &mut quad.background.colors;
++        (from.percentage, to.percentage) = (edge - half, edge + half);
++    }
++}
++
++/// jq-player patch: a [`FillMotion`] and the quad it moves.
++#[derive(Copy, Clone, Debug)]
++struct MovingFill {
++    motion: FillMotion,
++    width: ScaledPixels,
++    quad_index: usize,
++}
++
++impl MovingFill {
++    /// How long the edge takes for a quarter of a device pixel: a slow fill needs few presents.
++    /// `None` for one that stands.
++    fn frame_interval(&self) -> Option<Duration> {
++        let speed = self.motion.per_second.abs() * self.width.0;
++        (speed > 0.).then(|| Duration::from_secs_f32((0.25 / speed).min(1.)))
++    }
++}
++
+ impl From<MonochromeSprite> for Primitive {
+     fn from(sprite: MonochromeSprite) -> Self {
+         Primitive::MonochromeSprite(sprite)
+@@ -1208,6 +1341,181 @@ impl From<PaintNativeView> for Primitive {
+     }
+ }
+ 
++/// jq-player patch: how an element and its children are painted scaled (CSS `scale`, uniform): a
++/// point `p`, in device pixels, is painted at `p * scale + offset`.
++///
++/// It changes only what is painted: layout, hitboxes and the bounds elements are given stay
++/// where they are, as the pointer is tested against them. Shadows, borders, corner radii and
++/// path outlines scale with it; glyphs, icons and images are stretched as rasterized (sampled
++/// linearly), not rasterized again at the new size, as a browser does while a transform animates.
++/// A native view is not scaled.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct ElementTransform {
++    /// The factor everything is scaled by.
++    pub scale: f32,
++    /// Where the origin of the window ends up, in device pixels.
++    pub offset: Point<ScaledPixels>,
++}
++
++impl Default for ElementTransform {
++    fn default() -> Self {
++        Self::IDENTITY
++    }
++}
++
++impl ElementTransform {
++    /// Paints everything where it is.
++    pub const IDENTITY: Self = Self {
++        scale: 1.0,
++        offset: Point {
++            x: ScaledPixels(0.0),
++            y: ScaledPixels(0.0),
++        },
++    };
++
++    /// Scales by `scale` about `origin`, which stays where it is.
++    pub fn about(scale: f32, origin: Point<ScaledPixels>) -> Self {
++        Self {
++            scale,
++            offset: Point {
++                x: ScaledPixels(origin.x.0 * (1.0 - scale)),
++                y: ScaledPixels(origin.y.0 * (1.0 - scale)),
++            },
++        }
++    }
++
++    /// Whether it paints everything where it is.
++    pub fn is_identity(&self) -> bool {
++        *self == Self::IDENTITY
++    }
++
++    /// `inner` applied first, then this transform: an element's scale inside its parent's.
++    pub fn then_inner(&self, inner: Self) -> Self {
++        Self {
++            scale: self.scale * inner.scale,
++            offset: self.apply_point(inner.offset),
++        }
++    }
++
++    /// Where `point` is painted.
++    pub fn apply_point(&self, point: Point<ScaledPixels>) -> Point<ScaledPixels> {
++        Point {
++            x: ScaledPixels(point.x.0 * self.scale + self.offset.x.0),
++            y: ScaledPixels(point.y.0 * self.scale + self.offset.y.0),
++        }
++    }
++
++    /// Where `bounds` are painted.
++    pub fn apply_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
++        Bounds {
++            origin: self.apply_point(bounds.origin),
++            size: Size {
++                width: self.apply_length(bounds.size.width),
++                height: self.apply_length(bounds.size.height),
++            },
++        }
++    }
++
++    /// How long a length (a radius, a width) is painted.
++    pub fn apply_length(&self, length: ScaledPixels) -> ScaledPixels {
++        ScaledPixels(length.0 * self.scale)
++    }
++
++    fn apply_mask(&self, mask: ContentMask<ScaledPixels>) -> ContentMask<ScaledPixels> {
++        ContentMask {
++            bounds: self.apply_bounds(mask.bounds),
++        }
++    }
++
++    fn apply_corners(&self, corners: Corners<ScaledPixels>) -> Corners<ScaledPixels> {
++        corners.map(|radius| self.apply_length(*radius))
++    }
++
++    /// `matrix`, then this transform.
++    pub fn apply_matrix(&self, matrix: TransformationMatrix) -> TransformationMatrix {
++        if self.is_identity() {
++            return matrix;
++        }
++        let [[a, b], [c, d]] = matrix.rotation_scale;
++        let [x, y] = matrix.translation;
++        TransformationMatrix {
++            rotation_scale: [
++                [a * self.scale, b * self.scale],
++                [c * self.scale, d * self.scale],
++            ],
++            translation: [
++                x * self.scale + self.offset.x.0,
++                y * self.scale + self.offset.y.0,
++            ],
++        }
++    }
++
++    fn apply_monochrome_sprite(&self, sprite: MonochromeSprite) -> MonochromeSprite {
++        if self.is_identity() {
++            return sprite;
++        }
++        MonochromeSprite {
++            content_mask: self.apply_mask(sprite.content_mask),
++            transformation: self.apply_matrix(sprite.transformation),
++            ..sprite
++        }
++    }
++
++    /// `primitive` as painted. A path is binned into tiles before it gets here, so the window
++    /// scales its outline beforehand ([`crate::Window::paint_path`]); a native view stays.
++    pub fn apply(&self, primitive: Primitive) -> Primitive {
++        if self.is_identity() {
++            return primitive;
++        }
++        match primitive {
++            Primitive::Shadow(shadow) => Primitive::Shadow(Shadow {
++                blur_radius: self.apply_length(shadow.blur_radius),
++                bounds: self.apply_bounds(shadow.bounds),
++                corner_radii: self.apply_corners(shadow.corner_radii),
++                content_mask: self.apply_mask(shadow.content_mask),
++                shape_bounds: self.apply_bounds(shadow.shape_bounds),
++                shape_corner_radii: self.apply_corners(shadow.shape_corner_radii),
++                ..shadow
++            }),
++            Primitive::Quad(quad) => Primitive::Quad(Quad {
++                bounds: self.apply_bounds(quad.bounds),
++                content_mask: self.apply_mask(quad.content_mask),
++                corner_radii: self.apply_corners(quad.corner_radii),
++                border_widths: quad.border_widths.map(|width| self.apply_length(*width)),
++                ..quad
++            }),
++            Primitive::Underline(underline) => Primitive::Underline(Underline {
++                bounds: self.apply_bounds(underline.bounds),
++                content_mask: self.apply_mask(underline.content_mask),
++                thickness: self.apply_length(underline.thickness),
++                ..underline
++            }),
++            Primitive::MonochromeSprite(sprite) => {
++                Primitive::MonochromeSprite(self.apply_monochrome_sprite(sprite))
++            }
++            Primitive::SubpixelSprite(sprite) => Primitive::SubpixelSprite(SubpixelSprite {
++                content_mask: self.apply_mask(sprite.content_mask),
++                transformation: self.apply_matrix(sprite.transformation),
++                ..sprite
++            }),
++            Primitive::PolychromeSprite(sprite) => {
++                Primitive::PolychromeSprite(PolychromeSprite {
++                    bounds: self.apply_bounds(sprite.bounds),
++                    content_mask: self.apply_mask(sprite.content_mask),
++                    corner_radii: self.apply_corners(sprite.corner_radii),
++                    ..sprite
++                })
++            }
++            Primitive::Surface(surface) => Primitive::Surface(PaintSurface {
++                bounds: self.apply_bounds(surface.bounds),
++                content_mask: self.apply_mask(surface.content_mask),
++                ..surface
++            }),
++            primitive => primitive,
++        }
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+@@ -1348,6 +1656,69 @@ mod tests {
+         scene.batches().map(|batch| batch.label()).collect()
+     }
+ 
++    /// jq-player patch: the share of its width a moving fill's quad is filled to.
++    fn filled(scene: &Scene) -> Vec<f32> {
++        let fills = scene.quads.iter().filter(|quad| quad.background.pad != 0);
++        fills
++            .map(|quad| {
++                let [from, to] = quad.background.colors;
++                (from.percentage + to.percentage) / 2.
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_moving_fill_advances_without_a_redraw_also_once_replayed() {
++        let since = Instant::now();
++        let motion = FillMotion {
++            fraction: 0.5,
++            per_second: 0.1,
++            since,
++        };
++        let mut scene = Scene::default();
++        // Inserted before a quad it is drawn over, so sorting moves it.
++        scene.insert_primitive(quad(40.));
++        scene.insert_moving_fill(quad(0.), crate::black(), motion);
++        scene.insert_primitive(quad(20.));
++        scene.finish();
++        let close = |scene: &Scene, expected: f32| {
++            let filled = filled(scene);
++            assert!(
++                matches!(filled[..], [fill] if (fill - expected).abs() < 1e-4),
++                "{filled:?}"
++            );
++        };
++        close(&scene, 0.5);
++        scene.advance_animations(Duration::ZERO, since + Duration::from_secs(2));
++        close(&scene, 0.7);
++        // 10 px wide, 1 px a second.
++        assert_eq!(
++            scene.animation_frame_interval(),
++            Some(Duration::from_millis(250))
++        );
++
++        let mut next = Scene::default();
++        next.replay(0..scene.len(), &scene);
++        next.finish();
++        next.advance_animations(Duration::ZERO, since + Duration::from_secs(1));
++        close(&next, 0.6);
++        next.advance_animations(Duration::ZERO, since + Duration::from_secs(60));
++        close(&next, 1.0);
++    }
++
++    #[test]
++    fn a_fill_that_stands_asks_for_no_frames() {
++        let mut scene = Scene::default();
++        let motion = FillMotion {
++            fraction: 0.5,
++            per_second: 0.,
++            since: Instant::now(),
++        };
++        scene.insert_moving_fill(quad(0.), crate::black(), motion);
++        scene.finish();
++        assert_eq!(scene.animation_frame_interval(), None);
++    }
++
+     #[test]
+     fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+         let mut scene = Scene::default();
+diff --git a/src/style.rs b/src/style.rs
+index 7ec12d3..7fe124a 100644
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -301,6 +301,15 @@ pub struct Style {
+     /// The opacity of this element
+     pub opacity: Option<f32>,
+ 
++    /// jq-player patch: how much larger this element and its children are painted (CSS `scale`,
++    /// uniform), about [`Self::transform_origin`]. Only what is painted changes, not the layout
++    /// or where the pointer hits it; see [`crate::ElementTransform`].
++    pub scale: Option<f32>,
++
++    /// jq-player patch: the point [`Self::scale`] scales about, as fractions of the element's
++    /// width and height from its top left corner (CSS `transform-origin`); its middle if not set.
++    pub transform_origin: Option<Point<f32>>,
++
+     /// The grid columns of this element
+     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
+     pub grid_cols: Option<GridTemplate>,
+@@ -768,6 +777,18 @@ impl Style {
+     }
+ }
+ 
++impl Style {
++    /// jq-player patch: the point in `bounds` that [`Self::scale`] scales about
++    /// ([`Self::transform_origin`], the middle by default).
++    pub fn scale_origin(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
++        let origin = self.transform_origin.unwrap_or(Point { x: 0.5, y: 0.5 });
++        Point {
++            x: bounds.origin.x + bounds.size.width * origin.x,
++            y: bounds.origin.y + bounds.size.height * origin.y,
++        }
++    }
++}
++
+ impl Default for Style {
+     fn default() -> Self {
+         Style {
+@@ -809,6 +830,8 @@ impl Default for Style {
+             text: TextStyleRefinement::default(),
+             mouse_cursor: None,
+             opacity: None,
++            scale: None,
++            transform_origin: None,
+             grid_rows: None,
+             grid_cols: None,
+             grid_location: None,
+diff --git a/src/styled.rs b/src/styled.rs
+index b9c7cc8..2c70d89 100644
+--- a/src/styled.rs
++++ b/src/styled.rs
+@@ -1,9 +1,9 @@
+ use crate::{
+     AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle, DefiniteLength,
+     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
+-    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, SharedString,
+-    StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow, TextStyleRefinement,
+-    UnderlineStyle, WhiteSpace, px, relative, rems,
++    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, Point,
++    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
++    TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -748,6 +748,22 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// jq-player patch: paints this element and its children `scale` times as large (CSS `scale`),
++    /// about its middle unless [`Self::transform_origin`] says otherwise. Layout and hit testing
++    /// are not affected; see [`crate::ElementTransform`].
++    fn scale(mut self, scale: f32) -> Self {
++        self.style().scale = Some(scale);
++        self
++    }
++
++    /// jq-player patch: the point [`Self::scale`] scales about, as fractions of the element's
++    /// width and height from its top left corner (CSS `transform-origin`: `point(0.5, 0.5)` is
++    /// its middle, `point(0., 0.)` its top left corner).
++    fn transform_origin(mut self, origin: Point<f32>) -> Self {
++        self.style().transform_origin = Some(origin);
++        self
++    }
++
+     /// Sets the grid columns of this element.
+     fn grid_cols(mut self, cols: u16) -> Self {
+         self.style().grid_cols = Some(GridTemplate {
+diff --git a/src/view.rs b/src/view.rs
+index 8173b28..e6e47ee 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -4,7 +4,7 @@ use crate::{
+     LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+     StyleRefinement, TextStyle, WeakEntity,
+ };
+-use crate::{Empty, Window};
++use crate::{ElementTransform, Empty, Window};
+ use anyhow::Result;
+ use gpui_util::collections::FxHashSet;
+ use refineable::Refineable;
+@@ -326,6 +326,8 @@ struct ViewElementCacheKey {
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     opacity: f32,
++    /// jq-player patch: the scale the view was painted under, as opacity.
++    transform: ElementTransform,
+ }
+ 
+ #[cfg(not(gpui_hot_reload))]
+@@ -538,6 +540,7 @@ fn prepaint_view(
+                 let content_mask = window.content_mask();
+                 let text_style = window.text_style();
+                 let opacity = window.element_opacity();
++                let transform = window.element_transform();
+ 
+                 // Opacity is compared by bits so that a NaN opacity still matches itself
+                 // and the view keeps using its cache.
+@@ -546,6 +549,7 @@ fn prepaint_view(
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
++                    && element_state.cache_key.transform == transform
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
+                 {
+@@ -582,6 +586,7 @@ fn prepaint_view(
+                             content_mask,
+                             text_style,
+                             opacity,
++                            transform,
+                         },
+                     },
+                 )
+@@ -622,6 +627,7 @@ fn paint_view(
+ 
+                     let paint_start = window.paint_index();
+                     let opacity = window.element_opacity();
++                    let transform = window.element_transform();
+ 
+                     // Prepaint can only predict the opacity paint applies: an ancestor's
+                     // hover or drag-over style depends on this frame's hit test, which
+@@ -635,9 +641,12 @@ fn paint_view(
+                         element_state.accessed_entities.extend(accessed_entities);
+                         window.refreshing = refreshing;
+                         element_state.cache_key.opacity = opacity;
++                        element_state.cache_key.transform = transform;
+                     } else {
+                         window.reuse_paint(element_state.paint_range.clone());
+-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
++                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
++                            || element_state.cache_key.transform != transform
++                        {
+                             window.request_animation_frame();
+                         }
+                     }
+diff --git a/src/window.rs b/src/window.rs
+index 1e993e6..3801920 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -26,6 +26,7 @@ use crate::{
+     Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
++    ElementTransform,
+ };
+ 
+ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
+@@ -775,6 +776,18 @@ pub enum WindowControlArea {
+     Min,
+ }
+ 
++/// jq-player patch: what an element does with a finger that comes down on it, instead of leaving it to scroll.
++#[derive(Copy, Clone, Debug, Eq, PartialEq)]
++pub enum TouchClaim {
++    /// The finger drags the element ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag)).
++    Drag,
++    /// It presses the element at once
++    /// ([`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)).
++    Press,
++    /// It scrolls if it moves at once, else it presses the element.
++    PressOrPan,
++}
++
+ /// An identifier for a [Hitbox] which also includes [HitboxBehavior].
+ #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+ pub struct HitboxId(u64);
+@@ -1060,6 +1073,7 @@ pub(crate) struct Frame {
+     pub(crate) scene: Scene,
+     pub(crate) hitboxes: Vec<Hitbox>,
+     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
++    pub(crate) touch_claims: FxHashMap<HitboxId, TouchClaim>, // jq-player patch
+     pub(crate) deferred_draws: Vec<DeferredDraw>,
+     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
+     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+@@ -1118,6 +1132,7 @@ impl Frame {
+             scene: Scene::default(),
+             hitboxes: Vec::new(),
+             window_control_hitboxes: Vec::new(),
++            touch_claims: FxHashMap::default(),
+             deferred_draws: Vec::new(),
+             input_handlers: Vec::new(),
+             tooltip_requests: Vec::new(),
+@@ -1150,6 +1165,7 @@ impl Frame {
+         self.painted_images.clear();
+         self.hitboxes.clear();
+         self.window_control_hitboxes.clear();
++        self.touch_claims.clear();
+         self.deferred_draws.clear();
+         self.tab_stops.clear();
+         self.focus = None;
+@@ -2613,6 +2629,16 @@ impl Window {
+                     .unwrap_or(None)
+             })
+         });
++        // jq-player patch
++        platform_window.on_hit_test_touch_claim({
++            let mut cx = cx.to_async();
++            Box::new(move |position| {
++                handle
++                    .update(&mut cx, |_, window, _| window.touch_claim(position))
++                    .log_err()
++                    .flatten()
++            })
++        });
+         platform_window.on_hit_test_native_view({
+             let mut cx = cx.to_async();
+             Box::new(move |position| {
+@@ -3392,8 +3418,9 @@ impl Window {
+     }
+ 
+     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
+-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
+-        self.rendered_frame.scene.advance_animations(elapsed);
++        let now = cx.background_executor().now();
++        let elapsed = now - cx.synced_animation_epoch;
++        self.rendered_frame.scene.advance_animations(elapsed, now); // jq-player patch: `now`
+     }
+ 
+     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
+@@ -4797,11 +4824,16 @@ impl Window {
+     }
+ 
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+-        self.next_frame.hitboxes.extend(
+-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+-                .iter()
+-                .cloned(),
+-        );
++        let reused =
++            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index];
++        // jq-player patch
++        self.next_frame
++            .touch_claims
++            .extend(reused.iter().filter_map(|hitbox| {
++                let claim = self.rendered_frame.touch_claims.get(&hitbox.id)?;
++                Some((hitbox.id, *claim))
++            }));
++        self.next_frame.hitboxes.extend(reused.iter().cloned());
+         self.next_frame.tooltip_requests.extend(
+             self.rendered_frame.tooltip_requests
+                 [range.start.tooltips_index..range.end.tooltips_index]
+@@ -5036,6 +5068,39 @@ impl Window {
+         result
+     }
+ 
++    /// jq-player patch: paints what `f` paints scaled by `scale` about `origin`, inside the scale
++    /// already in place (see [`ElementTransform`]). Layout and hit testing are not affected. A
++    /// negative or non-finite `scale` is ignored. This method should only be called during element
++    /// drawing.
++    pub fn with_element_scale<R>(
++        &mut self,
++        scale: Option<f32>,
++        origin: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.invalidator.debug_assert_paint_or_prepaint();
++
++        let Some(scale) = scale.filter(|scale| scale.is_finite() && *scale >= 0.0 && *scale != 1.0)
++        else {
++            return f(self);
++        };
++
++        let previous = self.next_frame.scene.transform;
++        let origin = origin.scale(self.scale_factor());
++        self.next_frame.scene.transform =
++            previous.then_inner(ElementTransform::about(scale, origin));
++        let result = f(self);
++        self.next_frame.scene.transform = previous;
++        result
++    }
++
++    /// jq-player patch: the scale painting is under ([`Self::with_element_scale`]). This method
++    /// should only be called during element drawing.
++    pub fn element_transform(&self) -> ElementTransform {
++        self.invalidator.debug_assert_paint_or_prepaint();
++        self.next_frame.scene.transform
++    }
++
+     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
+     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
+     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
+@@ -5509,6 +5574,34 @@ impl Window {
+         self.insert_quad(quad);
+     }
+ 
++    /// jq-player patch: paints `bounds`, rounded by `corner_radii`, filled with `color` from the
++    /// left up to the edge `motion` gives. The edge keeps moving without a redraw: the window moves
++    /// it right before each present.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_moving_fill(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        corner_radii: impl Into<Corners<Pixels>>,
++        color: impl Into<Hsla>,
++        motion: crate::FillMotion,
++    ) {
++        self.invalidator.debug_assert_paint();
++        let quad = Quad {
++            bounds: self.snap_bounds(bounds),
++            content_mask: self.snapped_content_mask(),
++            corner_radii: corner_radii
++                .into()
++                .clamp_radii_for_quad_size(bounds.size)
++                .scale(self.scale_factor()),
++            ..Default::default()
++        };
++        let color = color.into().opacity(self.element_opacity());
++        self.next_frame
++            .scene
++            .insert_moving_fill(quad, color, motion);
++    }
++
+     fn insert_quad(&mut self, quad: Quad) {
+         let has_background = !quad.background.is_transparent();
+         let has_border =
+@@ -5606,9 +5699,24 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let scale_factor = self.scale_factor();
+-        let content_mask = self.content_mask();
++        let mut content_mask = self.content_mask();
+         let opacity = self.element_opacity();
+         let color: Background = color.into();
++        // jq-player patch: a path is binned into tiles in device pixels here, so the element's
++        // scale goes into its outline first (the scene leaves painted paths as they are).
++        let transform = self.next_frame.scene.transform;
++        let path = if transform.is_identity() {
++            path
++        } else {
++            content_mask.bounds = transform
++                .apply_bounds(content_mask.bounds.scale(scale_factor))
++                .map(|length| px(length.0 / scale_factor));
++            let offset = point(
++                transform.offset.x.0 / scale_factor,
++                transform.offset.y.0 / scale_factor,
++            );
++            path.transformed(transform.scale, offset)
++        };
+         self.next_frame.scene.insert_primitive(PaintedPath::new(
+             path,
+             scale_factor,
+@@ -6297,6 +6405,38 @@ impl Window {
+         hitbox
+     }
+ 
++    /// jq-player patch: a finger that comes down on this hitbox belongs to the element, as a mouse would; see
++    /// [`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag).
++    ///
++    /// This method should only be called as part of the prepaint phase of element drawing.
++    pub fn insert_touch_drag_hitbox(&mut self, hitbox: &Hitbox) {
++        self.insert_touch_claim(hitbox, TouchClaim::Drag);
++    }
++
++    /// jq-player patch: as [`Self::insert_touch_drag_hitbox`], for any [`TouchClaim`].
++    pub fn insert_touch_claim(&mut self, hitbox: &Hitbox, claim: TouchClaim) {
++        self.invalidator.debug_assert_prepaint();
++        self.next_frame.touch_claims.insert(hitbox.id, claim);
++    }
++
++    /// jq-player patch: whether an element at `position` takes touch drags itself
++    /// ([`InteractiveElement::touch_drag`](crate::InteractiveElement::touch_drag)), as the window was last drawn. What
++    /// something in front blocks from the mouse does not count.
++    pub fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
++        self.touch_claim(position) == Some(TouchClaim::Drag)
++    }
++
++    /// jq-player patch: what the frontmost element at `position` that claims fingers does with one, as
++    /// [`Self::takes_touch_drag`] finds it.
++    pub fn touch_claim(&self, position: Point<Pixels>) -> Option<TouchClaim> {
++        let hit_test = self.rendered_frame.hit_test(position);
++        hit_test
++            .ids
++            .iter()
++            .take(hit_test.hover_hitbox_count)
++            .find_map(|id| self.rendered_frame.touch_claims.get(id).copied())
++    }
++
+     /// Set a hitbox which will act as a control area of the platform window.
+     ///
+     /// This method should only be called as part of the paint phase of element drawing.
+@@ -6733,6 +6873,8 @@ impl Window {
+                 self.mouse_position = touch_drag.start_position;
+                 PlatformInput::TouchDrag(touch_drag)
+             }
++            // jq-player patch: the mouse (another finger) stays where it is.
++            PlatformInput::TouchPress(press) => PlatformInput::TouchPress(press),
+             PlatformInput::BackGesture(back) => {
+                 self.mouse_position = back.start_position;
+                 PlatformInput::BackGesture(back)

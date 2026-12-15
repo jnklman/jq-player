@@ -10,12 +10,13 @@ keeps the two in step (the release comes from cargo's cache or crates.io; line e
 - To move to another release: `node scripts/vendor-patches.mjs upgrade <crate> <version>` replaces the copy and
   applies the diff, leaving `.rej` files for hunks that no longer fit. Carry those over by hand (or drop a patch
   upstream now has), delete the `.rej` files, record the diff, update the version here and build; the other
-  `gpui-pre-*` crates and `gpui-kit` must agree with the new version in `Cargo.lock`.
+  GPUI crates and `gpui-kit` must agree with the new version in `Cargo.lock`.
 
-## gpui-pre 0.3.16 (Apache-2.0, GPUI itself; used by `crates/jq-app`)
+## gpui 0.3.0 (Apache-2.0, GPUI itself; used by `crates/jq-app`)
 
 Kept: the manifest, licence, README (the crate's docs include it), `build.rs` with its `resources` and `src`;
-the published examples, benches, tests and test fonts are left out (its own tests need Zed's workspace).
+the published docs, examples, benches, tests and test fonts are left out (`vendor/` is not part of the workspace, so
+its own tests are not built).
 
 An element can be painted scaled (CSS `scale`, uniform), for shadcn's `zoom-in-95`/`zoom-out-95` on menus, popovers
 and dialogs (`crates/jq-app/src/widgets/reveal.rs`): `Style::scale` and `Style::transform_origin` (fractions of the
@@ -67,7 +68,7 @@ the mouse; each further one on such an element as a `TouchPressEvent` (`src/gest
 `src/interactive.rs`) with an id of its own, which leaves the mouse where it is: the element hears of its start
 (`InteractiveElement::on_touch_press`), a listener of the window (`Window::on_mouse_event`) of its end.
 
-## gpui-pre-windows 0.3.16 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
+## gpui_platform_windows 0.3.0 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
 contacts are handed to Direct Manipulation like touchpad ones, so a finger drag pans scroll areas
@@ -77,7 +78,7 @@ the touch point, since the cursor does not follow such a finger.
 
 `src/touch.rs`, `src/events.rs` (`WM_POINTERDOWN`, `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERCAPTURECHANGED`,
 `handle_mouse_move_msg`) and `src/window.rs` (`WindowsWindowState::touches`, `on_hit_test_touch_claim`): a finger that
-comes down on an element that takes touch drags (gpui-pre's `touch_drag`, above) is not handed to Direct Manipulation
+comes down on an element that takes touch drags (`gpui`'s `touch_drag`, above) is not handed to Direct Manipulation
 but becomes the mouse. Nothing is sent until it has moved 6 px (then the press where it came down and the moves), so a
 second finger before that makes a pinch of it, reckoned here; a finger lifted before that is a click, or a right click
 when it was held half a second. The contact is answered without `DefWindowProc`, which would make mouse messages of it
@@ -107,7 +108,7 @@ there are named by the character they type, and these type none, so their presse
 (`crates/jq-app/src/keys.rs`).
 
 `src/events.rs` (`physical_key_code`, `handle_keydown_msg`, `handle_keyup_msg`, `handle_syskeyup_msg`): the physical
-key of each key message (gpui-pre's `physical_key`, above), from its scan code and extended-key flag (`lparam`), so
+key of each key message (`gpui`'s `physical_key`, above), from its scan code and extended-key flag (`lparam`), so
 Numpad Enter (`VK_RETURN`, extended) is told from Enter and the numpad's keys from the top row's, with the modifiers
 held (`current_modifiers`). Input synthesized by virtual key, without a scan code, has none.
 
@@ -116,16 +117,16 @@ once, its normal place kept for restoring. Upstream placed it at its normal size
 there for a few frames; jq-app opens its main window that way when it was maximized last time
 (`crates/jq-app/src/main_window.rs`).
 
-## gpui-pre-linux 0.3.16 (Apache-2.0, GPUI's Linux backend; used by `crates/jq-app` on Linux)
+## gpui_platform_linux 0.3.0 (Apache-2.0, GPUI's Linux backend; used by `crates/jq-app` on Linux)
 
-Kept as `gpui-pre-windows` is. Not built on Windows: check it with `cargo check -p gpui-pre-linux --target
+Kept as `gpui_platform_windows` is. Not built on Windows: check it with `cargo check -p gpui_platform_linux --target
 x86_64-unknown-linux-gnu` (the C of its dependencies' build scripts needs a compiler for that target, but nothing is
 linked; on Windows msys2's gcc does: `CC_x86_64_unknown_linux_gnu`, `CXX_…`, `AR_…`, plus `RUST_FONTCONFIG_DLOPEN=1`
 and `FREETYPE2_NO_PKG_CONFIG=1`).
 
 `src/linux/platform.rs` (`physical_key_code`), `src/linux/x11/client.rs` (`KeyPress`, `KeyRelease`) and
 `src/linux/wayland/client.rs` (`wl_keyboard` key, and its repeat timer): the physical key of each key press and release
-(gpui-pre's `physical_key`, above), from the XKB keycode (the evdev code + 8, on X11 and Wayland alike), with the
+(`gpui`'s `physical_key`, above), from the XKB keycode (the evdev code + 8, on X11 and Wayland alike), with the
 modifiers held, which `keystroke_from_xkb` reduces.
 
 `src/linux/x11/property.rs` and `src/linux/x11/client.rs` (`xdnd_read_data`, `SelectionNotify`, `PropertyNotify`,
@@ -144,7 +145,7 @@ takes or delays them, and forgotten when the keyboard focus is lost. jq-app star
 
 `src/linux/platform.rs` (`publish_layout_labels`), `src/linux/x11/client.rs` (start-up and
 `handle_keyboard_layout_change`) and `src/linux/wayland/client.rs` (`handle_keyboard_layout_change`, which also runs
-when the keymap arrives): gpui-pre's `layout_labels`, the unshifted character of every key with a physical key code on
+when the keymap arrives): `gpui`'s `layout_labels`, the unshifted character of every key with a physical key code on
 the effective layout group, from the XKB state, set before the layout change observers run.
 
 `src/linux/x11/client.rs` (`xdnd_send_status`, `XdndPosition`, `SelectionNotify`), `src/linux/wayland/client.rs`

@@ -225,7 +225,7 @@ async function upgrade(crate, version, scratch) {
   }
   console.log(
     "Then: delete the .rej files, run `node scripts/vendor-patches.mjs` to record the diff, update vendor/README.md " +
-      "and build (the other gpui-pre-* crates and gpui-kit must agree with the new version in Cargo.lock).",
+      "and build (the other GPUI crates and gpui-kit must agree with the new version in Cargo.lock).",
   );
 }
 

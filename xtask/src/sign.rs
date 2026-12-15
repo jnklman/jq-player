@@ -96,7 +96,11 @@ mod tests {
 
     #[test]
     fn signs_in_tauris_format_with_the_version() {
-        let pair = minisign::KeyPair::generate_encrypted_keypair(Some("secret".into())).unwrap();
+        let pair = minisign::KeyPair::generate_encrypted_keypair(
+            minisign::KeyAlgorithm::Ed25519,
+            Some("secret".into()),
+        )
+        .unwrap();
         let key_text = pair.sk.to_box(None).unwrap().to_string();
         let encoded = base64::engine::general_purpose::STANDARD.encode(key_text);
         assert!(decode(&encoded, "wrong".into()).is_err());

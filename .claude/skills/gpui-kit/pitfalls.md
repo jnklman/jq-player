@@ -36,7 +36,7 @@
   around the siblings (a button group) draws above all of them, still clipped by the content mask. `deferred` would
   drop the mask, and its priority is global, so it would go beneath the dialog or popover it is in. One layer's
   primitives draw by kind (quads, paths, text), not in paint order: only for boxes that meet at their edges.
-- `ScrollWheelEvent` is deprecated in gpui-pre 0.3.16: `ScrollEvent`. To take the wheel before a scrolling child,
+- `ScrollWheelEvent` is deprecated in GPUI (gpui 0.3.0): `ScrollEvent`. To take the wheel before a scrolling child,
   register `window.on_mouse_event(|e: &ScrollEvent, phase, ..| ..)` from an absolute `canvas`'s paint, act on
   `DispatchPhase::Capture` within its bounds and `cx.stop_propagation()`.
 - **`overflow_y_scroll` needs `.restrict_scroll_to_axis()`** (`overflow_x_scroll` too, unless the wheel is meant to

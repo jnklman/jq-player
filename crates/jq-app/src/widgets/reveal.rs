@@ -171,8 +171,8 @@ mod tests {
         assert!(shadow < 0.5 * 0.5 * 0.5, "{shadow}");
     }
 
-    /// The vendored GPUI's scale (`vendor/gpui-pre`, whose own tests do not build outside Zed's workspace): what a
-    /// `scale` style paints where.
+    /// The vendored GPUI's scale (`vendor/gpui`, whose own tests are not built: it is not part of the workspace):
+    /// what a `scale` style paints where.
     #[test]
     fn the_scale_paints_about_its_origin() {
         use gpui_kit::{
