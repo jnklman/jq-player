@@ -103,7 +103,7 @@ function connect(me: Identity) {
   remote.name = me.name;
   remote.error = null;
   remote.phase = 'live';
-  ui.remote = { role: me.role, connected: false, locked: storedLock(), keys: null, preview: false };
+  ui.remote = { role: me.role, connected: false, locked: storedLock(), keys: null, preview: false, boards: [] };
   socket?.start();
 }
 
@@ -154,9 +154,11 @@ function statusChanged(status: SocketStatus) {
     locked: was?.locked ?? false,
     keys: status.keys,
     preview: status.preview,
+    boards: status.boards,
   };
-  // Let in just now.
-  if (was?.role === 'pending' && status.role !== 'pending' && status.connected) void showUp(false);
+  // Let in just now, or to operate: the show then has the soundboard's buttons.
+  const more = was?.role === 'pending' || status.role === 'control';
+  if (was && was.role !== status.role && status.role !== 'pending' && more && status.connected) void showUp(false);
 }
 
 async function hello(restarted: boolean) {

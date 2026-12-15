@@ -4752,6 +4752,7 @@ dependencies = [
  "jq-media",
  "jq-show",
  "keepawake",
+ "libc",
  "notify",
  "rosc",
  "serde",

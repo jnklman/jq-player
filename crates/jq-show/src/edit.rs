@@ -3,6 +3,7 @@
 
 use jq_i18n::t;
 
+use crate::board::ButtonContent;
 use crate::error::ShowError;
 use crate::model::{
     Advance, AdvanceAt, Cue, CueId, CueKind, GroupCue, GroupMode, LinkId, SecondTrigger, Show, Targets,
@@ -79,7 +80,8 @@ impl Editor {
     }
 
     /// Applies an arbitrary change as one undo step. Linked cues follow
-    /// the one that changed ([`Show::sync_links`]).
+    /// the one that changed ([`Show::sync_links`]), and control cues on
+    /// buttons keep to the targets they can have.
     pub fn change<R>(&mut self, f: impl FnOnce(&mut Show) -> R) -> R {
         self.undo.push(self.show.clone());
         if self.undo.len() > UNDO_LIMIT {
@@ -89,6 +91,7 @@ impl Editor {
         self.revision += 1;
         let result = f(&mut self.show);
         self.show.sync_links(self.undo.last());
+        self.show.settle_targets();
         result
     }
 
@@ -203,12 +206,12 @@ impl Editor {
 
     /// Deletes cues (also inside groups, with what they contain); control
     /// cues and the loop exits advances wait for lose references to them. A
-    /// go-to cue keeps its target, which then counts as missing.
+    /// go-to cue and a button that starts the cue keep their target, which then
+    /// counts as missing; the button a deleted cue belongs to goes with it.
     pub fn delete(&mut self, ids: &[CueId]) {
         let mut gone: Vec<CueId> = ids.to_vec();
         gone.extend(ids.iter().filter_map(|id| self.show.cue(*id)).flat_map(Cue::descendants));
-        fn clean(cues: &mut Vec<Cue>, gone: &[CueId]) {
-            cues.retain(|c| !gone.contains(&c.id));
+        fn clean<'a>(cues: impl IntoIterator<Item = &'a mut Cue>, gone: &[CueId]) {
             for c in cues {
                 if let AdvanceAt::LoopExit { of } = &mut c.advance.at
                     && of.is_some_and(|id| gone.contains(&id))
@@ -219,11 +222,18 @@ impl Editor {
                     t.retain(|id| !gone.contains(id));
                 }
                 if let CueKind::Group(g) = &mut c.kind {
+                    g.cues.retain(|c| !gone.contains(&c.id));
                     clean(&mut g.cues, gone);
                 }
             }
         }
-        self.change(|s| clean(&mut s.cues, &gone));
+        self.change(|s| {
+            s.cues.retain(|c| !gone.contains(&c.id));
+            for page in &mut s.soundboard {
+                page.buttons.retain(|button| button.own_cue().is_none_or(|cue| !gone.contains(&cue.id)));
+            }
+            clean(s.roots_mut(), &gone);
+        });
     }
 
     /// Duplicates a cue right after itself (also inside a group), with new
@@ -376,9 +386,10 @@ impl Editor {
             let CueKind::Group(g) = &mut group.kind else { return };
             g.cues = cues;
             list.insert(at, group);
-            for c in list.iter_mut() {
+            for c in s.roots_mut() {
                 aim_go_to(c, first, id);
             }
+            aim_buttons(s, first, id);
             for (cue, target) in previous {
                 if s.previous_control_target_before(cue) != Some(target)
                     && let Some(t) = s.cue_mut(cue).and_then(|c| c.kind.targets_mut())
@@ -418,6 +429,17 @@ fn aim_go_to(cue: &mut Cue, from: Option<CueId>, to: CueId) {
         CueKind::GoTo(goto) if goto.target.is_some() && goto.target == from => goto.target = Some(to),
         CueKind::Group(g) => g.cues.iter_mut().for_each(|c| aim_go_to(c, from, to)),
         _ => {}
+    }
+}
+
+/// Points the buttons that start cue `from` at `to`.
+fn aim_buttons(show: &mut Show, from: Option<CueId>, to: CueId) {
+    for button in show.soundboard.iter_mut().flat_map(|page| &mut page.buttons) {
+        if let ButtonContent::Link(link) = &mut button.content
+            && Some(link.cue) == from
+        {
+            link.cue = to;
+        }
     }
 }
 
@@ -476,7 +498,12 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
     let freed: Vec<CueId> = cues.iter().map(|c| c.id).collect();
     list.splice(at..at, cues);
 
-    fn retarget(cues: &mut [Cue], group: CueId, freed: &[CueId], previous: &[CueId]) {
+    fn retarget<'a>(
+        cues: impl IntoIterator<Item = &'a mut Cue>,
+        group: CueId,
+        freed: &[CueId],
+        previous: &[CueId],
+    ) {
         for c in cues {
             if previous.contains(&c.id)
                 && let Some(t) = c.kind.targets_mut()
@@ -499,7 +526,10 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
             }
         }
     }
-    retarget(&mut show.cues, id, &freed, &previous);
+    retarget(show.roots_mut(), id, &freed, &previous);
+    if let Some(first) = freed.first() {
+        aim_buttons(show, Some(id), *first);
+    }
     freed
 }
 

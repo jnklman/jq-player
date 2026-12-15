@@ -1310,7 +1310,29 @@ pub trait InteractiveElement: Sized {
     /// area around it. For sliders, handles and whatever else is dragged. Matters only where the platform turns
     /// fingers into scrolling (Windows); elsewhere it does nothing.
     fn touch_drag(mut self) -> Self {
-        self.interactivity().touch_drag = true;
+        self.interactivity().touch_claim = Some(crate::TouchClaim::Drag);
+        self
+    }
+
+    /// jq-player patch: a finger presses this element as it comes down and holds it until it lifts, as the mouse's
+    /// button does, instead of clicking it when it lifts. Where the element is in an area that scrolls, `pans` leaves
+    /// a finger that moves at once to the scrolling: it presses when it was held for a moment, or when it lifts
+    /// before. Like [`Self::touch_drag`], it matters only on Windows.
+    fn touch_press(mut self, pans: bool) -> Self {
+        self.interactivity().touch_claim =
+            Some(if pans { crate::TouchClaim::PressOrPan } else { crate::TouchClaim::Press });
+        self
+    }
+
+    /// jq-player patch: a further finger presses this element, which needs [`Self::touch_press`], while another one is
+    /// the mouse. The first finger arrives as the mouse.
+    fn on_touch_press(
+        mut self,
+        listener: impl Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity()
+            .touch_press_listeners
+            .push(Box::new(listener));
         self
     }
 
@@ -2284,7 +2306,10 @@ pub struct Interactivity {
     pub(crate) tooltip_builder: Option<TooltipBuilder>,
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
-    pub(crate) touch_drag: bool, // jq-player patch
+    pub(crate) touch_claim: Option<crate::TouchClaim>, // jq-player patch
+    // jq-player patch
+    pub(crate) touch_press_listeners:
+        Vec<Box<dyn Fn(&crate::TouchPressEvent, &mut Window, &mut App) + 'static>>,
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
@@ -2493,10 +2518,10 @@ impl Interactivity {
                                 None
                             };
                             // jq-player patch
-                            if self.touch_drag
+                            if let Some(claim) = self.touch_claim
                                 && let Some(hitbox) = hitbox.as_ref()
                             {
-                                window.insert_touch_drag_hitbox(hitbox);
+                                window.insert_touch_claim(hitbox, claim);
                             }
 
                             // Window prepaint checks whether the active tooltip is still hovered
@@ -2535,7 +2560,7 @@ impl Interactivity {
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
         self.hitbox_behavior != HitboxBehavior::Normal
             || self.window_control.is_some()
-            || self.touch_drag // jq-player patch
+            || self.touch_claim.is_some() // jq-player patch
             || style.mouse_cursor.is_some()
             || self.group.is_some()
             || self.scroll_offset.is_some()
@@ -2953,6 +2978,19 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 listener(event, phase, &hitbox, window, cx);
+            })
+        }
+
+        // jq-player patch: where the finger is, not the mouse, and whatever the last input was.
+        for listener in self.touch_press_listeners.drain(..) {
+            let hitbox = hitbox.clone();
+            window.on_mouse_event(move |event: &crate::TouchPressEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.phase == TouchPhase::Started
+                    && hitbox.is_hovered_at(event.position, window)
+                {
+                    listener(event, window, cx);
+                }
             })
         }
 

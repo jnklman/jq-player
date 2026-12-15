@@ -3,7 +3,7 @@
 // `crates/jq-backend/src/remote/protocol.rs`. It reconnects on its own and counts the connection as lost when the host's
 // frames (pings while nothing else comes) stop, so the page never shows a frozen state as if it were live.
 
-import type { KeyBinding } from './lib/api';
+import type { KeyBinding, OwnBoard } from './lib/api';
 import type { Transport, UnlistenFn } from './lib/transport';
 
 /** What a device may do; see `Role` in `protocol.rs`. */
@@ -27,6 +27,8 @@ export interface SocketStatus {
   keys: KeyBinding[] | null;
   /** The host lets the device preview cues. */
   preview: boolean;
+  /** How the device has arranged the soundboard, per show. */
+  boards: OwnBoard[];
 }
 
 type ServerFrame =
@@ -38,9 +40,10 @@ type ServerFrame =
       role: Role;
       keys: KeyBinding[] | null;
       preview: boolean;
+      boards: OwnBoard[];
     }
   | { type: 'role'; role: Role }
-  | { type: 'options'; keys: KeyBinding[] | null; preview: boolean }
+  | { type: 'options'; keys: KeyBinding[] | null; preview: boolean; boards: OwnBoard[] }
   | { type: 'event'; name: string; payload: unknown }
   | { type: 'reply'; id: number; ok?: unknown; err?: unknown }
   | { type: 'ping' };
@@ -73,7 +76,14 @@ interface Pending {
 }
 
 export class RemoteSocket implements Transport {
-  status: SocketStatus = { connected: false, role: null, unknown: false, keys: null, preview: false };
+  status: SocketStatus = {
+    connected: false,
+    role: null,
+    unknown: false,
+    keys: null,
+    preview: false,
+    boards: [],
+  };
   #options: SocketOptions;
   #socket: WebSocket | null = null;
   #handlers = new Map<string, Set<(payload: unknown) => void>>();
@@ -124,6 +134,10 @@ export class RemoteSocket implements Transport {
     });
   }
 
+  holding() {
+    if (this.status.connected) this.#socket?.send(JSON.stringify({ type: 'holding' }));
+  }
+
   listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
     const set = this.#handlers.get(event) ?? new Set();
     this.#handlers.set(event, set);
@@ -139,7 +153,8 @@ export class RemoteSocket implements Transport {
       next.role === this.status.role &&
       next.unknown === this.status.unknown &&
       next.keys === this.status.keys &&
-      next.preview === this.status.preview
+      next.preview === this.status.preview &&
+      next.boards === this.status.boards
     )
       return;
     this.status = next;
@@ -176,6 +191,7 @@ export class RemoteSocket implements Transport {
           unknown: false,
           keys: frame.keys ?? null,
           preview: frame.preview ?? false,
+          boards: frame.boards ?? [],
         });
         this.#options.onHello(restarted);
         break;
@@ -184,7 +200,7 @@ export class RemoteSocket implements Transport {
         this.#setStatus({ role: frame.role });
         break;
       case 'options':
-        this.#setStatus({ keys: frame.keys ?? null, preview: frame.preview ?? false });
+        this.#setStatus({ keys: frame.keys ?? null, preview: frame.preview ?? false, boards: frame.boards ?? [] });
         break;
       case 'event':
         this.#handlers.get(frame.name)?.forEach((handler) => handler(frame.payload));
@@ -239,7 +255,7 @@ export class RemoteSocket implements Transport {
     this.#setStatus({ connected: false });
     if (this.#stopped) return;
     if (removed) {
-      this.#setStatus({ role: null, unknown: true, keys: null, preview: false });
+      this.#setStatus({ role: null, unknown: true, keys: null, preview: false, boards: [] });
       return;
     }
     this.#cancelRetry();
@@ -262,7 +278,7 @@ export class RemoteSocket implements Transport {
     }
     if (this.#stopped) return;
     if (!me) {
-      this.#setStatus({ role: null, unknown: true, keys: null, preview: false });
+      this.#setStatus({ role: null, unknown: true, keys: null, preview: false, boards: [] });
       return;
     }
     this.#open();

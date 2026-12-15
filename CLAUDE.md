@@ -70,7 +70,7 @@
   `needed_version` there: a show is written with the lowest version that holds all it uses, and a program refuses a
   version above its own as too new before it reads the rest. What a missing field means never changes. The test
   `the_fields_of_the_file_are_those_its_version_stands_for` fails on a new field. The same rule holds for
-  `.jqlibrary` files (`VERSION` in `crates/jq-library/src/format.rs`, so far unchanged).
+  `.jqlibrary` files (`VERSION` and `needed_version` in `crates/jq-library/src/format.rs`).
 
 - **Changelog:** `CHANGELOG.md` (English only, shown on GitHub, not in the app). Every change users
   notice gets a line under `## Unreleased` (`### Added`/`### Changed`/`### Removed`/`### Fixed`) in the
@@ -103,12 +103,17 @@
   answers. The token is an HttpOnly cookie, WebSocket and join
   check `Origin`. The page reaches the backend only through `lib/transport.ts` (its `socket.ts`, put in place with
   `useTransport`; tests put the fake backend there). Buttons take `disabled={!canControl()}`. What devices get of the show and
-  its state is a view of its own (`view.rs`: structs with only what the page shows, the same for every role): no paths,
+  its state is a view of its own (`view.rs`: structs with only what the page shows, the same for every role but for the
+  soundboard's buttons, which only devices that operate get): no paths,
   file or audio/MIDI device names, addresses or other settings. A field is added only if the page shows it, also in
   `api.ts` and in the field lists of `view/tests.rs`; an error names a file without its folder. A device's own preview
   (`render.rs`): the show thread only says how the cue sounds (`PreviewSound`, the same as the host's preview); a
   thread of the server opens the file itself, renders it with an offline engine into a WAV file (cache folder,
-  `remote-previews`) and serves it (`/media/<id>.wav`, ranges) while rendering. In a development build the server
+  `remote-previews`) and serves it (`/media/<id>.wav`, ranges) while rendering. A soundboard button
+  is held by its device (`hold_cue`): `holds.rs` lets go of whatever a connection holds when it ends, says nothing for 3 s
+  (the page sends `holding` every second) or may no longer operate. A device's own arrangement of the buttons
+  (`boards.rs`, `set_own_board`) is kept in `clients.rs`, only those it moved. On the page `lib/pointers.ts` follows each
+  finger by itself (`click` is only for the first) and `lib/holds.svelte.ts` what they hold. In a development build the server
   takes the page from the Vite dev server (`cd remote && npm run dev`, port 1420).
 
 - **The program** (`crates/jq-app`, binary `jq-player`; GPUI through `gpui-kit`, which needs Rust 1.100): the port of
@@ -134,6 +139,13 @@
   and say why in its doc comment. Shared widgets live in `src/widgets/`, so later regions reuse them. Every
   control has an accessible name (`accessibility_label`; a tooltip is not one). The skill `.claude/skills/gpui-kit`
   has the details.
+
+- **Soundboard** (`Show::soundboard`, `crates/jq-show/src/board.rs`): pages of buttons, each with a cue of its own, a
+  link to a cue of the list or an action (`BoardAction`; such a button has no `cue_id`). `show.cues`, `index_of` and `ShowModel::position` are the main list only; what concerns
+  every cue in no group (triggers, media, checks) goes over `Show::roots()`/`is_root`. Own cues have no number, so name
+  a cue with `cue_label`. Edits are `EditOp::Board` (an add command goes into a cell inside `BoardOp::Fill`); the open
+  page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
+  and `panels/inspector/board.rs` the fields of links, empty cells and pages.
 
 ## Commands
 

@@ -130,6 +130,7 @@ export function show(cues: Cue[], extra: Partial<Show> = {}): Show {
     devices: [],
     stopwatches: [],
     cues,
+    board: [],
     ...extra,
   };
 }
@@ -176,6 +177,7 @@ export function runtime(extra: Partial<RuntimeState> = {}): RuntimeState {
     following: [],
     imports: [],
     preview_busy: false,
+    page: null,
     stopwatches: [],
     ...extra,
   };

@@ -283,9 +283,10 @@ impl InspectorBody {
 
     /// The tabs for the edited cues.
     pub(super) fn tabs(&self, cx: &App) -> Vec<TabDef> {
-        let top_level = self.edit.single().is_some_and(|cue| {
-            self.store.read(cx).show.as_ref().is_some_and(|show| show.position(cue.id).is_some())
-        });
+        let top_level = self
+            .edit
+            .single()
+            .is_some_and(|cue| self.store.read(cx).show.as_ref().is_some_and(|show| show.is_root(cue.id)));
         inspector_tabs(self.edit.cues(), top_level)
     }
 
@@ -469,9 +470,7 @@ impl Render for InspectorBody {
                 groups(found, &rows, cx)
             }
             InspectorTab::Trigger => {
-                let info = self.info(cx);
-                let found =
-                    trigger_tab::trigger_tab(&self.edit, &rows, &self.store, info.as_ref(), window, cx);
+                let found = trigger_tab::trigger_tab(&self.edit, &rows, &self.store, window, cx);
                 groups(found, &rows, cx)
             }
             InspectorTab::Notes => vec![notes_tab::notes_tab(&self.edit, &rows, window, cx)],

@@ -15,6 +15,8 @@ in English and German.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
   after a time, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
+- **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys
+  and MIDI triggers of their own
 - **Triggers per cue:** hotkey (optionally re-triggering on release, e.g. "play while held"),
   MIDI trigger, and a second-trigger action while the cue runs (pause, stop, fade out, restart,
   exit loop, next item).
@@ -113,8 +115,12 @@ the show.
   | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue |
   | `/cue/{no}/position s`, `/cue/{no}/position/relative s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
+  | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
+  | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |
+  | `/board/page/next`, `/board/page/previous`, `/board/page/{page}` | Turn the program's soundboard page |
 
-  A 0 argument (button release) is ignored for addresses without a value.
+  A page is given by its number (from 1) or its name. A 0 argument (button release) is ignored for
+  addresses without a value, except that it releases a soundboard button.
 
 - **Web remote** (Settings › Web remote, off by default): tablets, phones and other computers on
   the show network open `http://<address>:<port>/` in a browser (shown with a QR code) and see

@@ -149,6 +149,15 @@ pub enum AppError {
     },
     OthersDuck,
     HotkeyMainOnly,
+    // The soundboard
+    /// Scenes and waits do nothing on a button.
+    NotOnBoard,
+    BoardFull {
+        free: usize,
+        wanted: usize,
+    },
+    ButtonNotFound,
+    PageNotFound,
     HotkeyFixed {
         key: Chord,
     },
@@ -176,6 +185,11 @@ pub enum AppError {
     KeepAliveLevel {
         min: f64,
         max: f64,
+    },
+    /// In MB.
+    PreloadMemory {
+        min: u32,
+        max: u32,
     },
     MscDevice,
     BufferSize {

@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use jq_i18n::Detail;
-use jq_show::{OscArg, OscMessage, PositionTo, Show, StopwatchAction};
+use jq_show::{BoardPage, ButtonContent, Cell, OscArg, OscMessage, PositionTo, Show, StopwatchAction};
 use rosc::{OscPacket, OscType};
 
 use crate::runner::{Action, Control, stopwatch_named};
@@ -215,9 +215,11 @@ fn number(arg: Option<&OscType>) -> Option<f64> {
 /// `/cue/{Q#}/position secs`, `/cue/{Q#}/position/relative secs`,
 /// `/cue/{Q#}/rate percent [secs]`, `/cue/{Q#}/rate/relative points [secs]`,
 /// `/cue/{Q#}/transpose semitones [secs]`,
-/// `/cue/{Q#}/mark n`, `/select/{Q#}`, `/stopwatch/{name}/start|stop|reset|restart`.
+/// `/cue/{Q#}/mark n`, `/select/{Q#}`, `/stopwatch/{name}/start|stop|reset|restart`,
+/// `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`, `/board/page/next|previous|{page}`.
 /// For addresses without a value a first argument of 0 is a button release
-/// and is ignored, so a desk button does not fire twice.
+/// and is ignored, so a desk button does not fire twice; a soundboard button
+/// takes it as its release.
 pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming> {
     let parts: Vec<&str> = address.trim_matches('/').split('/').collect();
     let cue = |number: &str| show.cues.iter().find(|c| c.number == number).map(|c| c.id);
@@ -268,10 +270,32 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
         Some(OscType::Double(d)) => *d == 0.0,
         _ => false,
     };
+    if let ["board", "press", page, cell] = parts[..] {
+        let page = page_named(show, page)?;
+        let index = cell.parse::<usize>().ok().filter(|index| *index >= 1)? - 1;
+        let columns = usize::from(page.columns.max(1));
+        let cell = Cell::new(u8::try_from(index % columns).ok()?, u8::try_from(index / columns).ok()?);
+        let button = page.at(cell)?;
+        let action = match (&button.content, released) {
+            (ButtonContent::Action(button), false) => button.action.into(),
+            (ButtonContent::Action(_), true) => return None,
+            (_, false) => Action::StartCue(show.cue(button.cue_id()?)?.id),
+            (_, true) => {
+                let cue = show.cue(button.cue_id()?)?;
+                cue.release_trigger.then_some(Action::ReleaseCue(cue.id))?
+            }
+        };
+        return Some(Incoming::Action(action));
+    }
     if released {
         return None;
     }
     let action = match parts[..] {
+        ["board", "fade"] => Action::FadeBoard,
+        ["board", "stop"] => Action::StopBoard,
+        ["board", "page", "next"] => Action::PageNext,
+        ["board", "page", "previous" | "prev"] => Action::PagePrev,
+        ["board", "page", page] => Action::OpenPage(page_named(show, page)?.id),
         ["go"] => Action::Go,
         ["stop"] => Action::StopAll,
         ["panic"] => Action::Panic,
@@ -311,6 +335,13 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
         _ => return None,
     };
     Some(Incoming::Action(action))
+}
+
+/// A soundboard page by its number, counted from 1, or else by its name in any case.
+fn page_named<'a>(show: &'a Show, name: &str) -> Option<&'a BoardPage> {
+    let numbered = name.parse::<usize>().ok().and_then(|number| show.soundboard.get(number.checked_sub(1)?));
+    let lower = name.to_lowercase();
+    numbered.or_else(|| show.soundboard.iter().find(|page| page.name.to_lowercase() == lower))
 }
 
 /// Receives OSC on a UDP port in its own thread; dropping it stops the thread.
@@ -552,6 +583,50 @@ mod tests {
         };
         assert_eq!(decode(&arrays(20)).len(), 1);
         assert!(decode(&arrays(30_000)).is_empty());
+    }
+
+    #[test]
+    fn soundboard_addresses_press_buttons_and_turn_pages() {
+        let mut show = show_with(&["1"]);
+        let listed = show.cues[0].id;
+        let mut held = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
+        held.release_trigger = true;
+        let held_id = held.id;
+        let mut stings = BoardPage::new("Stings".into());
+        stings.buttons = vec![
+            jq_show::BoardButton::own(Cell::new(0, 0), held),
+            jq_show::BoardButton::link(Cell::new(1, 1), listed),
+            jq_show::BoardButton::action(Cell::new(2, 0), jq_show::BoardAction::Go),
+        ];
+        let beds = BoardPage::new("Beds".into());
+        let (stings_id, beds_id) = (stings.id, beds.id);
+        show.soundboard = vec![stings, beds];
+        let action = |address: &str, args: &[OscType]| match incoming(&show, address, args) {
+            Some(Incoming::Action(a)) => Some(a),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        let (on, off) = ([OscType::Int(1)], [OscType::Int(0)]);
+        assert_eq!(action("/board/press/1/1", &[]), Some(Action::StartCue(held_id)));
+        assert_eq!(action("/board/press/stings/1", &on), Some(Action::StartCue(held_id)));
+        assert_eq!(action("/board/press/1/1", &off), Some(Action::ReleaseCue(held_id)));
+        assert_eq!(action("/board/press/1/7", &on), Some(Action::StartCue(listed)), "row by row, 5 columns");
+        assert_eq!(action("/board/press/1/7", &off), None, "the cue has no release trigger");
+        assert_eq!(action("/board/press/1/2", &on), None, "an empty cell");
+        assert_eq!(action("/board/press/1/3", &on), Some(Action::Go), "an action button");
+        assert_eq!(action("/board/press/1/3", &off), None);
+        assert_eq!(action("/board/press/1/0", &on), None, "cells count from 1");
+        assert_eq!(action("/board/press/3/1", &on), None, "no such page");
+        assert_eq!(action("/board/fade", &[]), Some(Action::FadeBoard));
+        assert_eq!(action("/board/stop", &[]), Some(Action::StopBoard));
+        assert_eq!(action("/board/fade", &off), None, "button release");
+        assert_eq!(action("/board/page/next", &[]), Some(Action::PageNext));
+        assert_eq!(action("/board/page/previous", &[]), Some(Action::PagePrev));
+        assert_eq!(action("/board/page/2", &[]), Some(Action::OpenPage(beds_id)));
+        assert_eq!(action("/board/page/BEDS", &[]), Some(Action::OpenPage(beds_id)));
+        assert_eq!(action("/board/page/stings", &on), Some(Action::OpenPage(stings_id)));
+        assert_eq!(action("/board/page/stings", &off), None);
+        assert_eq!(action("/board/page/9", &[]), None);
     }
 
     #[test]

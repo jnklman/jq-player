@@ -11,6 +11,7 @@ extern crate gpui_kit as gpui;
 
 mod assets;
 mod audio_setup;
+mod board;
 mod bridge;
 mod commands;
 mod control;

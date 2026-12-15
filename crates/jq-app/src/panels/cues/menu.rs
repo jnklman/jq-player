@@ -37,6 +37,7 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let has_cues = !show.cues().is_empty();
     // "Above" needs a cue of the main list to go above.
     let in_list = now.selection.selected.is_some_and(|id| show.position(id).is_some());
+    let on_board = crate::board::can_add_selected(now);
     let grouping = commands::grouping(now);
     let ctrl = |key: &str| format!("{} + {key}", t!("key.ctrl"));
     let run = |command: fn(&mut Store, &mut Context<Store>)| {
@@ -111,6 +112,12 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             .disabled(now.selection.selected.is_none() && !can_paste),
         links,
     )
+    .item(
+        MenuItem::new(t!("cuemenu.to_board"))
+            .icon(Icon::SquaresFour)
+            .disabled(!on_board)
+            .on_click(run(crate::board::add_selected)),
+    )
     .item({
         let can_save = crate::preset_draft::can_save_as_preset(single.as_ref());
         let (store, id) = (store.clone(), single.as_ref().map(|cue| cue.id));
@@ -149,7 +156,7 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
 
 /// The entries for the type of the one selected cue, then a separator: edit a group, add items to a playlist, a sound
 /// cue's waveform and file. Other types have none.
-fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Menu {
+pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Menu {
     let id = cue.id;
     let store = store.clone();
     match &cue.kind {
@@ -204,14 +211,14 @@ fn add_submenu(store: &Entity<Store>, side: Side) -> SubMenu {
                     Side::Above => commands::place_before_selection(store),
                     Side::Below => commands::place_after_selection(store),
                 };
-                let Some(index) = place(store.read(cx)) else {
+                let Some(place) = place(store.read(cx)) else {
                     return;
                 };
                 match adds {
-                    Adds::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, index, cx)),
-                    Adds::Files(files) => commands::add_files_at(&store, files, index, window, cx),
+                    Adds::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, place, cx)),
+                    Adds::Files(files) => commands::add_files_at(&store, files, place, window, cx),
                     Adds::Library => {
-                        store.update(cx, |store, cx| commands::open_library_at(store, index, cx))
+                        store.update(cx, |store, cx| commands::open_library_at(store, place, cx))
                     }
                 }
             }));

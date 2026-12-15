@@ -10,7 +10,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*, Pointer::GetPointerType},
+            Input::{Ime::*, KeyboardAndMouse::*, Pointer::*},
             WindowsAndMessaging::*,
         },
     },
@@ -33,6 +33,7 @@ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_GPUI_GPU_DEVICE_LOST + 1;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_GPUI_DISPLAYS_CHANGED + 1;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
+const TOUCH_HOLD_TIMER_ID: usize = 2; // jq-player patch
 
 /// Coordinates window draws on the UI thread. Owned by the platform and
 /// shared with every window (like `WindowsPlatformState::cursor_visible`),
@@ -312,6 +313,13 @@ impl WindowsWindowInner {
                 WindowsDispatcher::execute_runnable(runnable);
             }
             self.handle_paint_msg(handle)
+        } else if wparam.0 == TOUCH_HOLD_TIMER_ID {
+            // jq-player patch: a finger that waited to press or to scroll presses now.
+            unsafe { KillTimer(Some(handle), TOUCH_HOLD_TIMER_ID).log_err() };
+            let actions = self.state.touches.borrow_mut().held(Instant::now());
+            self.dispatch_touch(actions);
+            self.wait_for_hold(handle);
+            Some(0)
         } else {
             None
         }
@@ -1400,13 +1408,27 @@ impl WindowsWindowInner {
         }
         let position = self.touch_position(handle, lparam);
         let first = wparam.hiword() as u32 & POINTER_MESSAGE_FLAG_PRIMARY != 0;
-        let claimed = first && self.takes_touch_drag(position);
-        let (taken, actions) =
-            self.state
-                .touches
-                .borrow_mut()
-                .down(finger, position, Instant::now(), first, claimed);
+        self.end_lost_presses();
+        let claim = self
+            .touch_claim(position)
+            .filter(|claim| first || *claim != TouchClaim::Drag);
+        // Such a finger may still scroll, so Direct Manipulation watches it too and takes it away when it does.
+        let pans = claim == Some(TouchClaim::PressOrPan);
+        // One that comes down while the last scrolling runs on only stops it.
+        let stops = pans && self.state.direct_manipulation.is_gliding();
+        let (taken, actions) = self.state.touches.borrow_mut().down(
+            finger,
+            position,
+            Instant::now(),
+            first,
+            claim,
+            stops,
+        );
         self.dispatch_touch(actions);
+        if pans {
+            self.state.direct_manipulation.on_pointer_down(wparam);
+            self.wait_for_hold(handle);
+        }
         if !taken {
             self.state.direct_manipulation.on_pointer_down(wparam);
             return None;
@@ -1416,6 +1438,34 @@ impl WindowsWindowInner {
             unsafe { SetForegroundWindow(handle) }.ok().log_err();
         }
         Some(0)
+    }
+
+    // jq-player patch: wakes the window when the next finger that rests is to press (`Touches::held`).
+    fn wait_for_hold(&self, handle: HWND) {
+        let Some(wait) = self.state.touches.borrow().next_hold(Instant::now()) else {
+            return;
+        };
+        let wait = wait.as_millis() as u32;
+        if unsafe { SetTimer(Some(handle), TOUCH_HOLD_TIMER_ID, wait, None) } == 0 {
+            log::error!(
+                "unable to create timer: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+
+    // jq-player patch: ends the presses of fingers that are gone without a message, so that nothing stays held.
+    fn end_lost_presses(&self) {
+        let pressing = self.state.touches.borrow().pressing();
+        for finger in pressing {
+            let mut info = POINTER_INFO::default();
+            let down = unsafe { GetPointerInfo(finger, &mut info) }.is_ok()
+                && info.pointerFlags.contains(POINTER_FLAG_INCONTACT);
+            if !down {
+                let actions = self.state.touches.borrow_mut().cancelled(finger);
+                self.dispatch_touch(actions.unwrap_or_default());
+            }
+        }
     }
 
     // jq-player patch: what a finger taken by `handle_pointer_down` does next.
@@ -1430,7 +1480,9 @@ impl WindowsWindowInner {
         let actions = {
             let mut touches = self.state.touches.borrow_mut();
             match msg {
-                WM_POINTERUPDATE => touches.moved(finger, self.touch_position(handle, lparam)),
+                WM_POINTERUPDATE => {
+                    touches.moved(finger, self.touch_position(handle, lparam), Instant::now())
+                }
                 WM_POINTERUP => {
                     touches.up(finger, self.touch_position(handle, lparam), Instant::now())
                 }
@@ -1452,13 +1504,14 @@ impl WindowsWindowInner {
     }
 
     // jq-player patch
-    fn takes_touch_drag(&self, position: Point<Pixels>) -> bool {
-        let Some(mut callback) = self.state.callbacks.hit_test_touch_drag.take() else {
-            return false;
-        };
-        let takes = callback(position);
-        self.state.callbacks.hit_test_touch_drag.set(Some(callback));
-        takes
+    fn touch_claim(&self, position: Point<Pixels>) -> Option<TouchClaim> {
+        let mut callback = self.state.callbacks.hit_test_touch_claim.take()?;
+        let claim = callback(position);
+        self.state
+            .callbacks
+            .hit_test_touch_claim
+            .set(Some(callback));
+        claim
     }
 
     // jq-player patch: tells the window what its fingers do.
@@ -1466,6 +1519,19 @@ impl WindowsWindowInner {
         for action in actions {
             let modifiers = current_modifiers();
             let input = match action {
+                TouchAction::Keep { finger } => {
+                    self.state.direct_manipulation.release(finger);
+                    continue;
+                }
+                TouchAction::Press {
+                    id,
+                    position,
+                    phase,
+                } => PlatformInput::TouchPress(TouchPressEvent {
+                    id,
+                    phase,
+                    position,
+                }),
                 TouchAction::Down {
                     button,
                     position,

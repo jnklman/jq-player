@@ -42,5 +42,5 @@ export function resetUi() {
 
 /** This device joined as one that operates the show and is connected (`canControl`). */
 export function asControl() {
-  ui.remote = { role: 'control', connected: true, locked: false, keys: null, preview: false };
+  ui.remote = { role: 'control', connected: true, locked: false, keys: null, preview: false, boards: [] };
 }

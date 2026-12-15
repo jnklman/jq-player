@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use jq_backend::error::{AppError, Error};
 use jq_core::peaks::CACHE_LIMIT;
-use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, WatchMode, WheelMode};
+use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, PRELOAD_RANGE, WatchMode, WheelMode};
 
 use super::SettingsDialog;
 use super::keys_tab::KeysFields;
@@ -96,6 +96,7 @@ pub struct Fields {
     seconds: Vec<Entity<NumberField>>,
     channels: Entity<InputState>,
     keep_alive: Entity<SliderField>,
+    preload: Entity<NumberField>,
     /// Bytes the peak cache takes; `None` until known.
     peak_size: Option<u64>,
     clearing: bool,
@@ -179,6 +180,23 @@ impl Fields {
             window,
             cx,
         );
+        let preload = cx.new(|cx| {
+            let (min, max) = PRELOAD_RANGE.into_inner();
+            let spec = NumberSpec {
+                min: Some(min.into()),
+                max: Some(max.into()),
+                step: 64.0,
+                integer: true,
+                optional: false,
+            };
+            NumberField::new(format!("{} (MB)", t!("media_tab.preload_memory")), spec, window, cx)
+        });
+        subscriptions.push(cx.subscribe(&preload, |this, _, event: &NumberEvent, cx| {
+            if let NumberEvent::Changed(Some(value)) = *event {
+                this.draft.preload_memory_mb = value as u32;
+                cx.notify();
+            }
+        }));
         let (min, max) = KEEP_ALIVE_RANGE.into_inner();
         let name = t!("device.keep_alive_level");
         let keep_alive = cx.new(|cx| {
@@ -215,6 +233,7 @@ impl Fields {
             seconds,
             channels,
             keep_alive,
+            preload,
             peak_size: None,
             clearing: false,
             routing,
@@ -278,7 +297,7 @@ pub fn fill(
         SettingsTab::Device => device_tab(this, panel, window, cx),
         SettingsTab::Show => show_tab(this, panel, window, cx),
         SettingsTab::Ui => ui_tab(this, panel, cx),
-        SettingsTab::Media => media_tab(this, panel, cx),
+        SettingsTab::Media => media_tab(this, panel, window, cx),
         SettingsTab::Routing => super::routing::routing_tab(this, panel, window, cx),
         SettingsTab::Keys => super::keys_tab::keys_tab(this, panel, window, cx),
         SettingsTab::Midi => super::ports::midi_tab(this, panel, window, cx),
@@ -723,7 +742,12 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
 
 /// How the media files are watched for changes, and the waveform peak cache of this machine. The cache applies at
 /// once, not on "Apply": nothing of the draft is involved.
-fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<SettingsDialog>) {
+fn media_tab(
+    this: &mut SettingsDialog,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
     let watch = this.draft.media_watch;
     panel.group(Some(t!("media_tab.changes")));
     let label = t!("media_tab.watch");
@@ -742,6 +766,31 @@ fn media_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Sett
             cx,
         );
         with_hints(select, [hint(t!("media_tab.watch_hint")).into_any_element()])
+    });
+
+    panel.group(Some(t!("media_tab.preload")));
+    panel.row(t!("media_tab.preload_memory"), t!("media_tab.preload_keywords"), || {
+        let value = this.draft.preload_memory_mb;
+        let field = this.fields.preload.clone();
+        field.update(cx, |field, cx| {
+            field.set_name(format!("{} (MB)", t!("media_tab.preload_memory")), cx);
+            field.show(Some(value.into()), false, window, cx);
+        });
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(space(2.0))
+            .child(div().w(space(24.0)).child(field))
+            .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("MB"))
+            .into_any_element();
+        let preload = this.store.read(cx).state.preload;
+        let needed = (preload.needed_mb > 0).then(|| {
+            let short = preload.starts + preload.left_out > 0;
+            let needed = t!("media_tab.preload_needed", size = preload.needed_mb);
+            hint(if short { format!("{needed} {}", t!("media_tab.preload_short")) } else { needed })
+                .into_any_element()
+        });
+        with_hints(control, [hint(t!("media_tab.preload_hint")).into_any_element()].into_iter().chain(needed))
     });
 
     panel.group(Some(t!("media_tab.waveforms")));

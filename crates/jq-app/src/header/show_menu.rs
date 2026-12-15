@@ -372,7 +372,7 @@ impl Render for ShowMenu {
         let numbers = self.fields.numbering(&settings, locked, lock("numbers-lock", None), window, cx);
         let level_limits = self.fields.limits(lock("limits-lock", None), window);
 
-        let ids: Vec<_> = show.cues.iter().map(|cue| cue.id).collect();
+        let ids: Vec<_> = show.roots().map(|cue| cue.id).collect();
         let normalization =
             self.fields.normalization(&settings, locked, lock("normalization-lock", None), window, cx).child(
                 outline("normalize-all", !locked)

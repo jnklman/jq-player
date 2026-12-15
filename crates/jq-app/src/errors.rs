@@ -88,6 +88,10 @@ fn app_error_text(error: &AppError) -> String {
         A::GotoTopLevel => t!("error.goto_top_level"),
         A::OthersFade { max } => t!("error.others_fade", max = number(*max, None)),
         A::OthersDuck => t!("error.others_duck"),
+        A::NotOnBoard => t!("error.not_on_board"),
+        A::BoardFull { free, wanted } => t!("error.board_full", count = *wanted, free = free),
+        A::ButtonNotFound => t!("error.button_not_found"),
+        A::PageNotFound => t!("error.page_not_found"),
         A::HotkeyMainOnly => t!("error.hotkey_main_only"),
         A::HotkeyFixed { key } => t!("error.key_fixed", key = key_text(key)),
         A::HotkeyGlobal { key, action } => {
@@ -103,6 +107,7 @@ fn app_error_text(error: &AppError) -> String {
         A::KeepAliveLevel { min, max } => {
             t!("error.keep_alive_level", min = number(*min, None), max = number(*max, None))
         }
+        A::PreloadMemory { min, max } => t!("error.preload_memory", min = min, max = max),
         A::MscDevice => t!("error.msc_device"),
         A::BufferSize { min, max } => t!("error.buffer_size", min = min, max = max),
         A::OscPort => t!("error.osc_port"),

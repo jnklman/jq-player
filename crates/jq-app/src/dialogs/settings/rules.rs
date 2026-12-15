@@ -45,7 +45,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
         // Applies at once, apart from the draft.
         SettingsTab::Library => fields![],
         SettingsTab::Ui => fields![language, open_last, wheel, escape, focus_warning, check_updates],
-        SettingsTab::Media => fields![media_watch],
+        SettingsTab::Media => fields![media_watch, preload_memory_mb],
     }
 }
 

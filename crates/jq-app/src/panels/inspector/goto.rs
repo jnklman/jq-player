@@ -5,18 +5,31 @@ use gpui_kit::{App, SharedString, Window};
 use jq_show::{Cue, CueId, CueKind, GoToCue};
 
 use super::rows::{FieldGroup, FieldRow, Rows, toggle_row, warning};
+use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::model::ShowModel;
 use crate::widgets::{Choice, Toggle, hint, select};
 
+/// A cue as pickers name it: "number · title", without a number only the title.
+pub fn cue_name(cue: &Cue) -> String {
+    if cue.number.is_empty() { cue_label(cue) } else { format!("{} \u{b7} {}", cue.number, cue.title) }
+}
+
+/// The cues of the main list that are `wanted`, as a picker's choices.
+pub fn cue_choices(show: &ShowModel, wanted: impl Fn(&Cue) -> bool) -> Vec<Choice<CueId>> {
+    let cues = show.cues().iter().filter(|cue| wanted(cue));
+    cues.map(|cue| Choice::new(cue.id, cue_name(cue))).collect()
+}
+
 /// The choices of a go-to cue's target: none, every top-level cue but the go-to itself (a group as a
 /// whole), and a target that is no longer valid under what became of it (inside a group, or gone).
 pub fn target_choices(show: &ShowModel, cue: &Cue, target: Option<CueId>) -> Vec<Choice<Option<CueId>>> {
-    let targets = show.cues().iter().filter(|other| other.id != cue.id);
     let mut choices: Vec<Choice<Option<CueId>>> = [Choice::new(None, t!("goto_fields.no_target"))]
         .into_iter()
         .chain(
-            targets.map(|other| Choice::new(Some(other.id), format!("{} · {}", other.number, other.title))),
+            cue_choices(show, |other| other.id != cue.id)
+                .into_iter()
+                .map(|choice| Choice::new(Some(choice.value), choice.label)),
         )
         .collect();
     if let Some(target) = target

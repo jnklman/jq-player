@@ -12,6 +12,47 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- Soundboard: a panel of buttons that start sounds at once, whatever the cue list is doing. It is hidden at first;
+  the layout menu shows it. It belongs to the show and has as many pages as needed, each with its own name, color and grid.
+  - A button has a sound (or another cue) of its own or starts a cue of the list. Pressed again while it plays, a
+    sound starts over; the inspector changes that and everything else, as for any cue.
+  - In edit mode, audio files are dropped onto the cells, and buttons are dragged to another cell or page. "Put on the
+    soundboard" in the cue list's menu adds buttons that start the selected cues, and so do cues dragged by their
+    handles onto a cell; with Ctrl held they become copies of their own.
+  - Buttons and pages can have a hotkey and a MIDI trigger, which work whichever page is open and with the panel
+    hidden. "Next soundboard page" and "Previous soundboard page" can be given keys and MIDI controls in the settings.
+  - "Fade board" fades out what the soundboard plays and "Stop board" stops it at once; both leave the cue list alone.
+    In the running cues, also on the web remote, its cues have the soundboard's icon where others have their number.
+  - On a touchscreen (Windows), several fingers press and hold several buttons at once, and swiping scrolls the grid.
+  - Instead of starting a cue a button can do something else: GO, FADE ALL, PAUSE ALL, STOP ALL, move the playhead, fade
+    or stop the board, or open a page.
+  - Web remote: devices that may operate the show get the soundboard too. Several fingers press and hold several buttons
+    at once, and a held sound ends when its finger lifts or the connection is lost. Each device turns its own pages or
+    follows the program's, and "Arrange" moves the buttons on that device only, until they are reset.
+  - "Other running cues" can be limited to the soundboard (inspector), so one jingle fades out another while the cue
+    list plays on.
+  - OSC presses and releases buttons (`/board/press/{page}/{cell}`), fades or stops the board (`/board/fade`,
+    `/board/stop`) and turns the pages (`/board/page/next`, `/board/page/previous`, `/board/page/{page}`).
+  - Shows with a soundboard cannot be opened by earlier versions.
+- Cues with a hotkey or MIDI trigger are loaded ahead wherever they are in the list, so they start at once. How much
+  memory this may take is set under "Media files" in the settings; "Keep loaded" (inspector, "Trigger") gives a
+  cue priority or keeps one ready that is started by OSC.
+
+### Changed
+
+- Starting a cue that is not loaded yet no longer waits until its file is decoded.
+
+### Fixed
+
+- A cue list narrower than its columns scrolls diagonally with a touchpad or a finger, not only in one direction at a
+  time.
+- The buttons in the title row of a panel in its own window react to every click on Windows.
+- Drop-down lists and menus no longer grow across the window with a very long cue name; it is cut off instead.
+- On Linux, memory of sounds no longer loaded is given back to the system: before, the program went on taking as
+  much as it had ever needed, also after the memory for loading ahead was lowered.
+
 ## 0.7.0 – 2026-12-10
 
 ### Added

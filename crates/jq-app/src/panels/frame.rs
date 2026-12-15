@@ -177,7 +177,20 @@ impl RenderOnce for PanelFrame {
                         .items_center()
                         .justify_end()
                         .gap(space(3.0))
-                        .children(self.actions)
+                        .when(!self.actions.is_empty(), |this| {
+                            // In a panel window the row is the window's caption on Windows: a press would move the
+                            // window instead of reaching the actions (see `header::drag`).
+                            this.child(
+                                div()
+                                    .flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(space(3.0))
+                                    .when(in_window, |this| this.occlude())
+                                    .children(self.actions),
+                            )
+                        })
                         .children(chrome.as_ref().map(|chrome| chrome(window, cx))),
                 )
             });
@@ -326,6 +339,46 @@ mod tests {
     use gpui_kit::{Context, ScrollDelta, ScrollEvent, TestAppContext, TestSupportExt};
 
     use super::*;
+
+    /// A panel with an action, in something that tells whether the pointer reaches what is behind the action.
+    #[derive(Default)]
+    struct WithAction {
+        behind: bool,
+    }
+
+    impl Render for WithAction {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let action = div().id("action").test_support().size(px(30.0));
+            div()
+                .id("behind")
+                .w(px(400.0))
+                .h(px(200.0))
+                .on_hover(cx.listener(|this, hovered: &bool, _, _| this.behind = *hovered))
+                .child(PanelFrame::new("Soundboard").actions(action))
+        }
+    }
+
+    /// In a panel window the title row moves the window, but not where its actions are: they take the press.
+    #[gpui_kit::test]
+    fn a_panel_windows_actions_are_not_its_caption(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        for in_window in [false, true] {
+            let (view, window) = cx.add_window_view(|_, _| WithAction::default());
+            let action = window.update(|window, cx| {
+                let chrome: Chrome = Rc::new(|_, _| div().into_any_element());
+                set_chrome(window.window_handle().window_id(), in_window.then_some(chrome), cx);
+                window.refresh();
+                window.render_frame(cx);
+                window.find("action").bounds()
+            });
+            let beside = point(action.left() - px(20.0), action.center().y);
+            for (at, behind) in [(beside, true), (action.center(), !in_window), (beside, true)] {
+                window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+                window.run_until_parked();
+                assert_eq!(window.read_entity(&view, |view, _| view.behind), behind, "{in_window} {at:?}");
+            }
+        }
+    }
 
     /// A fit panel given less room than its content needs.
     struct Short;

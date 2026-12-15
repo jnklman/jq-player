@@ -11,6 +11,7 @@
   import * as Tooltip from '$lib/components/ui/tooltip';
 
   import ActiveCues from './components/active/ActiveCues.svelte';
+  import Soundboard from './components/board/Soundboard.svelte';
   import Notices from './components/Notices.svelte';
   import PlayheadCue from './components/PlayheadCue.svelte';
   import StopwatchesPanel from './components/StopwatchesPanel.svelte';
@@ -18,26 +19,29 @@
   import JoinView from './JoinView.svelte';
   import { onRemoteKey } from './keys';
   import KeysDialog from './KeysDialog.svelte';
-  import { i18n, t } from './lib/i18n/index.svelte';
+  import { i18n, t, type TextKey } from './lib/i18n/index.svelte';
   import { keyboard } from './lib/keys.svelte';
+  import { tapWithEveryFinger } from './lib/pointers';
+  import { soundboard } from './lib/soundboard.svelte';
   import { ui } from './lib/store.svelte';
   import { remote, setLocked } from './remote.svelte';
   import RemoteCueList from './RemoteCueList.svelte';
 
   // The remote page: a status bar, then the panels laid out by the screen, every panel reachable on every size. Up to
   // a tablet the transport is on top and the rest in tabs (stacked panels leave each too little height under the
-  // transport's buttons); a wide screen has the cue list on the left and the transport on the right, over the other
+  // transport's buttons); a wide screen has the cue list or the soundboard on the left and the transport on the right, over the other
   // panels stacked where the screen is tall enough and in tabs where not (a tablet in landscape). Without a connection
   // everything is covered: frozen times would mislead.
 
-  type Tab = 'active' | 'cues' | 'playhead' | 'stopwatches';
+  type Tab = 'active' | 'cues' | 'board' | 'playhead' | 'stopwatches';
   let tab = $state<Tab>('active');
-  const allTabs: { id: Tab; key: 'active.title' | 'cuelist.title' | 'playhead.title' | 'stopwatches.title' }[] = [
+  const allTabs = [
     { id: 'active', key: 'active.title' },
     { id: 'cues', key: 'cuelist.title' },
     { id: 'playhead', key: 'playhead.title' },
+    { id: 'board', key: 'board.title' },
     { id: 'stopwatches', key: 'stopwatches.title' },
-  ];
+  ] as const satisfies { id: Tab; key: TextKey }[];
 
   const role = $derived(ui.remote?.role ?? 'pending');
   const connected = $derived(ui.remote?.connected ?? false);
@@ -54,9 +58,17 @@
   // Tailwind's `lg`; one layout is rendered, not several hidden ones following every state.
   const wide = new MediaQuery('(min-width: 64rem)');
   const tall = new MediaQuery('(min-height: 56rem)');
-  // Beside the cue list it has no tab of its own.
-  const tabs = $derived(wide.current ? allTabs.filter((item) => item.id !== 'cues') : allTabs);
+  // The soundboard: where the device operates and the show has one.
+  const hasBoard = $derived(!!soundboard());
+  // On a wide screen the cue list and the soundboard share the left side and have no tab.
+  let left = $state<'cues' | 'board'>('cues');
+  const tabs = $derived(
+    allTabs.filter(({ id }) => (id === 'cues' ? !wide.current : id !== 'board' || (hasBoard && !wide.current))),
+  );
   const shown = $derived(tabs.some((item) => item.id === tab) ? tab : 'active');
+
+  // While one finger holds a sound the others must reach every button.
+  $effect(() => tapWithEveryFinger());
 
   let now = $state(new Date());
   $effect(() => {
@@ -75,11 +87,11 @@
     type="single"
     value={shown}
     onValueChange={(value) => value && (tab = value as Tab)}
-    class="w-full"
+    class="w-full flex-none [scrollbar-width:none] overflow-x-auto"
     aria-label={t('remote.views')}
   >
     {#each tabs as item (item.id)}
-      <ToggleGroup.Item value={item.id} class="min-w-0 flex-1 truncate px-1 text-xs">
+      <ToggleGroup.Item value={item.id} class="flex-[1_0_auto] px-2 text-xs">
         {t(item.key)}
       </ToggleGroup.Item>
     {/each}
@@ -89,6 +101,8 @@
       <ActiveCues />
     {:else if shown === 'cues'}
       <RemoteCueList />
+    {:else if shown === 'board'}
+      <Soundboard />
     {:else if shown === 'playhead'}
       <PlayheadCue />
     {:else}
@@ -144,9 +158,24 @@
           <div class="m-auto p-4 text-[13px] text-muted-foreground">{t('remote.no_show')}</div>
         {:else}
           {#if wide.current}
-            <!-- Wide: cue list left, the transport and the rest on the right. -->
+            <!-- Wide: cue list or soundboard left, the transport and the rest on the right. -->
             <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2 p-2">
-              <RemoteCueList />
+              <div class="flex min-h-0 min-w-0 flex-col gap-2">
+                {#if hasBoard}
+                  <ToggleGroup.Root
+                    type="single"
+                    value={left}
+                    onValueChange={(value) => value && (left = value as typeof left)}
+                    aria-label={t('remote.views')}
+                  >
+                    <ToggleGroup.Item value="cues" class="px-4 text-xs">{t('cuelist.title')}</ToggleGroup.Item>
+                    <ToggleGroup.Item value="board" class="px-4 text-xs">{t('board.title')}</ToggleGroup.Item>
+                  </ToggleGroup.Root>
+                {/if}
+                <div class="min-h-0 flex-1">
+                  {#if hasBoard && left === 'board'}<Soundboard />{:else}<RemoteCueList />{/if}
+                </div>
+              </div>
               <div class="flex min-h-0 flex-col gap-2">
                 <div class="flex-none"><Transport /></div>
                 {#if tall.current}
@@ -161,9 +190,9 @@
               </div>
             </div>
           {:else}
-            <!-- Phone and tablet: transport on top, the rest in tabs. -->
+            <!-- Phone and tablet: transport on top (low above the soundboard), the rest in tabs. -->
             <div class="flex min-h-0 flex-1 flex-col gap-2 p-2">
-              <div class="flex-none"><Transport /></div>
+              <div class="flex-none"><Transport compact={shown === 'board'} /></div>
               {@render tabbed()}
             </div>
           {/if}

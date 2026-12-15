@@ -151,12 +151,17 @@ pub enum TargetMode {
 
 /// The ways a control cue can pick its targets: a start cue (a start/stop cue that starts) only the previous cue
 /// with sound or chosen cues, which it can start; every other one also all running cues or those on an output.
-pub fn target_modes(kind: &CueKind) -> Vec<TargetMode> {
-    if starts(kind) {
-        vec![TargetMode::Previous, TargetMode::Cues]
-    } else {
-        vec![TargetMode::Previous, TargetMode::Cues, TargetMode::All, TargetMode::Output]
+/// `on_button`: it stands on a button of the soundboard, where no cue comes before it; only one that has that target
+/// all the same (linked with a cue of the list) still shows it.
+pub fn target_modes(kind: &CueKind, on_button: bool) -> Vec<TargetMode> {
+    let mut modes = vec![TargetMode::Previous, TargetMode::Cues];
+    if !starts(kind) {
+        modes.extend([TargetMode::All, TargetMode::Output]);
     }
+    if on_button && !matches!(kind.targets(), Some(Targets::Previous(_))) {
+        modes.retain(|mode| *mode != TargetMode::Previous);
+    }
+    modes
 }
 
 /// Whether `kind` is a start/stop cue that starts its targets.
@@ -448,7 +453,7 @@ fn targets_text(targets: &Targets, previous: Option<&Cue>, model: &ShowModel, sh
             let named: Vec<&Cue> = ids.iter().filter_map(|&id| model.cue(id)).collect();
             match named.as_slice() {
                 [] => none(),
-                [one] => (format!("→ {} {}", one.number, one.title).trim_end().to_owned(), false),
+                [one] => (format!("→ {}", format!("{} {}", one.number, one.title).trim()), false),
                 many => {
                     let numbers: Vec<&str> = many
                         .iter()
@@ -540,10 +545,20 @@ mod tests {
             })
         };
         assert_eq!(
-            target_modes(&start_stop(StartStopAction::Start)),
+            target_modes(&start_stop(StartStopAction::Start), false),
             [TargetMode::Previous, TargetMode::Cues]
         );
         let all = [TargetMode::Previous, TargetMode::Cues, TargetMode::All, TargetMode::Output];
-        assert_eq!(target_modes(&start_stop(StartStopAction::Stop)), all);
+        assert_eq!(target_modes(&start_stop(StartStopAction::Stop), false), all);
+    }
+
+    #[test]
+    fn a_button_offers_no_previous_cue() {
+        let pause = |targets| CueKind::control(ControlKind::Pause, targets);
+        let on_button = |targets| target_modes(&pause(targets), true);
+        let some = [TargetMode::Cues, TargetMode::All, TargetMode::Output];
+        assert_eq!(on_button(Targets::All(AllKeyword::All)), some);
+        let previous = on_button(Targets::Previous(PreviousKeyword::Previous));
+        assert_eq!(previous[0], TargetMode::Previous, "what it has is shown");
     }
 }

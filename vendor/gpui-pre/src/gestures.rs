@@ -397,6 +397,30 @@ impl InputEvent for TouchDragEvent {
 impl GestureEvent for TouchDragEvent {}
 impl MouseEvent for TouchDragEvent {}
 
+/// jq-player patch: a finger presses an element that asked for it
+/// ([`InteractiveElement::touch_press`](crate::InteractiveElement::touch_press)) while another finger is the mouse.
+/// Elements hear of the start
+/// ([`InteractiveElement::on_touch_press`](crate::InteractiveElement::on_touch_press)); the end, wherever the finger is
+/// then, is for `Window::on_mouse_event`.
+#[derive(Clone, Debug)]
+pub struct TouchPressEvent {
+    /// Which finger; no two presses have the same.
+    pub id: crate::TouchId,
+    /// `Started`, `Ended` or, where the system took the finger away, `Cancelled`.
+    pub phase: TouchPhase,
+    /// Where the finger is.
+    pub position: Point<Pixels>,
+}
+
+impl Sealed for TouchPressEvent {}
+impl InputEvent for TouchPressEvent {
+    fn to_platform_input(self) -> PlatformInput {
+        PlatformInput::TouchPress(self)
+    }
+}
+impl GestureEvent for TouchPressEvent {}
+impl MouseEvent for TouchPressEvent {}
+
 /// A back-navigation gesture, such as the iOS swipe from the leading screen
 /// edge.
 ///

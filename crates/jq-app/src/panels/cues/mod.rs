@@ -48,6 +48,7 @@ use self::rows::{CueLook, Hooks, Phase, Relations, SceneLook, is_scene};
 use self::toolbar::Toolbar;
 use super::PanelId;
 use super::frame::{PanelFrame, in_panel_window};
+use crate::board;
 use crate::commands;
 use crate::commands::Place;
 use crate::i18n::t;
@@ -55,7 +56,7 @@ use crate::layout::Mode;
 use crate::model::ShowModel;
 use crate::selection::Move;
 use crate::store::{Scroll, Store, StoreEvent};
-use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for};
+use crate::widgets::{Glider, HoverBar, NOTCH, WHEEL_GLIDE, context_menu, duration_for, pan};
 
 /// The dragged row and the cover over the window: above menus, tooltips and notices.
 const DRAG_PRIORITY: usize = 400;
@@ -244,6 +245,8 @@ pub struct CueList {
     sideways: ScrollHandle,
     /// Rows being moved.
     drag: Option<RowDrag>,
+    /// The rows being moved as the soundboard sees them, which can take them.
+    list_drag: Entity<board::ListDrag>,
     /// The order shown after a move until the show's answer arrives (its revision then).
     moved: Option<(u64, Vec<CueId>)>,
     /// Rows sliding to their new places.
@@ -277,7 +280,7 @@ impl CueList {
                     cx.notify();
                 }
                 // The selected cue's row is shown first, so the menu opens beside it.
-                StoreEvent::CueMenu => {
+                StoreEvent::CueMenu if store.read(cx).board.is_none() => {
                     if let Some(id) = store.read(cx).selection.selected {
                         this.reveal = Some((id, Scroll::Instant));
                     }
@@ -314,6 +317,7 @@ impl CueList {
             bar: HoverBar::default(),
             sideways,
             drag: None,
+            list_drag: board::list_drag(cx),
             moved: None,
             shifts: drag::Shifts::default(),
             scrolled_at: None,
@@ -443,8 +447,15 @@ impl CueList {
         cx.notify();
     }
 
-    /// The pointer moved while a handle is pressed (`pressed`: the left button still is).
-    fn pointer_moved(&mut self, at: Point<Pixels>, pressed: bool, window: &Window, cx: &mut Context<Self>) {
+    /// The pointer moved while a handle is pressed (`pressed`: the left button still is; `copy`: Ctrl is held).
+    fn pointer_moved(
+        &mut self,
+        at: Point<Pixels>,
+        pressed: bool,
+        copy: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
@@ -462,8 +473,29 @@ impl CueList {
             crate::widgets::hide_tips(window, cx);
         }
         drag.at = at;
+        let cues = drag.moving.clone();
+        let window = window.window_handle().window_id();
+        self.list_drag.update(cx, |shared, cx| {
+            let target = shared.over.as_ref().and_then(|over| over.target);
+            shared.over = Some(board::CuesDragged { cues, at, window, copy, target });
+            cx.notify();
+        });
         self.place_gap(Instant::now(), cx);
         cx.notify();
+    }
+
+    /// The cell of the soundboard the dragged rows are over.
+    fn over_board(&self, cx: &App) -> Option<board::BoardCell> {
+        self.list_drag.read(cx).over.as_ref().and_then(|over| over.target)
+    }
+
+    /// The rows are no longer dragged: the soundboard forgets them.
+    fn end_list_drag(&self, cx: &mut App) {
+        self.list_drag.update(cx, |shared, cx| {
+            if shared.over.take().is_some() {
+                cx.notify();
+            }
+        });
     }
 
     /// Moves the gap to where the pointer is, the rows between sliding.
@@ -479,7 +511,9 @@ impl CueList {
         let rows = self.rows_bounds.get();
         let y = f32::from(drag.at.y - rows.origin.y) - f32::from(self.list.offset().y);
         let stay = list.iter().filter(|cue| !drag.moving.contains(&cue.id)).map(row_height);
-        let slot = drag::slot_at(stay, row_height(&list[pressed]), y);
+        // Over the soundboard the rows stay where they were.
+        let over_board = self.list_drag.read(cx).over.as_ref().is_some_and(|over| over.target.is_some());
+        let slot = if over_board { drag.start } else { drag::slot_at(stay, row_height(&list[pressed]), y) };
         if slot == drag.slot {
             return;
         }
@@ -501,13 +535,21 @@ impl CueList {
     }
 
     /// The handle let go: the cues go to the gap (a single cue only if it moved, a group always) as one move, shown
-    /// in their new order until the show's answer arrives.
-    fn released(&mut self, cx: &mut Context<Self>) {
+    /// in their new order until the show's answer arrives. Over a cell of the soundboard they become buttons there
+    /// instead, with copies of their own if `copy` (Ctrl held).
+    fn released(&mut self, copy: bool, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
         self.shifts.clear();
+        let target = self.over_board(cx);
+        self.end_list_drag(cx);
         cx.notify();
+        if let Some(target) = target.filter(|_| drag.started) {
+            let cues = drag.moving;
+            self.store.update(cx, |store, cx| board::add_cues(store, target, cues, copy, cx));
+            return;
+        }
         if !drag.started || (drag.moving.len() == 1 && drag.slot == drag.start) {
             return;
         }
@@ -535,6 +577,7 @@ impl CueList {
 
     fn cancel_drag(&mut self, cx: &mut Context<Self>) {
         self.drag = None;
+        self.end_list_drag(cx);
         self.shifts.clear();
         cx.notify();
     }
@@ -609,7 +652,7 @@ impl CueList {
                 let _ = this.update(cx, |this, cx| this.files_landed(drop, cx));
             }
         };
-        let place = Place { index: Some(slot), group: None };
+        let place = Place::at(slot);
         let added = commands::add_dropped_audio(&self.store, files.paths, place, shown, cx);
         cx.spawn(async move |_, cx| {
             added.await;
@@ -643,7 +686,8 @@ impl CueList {
         let most = (places.total() - f32::from(rows.size.height)).max(0.0);
         let step = match (&self.drag, self.files.over()) {
             (Some(drag), _) if drag.started => {
-                let beside = drag.at.x >= rows.left() && drag.at.x <= rows.right();
+                let beside =
+                    drag.at.x >= rows.left() && drag.at.x <= rows.right() && self.over_board(cx).is_none();
                 let direction = if beside {
                     drag::auto_scroll(top, bottom, f32::from(drag.at.y), scrolled, most)
                 } else {
@@ -912,14 +956,16 @@ impl CueList {
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         let pressed = e.pressed_button == Some(MouseButton::Left);
-                        let _ =
-                            moving.update(cx, |this, cx| this.pointer_moved(e.position, pressed, window, cx));
+                        let copy = e.modifiers.secondary(cx);
+                        let _ = moving
+                            .update(cx, |this, cx| this.pointer_moved(e.position, pressed, copy, window, cx));
                     }
                 });
                 let releasing = this.clone();
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
-                        let _ = releasing.update(cx, |this, cx| this.released(cx));
+                        let copy = e.modifiers.secondary(cx);
+                        let _ = releasing.update(cx, |this, cx| this.released(copy, cx));
                     }
                 });
             },
@@ -929,14 +975,15 @@ impl CueList {
     }
 
     /// The mouse wheel, taken before the list scrolls (capture phase) where it would scroll the list: in the selection
-    /// and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's pixels go straight
-    /// through and end a glide.
+    /// and playhead modes a step per notch; scrolling, a notch glides (`NOTCH` px), a touchpad's or a finger's pixels
+    /// move the list at once, in both directions, and end a glide.
     fn wheel_modes(&self) -> impl IntoElement {
         let store = self.store.clone();
         let pending = self.wheel.clone();
         let glider = self.glider.clone();
         let total = self.places.as_ref().map_or(0.0, Places::total);
         let list = self.list.clone();
+        let sideways = self.sideways.clone();
         canvas(
             // Its own hitbox, so the wheel is left alone where a dialog or popover covers the list.
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -945,6 +992,7 @@ impl CueList {
                 let pending = pending.clone();
                 let glider = glider.clone();
                 let list = list.clone();
+                let sideways = sideways.clone();
                 let view = window.current_view();
                 window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
@@ -955,6 +1003,27 @@ impl CueList {
                         .show
                         .as_ref()
                         .map_or(WheelMode::Scroll, |show| show.view.settings.wheel);
+                    let scrolls = wheel == WheelMode::Scroll || e.modifiers.control;
+                    let rows_most = (total - f32::from(list.bounds().size.height)).max(0.0);
+                    if let (true, ScrollDelta::Pixels(delta)) = (scrolls, e.delta) {
+                        glider.borrow_mut().cancel();
+                        // Both here: the rows and what scrolls sideways are areas of their own, each of which would
+                        // leave a diagonal scroll to one direction at a time.
+                        let (rows, side) = (list.offset(), sideways.offset());
+                        let y = pan(rows.y, delta.y, px(rows_most));
+                        let x = pan(side.x, delta.x, sideways.max_offset().x);
+                        if let Some(y) = y {
+                            list.set_offset(point(rows.x, y));
+                        }
+                        if let Some(x) = x {
+                            sideways.set_offset(point(x, side.y));
+                        }
+                        if x.is_some() || y.is_some() {
+                            cx.stop_propagation();
+                            cx.notify(view);
+                        }
+                        return;
+                    }
                     // Sideways (a notch with nothing up or down, a touchpad's mostly so) is left to the area that
                     // scrolls sideways; `signum` of 0 is 1.
                     let delta = match e.delta {
@@ -966,21 +1035,15 @@ impl CueList {
                     if delta == 0.0 {
                         return;
                     }
-                    if wheel == WheelMode::Scroll || e.modifiers.control {
-                        match e.delta {
-                            ScrollDelta::Lines(lines) => {
-                                cx.stop_propagation();
-                                let current = -f32::from(list.offset().y);
-                                let mut glider = glider.borrow_mut();
-                                let heading = glider.target().unwrap_or(current);
-                                // One notch is one step, however many lines the platform reports for it (X11: three).
-                                let most = (total - f32::from(list.bounds().size.height)).max(0.0);
-                                let target = (heading - lines.y.signum() * NOTCH).clamp(0.0, most);
-                                glider.glide_to(current, target, Instant::now(), WHEEL_GLIDE);
-                                cx.notify(view);
-                            }
-                            ScrollDelta::Pixels(_) => glider.borrow_mut().cancel(),
-                        }
+                    if scrolls {
+                        cx.stop_propagation();
+                        let current = -f32::from(list.offset().y);
+                        let mut glider = glider.borrow_mut();
+                        let heading = glider.target().unwrap_or(current);
+                        // One notch is one step, however many lines the platform reports for it (X11: three).
+                        let target = (heading + delta.signum() * NOTCH).clamp(0.0, rows_most);
+                        glider.glide_to(current, target, Instant::now(), WHEEL_GLIDE);
+                        cx.notify(view);
                         return;
                     }
                     cx.stop_propagation();
@@ -1265,6 +1328,32 @@ mod tests {
             px(MIN_WIDTH)
                 - window.read_entity(&view, |view, cx| view.0.read(cx).sideways.bounds().size.width)
         );
+    }
+
+    /// A touchpad or a finger scrolls a narrow list both ways at once.
+    #[gpui_kit::test]
+    fn a_narrow_list_scrolls_diagonally(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let cues = (1..=30).map(|n| cue(&n.to_string(), "Cue")).collect();
+        let store = store_with(cues, cx);
+        let (view, window) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| CueList::new(store, window, cx))));
+        window.update(|window, cx| window.render_frame(cx));
+        let at = window.update(|window, _| window.find(("cue", 0usize)).bounds().center());
+        window.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+        for n in [1.0, 2.0] {
+            window.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(-10.0), px(-25.0))),
+                ..Default::default()
+            });
+            window.update(|window, cx| window.render_frame(cx));
+            let offsets = window.read_entity(&view, |view, cx| {
+                let list = view.0.read(cx);
+                (list.sideways.offset().x, list.list.offset().y)
+            });
+            assert_eq!(offsets, (px(-10.0 * n), px(-25.0 * n)));
+        }
     }
 
     /// The wheel scrolls also where nothing was followed or revealed yet, and as far as the list goes at its size now.
@@ -1650,12 +1739,13 @@ mod tests {
                 }
             })
         });
-        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link.
+        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link, put on
+        // the soundboard.
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
-            window.click(("menu-item", 11usize), cx);
+            window.click(("menu-item", 12usize), cx);
         })
         .unwrap();
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::SavePreset(id)));
@@ -1723,6 +1813,90 @@ mod tests {
         .unwrap();
         assert!(matches!(&edits(&rx)[..], [EditOp::Move { ids: moved, to: 1 }] if moved == &ids[..1]));
         assert!(store.read_with(cx, |store, _| store.selected()).is_empty(), "no click");
+    }
+
+    /// The cue list with the soundboard under it, in one window.
+    struct Beside {
+        list: Entity<CueList>,
+        board: Entity<crate::panels::board::Soundboard>,
+    }
+
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(div().h(px(400.0)).w_full().child(self.list.clone()))
+                .child(div().flex_1().w_full().child(self.board.clone()))
+        }
+    }
+
+    /// Rows dragged by their handles onto a cell of the soundboard become buttons there, which start them, or with
+    /// Ctrl copies of their own; the list keeps its order, and its rows stay put while the pointer is over the board.
+    #[gpui_kit::test]
+    fn rows_dragged_onto_the_soundboard_become_buttons(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two"), cue("3", "Three")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        for copy in [false, true] {
+            let (store, _, rx) = editing(cues.clone(), cx);
+            let page = jq_show::BoardPage::new("Stings".into());
+            let page_id = page.id;
+            store.update(cx, |store, _| store.show.as_mut().unwrap().view.show.soundboard.push(page));
+            let window = cx.add_window({
+                let store = store.clone();
+                |window, cx| Beside {
+                    list: cx.new(|cx| CueList::new(store.clone(), window, cx)),
+                    board: cx.new(|cx| crate::panels::board::Soundboard::new(store, window, cx)),
+                }
+            });
+            // Each event an update of its own, as in the program: the board hears of the drag when one ends.
+            let mut step = |act: &dyn Fn(&mut Window, &mut App)| {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    act(window, cx);
+                    window.render_frame(cx);
+                })
+                .unwrap();
+            };
+            let found =
+                std::rc::Rc::new(std::cell::Cell::new((Pixels::ZERO, Point::default(), Point::default())));
+            let place = found.clone();
+            step(&move |window, _| {
+                let top = window.find(("cue", 0usize)).bounds().top();
+                let cell = window.find(("board-cell", 6usize)).bounds().center();
+                place.set((top, handle_of(window, 1), cell));
+            });
+            let (top, from, cell) = found.get();
+            step(&|window, cx| window.pointer_down(from, MouseButton::Left, cx));
+            step(&|window, cx| {
+                window.pointer_move(from + point(px(0.0), px(20.0)), Some(MouseButton::Left), cx)
+            });
+            if copy {
+                step(&|window, cx| window.change_modifiers(gpui_kit::Modifiers::secondary_key(cx), cx));
+            }
+            step(&|window, cx| window.pointer_move(cell, Some(MouseButton::Left), cx));
+            step(&|window, cx| {
+                window.pointer_move(cell + point(px(1.0), px(0.0)), Some(MouseButton::Left), cx)
+            });
+            step(&|window, _| {
+                assert_eq!(window.find(("cue", 1usize)).bounds().top(), top + px(CUE_ROW), "the rows stay");
+            });
+            step(&|window, cx| window.pointer_up(cell, MouseButton::Left, cx));
+            use jq_backend::session::BoardOp;
+            let (to, onto) = (Some(page_id), jq_show::Cell::new(1, 1));
+            let edits = edits(&rx);
+            let added = match &edits[..] {
+                [EditOp::Board(BoardOp::AddCopies { page, cell, cues })] if copy => {
+                    (*page, *cell, cues.clone())
+                }
+                [EditOp::Board(BoardOp::AddLinks { page, cell, cues })] if !copy => {
+                    (*page, *cell, cues.clone())
+                }
+                other => panic!("copy {copy}: {other:?}"),
+            };
+            assert_eq!(added, (to, onto, vec![ids[1]]));
+        }
     }
 
     /// A chain arrow goes with the row it starts from: dragged by its start, it points into the row shown below the

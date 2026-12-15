@@ -53,6 +53,17 @@ pub fn fill_bar(height: Pixels, corner: Pixels, parts: impl IntoIterator<Item = 
     )
 }
 
+/// `progress` filling its box from the left, cut to its `corner`s, without a track (a soundboard button's); the caller
+/// lays it out.
+pub fn progress_fill(progress: Progress, colour: Hsla, corner: Pixels) -> Div {
+    let parts = [Part::fill(progress, colour)];
+    div().child(
+        canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, corner, &parts, window))
+            .absolute()
+            .size_full(),
+    )
+}
+
 fn paint(bounds: Bounds<Pixels>, corner: Pixels, parts: &[Part], window: &mut Window) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     for part in parts {

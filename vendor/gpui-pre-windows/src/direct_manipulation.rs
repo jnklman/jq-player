@@ -132,6 +132,17 @@ impl DirectManipulationHandler {
         }
     }
 
+    /// jq-player patch: whether a gesture still scrolls on after its finger lifted.
+    pub fn is_gliding(&self) -> bool {
+        unsafe { self.viewport.GetStatus() }
+            .is_ok_and(|status| status == DIRECTMANIPULATION_INERTIA)
+    }
+
+    /// jq-player patch: a finger handed over in [`Self::on_pointer_down`] does something else now (`touch.rs`).
+    pub fn release(&self, pointer_id: u32) {
+        unsafe { self.viewport.ReleaseContact(pointer_id).log_err() };
+    }
+
     pub fn update(&self) {
         unsafe {
             self.update_manager.Update(None).log_err();

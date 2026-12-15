@@ -181,7 +181,7 @@ pub mod shadow {
 pub mod text {
     use gpui_kit::{Pixels, px};
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Size {
         pub size: Pixels,
         pub line: Pixels,

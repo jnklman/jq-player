@@ -12,6 +12,7 @@ import {
   type FollowState,
   type GapState,
   type KeyBinding,
+  type OwnBoard,
   type RuntimeState,
   type ShowEvent,
   type ShowView,
@@ -40,6 +41,8 @@ export interface RemoteState {
   keys: KeyBinding[] | null;
   /** The host lets the device preview cues on itself (`api.localPreview`). */
   preview: boolean;
+  /** How the device has arranged the soundboard, per show. */
+  boards: OwnBoard[];
 }
 
 // The backend replaces these whole (a large show's view is several hundred
@@ -73,6 +76,13 @@ export const ui = $state({
 export function canControl(): boolean {
   const remote = ui.remote;
   return !!remote && remote.role === 'control' && remote.connected && !remote.locked;
+}
+
+/** Whether PAUSE ALL resumes, as the backend's toggle: nothing plays and something is paused. */
+export function pauseResumes(): boolean {
+  const { runtime } = ui;
+  if (!runtime?.any_paused) return false;
+  return ![...runtime.active, ...runtime.waiting, ...runtime.fading, ...runtime.gaps].some((each) => !each.paused);
 }
 
 /** The keys of the global actions here: the device's own if it has them, else the show's (`settings.keys`). */
@@ -185,7 +195,7 @@ export function cues(): Cue[] {
   return ui.view?.show.cues ?? [];
 }
 
-/** Every cue (groups' cues included) and a lookup by id, rebuilt only when the show changes. */
+/** Every cue (groups' cues and those of soundboard buttons included) and a lookup by id, rebuilt only when the show changes. */
 const index = $derived.by(() => {
   const all: Cue[] = [];
   const walk = (list: Cue[]) =>
@@ -194,7 +204,12 @@ const index = $derived.by(() => {
       if (cue.type === 'group') walk(cue.cues);
     });
   walk(cues());
-  return { all, byId: new Map(all.map((cue) => [cue.id, cue])) };
+  const pages = (ui.view?.show.board ?? []).flatMap((page) => {
+    const before = all.length;
+    walk(page.cues);
+    return all.slice(before).map((cue) => [cue.id, page.name] as const);
+  });
+  return { all, byId: new Map(all.map((cue) => [cue.id, cue])), pages: new Map(pages) };
 });
 
 /** Every cue, groups' cues included. */
@@ -205,6 +220,16 @@ export function allCues(): Cue[] {
 /** Also finds cues inside groups. */
 export function cueById(id: CueId | null | undefined): Cue | undefined {
   return id ? index.byId.get(id) : undefined;
+}
+
+/** The soundboard page with the button whose own cue this is (or is in); undefined for a cue of the list. */
+export function boardPageOf(id: CueId): string | undefined {
+  return index.pages.get(id);
+}
+
+/** What labels call the cue: its number, or its title if it has none. */
+export function cueName(cue: Cue): string {
+  return cue.number || cue.title;
 }
 
 /** The list holding cue `id`: the main list or a group's; empty if there is no such cue. */

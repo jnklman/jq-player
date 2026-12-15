@@ -1,5 +1,6 @@
 //! Show model of jQ Player: cues, the JSON show file and portable media paths.
 
+mod board;
 mod checks;
 mod edit;
 mod error;
@@ -9,6 +10,7 @@ mod number;
 pub mod paths;
 mod timing;
 
+pub use board::*;
 pub use checks::{TimeField, ValueIssue, check_values};
 pub use edit::Editor;
 pub use error::ShowError;

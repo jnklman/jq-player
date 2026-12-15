@@ -1,7 +1,8 @@
-//! Dropdown menus: at least 160 px wide, [`radius::LG`], bordered in `input` on `popover`, with a large shadow; items
-//! of 13 px text with a 16 px icon and a widely tracked `text::XS` shortcut, group headings and labels in medium
-//! `text::XS`, 1 px separators, radio and checkbox items with a check at the right, and submenus (a trigger with a
-//! caret, its entries at its right).
+//! Dropdown menus: at least 160 px wide and, however long their texts are, no wider than [`MAX_WIDTH`] (or the
+//! field they belong to, where that is wider), an item's text cut off with an ellipsis; [`radius::LG`], bordered in
+//! `input` on `popover`, with a large shadow; items of 13 px text with a 16 px icon and a widely tracked `text::XS`
+//! shortcut, group headings and labels in medium `text::XS`, 1 px separators, radio and checkbox items with a check
+//! at the right, and submenus (a trigger with a caret, its entries at its right).
 //!
 //! Not gpui-component's `PopupMenu`: it fixes an item's height (1.625 rem), the gap between items (2 px), the separator
 //! (2 px thick) and its text size, and an element item keeps at least that height, so no style reaches these metrics.
@@ -568,65 +569,74 @@ impl Menu {
             let font = font(fonts::SANS);
             // Widely tracked: 0.1 em.
             let line = tracked(&keys, font, text::XS.size, text::XS.line, text::XS.size * 0.1, window);
-            div().ml_auto().text_color(if selected { rgb(color::FOREGROUND) } else { muted }).child(line)
+            div()
+                .flex_none()
+                .ml_auto()
+                .text_color(if selected { rgb(color::FOREGROUND) } else { muted })
+                .child(line)
         });
         let id: ElementId = match target {
             Target::Main(ix) => ("menu-item", ix).into(),
             Target::Sub(_, j) => ("menu-sub-item", j).into(),
         };
-        let row = div()
-            .id(id)
-            .role(Role::MenuItem)
-            .aria_label(item.label.clone())
-            .aria_selected(selected)
-            .relative()
-            .flex()
-            .items_center()
-            .gap(space(2.0))
-            .rounded(radius::MD)
-            .pl(space(if item.inset { 8.0 } else { 3.0 }))
-            .pr(space(if check { 8.0 } else { 3.0 }))
-            .py(space(1.5))
-            .text_size(px(13.0))
-            // 13 px text on 18 px lines (30 px items).
-            .line_height(px(18.0))
-            .text_color(rgb(text_colour))
-            .when(selected, |this| this.bg(rgb(color::ACCENT)))
-            .when(item.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
-            .when(!item.disabled, |this| {
-                // Also radio and checkbox items: every item picks.
-                this.cursor_pointer()
-                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                        this.on_row_hover(target, *hovered, window);
-                        cx.notify();
-                    }))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        window.prevent_default();
-                        this.activate(target, window, cx);
-                    }))
-            })
-            .children(
-                item.icon.map(|glyph| {
+        let row =
+            div()
+                .id(id)
+                .role(Role::MenuItem)
+                .aria_label(item.label.clone())
+                .aria_selected(selected)
+                .relative()
+                .flex()
+                .items_center()
+                .gap(space(2.0))
+                .rounded(radius::MD)
+                .pl(space(if item.inset { 8.0 } else { 3.0 }))
+                .pr(space(if check { 8.0 } else { 3.0 }))
+                .py(space(1.5))
+                .text_size(px(13.0))
+                // 13 px text on 18 px lines (30 px items).
+                .line_height(px(18.0))
+                .text_color(rgb(text_colour))
+                .when(selected, |this| this.bg(rgb(color::ACCENT)))
+                .when(item.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
+                .when(!item.disabled, |this| {
+                    // Also radio and checkbox items: every item picks.
+                    this.cursor_pointer()
+                        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            this.on_row_hover(target, *hovered, window);
+                            cx.notify();
+                        }))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            this.activate(target, window, cx);
+                        }))
+                })
+                .children(item.icon.map(|glyph| {
                     div().flex().flex_none().text_color(icon_colour).child(icon(glyph, px(16.0)))
-                }),
-            )
-            .child(div().min_w_0().when(item.dimmed, |this| this.text_color(muted)).child(item.label.clone()))
-            .children(keys)
-            .when(item.checked == Some(true), |this| {
-                this.child(
+                }))
+                .child(
                     div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(space(2.0))
-                        .flex()
-                        .items_center()
-                        .text_color(rgb(color::PRIMARY))
-                        .child(icon(Icon::Check, px(14.0))),
+                        .min_w_0()
+                        .truncate()
+                        .when(item.dimmed, |this| this.text_color(muted))
+                        .child(item.label.clone()),
                 )
-            });
+                .children(keys)
+                .when(item.checked == Some(true), |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right(space(2.0))
+                            .flex()
+                            .items_center()
+                            .text_color(rgb(color::PRIMARY))
+                            .child(icon(Icon::Check, px(14.0))),
+                    )
+                });
         row.a11y_disabled(item.disabled).test_support()
     }
 
@@ -689,6 +699,7 @@ impl Menu {
                                 .flex()
                                 .flex_col()
                                 .min_w(space(if context { 40.0 } else { 24.0 }))
+                                .max_w(max_width(window))
                                 .max_h(window.viewport_size().height - px(16.0))
                                 .overflow_y_scroll()
                                 .restrict_scroll_to_axis()
@@ -770,11 +781,20 @@ impl Menu {
                     .icon
                     .map(|glyph| div().flex().flex_none().text_color(muted).child(icon(glyph, px(16.0)))),
             )
-            .child(div().when(trigger.dimmed, |this| this.text_color(muted)).child(trigger.label.clone()))
-            .children(
-                trigger.hint.clone().map(|hint| div().ml_auto().text(text::XS).text_color(muted).child(hint)),
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(trigger.dimmed, |this| this.text_color(muted))
+                    .child(trigger.label.clone()),
             )
-            .child(div().ml_auto().flex().child(icon(Icon::CaretRight, px(16.0))))
+            .children(
+                trigger
+                    .hint
+                    .clone()
+                    .map(|hint| div().flex_none().ml_auto().text(text::XS).text_color(muted).child(hint)),
+            )
+            .child(div().flex_none().ml_auto().flex().child(icon(Icon::CaretRight, px(16.0))))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -897,6 +917,8 @@ impl Render for Menu {
             .flex()
             .flex_col()
             .min_w(self.min_width)
+            // A dropdown's is that of its place ([`placed`]), which may be as wide as its trigger.
+            .when(self.context, |this| this.max_w(max_width(window)))
             // A dropdown's is the room beside its trigger ([`MenuTrigger`]).
             .min_h_0()
             .max_h(window.viewport_size().height - EDGE - EDGE)
@@ -920,6 +942,14 @@ impl Render for Menu {
             .test_support()
             .into_any_element()
     }
+}
+
+/// The width a menu takes at most: what is longer (the title of a cue) is cut off.
+const MAX_WIDTH: Pixels = px(400.0);
+
+/// [`MAX_WIDTH`], less where the window is narrower.
+fn max_width(window: &Window) -> Pixels {
+    MAX_WIDTH.min(window.viewport_size().width - EDGE - EDGE)
 }
 
 /// The gap between a dropdown and its trigger.
@@ -1124,6 +1154,8 @@ fn placed(
     let full = menu.read(cx).full_height();
     let room = fitted(placement, bounds, full, window);
     let side = menu.read(cx).side.clone();
+    // The menu's padding and border on both sides.
+    let least = if fit { bounds.size.width + space(2.0) + px(2.0) } else { px(0.0) };
     Some(
         deferred(
             Positioner::side(bounds)
@@ -1137,8 +1169,8 @@ fn placed(
                         .flex()
                         .flex_col()
                         .when_some(room, |this, room| this.max_h(room))
-                        // The menu's padding and border on both sides.
-                        .when(fit, |this| this.min_w(bounds.size.width + space(2.0) + px(2.0)))
+                        .max_w(max_width(window).max(least))
+                        .min_w(least)
                         .child(menu),
                 ),
         )

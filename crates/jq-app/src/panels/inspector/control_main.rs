@@ -21,6 +21,7 @@ use crate::control::{
     TargetMode, control_kind, previous_of, target_mode, target_mode_label, target_modes, targetable,
     targets_for, targets_mut, targets_of,
 };
+use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::model::ShowModel;
@@ -169,11 +170,19 @@ fn target_group(
     };
     let outputs = output_choices(&show.view.show);
     let first_output = outputs.first().map(|output| output.value.clone());
-    let previous =
-        previous_of(show, cue).map(|previous| format!("{} \u{2013} {}", previous.number, previous.title));
+    let previous = previous_of(show, cue).map(|previous| {
+        if previous.number.is_empty() {
+            cue_label(previous)
+        } else {
+            format!("{} \u{2013} {}", previous.number, previous.title)
+        }
+    });
     let candidates: Vec<Cue> = candidates(show, cue, kind).into_iter().cloned().collect();
-    let modes =
-        target_modes(&cue.kind).into_iter().map(|mode| Choice::new(mode, target_mode_label(mode))).collect();
+    let on_button = show.view.show.board_cues().any(|own| own.id == cue.id);
+    let modes = target_modes(&cue.kind, on_button)
+        .into_iter()
+        .map(|mode| Choice::new(mode, target_mode_label(mode)))
+        .collect();
     let setter = rows.setter.clone();
     let mode_select = select(
         "select-targets",
