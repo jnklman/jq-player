@@ -59,6 +59,8 @@ pub mod color {
     pub const WIN_MIN_FG: u32 = 0x4a2c00;
     pub const WIN_MAX_FG: u32 = 0x002a06;
     pub const WIN_CLOSE_FG: u32 = 0x2a0000;
+    /// An overlay's edge: a grey like the one Windows draws around a window in dark mode.
+    pub const WIN_EDGE: u32 = 0x464a50;
 
     // The components' role names, mapped onto the palette (as the remote page's `styles.css` maps them).
     pub const BACKGROUND: u32 = CANVAS;

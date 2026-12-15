@@ -6,7 +6,9 @@
 //!
 //! What kind of window it is and its opacity are read from the layout. An overlay lets through what lies behind it by
 //! its opacity, panel and content alike; it turns solid while the pointer is in the window, except while the window
-//! menu is open, whose slider shows the opacity it sets: the change fades in 300 ms. Moving or resizing the window is
+//! menu is open, whose slider shows the opacity it sets: the change fades in 300 ms. An overlay has neither the
+//! system's shadow nor its edge, so it draws an edge of its own that fades less ([`overlay_edge`]). Moving or
+//! resizing the window is
 //! kept in the layout; closing it hides the panel, which the layout menu shows again (the window menu puts it back
 //! into the main window).
 
@@ -16,7 +18,7 @@ use std::time::Duration;
 
 use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, KeyDownEvent, Subscription, Window, div, rgb};
+use gpui_kit::{AnyView, App, Context, Entity, KeyDownEvent, Pixels, Subscription, Window, div, px, rgb};
 
 use super::{menu, overlays, title};
 use crate::dialogs::{self, Take};
@@ -30,6 +32,26 @@ use crate::window_base::WindowBase;
 
 /// How long the overlay's opacity fades.
 const FADE: Duration = Duration::from_millis(300);
+
+/// The width of each of the overlay edge's two lines.
+const EDGE: Pixels = px(1.0);
+
+/// How much of the overlay's fading its edge follows: at the lowest opacity the edge keeps 60 %.
+const EDGE_FADE: f32 = 0.4;
+
+/// An overlay's edge, which fades only a little with the window's `opacity`, so the window stands out from what lies
+/// behind it: a line in `canvas` outside, one in `win_edge` inside it, in the window's padding. One of the two stands out
+/// against a dark window behind it (the program's own) and the other against a light one. Square, as an overlay's
+/// corners are.
+fn overlay_edge(opacity: f32) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .opacity(1.0 - EDGE_FADE * (1.0 - opacity))
+        .border(EDGE)
+        .border_color(rgb(color::CANVAS))
+        .child(div().size_full().border(EDGE).border_color(rgb(color::WIN_EDGE)))
+}
 
 pub struct PanelWindow {
     store: Entity<Store>,
@@ -151,7 +173,9 @@ impl Render for PanelWindow {
             .track_focus(&self.base.focus)
             .capture_key_down(cx.listener(Self::on_key))
             .capture_key_up(cx.listener(|this, e, _, cx| this.base.on_key_up(&this.store, e, cx)))
+            .when(overlay, |this| this.p(EDGE * 2.0))
             .child(div().flex().flex_col().size_full().min_h_0().opacity(opacity).child(self.panel.clone()))
+            .when(overlay, |this| this.child(overlay_edge(opacity)))
             .children(layers)
     }
 }

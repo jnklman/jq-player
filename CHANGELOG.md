@@ -15,6 +15,8 @@ different in the app, not how the code changed). The Release workflow turns
 ### Fixed
 
 - Linux: an open dialog no longer darkens the desktop around the window.
+- An overlay now has an edge that stays visible at any opacity, so you can see where it ends over other windows.
+- Windows: the red edge that warns that keys don't reach the program now fits an overlay's square corners.
 
 ## 0.8.0 – 2026-12-15
 

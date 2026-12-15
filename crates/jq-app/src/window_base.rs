@@ -298,7 +298,7 @@ impl WindowBase {
                 tips.into_any_element(),
                 presses.into_any_element(),
             ])
-            .chain(lost.then(|| no_focus::layer(self.notices.is_some(), window)))
+            .chain(lost.then(|| no_focus::layer(self.notices.is_some(), overlay, window)))
             .collect()
     }
 }
