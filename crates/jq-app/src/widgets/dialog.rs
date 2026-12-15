@@ -1,4 +1,5 @@
-//! Modal dialogs: a dimmed overlay (black at 55 %) over the window and a box in its middle (440 px wide unless a dialog
+//! Modal dialogs: a dimmed overlay (black at 55 %) over the window ([`window_frame`]: on Linux not the shadow drawn
+//! around it) and a box in its middle (440 px wide unless a dialog
 //! asks for another, at most the window less 32 px; `radius::XL`, bordered, on `card`, a large shadow) with a header
 //! (title and the × button, a line under it), its content and a footer of buttons (a line over it).
 //!
@@ -50,9 +51,9 @@ use super::Button;
 use gpui_kit::base::{FocusTrapElement, POPUP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter,
+    AnyElement, AnyView, App, Bounds, Context, DismissEvent, Div, ElementId, Entity, EntityId, EventEmitter,
     FocusHandle, FontWeight, Global, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, TestSupportExt, Window, anchored, deferred, div, point, px, rgb,
+    Subscription, TestSupportExt, Window, anchored, deferred, div, point, px, rgb, size,
 };
 
 use super::menu::shadow_2xl;
@@ -412,7 +413,8 @@ impl Render for DialogHost {
             window.request_animation_frame();
         }
         let top = self.top().map(|top| top.id);
-        let viewport = window.viewport_size();
+        let frame = window_frame(window);
+        let corners = gpui_kit::component::window_corner_radii(window, cx);
         let dialogs: Vec<_> = self
             .stack
             .iter()
@@ -433,6 +435,10 @@ impl Render for DialogHost {
                     .id(("dialog-overlay", key))
                     .absolute()
                     .size_full()
+                    .rounded_tl(corners.top_left)
+                    .rounded_tr(corners.top_right)
+                    .rounded_bl(corners.bottom_left)
+                    .rounded_br(corners.bottom_right)
                     .occlude()
                     .bg(alpha(0x000000, 0.55))
                     .opacity(delta)
@@ -463,13 +469,13 @@ impl Render for DialogHost {
                     // On its way out: drawn over what is below it, but no longer a dialog, and taking no input.
                     let shield = div().absolute().inset_0().occlude();
                     return nested(
-                        anchored().position(point(px(0.0), px(0.0))).child(
+                        anchored().position(frame.origin).child(
                             div()
                                 .absolute()
                                 .top_0()
                                 .left_0()
-                                .w(viewport.width)
-                                .h(viewport.height)
+                                .w(frame.size.width)
+                                .h(frame.size.height)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -488,8 +494,8 @@ impl Render for DialogHost {
                     .absolute()
                     .top_0()
                     .left_0()
-                    .w(viewport.width)
-                    .h(viewport.height)
+                    .w(frame.size.width)
+                    .h(frame.size.height)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -502,10 +508,25 @@ impl Render for DialogHost {
                     .focus_trap(format!("dialog-{i}"), &shown.container)
                     .child(overlay)
                     .child(popup);
-                nested(anchored().position(point(px(0.0), px(0.0))).child(host), i)
+                nested(anchored().position(frame.origin).child(host), i)
             })
             .collect();
         div().children(dialogs)
+    }
+}
+
+/// Where the window is seen, inside its viewport: on Linux a window that draws its own decorations draws a shadow
+/// around itself, in a margin of the viewport (the client inset, on the sides it is not tiled at), which a dialog must
+/// neither dim nor count as room.
+fn window_frame(window: &Window) -> Bounds<Pixels> {
+    let paddings = gpui_kit::component::window_paddings(window);
+    let viewport = window.viewport_size();
+    Bounds {
+        origin: point(paddings.left, paddings.top),
+        size: size(
+            (viewport.width - paddings.left - paddings.right).max(px(0.0)),
+            (viewport.height - paddings.top - paddings.bottom).max(px(0.0)),
+        ),
     }
 }
 
@@ -513,7 +534,7 @@ impl Render for DialogHost {
 /// `card_foreground` in `text::SM` on `card`. A press on it stays in it, and blurs a text field (the host's, around it:
 /// the box must not occlude it). Its shadow is the host's, which fades it in after the box.
 pub fn dialog_box(id: impl Into<ElementId>, width: Pixels, window: &Window) -> Stateful<Div> {
-    let viewport = window.viewport_size();
+    let viewport = window_frame(window).size;
     let edge = space(4.0) * 2.0;
     div()
         .id(id)

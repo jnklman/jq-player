@@ -12,6 +12,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Fixed
+
+- Linux: an open dialog no longer darkens the desktop around the window.
+
 ## 0.8.0 – 2026-12-15
 
 ### Added
