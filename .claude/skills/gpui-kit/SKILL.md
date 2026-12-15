@@ -52,6 +52,8 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
 - Hover: GPUI tracks hover only for elements with an `.id()` **and** a hover style/listener; `pitfalls.md`.
 - `#[derive(IntoElement)]` and other GPUI derives emit `gpui::...` paths: add `extern crate gpui_kit as gpui;` at the
   crate root (gpui-kit's documented alias) instead of hand-writing the impl.
+- Trying a change in the running program (clicks, keys, typing, reading names and values): gpui-kit's driver,
+  `driver.md`.
 - Tests: `#[gpui_kit::test]`, `cx.update_window(handle.into(), |_, window, cx| { window.render_frame(cx); ... })`,
   `.test_support()` on custom divs **before** `.track_focus`. The test platform has no real text widths.
 - Accessibility: icon-only buttons need `.accessibility_label(...)`; a tooltip is not a name. Bare `.child("text")` is
@@ -74,3 +76,4 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
 - `patterns.md`: app setup, theming, state/entities, keys/actions/focus, animation, tooltips, title bar, tests, assets,
   performance; snippets verified against 0.13.0.
 - `pitfalls.md`: GPUI gotchas met in this project.
+- `driver.md`: driving the running program from a script (gpui-kit's driver): build, start, commands, limits.
