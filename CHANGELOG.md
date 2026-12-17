@@ -27,6 +27,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Linux: an open dialog no longer darkens the desktop around the window.
 - An overlay now has an edge that stays visible at any opacity, so you can see where it ends over other windows.
 - Windows: the red edge that warns that keys don't reach the program now fits an overlay's square corners.
+- While a scene marker is dragged, follow arrows are drawn where it would go: across the marker between two chained
+  cues, and as a whole arrow between the cues it left, instead of staying on the marker or disappearing.
 
 ## 0.8.0 – 2026-12-15
 

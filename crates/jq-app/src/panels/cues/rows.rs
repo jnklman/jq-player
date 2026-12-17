@@ -229,9 +229,23 @@ impl Context<'_> {
 
     /// Whether a chain runs past the scene marker in row `i`, and whether its next cue waits.
     pub fn chain_through(&self, i: usize) -> Option<bool> {
-        let before = &self.cues()[self.rows.before[i]?];
-        let after = &self.cues()[self.rows.after[i]?];
+        self.chain_past(self.rows.before[i], self.rows.after[i])
+    }
+
+    /// Whether a chain runs from row `before` past scene markers into row `after`, and whether `after` waits.
+    pub fn chain_past(&self, before: Option<usize>, after: Option<usize>) -> Option<bool> {
+        let before = &self.cues()[before?];
+        let after = &self.cues()[after?];
         before.advance.start_next.then(|| chain_waiting(self.state, Some(before.id), Some(after.id)))
+    }
+
+    /// The chain from row `from` to row `to` (the next cue in its list, past scene markers), if it has one.
+    pub fn chain_to(&self, from: usize, to: Option<usize>) -> Option<Arrow> {
+        let (cue, next) = (&self.cues()[from], to.map(|to| &self.cues()[to]));
+        chain_arrow(cue, next).map(|label| Arrow {
+            label,
+            waiting: chain_waiting(self.state, Some(cue.id), next.map(|next| next.id)),
+        })
     }
 
     /// Whether the scene marker in row `i` is over: the playhead has passed the next marker.
@@ -278,6 +292,15 @@ pub fn arrow_below(i: usize, now: &Context) -> Option<Arrow> {
 /// the next row of its list.
 pub fn arrow_past(i: usize, now: &Context) -> Option<Arrow> {
     arrow_between(i, next_in_list(i, now.rows)?, now)
+}
+
+/// The arrow row `i` draws into whatever cue row is shown below it while rows are dragged: its chain (to the next cue
+/// in its list, past its group's cues and scene markers, which may have been dragged away).
+pub fn arrow_shown(i: usize, now: &Context) -> Option<Arrow> {
+    if is_scene(&now.cues()[i]) {
+        return None;
+    }
+    now.chain_to(i, now.rows.after[i])
 }
 
 /// The row after row `i` and the cues of its group: the next one at its depth or less.
@@ -405,14 +428,7 @@ impl CueLook {
         } else {
             Background::None
         };
-        let next = now.rows.after[i].map(|at| &cues[at]);
         let before_scene = cues.get(i + 1).is_some_and(is_scene) && now.rows.same_list(i, i + 1);
-        let arrow = |from: &Cue, to: Option<&Cue>| {
-            chain_arrow(from, to).map(|label| Arrow {
-                label,
-                waiting: chain_waiting(state, Some(from.id), to.map(|to| to.id)),
-            })
-        };
         let incoming = i.checked_sub(1).and_then(|above| arrow_below(above, now));
         let through = i
             .checked_sub(1)
@@ -472,12 +488,12 @@ impl CueLook {
             incoming_content: 1.0,
             incoming_shift: 0.0,
             through,
-            outgoing_to_scene: if before_scene { arrow(cue, next) } else { None },
-            portal_out: if now.rows.opens(i) { arrow(cue, next) } else { None },
+            outgoing_to_scene: if before_scene { now.chain_to(i, now.rows.after[i]) } else { None },
+            portal_out: if now.rows.opens(i) { now.chain_to(i, now.rows.after[i]) } else { None },
             portal_entry: i
                 .checked_sub(1)
                 .filter(|&group| now.rows.opens(group))
-                .and_then(|group| arrow(&cues[group], now.rows.after[group].map(|at| &cues[at])))
+                .and_then(|group| now.chain_to(group, now.rows.after[group]))
                 .map(|arrow| arrow.waiting),
             portal_in: portal_from(i, now),
             nesting: Nesting::of(i, now.rows),
@@ -815,7 +831,7 @@ fn chains(look: &CueLook) -> Vec<AnyElement> {
         let colour = chain_colour(arrow.waiting);
         drawn.push(dot(MIDDLE, colour).into_any_element());
         drawn.push(line(MIDDLE, MIDDLE + 24.0, colour));
-        drawn.push(arrow_label(arrow, MIDDLE + 12.0).into_any_element());
+        drawn.push(arrow_label(arrow, MIDDLE + 12.0).id("chain-to-scene").test_support().into_any_element());
     }
     drawn
 }
@@ -1276,7 +1292,8 @@ pub fn scene_row(
             content,
         ))
         .child(faded(handle(editing, look.id, phase, hooks), content))
-        // From the row's top (or where the stuck copy draws it back to) to its bottom, over both lines.
+        // From the row's top (or where the stuck copy draws it back to) to its bottom, over both lines. It is the chain
+        // of the cue above, not the marker's: drawn whole across the gap of a marker dragged there too.
         .when_some(
             look.through.filter(|_| cut < SCENE_ROW && content > 0.0 && !matches!(phase, Phase::Float(_))),
             |this, waiting| {
@@ -1284,14 +1301,15 @@ pub fn scene_row(
                 let portal = look.portal_in && cut == 0.0;
                 let colour = chain_colour(waiting);
                 let top = if portal { PORTAL / 2.0 } else { cut };
-                this.child(faded(
+                this.child(
                     div()
+                        .id("chain-through")
+                        .test_support()
                         .absolute()
                         .inset_0()
                         .child(line(top, SCENE_ROW, colour))
                         .when(portal, |this| this.child(portal_ring(colour))),
-                    content,
-                ))
+                )
             },
         )
         .children(phase.label().map(|label| drag_count(label)));

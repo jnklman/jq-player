@@ -179,6 +179,34 @@ impl Places {
         self.tops.last().map_or(0.0, |top| top + self.height(self.tops.len() - 1))
     }
 
+    /// The row of the nearest cue above (`down` false) or below place `at` in its list as shown, past scene markers and
+    /// the cues of open groups; none past the row standing for files or out of the list.
+    fn neighbour(&self, at: usize, down: bool) -> Option<usize> {
+        let depth = self.nesting.get(at)?.depth;
+        // Some(found or none): the walk ends; None: past it.
+        let step = |place: usize| {
+            let i = self.order[place];
+            match self.nesting[place].depth {
+                deeper if deeper > depth => None,
+                shallower if shallower < depth => Some(None),
+                _ if i == FILES => Some(None),
+                _ if is_scene(&self.rows.cues[i]) => None,
+                _ => Some(Some(i)),
+            }
+        };
+        if down { (at + 1..self.count).find_map(step) } else { (0..at).rev().find_map(step) }?
+    }
+
+    /// Whether a chain runs past the scene marker at place `at` as shown, and whether its next cue waits.
+    fn through(&self, at: usize, now: &rows::Context) -> Option<bool> {
+        now.chain_past(self.neighbour(at, false), self.neighbour(at, true))
+    }
+
+    /// Whether place `at` shows a scene marker.
+    fn is_scene_at(&self, at: usize) -> bool {
+        self.order.get(at).is_some_and(|&i| i != FILES && is_scene(&self.rows.cues[i]))
+    }
+
     /// What covers the top of the list where row `i` ends up there: the nearest scene marker above a cue's row, stuck.
     fn cover(&self, i: usize) -> f32 {
         let above = self.scenes.partition_point(|&scene| scene < i);
@@ -1039,6 +1067,11 @@ impl CueList {
         let row = if is_scene(&list[i]) {
             let mut look = SceneLook::of(i, &context);
             // Out of a portal only right under the cues of the open group, as shown.
+            if places.reordered {
+                // The chain past it is the one between the cues shown around it.
+                look.through = places.through(at, &context);
+                look.portal_in = look.through.is_some();
+            }
             look.portal_in &= shown_above.is_some_and(|above| above.depth > nesting.depth);
             rows::scene_row(id, &look, editing, 0.0, &phase, &self.hooks, window).into_any_element()
         } else {
@@ -1056,12 +1089,31 @@ impl CueList {
                 look.portal_in = None;
             }
             // The arrow from above goes with the row it starts from: in the order shown, the one of the row shown
-            // above now (past the cues of a group dragged with it), faded and sliding as that row is.
+            // above now (to its next cue, past the cues of a group dragged with it and markers dragged away), faded
+            // and sliding as that row is.
             if places.reordered {
                 look.incoming = above
                     .filter(|_| same_list && !shown_above.is_some_and(|above| above.opens))
-                    .and_then(|above| rows::arrow_past(above, &context));
+                    .and_then(|above| rows::arrow_shown(above, &context));
                 look.incoming_content = above.map_or(1.0, |above| self.phase(list[above].id).content());
+                // The chains past scene markers as shown: into this row through the marker shown above it, and
+                // from it to the marker shown below.
+                look.through = at
+                    .checked_sub(1)
+                    .filter(|&above| places.is_scene_at(above))
+                    .and_then(|above| places.through(above, &context));
+                look.outgoing_to_scene = (places.is_scene_at(at + 1)
+                    && places.nesting.get(at + 1).is_some_and(|below| below.depth == nesting.depth))
+                .then(|| context.chain_to(i, places.neighbour(at, true)))
+                .flatten();
+                // Out of the portal of the open group whose cues are shown right above it (a marker that was
+                // between them dragged away).
+                look.portal_in = places
+                    .neighbour(at, false)
+                    .filter(|_| shown_above.is_some_and(|above| above.depth > nesting.depth))
+                    .filter(|&group| places.shown[group].is_some_and(|place| places.nesting[place].opens))
+                    .and_then(|group| rows::arrow_shown(group, &context))
+                    .map(|arrow| arrow.waiting);
             }
             look.incoming_shift = above.map_or(0.0, |above| {
                 self.shifts.offset(list[above].id, now) - self.shifts.offset(list[i].id, now)
@@ -1084,7 +1136,10 @@ impl CueList {
         let scene = places.order[shown];
         let editing = store.show.as_ref()?.mode() == Mode::Edit;
         let now = self.context(store, places, editing)?;
-        let look = SceneLook::of(scene, &now);
+        let mut look = SceneLook::of(scene, &now);
+        if places.reordered {
+            look.through = places.through(shown, &now);
+        }
         let phase = self.phase(look.id);
         let row = rows::scene_row("stuck-scene".into(), &look, now.editing, cut, &phase, &self.hooks, window);
         Some(div().absolute().left_0().right_0().top(px(at)).child(row).into_any_element())
@@ -1956,6 +2011,37 @@ mod tests {
         .unwrap();
     }
 
+    /// A scene marker after an open group's cues dragged away: the group's chain comes out of the portal on the cue
+    /// shown after its cues now.
+    #[gpui_kit::test]
+    fn a_portal_moves_to_the_cue_a_dragged_marker_leaves(cx: &mut TestAppContext) {
+        let (mut cues, _, _) = with_group(&["Rain"]);
+        cues[1].advance.start_next = true;
+        cues.insert(2, scene("Act"));
+        let (_store, window, _rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.within(("cue", 1usize)).click("group-caret", cx);
+            window.render_frame(cx);
+            let portal =
+                |window: &mut Window, i: usize| window.within(("cue", i)).try_find("chain-portal").is_some();
+            // 1, the group, Rain, Act, 3.
+            assert!(portal(window, 3) && !portal(window, 4), "out of the portal on the marker");
+            // Down past the middle of the row below: shown 1, the group, Rain, 3, Act.
+            let from = handle_of(window, 3);
+            let to = from + point(px(0.0), px(CUE_ROW * 0.75));
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            window.render_frame(cx);
+            let at = |window: &mut Window, i: usize| window.find(("cue", i)).bounds().top();
+            assert!(at(window, 4) < at(window, 3), "the gap moved down");
+            assert!(portal(window, 4), "out of the portal on 3");
+            assert!(!portal(window, 3), "none on the marker");
+            window.pointer_up(to, MouseButton::Left, cx);
+        })
+        .unwrap();
+    }
+
     /// An open group dragged goes without its cues under it, and so does its chain: no portals, the arrow from the gap
     /// into the row after its cues and on the floating copy, as for a closed group.
     #[gpui_kit::test]
@@ -2338,6 +2424,38 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    /// A scene marker dragged between two chained cues carries their chain across its gap as it would in its place,
+    /// and the cues it left are joined by a whole arrow again.
+    #[gpui_kit::test]
+    fn a_dragged_scene_marker_carries_the_chain_where_it_is_shown(cx: &mut TestAppContext) {
+        let mut cues = vec![cue("1", "One"), scene("Act"), cue("2", "Two"), cue("3", "Three")];
+        cues[0].advance.start_next = true;
+        cues[2].advance.start_next = true;
+        let (_store, window, _rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let has = |window: &mut Window, i: usize, id: &'static str| {
+                window.within(("cue", i)).try_find(id).is_some()
+            };
+            assert!(has(window, 1, "chain-through") && has(window, 0, "chain-to-scene"));
+            assert!(has(window, 3, "chain-label"), "2 into 3");
+            // Down past the middle of the row below: shown 1, 2, Act, 3.
+            let from = handle_of(window, 1);
+            let to = from + point(px(0.0), px(CUE_ROW * 0.75));
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            window.render_frame(cx);
+            let at = |window: &mut Window, i: usize| window.find(("cue", i)).bounds().top();
+            assert!(at(window, 2) < at(window, 1) && at(window, 1) < at(window, 3), "the gap moved down");
+            assert!(has(window, 1, "chain-through"), "2's chain across the gap");
+            assert!(has(window, 2, "chain-to-scene") && !has(window, 0, "chain-to-scene"));
+            assert!(has(window, 2, "chain-label"), "1 into 2, a whole arrow");
+            assert!(!has(window, 3, "chain-label"), "2's chain goes into the marker");
+            window.pointer_up(to, MouseButton::Left, cx);
+        })
+        .unwrap();
     }
 
     /// The selected cues move together, the others hidden while they do, the gap showing their count; a group is
