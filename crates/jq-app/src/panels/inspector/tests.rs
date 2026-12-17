@@ -327,14 +327,14 @@ fn show_mode_says_locked(cx: &mut TestAppContext) {
     assert!(body(window, cx).read_with(cx, |body, _| body.edit.locked()));
 }
 
-/// A group's cues are listed; the label sits beside its control, or on top of it in a narrow panel.
+/// The label sits beside its control, or on top of it in a narrow panel.
 #[gpui_kit::test]
 fn rows_put_the_label_on_top_when_narrow(cx: &mut TestAppContext) {
     let group = Cue::new(CueKind::Group(GroupCue { cues: vec![wait("1.1")], ..GroupCue::default() }));
     let id = group.id;
     let (window, store, _rx) = harness(vec![group], |_| {}, cx);
     select(&store, &[id], cx);
-    let name = t!("control_main.cues");
+    let name = t!("type.start");
     let label_id = ElementId::Name(format!("field-label-{name}").into());
     let control_id = ElementId::Name(format!("field-control-{name}").into());
     let layout = |cx: &mut TestAppContext, width: f32| {
@@ -343,7 +343,6 @@ fn rows_put_the_label_on_top_when_narrow(cx: &mut TestAppContext) {
             // The first frame measures the width, the second lays out by it.
             window.render_frame(cx);
             window.render_frame(cx);
-            assert!(window.try_find("edit-group").is_some());
             (window.find(label_id.clone()).bounds(), window.find(control_id.clone()).bounds())
         })
         .unwrap()
@@ -608,12 +607,12 @@ fn the_main_tab_arranges_each_kind(cx: &mut TestAppContext) {
         assert!(window.try_find("select-output").is_some());
     })
     .unwrap();
-    // A group: its start mode and its cues.
+    // A group: its start mode (its cues are shown in the list).
     select(&store, &ids[4..], cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(row(t!("type.start"))).is_some());
-        assert!(window.try_find("edit-group").is_some());
+        assert!(window.try_find("edit-group").is_none());
     })
     .unwrap();
 }

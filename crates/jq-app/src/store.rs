@@ -1,6 +1,7 @@
 //! The UI's copy of what the backend last sent, shared by all views: the open show and the runtime state, replaced
 //! by every event (the UI holds no show state of its own), and the layout of the current mode, read from the
-//! settings. Besides, the window's own view state that several regions share: the cue list's selection. Views
+//! settings. Besides, the window's own view state that several regions share: the cue list's selection and which groups
+//! it shows open. Views
 //! observe it; requests go to the show thread through [`Store::act`], edits through [`Store::edit`].
 
 use gpui_kit::{App, Context, Entity, EventEmitter, Task};
@@ -13,7 +14,9 @@ use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
 use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
-use jq_show::CueId;
+use std::collections::HashSet;
+
+use jq_show::{CueId, CueKind};
 
 use crate::board::Pick;
 use crate::bridge::Inbox;
@@ -21,7 +24,7 @@ use crate::dialogs::DialogKind;
 use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::question::Ask;
 use crate::layout::{self, Layout, Mode};
-use crate::model::{RunState, ShowModel};
+use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::{Shelf, WARNING_TIME};
 use crate::selection::{Move, Selection, selection_follows};
 use crate::shows::Leaving;
@@ -54,6 +57,10 @@ pub struct Store {
     failures: (async_channel::Sender<Error>, async_channel::Receiver<Error>),
     /// The cue list's selection (view state of this window).
     pub selection: Selection,
+    /// The groups the cue list shows open, their cues under them (view state of this window; groups start closed).
+    pub open_groups: HashSet<CueId>,
+    /// Counts the changes of `open_groups`, so the list knows when its rows change.
+    pub open_revision: u64,
     /// What is selected on the soundboard (edit mode); while something is, the list's selection is not the one the
     /// inspector and the keys go by.
     pub board: Option<Pick>,
@@ -139,6 +146,8 @@ impl Store {
             registry: None,
             failures: async_channel::unbounded(),
             selection: Selection::default(),
+            open_groups: HashSet::new(),
+            open_revision: 0,
             board: None,
             after_edit: Vec::new(),
             asked: Vec::new(),
@@ -257,9 +266,123 @@ impl Store {
         self.show.as_ref().map_or_else(SelectionMode::default, |show| show.view.settings.selection_mode)
     }
 
-    /// The selected cues of the main list, in list order.
+    /// The selected cues of the main list and its groups, in show order (a group before its cues).
     pub fn selected(&self) -> Vec<CueId> {
-        self.show.as_ref().map_or_else(Vec::new, |show| self.selection.ids(show.cues()))
+        self.show.as_ref().map_or_else(Vec::new, |show| self.selection.ids(&show.tree()))
+    }
+
+    /// [`Store::selected`] without the cues inside a selected group, which go with it (copying, deleting).
+    pub fn selected_outer(&self) -> Vec<CueId> {
+        let selected = self.selected();
+        let Some(show) = self.show.as_ref() else {
+            return selected;
+        };
+        let inner: HashSet<CueId> = selected
+            .iter()
+            .filter_map(|&id| show.cue(id))
+            .filter(|cue| matches!(cue.kind, CueKind::Group(_)))
+            .flat_map(jq_show::Cue::descendants)
+            .collect();
+        selected.into_iter().filter(|id| !inner.contains(id)).collect()
+    }
+
+    /// The cue list's rows: the main list with the cues of the open groups under them.
+    pub fn rows(&self) -> Vec<ListRow<'_>> {
+        self.show.as_ref().map_or_else(Vec::new, |show| show.rows(&self.open_groups))
+    }
+
+    /// The cues of the cue list's rows, in order.
+    fn shown_cues(&self) -> Vec<&jq_show::Cue> {
+        self.rows().into_iter().map(|row| row.cue).collect()
+    }
+
+    /// Whether the list shows the group `id` open.
+    pub fn is_open(&self, id: CueId) -> bool {
+        self.open_groups.contains(&id)
+    }
+
+    /// Opens or closes the group `id` in the cue list. Closed, the selected cues inside it give way to the group.
+    pub fn set_open(&mut self, id: CueId, open: bool, cx: &mut Context<Self>) {
+        let is_group = self
+            .show
+            .as_ref()
+            .and_then(|show| show.cue(id))
+            .is_some_and(|cue| matches!(cue.kind, CueKind::Group(_)));
+        if !is_group || self.is_open(id) == open {
+            return;
+        }
+        if open {
+            self.open_groups.insert(id);
+        } else {
+            self.open_groups.remove(&id);
+            let inside = self.show.as_ref().and_then(|show| show.cue(id)).map(jq_show::Cue::descendants);
+            if let Some(inside) = inside {
+                let swap = |each: CueId| if inside.contains(&each) { id } else { each };
+                let selected = self.selection.selected.map(swap);
+                let mut marked: Vec<CueId> = Vec::new();
+                for each in self.selected().into_iter().map(swap) {
+                    if Some(each) != selected && !marked.contains(&each) {
+                        marked.push(each);
+                    }
+                }
+                if selected != self.selection.selected || marked != self.selection.marked {
+                    self.selection = Selection { selected, marked, range_end: None };
+                }
+            }
+        }
+        self.open_revision += 1;
+        cx.notify();
+    }
+
+    /// Left and Right: opens the selected group in the list (`open`), or closes it, or else the group around the
+    /// selected cue, which then takes the selection. The selected row stays in view.
+    pub fn open_selected(&mut self, open: bool, cx: &mut Context<Self>) {
+        let Some(selected) = self.selection.selected.filter(|_| self.board.is_none()) else {
+            return;
+        };
+        let Some(show) = self.show.as_ref().filter(|show| show.top_of(selected).is_some()) else {
+            return;
+        };
+        let is_group = show.cue(selected).is_some_and(|cue| matches!(cue.kind, CueKind::Group(_)));
+        let group = match (open, is_group) {
+            (true, true) => Some(selected),
+            (true, false) => None,
+            (false, true) if self.is_open(selected) => Some(selected),
+            (false, _) => show.view.show.parent(selected).map(|parent| parent.id),
+        };
+        if let Some(group) = group {
+            self.set_open(group, open, cx);
+        }
+        if let Some(shown) = self.selection.selected {
+            cx.emit(StoreEvent::Reveal(shown, Scroll::Instant));
+        }
+    }
+
+    /// Opens every group around the cue `id`, so the list has a row for it.
+    pub fn open_around(&mut self, id: CueId, cx: &mut Context<Self>) {
+        let around = self.show.as_ref().map(|show| show.groups_around(id)).unwrap_or_default();
+        for group in around {
+            self.set_open(group, true, cx);
+        }
+    }
+
+    /// Moves the playhead to the cue `id`, or for a cue inside a group to the cue of the main list that holds it.
+    pub fn set_playhead(&self, id: CueId) {
+        let top = self.show.as_ref().and_then(|show| show.top_of(id)).unwrap_or(id);
+        self.act(Action::SetPlayhead(top));
+    }
+
+    /// What selecting does to the playhead: nothing for a cue inside a group, where the playhead never stands (its
+    /// group would take the selection back, were it to follow the playhead).
+    fn playhead_at(&self, action: Option<Action>) -> Option<Action> {
+        match action {
+            Some(Action::SetPlayhead(id))
+                if self.show.as_ref().is_some_and(|show| show.position(id).is_none()) =>
+            {
+                None
+            }
+            other => other,
+        }
     }
 
     fn send_action(&self, action: Option<Action>) {
@@ -272,7 +395,7 @@ impl Store {
     pub fn select(&mut self, id: Option<CueId>, cx: &mut Context<Self>) {
         self.board = None;
         let action = self.selection.select(id, self.selection_mode(), self.state.playhead);
-        self.send_action(action);
+        self.send_action(self.playhead_at(action));
         cx.notify();
     }
 
@@ -294,19 +417,25 @@ impl Store {
     pub fn extend_selection(&mut self, to: CueId, cx: &mut Context<Self>) {
         self.board = None;
         let mode = self.selection_mode();
-        let Some(show) = self.show.as_ref() else {
+        if self.show.is_none() {
             return;
-        };
-        let action = self.selection.extend(to, show.cues(), mode, self.state.playhead);
-        self.send_action(action);
+        }
+        let rows = self.shown_cues();
+        let mut selection = self.selection.clone();
+        let action = selection.extend(to, &rows, mode, self.state.playhead);
+        self.selection = selection;
+        self.send_action(self.playhead_at(action));
         cx.notify();
     }
 
     /// Selects a scene marker with its cues.
     pub fn select_scene(&mut self, id: CueId, cx: &mut Context<Self>) {
         self.board = None;
-        if let Some(show) = self.show.as_ref() {
-            self.selection.select_scene(id, show.cues());
+        if self.show.is_some() {
+            let rows = self.shown_cues();
+            let mut selection = self.selection.clone();
+            selection.select_scene(id, &rows);
+            self.selection = selection;
             cx.notify();
         }
     }
@@ -315,28 +444,87 @@ impl Store {
     pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
         self.board = None;
         let mode = self.selection_mode();
+        let following = !extend && selection_follows(mode);
+        if following
+            && let Move::By(by) = to
+            && let Some((id, main)) = self.step_through_groups(by)
+        {
+            // Only the selection goes inside a group; back in the main list the playhead takes it along again.
+            self.selection.select(Some(id), SelectionMode::Separate, None);
+            if main && self.state.playhead != Some(id) {
+                self.act(Action::SetPlayhead(id));
+            }
+            cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
+            cx.notify();
+            return;
+        }
         let Some(show) = self.show.as_ref() else {
             return;
         };
-        let (action, reveal) = self.selection.move_by(to, extend, show.cues(), mode, self.state.playhead);
-        self.send_action(action);
+        // Moving the playhead, the keys go through the main list: the playhead is never inside a group.
+        let rows: Vec<&jq_show::Cue> =
+            if following { show.cues().iter().collect() } else { self.shown_cues() };
+        let mut selection = self.selection.clone();
+        if following {
+            // From a cue inside a group, as from the group.
+            selection.selected = selection.selected.map(|id| show.top_of(id).unwrap_or(id));
+        }
+        let (action, reveal) = selection.move_by(to, extend, &rows, mode, self.state.playhead);
+        self.selection = selection;
+        self.send_action(self.playhead_at(action));
         if let Some(id) = reveal {
             cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
         }
         cx.notify();
     }
 
-    /// The "Go to" field: whether there is a cue with the number.
+    /// Up and Down while the selection follows the playhead and a group shows its cues: the step through the rows as
+    /// shown (over scene markers), from the selected cue, and whether it lands in the main list. `None` with no group
+    /// open, or nothing selected among the rows: the keys then move the playhead through the main list.
+    fn step_through_groups(&self, by: i32) -> Option<(CueId, bool)> {
+        let show = self.show.as_ref().filter(|_| !self.open_groups.is_empty())?;
+        let rows = self.shown_cues();
+        let from = self.selection.selected.or(self.state.playhead)?;
+        let at = rows.iter().position(|cue| cue.id == from)?;
+        let step = if by < 0 { -1 } else { 1 };
+        let playable = |i: i64| {
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| rows.get(i).copied())
+                .filter(|cue| !matches!(cue.kind, CueKind::Scene(_)))
+        };
+        let mut i = (at as i64 + i64::from(by)).clamp(0, rows.len() as i64 - 1);
+        while (0..rows.len() as i64).contains(&i) && playable(i).is_none() {
+            i += step;
+        }
+        // Past the end over scene markers: where it was.
+        let cue = playable(i).unwrap_or(rows[at]);
+        Some((cue.id, show.position(cue.id).is_some()))
+    }
+
+    /// The "Go to" field: whether there is a cue with the number (of the main list or a group).
     pub fn goto_cue(&mut self, number: &str, cx: &mut Context<Self>) -> bool {
         let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
             return false;
         };
-        let Some((action, id)) = self.selection.goto(number, show.cues(), mode, self.state.playhead) else {
+        // Also a cue inside a group: the groups around it open.
+        let tree = show.tree();
+        let mut selection = self.selection.clone();
+        let Some((action, id)) = selection.goto(number, &tree, mode, self.state.playhead) else {
             return false;
         };
+        self.selection = selection;
         self.board = None;
+        // Following the selection, the playhead goes to the group that holds the cue.
+        let action = match action {
+            Some(Action::SetPlayhead(id)) => Some(Action::SetPlayhead(show.top_of(id).unwrap_or(id))),
+            other => other,
+        };
         self.send_action(action);
+        if !selection_follows(mode) {
+            self.open_around(id, cx);
+        }
         cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
         cx.notify();
         true
@@ -519,7 +707,12 @@ impl Store {
             self.after_edit.clear();
             return;
         };
-        self.selection.prune(show.cues());
+        self.selection.prune(&show.tree());
+        let before = self.open_groups.len();
+        self.open_groups.retain(|&id| show.cue(id).is_some_and(|cue| matches!(cue.kind, CueKind::Group(_))));
+        if self.open_groups.len() != before {
+            self.open_revision += 1;
+        }
         if selection_follows(self.selection_mode()) && !following {
             self.selection.select(self.state.playhead, SelectionMode::Separate, None);
         }

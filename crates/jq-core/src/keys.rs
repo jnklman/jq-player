@@ -130,11 +130,14 @@ pub fn default_keys() -> Vec<KeyBinding> {
 /// Letters that with Ctrl are the app's own commands (save, open, undo,
 /// clipboard, the settings' search …), by the letter on the key, whatever its position.
 const FIXED_CTRL_LETTERS: [&str; 10] = ["s", "n", "o", "z", "y", "c", "x", "v", "a", "f"];
-/// Panic and the keys of the list, of focus and of the context menu, with or without Shift.
-const FIXED_CODES: [&str; 10] = [
+/// Panic and the keys of the list (Left and Right open and close groups), of focus and of the context menu, with or
+/// without Shift.
+const FIXED_CODES: [&str; 12] = [
     PANIC_KEY,
     "ArrowUp",
     "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
     "Home",
     "End",
     "Delete",
@@ -250,6 +253,8 @@ mod tests {
         assert!(check_keys(&[go(Chord::new("KeyB", "b").ctrl())]).is_ok());
         assert!(check_keys(&[go(Chord::new("ArrowUp", ""))]).is_err());
         assert!(check_keys(&[go(Chord::new("ArrowUp", "").ctrl())]).is_ok());
+        assert!(check_keys(&[go(Chord::new("ArrowLeft", ""))]).is_err(), "Left closes a group");
+        assert!(check_keys(&[go(Chord::new("ArrowRight", "").ctrl())]).is_ok());
         let panic = |chord: Chord| KeyBinding { chord, action: ControlAction::Panic };
         assert!(check_keys(&[panic(Chord::new(PANIC_KEY, "Escape"))]).is_err(), "Esc is panic anyway");
         assert!(check_keys(&[panic(Chord::new(PANIC_KEY, "").shift())]).is_err());

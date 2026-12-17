@@ -7,7 +7,7 @@
 //! cues with media, "other cues on start" ([`super::others_group`]).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, FontWeight, Window, div, rgb};
+use gpui_kit::{App, Entity, FontWeight, Window, div};
 use jq_show::{Cue, CueKind};
 
 use super::control_main::control_main;
@@ -27,8 +27,8 @@ use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::options::output_choices;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{hint, outline, outline_content};
+use crate::theme::{StyleExt, radius, space, text};
+use crate::widgets::{outline, outline_content};
 
 /// The output of a sound or playlist cue.
 pub(super) fn output(cue: &Cue) -> Option<String> {
@@ -133,7 +133,8 @@ pub fn main_tab(
     groups
 }
 
-/// A group's start mode and, for one group, its cues; the cues are edited in the group dialog.
+/// A group's start mode and, for a soundboard button's own group, the button that opens its dialog (a group of the
+/// cue list, or one inside another group, shows its cues where it is).
 fn group_fields(
     edit: &CueEdit,
     rows: &Rows,
@@ -142,47 +143,27 @@ fn group_fields(
     cx: &mut App,
 ) -> FieldGroup {
     let group = FieldGroup::new(t!("inspector.tab.group")).rows(effect_rows(edit, rows, window, cx));
-    let Some(CueKind::Group(inner)) = edit.single().map(|cue| &cue.kind) else {
+    let Some((id, CueKind::Group(inner))) = edit.single().map(|cue| (cue.id, &cue.kind)) else {
         return group;
     };
-    // One per line, 13 px in `fg_2`.
-    let list = if inner.cues.is_empty() {
-        div().pt(space(1.5)).child(hint(t!("group_fields.empty")))
-    } else {
-        div()
-            .flex()
-            .flex_col()
-            .gap(space(0.5))
-            .pt(space(1.5))
-            .text(text::arbitrary(13.0))
-            .text_color(rgb(color::FG_2))
-            .children(inner.cues.iter().map(|child| {
-                div()
-                    .flex()
-                    .min_w_0()
-                    .gap(gpui_kit::px(4.0))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(font::MONO)
-                            .text_color(rgb(color::PRIMARY))
-                            .child(child.number.clone()),
-                    )
-                    .child(div().min_w_0().truncate().child(child.title.clone()))
-            }))
-    };
-    let (store, id) = (store.clone(), edit.single().map(|cue| cue.id));
+    // Only a button's own group: one in the list or inside another group shows its cues where it is.
+    let own = store
+        .read(cx)
+        .show
+        .as_ref()
+        .is_some_and(|show| show.top_of(id).is_none() && show.view.show.parent(id).is_none());
+    if !own {
+        return group;
+    }
+    let label = t!("group_fields.edit", count = inner.cues.len());
+    let store = store.clone();
     let edit_group = outline("edit-group", !rows.locked)
-        .on_click(move |_, _, cx| {
-            if let Some(id) = id {
-                store.update(cx, |store, cx| store.open_dialog(DialogKind::Group(id), cx));
-            }
-        })
-        .accessibility_label(t!("group_fields.edit", count = inner.cues.len()))
+        .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_dialog(DialogKind::Group(id), cx)))
+        .accessibility_label(label.clone())
         .min_h(space(7.0))
         .px(space(2.5))
         .rounded(radius::MD)
         .font_weight(FontWeight::NORMAL)
-        .child(outline_content().text(text::XS).child(t!("group_fields.edit", count = inner.cues.len())));
-    group.row(FieldRow::new(t!("control_main.cues")).child(list).child(div().flex().child(edit_group)))
+        .child(outline_content().text(text::XS).child(label));
+    group.row(FieldRow::new(t!("control_main.cues")).child(div().flex().child(edit_group)))
 }

@@ -435,12 +435,12 @@ impl BoardBody {
         let store = self.store.clone();
         let more =
             outline("board-add-more", !self.locked)
-                .accessibility_label(t!("group.add_more"))
-                .child(outline_content().child(t!("group.add_more")).child(
+                .accessibility_label(t!("toolbar.more"))
+                .child(labelled(Icon::Plus, t!("toolbar.more")).child(
                     div().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(Icon::CaretDown, px(14.0))),
                 ))
                 .menu(Anchor::TopLeft, move |menu, _, cx| {
-                    menu::add_entries(menu.accessibility_label(t!("group.add_more")), &store, at, cx)
+                    menu::add_entries(menu.accessibility_label(t!("toolbar.more")), &store, at, cx)
                 });
         let add = div().flex().flex_wrap().gap(space(1.5)).child(sound).child(placeholder).child(more);
         let choices = self

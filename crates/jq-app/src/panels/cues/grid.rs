@@ -51,6 +51,12 @@ impl Col {
         }
     }
 
+    /// Where the column starts in a row (from its left edge).
+    pub fn left(self) -> f32 {
+        let before = &Col::ALL[..self.index()];
+        LEFT + before.iter().map(|col| col.width().unwrap_or(0.0)).sum::<f32>() + GAP * before.len() as f32
+    }
+
     pub fn index(self) -> usize {
         Col::ALL.iter().position(|&col| col == self).unwrap_or_default()
     }

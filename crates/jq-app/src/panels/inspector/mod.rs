@@ -72,7 +72,8 @@ pub struct Inspector {
     key: String,
     /// The body that went last frame, until its fields have committed.
     retired: Option<AnyEntity>,
-    /// The tab chosen last, shared by every body of every inspector.
+    /// The tab chosen last, shared by every body of the inspectors that follow the selection, or of those pinned to a
+    /// cue (the group dialog's): the two choose theirs apart.
     remembered: Rc<Cell<InspectorTab>>,
     /// The one cue it shows (the group dialog's), instead of following the selection.
     pinned: Option<CueId>,
@@ -80,8 +81,10 @@ pub struct Inspector {
 }
 
 thread_local! {
-    /// The tab chosen last, for every inspector of the UI thread.
+    /// The tab chosen last, for the inspectors of the UI thread that follow the selection.
     static REMEMBERED: Rc<Cell<InspectorTab>> = Rc::new(Cell::new(InspectorTab::default()));
+    /// The same for the pinned ones.
+    static REMEMBERED_PINNED: Rc<Cell<InspectorTab>> = Rc::new(Cell::new(InspectorTab::default()));
 }
 
 impl Inspector {
@@ -108,7 +111,11 @@ impl Inspector {
             board: None,
             key: String::new(),
             retired: None,
-            remembered: REMEMBERED.with(Rc::clone),
+            remembered: if pinned.is_some() {
+                REMEMBERED_PINNED.with(Rc::clone)
+            } else {
+                REMEMBERED.with(Rc::clone)
+            },
             pinned,
             _subscription: subscription,
         };

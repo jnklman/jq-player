@@ -291,6 +291,92 @@ impl Editor {
         true
     }
 
+    /// Moves cues of the main list or of groups (also a soundboard button's
+    /// own group and the groups inside it) as a block into the main list
+    /// (`group` `None`) or the group `group`, at `to` among the cues that stay
+    /// there; cues of other lists leave theirs. A button's own cue stays its
+    /// button's. They keep their
+    /// order in the show; a cue inside a group that moves goes with its group.
+    /// Scene markers go into no group, a group not into itself, and groups
+    /// nest at most [`MAX_GROUP_DEPTH`](crate::MAX_GROUP_DEPTH) deep. Returns
+    /// whether anything moved.
+    pub fn move_into(&mut self, ids: &[CueId], group: Option<CueId>, to: usize) -> Result<bool, ShowError> {
+        fn walk<'a>(cues: &'a [Cue], ids: &[CueId], out: &mut Vec<&'a Cue>) {
+            for c in cues {
+                if ids.contains(&c.id) {
+                    out.push(c);
+                } else if let CueKind::Group(g) = &c.kind {
+                    walk(&g.cues, ids, out);
+                }
+            }
+        }
+        /// The lists cues move between: the main list and the lists of the buttons' own groups.
+        fn lists(show: &Show) -> impl Iterator<Item = &[Cue]> {
+            let own = show.board_cues().filter_map(|c| match &c.kind {
+                CueKind::Group(g) => Some(g.cues.as_slice()),
+                _ => None,
+            });
+            std::iter::once(show.cues.as_slice()).chain(own)
+        }
+        let mut moving = Vec::new();
+        for list in lists(&self.show) {
+            walk(list, ids, &mut moving);
+        }
+        if moving.is_empty() {
+            return Ok(false);
+        }
+        if let Some(group) = group {
+            let inside_moving = moving.iter().any(|c| c.id == group || c.descendants().contains(&group));
+            let is_group = matches!(self.show.cue(group).map(|c| &c.kind), Some(CueKind::Group(_)));
+            if !is_group || inside_moving {
+                return Err(ShowError::CueNotFound);
+            }
+            if moving.iter().any(|c| c.is_scene()) {
+                return Err(ShowError::GroupNotScenes);
+            }
+            if !self.show.fits_in(Some(group), moving.iter().copied()) {
+                return Err(ShowError::GroupNotNested);
+            }
+        }
+        let moving: Vec<CueId> = moving.iter().map(|c| c.id).collect();
+        fn take(cues: &mut Vec<Cue>, ids: &[CueId], out: &mut Vec<Cue>) {
+            let (gone, rest): (Vec<Cue>, Vec<Cue>) =
+                std::mem::take(cues).into_iter().partition(|c| ids.contains(&c.id));
+            *cues = rest;
+            out.extend(gone);
+            for c in cues.iter_mut() {
+                if let CueKind::Group(g) = &mut c.kind {
+                    take(&mut g.cues, ids, out);
+                }
+            }
+        }
+        self.change(|s| {
+            let mut taken = Vec::new();
+            take(&mut s.cues, &moving, &mut taken);
+            // The buttons' own cues, after the main list's.
+            let main = s.cues.len();
+            for own in s.roots_mut().skip(main) {
+                if let CueKind::Group(g) = &mut own.kind {
+                    take(&mut g.cues, &moving, &mut taken);
+                }
+            }
+            // In the show's order, whichever list each came from.
+            taken.sort_by_key(|c| moving.iter().position(|id| *id == c.id));
+            let list = match group {
+                None => Some(&mut s.cues),
+                Some(group) => match s.cue_mut(group).map(|c| &mut c.kind) {
+                    Some(CueKind::Group(g)) => Some(&mut g.cues),
+                    _ => None,
+                },
+            };
+            if let Some(list) = list {
+                let at = to.min(list.len());
+                list.splice(at..at, taken);
+            }
+        });
+        Ok(true)
+    }
+
     /// Dissolves groups: each one's cues take its place in its list, and it
     /// plays as before as far as possible. The group's advance and pre-wait
     /// go to its cues (an all-at-once group's cues chain at their start; the
@@ -315,9 +401,10 @@ impl Editor {
         })
     }
 
-    /// Puts cues of the main list into a new group in sequence, at the place
-    /// of the first, in list order; the reverse of [`Editor::ungroup`].
-    /// Groups don't nest, so neither groups nor cues inside one are taken. It
+    /// Puts cues of one list (the main list or a group's) into a new group in
+    /// sequence, at the place of the first, in list order; the reverse of
+    /// [`Editor::ungroup`]. Groups nest at most
+    /// [`MAX_GROUP_DEPTH`](crate::MAX_GROUP_DEPTH) deep. It
     /// plays as before: the group continues like the last cue and takes the
     /// first one's hotkey, MIDI trigger and passes (the others' are dropped,
     /// inside a group they would do nothing), and its second trigger with the
@@ -330,7 +417,15 @@ impl Editor {
         if ids.is_empty() {
             return Err(ShowError::NothingSelected);
         }
-        let list = &self.show.cues;
+        // The list of the first cue: the main list or a group's (not a button's own cue, which is in none).
+        let parent = self.show.parent(ids[0]).map(|group| group.id);
+        let (list, prefix) = match parent.and_then(|group| self.show.cue(group)) {
+            None if self.show.index_of(ids[0]).is_some() => (&self.show.cues, String::new()),
+            Some(Cue { kind: CueKind::Group(g), number, .. }) => {
+                (&g.cues, if number.is_empty() { String::new() } else { format!("{number}.") })
+            }
+            _ => return Err(ShowError::GroupMainOnly),
+        };
         if ids.iter().any(|id| !list.iter().any(|c| c.id == *id)) {
             return Err(ShowError::GroupMainOnly);
         }
@@ -338,14 +433,15 @@ impl Editor {
         if picked().any(Cue::is_scene) {
             return Err(ShowError::GroupNotScenes);
         }
-        if picked().any(|c| matches!(c.kind, CueKind::Group(_))) {
+        let around = parent.map_or(0, |group| self.show.groups_around(group) + 1);
+        if around + 1 + picked().map(Cue::group_levels).max().unwrap_or(0) > crate::MAX_GROUP_DEPTH {
             return Err(ShowError::GroupNotNested);
         }
         let at = list.iter().take_while(|c| !ids.contains(&c.id)).count();
         let number = picked().any(|c| !c.number.is_empty()).then(|| {
             let taken = self.show.all().into_iter().map(|c| c.number.as_str()).collect();
             // Before the first cue, which keeps its number.
-            new_numbers(list, "", at, 1, &taken, self.show.numbering).remove(0)
+            new_numbers(list, &prefix, at, 1, &taken, self.show.numbering).remove(0)
         });
         // What control cues acting on the entry before them hit now.
         let previous: Vec<(CueId, CueId)> = list
@@ -359,7 +455,13 @@ impl Editor {
         group.number = number.unwrap_or_default();
         let id = group.id;
         self.change(|s| {
-            let list = &mut s.cues;
+            let list = match parent {
+                None => &mut s.cues,
+                Some(parent) => match s.cue_mut(parent).map(|c| &mut c.kind) {
+                    Some(CueKind::Group(g)) => &mut g.cues,
+                    _ => return,
+                },
+            };
             let (mut cues, rest): (Vec<Cue>, Vec<Cue>) =
                 std::mem::take(list).into_iter().partition(|c| ids.contains(&c.id));
             *list = rest;
@@ -761,6 +863,69 @@ mod tests {
     }
 
     #[test]
+    fn cues_move_into_a_group_and_out_again() {
+        let mut e = Editor::new(Show::default());
+        let mut g = group(GroupMode::Sequence);
+        g.title = "G".into();
+        let CueKind::Group(inner) = &mut g.kind else { panic!() };
+        inner.cues = vec![sound("x"), sound("y")];
+        let (x, y) = (inner.cues[0].id, inner.cues[1].id);
+        let a = e.insert(0, sound("a"));
+        let g = e.insert(1, g);
+        let b = e.insert(2, sound("b"));
+        let scene = e.insert(3, Cue::new(CueKind::Scene(Default::default())));
+
+        // Out of the group and in from the main list at once, in show order.
+        assert_eq!(e.move_into(&[b, a], Some(g), 1), Ok(true));
+        assert_eq!(titles(&e), ["G", ""]);
+        assert_eq!(children(&e, g), ["x", "a", "b", "y"]);
+        assert_eq!(e.move_into(&[y, x], None, 0), Ok(true));
+        assert_eq!(titles(&e), ["x", "y", "G", ""]);
+        assert_eq!(children(&e, g), ["a", "b"]);
+        assert!(e.undo());
+        assert_eq!(children(&e, g), ["x", "a", "b", "y"]);
+
+        // A cue goes with its group; scene markers go into no group.
+        assert_eq!(e.move_into(&[x, g], None, 9), Ok(true));
+        assert_eq!(titles(&e), ["", "G"]);
+        let revision = e.revision();
+        assert_eq!(e.move_into(&[scene], Some(g), 0), Err(ShowError::GroupNotScenes));
+        assert_eq!(e.move_into(&[g], Some(g), 0), Err(ShowError::CueNotFound));
+        assert_eq!(e.move_into(&[a], Some(b), 0), Err(ShowError::CueNotFound), "no group");
+        assert_eq!(e.move_into(&[], None, 0), Ok(false));
+        assert_eq!(e.revision(), revision, "nothing changed");
+
+        // Into a button's own group and out of it.
+        let mut own = group(GroupMode::Sequence);
+        let CueKind::Group(inner) = &mut own.kind else { panic!() };
+        inner.cues = vec![sound("z")];
+        let (own_id, z) = (own.id, inner.cues[0].id);
+        e.change(|s| {
+            s.soundboard = vec![crate::BoardPage::new("P".into())];
+            s.soundboard[0].buttons.push(crate::BoardButton::own(crate::Cell::new(0, 0), own));
+        });
+        assert_eq!(e.move_into(&[a], Some(own_id), 1), Ok(true));
+        assert_eq!(children(&e, own_id), ["z", "a"]);
+        assert_eq!(e.move_into(&[z], None, 0), Ok(true));
+        assert_eq!(children(&e, own_id), ["a"]);
+        assert_eq!(e.move_into(&[own_id], None, 0), Ok(false), "a button's own cue stays");
+
+        // Groups go into groups, three deep at most.
+        let outer = e.insert(0, group(GroupMode::Sequence));
+        let middle = e.insert(0, group(GroupMode::Sequence));
+        assert_eq!(e.move_into(&[g], Some(middle), 0), Ok(true));
+        assert_eq!(e.move_into(&[middle], Some(outer), 0), Ok(true));
+        assert_eq!(e.show().groups_around(g), 2);
+        let fourth = e.show().cue(g).unwrap().clone();
+        assert!(!e.show().fits_in(Some(g), [&fourth]));
+        let extra = e.insert(0, group(GroupMode::Sequence));
+        let revision = e.revision();
+        assert_eq!(e.move_into(&[extra], Some(g), 0), Err(ShowError::GroupNotNested));
+        assert_eq!(e.move_into(&[outer], Some(extra), 0), Err(ShowError::GroupNotNested));
+        assert_eq!(e.revision(), revision, "nothing changed");
+    }
+
+    #[test]
     fn groups_hold_cues_that_are_edited_in_place() {
         let mut e = Editor::new(Show::default());
         let g = e.insert(0, group(GroupMode::Sequence));
@@ -894,11 +1059,20 @@ mod tests {
         );
         assert_eq!(cue(fade_d).kind.targets(), Some(&Targets::Cues(vec![d])), "not the whole group");
 
-        // Groups don't nest.
+        // The cues grouped are of one list; groups nest, three deep at most.
         let revision = e.revision();
-        assert_eq!(e.group(&[b]), Err(ShowError::GroupMainOnly));
-        assert_eq!(e.group(&[a, g]), Err(ShowError::GroupNotNested));
+        assert_eq!(e.group(&[a, b]), Err(ShowError::GroupMainOnly), "of two lists");
         assert_eq!(e.revision(), revision, "nothing changed");
+        let inner = e.group(&[b]).unwrap();
+        assert_eq!(e.show().parent(inner).map(|c| c.id), Some(g));
+        let innermost = e.group(&[b]).unwrap();
+        assert_eq!(e.show().groups_around(b), 3);
+        let revision = e.revision();
+        assert_eq!(e.group(&[b]), Err(ShowError::GroupNotNested), "a fourth level");
+        assert_eq!(e.group(&[a, g]), Err(ShowError::GroupNotNested), "a fourth level around");
+        assert_eq!(e.revision(), revision, "nothing changed");
+        e.ungroup(&[innermost, inner]);
+        assert_eq!(children(&e, g), ["b", "", "d"]);
 
         // Dissolving brings back what grouping took.
         e.ungroup(&[g]);

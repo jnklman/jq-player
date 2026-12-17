@@ -19,13 +19,34 @@ use crate::media::{import_audio, is_audio_file, pick_audio};
 use crate::model::ShowModel;
 use crate::store::{Scroll, Store, StoreEvent};
 
-/// The cues of `list` whose ids are not in `before`.
-fn added(before: &HashSet<CueId>, list: &[Cue]) -> Vec<CueId> {
-    list.iter().map(|cue| cue.id).filter(|id| !before.contains(id)).collect()
+/// The ids of the main list and its groups.
+fn list_ids(store: &Store) -> HashSet<CueId> {
+    store.show.as_ref().map_or_else(HashSet::new, |show| show.tree().iter().map(|cue| cue.id).collect())
 }
 
-fn main_ids(store: &Store) -> HashSet<CueId> {
-    store.show.as_ref().map_or_else(HashSet::new, |show| show.cues().iter().map(|cue| cue.id).collect())
+/// The cues of the main list and its groups whose ids are not in `before`, in show order.
+fn added_to_list(before: &HashSet<CueId>, store: &Store) -> Vec<CueId> {
+    store.show.as_ref().map_or_else(Vec::new, |show| {
+        show.tree().iter().map(|cue| cue.id).filter(|id| !before.contains(id)).collect()
+    })
+}
+
+/// The cues of the list `group` holds (`None`: the main list).
+fn list_of(show: &ShowModel, group: Option<CueId>) -> &[Cue] {
+    match group {
+        None => show.cues(),
+        Some(group) => match show.cue(group).map(|cue| &cue.kind) {
+            Some(CueKind::Group(inner)) => &inner.cues,
+            _ => &[],
+        },
+    }
+}
+
+/// The group holding `id` (`None`: the main list) and where in it `id` is.
+fn place_of(show: &ShowModel, id: CueId) -> Option<(Option<CueId>, usize)> {
+    let parent = show.view.show.parent(id).map(|group| group.id);
+    let at = list_of(show, parent).iter().position(|cue| cue.id == id)?;
+    Some((parent, at))
 }
 
 /// Selects `ids` and shows the first.
@@ -41,7 +62,7 @@ pub fn copy(store: &mut Store, cx: &mut Context<Store>) {
     if store.board.is_some() {
         return board::copy(store, cx);
     }
-    let ids = store.selected();
+    let ids = store.selected_outer();
     if !ids.is_empty() {
         store.edit(EditOp::Copy { ids }, |_, _| {}, cx);
     }
@@ -52,21 +73,22 @@ pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     if store.board.is_some() {
         return board::remove(store, cut, cx);
     }
-    let ids = store.selected();
+    let ids = store.selected_outer();
     let Some(&first) = ids.first() else {
         return;
     };
-    let at = store.show.as_ref().and_then(|show| show.position(first));
+    let at = store.show.as_ref().and_then(|show| place_of(show, first));
     let op = if cut { EditOp::Cut { ids } } else { EditOp::Delete { ids } };
     store.edit(
         op,
         move |store, cx| {
-            let Some(at) = at else {
+            let Some((group, at)) = at else {
                 return;
             };
+            // The cue now in its place in the same list; the group, if it has none left.
             let next = store.show.as_ref().and_then(|show| {
-                let cues = show.cues();
-                cues.get(at.min(cues.len().saturating_sub(1))).map(|cue| cue.id)
+                let cues = list_of(show, group);
+                cues.get(at.min(cues.len().saturating_sub(1))).map(|cue| cue.id).or(group)
             });
             store.select(next, cx);
         },
@@ -86,18 +108,18 @@ pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
 
 /// Replaces the selected cues with the clipboard; `swap` puts the replaced ones on the clipboard.
 pub fn paste_over(store: &mut Store, swap: bool, cx: &mut Context<Store>) {
-    let ids = store.selected();
+    let ids = store.selected_outer();
     if !ids.is_empty() {
         paste_and_select(store, EditOp::PasteReplace { ids, swap }, cx);
     }
 }
 
 fn paste_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
-    let before = main_ids(store);
+    let before = list_ids(store);
     store.edit(
         op,
         move |store, cx| {
-            let pasted = store.show.as_ref().map_or_else(Vec::new, |show| added(&before, show.cues()));
+            let pasted = added_to_list(&before, store);
             select_and_reveal(store, &pasted, cx);
         },
         cx,
@@ -115,12 +137,13 @@ fn cue_after(list: &[Cue], id: CueId) -> Option<CueId> {
     })
 }
 
-/// Duplicates the selected cue; `linked`: the copy is an instance of it. A copy in the main list is selected.
+/// Duplicates the selected cue; `linked`: the copy is an instance of it. A copy in the list (or a group of it) is
+/// selected.
 pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     let Some(id) = store.selection.selected else {
         return;
     };
-    let in_main = store.show.as_ref().is_some_and(|show| show.position(id).is_some());
+    let in_main = store.show.as_ref().is_some_and(|show| show.top_of(id).is_some());
     store.edit(
         EditOp::Duplicate { id, linked },
         move |store, cx| {
@@ -221,7 +244,8 @@ pub fn renumber(store: &mut Store, cx: &mut Context<Store>) {
 }
 
 /// What grouping offers for the selection: a single group is dissolved, anything else grouped; disabled with nothing
-/// selected or a scene marker or group among several.
+/// selected, cues of more than one list, a scene marker among them or groups that would nest too deep
+/// ([`jq_show::MAX_GROUP_DEPTH`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grouping {
     pub ungroup: bool,
@@ -235,8 +259,17 @@ pub fn grouping(store: &Store) -> Grouping {
     {
         return Grouping { ungroup: true, enabled: true };
     }
-    let enabled = !picked.is_empty()
-        && picked.iter().all(|cue| !matches!(cue.kind, CueKind::Group(_) | CueKind::Scene(_)));
+    let Some((show, first)) = store.show.as_ref().zip(picked.first()) else {
+        return Grouping { ungroup: false, enabled: false };
+    };
+    // All of one list of the cue list: the main list or one group's.
+    let parent = |cue: &Cue| show.view.show.parent(cue.id).map(|group| group.id);
+    let one_list = picked.iter().all(|cue| show.top_of(cue.id).is_some() && parent(cue) == parent(first));
+    let around = parent(first).map_or(0, |group| show.view.show.groups_around(group) + 1);
+    let deep = around + 1 + picked.iter().map(|cue| cue.group_levels()).max().unwrap_or(0);
+    let enabled = one_list
+        && deep <= jq_show::MAX_GROUP_DEPTH
+        && !picked.iter().any(|cue| matches!(cue.kind, CueKind::Scene(_)));
     Grouping { ungroup: false, enabled }
 }
 
@@ -249,9 +282,9 @@ pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     let ids = store.selected();
     if ungroup {
         let groups: Vec<&Cue> = store.show.as_ref().map_or_else(Vec::new, |show| {
-            show.cues()
-                .iter()
-                .filter(|cue| ids.contains(&cue.id) && matches!(cue.kind, CueKind::Group(_)))
+            ids.iter()
+                .filter_map(|&id| show.cue(id))
+                .filter(|cue| matches!(cue.kind, CueKind::Group(_)))
                 .collect()
         });
         let freed: Vec<CueId> = groups
@@ -265,11 +298,11 @@ pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
         store.edit(EditOp::Ungroup { ids }, move |store, cx| select_and_reveal(store, &freed, cx), cx);
         return;
     }
-    let before = main_ids(store);
+    let before = list_ids(store);
     store.edit(
         EditOp::Group { ids },
         move |store, cx| {
-            let group = store.show.as_ref().and_then(|show| added(&before, show.cues()).first().copied());
+            let group = added_to_list(&before, store).first().copied();
             if let Some(group) = group {
                 store.select(Some(group), cx);
                 cx.emit(StoreEvent::Reveal(group, Scroll::Smooth));
@@ -300,8 +333,25 @@ pub fn add(store: &mut Store, what: Add, cx: &mut Context<Store>) {
     }
 }
 
+/// `place` in a group, for what goes only into the main list ([`can_add`]): after the cue of the main list that holds
+/// the group.
+fn main_place(store: &Store, what: Add, place: Place) -> Place {
+    let (Some(group), None) = (place.group, place.board) else {
+        return place;
+    };
+    if can_add(what, place) {
+        return place;
+    }
+    let show = store.show.as_ref();
+    match show.and_then(|show| show.position(show.top_of(group)?)) {
+        Some(at) => Place::at(at + 1),
+        None => place,
+    }
+}
+
 /// [`add`] at `place`: the cue menu's "Add above" and "Add below", a soundboard cell.
 pub fn add_at(store: &mut Store, what: Add, place: Place, cx: &mut Context<Store>) {
+    let place = main_place(store, what, place);
     let targets = Some(store.selected()).filter(|marked| marked.len() > 1);
     if let Some(op) = add_op(what, place, targets) {
         add_and_select(store, op, place, cx);
@@ -342,15 +392,24 @@ impl Place {
     }
 }
 
-/// Whether `what` can be added at `place`: group and scene markers go only into the main list, and a button does not
-/// hold a scene marker or a wait, which do nothing on their own.
+/// Whether `what` can be added at `place`: scene markers go only into the main list (a group into a group as long as
+/// they nest no deeper than [`jq_show::MAX_GROUP_DEPTH`], which the show checks), and a button does not hold a scene
+/// marker or a wait, which do nothing on their own.
 pub fn can_add(what: Add, place: Place) -> bool {
     match what {
         Add::Scene => place.group.is_none() && place.board.is_none(),
-        Add::Group => place.group.is_none(),
         Add::Wait => place.board.is_none(),
         _ => true,
     }
+}
+
+/// Whether `what` added at `place` keeps groups within [`jq_show::MAX_GROUP_DEPTH`]: a group in a group needs room
+/// for one level more. The add menus disable what doesn't fit.
+pub fn fits(store: &Store, what: Add, place: Place) -> bool {
+    let (Add::Group, Some(group)) = (what, place.group) else {
+        return true;
+    };
+    store.show.as_ref().is_none_or(|show| show.view.show.groups_around(group) + 2 <= jq_show::MAX_GROUP_DEPTH)
 }
 
 /// The edit that adds `what` at `place`; `None` where it can't be ([`can_add`]). `targets`: the cues a control cue acts
@@ -366,7 +425,7 @@ pub fn add_op(what: Add, place: Place, targets: Option<Vec<CueId>>) -> Option<Ed
         }
         Add::Placeholder => EditOp::AddPlaceholder { index, group },
         Add::Wait => EditOp::AddWait { index, group },
-        Add::Group => EditOp::AddGroup { index },
+        Add::Group => EditOp::AddGroup { index, group },
         Add::Scene => EditOp::AddScene { index },
         Add::GoTo => EditOp::AddGoto { index, group },
         Add::Osc => EditOp::AddOsc { index, group },
@@ -382,14 +441,7 @@ fn ids_of(store: &Store, place: Place) -> Vec<CueId> {
     if place.board.is_some() {
         return show.view.show.board_cues().map(|cue| cue.id).collect();
     }
-    let list = match place.group {
-        None => show.cues(),
-        Some(group) => match show.cue(group).map(|cue| &cue.kind) {
-            Some(CueKind::Group(inner)) => inner.cues.as_slice(),
-            _ => &[],
-        },
-    };
-    list.iter().map(|cue| cue.id).collect()
+    list_of(show, place.group).iter().map(|cue| cue.id).collect()
 }
 
 /// What an add button or menu entry adds: a cue at once, or sound or playlist cues of files picked first.
@@ -517,17 +569,40 @@ fn add_into_then<F: FnOnce(&mut App) + 'static>(
     async move { added.recv().await.ok().flatten() }
 }
 
-/// Where new cues go in the main list: after the selected cue, else at the end; `None` without a show.
-pub fn place_after_selection(store: &Store) -> Option<Place> {
+/// Where the selected cue is in the list: the group holding it (`None`: the main list) and its index there. Only for a
+/// cue of the main list or one of its groups.
+fn selected_place(store: &Store) -> Option<(Option<CueId>, usize)> {
     let show = store.show.as_ref()?;
-    let selected = store.selection.selected.and_then(|id| show.position(id));
-    Some(Place::at(selected.map_or(show.cues().len(), |at| at + 1)))
+    let id = store.selection.selected.filter(|&id| show.top_of(id).is_some())?;
+    place_of(show, id)
 }
 
-/// Where new cues go in the main list: before the selected cue, else at the end; `None` without a show.
+/// `index` of the main list or of the group `group`.
+fn place_in(group: Option<CueId>, index: usize) -> Place {
+    match group {
+        Some(group) => Place::in_group(group, index),
+        None => Place::at(index),
+    }
+}
+
+/// Where new cues go: after the selected cue in its list (a group's too), else at the end of the main list; `None`
+/// without a show.
+pub fn place_after_selection(store: &Store) -> Option<Place> {
+    let show = store.show.as_ref()?;
+    Some(match selected_place(store) {
+        Some((group, at)) => place_in(group, at + 1),
+        None => Place::at(show.cues().len()),
+    })
+}
+
+/// Where new cues go: before the selected cue in its list (a group's too), else at the end of the main list; `None`
+/// without a show.
 pub fn place_before_selection(store: &Store) -> Option<Place> {
     let show = store.show.as_ref()?;
-    Some(Place::at(store.selection.selected.and_then(|id| show.position(id)).unwrap_or(show.cues().len())))
+    Some(match selected_place(store) {
+        Some((group, at)) => place_in(group, at),
+        None => Place::at(show.cues().len()),
+    })
 }
 
 /// Sends an edit that adds cues at `place` and selects and shows the first new one.
@@ -803,7 +878,5 @@ mod tests {
         assert_eq!(cue_after(&list, list[0].id), Some(list[1].id));
         assert_eq!(cue_after(&list, inner.id), Some(copy.id));
         assert_eq!(cue_after(&list, copy.id), None);
-        let before: HashSet<CueId> = [list[0].id].into();
-        assert_eq!(added(&before, &list), [list[1].id]);
     }
 }

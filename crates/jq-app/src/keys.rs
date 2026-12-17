@@ -94,6 +94,8 @@ pub enum Key {
     OnBoard(i8, i8),
     /// Deletes the selected cues (edit mode).
     Delete,
+    /// Right (`true`) opens the selected group in the list, Left closes it, or the group around the selected cue.
+    OpenGroup(bool),
     FocusGoto,
     /// The Menu key or Shift+F10 (edit mode): the cue list's context menu, at the selected cue.
     CueMenu,
@@ -296,6 +298,13 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     // The context menu's fixed keys (`jq_core::keys::fixed_keys`): the Menu key, also with Shift, and Shift+F10.
     if plain && (keystroke.key == "menu" || (modifiers.shift && keystroke.key == "f10")) {
         return (editing && !now.in_dialog).then_some(Key::CueMenu);
+    }
+    // Left and Right open and close groups in the list (fixed keys, as Up and Down are).
+    if plain && !modifiers.shift && matches!(keystroke.key.as_str(), "left" | "right") {
+        if now.on_board || now.in_dialog {
+            return None;
+        }
+        return now.selected.map(|_| Key::OpenGroup(keystroke.key == "right"));
     }
     // Hotkeys come last.
     let Some(bound) = bound else {
@@ -663,6 +672,19 @@ mod tests {
         assert_eq!(key("ctrl-down", Mode::Show, Focused::Control), Some(Key::Move(Move::NextScene, false)));
         assert_eq!(key("ctrl-space", Mode::Show, Focused::Control), None);
         assert_eq!(key("enter", Mode::Show, Focused::Control), None);
+    }
+
+    /// Left and Right open and close the selected group, unless a key binding has them; nothing without a selection.
+    #[test]
+    fn left_and_right_open_and_close_groups() {
+        let mut now = situation(Mode::Show, Focused::Control, &[]);
+        assert_eq!(global_key(&press("right"), &now), None, "nothing selected");
+        now.selected = Some(CueId::new());
+        assert_eq!(global_key(&press("right"), &now), Some(Key::OpenGroup(true)));
+        assert_eq!(global_key(&press("left"), &now), Some(Key::OpenGroup(false)));
+        let keys = [bind(Chord::new("ArrowLeft", ""), ControlAction::StopAll)];
+        now.keys = &keys;
+        assert_eq!(global_key(&press("left"), &now), Some(Key::OpenGroup(false)), "a fixed key, never bound");
     }
 
     #[test]

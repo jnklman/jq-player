@@ -214,6 +214,7 @@ impl Store {
         match button {
             Some(button) => self.pick(Pick::Button(button), cx),
             None => {
+                self.open_around(id, cx);
                 self.select(Some(id), cx);
                 cx.emit(StoreEvent::Reveal(id, Scroll::Smooth));
             }
@@ -344,10 +345,12 @@ pub fn can_add_selected(store: &Store) -> bool {
 /// Adds buttons that start the cue list's selected cues to the open page, and shows the panel if it is hidden. The
 /// list keeps its selection.
 pub fn add_selected(store: &mut Store, cx: &mut Context<Store>) {
-    let cues = store.selected();
     if !can_add_selected(store) {
         return;
     }
+    // Buttons start cues in no group.
+    let main = |id: &CueId| store.show.as_ref().is_some_and(|show| show.position(*id).is_some());
+    let cues: Vec<CueId> = store.selected().into_iter().filter(main).collect();
     let page = store.open_page().map(|page| page.id);
     let op = EditOp::Board(BoardOp::AddLinks { page, cell: Cell::new(0, 0), cues });
     let shown = |store: &mut Store, cx: &mut Context<Store>| {

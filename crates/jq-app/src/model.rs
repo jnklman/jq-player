@@ -1,7 +1,7 @@
 //! What the UI shows: the backend's own types as its events bring them ([`ShowEvent`], [`RuntimeState`]), under the
 //! names used here, with lookups over them. The UI holds no show state of its own: both are replaced by every event.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use jq_backend::backend::{RuntimeState, ShowEvent};
@@ -11,7 +11,7 @@ pub use jq_core::{
     KeepAliveState as KeepAlive, PassState as Pass, PreviewState as Preview, RepeatState,
     StopwatchState as WatchState, WaitingState as Waiting,
 };
-use jq_show::{BoardPage, Cue, CueId, PageId};
+use jq_show::{BoardPage, Cue, CueId, CueKind, PageId};
 
 use crate::layout::Mode;
 
@@ -68,6 +68,64 @@ impl ShowModel {
         self.position(id).is_some() || self.view.show.is_root(id)
     }
 
+    /// The main list with each group's cues after the group, depth first: the order of the list's selection.
+    pub fn tree(&self) -> Vec<&Cue> {
+        fn walk<'a>(cues: &'a [Cue], out: &mut Vec<&'a Cue>) {
+            for cue in cues {
+                out.push(cue);
+                if let CueKind::Group(group) = &cue.kind {
+                    walk(&group.cues, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self.cues(), &mut out);
+        out
+    }
+
+    /// The cue list's rows: the main list, the cues of each group in `open` under it (and so on inside).
+    pub fn rows(&self, open: &HashSet<CueId>) -> Vec<ListRow<'_>> {
+        fn walk<'a>(
+            cues: &'a [Cue],
+            depth: usize,
+            parent: Option<CueId>,
+            open: &HashSet<CueId>,
+            out: &mut Vec<ListRow<'a>>,
+        ) {
+            for cue in cues {
+                out.push(ListRow { cue, depth, parent });
+                if let CueKind::Group(group) = &cue.kind
+                    && open.contains(&cue.id)
+                {
+                    walk(&group.cues, depth + 1, Some(cue.id), open, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self.cues(), 0, None, open, &mut out);
+        out
+    }
+
+    /// The cue of the main list that is `id` or holds it (in its group, or deeper).
+    pub fn top_of(&self, id: CueId) -> Option<CueId> {
+        if self.position(id).is_some() {
+            return Some(id);
+        }
+        self.cues().iter().find(|cue| cue.descendants().contains(&id)).map(|cue| cue.id)
+    }
+
+    /// The groups holding `id`, the outermost first; empty for a cue of the main list.
+    pub fn groups_around(&self, id: CueId) -> Vec<CueId> {
+        let mut around = Vec::new();
+        let mut at = id;
+        while let Some(parent) = self.view.show.parent(at) {
+            around.push(parent.id);
+            at = parent.id;
+        }
+        around.reverse();
+        around
+    }
+
     /// The soundboard's pages.
     pub fn pages(&self) -> &[BoardPage] {
         &self.view.show.soundboard
@@ -90,6 +148,15 @@ impl ShowModel {
     pub fn siblings_of(&self, id: CueId) -> &[Cue] {
         self.view.show.siblings(id).unwrap_or(&[])
     }
+}
+
+/// A row of the cue list ([`ShowModel::rows`]): a cue, how deep in open groups it is (0: the main list) and the group
+/// it is in.
+#[derive(Clone, Copy, Debug)]
+pub struct ListRow<'a> {
+    pub cue: &'a Cue,
+    pub depth: usize,
+    pub parent: Option<CueId>,
 }
 
 /// The runtime state as it last came ([`RuntimeState`]), with when it was right.

@@ -166,6 +166,38 @@ impl SubMenu {
     }
 }
 
+/// What a [`Menu`] and a [`SubMenu`] both take, so that the same entries can fill either.
+pub trait Entries: Sized {
+    /// A group's heading.
+    fn heading(self, label: SharedString) -> Self;
+    fn separator(self) -> Self;
+    fn item(self, item: MenuItem) -> Self;
+}
+
+impl Entries for SubMenu {
+    fn heading(self, label: SharedString) -> Self {
+        SubMenu::heading(self, label)
+    }
+    fn separator(self) -> Self {
+        SubMenu::separator(self)
+    }
+    fn item(self, item: MenuItem) -> Self {
+        SubMenu::item(self, item)
+    }
+}
+
+impl Entries for Menu {
+    fn heading(self, label: SharedString) -> Self {
+        Menu::heading(self, label)
+    }
+    fn separator(self) -> Self {
+        Menu::separator(self)
+    }
+    fn item(self, item: MenuItem) -> Self {
+        Menu::item(self, item)
+    }
+}
+
 /// The open submenu: the entry of its trigger, its highlighted item, and whether the keys move in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct OpenSub {

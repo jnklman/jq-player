@@ -12,6 +12,16 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Changed
+
+- Groups open in the cue list itself instead of a dialog: the arrow before a group's title shows its cues under it,
+  where they are edited like any other cue and dragged in and out. Right and Left open and close the selected group;
+  like Up and Down they are now reserved keys (shortcuts on them are removed).
+- Groups can hold groups, up to three levels deep.
+- The group dialog of a soundboard button behaves more like the cue list: groups open in place, cues can be
+  multi-selected, dragged, copied and pasted, and have a context menu and the arrow keys. Its inspector no longer
+  follows the main one.
+
 ### Fixed
 
 - Linux: an open dialog no longer darkens the desktop around the window.

@@ -60,7 +60,7 @@ pub enum DialogKind {
     Relink,
     /// The show's stopwatches.
     Stopwatches,
-    /// The group dialog of a group.
+    /// The group dialog of a soundboard button's own group (a group of the cue list opens in the list).
     Group(CueId),
     /// The waveform of a sound cue, where it can show the cue.
     Waveform(CueId),

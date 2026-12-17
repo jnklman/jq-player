@@ -196,6 +196,7 @@ impl WindowBase {
             Key::Move(to, extend) => store.move_selection(to, extend, cx),
             Key::OnBoard(columns, rows) => board::step(store, columns, rows, cx),
             Key::Delete => commands::remove(store, false, cx),
+            Key::OpenGroup(open) => store.open_selected(open, cx),
             Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
             Key::CueMenu => cx.emit(StoreEvent::CueMenu),
             Key::Copy => commands::copy(store, cx),

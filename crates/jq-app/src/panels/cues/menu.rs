@@ -5,6 +5,7 @@
 use gpui_kit::{App, Context, Entity, Window};
 use jq_show::{Cue, CueKind};
 
+use super::entries::{self, ctrl};
 use super::toolbar::{Adds, add_groups, link_entries};
 use crate::assets::Icon;
 use crate::commands;
@@ -35,11 +36,10 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let can_paste = show.view.can_paste;
     let has_selection = !selected.is_empty();
     let has_cues = !show.cues().is_empty();
-    // "Above" needs a cue of the main list to go above.
-    let in_list = now.selection.selected.is_some_and(|id| show.position(id).is_some());
+    // "Above" needs a cue of the list (or an open group) to go above.
+    let in_list = now.selection.selected.is_some_and(|id| show.top_of(id).is_some());
     let on_board = crate::board::can_add_selected(now);
     let grouping = commands::grouping(now);
-    let ctrl = |key: &str| format!("{} + {key}", t!("key.ctrl"));
     let run = |command: fn(&mut Store, &mut Context<Store>)| {
         let store = store.clone();
         move |_: &mut Window, cx: &mut App| store.update(cx, command)
@@ -50,36 +50,12 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
         menu = type_actions(menu, store, cue, cx);
     }
     menu = menu
-        .submenu_of(
-            MenuItem::new(t!("cuemenu.add_above")).icon(Icon::ArrowLineUp).disabled(!in_list),
-            add_submenu(store, Side::Above),
-        )
-        .submenu_of(
-            MenuItem::new(t!("cuemenu.add_below")).icon(Icon::ArrowLineDown),
-            add_submenu(store, Side::Below),
-        )
+        .submenu_of(entries::add_above(in_list), add_submenu(store, Side::Above, cx))
+        .submenu_of(entries::add_below(), add_submenu(store, Side::Below, cx))
         .separator()
-        .item(
-            MenuItem::new(t!("cuemenu.copy"))
-                .icon(Icon::Copy)
-                .keys(ctrl("C"))
-                .disabled(!has_selection)
-                .on_click(run(commands::copy)),
-        )
-        .item(
-            MenuItem::new(t!("cuemenu.cut"))
-                .icon(Icon::Scissors)
-                .keys(ctrl("X"))
-                .disabled(!has_selection)
-                .on_click(run(|store, cx| commands::remove(store, true, cx))),
-        )
-        .item(
-            MenuItem::new(t!("cuemenu.paste"))
-                .icon(Icon::Clipboard)
-                .keys(ctrl("V"))
-                .disabled(!can_paste)
-                .on_click(run(|store, cx| commands::paste(store, false, cx))),
-        )
+        .item(entries::copy(has_selection).on_click(run(commands::copy)))
+        .item(entries::cut(has_selection).on_click(run(|store, cx| commands::remove(store, true, cx))))
+        .item(entries::paste(can_paste).on_click(run(|store, cx| commands::paste(store, false, cx))))
         .item(
             MenuItem::new(t!("cuemenu.paste_replace"))
                 .inset()
@@ -93,17 +69,10 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 .on_click(run(|store, cx| commands::paste_over(store, true, cx))),
         )
         .item(
-            MenuItem::new(t!("group.duplicate"))
-                .icon(Icon::RowsPlusBottom)
-                .disabled(now.selection.selected.is_none())
+            entries::duplicate(now.selection.selected.is_some())
                 .on_click(run(|store, cx| commands::duplicate(store, false, cx))),
         )
-        .item(
-            MenuItem::new(if grouping.ungroup { t!("cuemenu.ungroup") } else { t!("cuemenu.group") })
-                .icon(if grouping.ungroup { Icon::SelectionSlash } else { Icon::SelectionPlus })
-                .disabled(!grouping.enabled)
-                .on_click(run(commands::toggle_group)),
-        );
+        .item(entries::group(grouping.ungroup, grouping.enabled).on_click(run(commands::toggle_group)));
     let (links, unlink) = link_entries(store, cx);
     let links = links.into_iter().fold(SubMenu::default(), SubMenu::item).separator().item(unlink);
     menu.submenu_of(
@@ -144,22 +113,20 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             .on_click(run(commands::renumber)),
     )
     .separator()
-    .item(
-        MenuItem::new(t!("common.delete"))
-            .icon(Icon::Trash)
-            .keys(t!("key.delete"))
-            .destructive()
-            .disabled(!has_selection)
-            .on_click(run(|store, cx| commands::remove(store, false, cx))),
-    )
+    .item(entries::delete(has_selection).on_click(run(|store, cx| commands::remove(store, false, cx))))
 }
 
-/// The entries for the type of the one selected cue, then a separator: edit a group, add items to a playlist, a sound
-/// cue's waveform and file. Other types have none.
+/// The entries for the type of the one selected cue, then a separator: edit a soundboard button's own group, add items
+/// to a playlist, a sound cue's waveform and file. Other types have none (a group of the list opens by its caret).
 pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Menu {
     let id = cue.id;
     let store = store.clone();
     match &cue.kind {
+        // A group of the list opens and closes there, by its caret; a soundboard button's own group is edited in its
+        // dialog.
+        CueKind::Group(_) if store.read(cx).show.as_ref().is_some_and(|show| show.top_of(id).is_some()) => {
+            menu
+        }
         CueKind::Group(_) => menu
             .item(MenuItem::new(t!("cuemenu.edit_group")).icon(Icon::PencilSimple).on_click(move |_, cx| {
                 store.update(cx, |store, cx| store.open_dialog(DialogKind::Group(id), cx))
@@ -197,32 +164,23 @@ pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Me
 }
 
 /// The add menu for a place beside the selection, taken when an entry is chosen.
-fn add_submenu(store: &Entity<Store>, side: Side) -> SubMenu {
-    let mut sub = SubMenu::default();
-    for (i, (heading, entries)) in add_groups().into_iter().enumerate() {
-        if i > 0 {
-            sub = sub.separator();
+fn add_submenu(store: &Entity<Store>, side: Side, cx: &App) -> SubMenu {
+    let place = move |store: &Store| match side {
+        Side::Above => commands::place_before_selection(store),
+        Side::Below => commands::place_after_selection(store),
+    };
+    let here = place(store.read(cx));
+    // A group where groups would nest too deep is disabled.
+    let fits = |add| here.is_none_or(|here| commands::fits(store.read(cx), add, here));
+    let store = store.clone();
+    entries::add_entries(SubMenu::default(), add_groups(), fits, move |adds, window, cx| {
+        let Some(place) = place(store.read(cx)) else {
+            return;
+        };
+        match adds {
+            Adds::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, place, cx)),
+            Adds::Files(files) => commands::add_files_at(&store, files, place, window, cx),
+            Adds::Library => store.update(cx, |store, cx| commands::open_library_at(store, place, cx)),
         }
-        sub = sub.heading(heading);
-        for (label, glyph, adds) in entries {
-            let store = store.clone();
-            sub = sub.item(MenuItem::new(label).icon(glyph).on_click(move |window, cx| {
-                let place = |store: &Store| match side {
-                    Side::Above => commands::place_before_selection(store),
-                    Side::Below => commands::place_after_selection(store),
-                };
-                let Some(place) = place(store.read(cx)) else {
-                    return;
-                };
-                match adds {
-                    Adds::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, place, cx)),
-                    Adds::Files(files) => commands::add_files_at(&store, files, place, window, cx),
-                    Adds::Library => {
-                        store.update(cx, |store, cx| commands::open_library_at(store, place, cx))
-                    }
-                }
-            }));
-        }
-    }
-    sub
+    })
 }

@@ -4,6 +4,8 @@
 //! the selection. The functions here change the selection and say which action to send (moving the playhead); the store
 //! sends it.
 
+use std::borrow::Borrow;
+
 use jq_core::Action;
 use jq_core::SelectionMode;
 use jq_show::{Cue, CueId, CueKind};
@@ -51,8 +53,8 @@ impl Selection {
     }
 
     /// The selected cues of the main list, in list order.
-    pub fn ids(&self, list: &[Cue]) -> Vec<CueId> {
-        list.iter().map(|cue| cue.id).filter(|&id| self.contains(id)).collect()
+    pub fn ids<C: Borrow<Cue>>(&self, list: &[C]) -> Vec<CueId> {
+        list.iter().map(|cue| cue.borrow().id).filter(|&id| self.contains(id)).collect()
     }
 
     /// Selects one cue (or none), ending a multi-selection; with the playhead following, it moves
@@ -93,15 +95,15 @@ impl Selection {
     }
 
     /// Selects the range from the selected cue to `to` (Shift-click, Shift+arrow); without a selection just `to`.
-    pub fn extend(
+    pub fn extend<C: Borrow<Cue>>(
         &mut self,
         to: CueId,
-        list: &[Cue],
+        list: &[C],
         mode: SelectionMode,
         playhead: Option<CueId>,
     ) -> Option<Action> {
-        let from = self.selected.and_then(|selected| list.iter().position(|cue| cue.id == selected));
-        let at = list.iter().position(|cue| cue.id == to);
+        let from = self.selected.and_then(|selected| list.iter().position(|cue| cue.borrow().id == selected));
+        let at = list.iter().position(|cue| cue.borrow().id == to);
         let (Some(from), Some(at)) = (from, at) else {
             return self.select(Some(to), mode, playhead);
         };
@@ -109,15 +111,15 @@ impl Selection {
         let selected = self.selected;
         self.marked = list[from.min(at)..=from.max(at)]
             .iter()
-            .map(|cue| cue.id)
+            .map(|cue| cue.borrow().id)
             .filter(|&id| Some(id) != selected)
             .collect();
         None
     }
 
     /// Forgets selected cues that are gone (deleted, cut, undone), so no key acts on them.
-    pub fn prune(&mut self, list: &[Cue]) {
-        let there = |id: &CueId| list.iter().any(|cue| cue.id == *id);
+    pub fn prune<C: Borrow<Cue>>(&mut self, list: &[C]) {
+        let there = |id: &CueId| list.iter().any(|cue| cue.borrow().id == *id);
         let kept: Vec<CueId> = self.selected.iter().chain(&self.marked).copied().filter(there).collect();
         if kept.len() == self.marked.len() + usize::from(self.selected.is_some()) {
             return;
@@ -132,17 +134,18 @@ impl Selection {
     /// Moves the selection; without one, down goes to the first cue and up to the last. With `extend` the end of a
     /// range moves (Shift) and the selected cue stays. With the selection following the playhead the keys move the
     /// playhead instead, stepping over scene markers. Returns the action to send and the cue to scroll to.
-    pub fn move_by(
+    pub fn move_by<C: Borrow<Cue>>(
         &mut self,
         to: Move,
         extend: bool,
-        list: &[Cue],
+        list: &[C],
         mode: SelectionMode,
         playhead: Option<CueId>,
     ) -> (Option<Action>, Option<CueId>) {
         if list.is_empty() {
             return (None, None);
         }
+        let list: Vec<&Cue> = list.iter().map(Borrow::borrow).collect();
         let last = list.len() - 1;
         let from = if extend { self.range_end.or(self.selected) } else { self.selected };
         let at = from.and_then(|from| list.iter().position(|cue| cue.id == from));
@@ -151,9 +154,9 @@ impl Selection {
             Move::End => last,
             Move::PrevScene | Move::NextScene => {
                 // The first cue of each scene; cues before the first marker count as one.
-                let playable: Vec<usize> = (0..list.len()).filter(|&i| !is_scene(&list[i])).collect();
+                let playable: Vec<usize> = (0..list.len()).filter(|&i| !is_scene(list[i])).collect();
                 let starts: Vec<usize> =
-                    playable.iter().copied().filter(|&i| i == 0 || is_scene(&list[i - 1])).collect();
+                    playable.iter().copied().filter(|&i| i == 0 || is_scene(list[i - 1])).collect();
                 let Some(&first) = starts.first() else {
                     return (None, None);
                 };
@@ -176,7 +179,7 @@ impl Selection {
         };
         if !extend && selection_follows(mode) {
             let step: i64 = if to == Move::End || matches!(to, Move::By(by) if by < 0) { -1 } else { 1 };
-            let playable = |i: i64| i >= 0 && (i as usize) < list.len() && !is_scene(&list[i as usize]);
+            let playable = |i: i64| i >= 0 && (i as usize) < list.len() && !is_scene(list[i as usize]);
             let walk = |step: i64| {
                 let mut i = next as i64;
                 while i >= 0 && (i as usize) < list.len() && !playable(i) {
@@ -189,7 +192,7 @@ impl Selection {
         }
         let id = list[next].id;
         let action = if extend {
-            self.extend(id, list, mode, playhead)
+            self.extend(id, &list, mode, playhead)
         } else {
             self.select(Some(id), mode, playhead)
         };
@@ -198,10 +201,10 @@ impl Selection {
 
     /// Jumps to the cue with this number (of the main list): selects it, or with the selection following the playhead
     /// moves the playhead there. `None`: there is no such cue; else the action to send and the cue to scroll to.
-    pub fn goto(
+    pub fn goto<C: Borrow<Cue>>(
         &mut self,
         number: &str,
-        list: &[Cue],
+        list: &[C],
         mode: SelectionMode,
         playhead: Option<CueId>,
     ) -> Option<(Option<Action>, CueId)> {
@@ -210,7 +213,10 @@ impl Selection {
             return None;
         }
         let following = selection_follows(mode);
-        let cue = list.iter().find(|cue| cue.number == wanted && !(following && is_scene(cue)))?;
+        let cue = list
+            .iter()
+            .map(Borrow::borrow)
+            .find(|cue| cue.number == wanted && !(following && is_scene(cue)))?;
         if following {
             return Some((Some(Action::SetPlayhead(cue.id)), cue.id));
         }
@@ -218,12 +224,16 @@ impl Selection {
     }
 
     /// Selects a scene marker with its cues, up to the next marker.
-    pub fn select_scene(&mut self, id: CueId, list: &[Cue]) {
-        let Some(at) = list.iter().position(|cue| cue.id == id) else {
+    pub fn select_scene<C: Borrow<Cue>>(&mut self, id: CueId, list: &[C]) {
+        let Some(at) = list.iter().position(|cue| cue.borrow().id == id) else {
             return;
         };
-        let end = list.iter().skip(at + 1).position(is_scene).map_or(list.len(), |next| at + 1 + next);
-        let ids: Vec<CueId> = list[at..end].iter().map(|cue| cue.id).collect();
+        let end = list
+            .iter()
+            .skip(at + 1)
+            .position(|cue| is_scene(cue.borrow()))
+            .map_or(list.len(), |next| at + 1 + next);
+        let ids: Vec<CueId> = list[at..end].iter().map(|cue| cue.borrow().id).collect();
         self.select_all(&ids);
     }
 }

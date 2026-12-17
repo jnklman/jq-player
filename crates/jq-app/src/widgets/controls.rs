@@ -17,11 +17,11 @@ use gpui_kit::base::{
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Corners, Div, Edges, ElementId, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels,
-    Rgba, SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
+    AnyElement, App, Bounds, Corners, Div, Edges, ElementId, FocusHandle, FontWeight, KeyDownEvent,
+    MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
 };
 
-use super::{Button, Colors, icon, reveal_focus};
+use super::{Button, Colors, Layered, icon, layered, reveal_focus};
 use crate::assets::Icon;
 use crate::theme::{DISABLED, StyleExt, color, radius, space, text};
 
@@ -260,6 +260,12 @@ pub fn grouped(button: Button, at: usize, count: usize) -> Button {
         .when(at + 1 < count, |this| this.rounded_r(square))
 }
 
+/// Buttons sharing their borders ([`grouped`]), painted in a layer so that each one's focus ring is drawn above its
+/// neighbours ([`layered`]).
+pub fn button_group(buttons: Vec<AnyElement>) -> Layered {
+    layered(div().flex().items_stretch().children(buttons))
+}
+
 /// A transition over `duration` with the app's default easing ([`EASE_IN_OUT`]).
 pub fn eased(duration: Duration) -> Transition {
     Transition::new(duration).easing(EASE_IN_OUT)
@@ -332,10 +338,10 @@ pub(super) fn ring_corners(corners: Corners<Pixels>, offset: f32) -> Corners<Pix
 /// `panel`, which is what panels, dialogs and popovers are (`card`). A control of one layer (text and icons on nothing,
 /// a single box) takes `opacity`.
 ///
-/// Painted in a layer of its own ([`layered`](super::layer::layered)): GPUI paints a box's border after its children, so a child would lie
+/// Painted in a layer of its own ([`layered`]): GPUI paints a box's border after its children, so a child would lie
 /// under the border and leave it at full strength. A layer is drawn above what is painted after it only inside another
 /// one (the scene inserts nested layers when the outermost ends, in the order they began; an outermost one goes in at
-/// once), so a control with a border must itself be painted in a layer ([`layered`](super::layer::layered)) for the scrim to cover it.
+/// once), so a control with a border must itself be painted in a layer ([`layered`]) for the scrim to cover it.
 pub(crate) fn scrim(corners: Corners<Pixels>, border: Edges<Pixels>) -> super::Layered {
     super::layered(
         div()

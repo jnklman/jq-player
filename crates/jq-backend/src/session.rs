@@ -218,8 +218,17 @@ pub enum EditOp {
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
+    /// Pastes the clipboard into `group` at `index` (default: its end): where no cue is to paste after, as in an empty
+    /// group.
+    PasteInto {
+        group: CueId,
+        index: Option<usize>,
+        linked: bool,
+    },
     AddGroup {
         index: Option<usize>,
+        /// Into this group instead of the main list (groups nest three deep at most).
+        group: Option<CueId>,
     },
     /// What cues do to the others when they start, unless they have a
     /// setting of their own.
@@ -258,6 +267,13 @@ pub enum EditOp {
     /// Moves `ids` as a block; `to` is the index among the cues that stay.
     Move {
         ids: Vec<CueId>,
+        to: usize,
+    },
+    /// Moves `ids` (of the main list or its groups) as a block into the main list (`group` `None`) or the group
+    /// `group`, at `to` among the cues that stay there (see [`jq_show::Editor::move_into`]).
+    MoveInto {
+        ids: Vec<CueId>,
+        group: Option<CueId>,
         to: usize,
     },
     /// A `linked` copy is an instance of the original (not for groups).
@@ -2698,10 +2714,10 @@ impl Session {
                 });
                 self.normalize_when_measured(ids);
             }
-            EditOp::AddGroup { index } => {
+            EditOp::AddGroup { index, group } => {
                 let mut cue = Cue::new(CueKind::Group(GroupCue::default()));
                 cue.title = t!("session.title.group");
-                self.place(None, index, vec![cue])?;
+                self.place(group, index, vec![cue])?;
             }
             EditOp::AddMidi { index, group } => {
                 let mut cue = Cue::new(CueKind::Midi(MidiCue {
@@ -2761,6 +2777,9 @@ impl Session {
             EditOp::Move { ids, to } => {
                 self.editor.move_to(&ids, to);
             }
+            EditOp::MoveInto { ids, group, to } => {
+                self.editor.move_into(&ids, group, to)?;
+            }
             EditOp::Duplicate { id, linked } => match self.duplicate_button(id, linked) {
                 Some(done) => done?,
                 None => {
@@ -2779,6 +2798,7 @@ impl Session {
             }
             EditOp::Paste { after, linked } => self.paste(after, linked)?,
             EditOp::PasteReplace { ids, swap } => self.paste_replace(&ids, swap)?,
+            EditOp::PasteInto { group, index, linked } => self.paste_at(Some(group), index, linked)?,
             EditOp::Relink { dir, copy_outside } => {
                 if self.search.is_some() {
                     return Err(AppError::SearchRunning.into());
@@ -3266,9 +3286,6 @@ impl Session {
             return Ok(());
         }
         let show = self.editor.show();
-        if group.is_some() && self.clipboard.iter().any(|c| matches!(c.kind, CueKind::Group(_))) {
-            return Err(AppError::NoGroupInGroup.into());
-        }
         if group.is_some() && self.clipboard.iter().any(Cue::is_scene) {
             return Err(AppError::SceneMainOnly.into());
         }
@@ -3324,6 +3341,9 @@ impl Session {
         let show = self.editor.show();
         if group.is_some() && new.iter().any(Cue::is_scene) {
             return Err(AppError::SceneMainOnly.into());
+        }
+        if !show.fits_in(group, &new) {
+            return Err(AppError::NoGroupInGroup.into());
         }
         let (list, prefix) = match group {
             None => (&show.cues, String::new()),
@@ -5414,7 +5434,7 @@ mod tests {
         let first = add_wait(&mut session);
         add_wait(&mut session);
         edit(&mut session, EditOp::AddWait { index: Some(1), group: None }).unwrap();
-        edit(&mut session, EditOp::AddGroup { index: None }).unwrap();
+        edit(&mut session, EditOp::AddGroup { index: None, group: None }).unwrap();
         let group = session.editor.show().cues.last().unwrap().id;
         edit(&mut session, EditOp::AddPlaceholder { index: None, group: Some(group) }).unwrap();
         edit(&mut session, EditOp::AddGoto { index: None, group: Some(group) }).unwrap();
@@ -5497,7 +5517,7 @@ mod tests {
         let mut session = open_session(&dir, &writer);
         let a = add_wait(&mut session);
         add_wait(&mut session);
-        edit(&mut session, EditOp::AddGroup { index: None }).unwrap();
+        edit(&mut session, EditOp::AddGroup { index: None, group: None }).unwrap();
         let group = session.editor.show().cues.last().unwrap().id;
         edit(&mut session, EditOp::AddWait { index: None, group: Some(group) }).unwrap();
         let inner = group_cues(&session, group)[0].id;
@@ -5530,12 +5550,23 @@ mod tests {
         assert!(linked.link.is_some());
         assert_eq!(linked.link, session.editor.show().cue(a).unwrap().link, "the original is linked too");
 
-        // Groups and scene markers stay out of groups.
+        // Groups go into groups, three deep at most.
+        edit(&mut session, EditOp::Copy { ids: vec![group] }).unwrap();
+        edit(&mut session, EditOp::Paste { after: Some(inner), linked: false }).unwrap();
+        let in_copy = group_cues(&session, group)
+            .iter()
+            .find_map(|cue| match &cue.kind {
+                CueKind::Group(copy) => copy.cues.first().map(|cue| cue.id),
+                _ => None,
+            })
+            .expect("the copy in the group");
         edit(&mut session, EditOp::Copy { ids: vec![group] }).unwrap();
         assert_eq!(
-            edit(&mut session, EditOp::Paste { after: Some(inner), linked: false }),
-            Err(AppError::NoGroupInGroup.into())
+            edit(&mut session, EditOp::Paste { after: Some(in_copy), linked: false }),
+            Err(AppError::NoGroupInGroup.into()),
+            "two levels into the second"
         );
+        // Scene markers stay out of groups.
         edit(&mut session, EditOp::AddScene { index: None }).unwrap();
         let scene = session.editor.show().cues.last().unwrap().id;
         edit(&mut session, EditOp::Copy { ids: vec![scene] }).unwrap();
@@ -5554,7 +5585,7 @@ mod tests {
         let (writer, _) = Writer::spawn();
         let mut session = open_session(&dir, &writer);
         add_wait(&mut session);
-        edit(&mut session, EditOp::AddGroup { index: None }).unwrap();
+        edit(&mut session, EditOp::AddGroup { index: None, group: None }).unwrap();
         let group = session.editor.show().cues[1].id;
         for _ in 0..3 {
             edit(&mut session, EditOp::AddWait { index: None, group: Some(group) }).unwrap();

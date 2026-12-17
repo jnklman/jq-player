@@ -125,6 +125,7 @@ pub enum AppError {
     },
     SearchRunning,
     InvalidFileName,
+    /// Groups would nest deeper than `jq_show::MAX_GROUP_DEPTH`.
     NoGroupInGroup,
     GroupNotFound,
     OutputId {

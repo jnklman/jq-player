@@ -14,6 +14,9 @@ pub const FORMAT: &str = "jqshow";
 /// still open what they know completely.
 pub const VERSION: u32 = 3;
 
+/// How deep groups nest: a group in a group in a group, no deeper.
+pub const MAX_GROUP_DEPTH: usize = 3;
+
 /// The lowest file version that knows everything `show` uses. Whatever is
 /// added to the show file is added here, under the version raised for it:
 /// - 2: delay between loop passes, links to library presets and device
@@ -422,6 +425,22 @@ impl Show {
         list[..i].iter().rev().find(|cue| accepts_changes(cue)).map(|cue| cue.id)
     }
 
+    /// How many groups are around cue `id`: none in the main list or as a button's own cue.
+    pub fn groups_around(&self, id: CueId) -> usize {
+        let (mut count, mut at) = (0, id);
+        while let Some(group) = self.parent(at) {
+            (count, at) = (count + 1, group.id);
+        }
+        count
+    }
+
+    /// Whether `cues` fit into the group `group` (the main list for `None`) without groups nesting deeper than
+    /// [`MAX_GROUP_DEPTH`].
+    pub fn fits_in<'a>(&self, group: Option<CueId>, cues: impl IntoIterator<Item = &'a Cue>) -> bool {
+        let around = group.map_or(0, |group| self.groups_around(group) + 1);
+        cues.into_iter().all(|cue| around + cue.group_levels() <= MAX_GROUP_DEPTH)
+    }
+
     /// The group directly containing `id`.
     pub fn parent(&self, id: CueId) -> Option<&Cue> {
         fn walk<'a>(cues: impl IntoIterator<Item = &'a Cue>, id: CueId) -> Option<&'a Cue> {
@@ -723,6 +742,14 @@ impl Cue {
             CueKind::Playlist(p) => p.items.iter_mut().map(|i| &mut i.file).collect(),
             CueKind::Group(g) => g.cues.iter_mut().flat_map(Cue::media_files_mut).collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// How many levels of groups this cue is: none for a cue that is no group, one for a group without groups in it.
+    pub fn group_levels(&self) -> usize {
+        match &self.kind {
+            CueKind::Group(g) => 1 + g.cues.iter().map(Cue::group_levels).max().unwrap_or(0),
+            _ => 0,
         }
     }
 

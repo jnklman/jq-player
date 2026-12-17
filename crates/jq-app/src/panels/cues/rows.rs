@@ -1,11 +1,21 @@
 //! The rows of the cue list: a cue, a scene marker, the end row and the header of column titles. What a row shows is
 //! worked out first ([`CueLook`], [`SceneLook`]), so it can be tested without drawing.
 //!
+//! A group's row has a caret before its title that shows its cues under it (an open group) or hides them. The cues of an
+//! open group are indented by a step per group around them, their titles under the group's, and tinted with the
+//! group's row; a rail runs down from the group's caret past its cues and turns at the bottom of its last one, so where
+//! the group ends is plain.
+//!
+//! An open group's chain to the cue after it would run across its cues and their own chains, so it goes through a
+//! portal: from the group's row down into a ring on its bottom edge, and out of a ring on the top edge of the cue it
+//! starts. A ring is drawn by the lower of the two rows, which paints over the upper.
+//!
 //! Chain arrows run from one row's middle to the next one's, over the row line. Rows paint in order, so a row would
 //! cover the arrow coming down into it from the row above: the row an arrow points to draws it (reaching up into the
 //! row above, which has been painted already).
 
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::kbd::Kbd;
@@ -17,6 +27,7 @@ use gpui_kit::{
 use jq_show::{Cue, CueId, CueKind};
 
 use super::drag::FilesLook;
+use super::entries::group_caret;
 use super::grid::{CUE_ROW, Col, LEFT, SCENE_ROW, cell, grid, span};
 use super::status::{
     Status, chain_arrow, chain_waiting, cue_status, cue_warnings, is_queued, is_running, repeat_badge,
@@ -34,43 +45,89 @@ use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, radius, shadow, space, text};
 use crate::widgets::{Part, Tip, TipExt, fill_bar, icon, numbers, tracked};
 
-/// The rows' relations, from the list alone (not the runtime state), so they are not searched again per row.
-pub struct Relations {
-    /// The nearest cue above each row that is not a scene marker.
+/// The list's rows, from the show and the groups shown open alone (not the runtime state), with their relations, so
+/// they are not searched again per row. Built again with each new view and each group opened or closed.
+pub struct Rows {
+    /// The cues of the rows, in order: the main list, each open group's cues under it.
+    pub cues: Vec<Cue>,
+    /// How deep in open groups each row is (0: the main list).
+    pub depth: Vec<usize>,
+    /// The group each row is in.
+    pub parent: Vec<Option<CueId>>,
+    /// The rows of groups shown open.
+    pub open: Vec<bool>,
+    /// The nearest cue above each row in its list that is not a scene marker.
     pub before: Vec<Option<usize>>,
-    /// The nearest one below: where a chain from the row runs on to.
+    /// The nearest one below in its list: where a chain from the row runs on to.
     pub after: Vec<Option<usize>>,
     /// The next scene marker below each row.
     pub next_scene: Vec<Option<usize>>,
+    index: HashMap<CueId, usize>,
 }
 
 pub fn is_scene(cue: &Cue) -> bool {
     matches!(cue.kind, CueKind::Scene(_))
 }
 
-impl Relations {
-    pub fn of(list: &[Cue]) -> Self {
-        let count = list.len();
+impl Rows {
+    pub fn of(show: &ShowModel, open: &HashSet<CueId>) -> Self {
+        let rows = show.rows(open);
+        let count = rows.len();
+        let cues: Vec<Cue> = rows.iter().map(|row| row.cue.clone()).collect();
+        let depth: Vec<usize> = rows.iter().map(|row| row.depth).collect();
+        let parent: Vec<Option<CueId>> = rows.iter().map(|row| row.parent).collect();
+        let open = rows
+            .iter()
+            .map(|row| matches!(row.cue.kind, CueKind::Group(_)) && open.contains(&row.cue.id))
+            .collect();
         let (mut before, mut after, mut next_scene) =
             (vec![None; count], vec![None; count], vec![None; count]);
-        let mut last = None;
-        for (i, cue) in list.iter().enumerate() {
-            before[i] = last;
+        // Per list, the last cue that is no scene marker.
+        let mut last: HashMap<Option<CueId>, usize> = HashMap::new();
+        for (i, cue) in cues.iter().enumerate() {
+            before[i] = last.get(&parent[i]).copied();
             if !is_scene(cue) {
-                last = Some(i);
+                last.insert(parent[i], i);
             }
         }
-        let (mut last, mut scene) = (None, None);
-        for (i, cue) in list.iter().enumerate().rev() {
-            after[i] = last;
+        let (mut last, mut scene): (HashMap<Option<CueId>, usize>, _) = (HashMap::new(), None);
+        for (i, cue) in cues.iter().enumerate().rev() {
+            after[i] = last.get(&parent[i]).copied();
             next_scene[i] = scene;
             if is_scene(cue) {
                 scene = Some(i);
             } else {
-                last = Some(i);
+                last.insert(parent[i], i);
             }
         }
-        Self { before, after, next_scene }
+        let index = cues.iter().enumerate().map(|(i, cue)| (cue.id, i)).collect();
+        Self { cues, depth, parent, open, before, after, next_scene, index }
+    }
+
+    /// The row of the cue `id`.
+    pub fn position(&self, id: CueId) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.cues.len()
+    }
+
+    /// Whether rows `a` and `b` are in the same list (the main list or one group's).
+    pub fn same_list(&self, a: usize, b: usize) -> bool {
+        a < self.len() && b < self.len() && self.parent[a] == self.parent[b]
+    }
+
+    /// How many open groups end with row `i`: it is the last of their cues shown.
+    pub fn ends(&self, i: usize) -> usize {
+        let below = self.depth.get(i + 1).copied().unwrap_or(0);
+        self.depth.get(i).map_or(0, |&depth| depth.saturating_sub(below))
+    }
+
+    /// Whether row `i` is a group shown open with its cues under it.
+    pub fn opens(&self, i: usize) -> bool {
+        self.open.get(i).copied().unwrap_or(false)
+            && self.depth.get(i + 1).is_some_and(|&below| below > self.depth[i])
     }
 }
 
@@ -123,7 +180,7 @@ fn faded<E: Styled>(element: E, content: f32) -> E {
 }
 
 /// The count of a group being dragged, over its gap or floating copy: semibold 13 px in `primary`.
-fn drag_count(label: &str) -> Div {
+pub fn drag_count(label: &str) -> Div {
     div()
         .absolute()
         .inset_0()
@@ -162,24 +219,24 @@ pub struct Context<'a> {
     /// The playhead's row; the list's length when it is past the end.
     pub head: usize,
     pub selection: &'a Selection,
-    pub relations: &'a Relations,
+    pub rows: &'a Rows,
 }
 
 impl Context<'_> {
     fn cues(&self) -> &[Cue] {
-        self.show.cues()
+        &self.rows.cues
     }
 
     /// Whether a chain runs past the scene marker in row `i`, and whether its next cue waits.
     pub fn chain_through(&self, i: usize) -> Option<bool> {
-        let before = &self.cues()[self.relations.before[i]?];
-        let after = &self.cues()[self.relations.after[i]?];
+        let before = &self.cues()[self.rows.before[i]?];
+        let after = &self.cues()[self.rows.after[i]?];
         before.advance.start_next.then(|| chain_waiting(self.state, Some(before.id), Some(after.id)))
     }
 
     /// Whether the scene marker in row `i` is over: the playhead has passed the next marker.
     pub fn scene_done(&self, i: usize) -> bool {
-        self.relations.next_scene[i].is_some_and(|next| next < self.head)
+        self.rows.next_scene[i].is_some_and(|next| next < self.head)
     }
 }
 
@@ -211,16 +268,32 @@ pub struct Arrow {
     pub waiting: bool,
 }
 
-/// The arrow the row of list index `i` draws down into the row below it in the list: none from a scene marker, nor into
-/// one, which carries a chain on itself.
+/// The arrow the row `i` draws down into the row below it: none from a scene marker, nor into one, which carries a
+/// chain on itself, nor between rows of different lists (into the cues of an open group, out of its last one).
 pub fn arrow_below(i: usize, now: &Context) -> Option<Arrow> {
+    arrow_between(i, i + 1, now)
+}
+
+/// [`arrow_below`] past the cues of row `i`'s group, when they are not shown under it (they are dragged with it): into
+/// the next row of its list.
+pub fn arrow_past(i: usize, now: &Context) -> Option<Arrow> {
+    arrow_between(i, next_in_list(i, now.rows)?, now)
+}
+
+/// The row after row `i` and the cues of its group: the next one at its depth or less.
+fn next_in_list(i: usize, rows: &Rows) -> Option<usize> {
+    (i + 1..rows.len()).find(|&j| rows.depth[j] <= rows.depth[i])
+}
+
+/// The arrow from row `from` down into row `to` (see [`arrow_below`]).
+fn arrow_between(from: usize, to: usize, now: &Context) -> Option<Arrow> {
     let cues = now.cues();
-    let (from, to) = (cues.get(i)?, cues.get(i + 1)?);
-    if is_scene(from) || is_scene(to) {
+    let (source, target) = (cues.get(from)?, cues.get(to)?);
+    if is_scene(source) || is_scene(target) || !now.rows.same_list(from, to) {
         return None;
     }
-    chain_arrow(from, Some(to))
-        .map(|label| Arrow { label, waiting: chain_waiting(now.state, Some(from.id), Some(to.id)) })
+    chain_arrow(source, Some(target))
+        .map(|label| Arrow { label, waiting: chain_waiting(now.state, Some(source.id), Some(target.id)) })
 }
 
 /// What a cue's row shows.
@@ -259,6 +332,45 @@ pub struct CueLook {
     pub through: Option<bool>,
     /// The chain from this row stops at its bottom: the next row is a scene marker.
     pub outgoing_to_scene: Option<Arrow>,
+    /// An open group with its cues under it whose chain goes on to the cue after them: it goes into a portal at the
+    /// bottom of its row.
+    pub portal_out: Option<Arrow>,
+    /// The ring on this row's top edge that the chain of the open group above goes into (lit while it waits).
+    pub portal_entry: Option<bool>,
+    /// The chain of the open group above comes out of a portal at the top of this row (lit while this cue waits).
+    pub portal_in: Option<bool>,
+    /// Where the row is among groups: its depth, its caret, the rails beside it.
+    pub nesting: Nesting,
+}
+
+/// Where a row is among open groups, as it draws it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Nesting {
+    /// How deep in open groups the row is (0: the main list).
+    pub depth: usize,
+    /// A group's row: whether it is shown open (its caret).
+    pub group: Option<bool>,
+    /// The row is a group shown open with its cues under it: its rail starts under its caret.
+    pub opens: bool,
+    /// How many of the groups around it end with this row (their rails turn at its bottom).
+    pub ends: usize,
+}
+
+impl Nesting {
+    /// The row `i` of `rows`.
+    pub fn of(i: usize, rows: &Rows) -> Self {
+        Self {
+            depth: rows.depth[i],
+            group: matches!(rows.cues[i].kind, CueKind::Group(_)).then(|| rows.open[i]),
+            opens: rows.opens(i),
+            ends: rows.ends(i),
+        }
+    }
+
+    /// Whether the row is tinted as part of an open group: one of its cues, or the group itself.
+    pub fn tinted(&self) -> bool {
+        self.depth > 0 || self.opens
+    }
 }
 
 /// `0xrrggbb` of a cue colour ("#5b4a8a").
@@ -293,8 +405,8 @@ impl CueLook {
         } else {
             Background::None
         };
-        let next = now.relations.after[i].map(|at| &cues[at]);
-        let before_scene = cues.get(i + 1).is_some_and(is_scene);
+        let next = now.rows.after[i].map(|at| &cues[at]);
+        let before_scene = cues.get(i + 1).is_some_and(is_scene) && now.rows.same_list(i, i + 1);
         let arrow = |from: &Cue, to: Option<&Cue>| {
             chain_arrow(from, to).map(|label| Arrow {
                 label,
@@ -361,8 +473,49 @@ impl CueLook {
             incoming_shift: 0.0,
             through,
             outgoing_to_scene: if before_scene { arrow(cue, next) } else { None },
+            portal_out: if now.rows.opens(i) { arrow(cue, next) } else { None },
+            portal_entry: i
+                .checked_sub(1)
+                .filter(|&group| now.rows.opens(group))
+                .and_then(|group| arrow(&cues[group], now.rows.after[group].map(|at| &cues[at])))
+                .map(|arrow| arrow.waiting),
+            portal_in: portal_from(i, now),
+            nesting: Nesting::of(i, now.rows),
         }
     }
+}
+
+impl CueLook {
+    /// Row `i`, an open group, shown without its cues under it (they are dragged with it): no portal; its chain stops at
+    /// the bottom of its row where a scene marker follows its cues.
+    pub fn as_closed(&mut self, i: usize, now: &Context) {
+        let Some(arrow) = self.portal_out.take() else {
+            return;
+        };
+        let next = next_in_list(i, now.rows).filter(|&j| now.rows.same_list(i, j));
+        if next.is_some_and(|j| is_scene(&now.cues()[j])) {
+            self.outgoing_to_scene = Some(arrow);
+        }
+    }
+}
+
+/// Whether the chain of an open group comes out of a portal into row `i`, and whether it waits: the row follows the
+/// group's cues directly, in the group's list.
+fn portal_from(i: usize, now: &Context) -> Option<bool> {
+    let rows = now.rows;
+    let group = group_above(i, rows)?;
+    let (from, to) = (&rows.cues[group], &rows.cues[i]);
+    chain_arrow(from, Some(to))?;
+    Some(chain_waiting(now.state, Some(from.id), Some(to.id)))
+}
+
+/// The open group whose cues row `i` follows directly, in the group's list.
+fn group_above(i: usize, rows: &Rows) -> Option<usize> {
+    let above = i.checked_sub(1)?;
+    if rows.depth[above] <= rows.depth[i] {
+        return None;
+    }
+    rows.before[i].filter(|&group| rows.opens(group))
 }
 
 /// What a scene marker's row shows.
@@ -376,6 +529,8 @@ pub struct SceneLook {
     pub done: bool,
     /// A chain runs past the marker: lit while its next cue waits.
     pub through: Option<bool>,
+    /// The chain running past comes from the open group above, out of a portal at the top of this row.
+    pub portal_in: bool,
 }
 
 impl SceneLook {
@@ -389,6 +544,7 @@ impl SceneLook {
             selected: now.selection.contains(cue.id),
             done: now.scene_done(i),
             through: now.chain_through(i),
+            portal_in: now.chain_through(i).is_some() && group_above(i, now.rows).is_some(),
         }
     }
 }
@@ -420,7 +576,7 @@ fn on_click(
             }
             if e.click_count() == 2 {
                 if !scene {
-                    store.act(jq_core::Action::SetPlayhead(id));
+                    store.set_playhead(id);
                 } else if editing {
                     store.select_scene(id, cx);
                 }
@@ -500,6 +656,25 @@ fn line(top: f32, bottom: f32, colour: Hsla) -> AnyElement {
     .into_any_element()
 }
 
+/// How wide a chain's portal is (see the module documentation).
+const PORTAL: f32 = 8.0;
+
+/// A chain's portal: a ring centred on the row's top edge (the lines end at its rim), filled with the panel so it covers
+/// the row line and the playhead's frame there.
+fn portal_ring(colour: Hsla) -> impl IntoElement + use<> {
+    div()
+        .id("chain-portal")
+        .test_support()
+        .absolute()
+        .left(px(CHAIN_X - PORTAL / 2.0))
+        .top(px(-PORTAL / 2.0))
+        .size(px(PORTAL))
+        .rounded(radius::FULL)
+        .bg(rgb(color::PANEL))
+        .border_1()
+        .border_color(colour)
+}
+
 /// The dot a chain starts at.
 fn dot(y: f32, colour: Hsla) -> Div {
     div().absolute().left(px(CHAIN_X - 2.5)).top(px(y - 2.5)).size(px(5.0)).rounded(radius::FULL).bg(colour)
@@ -556,6 +731,59 @@ fn arrow_label(arrow: &Arrow, y: f32) -> Div {
 /// The middle of a cue row's content box (half the height of its stretched first cell).
 const MIDDLE: f32 = 6.0 + (CUE_ROW - 13.0) / 2.0;
 
+/// How far a group's cues are indented per group around them: the caret and the room after it, so their titles
+/// start under the group's.
+pub const INDENT: f32 = 24.0;
+/// A group's caret button, square.
+pub const CARET: f32 = 20.0;
+/// A group's rail: its width (the 2 px borders of its end), how far from the bottom of the group's last row it turns, and how long the turn is.
+const RAIL: f32 = 2.0;
+const RAIL_TURN: f32 = 8.0;
+const RAIL_FOOT: f32 = 8.0;
+/// The radius of the rail's turn.
+const RAIL_ROUND: f32 = 6.0;
+
+/// The colour of the rails (also the group dialog's) and how strongly the rows of an open group are tinted (with `primary`).
+pub fn rail_colour() -> Hsla {
+    alpha(color::PRIMARY, 0.45)
+}
+const GROUP_TINT: f32 = 0.05;
+
+/// The rails beside a row of an open group ([`Nesting`]): one per group around it, from the group's caret down the
+/// row, turning right at its bottom where the group ends; under an open group's own caret, the start of its rail.
+fn rails(nesting: &Nesting) -> Vec<Div> {
+    let x = |level: usize| Col::Title.left() + level as f32 * INDENT + (CARET - RAIL) / 2.0;
+    let rail = |level: usize, top: f32, bottom: f32| {
+        div().absolute().left(px(x(level))).top(px(top)).w(px(RAIL)).h(px(bottom - top)).bg(rail_colour())
+    };
+    let ends_from = nesting.depth.saturating_sub(nesting.ends);
+    let mut drawn = Vec::new();
+    for level in 0..nesting.depth {
+        if level < ends_from {
+            drawn.push(rail(level, 0.0, CUE_ROW));
+        } else {
+            // The group ends here: down, round the corner and a foot to the right, one stroke (two pieces would
+            // overlap at the corner, which their translucent colour shows).
+            drawn.push(
+                div()
+                    .absolute()
+                    .left(px(x(level)))
+                    .top_0()
+                    .w(px(RAIL_FOOT))
+                    .h(px(CUE_ROW - RAIL_TURN))
+                    .border_l_2()
+                    .border_b_2()
+                    .rounded_bl(px(RAIL_ROUND))
+                    .border_color(rail_colour()),
+            );
+        }
+    }
+    if nesting.opens {
+        drawn.push(rail(nesting.depth, MIDDLE + CARET / 2.0 + 2.0, CUE_ROW));
+    }
+    drawn
+}
+
 /// The chain arrows a cue row draws (see the module documentation).
 fn chains(look: &CueLook) -> Vec<AnyElement> {
     let mut drawn = Vec::new();
@@ -563,6 +791,23 @@ fn chains(look: &CueLook) -> Vec<AnyElement> {
         // From a scene marker above: a line from the top with the head.
         let colour = chain_colour(waiting);
         drawn.push(line(0.0, 21.0, colour));
+        drawn.push(head(22.0, colour));
+    }
+    if let Some(arrow) = &look.portal_out {
+        // Into the portal at the bottom: the chain goes on at the cue after the group's.
+        let colour = chain_colour(arrow.waiting);
+        drawn.push(dot(MIDDLE, colour).into_any_element());
+        drawn.push(line(MIDDLE, CUE_ROW - PORTAL / 2.0, colour));
+        drawn.push(arrow_label(arrow, (MIDDLE + CUE_ROW) / 2.0).into_any_element());
+    }
+    if let Some(waiting) = look.portal_entry {
+        drawn.push(portal_ring(chain_colour(waiting)).into_any_element());
+    }
+    if let Some(waiting) = look.portal_in {
+        // Out of the portal on the top edge, into the row.
+        let colour = chain_colour(waiting);
+        drawn.push(portal_ring(colour).into_any_element());
+        drawn.push(line(PORTAL / 2.0, 21.0, colour));
         drawn.push(head(22.0, colour));
     }
     if let Some(arrow) = &look.outgoing_to_scene {
@@ -593,14 +838,14 @@ fn full_arrow(arrow: &Arrow, start: f32, id: &'static str) -> Vec<AnyElement> {
 }
 
 /// The chain arrows of the floating copy of the cue row `look` (list index `i`), over it and not cut off by its rounded
-/// frame: its own arrow down into the row below (the full one, or the short one into a scene marker) and the one coming
-/// in through a scene marker above. None for several cues.
+/// frame: its own arrow down into the row below (the full one, or the short one into a scene marker; a group's past its
+/// cues, which are dragged with it) and the one coming in through a scene marker above. None for several cues.
 pub fn floating_chains(i: usize, look: &CueLook, phase: &Phase, now: &Context) -> Div {
     let layer = div().absolute().inset_0();
     if phase.content() < 1.0 {
         return layer;
     }
-    let own = arrow_below(i, now)
+    let own = arrow_past(i, now)
         .map(|arrow| full_arrow(&arrow, MIDDLE, "floating-chain-label"))
         .unwrap_or_default();
     layer.children(own).children(chains(look))
@@ -763,9 +1008,11 @@ pub fn cue_row(
         (_, Background::Vamp) => Some(rgb(color::ROW_VAMP).into()),
         (_, Background::Running) => Some(rgb(color::ROW_RUNNING).into()),
         (_, Background::Selected) => Some(rgb(color::SELECTED).into()),
+        (_, Background::None) if look.nesting.tinted() => Some(alpha(color::PRIMARY, GROUP_TINT)),
         (_, Background::None) => None,
     };
     let content = phase.content();
+    let nested = if matches!(phase, Phase::Float(_)) { Vec::new() } else { rails(&look.nesting) };
     let title = div()
         .flex()
         .h(px(20.0))
@@ -788,6 +1035,7 @@ pub fn cue_row(
         .when_some(background, |this, background| this.bg(background))
         .children(stripe(look.color))
         .children(row_lines(false))
+        .children(nested)
         .when(look.head, |this| this.child(head_frame()))
         .child(faded(cell(Col::Chain), content))
         .child(faded(
@@ -811,11 +1059,31 @@ pub fn cue_row(
             content,
         ))
         .child(faded(
-            cell(Col::Title).flex().flex_col().child(title).when_some(look.notes.clone(), |this, notes| {
-                this.child(
-                    div().truncate().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(notes),
-                )
-            }),
+            cell(Col::Title)
+                .flex()
+                .items_center()
+                .gap(px(INDENT - CARET))
+                .pl(px(look.nesting.depth as f32 * INDENT))
+                .when_some(look.nesting.group.filter(|_| !matches!(phase, Phase::Float(_))), |this, open| {
+                    this.child({
+                        let (store, id) = (store.clone(), look.id);
+                        group_caret("group-caret", open, move |_, _, cx| {
+                            store.update(cx, |store, cx| store.set_open(id, !open, cx))
+                        })
+                    })
+                })
+                .child(div().flex().flex_col().flex_1().min_w_0().child(title).when_some(
+                    look.notes.clone(),
+                    |this, notes| {
+                        this.child(
+                            div()
+                                .truncate()
+                                .text(text::XS)
+                                .text_color(rgb(color::MUTED_FOREGROUND))
+                                .child(notes),
+                        )
+                    },
+                )),
             content,
         ))
         .child(faded(
@@ -857,7 +1125,11 @@ pub fn cue_row(
 /// content at 30 %) with the sound cue a file becomes, or only the count of several (the number the cue gets in `look`,
 /// filled in by the list); the chain arrow of the row above into it (`incoming`, drawn that much lower: it slides with
 /// the row it starts from).
-pub fn files_row(look: &FilesLook, incoming: Option<(Arrow, f32)>) -> impl IntoElement + use<> {
+pub fn files_row(
+    look: &FilesLook,
+    incoming: Option<(Arrow, f32)>,
+    nesting: Nesting,
+) -> impl IntoElement + use<> {
     let content = if look.count.is_some() { 0.0 } else { 0.3 };
     let arrow = incoming.map(|(arrow, shift)| {
         div().absolute().inset_0().top(px(shift)).children(full_arrow(
@@ -871,6 +1143,7 @@ pub fn files_row(look: &FilesLook, incoming: Option<(Arrow, f32)>) -> impl IntoE
         .aria_label(look.label())
         .bg(alpha(color::PRIMARY, 0.1))
         .children(row_lines(false))
+        .children(rails(&nesting))
         .child(cell(Col::Chain))
         .child(cell(Col::Mark))
         .child(faded(
@@ -886,6 +1159,7 @@ pub fn files_row(look: &FilesLook, incoming: Option<(Arrow, f32)>) -> impl IntoE
                 .flex()
                 .items_center()
                 .h(px(20.0))
+                .pl(px(nesting.depth as f32 * INDENT))
                 .child(div().truncate().min_w_0().font_weight(FontWeight::MEDIUM).child(look.title.clone())),
             content,
         ))
@@ -1006,8 +1280,16 @@ pub fn scene_row(
         .when_some(
             look.through.filter(|_| cut < SCENE_ROW && content > 0.0 && !matches!(phase, Phase::Float(_))),
             |this, waiting| {
+                // Out of the portal on the top edge, where the chain of an open group above comes from.
+                let portal = look.portal_in && cut == 0.0;
+                let colour = chain_colour(waiting);
+                let top = if portal { PORTAL / 2.0 } else { cut };
                 this.child(faded(
-                    div().absolute().inset_0().child(line(cut, SCENE_ROW, chain_colour(waiting))),
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(line(top, SCENE_ROW, colour))
+                        .when(portal, |this| this.child(portal_ring(colour))),
                     content,
                 ))
             },
@@ -1085,11 +1367,11 @@ mod tests {
     fn a_queued_cue_is_marked_and_not_dimmed() {
         let cues: Vec<Cue> =
             (0..3).map(|_| Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }))).collect();
-        let relations = Relations::of(&cues);
         let follow = crate::model::Follow { cue: cues[1].id, after: cues[0].id, ..Default::default() };
         let mut view = crate::model::View::default();
         view.show.cues = cues;
         let show = ShowModel::new(view);
+        let rows = Rows::of(&show, &HashSet::new());
         let state = RunState { following: vec![follow], ..RunState::default() };
         let selection = Selection::default();
         let now = Context {
@@ -1098,11 +1380,66 @@ mod tests {
             editing: false,
             head: 2,
             selection: &selection,
-            relations: &relations,
+            rows: &rows,
         };
         let looks = [0, 1, 2].map(|i| CueLook::of(i, &now));
         assert_eq!(looks.each_ref().map(|look| look.done), [true, false, false]);
         assert_eq!(looks.each_ref().map(|look| look.queued), [false, true, false]);
+    }
+
+    /// An open group's cues follow it, one deeper; the last ends it; chains run only between cues of one list.
+    #[test]
+    fn an_open_groups_cues_are_rows_of_their_own() {
+        let wait = || {
+            let mut cue = Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+            cue.advance.start_next = true;
+            cue
+        };
+        let group =
+            Cue::new(CueKind::Group(jq_show::GroupCue { cues: vec![wait(), wait()], ..Default::default() }));
+        let id = group.id;
+        let mut group = group;
+        group.advance.start_next = true;
+        let mut view = crate::model::View::default();
+        view.show.cues = vec![wait(), group, wait()];
+        let show = ShowModel::new(view);
+        let closed = Rows::of(&show, &HashSet::new());
+        assert_eq!(closed.len(), 3);
+        let rows = Rows::of(&show, &HashSet::from([id]));
+        assert_eq!(rows.depth, [0, 0, 1, 1, 0]);
+        assert_eq!(rows.parent, [None, None, Some(id), Some(id), None]);
+        assert_eq!((0..5).map(|i| rows.ends(i)).collect::<Vec<_>>(), [0, 0, 0, 1, 0]);
+        assert!(rows.opens(1) && !rows.opens(0));
+        let nesting = Nesting::of(1, &rows);
+        assert_eq!((nesting.group, nesting.tinted()), (Some(true), true));
+        let (state, selection) = (RunState::default(), Selection::default());
+        let now = Context {
+            show: &show,
+            state: &state,
+            editing: true,
+            head: 5,
+            selection: &selection,
+            rows: &rows,
+        };
+        let arrows: Vec<bool> = (0..5).map(|i| arrow_below(i, &now).is_some()).collect();
+        assert_eq!(arrows, [true, false, true, false, false], "not into the group's cues, nor out of them");
+        let looks: Vec<CueLook> = (0..5).map(|i| CueLook::of(i, &now)).collect();
+        let portals: Vec<(bool, bool, bool)> = looks
+            .iter()
+            .map(|look| (look.portal_out.is_some(), look.portal_entry.is_some(), look.portal_in.is_some()))
+            .collect();
+        let none = (false, false, false);
+        assert_eq!(
+            portals,
+            [none, (true, false, false), (false, true, false), none, (false, false, true)],
+            "the group's chain goes through a portal to the cue after its cues"
+        );
+        let closed_now = Context { rows: &closed, ..now };
+        assert!(
+            (0..3).all(|i| CueLook::of(i, &closed_now).portal_out.is_none()),
+            "a closed group draws its arrow"
+        );
+        assert!(arrow_below(1, &closed_now).is_some());
     }
 
     #[test]

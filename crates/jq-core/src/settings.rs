@@ -364,6 +364,9 @@ impl SettingsFile {
                 // Fewer than two channels cannot be set, and any change of the settings would be refused along with
                 // them: the device's default instead.
                 file.general.channels = file.general.channels.filter(|&channels| channels >= 2);
+                // A key reserved since it was bound (Left and Right, for groups) does nothing, and any change of the
+                // settings would be refused along with it: the binding goes.
+                file.general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
                 Ok(Some(file))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -576,6 +579,12 @@ mod tests {
         assert!(s.focus_warning && s.msc_device.is_none());
         std::fs::write(&path, r#"{ "keys": [] }"#).unwrap();
         assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "an empty list stays empty");
+        std::fs::write(
+            &path,
+            r#"{ "keys": [{ "chord": { "code": "ArrowLeft", "label": "" }, "action": "go" }] }"#,
+        )
+        .unwrap();
+        assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "a reserved key is let go");
     }
 
     #[test]

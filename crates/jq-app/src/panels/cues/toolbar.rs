@@ -18,6 +18,7 @@ use jq_core::SelectionMode;
 use jq_core::keys::ControlAction;
 use jq_show::{ControlKind, CueKind};
 
+use super::entries::{add_buttons, add_entries, ctrl};
 use crate::assets::Icon;
 use crate::commands::{self, Add, Files, Place};
 use crate::cue::cue_label;
@@ -27,8 +28,8 @@ use crate::layout::Mode;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Layered, Menu, MenuExt, MenuItem, Tip, TipExt, field_focus_visible, grouped, icon, layered, outline,
-    outline_content, outline_icon, pinned, show_placeholder,
+    Menu, MenuExt, MenuItem, Tip, TipExt, button_group, field_focus_visible, grouped, outline_icon, pinned,
+    show_placeholder,
 };
 
 /// The selection modes in the picker's order, with their names.
@@ -271,15 +272,9 @@ impl Toolbar {
         let can_paste = show.view.can_paste;
         let has_selected = store.selection.selected.is_some();
         let grouping = commands::grouping(store);
-        let ctrl = |key: &str| format!("{} + {key}", t!("key.ctrl"));
         let run = |command: fn(&mut Store, &mut Context<Store>)| {
             let store = self.store.clone();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| store.update(cx, command)
-        };
-        let muted =
-            |glyph: Icon| div().flex().text_color(rgb(color::MUTED_FOREGROUND)).child(icon(glyph, px(15.6)));
-        let labelled = |id: &'static str, glyph: Icon, label: String, enabled: bool| {
-            outline(id, enabled).child(outline_content().child(muted(glyph)).child(label))
         };
         let square = |id: &'static str, glyph: Icon, label: String, keys: Option<String>, enabled: bool| {
             let mut tip = Tip::new(label.clone());
@@ -290,28 +285,19 @@ impl Toolbar {
         };
 
         // Adding.
-        let sound = grouped(labelled("add-sound", Icon::Waveform, t!("type.sound"), true), 0, 3)
-            .with_tip(Tip::new(t!("toolbar.add_sound_tip")))
-            .on_click({
-                let store = self.store.clone();
-                move |_, window, cx| commands::add_files(&store, Files::Sounds, window, cx)
-            });
-        let volume = grouped(labelled("add-volume", Icon::SpeakerHigh, t!("control.volume"), true), 1, 3)
-            .with_tip(Tip::new(t!("toolbar.add_volume_tip")))
-            .on_click({
-                let store = self.store.clone();
+        let adding = {
+            let (sound, volume, more) = (self.store.clone(), self.store.clone(), self.store.clone());
+            add_buttons(
+                ["add-sound", "add-volume", "add-more"],
+                true,
+                move |_, window, cx| commands::add_files(&sound, Files::Sounds, window, cx),
                 move |_, _, cx| {
-                    store.update(cx, |store, cx| commands::add(store, Add::Control(ControlKind::Volume), cx))
-                }
-            });
-        let more = {
-            let store = self.store.clone();
-            grouped(labelled("add-more", Icon::Plus, t!("toolbar.more"), true), 2, 3)
-                .child(icon(Icon::CaretDown, px(15.6)))
-                .menu(Anchor::TopRight, move |menu, _, _| add_menu(menu, &store))
+                    volume.update(cx, |store, cx| commands::add(store, Add::Control(ControlKind::Volume), cx))
+                },
+                Anchor::TopRight,
+                move |menu, _, cx| add_menu(menu, &more, cx),
+            )
         };
-        let adding =
-            button_group(vec![sound.into_any_element(), volume.into_any_element(), more.into_any_element()]);
 
         // The clipboard.
         let paste_more = {
@@ -403,34 +389,21 @@ impl Toolbar {
     }
 }
 
-/// Buttons sharing their borders, painted in a layer so that each one's focus ring is drawn above
-/// its neighbours ([`layered`]).
-fn button_group(buttons: Vec<AnyElement>) -> Layered {
-    layered(div().flex().items_stretch().children(buttons))
-}
-
 /// A vertical divider, 20 px high, in `line_strong`.
 fn divider() -> Div {
     div().mx(space(1.0)).w(px(1.0)).h(space(5.0)).bg(rgb(color::LINE_STRONG))
 }
 
-fn add_menu(menu: Menu, store: &Entity<Store>) -> Menu {
-    let mut menu = menu.accessibility_label(t!("toolbar.more"));
-    for (i, (heading, entries)) in add_groups().into_iter().enumerate() {
-        if i > 0 {
-            menu = menu.separator();
-        }
-        menu = menu.heading(heading);
-        for (label, glyph, adds) in entries {
-            let store = store.clone();
-            menu = menu.item(MenuItem::new(label).icon(glyph).on_click(move |window, cx| match adds {
-                Adds::Cue(add) => store.update(cx, |store, cx| commands::add(store, add, cx)),
-                Adds::Files(files) => commands::add_files(&store, files, window, cx),
-                Adds::Library => store.update(cx, commands::open_library),
-            }));
-        }
-    }
-    menu
+fn add_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
+    let menu = menu.accessibility_label(t!("toolbar.more"));
+    let place = commands::place_after_selection(store.read(cx));
+    let fits = |add| place.is_none_or(|place| commands::fits(store.read(cx), add, place));
+    let store = store.clone();
+    add_entries(menu, add_groups(), fits, move |adds, window, cx| match adds {
+        Adds::Cue(add) => store.update(cx, |store, cx| commands::add(store, add, cx)),
+        Adds::Files(files) => commands::add_files(&store, files, window, cx),
+        Adds::Library => store.update(cx, commands::open_library),
+    })
 }
 
 fn link_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {

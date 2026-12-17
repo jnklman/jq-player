@@ -10,7 +10,11 @@
 //!   follows the pointer. The rows that make room slide there in 150 ms ([`Shifts`]).
 //! - Near the list's top or bottom edge it scrolls (within 30 px of the edge, 10 px every 24 ms; [`auto_scroll`]), the
 //!   gap following the pointer.
-//! - Let go, the cues go to the gap as one `move` (a single cue only if it moved, a group always), and the list shows
+//! - Where open groups show their cues, the gap goes into a group between its cues and, where a group's last cue meets
+//!   the row below, into the group in the upper half of the gap's place and after it in the lower half; it is indented
+//!   as the cues would be ([`target`]). Groups and scene markers stay in the main list: they pass an open group with its
+//!   cues as one ([`units`]). An open group's cues go with it, hidden while it is dragged.
+//! - Let go, the cues go to the gap as one move (a single cue only if it moved, a group always), and the list shows
 //!   the new order until the show's answer arrives ([`moved_order`]). The window losing the focus or a release the
 //!   window did not hear drops nothing.
 //! - Over a cell of the soundboard in the same window (edit mode) the rows stay where they were and the cells the cues
@@ -19,7 +23,7 @@
 //!
 //! Dropping files: [`FileDrop`] follows them for a list that takes them (the cue list, a group dialog's list), which
 //! shows where they go by a row standing for them: the gap's look with the cue they become ([`FileDrag::look`]), placed
-//! among the rows by [`slot_at`] as the gap is, the rows making room; [`drop_zone`] shows the hint, [`edge_speed`]
+//! among the rows by [`slot_at`] as the gap is (into an open group as the gap goes, [`target`]), the rows making room; [`drop_zone`] shows the hint, [`edge_speed`]
 //! scrolls near the edges.
 
 use std::cell::RefCell;
@@ -76,6 +80,99 @@ pub fn slot_at(stay: impl IntoIterator<Item = f32>, gap: f32, y: f32) -> usize {
         slot += 1;
     }
     slot
+}
+
+/// [`slot_at`], with how far into the slot's stretch of `y` the pointer is (0 at its top, 1 at its bottom): the stretch
+/// is where the gap is shown, so the upper half of the gap is 0 to 0.5. Below the last row the stretch is as high as the
+/// gap.
+pub fn slot_and_level(stay: impl IntoIterator<Item = f32>, gap: f32, y: f32) -> (usize, f32) {
+    let (mut top, mut slot) = (0.0, 0);
+    let mut from = f32::NEG_INFINITY;
+    let mut to = f32::INFINITY;
+    for height in stay {
+        let edge = top + (gap + height) / 2.0;
+        if y <= edge {
+            to = edge;
+            break;
+        }
+        from = edge;
+        top += height;
+        slot += 1;
+    }
+    let level = match (from.is_finite(), to.is_finite()) {
+        (true, true) => (y - from) / (to - from),
+        (true, false) => (y - from) / gap,
+        _ => 0.5,
+    };
+    (slot, level.clamp(0.0, 1.0))
+}
+
+/// A row that stays while others move, as [`target`] sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub id: CueId,
+    /// How deep in open groups it is (0: the main list).
+    pub depth: usize,
+    pub parent: Option<CueId>,
+    /// A group shown open.
+    pub open: bool,
+}
+
+/// Where moving cues (or dropped files) go: into the main list (`group` `None`) or a group, at `index` among the cues
+/// that stay there; `depth` is how far the gap is indented.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Target {
+    pub group: Option<CueId>,
+    pub index: usize,
+    pub depth: usize,
+}
+
+/// Where cues go put at `slot` among the rows that stay (`stay`, in order), `level` into the slot ([`slot_and_level`]).
+/// Between a group's cues they go into it; below an open group's row, in as its first; where the rows above end
+/// groups, the upper part of the slot keeps them in the innermost group, each lower part one group further out.
+pub fn target(stay: &[Spot], slot: usize, level: f32) -> Target {
+    target_within(stay, slot, level, usize::MAX).unwrap_or_default()
+}
+
+/// [`target`] for cues that may go no deeper than `most` groups (groups that nest no deeper than
+/// [`jq_show::MAX_GROUP_DEPTH`]): `None` where the slot lies inside a list deeper than that.
+pub fn target_within(stay: &[Spot], slot: usize, level: f32, most: usize) -> Option<Target> {
+    let slot = slot.min(stay.len());
+    let above = slot.checked_sub(1).map(|at| stay[at]);
+    let below = stay.get(slot);
+    let deepest = match above {
+        None => 0,
+        Some(above) if above.open => above.depth + 1,
+        Some(above) => above.depth,
+    }
+    .min(most);
+    if below.is_some_and(|below| below.depth > deepest) {
+        return None;
+    }
+    let shallowest = below.map_or(0, |below| below.depth).min(deepest);
+    let choices = (deepest - shallowest + 1) as f32;
+    let step = ((level * choices) as usize).min(deepest - shallowest);
+    let depth = deepest - step;
+    // The group at `depth - 1` that holds them: the nearest row above at that depth.
+    let group = depth
+        .checked_sub(1)
+        .and_then(|outer| stay[..slot].iter().rev().find(|spot| spot.depth == outer))
+        .map(|spot| spot.id);
+    let index = stay[..slot].iter().filter(|spot| spot.parent == group && spot.depth == depth).count();
+    Some(Target { group, index, depth })
+}
+
+/// The units a drag of groups or scene markers passes, which stay in the main list: each row of the main list with the
+/// open group's cues under it, as (the rows of `stay` it starts at, its height).
+pub fn units(stay: &[Spot], height: impl Fn(usize) -> f32) -> Vec<(usize, f32)> {
+    let mut units: Vec<(usize, f32)> = Vec::new();
+    for (at, spot) in stay.iter().enumerate() {
+        match units.last_mut() {
+            Some((_, total)) if spot.depth > 0 => *total += height(at),
+            _ => units.push((at, height(at))),
+        }
+    }
+    units
 }
 
 /// The list's ids in the order shown once `moving` go to `slot` among the others (the `move` edit's `to`: the index
@@ -391,6 +488,47 @@ mod tests {
         // A cue row over a scene marker: past the middle of both.
         assert_eq!(slot_at([32.0, 48.0], 48.0, 39.0), 0);
         assert_eq!(slot_at([32.0, 48.0], 48.0, 41.0), 1);
+    }
+
+    #[test]
+    fn the_level_says_how_far_into_the_gap_the_pointer_is() {
+        let rows = [48.0, 48.0];
+        assert_eq!(slot_and_level(rows, 48.0, 50.0), (1, 2.0 / 48.0));
+        assert_eq!(slot_and_level(rows, 48.0, 90.0), (1, 42.0 / 48.0));
+        assert_eq!(slot_and_level(rows, 48.0, 150.0), (2, 1.0));
+        assert_eq!(slot_and_level(rows, 48.0, 10.0).0, 0);
+    }
+
+    /// A, open group G with x and y, then B: between x and y into G; under y into G in the upper half, after G below.
+    #[test]
+    fn the_gap_goes_into_an_open_group_or_after_it() {
+        let ids: Vec<CueId> = (0..5).map(|_| CueId::new()).collect();
+        let spot = |i: usize, depth, parent, open| Spot { id: ids[i], depth, parent, open };
+        let g = Some(ids[1]);
+        let stay = [
+            spot(0, 0, None, false),
+            spot(1, 0, None, true),
+            spot(2, 1, g, false),
+            spot(3, 1, g, false),
+            spot(4, 0, None, false),
+        ];
+        let into = |index| Target { group: g, index, depth: 1 };
+        let main = |index| Target { group: None, index, depth: 0 };
+        assert_eq!(target(&stay, 1, 0.5), main(1), "before G");
+        assert_eq!(target(&stay, 2, 0.9), into(0), "under G's row: its first");
+        assert_eq!(target(&stay, 3, 0.5), into(1), "between x and y");
+        assert_eq!(target(&stay, 4, 0.2), into(2), "under y, upper half");
+        assert_eq!(target(&stay, 4, 0.8), main(2), "under y, lower half: after G");
+        assert_eq!(target(&stay, 5, 0.1), main(3), "at the end");
+        // An open group without cues takes them in the upper half.
+        let empty = [spot(0, 0, None, false), spot(1, 0, None, true)];
+        assert_eq!(target(&empty, 2, 0.2), into(0));
+        assert_eq!(target(&empty, 2, 0.7), main(2));
+        // A group of groups goes no deeper than the main list here: not between a group's cues, below one after it.
+        assert_eq!(target_within(&stay, 3, 0.5, 0), None, "between x and y");
+        assert_eq!(target_within(&stay, 4, 0.2, 0), Some(main(2)), "under y: after G");
+        // Groups and scene markers pass G with its cues as one.
+        assert_eq!(units(&stay, |_| 48.0), [(0, 48.0), (1, 144.0), (4, 48.0)]);
     }
 
     #[test]

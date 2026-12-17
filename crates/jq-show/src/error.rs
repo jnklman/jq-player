@@ -13,8 +13,10 @@ pub enum ShowError {
     LinkNotGroups,
     LinkSameType,
     NothingSelected,
+    /// The cues to group are not of one list (the main list or a group's).
     GroupMainOnly,
     GroupNotScenes,
+    /// Groups would nest deeper than [`crate::MAX_GROUP_DEPTH`].
     GroupNotNested,
     /// Reading or writing `path` failed with the system's `error`.
     FileIo {
