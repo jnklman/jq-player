@@ -325,7 +325,8 @@ fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, "shortcut-Go-unbind"), "a learned control");
-        assert!(!found(window, "shortcut-TogglePauseCue-learn"), "keys only");
+        assert!(found(window, "shortcut-TogglePauseCue-learn"), "on the selected cue too");
+        assert!(!found(window, "shortcut-FocusGoto-learn"), "keys only");
         window.click("shortcut-Go-unbind", cx);
         // Without a MIDI input, learning is disabled.
         window.click("shortcut-StopAll-learn", cx);

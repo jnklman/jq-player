@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use jq_core::keys::ControlAction;
 use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
@@ -75,6 +76,9 @@ pub trait EventSink: Send + 'static {
     fn state(&self, state: &RuntimeState);
     /// A notice for the main window.
     fn notice(&self, notice: Notice);
+    /// A MIDI control pressed for an action on the selected cue, which only the
+    /// frontend knows: it carries the action out as it does for a key.
+    fn control(&self, action: ControlAction);
     /// The language changed.
     fn language(&self, info: &LanguageInfo);
 }
@@ -496,10 +500,14 @@ fn handle<S: EventSink>(
             let _ = reply.send(result);
         }
         Request::Midi(message) => {
+            let mut for_ui = Vec::new();
             if let Some(s) = session.as_mut()
-                && s.handle_midi(&message, notices)
+                && s.handle_midi(&message, notices, &mut for_ui)
             {
                 publish(out, session);
+            }
+            for action in for_ui {
+                out.sink.control(action);
             }
         }
         Request::Osc(packet) => {
@@ -774,6 +782,7 @@ mod tests {
             let _ = self.states.send(state.clone());
         }
         fn notice(&self, _: Notice) {}
+        fn control(&self, _: ControlAction) {}
         fn language(&self, _: &LanguageInfo) {}
     }
 

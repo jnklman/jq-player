@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::runner::Action;
 
-/// Actions that can be bound to keys and (those the runner carries out
-/// without the UI) to MIDI.
+/// Actions that can be bound to keys and (all but the UI's own) to MIDI. Those on
+/// the selected cue go through the UI, which knows the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlAction {
@@ -27,7 +27,7 @@ pub enum ControlAction {
     PageNext,
     PagePrev,
     StopPreview,
-    // On the selected cue (keys only):
+    // On the selected cue:
     Preview,
     TogglePauseCue,
     StopCue,
@@ -50,10 +50,15 @@ pub enum ControlAction {
 }
 
 impl ControlAction {
-    /// Works on the selected cue, which only the UI knows, or on the UI
-    /// itself: keys only.
+    /// Works on the UI itself (it focuses a field to type into): keys only.
     pub fn keys_only(self) -> bool {
-        self.action(None).is_none()
+        self == ControlAction::FocusGoto
+    }
+
+    /// Works on the selected cue, which only the UI knows: from MIDI the UI
+    /// carries it out.
+    pub fn on_selected_cue(self) -> bool {
+        !self.keys_only() && self.action(None).is_none()
     }
 
     /// The runner's action; `None` if it needs a cue and `selected` is none,
@@ -270,9 +275,10 @@ mod tests {
 
     #[test]
     fn selected_cue_actions_need_a_cue() {
-        assert!(ControlAction::Preview.keys_only());
-        assert!(!ControlAction::Go.keys_only());
+        assert!(ControlAction::Preview.on_selected_cue() && !ControlAction::Preview.keys_only());
+        assert!(!ControlAction::Go.keys_only() && !ControlAction::Go.on_selected_cue());
         assert!(ControlAction::FocusGoto.keys_only(), "the UI's own");
+        assert!(!ControlAction::FocusGoto.on_selected_cue());
         assert_eq!(ControlAction::FocusGoto.action(Some(CueId::new())), None);
         assert_eq!(ControlAction::Preview.action(None), None);
         let id = CueId::new();
@@ -324,7 +330,7 @@ mod tests {
                 continue;
             };
             let on_cue = format!("{with:?}").contains(&format!("{id:?}"));
-            assert_eq!(on_cue, action.keys_only(), "{action:?} → {with:?}");
+            assert_eq!(on_cue, action.on_selected_cue(), "{action:?} → {with:?}");
             // The same action on another cue is another runner action.
             assert_eq!(with == action.action(Some(CueId::new())).unwrap(), !on_cue, "{action:?}");
         }

@@ -904,6 +904,12 @@ impl Store {
             // If the start screen has not asked yet.
             self.startup_offer.get_or_insert(offer);
         }
+        // A MIDI control's action on the selected cue, after the state above has moved a following selection.
+        for control in inbox.controls {
+            if let Some(action) = control.action(self.target_cue()) {
+                self.act(action);
+            }
+        }
         for notice in inbox.notices {
             self.notify(notice, cx);
         }
@@ -912,5 +918,42 @@ impl Store {
             cx.refresh_windows();
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext, TestAppContext};
+    use jq_core::keys::ControlAction;
+    use jq_show::{Cue, Show};
+
+    use super::*;
+    use crate::model::View;
+
+    /// A MIDI control bound to an action on the selected cue acts on the selection, as its key does; the UI's own
+    /// actions take no MIDI.
+    #[gpui_kit::test]
+    fn midi_controls_act_on_the_selected_cue(cx: &mut TestAppContext) {
+        let cue = Cue::new(CueKind::Scene(Default::default()));
+        let id = cue.id;
+        let model =
+            ShowModel::new(View { show: Show { cues: vec![cue], ..Show::default() }, ..View::default() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let controls =
+            || Inbox { controls: vec![ControlAction::FadeCue, ControlAction::FocusGoto], ..Inbox::default() };
+        store.update(cx, |store, cx| {
+            store.receive(controls(), cx);
+            store.selection.select(Some(id), SelectionMode::Separate, None);
+            store.receive(controls(), cx);
+        });
+        let acted: Vec<Action> = rx
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::Action(action) => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(acted, [Action::FadeCue(id)], "nothing without a selected cue");
     }
 }

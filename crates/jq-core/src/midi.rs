@@ -69,8 +69,14 @@ pub fn bound(bindings: &[MidiBinding], trigger: MidiTrigger) -> Option<ControlAc
     bindings.iter().find(|b| b.trigger == trigger).map(|b| b.action)
 }
 
+/// The action on the selected cue `event` presses, which the UI carries out
+/// (only it knows the selection); [`actions`] leaves it out.
+pub fn on_selected_cue(bindings: &[MidiBinding], event: MidiEvent) -> Option<ControlAction> {
+    bound(bindings, event.trigger).filter(|action| event.pressed && action.on_selected_cue())
+}
+
 /// What a MIDI event does: a globally bound control only its action (when
-/// pressed), any other presses the buttons and starts the cues with that
+/// pressed; one on the selected cue is the UI's, see [`on_selected_cue`]), any other presses the buttons and starts the cues with that
 /// trigger and opens the soundboard page that has it; releasing it fires the
 /// release trigger of the cues that have one. The actions of buttons come
 /// first: a control that fades everything out and starts a cue leaves that
@@ -305,6 +311,13 @@ mod tests {
         let bindings = [MidiBinding { trigger: note, action: ControlAction::Go }];
         assert_eq!(actions(&show, &bindings, event(true)), [Action::Go]);
         assert_eq!(actions(&show, &bindings, event(false)), []);
+        assert_eq!(on_selected_cue(&bindings, event(true)), None, "GO is the runner's");
+        // One on the selected cue is the UI's, also no cue of its own.
+        let bindings = [MidiBinding { trigger: note, action: ControlAction::FadeCue }];
+        assert_eq!(actions(&show, &bindings, event(true)), []);
+        assert_eq!(on_selected_cue(&bindings, event(true)), Some(ControlAction::FadeCue));
+        assert_eq!(on_selected_cue(&bindings, event(false)), None, "only when pressed");
+        assert_eq!(on_selected_cue(&[], event(true)), None);
     }
 
     #[test]

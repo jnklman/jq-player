@@ -2268,8 +2268,14 @@ impl Session {
 
     /// Runs what a MIDI message does (MSC, a global binding, cue triggers),
     /// or learns it. Returns true if the show view changed (something was
-    /// learned).
-    pub fn handle_midi(&mut self, message: &[u8], notices: &mut Vec<Notice>) -> bool {
+    /// learned). An action on the selected cue goes into `for_ui`: only the UI
+    /// knows the selection.
+    pub fn handle_midi(
+        &mut self,
+        message: &[u8],
+        notices: &mut Vec<Notice>,
+        for_ui: &mut Vec<ControlAction>,
+    ) -> bool {
         let now = Instant::now();
         if let Some(device) = self.settings.msc_device
             && let Some(command) = midi::msc(message, device)
@@ -2316,6 +2322,7 @@ impl Session {
             }
             return true;
         }
+        for_ui.extend(midi::on_selected_cue(&self.settings.midi, event));
         for action in midi::actions(self.editor.show(), &self.settings.midi, event) {
             self.runner.handle(action, now);
         }
@@ -4763,6 +4770,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn midi_on_the_selected_cue_goes_to_the_ui() {
+        let dir = tempdir("midi-selected");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let note = jq_core::midi::MidiTrigger::Note { channel: 0, note: 60 };
+        midi::learn(&mut session.settings.midi, ControlAction::FadeCue, note);
+        let mut for_ui = Vec::new();
+        session.handle_midi(&[0x90, 60, 100], &mut Vec::new(), &mut for_ui);
+        session.handle_midi(&[0x80, 60, 0], &mut Vec::new(), &mut for_ui);
+        assert_eq!(for_ui, [ControlAction::FadeCue], "once, when pressed");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_file_copied_in_during_show_mode_is_locked_too() {
@@ -6337,7 +6360,7 @@ mod tests {
         assert!(board(&mut session, with(Chord::new("Space", " "), "")).is_err(), "GO's key");
         board(&mut session, with(Chord::new("KeyB", "b"), " ")).unwrap();
         session.learning = Some(LearnTarget::Button { button });
-        session.handle_midi(&[0x90, 60, 100], &mut Vec::new());
+        session.handle_midi(&[0x90, 60, 100], &mut Vec::new(), &mut Vec::new());
         let ButtonContent::Action(action) = &session.show().button(button).unwrap().content else {
             unreachable!()
         };

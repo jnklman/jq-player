@@ -15,6 +15,7 @@ use jq_backend::recent::RecentShows;
 use jq_backend::remote::{self, Hub};
 use jq_backend::startup;
 use jq_backend::writer::Writer;
+use jq_core::keys::ControlAction;
 use jq_core::{LocalSettings, NewShowOptions, Notice, PeakCache};
 
 /// What arrived since the UI last looked.
@@ -24,6 +25,8 @@ pub struct Inbox {
     /// The newest state and when it came, which is when it was right.
     pub state: Option<(RuntimeState, Instant)>,
     pub notices: Vec<Notice>,
+    /// MIDI controls pressed for actions on the selected cue, in order.
+    pub controls: Vec<ControlAction>,
     /// The language changed (`jq_i18n::language` has the new one).
     pub language: bool,
     /// The web remote's server and devices changed.
@@ -69,6 +72,10 @@ impl EventSink for Sink {
 
     fn notice(&self, notice: Notice) {
         self.0.put(|inbox| inbox.notices.push(notice));
+    }
+
+    fn control(&self, action: ControlAction) {
+        self.0.put(|inbox| inbox.controls.push(action));
     }
 
     fn language(&self, _: &LanguageInfo) {

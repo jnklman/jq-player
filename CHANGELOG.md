@@ -21,6 +21,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The group dialog of a soundboard button behaves more like the cue list: groups open in place, cues can be
   multi-selected, dragged, copied and pasted, and have a context menu and the arrow keys. Its inspector no longer
   follows the main one.
+- The shortcuts on the selected cue (preview, pause, stop, fade, restart, exit loop, next item, jumps and level
+  steps) can now be learned on a MIDI control too, not only on keys.
 
 ### Fixed
 
