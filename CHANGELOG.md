@@ -28,7 +28,8 @@ different in the app, not how the code changed). The Release workflow turns
   `/reset/edits` also undoes the changes).
 - In edit mode, the volume, pan and rate keys on the selected cue change the cue itself, saved with the show, so you
   can set a level by ear while it plays. Quick steps in a row are one undo step. In show mode they still change only
-  what is playing.
+  what is playing. On a playlist, pan and rate steps change the playing item's own pan or rate if it has one, so you
+  always hear what you change.
 - "Playhead to next scene", "Playhead to previous scene", "Playhead to running cue", "Keep cue" and "Halt follow
   cues" can be put on a key or a MIDI control.
 
@@ -50,6 +51,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Playlists: a pan or rate step (keys, MIDI or OSC `…/relative`) no longer overrides the next items' own pan and rate:
+  they start that many steps from their own values. A pan or rate cue, or a value sent by OSC, still sets the value
+  for the items to come.
 - Linux: an open dialog no longer darkens the desktop around the window.
 - An overlay now has an edge that stays visible at any opacity, so you can see where it ends over other windows.
 - Windows: the red edge that warns that keys don't reach the program now fits an overlay's square corners.

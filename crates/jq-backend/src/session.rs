@@ -267,6 +267,8 @@ pub enum EditOp {
     /// Moves the level (dB), pan and rate (percentage points) of a sound or playlist cue (a group: of those inside it)
     /// by so much: the step keys on the selected cue in edit mode. The level stays within the show's limits (at the
     /// minimum it is silence, and from silence it starts at the minimum), pan within −1…1, rate within 50…150 %.
+    /// What is heard changes: the pan and rate of a playlist's item that plays now and has its own go to that item;
+    /// its level is the playlist's, below which each item keeps its own gain.
     Nudge {
         cue: CueId,
         volume_db: f64,
@@ -2816,7 +2818,8 @@ impl Session {
                 let show = self.editor.show();
                 let Some(before) = show.cue(cue) else { return Err(ShowError::CueNotFound.into()) };
                 let mut after = before.clone();
-                nudge(&mut after, show.level_limits, volume_db, pan, rate);
+                let playing = |playlist| self.runner.playing_item(playlist);
+                nudge(&mut after, show.level_limits, Nudge { volume_db, pan, rate }, &playing);
                 // Nothing to move (another kind of cue, or at a limit already): no undo step.
                 if after != *before {
                     self.editor.update(after);
@@ -3824,8 +3827,18 @@ fn check_loudness_target(target: f64) -> Result<(), Error> {
     Err(AppError::LoudnessRange { min, max }.into())
 }
 
-/// [`EditOp::Nudge`] on one cue: a sound or playlist cue moves, a group moves those inside it; others stay.
-fn nudge(cue: &mut Cue, limits: LevelLimits, volume_db: f64, pan: f64, rate: f64) {
+/// How far [`EditOp::Nudge`] moves.
+#[derive(Clone, Copy)]
+struct Nudge {
+    volume_db: f64,
+    pan: f64,
+    rate: f64,
+}
+
+/// [`EditOp::Nudge`] on one cue: a sound or playlist cue moves, a group moves those inside it; others stay. `playing`
+/// tells the item a playlist plays now.
+fn nudge(cue: &mut Cue, limits: LevelLimits, by: Nudge, playing: &dyn Fn(CueId) -> Option<usize>) {
+    let Nudge { volume_db, pan, rate } = by;
     let level = |db: &mut f64| {
         if volume_db == 0.0 {
             return;
@@ -3848,10 +3861,16 @@ fn nudge(cue: &mut Cue, limits: LevelLimits, volume_db: f64, pan: f64, rate: f64
         }
         CueKind::Playlist(p) => {
             level(&mut p.volume_db);
-            balance(&mut p.pan);
-            speed(&mut p.speed.rate);
+            let own =
+                playing(cue.id).and_then(|index| p.items.get_mut(index)).map(|item| &mut item.overrides);
+            let (own_pan, own_rate) = match own {
+                Some(own) => (own.pan.as_mut(), own.rate.as_mut()),
+                None => (None, None),
+            };
+            balance(own_pan.unwrap_or(&mut p.pan));
+            speed(own_rate.unwrap_or(&mut p.speed.rate));
         }
-        CueKind::Group(g) => g.cues.iter_mut().for_each(|c| nudge(c, limits, volume_db, pan, rate)),
+        CueKind::Group(g) => g.cues.iter_mut().for_each(|c| nudge(c, limits, by, playing)),
         _ => {}
     }
 }
@@ -5665,6 +5684,42 @@ mod tests {
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nudge_on_a_playlist_moves_what_is_heard() {
+        let mut list = jq_show::PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
+        list.items[1].overrides.pan = Some(-1.0);
+        list.items[1].overrides.rate = Some(80.0);
+        let mut cue = Cue::new(CueKind::Playlist(list));
+        let limits = LevelLimits::default();
+        let by = Nudge { volume_db: 1.0, pan: 0.5, rate: 10.0 };
+        let values = |cue: &Cue| match &cue.kind {
+            CueKind::Playlist(p) => {
+                let own = &p.items[1].overrides;
+                (p.volume_db, p.pan, p.speed.rate, own.pan, own.rate)
+            }
+            _ => unreachable!(),
+        };
+        let (db, ..) = values(&cue);
+        nudge(&mut cue, limits, by, &|_| Some(1));
+        assert_eq!(
+            values(&cue),
+            (db + 1.0, 0.0, 100.0, Some(-0.5), Some(90.0)),
+            "the item's own pan and rate"
+        );
+        nudge(&mut cue, limits, by, &|_| Some(0));
+        assert_eq!(
+            values(&cue),
+            (db + 2.0, 0.5, 110.0, Some(-0.5), Some(90.0)),
+            "an item without: the playlist's"
+        );
+        nudge(&mut cue, limits, by, &|_| None);
+        assert_eq!(
+            values(&cue),
+            (db + 3.0, 1.0, 120.0, Some(-0.5), Some(90.0)),
+            "none plays: the playlist's"
+        );
     }
 
     #[test]

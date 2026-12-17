@@ -5551,6 +5551,44 @@ fn an_item_pan_replaces_the_playlists_until_a_pan_cue_moves_it() {
 }
 
 #[test]
+fn steps_go_on_to_the_next_item_as_steps_and_set_values_as_values() {
+    let list = playlist("1", &["len5000.wav", "len5000.wav", "len5000.wav"], 0.0, false);
+    let id = list.id;
+    let own = ItemOverrides { pan: Some(-1.0), rate: Some(80.0), ..Default::default() };
+    let mut rig = Rig::new(vec![with_overrides(list, 1, own)]);
+    rig.runner.set_settings(LocalSettings {
+        pan_step: 0.5,
+        rate_step: 10.0,
+        ..rig.runner.settings().clone()
+    });
+    let settled = |rig: &mut Rig| {
+        rig.run(500);
+        let a = active_state(rig, "1").unwrap();
+        (a.item.map(|i| i.index), a.pan, a.rate)
+    };
+    rig.act(Action::Go);
+    rig.run(20);
+    rig.act(Action::PanRight(id));
+    rig.act(Action::RateUp(id));
+    let (index, pan, rate) = settled(&mut rig);
+    assert!(index == Some(0) && (pan - 0.5).abs() < 1e-3 && (rate - 110.0).abs() < 0.01, "{pan} {rate}");
+    rig.act(Action::NextItem(id));
+    let (index, pan, rate) = settled(&mut rig);
+    assert_eq!(index, Some(1));
+    assert!((pan + 0.5).abs() < 1e-3, "that far from the item's own pan: {pan}");
+    assert!((rate - 90.0).abs() < 0.01, "and from its own rate: {rate}");
+    // A value sent (as a pan cue sets one) goes on as that value.
+    let now = rig.now();
+    rig.runner.control(Control::Pan { cue: id, pan: 0.25, fade: 0.0, relative: false }, now);
+    rig.run(100);
+    rig.act(Action::NextItem(id));
+    let (index, pan, rate) = settled(&mut rig);
+    assert_eq!(index, Some(2));
+    assert!((pan - 0.25).abs() < 1e-3, "{pan}");
+    assert!((rate - 110.0).abs() < 0.01, "the rate step still from the item's own: {rate}");
+}
+
+#[test]
 fn reset_brings_an_item_back_to_its_own_pan() {
     let list = playlist("1", &["len5000.wav"], 0.0, false);
     let id = list.id;

@@ -587,11 +587,17 @@ struct Active {
     level: Option<f64>,
     /// Pan a pan cue set; the next playlist item starts there.
     pan_set: Option<f64>,
+    /// `pan_set` came from relative steps only (keys, OSC `…/relative`): the next playlist item starts that far from
+    /// its own pan instead of at it.
+    pan_offset: bool,
     /// Balance as the engine last reported it.
     pan_now: f32,
     /// Rate and transposition a rate cue set (each `None` = the cue's own);
     /// the next playlist item starts there.
     speed_set: SpeedSet,
+    /// The rate of `speed_set` came from relative steps only: the next playlist item starts that far from its own
+    /// rate instead of at it.
+    rate_offset: bool,
     /// The cue's own speed settings as last applied (live edits compare
     /// against it, like `pan`).
     speed: Speed,
@@ -744,15 +750,37 @@ enum TimerKind {
     Item { step: usize, carry: Carry },
 }
 
-/// What a playlist's next item takes over from the one before.
+/// What a playlist's next item takes over from the one before: what a cue (or a value sent) set, as that value; what
+/// relative steps moved, as that far from the item's own value. Its level is always the playlist's, below which each
+/// item keeps its own gain.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Carry {
     /// See [`Active::level`].
     level: Option<f64>,
     /// See [`Active::pan_set`].
     pan: Option<f64>,
-    /// See [`Active::speed_set`].
+    /// Pan steps away from the item's own pan (see [`Active::pan_offset`]).
+    pan_by: Option<f64>,
+    /// See [`Active::speed_set`]; without the rate where `rate_by` has it.
     speed: SpeedSet,
+    /// Rate steps away from the item's own rate (see [`Active::rate_offset`]).
+    rate_by: Option<f64>,
+}
+
+impl Active {
+    /// What the next item of its playlist takes over.
+    fn carry(&self) -> Carry {
+        let (pan, pan_by) = match self.pan_set {
+            Some(pan) if self.pan_offset => (None, Some(pan - self.pan)),
+            pan => (pan, None),
+        };
+        let (rate, rate_by) = match self.speed_set.rate {
+            Some(rate) if self.rate_offset => (None, Some(rate - self.speed.rate)),
+            rate => (rate, None),
+        };
+        let speed = SpeedSet { rate, ..self.speed_set };
+        Carry { level: self.level, pan, pan_by, speed, rate_by }
+    }
 }
 
 /// Rate (percent) and transposition (semitones) set by a rate cue; `None`
@@ -1146,6 +1174,11 @@ impl Runner {
     /// Where MIDI cues send to; `None` = no output (they report an error).
     pub fn set_midi_out(&mut self, out: Option<Box<dyn MidiSink>>) {
         self.midi_out = out;
+    }
+
+    /// The item (its index in the playlist) that playlist `cue` plays now, unless it is on its way out.
+    pub fn playing_item(&self, cue: CueId) -> Option<usize> {
+        self.active.iter().find(|a| a.cue == cue && !a.stopping).and_then(|a| a.item).map(|item| item.file)
     }
 
     pub fn playhead_cue(&self) -> Option<CueId> {
@@ -1667,8 +1700,7 @@ impl Runner {
                         self.note_in_groups(a.cue, now);
                         self.follow_ended(&a, now);
                         if let (true, Some(item)) = (a.continues, a.item) {
-                            let carry = Carry { level: a.level, pan: a.pan_set, speed: a.speed_set };
-                            self.next_item(a.cue, item.step + 1, carry, now, a.go);
+                            self.next_item(a.cue, item.step + 1, a.carry(), now, a.go);
                         }
                     }
                 }
@@ -2850,8 +2882,10 @@ impl Runner {
             continued: false,
             level: None,
             pan_set: None,
+            pan_offset: false,
             pan_now: s.pan.clamp(-1.0, 1.0) as f32,
             speed_set,
+            rate_offset: false,
             speed: s.speed,
             rate_now: rate_factor as f32,
             pitch_now: pitch_factor as f32,
@@ -2908,8 +2942,7 @@ impl Runner {
             let a = self.active.remove(i);
             self.send(|e| e.stop(a.voice));
             let Some(item) = a.item else { return };
-            let carry = Carry { level: a.level, pan: a.pan_set, speed: a.speed_set };
-            self.next_items_from(id, item.step + 1, carry, a.go, Some(now), now);
+            self.next_items_from(id, item.step + 1, a.carry(), a.go, Some(now), now);
             return;
         }
         let a = &mut self.active[i];
@@ -3025,7 +3058,12 @@ impl Runner {
             // playlist's volume: it stays through fades and volume edits.
             let (offset_db, own_pan) = item_offset_pan(p, file);
             (item.volume_db, item.normalize_db) = (p.volume_db, Some(offset_db));
-            item.pan = carry.pan.unwrap_or(own_pan);
+            let pan_set = carry.pan.or(carry.pan_by.map(|by| (own_pan + by).clamp(-1.0, 1.0)));
+            item.pan = pan_set.unwrap_or(own_pan);
+            let mut speed = carry.speed;
+            if let Some(by) = carry.rate_by {
+                speed.rate = Some((item.speed.rate + by).clamp(RATE_MIN, RATE_MAX));
+            }
             // The points at the end wait for the playlist's last item.
             let last = step + 1 == count && !p.repeat;
             let advance = self.advance_of(&cue).filter(|_| last);
@@ -3034,22 +3072,15 @@ impl Runner {
                 _ => None,
             };
             let lead = near_end.map(|(_, lead)| lead);
-            match self.start_sound(
-                id,
-                &item,
-                &CueName::of(&cue),
-                carry.level,
-                carry.speed,
-                go,
-                lead,
-                None,
-                paused,
-            ) {
+            match self.start_sound(id, &item, &CueName::of(&cue), carry.level, speed, go, lead, None, paused)
+            {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
                         (a.item, a.continues) = (Some(Item { step, file, count }), !last);
                         // Live edits compare against the item's own pan.
-                        (a.level, a.pan_set, a.pan) = (carry.level, carry.pan, own_pan);
+                        (a.level, a.pan_set, a.pan) = (carry.level, pan_set, own_pan);
+                        (a.pan_offset, a.rate_offset) =
+                            (carry.pan.is_none() && pan_set.is_some(), carry.rate_by.is_some());
                         a.near_end = near_end;
                         if let Some(next) = at_end(advance) {
                             a.follow = Some(next);
@@ -3486,6 +3517,8 @@ impl Runner {
             .map(|a| {
                 let to = if relative { a.pan_set.unwrap_or(a.pan) + pan } else { pan };
                 let to = to.clamp(-1.0, 1.0);
+                // Steps from the item's own pan carry over as steps; a value set (a cue's) as that value.
+                a.pan_offset = relative && (a.pan_set.is_none() || a.pan_offset);
                 a.pan_set = Some(to);
                 (a.voice, to)
             })
@@ -3526,6 +3559,9 @@ impl Runner {
             .map(|a| {
                 let current = a.speed_set.over(a.speed).clamped().rate;
                 let rate = set.rate.map(|r| if relative { current + r } else { r });
+                if rate.is_some() {
+                    a.rate_offset = relative && (a.speed_set.rate.is_none() || a.rate_offset);
+                }
                 a.speed_set = SpeedSet {
                     rate: rate.map(|r| r.clamp(RATE_MIN, RATE_MAX)).or(a.speed_set.rate),
                     transpose: set.transpose.or(a.speed_set.transpose),
@@ -3563,7 +3599,7 @@ impl Runner {
             .filter(|a| !a.stopping && hit.hits(a.cue, &a.output))
             .map(|a| {
                 a.level = None;
-                a.pan_set = None;
+                (a.pan_set, a.pan_offset, a.rate_offset) = (None, false, false);
                 let pan = own_pan(show, a);
                 let gain = own_gain(a);
                 // Rate and transposition back to the cue's own, if a rate cue moved them.
