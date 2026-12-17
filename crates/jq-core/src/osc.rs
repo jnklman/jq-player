@@ -192,6 +192,8 @@ pub fn decode(packet: &[u8]) -> Vec<(String, Vec<OscType>)> {
 pub enum Incoming {
     Action(Action),
     Control(Control),
+    /// Brings back the show as last saved (unsaved edits undone, as one undo step), then [`Action::ResetShow`].
+    ResetEdits,
 }
 
 /// A number argument (int or float).
@@ -207,22 +209,25 @@ fn number(arg: Option<&OscType>) -> Option<f64> {
 }
 
 /// Maps an incoming message to an action or a control:
-/// `/go`, `/stop`, `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle`,
-/// `/playhead/next|previous`, `/select/next|previous` (the same),
-/// `/cue/{Q#}/start|stop|fade|playhead|select|pause|resume|pausetoggle|restart|exitloop`,
-/// `/cue/{Q#}/reset [secs]`, `/cue/{Q#}/volume dB [secs]`,
-/// `/cue/{Q#}/volume/relative dB [secs]`, `/cue/{Q#}/pan -1…1 [secs]`,
-/// `/cue/{Q#}/position secs`, `/cue/{Q#}/position/relative secs`,
-/// `/cue/{Q#}/rate percent [secs]`, `/cue/{Q#}/rate/relative points [secs]`,
-/// `/cue/{Q#}/transpose semitones [secs]`,
-/// `/cue/{Q#}/mark n`, `/select/{Q#}`, `/stopwatch/{name}/start|stop|reset|restart`,
-/// `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`, `/board/page/next|previous|{page}`.
-/// For addresses without a value a first argument of 0 is a button release
-/// and is ignored, so a desk button does not fire twice; a soundboard button
-/// takes it as its release.
+/// `/go`, `/go/{Q#}` and `/go "Q#"` (playhead to the cue, then GO), `/stop` (also `/hardStop`), `/panic`, `/fade`,
+/// `/fade/{secs}` (over that time), `/oops`, `/reset` (stop, playhead to the top), `/reset/edits` (also unsaved
+/// edits undone), `/pause`, `/resume`, `/pausetoggle`, `/playhead/next|previous|nextscene|previousscene|active`,
+/// `/select/…` (the same),
+/// `/cue/{Q#}/start|stop|fade|playhead|select|pause|resume|pausetoggle|restart|exitloop|keep|cancelfollow`,
+/// `/cue/{Q#}/fade/{secs}`, `/cue/{Q#}/reset [secs]`, `/cue/{Q#}/volume dB [secs]`,
+/// `/cue/{Q#}/volume/relative dB [secs]`, `/cue/{Q#}/pan -1…1 [secs]`, `/cue/{Q#}/position secs`,
+/// `/cue/{Q#}/position/relative secs`, `/cue/{Q#}/rate percent [secs]`, `/cue/{Q#}/rate/relative points [secs]`,
+/// `/cue/{Q#}/transpose semitones [secs]`, `/cue/{Q#}/mark n`, `/select/{Q#}`,
+/// `/stopwatch/{name}/start|stop|reset|restart`, `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`,
+/// `/board/page/next|previous|{page}`. For addresses without a value a first argument of 0 is a button release and
+/// is ignored, so a desk button does not fire twice; a soundboard button takes it as its release.
+///
+/// What starts a cue or puts the playhead on it (start, go, restart, playhead, select) finds it in the main list;
+/// what acts on a cue that runs (stops, fades, pauses, loops, levels, position …) finds it inside groups too.
 pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming> {
     let parts: Vec<&str> = address.trim_matches('/').split('/').collect();
-    let cue = |number: &str| show.cues.iter().find(|c| c.number == number).map(|c| c.id);
+    let listed = |number: &str| show.cues.iter().find(|c| c.number == number).map(|c| c.id);
+    let cue = |number: &str| show.all().into_iter().find(|c| c.number == number).map(|c| c.id);
     let value = number(args.first());
     let fade = number(args.get(1)).unwrap_or(0.0).max(0.0);
     let control = |c: Control| Some(Incoming::Control(c));
@@ -264,6 +269,10 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
         }
         _ => {}
     }
+    // `/go "Q#"`: QLab's form, the number as a string (a number argument is a button's press or release).
+    if let (["go"], Some(OscType::String(number))) = (&parts[..], args.first()) {
+        return Some(Incoming::Action(Action::GoCue(listed(number.trim())?)));
+    }
     let released = match args.first() {
         Some(OscType::Int(0) | OscType::Long(0) | OscType::Bool(false)) => true,
         Some(OscType::Float(f)) => *f == 0.0,
@@ -290,6 +299,13 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
     if released {
         return None;
     }
+    // A fade over a time given in the address.
+    let seconds = |text: &str| text.parse::<f64>().ok().filter(|secs| secs.is_finite() && *secs >= 0.0);
+    match parts[..] {
+        ["fade", time] => return control(Control::FadeAll { time: seconds(time)? }),
+        ["cue", n, "fade", time] => return control(Control::FadeCue { cue: cue(n)?, time: seconds(time)? }),
+        _ => {}
+    }
     let action = match parts[..] {
         ["board", "fade"] => Action::FadeBoard,
         ["board", "stop"] => Action::StopBoard,
@@ -297,15 +313,24 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
         ["board", "page", "previous" | "prev"] => Action::PagePrev,
         ["board", "page", page] => Action::OpenPage(page_named(show, page)?.id),
         ["go"] => Action::Go,
-        ["stop"] => Action::StopAll,
+        ["go", n] => Action::GoCue(listed(n)?),
+        // `hardStop` is QLab's name.
+        ["stop" | "hardStop" | "hardstop"] => Action::StopAll,
         ["panic"] => Action::Panic,
+        ["oops"] => Action::Oops,
+        ["reset"] => Action::ResetShow,
+        ["reset", "edits"] => return Some(Incoming::ResetEdits),
         ["fade"] => Action::FadeAll,
         ["pause"] => Action::PauseAll,
         ["resume"] => Action::ResumeAll,
         ["pausetoggle"] => Action::TogglePauseAll,
         ["playhead" | "select", "next"] => Action::PlayheadNext,
         ["playhead" | "select", "previous" | "prev"] => Action::PlayheadPrev,
-        ["select", n] => Action::SetPlayhead(cue(n)?),
+        // `nextSequence` and `previousSequence` are QLab's names.
+        ["playhead" | "select", "nextscene" | "nextSequence"] => Action::SceneNext,
+        ["playhead" | "select", "previousscene" | "prevscene" | "previousSequence"] => Action::ScenePrev,
+        ["playhead" | "select", "active"] => Action::PlayheadToRunning,
+        ["playhead" | "select", n] => Action::SetPlayhead(listed(n)?),
         ["stopwatch", name, verb] => {
             let action = match verb {
                 "start" => StopwatchAction::Start,
@@ -317,18 +342,25 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
             return stopwatch_named(show, name)
                 .map(|_| Incoming::Control(Control::Stopwatch { watch: name.into(), action }));
         }
+        ["cue", n, verb @ ("start" | "go" | "playhead" | "select" | "restart")] => {
+            let id = listed(n)?;
+            match verb {
+                "start" | "go" => Action::StartCue(id),
+                "restart" => Action::RestartCue(id),
+                _ => Action::SetPlayhead(id),
+            }
+        }
         ["cue", n, verb] => {
             let id = cue(n)?;
             match verb {
-                "start" | "go" => Action::StartCue(id),
-                "stop" => Action::StopCue(id),
+                "stop" | "hardStop" | "hardstop" => Action::StopCue(id),
                 "fade" => Action::FadeCue(id),
-                "playhead" | "select" => Action::SetPlayhead(id),
                 "pause" => Action::PauseCue(id),
                 "resume" => Action::ResumeCue(id),
                 "pausetoggle" => Action::TogglePauseCue(id),
-                "restart" => Action::RestartCue(id),
                 "exitloop" | "devamp" => Action::ExitLoopCue(id),
+                "keep" => Action::KeepCue(id),
+                "cancelfollow" => Action::CancelFollow(id),
                 _ => return None,
             }
         }
@@ -473,6 +505,64 @@ mod tests {
         assert_eq!(action("/select/next", &[]), Some(Action::PlayheadNext));
         assert_eq!(action("/select/previous", &[]), Some(Action::PlayheadPrev));
         assert_eq!(action("/select/12.5", &[]), Some(Action::SetPlayhead(id)));
+        assert_eq!(action("/playhead/12.5", &[]), Some(Action::SetPlayhead(id)));
+        assert_eq!(action("/playhead/nextscene", &[]), Some(Action::SceneNext));
+        assert_eq!(action("/playhead/previousscene", &[]), Some(Action::ScenePrev));
+        assert_eq!(action("/playhead/nextSequence", &[]), Some(Action::SceneNext), "QLab's name");
+        assert_eq!(action("/select/previousSequence", &[]), Some(Action::ScenePrev));
+        assert_eq!(action("/playhead/active", &[]), Some(Action::PlayheadToRunning));
+        assert_eq!(action("/cue/12.5/keep", &[]), Some(Action::KeepCue(id)));
+        assert_eq!(action("/hardStop", &[]), Some(Action::StopAll), "QLab's name");
+        assert_eq!(action("/oops", &[]), Some(Action::Oops));
+        assert_eq!(action("/reset", &[]), Some(Action::ResetShow));
+        assert_eq!(action("/reset", &[OscType::Int(0)]), None, "button release");
+        assert_eq!(incoming(&show, "/reset/edits", &[]), Some(Incoming::ResetEdits));
+        assert_eq!(action("/cue/12.5/hardStop", &[]), Some(Action::StopCue(id)));
+        assert_eq!(action("/cue/12.5/cancelfollow", &[]), Some(Action::CancelFollow(id)));
+    }
+
+    #[test]
+    fn go_to_a_cue() {
+        let show = show_with(&["1", "12.5"]);
+        let id = show.cues[1].id;
+        let action = |address: &str, args: &[OscType]| match incoming(&show, address, args) {
+            Some(Incoming::Action(a)) => Some(a),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(action("/go/12.5", &[]), Some(Action::GoCue(id)));
+        assert_eq!(action("/go/12.5", &[OscType::Int(0)]), None, "button release");
+        assert_eq!(action("/go", &[OscType::String("12.5".into())]), Some(Action::GoCue(id)), "QLab's form");
+        assert_eq!(action("/go", &[OscType::String("99".into())]), None, "unknown cue");
+        assert_eq!(action("/go/99", &[]), None);
+    }
+
+    #[test]
+    fn cues_in_groups_are_reached_by_what_acts_on_a_running_cue() {
+        let mut show = show_with(&["1"]);
+        let mut inner = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
+        inner.number = "1.1".into();
+        let id = inner.id;
+        let group = Cue::new(CueKind::Group(jq_show::GroupCue { cues: vec![inner], ..Default::default() }));
+        show.cues.push(group);
+        let action = |address: &str| match incoming(&show, address, &[]) {
+            Some(Incoming::Action(a)) => Some(a),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(action("/cue/1.1/stop"), Some(Action::StopCue(id)));
+        assert_eq!(action("/cue/1.1/fade"), Some(Action::FadeCue(id)));
+        assert_eq!(action("/cue/1.1/pausetoggle"), Some(Action::TogglePauseCue(id)));
+        assert_eq!(action("/cue/1.1/exitloop"), Some(Action::ExitLoopCue(id)));
+        for list_only in ["start", "go", "restart", "playhead", "select"] {
+            assert_eq!(action(&format!("/cue/1.1/{list_only}")), None, "{list_only}: main list only");
+        }
+        assert_eq!(action("/select/1.1"), None);
+        assert_eq!(action("/go/1.1"), None);
+        assert_eq!(
+            incoming(&show, "/cue/1.1/volume", &[OscType::Float(-3.0)]),
+            Some(Incoming::Control(Control::Volume { cue: id, db: -3.0, fade: 0.0, relative: false }))
+        );
     }
 
     #[test]
@@ -504,6 +594,12 @@ mod tests {
             Some(Control::Volume { cue: id, db: -3.0, fade: 0.0, relative: true })
         );
         assert_eq!(control("/cue/12.5/volume", &[]), None, "no value");
+        assert_eq!(control("/fade/2.5", &[]), Some(Control::FadeAll { time: 2.5 }));
+        assert_eq!(control("/fade/0", &[i(1)]), Some(Control::FadeAll { time: 0.0 }), "a press");
+        assert_eq!(control("/fade/3", &[i(0)]), None, "a release");
+        assert_eq!(control("/fade/-1", &[]), None);
+        assert_eq!(control("/fade/soon", &[]), None);
+        assert_eq!(control("/cue/12.5/fade/4", &[]), Some(Control::FadeCue { cue: id, time: 4.0 }));
         assert_eq!(
             control("/cue/12.5/pan", &[f(0.0), f(1.0)]),
             Some(Control::Pan { cue: id, pan: 0.0, fade: 1.0, relative: false })

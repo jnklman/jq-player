@@ -15,6 +15,7 @@ use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
 use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use jq_show::{CueId, CueKind};
 
@@ -90,7 +91,12 @@ pub struct Store {
     recent: Option<std::sync::Arc<RecentShows>>,
     /// The libraries as last listed, kept current by their changes.
     pub library_view: Option<LibrariesView>,
+    /// The run of quick steps the step keys last made on a cue in edit mode, the cue and when ([`Store::act_on_cue`]).
+    nudges: Option<(u64, CueId, Instant)>,
 }
+
+/// Steps of the step keys on one cue less than this apart are one undo step.
+const NUDGE_RUN_GAP: Duration = Duration::from_secs(1);
 
 /// A question a region asks the operator, with where its answer goes; a dialog closed without an answer drops the
 /// sender, which reads as no answer.
@@ -161,6 +167,7 @@ impl Store {
             libraries: None,
             recent: None,
             library_view: None,
+            nudges: None,
         }
     }
 
@@ -842,6 +849,36 @@ impl Store {
         let _ = self.backend.send(Request::Action(action));
     }
 
+    /// An action of the keys or of MIDI on the selected cue. In edit mode the step actions change the cue itself (its
+    /// level, pan or rate by the steps of the settings, saved with the show): quick steps on one cue are one undo
+    /// step. In show mode, and any other action, it is sent to be done.
+    pub fn act_on_cue(&mut self, action: Action, cx: &mut Context<Self>) {
+        let Some(show) = self.show.as_ref().filter(|show| show.mode() == Mode::Edit) else {
+            return self.act(action);
+        };
+        let settings = &show.view.settings;
+        let (volume, pan, rate) =
+            (settings.volume_step.abs(), settings.pan_step.abs(), settings.rate_step.abs());
+        let (cue, volume_db, pan, rate) = match action {
+            Action::VolumeUp(cue) => (cue, volume, 0.0, 0.0),
+            Action::VolumeDown(cue) => (cue, -volume, 0.0, 0.0),
+            Action::PanRight(cue) => (cue, 0.0, pan, 0.0),
+            Action::PanLeft(cue) => (cue, 0.0, -pan, 0.0),
+            Action::RateUp(cue) => (cue, 0.0, 0.0, rate),
+            Action::RateDown(cue) => (cue, 0.0, 0.0, -rate),
+            _ => return self.act(action),
+        };
+        let now = Instant::now();
+        let run = match self.nudges {
+            Some((run, on, last)) if on == cue && now.saturating_duration_since(last) <= NUDGE_RUN_GAP => run,
+            _ => crate::widgets::new_step_run(cx),
+        };
+        self.nudges = Some((run, cue, now));
+        let before = crate::widgets::set_step_run(Some(run), cx);
+        self.edit(EditOp::Nudge { cue, volume_db, pan, rate }, |_, _| {}, cx);
+        crate::widgets::set_step_run(before, cx);
+    }
+
     /// A request that has no answer (a stopwatch's action), fire and forget.
     pub fn post(&self, request: Request) {
         let _ = self.backend.send(request);
@@ -907,7 +944,7 @@ impl Store {
         // A MIDI control's action on the selected cue, after the state above has moved a following selection.
         for control in inbox.controls {
             if let Some(action) = control.action(self.target_cue()) {
-                self.act(action);
+                self.act_on_cue(action, cx);
             }
         }
         for notice in inbox.notices {

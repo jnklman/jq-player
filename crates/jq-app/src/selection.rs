@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 
 use jq_core::Action;
 use jq_core::SelectionMode;
-use jq_show::{Cue, CueId, CueKind};
+use jq_show::{Cue, CueId, CueKind, scene_start};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -152,25 +152,10 @@ impl Selection {
         let next = match to {
             Move::Start => 0,
             Move::End => last,
-            Move::PrevScene | Move::NextScene => {
-                // The first cue of each scene; cues before the first marker count as one.
-                let playable: Vec<usize> = (0..list.len()).filter(|&i| !is_scene(list[i])).collect();
-                let starts: Vec<usize> =
-                    playable.iter().copied().filter(|&i| i == 0 || is_scene(list[i - 1])).collect();
-                let Some(&first) = starts.first() else {
-                    return (None, None);
-                };
-                if to == Move::PrevScene {
-                    let before = at.unwrap_or(list.len());
-                    starts.iter().rev().copied().find(|&i| i < before).unwrap_or(first)
-                } else {
-                    let after = |i: usize| at.is_none_or(|at| i > at);
-                    match starts.iter().copied().find(|&i| after(i)) {
-                        Some(next) => next,
-                        None => *playable.last().unwrap_or(&first),
-                    }
-                }
-            }
+            Move::PrevScene | Move::NextScene => match scene_start(&list, at, to == Move::NextScene) {
+                Some(start) => start,
+                None => return (None, None),
+            },
             Move::By(by) => match at {
                 None if by > 0 => 0,
                 None => last,

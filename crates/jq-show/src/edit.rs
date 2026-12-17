@@ -73,6 +73,11 @@ impl Editor {
         self.revision += 1;
     }
 
+    /// The show as last saved (or loaded).
+    pub fn saved(&self) -> &Show {
+        &self.saved
+    }
+
     /// `saved` was written to the show file (the show may have changed since
     /// it was taken from here).
     pub fn mark_saved(&mut self, saved: Show) {

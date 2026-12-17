@@ -166,7 +166,7 @@ pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> 
     };
     Ok(match command {
         MscIn::Go(None) => vec![Action::Go],
-        MscIn::Go(Some(n)) => vec![Action::SetPlayhead(find(n)?), Action::Go],
+        MscIn::Go(Some(n)) => vec![Action::GoCue(find(n)?)],
         MscIn::Stop(None) => vec![Action::PauseAll],
         MscIn::Stop(Some(n)) => vec![Action::PauseCue(find(n)?)],
         MscIn::Resume(None) => vec![Action::ResumeAll],
@@ -349,7 +349,7 @@ mod tests {
         let id = cue.id;
         show.cues.push(cue);
         let go = msc_actions(&show, &MscIn::Go(Some("3".into())));
-        assert_eq!(go, Ok(vec![Action::SetPlayhead(id), Action::Go]));
+        assert_eq!(go, Ok(vec![Action::GoCue(id)]));
         assert_eq!(msc_actions(&show, &MscIn::Stop(None)), Ok(vec![Action::PauseAll]));
         assert_eq!(msc_actions(&show, &MscIn::Resume(Some("3".into()))), Ok(vec![Action::ResumeCue(id)]));
         assert_eq!(msc_actions(&show, &MscIn::AllOff), Ok(vec![Action::StopAll]));

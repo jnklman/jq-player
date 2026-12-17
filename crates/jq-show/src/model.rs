@@ -529,6 +529,31 @@ impl Show {
     }
 }
 
+/// Where a move by scenes from `at` in `list` lands: the first cue of a scene (the cues before the first marker count
+/// as one). Back (`forward` false) to the start of `at`'s scene, or of the one before if `at` is there already; forward
+/// to the start of the next scene, past the last one's start to the last cue. Without `at`, forward goes to the first
+/// scene and back to the last. `None` if `list` has no cue but scene markers.
+pub fn scene_start<C: std::borrow::Borrow<Cue>>(
+    list: &[C],
+    at: Option<usize>,
+    forward: bool,
+) -> Option<usize> {
+    let is_scene = |i: usize| list[i].borrow().is_scene();
+    let playable: Vec<usize> = (0..list.len()).filter(|&i| !is_scene(i)).collect();
+    let starts: Vec<usize> = playable.iter().copied().filter(|&i| i == 0 || is_scene(i - 1)).collect();
+    let first = *starts.first()?;
+    Some(if forward {
+        let after = |i: usize| at.is_none_or(|at| i > at);
+        match starts.iter().copied().find(|&i| after(i)) {
+            Some(next) => next,
+            None => *playable.last().unwrap_or(&first),
+        }
+    } else {
+        let before = at.unwrap_or(list.len());
+        starts.iter().rev().copied().find(|&i| i < before).unwrap_or(first)
+    })
+}
+
 fn find<'a>(cues: impl IntoIterator<Item = &'a Cue>, id: CueId) -> Option<&'a Cue> {
     cues.into_iter().find_map(|c| match &c.kind {
         _ if c.id == id => Some(c),

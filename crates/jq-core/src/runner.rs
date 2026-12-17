@@ -87,9 +87,23 @@ pub enum Action {
     /// Esc: fades everything out over the panic time; a second panic while
     /// that fade runs (or a panic time of 0) stops at once.
     Panic,
+    /// Back to the top for a new run: stops everything at once (what was changed live goes with it), puts the
+    /// playhead on the first cue, resets the stopwatches and opens the soundboard's first page. The preview plays on.
+    ResetShow,
+    /// Takes back the last GO: fades out over the panic time what it started (its chain too) and puts the playhead
+    /// back on its cue; a second one while that fade runs (or a panic time of 0) stops it at once.
+    Oops,
     PlayheadNext,
     PlayheadPrev,
+    /// The playhead to the first cue of the next scene; past the last scene's first cue, to the last cue.
+    SceneNext,
+    /// The playhead to the first cue of its scene, or of the scene before if it is there already.
+    ScenePrev,
+    /// The playhead to the first cue of the list that runs, is paused or waits to start; nothing if none does.
+    PlayheadToRunning,
     SetPlayhead(CueId),
+    /// Moves the playhead to a cue of the list and GOes, as one GO: refused as a whole by the GO lockout.
+    GoCue(CueId),
     /// Starts one cue (honouring its pre-wait) without moving the playhead,
     /// e.g. by its hotkey.
     StartCue(CueId),
@@ -170,6 +184,15 @@ impl From<BoardAction> for Action {
 /// not a cue in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
+    /// FADE ALL over `time` seconds instead of the FADE ALL time.
+    FadeAll {
+        time: f64,
+    },
+    /// Fades one cue out over `time` seconds instead of its own fade-out time, and stops it.
+    FadeCue {
+        cue: CueId,
+        time: f64,
+    },
     /// To `db`, or by `db` from the current level if `relative` (not below
     /// the show's minimum, where silence counts from), over `fade` seconds.
     Volume {
@@ -484,6 +507,8 @@ struct Fading {
     /// What a volume, pan, rate or reset cue moves; a pause holds those
     /// moves, a stop ends them where they are.
     moves: Vec<Move>,
+    /// The GO it belongs to.
+    go: u64,
 }
 
 /// A voice's level, balance or speed moved by a running cue.
@@ -812,6 +837,13 @@ pub struct Runner {
     go_rejected: u32,
     /// End of the fade of the last panic.
     panic_until: Option<Instant>,
+    /// The last GO on the list and the cue it started, which [`Action::Oops`] takes back.
+    last_list_go: Option<(u64, CueId)>,
+    /// The GO an oops fades out, and when that fade ends.
+    oops_until: Option<(u64, Instant)>,
+    /// The cues the last oops faded out (with what is inside them): a GO that comes to one of them while it still
+    /// fades starts it again from the top, as a GO on it does, also by its chain.
+    oops_faded: Vec<CueId>,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
     repeat_done: u32,
     /// The cue each recent GO started first, and whether it was a direct
@@ -873,6 +905,9 @@ impl Runner {
             last_go: None,
             go_rejected: 0,
             panic_until: None,
+            last_list_go: None,
+            oops_until: None,
+            oops_faded: Vec::new(),
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
@@ -1171,13 +1206,7 @@ impl Runner {
                 self.cancel_all();
                 self.send(|e| e.stop_all());
             }
-            Action::FadeAll => {
-                self.cancel_all();
-                let d = secs(self.settings.fade_all);
-                self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
-                let c = self.decibel(Shape::SlowTop);
-                self.send(|e| e.fade_all(d, c));
-            }
+            Action::FadeAll => self.fade_all(self.settings.fade_all, now),
             Action::Panic => {
                 self.cancel_all();
                 let fade = secs(self.settings.panic_fade);
@@ -1191,6 +1220,16 @@ impl Runner {
                     self.send(|e| e.fade_all(fade, c));
                 }
             }
+            Action::Oops => self.oops(now),
+            Action::ResetShow => {
+                self.cancel_all();
+                self.send(|e| e.stop_all());
+                (self.panic_until, self.last_list_go, self.oops_until) = (None, None, None);
+                self.oops_faded.clear();
+                self.stopwatches.clear();
+                self.page = None;
+                self.set_playhead(0);
+            }
             Action::PlayheadNext => self.set_playhead(self.playhead.map_or(self.show.cues.len(), |i| i + 1)),
             Action::PlayheadPrev => {
                 let i = self.playhead.unwrap_or(self.show.cues.len());
@@ -1198,9 +1237,29 @@ impl Runner {
                 let prev = (0..i).rev().find(|&k| !self.show.cues[k].is_scene()).unwrap_or(0);
                 self.set_playhead(prev);
             }
+            // The playhead at the end of the list (none) stays there going forward.
+            Action::SceneNext if self.playhead.is_none() => {}
+            Action::SceneNext | Action::ScenePrev => {
+                if let Some(i) =
+                    jq_show::scene_start(&self.show.cues, self.playhead, action == Action::SceneNext)
+                {
+                    self.set_playhead(i);
+                }
+            }
+            Action::PlayheadToRunning => {
+                if let Some(i) = self.show.cues.iter().position(|cue| self.is_running_tree(cue.id)) {
+                    self.set_playhead(i);
+                }
+            }
             Action::SetPlayhead(id) => {
                 if let Some(i) = self.show.index_of(id) {
                     self.set_playhead(i);
+                }
+            }
+            Action::GoCue(id) => {
+                if let Some(i) = self.show.index_of(id).filter(|_| !self.go_locked_out(now)) {
+                    self.move_playhead(i);
+                    self.go(now);
                 }
             }
             Action::FadeCue(id) => self.fade_cue(id, None, now),
@@ -1309,9 +1368,64 @@ impl Runner {
         }
     }
 
+    /// [`Action::Oops`]: what the last GO on the list started and still runs or waits to start fades out over the
+    /// panic time (stops at once with none, or on a second oops while that fade runs); the playhead goes back to the
+    /// GO's cue, if it is still in the list.
+    fn oops(&mut self, now: Instant) {
+        let Some((go, cue)) = self.last_list_go else { return };
+        let again = self.oops_until.is_some_and(|(of, until)| of == go && now < until);
+        let mut ids: Vec<CueId> = Vec::new();
+        let mut add = |id: CueId| {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        };
+        self.active.iter().filter(|a| a.go == go).for_each(|a| add(a.cue));
+        self.fading.iter().filter(|f| f.go == go).for_each(|f| add(f.cue));
+        self.timers.iter().filter(|t| t.go == go).for_each(|t| add(t.cue));
+        self.group_follows.iter().filter(|f| f.go == go).for_each(|f| add(f.group));
+        let fade = self.settings.panic_fade;
+        self.oops_faded = ids.iter().flat_map(|id| self.with_descendants(*id)).collect();
+        if again || fade <= 0.0 {
+            self.oops_until = None;
+            self.stop_hit(&self.cues_hit(ids), None);
+        } else {
+            self.oops_until = Some((go, now + secs(fade)));
+            // What it would still start, and moves of volume, pan and rate cues, end now; what sounds (a group: anything
+            // in it) fades out, each cue once.
+            let sounds = |id: CueId| {
+                let tree = self.with_descendants(id);
+                self.active.iter().any(|a| a.go == go && tree.contains(&a.cue))
+            };
+            let (sounding, rest): (Vec<CueId>, Vec<CueId>) = ids.into_iter().partition(|id| sounds(*id));
+            let inside_another = |id: &CueId| {
+                sounding.iter().any(|other| other != id && self.with_descendants(*other).contains(id))
+            };
+            let fading: Vec<CueId> = sounding.iter().copied().filter(|id| !inside_another(id)).collect();
+            self.stop_hit(&self.cues_hit(rest), None);
+            for id in fading {
+                self.fade_cue(id, Some(fade), now);
+            }
+        }
+        if let Some(i) = self.show.index_of(cue) {
+            self.set_playhead(i);
+        }
+    }
+
+    /// FADE ALL over `time` seconds.
+    fn fade_all(&mut self, time: f64, now: Instant) {
+        self.cancel_all();
+        let d = secs(time);
+        self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
+        let c = self.decibel(Shape::SlowTop);
+        self.send(|e| e.fade_all(d, c));
+    }
+
     /// Applies a remote control's value to a cue or a stopwatch.
     pub fn control(&mut self, control: Control, now: Instant) {
         match control {
+            Control::FadeAll { time } => self.fade_all(time.max(0.0), now),
+            Control::FadeCue { cue, time } => self.fade_cue(cue, Some(time.max(0.0)), now),
             Control::Volume { cue, db, fade, relative } => {
                 let f = VolumeCue {
                     targets: Targets::Cues(vec![cue]),
@@ -2045,10 +2159,18 @@ impl Runner {
         }
     }
 
-    fn go(&mut self, now: Instant) {
+    /// A GO now would come too soon after the last one: counts it as refused.
+    fn go_locked_out(&mut self, now: Instant) -> bool {
         let lockout = secs(self.settings.go_lockout);
-        if self.last_go.is_some_and(|last| now.saturating_duration_since(last) < lockout) {
+        let locked = self.last_go.is_some_and(|last| now.saturating_duration_since(last) < lockout);
+        if locked {
             self.go_rejected = self.go_rejected.wrapping_add(1);
+        }
+        locked
+    }
+
+    fn go(&mut self, now: Instant) {
+        if self.go_locked_out(now) {
             return;
         }
         self.last_go = Some(now);
@@ -2069,12 +2191,14 @@ impl Runner {
             self.repeat_done += 1;
             if passes == Repeat::Forever || matches!(passes, Repeat::Times(n) if self.repeat_done < n) {
                 let go = self.new_go(id, false);
+                self.last_list_go = Some((go, id));
                 self.trigger(id, now, true, go);
                 self.arm();
                 return;
             }
         }
         let go = self.new_go(id, false);
+        self.last_list_go = Some((go, id));
         self.go_on(i, now, go, true);
     }
 
@@ -2137,8 +2261,9 @@ impl Runner {
         from: Option<f64>,
     ) -> Option<CueId> {
         // A GO on a cue fading out to a stop breaks the fade off and starts
-        // the cue again from the top, whatever its second trigger.
-        if direct && self.is_fading_out(id) {
+        // the cue again from the top, whatever its second trigger; so does its
+        // chain on a cue that an oops fades out.
+        if (direct || self.oops_faded.contains(&id)) && self.is_fading_out(id) {
             self.remove_now(&self.with_descendants(id));
         }
         let cue = self.show.cue(id)?;
@@ -2296,14 +2421,14 @@ impl Runner {
             CueKind::Volume(f) => {
                 let hit = self.hit(id, &f.targets);
                 let (duration, voices) = self.apply_volume(&hit, f, false, Some(id), now);
-                self.fading_for(id, now, duration, voices);
+                self.fading_for(id, now, go, duration, voices);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Pan(p) => {
                 let hit = self.hit(id, &p.targets);
                 let voices = self.apply_pan(&hit, p.pan, false, secs(p.duration), p.curve);
                 let duration = self.moving(&voices, p.duration);
-                self.fading_for(id, now, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
+                self.fading_for(id, now, go, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Rate(r) => {
@@ -2311,7 +2436,13 @@ impl Runner {
                 let set = SpeedSet { rate: r.rate, transpose: r.transpose };
                 let voices = self.apply_rate(&hit, set, false, secs(r.duration), r.curve);
                 let duration = self.moving(&voices, r.duration);
-                self.fading_for(id, now, duration, voices.into_iter().map(|v| (v, Held::Speed)).collect());
+                self.fading_for(
+                    id,
+                    now,
+                    go,
+                    duration,
+                    voices.into_iter().map(|v| (v, Held::Speed)).collect(),
+                );
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Reset(r) => {
@@ -2319,7 +2450,7 @@ impl Runner {
                 let voices = self.apply_reset(&hit, secs(r.duration));
                 let moved: Vec<VoiceId> = voices.iter().map(|(v, _)| *v).collect();
                 let duration = self.moving(&moved, r.duration);
-                self.fading_for(id, now, duration, voices);
+                self.fading_for(id, now, go, duration, voices);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::StartStop(c) => {
@@ -2393,7 +2524,7 @@ impl Runner {
                 if duration.is_zero() {
                     ended = true;
                 } else {
-                    self.fading_for(id, now, duration, Vec::new());
+                    self.fading_for(id, now, go, duration, Vec::new());
                     self.follow_at_end(id, now, duration, end_next, near_end, go);
                 }
             }
@@ -2418,10 +2549,17 @@ impl Runner {
 
     /// Shows a cue with a duration (volume, pan, rate, reset, wait) as
     /// running for it; a pause holds the moves of `voices`.
-    fn fading_for(&mut self, cue: CueId, now: Instant, duration: Duration, voices: Vec<(VoiceId, Held)>) {
+    fn fading_for(
+        &mut self,
+        cue: CueId,
+        now: Instant,
+        go: u64,
+        duration: Duration,
+        voices: Vec<(VoiceId, Held)>,
+    ) {
         if !duration.is_zero() {
             let moves = voices.into_iter().map(|(voice, ramp)| Move { voice, ramp, over: false }).collect();
-            self.fading.push(Fading { cue, started: now, duration, paused_at: None, moves });
+            self.fading.push(Fading { cue, started: now, duration, paused_at: None, moves, go });
         }
     }
 

@@ -261,6 +261,18 @@ pub enum EditOp {
     LockShowMode {
         locked: bool,
     },
+    /// Brings back the show as last saved (or loaded): what was edited since is undone, as one undo step; the
+    /// show-mode lock stays as it is. Allowed in show mode while it is not locked.
+    RevertToSaved,
+    /// Moves the level (dB), pan and rate (percentage points) of a sound or playlist cue (a group: of those inside it)
+    /// by so much: the step keys on the selected cue in edit mode. The level stays within the show's limits (at the
+    /// minimum it is silence, and from silence it starts at the minimum), pan within −1…1, rate within 50…150 %.
+    Nudge {
+        cue: CueId,
+        volume_db: f64,
+        pan: f64,
+        rate: f64,
+    },
     Delete {
         ids: Vec<CueId>,
     },
@@ -2235,16 +2247,25 @@ impl Session {
         }
     }
 
-    /// Runs the actions of an incoming OSC packet.
-    pub fn handle_osc(&mut self, packet: &[u8]) {
-        let now = Instant::now();
+    /// Runs the actions of an incoming OSC packet. Returns true if the show changed (`/reset/edits`).
+    pub fn handle_osc(&mut self, packet: &[u8], notices: &mut Vec<Notice>) -> bool {
+        let mut changed = false;
         for (address, args) in osc::decode(packet) {
+            let now = Instant::now();
             match osc::incoming(self.runner.show(), &address, &args) {
                 Some(osc::Incoming::Action(action)) => self.runner.handle(action, now),
                 Some(osc::Incoming::Control(control)) => self.runner.control(control, now),
+                Some(osc::Incoming::ResetEdits) => {
+                    let before = self.editor.revision();
+                    // A locked show keeps its edits; the rest of the reset happens all the same.
+                    let _ = self.edit(EditOp::RevertToSaved, notices);
+                    changed |= self.editor.revision() != before;
+                    self.runner.handle(jq_core::Action::ResetShow, Instant::now());
+                }
                 None => {}
             }
         }
+        changed
     }
 
     /// Opens the configured MIDI input (closing the old one first).
@@ -2418,7 +2439,12 @@ impl Session {
     }
 
     pub fn edit(&mut self, op: EditOp, notices: &mut Vec<Notice>) -> Result<(), Error> {
-        if self.settings.show_mode && !matches!(op, EditOp::LockShowMode { .. }) {
+        let in_show_mode = match op {
+            EditOp::LockShowMode { .. } => true,
+            EditOp::RevertToSaved => !self.editor.show().show_mode_locked,
+            _ => false,
+        };
+        if self.settings.show_mode && !in_show_mode {
             return Err(AppError::ShowModeLocked.into());
         }
         self.planned.clear();
@@ -2780,6 +2806,22 @@ impl Session {
                 });
             }
             EditOp::LockShowMode { locked } => self.editor.change(|s| s.show_mode_locked = locked),
+            EditOp::RevertToSaved => {
+                if self.editor.is_dirty() {
+                    let saved = self.editor.saved().clone();
+                    self.editor.change(|s| *s = Show { show_mode_locked: s.show_mode_locked, ..saved });
+                }
+            }
+            EditOp::Nudge { cue, volume_db, pan, rate } => {
+                let show = self.editor.show();
+                let Some(before) = show.cue(cue) else { return Err(ShowError::CueNotFound.into()) };
+                let mut after = before.clone();
+                nudge(&mut after, show.level_limits, volume_db, pan, rate);
+                // Nothing to move (another kind of cue, or at a limit already): no undo step.
+                if after != *before {
+                    self.editor.update(after);
+                }
+            }
             EditOp::Delete { ids } => self.editor.delete(&ids),
             EditOp::Move { ids, to } => {
                 self.editor.move_to(&ids, to);
@@ -3780,6 +3822,38 @@ fn check_loudness_target(target: f64) -> Result<(), Error> {
     }
     let (min, max) = LOUDNESS_TARGETS.into_inner();
     Err(AppError::LoudnessRange { min, max }.into())
+}
+
+/// [`EditOp::Nudge`] on one cue: a sound or playlist cue moves, a group moves those inside it; others stay.
+fn nudge(cue: &mut Cue, limits: LevelLimits, volume_db: f64, pan: f64, rate: f64) {
+    let level = |db: &mut f64| {
+        if volume_db == 0.0 {
+            return;
+        }
+        let from = if *db <= limits.min_db { limits.min_db } else { *db };
+        let to = (from + volume_db).min(limits.max_db);
+        *db = if to <= limits.min_db { jq_show::SILENCE_DB } else { to };
+    };
+    let balance = |value: &mut f64| *value = (*value + pan).clamp(-1.0, 1.0);
+    let speed = |value: &mut f64| {
+        if rate != 0.0 {
+            *value = (*value + rate).clamp(50.0, 150.0);
+        }
+    };
+    match &mut cue.kind {
+        CueKind::Sound(s) => {
+            level(&mut s.volume_db);
+            balance(&mut s.pan);
+            speed(&mut s.speed.rate);
+        }
+        CueKind::Playlist(p) => {
+            level(&mut p.volume_db);
+            balance(&mut p.pan);
+            speed(&mut p.speed.rate);
+        }
+        CueKind::Group(g) => g.cues.iter_mut().for_each(|c| nudge(c, limits, volume_db, pan, rate)),
+        _ => {}
+    }
 }
 
 /// Level limits must lie in the range offered and leave room between them.
@@ -5501,6 +5575,93 @@ mod tests {
         assert_eq!(session.editor.show().cues.len(), count - 1);
         assert_eq!(session.runner.show().cues.len(), count - 1);
         assert!(edit(&mut session, EditOp::AddWait { index: None, group: Some(CueId::new()) }).is_err());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn revert_to_saved_undoes_the_edits_since_in_one_step() {
+        let dir = tempdir("revert");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        add_wait(&mut session);
+        add_wait(&mut session);
+        let revision = session.editor.revision();
+        assert!(session.editor.is_dirty());
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert!(session.editor.show().cues.is_empty() && !session.editor.is_dirty());
+        assert!(session.runner.show().cues.is_empty(), "the runner follows");
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert_eq!(session.editor.revision(), revision + 1, "nothing to revert: no step");
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(session.editor.show().cues.len(), 2, "one undo brings both back");
+
+        // In show mode while not locked; the lock stays as it is.
+        session.settings.show_mode = true;
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert!(session.editor.show().cues.is_empty());
+        session.settings.show_mode = false;
+        edit(&mut session, EditOp::Undo).unwrap();
+        edit(&mut session, EditOp::LockShowMode { locked: true }).unwrap();
+        assert_eq!(edit(&mut session, EditOp::RevertToSaved), Err(AppError::ShowModeLocked.into()));
+        session.settings.show_mode = false;
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert!(session.editor.show().cues.is_empty() && session.editor.show().show_mode_locked);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nudge_moves_level_pan_and_rate_within_their_limits() {
+        let dir = tempdir("nudge");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+        let id = session.editor.show().cues[0].id;
+        let sound = |session: &Session| match &session.editor.show().cue(id).unwrap().kind {
+            CueKind::Sound(s) => (s.volume_db, s.pan, s.speed.rate),
+            _ => unreachable!(),
+        };
+        let nudge = |session: &mut Session, volume_db, pan, rate| {
+            edit(session, EditOp::Nudge { cue: id, volume_db, pan, rate }).unwrap();
+        };
+        let (db, ..) = sound(&session);
+        nudge(&mut session, 1.0, 0.1, 1.0);
+        let (after, pan, rate) = sound(&session);
+        assert!((after - (db + 1.0)).abs() < 1e-9 && (pan - 0.1).abs() < 1e-9 && (rate - 101.0).abs() < 1e-9);
+        nudge(&mut session, 100.0, 5.0, 100.0);
+        let limits = session.editor.show().level_limits;
+        assert_eq!(sound(&session), (limits.max_db, 1.0, 150.0), "within the limits");
+        nudge(&mut session, -200.0, 0.0, 0.0);
+        assert_eq!(sound(&session).0, jq_show::SILENCE_DB, "at the minimum it is silence");
+        nudge(&mut session, 1.0, 0.0, 0.0);
+        assert_eq!(sound(&session).0, limits.min_db + 1.0, "from silence it starts at the minimum");
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(sound(&session).0, jq_show::SILENCE_DB, "each nudge is an undo step");
+        assert!(
+            edit(&mut session, EditOp::Nudge { cue: CueId::new(), volume_db: 1.0, pan: 0.0, rate: 0.0 })
+                .is_err()
+        );
+        // Quick steps (one run, as the program sends them) are one undo step.
+        let before = sound(&session);
+        let step = |session: &mut Session, volume_db: f64, pan: f64| {
+            let op = EditOp::Nudge { cue: id, volume_db, pan, rate: 0.0 };
+            session.edit_in_run(op, 7, &mut Vec::new()).unwrap();
+        };
+        step(&mut session, 1.0, 0.0);
+        step(&mut session, 1.0, 0.0);
+        step(&mut session, 0.0, -0.1);
+        assert_ne!(sound(&session), before);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(sound(&session), before, "one undo takes back the whole run");
+        nudge(&mut session, 0.0, 0.0, 200.0);
+        let revision = session.editor.revision();
+        nudge(&mut session, 0.0, 0.0, 1.0);
+        assert_eq!(session.editor.revision(), revision, "at the limit already: no step");
+        session.settings.show_mode = true;
+        assert!(edit(&mut session, EditOp::Nudge { cue: id, volume_db: 1.0, pan: 0.0, rate: 0.0 }).is_err());
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

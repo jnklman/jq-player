@@ -17,12 +17,20 @@ pub enum ControlAction {
     Go,
     StopAll,
     Panic,
+    /// Takes back the last GO.
+    Oops,
+    /// Stops everything and puts the playhead on the first cue (the show's edits stay).
+    ResetShow,
     FadeAll,
     PauseAll,
     ResumeAll,
     TogglePauseAll,
     PlayheadNext,
     PlayheadPrev,
+    /// The playhead by scenes (Ctrl+Up and Down move the selection so).
+    SceneNext,
+    ScenePrev,
+    PlayheadToRunning,
     /// Turns the soundboard's page.
     PageNext,
     PagePrev,
@@ -35,6 +43,10 @@ pub enum ControlAction {
     RestartCue,
     ExitLoopCue,
     NextItem,
+    /// Breaks off the fade-out to a stop of the selected cue.
+    KeepCue,
+    /// Breaks off what the selected cue would still start (post-wait, auto-follow …).
+    CancelFollowCue,
     JumpBack,
     JumpForward,
     JumpEnd,
@@ -69,12 +81,17 @@ impl ControlAction {
             C::Go => Action::Go,
             C::StopAll => Action::StopAll,
             C::Panic => Action::Panic,
+            C::Oops => Action::Oops,
+            C::ResetShow => Action::ResetShow,
             C::FadeAll => Action::FadeAll,
             C::PauseAll => Action::PauseAll,
             C::ResumeAll => Action::ResumeAll,
             C::TogglePauseAll => Action::TogglePauseAll,
             C::PlayheadNext => Action::PlayheadNext,
             C::PlayheadPrev => Action::PlayheadPrev,
+            C::SceneNext => Action::SceneNext,
+            C::ScenePrev => Action::ScenePrev,
+            C::PlayheadToRunning => Action::PlayheadToRunning,
             C::PageNext => Action::PageNext,
             C::PagePrev => Action::PagePrev,
             C::StopPreview => Action::StopPreview,
@@ -89,6 +106,8 @@ impl ControlAction {
                     C::RestartCue => Action::RestartCue(cue),
                     C::ExitLoopCue => Action::ExitLoopCue(cue),
                     C::NextItem => Action::NextItem(cue),
+                    C::KeepCue => Action::KeepCue(cue),
+                    C::CancelFollowCue => Action::CancelFollow(cue),
                     C::JumpBack => Action::JumpBack(cue),
                     C::JumpForward => Action::JumpForward(cue),
                     C::JumpEnd => Action::JumpEnd(cue),
@@ -153,13 +172,16 @@ const FIXED_CODES: [&str; 12] = [
 ];
 /// Keys fixed only with Shift: Shift+F10 opens the context menu, as the Menu key does.
 const FIXED_SHIFTED_CODES: [&str; 1] = ["F10"];
+/// Keys fixed with Ctrl, with or without Shift: Ctrl+Up and Down move the selection by scenes.
+const FIXED_CTRL_CODES: [&str; 2] = ["ArrowUp", "ArrowDown"];
 
 /// Keys the app keeps for itself (Esc always panics); they cannot be bound.
 pub fn fixed_keys() -> Vec<Chord> {
     let ctrl = FIXED_CTRL_LETTERS.iter().map(|l| Chord::new(&format!("Key{}", l.to_uppercase()), l).ctrl());
     let plain = FIXED_CODES.iter().map(|c| Chord::new(c, ""));
     let shifted = FIXED_SHIFTED_CODES.iter().map(|c| Chord::new(c, "").shift());
-    ctrl.chain(plain).chain(shifted).collect()
+    let ctrl_codes = FIXED_CTRL_CODES.iter().map(|c| Chord::new(c, "").ctrl());
+    ctrl.chain(ctrl_codes).chain(plain).chain(shifted).collect()
 }
 
 /// True if the app keeps `chord` for itself (see [`fixed_keys`]).
@@ -171,7 +193,7 @@ pub fn is_fixed(chord: &Chord) -> bool {
         } else {
             chord.code.strip_prefix("Key").unwrap_or("").to_lowercase()
         };
-        if FIXED_CTRL_LETTERS.contains(&letter.as_str()) {
+        if FIXED_CTRL_LETTERS.contains(&letter.as_str()) || FIXED_CTRL_CODES.contains(&chord.code.as_str()) {
             return true;
         }
     }
@@ -257,7 +279,11 @@ mod tests {
         assert!(check_keys(&[go(Chord::new("KeyZ", "y").ctrl().shift())]).is_err());
         assert!(check_keys(&[go(Chord::new("KeyB", "b").ctrl())]).is_ok());
         assert!(check_keys(&[go(Chord::new("ArrowUp", ""))]).is_err());
-        assert!(check_keys(&[go(Chord::new("ArrowUp", "").ctrl())]).is_ok());
+        assert!(check_keys(&[go(Chord::new("ArrowUp", "").ctrl())]).is_err(), "Ctrl+Up moves by scenes");
+        assert!(check_keys(&[go(Chord::new("ArrowDown", "").ctrl().shift())]).is_err());
+        let mut alt = Chord::new("ArrowUp", "").ctrl();
+        alt.alt = true;
+        assert!(check_keys(&[go(alt)]).is_ok(), "Ctrl+Alt+Up is free");
         assert!(check_keys(&[go(Chord::new("ArrowLeft", ""))]).is_err(), "Left closes a group");
         assert!(check_keys(&[go(Chord::new("ArrowRight", "").ctrl())]).is_ok());
         let panic = |chord: Chord| KeyBinding { chord, action: ControlAction::Panic };
@@ -286,18 +312,23 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 29] = {
+    const ALL: [ControlAction; 36] = {
         use ControlAction as C;
         [
             C::Go,
             C::StopAll,
             C::Panic,
+            C::Oops,
+            C::ResetShow,
             C::FadeAll,
             C::PauseAll,
             C::ResumeAll,
             C::TogglePauseAll,
             C::PlayheadNext,
             C::PlayheadPrev,
+            C::SceneNext,
+            C::ScenePrev,
+            C::PlayheadToRunning,
             C::PageNext,
             C::PagePrev,
             C::StopPreview,
@@ -308,6 +339,8 @@ mod tests {
             C::RestartCue,
             C::ExitLoopCue,
             C::NextItem,
+            C::KeepCue,
+            C::CancelFollowCue,
             C::JumpBack,
             C::JumpForward,
             C::JumpEnd,

@@ -709,6 +709,13 @@ pub fn step_run(cx: &App) -> Option<u64> {
     cx.try_global::<StepRun>().and_then(|run| run.current)
 }
 
+/// A new run of quick steps, for steps that are not a [`NumberField`]'s (the step keys on the selected cue).
+pub fn new_step_run(cx: &mut App) -> u64 {
+    let runs = cx.default_global::<StepRun>();
+    runs.last += 1;
+    runs.last
+}
+
 /// Sets what [`step_run`] gives and returns what it gave before (to set again after), for a change only sent once
 /// something else has answered.
 pub fn set_step_run(run: Option<u64>, cx: &mut App) -> Option<u64> {
@@ -920,11 +927,7 @@ impl NumberField {
             let now = cx.background_executor().now();
             let run = match self.run {
                 Some((run, last)) if now.saturating_duration_since(last) <= RUN_GAP => run,
-                _ => {
-                    let runs = cx.default_global::<StepRun>();
-                    runs.last += 1;
-                    runs.last
-                }
+                _ => new_step_run(cx),
             };
             self.run = Some((run, now));
             let before = set_step_run(Some(run), cx);

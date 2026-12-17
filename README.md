@@ -109,10 +109,17 @@ the show.
 
   | Address | Effect |
   |---|---|
-  | `/go`, `/stop`, `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` | Global transport |
-  | `/playhead/next`, `/playhead/previous`, `/select/{no}` | Move or set the playhead |
-  | `/cue/{no}/start`, `stop`, `fade`, `pause`, `resume`, `pausetoggle`, `restart`, `exitloop`, `playhead` | Act on one cue |
-  | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue |
+  | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` | Global transport |
+  | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
+  | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
+  | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset; `edits` also undoes the changes since the show was last saved (one undo step) |
+  | `/go/{no}` (or `/go` with the number as a string) | Playhead to the cue, then GO |
+  | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`) | Move or set the playhead |
+  | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
+  | `/playhead/active` | Playhead to the first cue that runs or is paused |
+  | `/cue/{no}/start`, `restart`, `playhead` | Start a cue of the main list or put the playhead on it |
+  | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop` | Act on one cue, also inside a group |
+  | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue, also inside a group |
   | `/cue/{no}/position s`, `/cue/{no}/position/relative s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |

@@ -374,6 +374,144 @@ fn fade_all_fades_everything() {
 }
 
 #[test]
+fn fade_all_and_fade_cue_over_a_time_given() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { fade_all: 10.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    let now = rig.now();
+    rig.runner.control(Control::FadeCue { cue: id_of(&rig, "1"), time: 0.1 }, now);
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2"], "still fading");
+    rig.run(100);
+    assert_eq!(rig.active(), ["2"], "over the time given, not the FADE ALL time");
+    let now = rig.now();
+    rig.runner.control(Control::FadeAll { time: 0.1 }, now);
+    rig.run(50);
+    assert_eq!(rig.active(), ["2"]);
+    rig.run(100);
+    assert!(rig.active().is_empty());
+}
+
+#[test]
+fn oops_fades_out_what_the_last_go_started_and_puts_the_playhead_back() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_advance(sound("2", "len5000.wav"), AdvanceAt::Start),
+        sound("3", "len5000.wav"),
+        sound("4", "len5000.wav"),
+    ]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.1, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2", "3"]);
+    assert_eq!(rig.playhead().as_deref(), Some("4"));
+    rig.act(Action::Oops);
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "back on the cue of the GO");
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2", "3"], "still fading");
+    rig.run(100);
+    assert_eq!(rig.active(), ["1"], "what an earlier GO started plays on");
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["1", "2", "3"], "fired again");
+}
+
+#[test]
+fn reset_show_stops_everything_and_starts_over() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_advance(sound("2", "len100.wav"), AdvanceAt::End),
+        sound("3", "len5000.wav"),
+    ]);
+    let mut show = rig.runner.show().clone();
+    show.stopwatches.push(Stopwatch { id: "w".into(), name: "Vorstellung".into(), countdown: None });
+    rig.runner.set_show(show);
+    let now = rig.now();
+    rig.runner.stopwatch("w", StopwatchAction::Start, now);
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    let id = id_of(&rig, "1");
+    rig.runner.control(Control::Volume { cue: id, db: -20.0, fade: 0.0, relative: false }, rig.now());
+    rig.act(Action::ResetShow);
+    rig.run(200);
+    assert!(rig.active().is_empty(), "stopped, and what the chain would start too: {:?}", rig.active());
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    let watch = &rig.runner.state(rig.now()).stopwatches[0];
+    assert!(!watch.running && watch.elapsed == 0);
+    rig.act(Action::Oops);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "nothing to take back");
+}
+
+#[test]
+fn go_and_oops_again_while_an_oops_fades() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_advance(sound("2", "len5000.wav"), AdvanceAt::Start),
+        sound("3", "len5000.wav"),
+        sound("4", "len5000.wav"),
+    ]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.2, ..rig.runner.settings().clone() });
+    rig.act(Action::SetPlayhead(id_of(&rig, "2")));
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Oops);
+    rig.run(50);
+    // GO again while it fades: the whole GO starts anew, its chain too.
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["2", "3"]);
+    rig.run(300);
+    assert_eq!(rig.active(), ["2", "3"], "the new ones are not caught by the first oops' fade");
+    assert_eq!(rig.playhead().as_deref(), Some("4"));
+    // An oops right after: it takes back the new GO with a fade of its own, not at once.
+    rig.act(Action::Oops);
+    rig.run(50);
+    assert_eq!(rig.active(), ["2", "3"], "fading");
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.run(200);
+    assert!(rig.active().is_empty());
+}
+
+#[test]
+fn a_second_oops_while_it_fades_stops_at_once() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 10.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Oops);
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2"]);
+    rig.act(Action::Oops);
+    rig.run(20);
+    assert_eq!(rig.active(), ["1"]);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+}
+
+#[test]
+fn oops_breaks_off_what_the_go_would_still_start() {
+    let mut rig = Rig::new(vec![
+        with_advance(sound("1", "len100.wav"), AdvanceAt::End),
+        sound("2", "len5000.wav"),
+        sound("3", "len5000.wav"),
+    ]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.run(50);
+    assert_eq!(rig.playhead().as_deref(), Some("3"));
+    rig.act(Action::Oops);
+    rig.run(200);
+    assert!(rig.active().is_empty(), "{:?}", rig.active());
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    rig.act(Action::Oops);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "nothing more to take back");
+}
+
+#[test]
 fn panic_fades_and_a_second_panic_stops_at_once() {
     let cues = ["1", "2", "3"].map(|n| sound(n, "len5000.wav"));
     let mut rig = Rig::new(cues.into());
@@ -5164,6 +5302,76 @@ fn the_playhead_passes_over_scene_markers() {
     let mut rig = Rig::new(vec![sound("1", "len200.wav"), scene("Ende")]);
     rig.act(Action::Go);
     assert_eq!(rig.playhead(), None, "a marker at the end is not stood on");
+}
+
+#[test]
+fn the_playhead_moves_by_scenes() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len200.wav"),
+        sound("2", "len200.wav"),
+        scene("Akt 2"),
+        scene("Szene 1"),
+        sound("3", "len200.wav"),
+        sound("4", "len200.wav"),
+        scene("Szene 2"),
+        sound("5", "len200.wav"),
+        sound("6", "len200.wav"),
+    ]);
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("3"), "past both markers");
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("5"));
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("6"), "past the last scene's start: its last cue");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("5"), "to the start of its own scene");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("3"), "from a scene's start, to the one before");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "the cues before the first marker are a scene");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    rig.act(Action::SetPlayhead(id_of(&rig, "6")));
+    rig.act(Action::Go);
+    assert_eq!(rig.playhead(), None);
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead(), None, "at the end it stays");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("5"));
+}
+
+#[test]
+fn the_playhead_goes_to_the_first_cue_that_runs() {
+    let mut rig =
+        Rig::new(vec![sound("1", "len200.wav"), sound("2", "len5000.wav"), sound("3", "len5000.wav")]);
+    rig.act(Action::PlayheadToRunning);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "nothing runs: it stays");
+    rig.act(Action::SetPlayhead(id_of(&rig, "2")));
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(20);
+    rig.act(Action::PauseCue(id_of(&rig, "2")));
+    assert_eq!(rig.playhead(), None);
+    rig.act(Action::PlayheadToRunning);
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "a paused cue counts");
+}
+
+#[test]
+fn go_to_a_cue_moves_the_playhead_and_goes_unless_locked_out() {
+    let mut rig =
+        Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav"), sound("3", "len5000.wav")]);
+    let mut settings = rig.runner.settings().clone();
+    settings.go_lockout = 0.3;
+    rig.runner.set_settings(settings);
+    rig.act(Action::GoCue(id_of(&rig, "2")));
+    rig.run(20);
+    assert_eq!(rig.active(), ["2"]);
+    assert_eq!(rig.playhead().as_deref(), Some("3"));
+    rig.act(Action::GoCue(id_of(&rig, "1")));
+    rig.run(20);
+    assert_eq!(rig.active(), ["2"]);
+    assert_eq!(rig.playhead().as_deref(), Some("3"), "a refused GO leaves the playhead too");
+    assert_eq!(rig.runner.state(rig.now()).go_rejected, 1);
 }
 
 #[test]

@@ -12,17 +12,41 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- OSC: `/go/{no}` moves the playhead to a cue and GOes in one step (QLab's `/go "no"` works too), `/playhead/nextscene`
+  and `/playhead/previousscene` move the playhead by scenes, `/playhead/active` puts it on the first cue that runs,
+  and `/cue/{no}/keep` and `/cue/{no}/cancelfollow` keep a fading cue playing or halt its follow cues.
+- OSC: `/fade/{s}` fades everything out, and `/cue/{no}/fade/{s}` one cue, over the seconds given instead of the
+  FADE ALL time or the cue's own fade-out. `/hardStop` (QLab's name) stops everything at once, as `/stop` does.
+- "Take back GO (oops)": fades out what the last GO started, its follow cues too, over the panic time and puts the
+  playhead back on its cue, so it can be fired again; pressed again during that fade, it stops at once. On a key, a
+  MIDI control or OSC (`/oops`).
+- "Reset show" in the app menu stops everything, puts the playhead on the first cue, resets the stopwatches and
+  undoes the changes since the show was last saved, as one step that Undo brings back. "Reset (stop, playhead to the
+  top)" does the same without touching the show's changes, on a key, a MIDI control or OSC (`/reset`;
+  `/reset/edits` also undoes the changes).
+- In edit mode, the volume, pan and rate keys on the selected cue change the cue itself, saved with the show, so you
+  can set a level by ear while it plays. Quick steps in a row are one undo step. In show mode they still change only
+  what is playing.
+- "Playhead to next scene", "Playhead to previous scene", "Playhead to running cue", "Keep cue" and "Halt follow
+  cues" can be put on a key or a MIDI control.
+
 ### Changed
 
 - Groups open in the cue list itself instead of a dialog: the arrow before a group's title shows its cues under it,
   where they are edited like any other cue and dragged in and out. Right and Left open and close the selected group;
   like Up and Down they are now reserved keys (shortcuts on them are removed).
+- Ctrl+Up and Ctrl+Down, which move the selection by scenes, are reserved keys now too: a shortcut put on them never
+  worked and is removed.
 - Groups can hold groups, up to three levels deep.
 - The group dialog of a soundboard button behaves more like the cue list: groups open in place, cues can be
   multi-selected, dragged, copied and pasted, and have a context menu and the arrow keys. Its inspector no longer
   follows the main one.
 - The shortcuts on the selected cue (preview, pause, stop, fade, restart, exit loop, next item, jumps and level
   steps) can now be learned on a MIDI control too, not only on keys.
+- OSC commands that act on a running cue (stop, fade, pause, levels, position …) now also find cues inside groups.
+- MSC GO with a cue number is refused as a whole by the GO lockout, so the playhead no longer moves on a refused GO.
 
 ### Fixed
 

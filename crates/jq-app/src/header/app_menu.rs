@@ -1,5 +1,5 @@
 //! The menu behind the app name: everything about switching shows. Its entries: new show, open, the shows opened last,
-//! save, save as, close show, about, quit.
+//! save, save as, reset show, close show, about, quit.
 //!
 //! Open, Close show and Quit are [`crate::shows`]' flows (asking first where leaving the show would interrupt
 //! something); New show, Save as and About open their dialogs.
@@ -83,6 +83,8 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
         let recent = store.read(cx).recent_shows();
         let (new_store, open_store, save_as_store) = (store.clone(), store.clone(), store.clone());
         let (close_store, about_store, quit_store) = (store.clone(), store.clone(), store.clone());
+        let reset_store = store.clone();
+        let has_show = store.read(cx).show.is_some();
         menu.min_width(space(56.0))
             .accessibility_label(t!("appmenu.label"))
             .item(
@@ -125,6 +127,12 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
                     }),
             )
             .separator()
+            .item(
+                MenuItem::new(t!("appmenu.reset_show"))
+                    .icon(Icon::ArrowCounterClockwise)
+                    .disabled(!has_show || now.opening)
+                    .on_click(move |_, cx| reset_store.update(cx, crate::commands::reset_show)),
+            )
             .item(
                 MenuItem::new(t!("appmenu.close_show"))
                     .icon(Icon::X)

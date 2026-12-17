@@ -19,6 +19,22 @@ use crate::media::{import_audio, is_audio_file, pick_audio};
 use crate::model::ShowModel;
 use crate::store::{Scroll, Store, StoreEvent};
 
+/// "Reset show": brings back the show as last saved (the edits since are one undo step), then stops everything and
+/// puts the playhead on the first cue. A show locked in show mode keeps its edits; the rest happens all the same.
+pub fn reset_show(store: &mut Store, cx: &mut Context<Store>) {
+    let Some(show) = store.show.as_ref() else { return };
+    if show.view.show.show_mode_locked {
+        store.act(jq_core::Action::ResetShow);
+        return;
+    }
+    store.edit_or(
+        EditOp::RevertToSaved,
+        |store, _| store.act(jq_core::Action::ResetShow),
+        |store, _| store.act(jq_core::Action::ResetShow),
+        cx,
+    );
+}
+
 /// The ids of the main list and its groups.
 fn list_ids(store: &Store) -> HashSet<CueId> {
     store.show.as_ref().map_or_else(HashSet::new, |show| show.tree().iter().map(|cue| cue.id).collect())

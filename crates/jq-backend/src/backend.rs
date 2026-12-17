@@ -511,8 +511,10 @@ fn handle<S: EventSink>(
             }
         }
         Request::Osc(packet) => {
-            if let Some(s) = session.as_mut() {
-                s.handle_osc(&packet);
+            if let Some(s) = session.as_mut()
+                && s.handle_osc(&packet, notices)
+            {
+                publish(out, session);
             }
         }
         Request::MidiLearn(action, reply) => {
