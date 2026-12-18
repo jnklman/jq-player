@@ -59,6 +59,8 @@ different in the app, not how the code changed). The Release workflow turns
 - A show with one of these new soundboard buttons needs this version of jQ Player to open.
 - Web remote: "GO from here" on a picked cue puts the playhead on it and GOes. A device's keys can also take back a GO,
   reset, and move the playhead by scenes or to the running cue.
+- The cue list has a context menu in show mode too (right click, Menu key or Shift+F10), with "Show waveform …", "Load
+  at a time…" and "Copy OSC ID" for the cue under the pointer. Opening it moves neither the selection nor the playhead.
 
 ### Changed
 

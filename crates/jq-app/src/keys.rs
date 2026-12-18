@@ -99,7 +99,7 @@ pub enum Key {
     FocusGoto,
     /// Asks for a time to load or start the selected cue at.
     LoadAt(CueId),
-    /// The Menu key or Shift+F10 (edit mode): the cue list's context menu, at the selected cue.
+    /// The Menu key or Shift+F10: the cue list's context menu, at the selected cue.
     CueMenu,
     Copy,
     Cut,
@@ -299,7 +299,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     }
     // The context menu's fixed keys (`jq_core::keys::fixed_keys`): the Menu key, also with Shift, and Shift+F10.
     if plain && (keystroke.key == "menu" || (modifiers.shift && keystroke.key == "f10")) {
-        return (editing && !now.in_dialog).then_some(Key::CueMenu);
+        return (!now.in_dialog).then_some(Key::CueMenu);
     }
     // Left and Right open and close groups in the list (fixed keys, as Up and Down are).
     if plain && !modifiers.shift && matches!(keystroke.key.as_str(), "left" | "right") {
@@ -727,24 +727,26 @@ mod tests {
         assert_eq!(take("v", Some(cue)), Some(Key::Step(Action::VolumeUp(cue))));
         assert_eq!(take("delete", Some(cue)), Some(Key::Step(Action::StopCue(cue))));
         assert_eq!(take("ctrl-g", None), Some(Key::FocusGoto));
-        assert_eq!(take("menu", Some(cue)), None, "no context menu in show mode");
+        assert_eq!(take("menu", Some(cue)), Some(Key::CueMenu));
         assert!(Key::Step(Action::VolumeUp(cue)).repeats() && !Key::Act(Action::Go).repeats());
     }
 
-    /// The Menu key and Shift+F10 open the cue list's context menu in edit mode, not behind a dialog; plain F10 does
+    /// The Menu key and Shift+F10 open the cue list's context menu in both modes, not behind a dialog; plain F10 does
     /// not.
     #[test]
     fn the_context_menu_keys() {
         let keys = default_keys();
-        let take = |name, in_dialog| {
-            let now = Situation { in_dialog, ..situation(Mode::Edit, Focused::Control, &keys) };
-            global_key(&press(name), &now)
-        };
-        assert_eq!(take("menu", false), Some(Key::CueMenu));
-        assert_eq!(take("shift-menu", false), Some(Key::CueMenu));
-        assert_eq!(take("shift-f10", false), Some(Key::CueMenu));
-        assert_eq!(take("f10", false), None);
-        assert_eq!(take("menu", true), None);
+        for mode in [Mode::Edit, Mode::Show] {
+            let take = |name, in_dialog| {
+                let now = Situation { in_dialog, ..situation(mode, Focused::Control, &keys) };
+                global_key(&press(name), &now)
+            };
+            assert_eq!(take("menu", false), Some(Key::CueMenu));
+            assert_eq!(take("shift-menu", false), Some(Key::CueMenu));
+            assert_eq!(take("shift-f10", false), Some(Key::CueMenu));
+            assert_eq!(take("f10", false), None);
+            assert_eq!(take("menu", true), None);
+        }
     }
 
     #[test]

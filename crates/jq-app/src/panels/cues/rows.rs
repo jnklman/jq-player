@@ -135,12 +135,14 @@ impl Rows {
 pub type Grab = Rc<dyn Fn(CueId, Point<Pixels>, &mut Window, &mut App)>;
 
 /// What the list gives every row: the store its clicks go to, the handle's press, and whether the click that ends
-/// a drag is left alone (set when a drag starts, cleared by the next press on the list).
+/// a drag is left alone (set when a drag starts, cleared by the next press on the list), and the cue right-clicked,
+/// which the context menu is for (`None` after a press beside the rows).
 #[derive(Clone)]
 pub struct Hooks {
     pub store: Entity<Store>,
     pub grab: Grab,
     pub suppress_click: Rc<Cell<bool>>,
+    pub menu_cue: Rc<Cell<Option<CueId>>>,
 }
 
 /// How a row is drawn while rows are dragged.
@@ -601,14 +603,24 @@ fn on_click(
     }
 }
 
-/// A right click on a cue outside the selection selects it first (edit mode, where the context menu opens), so the
-/// menu acts on the cue under the pointer. Not stopped: the list opens the menu after.
-fn select_for_menu(
-    store: &Entity<Store>,
+/// A right click on a cue is for its context menu. In edit mode one outside the selection is selected first, so the
+/// menu acts on the cue under the pointer. In show mode the menu is told the cue and the selection stays: selecting
+/// could move the playhead. Not stopped: the list opens the menu after.
+fn aim_menu(
+    hooks: &Hooks,
     id: CueId,
+    editing: bool,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
-    let store = store.clone();
+    let (store, menu_cue) = (hooks.store.clone(), hooks.menu_cue.clone());
     move |_, _, cx| {
+        // The scene marker stuck over the top hears the press first; the row beneath it leaves the press to it.
+        if menu_cue.get().is_some() {
+            return;
+        }
+        menu_cue.set(Some(id));
+        if !editing {
+            return;
+        }
         store.update(cx, |store, cx| {
             if !store.selected().contains(&id) {
                 store.select(Some(id), cx);
@@ -1132,7 +1144,7 @@ pub fn cue_row(
         Phase::Float(label) => float_frame(row, label.is_some()),
         Phase::Gap(_) | Phase::Normal => row
             .on_click(on_click(store, look.id, false, editing, hooks.suppress_click.clone()))
-            .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id))),
+            .on_mouse_down(MouseButton::Right, aim_menu(hooks, look.id, editing)),
     };
     row.test_support()
 }
@@ -1317,7 +1329,7 @@ pub fn scene_row(
         Phase::Float(label) => float_frame(row, label.is_some()),
         Phase::Gap(_) | Phase::Normal => row
             .on_click(on_click(store, look.id, true, editing, hooks.suppress_click.clone()))
-            .when(editing, |this| this.on_mouse_down(MouseButton::Right, select_for_menu(store, look.id))),
+            .on_mouse_down(MouseButton::Right, aim_menu(hooks, look.id, editing)),
     };
     row.test_support()
 }

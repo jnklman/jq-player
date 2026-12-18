@@ -13,6 +13,8 @@
 //! - The mouse wheel scrolls, or moves the selection or the playhead one cue per notch (`settings.wheel`);
 //!   Ctrl + wheel always scrolls.
 //!
+//! - A right click or the Menu key opens the context menu ([`menu`]): in edit mode for the selection, in show mode a
+//!   shorter one for the cue under the pointer, which leaves the selection and the playhead alone.
 //! - Built again (moved into a panel window or back, hidden and shown), the list comes back where it was left.
 //! - In edit mode rows are moved by their handle, also into an open group and out of it, and audio files dropped onto
 //!   the list become sound cues where they are dropped ([`drag`]).
@@ -405,6 +407,7 @@ impl CueList {
                     if let Some(id) = store.read(cx).selection.selected {
                         this.reveal = Some((id, Scroll::Instant));
                     }
+                    this.hooks.menu_cue.set(None);
                     this.menu_key = true;
                     cx.notify();
                 }
@@ -449,7 +452,7 @@ impl CueList {
             drops: 0,
             rows_bounds: Rc::default(),
             menu_key: false,
-            hooks: Hooks { store, grab, suppress_click: Rc::default() },
+            hooks: Hooks { store, grab, suppress_click: Rc::default(), menu_cue: Rc::default() },
             _subscriptions: subscriptions,
         }
     }
@@ -1357,21 +1360,31 @@ impl Render for CueList {
         let empty = store.show.as_ref().is_none_or(|show| show.cues().is_empty());
         let frame = PanelFrame::new(PanelId::Cues.title()).panel(PanelId::Cues).actions(self.toolbar.clone());
         let header = rows::header(window);
-        // The context menu, in edit mode only, over the header, the rows and the empty list.
+        // The context menu over the header, the rows and the empty list. Each mode's has an id of its own, so one open
+        // when the mode changes closes.
         let menu_store = self.store.clone();
         let open_at = std::mem::take(&mut self.menu_key).then(|| self.menu_point(cx));
-        let area = context_menu("cue-menu", move |menu, _, cx| menu::cue_menu(menu, &menu_store, cx))
-            .enabled(editing)
-            .open_at(open_at)
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0();
+        let menu_cue = self.hooks.menu_cue.clone();
+        let menu_id = if editing { "cue-menu" } else { "cue-menu-show" };
+        let area = context_menu(menu_id, move |menu, _, cx| {
+            if editing {
+                menu::cue_menu(menu, &menu_store, cx)
+            } else {
+                menu::show_menu(menu, &menu_store, menu_cue.get(), cx)
+            }
+        })
+        .enabled(editing || !empty)
+        .open_at(open_at)
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0();
         // What files are dropped onto: the header and the rows (or the empty list). The pointer over it shows the
         // scrollbars; a new press is a click again after a drag whose release was no click (in the capture phase: the
         // rows and the scrollbars take their own presses).
         let suppress = self.hooks.suppress_click.clone();
+        let menu_cue = self.hooks.menu_cue.clone();
         let drop_area = div()
             .id("cue-drop")
             .relative()
@@ -1382,6 +1395,8 @@ impl Render for CueList {
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
             .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                 suppress.set(false);
+                // The row pressed sets it after.
+                menu_cue.set(None);
                 this.bar.press(true, cx);
             }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
@@ -1936,24 +1951,111 @@ mod tests {
         .unwrap();
     }
 
-    /// In show mode a right click neither opens a menu nor changes the selection.
-    #[gpui_kit::test]
-    fn no_cue_menu_in_show_mode(cx: &mut TestAppContext) {
-        let cues = vec![cue("1", "One"), cue("2", "Two")];
-        let (store, window, _rx) = editing(cues, cx);
-        store.update(cx, |store, _| {
+    /// Switches the list of [`editing`] to show mode, the selection linked to the playhead.
+    fn to_show_mode(store: &Entity<Store>, cx: &mut TestAppContext) {
+        store.update(cx, |store, cx| {
             if let Some(show) = store.show.as_mut() {
                 show.view.settings.show_mode = true;
+                show.view.settings.selection_mode = SelectionMode::Linked;
             }
+            cx.notify();
         });
+    }
+
+    /// The labels of the open menu's entries.
+    fn menu_labels(window: &mut Window) -> Vec<String> {
+        (0usize..40)
+            .filter_map(|i| {
+                window.try_find(("menu-item", i)).map(|item| item.label().unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+
+    /// In show mode the menu has only what changes nothing in the show, for the cue under the pointer; neither the
+    /// selection nor the playhead moves. A press beside the rows and the Menu key open it for the selected cue.
+    #[gpui_kit::test]
+    fn the_show_mode_menu_leaves_the_selection_and_the_playhead(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, window, rx) = editing(cues, cx);
+        store.update(cx, |store, cx| store.select(Some(ids[0]), cx));
+        to_show_mode(&store, cx);
+        let copy = |window: &mut Window, cx: &mut gpui_kit::App| {
+            let labels = menu_labels(window);
+            assert_eq!(labels, [t!("cuemenu.load_at"), t!("cuemenu.copy_id")]);
+            // After the cue's name and "Load at a time".
+            window.click(("menu-item", 2usize), cx);
+            window.render_frame(cx);
+        };
+        rx.try_iter().for_each(drop);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
+            copy(window, cx);
+        })
+        .unwrap();
+        let copied = |cx: &mut TestAppContext| cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied(cx), Some(ids[1].0.to_string()), "the cue under the pointer");
+        assert_eq!(store.read_with(cx, |store, _| store.selected()), [ids[0]]);
+        assert_eq!(rx.try_iter().count(), 0, "nothing sent, the playhead stays");
+        store.update(cx, |_, cx| cx.emit(StoreEvent::CueMenu));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            copy(window, cx);
+        })
+        .unwrap();
+        assert_eq!(copied(cx), Some(ids[0].0.to_string()), "the Menu key: the selected cue");
+    }
+
+    /// A right click on the scene marker stuck over the top is for the scene, not for the row beneath it.
+    #[gpui_kit::test]
+    fn the_menu_of_the_stuck_marker_is_the_scenes(cx: &mut TestAppContext) {
+        let mut cues = vec![Cue::new(CueKind::Scene(SceneCue::default()))];
+        cues.extend((1..=60).map(|n| cue(&n.to_string(), "Cue")));
+        let scene = cues[0].id;
+        let (store, window, _rx) = editing(cues, cx);
+        let right_click = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.right_click("stuck-scene", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        window
+            .update(cx, |list, _, cx| {
+                list.list.set_offset(point(px(0.0), px(-200.0)));
+                cx.notify();
+            })
+            .unwrap();
+        right_click(cx);
+        assert_eq!(store.read_with(cx, |store, _| store.selected()), [scene], "edit mode selects it");
+        to_show_mode(&store, cx);
+        right_click(cx);
+        let aimed = window.read_with(cx, |list, _| list.hooks.menu_cue.get()).unwrap();
+        assert_eq!(aimed, Some(scene));
+    }
+
+    /// The edit menu open when show mode starts closes: its entries would change the show.
+    #[gpui_kit::test]
+    fn the_edit_menu_closes_with_show_mode(cx: &mut TestAppContext) {
+        let (store, window, _rx) = editing(vec![cue("1", "One")], cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 0usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("menu").is_some());
+        })
+        .unwrap();
+        to_show_mode(&store, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
             assert!(window.try_find("menu").is_none());
         })
         .unwrap();
-        assert!(store.read_with(cx, |store, _| store.selected()).is_empty());
     }
 
     /// A group of the list has no entry of its own in the menu: its caret shows its cues.
@@ -1966,11 +2068,7 @@ mod tests {
             window.render_frame(cx);
             window.right_click(("cue", 0usize), cx);
             window.render_frame(cx);
-            let labels: Vec<String> = (0usize..40)
-                .filter_map(|i| {
-                    window.try_find(("menu-item", i)).map(|item| item.label().unwrap_or_default().to_owned())
-                })
-                .collect();
+            let labels = menu_labels(window);
             assert!(!labels.is_empty());
             for label in [t!("cuemenu.open_group"), t!("cuemenu.edit_group")] {
                 assert!(!labels.contains(&label), "{labels:?}");
