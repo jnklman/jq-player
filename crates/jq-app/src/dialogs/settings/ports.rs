@@ -1,20 +1,25 @@
 //! The MIDI tab (input and output port, MSC device ID; the learned bindings are in the keys tab) and the OSC tab (the
-//! port this machine listens on, the commands it takes, and its own addresses of the show's devices).
+//! port this machine listens on and whom it takes OSC from, the commands it takes, and its own addresses of the show's
+//! devices).
 
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, rgb};
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
-use super::tabs::{SELECT_WIDTH, Status, draft_select, live_input, show_live, status_bar, with_hints};
+use super::tabs::{
+    SELECT_WIDTH, Status, draft_checkbox, draft_select, live_input, show_live, status_bar, with_hints,
+};
 use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
-use crate::widgets::{Choice, hint, kbd, link, show_placeholder, stepping, text_input, with_missing};
+use crate::widgets::{
+    Choice, address_only, hint, kbd, link, show_placeholder, stepping, text_input, with_missing,
+};
 
 /// The addresses OSC takes, shown as they are typed.
 const OSC_COMMANDS: [&str; 10] = [
@@ -35,6 +40,8 @@ pub struct PortFields {
     pub(super) msc: Entity<InputState>,
     pub(super) osc_listen: Entity<InputState>,
     pub(super) osc_text_listen: Entity<InputState>,
+    /// One per address OSC may come from, and an empty one for the next (made when first shown).
+    pub(super) osc_allowed: Vec<AddressField>,
     /// Per device of the show, its address on this machine (made when first shown).
     pub(super) hosts: HashMap<String, Entity<InputState>>,
     inputs: Vec<String>,
@@ -53,6 +60,65 @@ fn id_or_none(text_: &str) -> Option<u8> {
 
 fn number_text<T: ToString>(number: Option<T>) -> String {
     number.map(|number| number.to_string()).unwrap_or_default()
+}
+
+/// One field of the addresses OSC may come from, and what writes it into the draft.
+pub(super) struct AddressField {
+    pub(super) input: Entity<InputState>,
+    _typed: Subscription,
+}
+
+impl AddressField {
+    fn new(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Self {
+        let input = cx.new(|cx| address_only(InputState::new(window, cx)));
+        let typed = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.draft.osc_allowed = typed_addresses(&this.fields.ports.osc_allowed, cx);
+                cx.notify();
+            }
+            // One left empty goes.
+            InputEvent::Blur => cx.notify(),
+            _ => {}
+        });
+        Self { input, _typed: typed }
+    }
+
+    fn text(&self, cx: &App) -> String {
+        self.input.read(cx).value().trim().to_owned()
+    }
+}
+
+/// What the fields hold, the empty ones left out.
+fn typed_addresses(fields: &[AddressField], cx: &App) -> Vec<String> {
+    fields.iter().map(|field| field.text(cx)).filter(|address| !address.is_empty()).collect()
+}
+
+/// Brings the address fields in line: they show `allowed` (unless one is being typed into), the last one is empty, for
+/// the next address, and no other is once it is left.
+fn arrange_addresses(
+    fields: &mut Vec<AddressField>,
+    allowed: &[String],
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
+    let focused =
+        |field: &AddressField, window: &Window, cx: &App| field.input.focus_handle(cx).is_focused(window);
+    if typed_addresses(fields, cx) != allowed && !fields.iter().any(|field| focused(field, window, cx)) {
+        fields.clear();
+        for address in allowed {
+            let field = AddressField::new(window, cx);
+            field.input.update(cx, |input, cx| input.set_value(address.clone(), window, cx));
+            fields.push(field);
+        }
+    }
+    let mut after = fields.len();
+    fields.retain(|field| {
+        after -= 1;
+        after == 0 || !field.text(cx).is_empty() || focused(field, window, cx)
+    });
+    if fields.last().is_none_or(|field| !field.text(cx).is_empty()) {
+        fields.push(AddressField::new(window, cx));
+    }
 }
 
 impl PortFields {
@@ -86,6 +152,7 @@ impl PortFields {
             msc,
             osc_listen,
             osc_text_listen,
+            osc_allowed: Vec::new(),
             hosts: HashMap::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -288,6 +355,36 @@ pub fn osc_tab(
         show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.osc_text_listen), window, cx);
         short_field(input, t!("osc_tab.text_port_label"), (1, 65535))
+    });
+    panel.row(t!("osc_tab.senders"), t!("osc_tab.senders_keywords"), || {
+        let check = draft_checkbox(
+            "settings-osc-allow-only",
+            draft.osc_allow_only,
+            t!("osc_tab.allow_only"),
+            |draft, on| draft.osc_allow_only = on,
+            cx,
+        );
+        if !draft.osc_allow_only {
+            return check;
+        }
+        let fields = &mut this.fields.ports.osc_allowed;
+        arrange_addresses(fields, &draft.osc_allowed, window, cx);
+        let mut inputs = Vec::new();
+        for (index, AddressField { input, .. }) in fields.iter().enumerate() {
+            show_placeholder(input, "192.168.1.20", window, cx);
+            let label = t!("osc_tab.allowed_label", number = index + 1);
+            inputs
+                .push(text_input(input, false).font_family(font::MONO).aria_label(SharedString::from(label)));
+        }
+        let list = div()
+            .w(space(48.0))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(space(1.5))
+            .children(inputs)
+            .into_any_element();
+        with_hints(check, [list, hint(t!("osc_tab.allowed_hint")).into_any_element()])
     });
     panel.row(t!("osc_tab.commands"), t!("osc_tab.commands_keywords"), || {
         div()

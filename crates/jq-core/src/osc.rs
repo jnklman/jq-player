@@ -2,7 +2,8 @@
 //! same actions as keyboard and MIDI (`/go`, `/cue/{Q#}/start`, …).
 
 use std::collections::{HashMap, HashSet};
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -668,6 +669,49 @@ fn page_named<'a>(show: &'a Show, name: &str) -> Option<&'a BoardPage> {
     numbered.or_else(|| show.soundboard.iter().find(|page| page.name.to_lowercase() == lower))
 }
 
+/// An IPv4 address, or a range of them (`192.168.1.0/24`), OSC may come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SenderRange {
+    network: u32,
+    mask: u32,
+}
+
+impl SenderRange {
+    fn contains(self, address: Ipv4Addr) -> bool {
+        u32::from(address) & self.mask == self.network
+    }
+}
+
+/// Neither an IPv4 address nor a range of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoSenderRange;
+
+impl FromStr for SenderRange {
+    type Err = NoSenderRange;
+
+    fn from_str(text: &str) -> Result<Self, NoSenderRange> {
+        let (address, bits) = match text.split_once('/') {
+            Some((address, bits)) => (address, bits.parse().map_err(|_| NoSenderRange)?),
+            None => (text, 32_u32),
+        };
+        let address: Ipv4Addr = address.parse().map_err(|_| NoSenderRange)?;
+        let host_bits = 32_u32.checked_sub(bits).ok_or(NoSenderRange)?;
+        let mask = u32::MAX.checked_shl(host_bits).unwrap_or(0);
+        Ok(Self { network: u32::from(address) & mask, mask })
+    }
+}
+
+/// Whether OSC from `sender` is taken: `allowed` has its address (`None` = any), or it is this computer's own
+/// (127.0.0.1). UDP has no proof of the sender: this keeps out devices that are not meant, not a forged address.
+fn takes_from(allowed: Option<&[SenderRange]>, sender: IpAddr) -> bool {
+    let Some(allowed) = allowed else { return true };
+    match sender {
+        IpAddr::V4(address) => address.is_loopback() || allowed.iter().any(|range| range.contains(address)),
+        // The socket is an IPv4 one.
+        IpAddr::V6(_) => false,
+    }
+}
+
 /// Receives OSC on a UDP port in its own thread; dropping it stops the thread.
 pub struct OscListener {
     stop: Arc<AtomicBool>,
@@ -676,13 +720,19 @@ pub struct OscListener {
 }
 
 impl OscListener {
-    pub fn start(port: u16, on_packet: impl FnMut(&[u8]) + Send + 'static) -> std::io::Result<Self> {
-        Self::start_polling(port, LISTEN_POLL, on_packet)
+    /// `allowed`: whom packets are taken from, besides this computer; `None` = anyone. Others are dropped unread.
+    pub fn start(
+        port: u16,
+        allowed: Option<Vec<SenderRange>>,
+        on_packet: impl FnMut(&[u8]) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_polling(port, allowed, LISTEN_POLL, on_packet)
     }
 
     /// `poll`: how often the thread looks whether it should stop, should the wake-up of `drop` not arrive.
     fn start_polling(
         port: u16,
+        allowed: Option<Vec<SenderRange>>,
         poll: Duration,
         mut on_packet: impl FnMut(&[u8]) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -697,7 +747,11 @@ impl OscListener {
                 match socket.recv_from(&mut buf) {
                     // Empty: the wake-up of `drop` (no OSC packet is).
                     Ok((0, _)) => {}
-                    Ok((len, _)) => on_packet(&buf[..len]),
+                    Ok((len, sender)) => {
+                        if takes_from(allowed.as_deref(), sender.ip()) {
+                            on_packet(&buf[..len]);
+                        }
+                    }
                     // The read timeout, or a Windows ICMP "port unreachable" echo.
                     Err(e)
                         if matches!(
@@ -764,11 +818,37 @@ mod tests {
     fn a_listener_stops_at_once() {
         // Far longer than a busy machine needs, far shorter than waiting for the next look.
         let (poll, at_once) = (Duration::from_secs(300), Duration::from_secs(60));
-        let listener = OscListener::start_polling(0, poll, |_| panic!("nothing was sent")).unwrap();
+        let listener = OscListener::start_polling(0, None, poll, |_| panic!("nothing was sent")).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         let began = Instant::now();
         drop(listener);
         assert!(began.elapsed() < at_once, "took {:?}", began.elapsed());
+    }
+
+    #[test]
+    fn a_sender_is_an_address_or_a_range() {
+        let takes = |allowed: &str, sender: &str| {
+            let allowed: Vec<SenderRange> = allowed.split(' ').map(|text| text.parse().unwrap()).collect();
+            takes_from(Some(&allowed), sender.parse().unwrap())
+        };
+        assert!(takes("10.0.0.5", "10.0.0.5"));
+        assert!(!takes("10.0.0.5", "10.0.0.6"));
+        assert!(takes("10.0.0.5 10.0.0.6", "10.0.0.6"));
+        // The bits of the host do not count.
+        assert!(takes("192.168.1.7/24", "192.168.1.200"));
+        assert!(!takes("192.168.1.7/24", "192.168.2.7"));
+        assert!(takes("0.0.0.0/0", "8.8.8.8"));
+        for text in ["", "desk", "10.0.0", "10.0.0.256", "10.0.0.5:8000", "10.0.0.0/33", "10.0.0.0/", "::1"] {
+            assert_eq!(text.parse::<SenderRange>(), Err(NoSenderRange), "{text}");
+        }
+    }
+
+    #[test]
+    fn without_a_list_anyone_may_send_and_with_one_this_computer_still_may() {
+        let [desk, own] = ["10.0.0.5", "127.0.0.1"].map(|text| text.parse().unwrap());
+        assert!(takes_from(None, desk));
+        assert!(!takes_from(Some(&[]), desk));
+        assert!(takes_from(Some(&[]), own));
     }
 
     #[test]
@@ -1293,7 +1373,7 @@ mod tests {
     #[test]
     fn udp_round_trip_through_the_listener() {
         let (tx, rx) = mpsc::channel();
-        let listener = OscListener::start(0, move |p| tx.send(p.to_vec()).unwrap()).unwrap();
+        let listener = OscListener::start(0, None, move |p| tx.send(p.to_vec()).unwrap()).unwrap();
         let out = UdpOut::new().unwrap();
         let packet = encode(&OscMessage { address: "/go".into(), args: vec![] }).unwrap();
         out.send(&format!("127.0.0.1:{}", listener.port()), &packet).unwrap();

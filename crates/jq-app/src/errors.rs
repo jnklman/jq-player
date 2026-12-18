@@ -111,6 +111,7 @@ fn app_error_text(error: &AppError) -> String {
         A::MscDevice => t!("error.msc_device"),
         A::BufferSize { min, max } => t!("error.buffer_size", min = min, max = max),
         A::OscPort => t!("error.osc_port"),
+        A::OscSender { entry } => t!("error.osc_sender", entry = entry),
         A::ChannelsFromOne => t!("error.channels_from_one"),
         A::MinChannels => t!("error.min_channels"),
         A::SettingsShowModeLocked => t!("error.settings_show_mode_locked"),

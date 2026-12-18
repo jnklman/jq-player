@@ -40,7 +40,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             fields![keys, jump_back, jump_forward, jump_end, volume_step, pan_step, rate_step]
         }
         SettingsTab::Midi => fields![midi_port, msc_device, midi_out],
-        SettingsTab::Osc => fields![osc_listen, osc_text_listen, osc_hosts],
+        SettingsTab::Osc => fields![osc_listen, osc_text_listen, osc_allow_only, osc_allowed, osc_hosts],
         SettingsTab::Remote => fields![remote],
         // Applies at once, apart from the draft.
         SettingsTab::Library => fields![],

@@ -152,6 +152,10 @@ the show.
   address and then the arguments with spaces between them (`/cue/12/volume -6 2`). A text with spaces, or a
   number meant as text, goes in double quotes (`/go "12"`).
 
+  By default OSC is taken from any device on the network. Settings › OSC can limit both ports to a list of IPv4
+  addresses and ranges (`10.0.0.0/24`); this computer itself (127.0.0.1) may always send. OSC has no passwords and a
+  sender's address can be forged, so this keeps out stray devices, not an attacker.
+
 - **Web remote** (Settings › Web remote, off by default): tablets, phones and other computers on
   the show network open `http://<address>:<port>/` in a browser (shown with a QR code) and see
   the next cue, the running cues, the cue list, the notes and the stopwatches. Nothing to install,

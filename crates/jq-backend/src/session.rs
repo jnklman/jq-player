@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use jq_audio::{AudioError, AudioOutput, DeviceProbe, OutputInfo, OutputSpec};
 use jq_core::keys::{self, ControlAction};
 use jq_core::midi::{self, MidiDecoder};
-use jq_core::osc::{self, OscListener, UdpOut};
+use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
     NewShowOptions, Notice, PeakCache, Prewarmer, Runner, SaveAsOptions, SelectionMode, Snapshot,
@@ -1748,6 +1748,9 @@ impl Session {
         if settings.osc_listen == Some(0) || settings.osc_text_listen == Some(0) {
             return Err(AppError::OscPort.into());
         }
+        if let Err(entry) = settings.osc_senders() {
+            return Err(AppError::OscSender { entry: entry.into() }.into());
+        }
         if settings.remote.port == 0 {
             return Err(AppError::RemotePort.into());
         }
@@ -2186,16 +2189,18 @@ impl Session {
     /// Listens for OSC on the configured ports; one that listens as set stays open.
     fn listen_osc(&mut self, notices: &mut Vec<Notice>) {
         let (settings, tx) = (&self.settings, &self.midi_tx);
+        // Checked as they were set and read; should one be no address after all, only this computer may send.
+        let allowed = settings.osc_senders().unwrap_or_else(|_| Some(Vec::new()));
         let packets = (&mut self.osc_in, settings.osc_listen, osc::decode as Decode);
         let text = (&mut self.osc_text_in, settings.osc_text_listen, osc::decode_text as Decode);
         let mut changed: Vec<_> =
-            [packets, text].into_iter().filter(|(open, port, _)| open.differs(*port)).collect();
+            [packets, text].into_iter().filter(|(open, port, _)| open.differs(*port, &allowed)).collect();
         // All old ones first: the ports may have been exchanged.
         for (open, ..) in &mut changed {
             open.listener = None;
         }
         for (open, port, decode) in changed {
-            open.listen(port, decode, tx.clone(), notices);
+            open.listen(port, allowed.clone(), decode, tx.clone(), notices);
         }
     }
 
@@ -3809,19 +3814,30 @@ type Decode = fn(&[u8]) -> Vec<osc::Message>;
 #[derive(Default)]
 struct OscPort {
     listener: Option<OscListener>,
+    /// Whom the listener takes OSC from (see [`OscListener::start`]).
+    allowed: Option<Vec<SenderRange>>,
     /// The port that could not be opened, and why.
     error: Option<(u16, Detail)>,
 }
 
 impl OscPort {
-    /// Whether it does not listen on `port` as set; one that failed is tried again.
-    fn differs(&self, port: Option<u16>) -> bool {
-        self.error.is_some() || port != self.listener.as_ref().map(OscListener::port)
+    /// Whether it does not listen on `port` to `allowed` as set; one that failed is tried again.
+    fn differs(&self, port: Option<u16>, allowed: &Option<Vec<SenderRange>>) -> bool {
+        let listening = self.listener.as_ref().map(OscListener::port);
+        self.error.is_some() || port != listening || (port.is_some() && *allowed != self.allowed)
     }
 
     /// Listens on `port`, the old one closed first; what comes in goes to the show thread.
-    fn listen(&mut self, port: Option<u16>, decode: Decode, tx: Sender<Request>, notices: &mut Vec<Notice>) {
+    fn listen(
+        &mut self,
+        port: Option<u16>,
+        allowed: Option<Vec<SenderRange>>,
+        decode: Decode,
+        tx: Sender<Request>,
+        notices: &mut Vec<Notice>,
+    ) {
         self.listener = None;
+        self.allowed.clone_from(&allowed);
         let previous = self.error.take();
         let Some(port) = port else { return };
         let on_packet = move |packet: &[u8]| {
@@ -3830,7 +3846,7 @@ impl OscPort {
                 let _ = tx.send(Request::Osc(messages));
             }
         };
-        match OscListener::start(port, on_packet) {
+        match OscListener::start(port, allowed, on_packet) {
             Ok(listener) => self.listener = Some(listener),
             Err(e) => {
                 let error = (port, Detail::text(e.to_string()));
@@ -4734,6 +4750,40 @@ mod tests {
             "{notices:?}"
         );
         assert_eq!(session.osc_text_in.view().listening, Some(ports[0]), "the other still listens");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_addresses_osc_may_come_from_take_effect_at_once() {
+        let dir = tempdir("osc-senders");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        session.output = AudioOutput::null(48_000, 2, 1).0;
+        session.audio_error = None;
+        let port = std::net::UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let mut set = |allow_only: bool, allowed: &[&str]| {
+            let settings = LocalSettings {
+                osc_listen: Some(port),
+                osc_allow_only: allow_only,
+                osc_allowed: allowed.iter().map(|&entry| entry.into()).collect(),
+                ..session.settings.clone()
+            };
+            let mut notices = Vec::new();
+            let set = session.set_settings(settings, &mut notices);
+            assert!(notices.is_empty(), "{notices:?}");
+            assert_eq!(session.osc_in.view().listening, Some(port));
+            set.map(|()| session.osc_in.allowed.clone())
+        };
+        assert_eq!(set(false, &["10.0.0.5"]), Ok(None));
+        assert_eq!(set(true, &["10.0.0.5"]), Ok(Some(vec!["10.0.0.5".parse().unwrap()])));
+        assert_eq!(
+            set(true, &["10.0.0.5", "desk"]),
+            Err(AppError::OscSender { entry: "desk".into() }.into())
+        );
+        assert_eq!(set(true, &[]), Ok(Some(vec![])));
+        assert_eq!(set(false, &[]), Ok(None));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

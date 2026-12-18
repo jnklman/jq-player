@@ -198,6 +198,10 @@ pub enum AppError {
         max: u32,
     },
     OscPort,
+    /// `entry` of the addresses OSC may come from is none.
+    OscSender {
+        entry: String,
+    },
     ChannelsFromOne,
     MinChannels,
     SettingsShowModeLocked,

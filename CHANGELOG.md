@@ -36,6 +36,9 @@ different in the app, not how the code changed). The Release workflow turns
   `/live` at the end, and `/workspace/{id}/` before an address.
 - OSC written as plain text (`/cue/12/volume -6`) can be received on a port of its own, for tools that send only text.
   Set it in Settings › OSC; it is off by default.
+- OSC can be limited to certain senders with an IP whitelist: with "Take OSC only from certain IP addresses" in
+  Settings › OSC, messages from addresses not on your list (single ones or ranges such as `10.0.0.0/24`) are ignored.
+  It is off by default.
 - MSC: LOAD (playhead to a cue), STANDBY+ and - (playhead by a cue), SEQUENCE+ and - (by a scene) and RESET are
   understood.
 - "Take back GO (oops)": fades out what the last GO started, its follow cues too, over the panic time and puts the

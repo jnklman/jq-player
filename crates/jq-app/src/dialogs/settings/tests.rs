@@ -251,6 +251,56 @@ fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
     window.update(cx, |dialog, _, _| assert!(dialog.draft.osc_hosts.is_empty())).unwrap();
 }
 
+/// The addresses OSC may come from show once only they may send: a field each and an empty one for the next. One that
+/// is emptied goes when it is left.
+#[gpui_kit::test]
+fn limits_whom_osc_is_taken_from(cx: &mut TestAppContext) {
+    let (window, rx) = dialog_with(cx, SettingsTab::Osc);
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    };
+    let shown = |cx: &mut TestAppContext| -> Vec<String> {
+        draw(cx);
+        window
+            .update(cx, |dialog, _, cx| {
+                let fields = &dialog.fields.ports.osc_allowed;
+                fields.iter().map(|field| field.input.read(cx).value().to_string()).collect()
+            })
+            .unwrap()
+    };
+    assert!(shown(cx).is_empty());
+    cx.update_window(window.into(), |_, window, cx| window.click("settings-osc-allow-only", cx)).unwrap();
+    assert_eq!(shown(cx), [""]);
+    for (index, address) in ["10.0.0.5", "10.0.0.6", "10.1.0.0/16"].into_iter().enumerate() {
+        type_into(window, cx, |dialog| dialog.fields.ports.osc_allowed[index].input.clone(), address);
+        assert_eq!(shown(cx).len(), index + 2);
+    }
+    // Emptied, it stays while it is typed into.
+    type_into(window, cx, |dialog| dialog.fields.ports.osc_allowed[1].input.clone(), " ");
+    assert_eq!(shown(cx), ["10.0.0.5", " ", "10.1.0.0/16", ""]);
+    window
+        .update(cx, |dialog, window, cx| {
+            let last = dialog.fields.ports.osc_allowed[3].input.clone();
+            last.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+    assert_eq!(shown(cx), ["10.0.0.5", "10.1.0.0/16", ""]);
+    cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+    let sent = sent(&rx);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].osc_allow_only);
+    assert_eq!(sent[0].osc_allowed, ["10.0.0.5", "10.1.0.0/16"]);
+    // Set from elsewhere, the fields follow once none is typed into.
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.draft.osc_allowed = vec!["10.0.0.9".into()];
+            window.blur(cx);
+            cx.notify();
+        })
+        .unwrap();
+    assert_eq!(shown(cx), ["10.0.0.9", ""]);
+}
+
 fn keys_dialog(cx: &mut TestAppContext) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
     use jq_core::keys::{ControlAction, default_keys, fixed_keys};
     crate::theme::init_test(cx);

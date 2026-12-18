@@ -41,9 +41,9 @@ pub use dialog::{
     dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with, fit_buttons,
 };
 pub use fields::{
-    Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, digits_only, field,
-    folder_input, hint, new_step_run, select, select_or, set_step_run, show_placeholder, step_run, stepping,
-    text_input, time_only, with_missing,
+    Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,
+    digits_only, field, folder_input, hint, new_step_run, select, select_or, set_step_run, show_placeholder,
+    step_run, stepping, text_input, time_only, with_missing,
 };
 pub use focus_scroll::{reveal_focus, scroll_scope, track_focus_moves};
 pub use inline_icon::text_with_icon;

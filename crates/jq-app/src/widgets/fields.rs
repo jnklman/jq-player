@@ -489,6 +489,26 @@ fn time_typeable(text_: &str) -> bool {
     })
 }
 
+/// A field for an IPv4 address or a range of them (`10.0.0.0/24`): only what can become one can be typed into `state`
+/// ([`address_typeable`]).
+pub fn address_only(state: InputState) -> InputState {
+    state.validate(|text_, _| address_typeable(text_))
+}
+
+/// Whether `text` can be typed into an address field on the way to an address or a range: digits, up to three dots
+/// and, after the last of them, one slash. Numbers too large are let through, or deleting a dot could be refused.
+fn address_typeable(text_: &str) -> bool {
+    let (mut dots, mut slash) = (0, false);
+    text_.trim().chars().all(|c| match c {
+        '.' => {
+            dots += 1;
+            dots <= 3 && !slash
+        }
+        '/' => !std::mem::replace(&mut slash, true),
+        _ => c.is_ascii_digit(),
+    })
+}
+
 /// The placeholder of `input` as of now: set when drawing rather than when the input is made, it follows the language.
 pub fn show_placeholder(
     input: &Entity<InputState>,
@@ -1728,6 +1748,19 @@ mod tests {
     }
 
     /// What cannot be part of a time is not typed at all.
+    #[test]
+    fn an_address_field_takes_what_can_become_an_address() {
+        for text_ in ["", "1", "10.", "10.0.0.5", " 10.0.0.5 ", "10.0.0.0/", "10.0.0.0/24", "10..5", "1010.0"]
+        {
+            assert!(address_typeable(text_), "{text_:?}");
+        }
+        for text_ in
+            ["x", "-1", "10,0", "10.0.0.5.", "10.0.0.0/2/4", "10.0.0/2.4", "10.0.0.5 10.0.0.6", "::1"]
+        {
+            assert!(!address_typeable(text_), "{text_:?}");
+        }
+    }
+
     #[gpui_kit::test]
     fn a_time_field_takes_only_times(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;

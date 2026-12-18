@@ -178,6 +178,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.buffer_size', { min: e.min, max: e.max });
     case 'osc_port':
       return t('error.osc_port');
+    case 'osc_sender':
+      return t('error.osc_sender', { entry: e.entry });
     case 'remote_port':
       return t('error.remote_port');
     case 'channels_from_one':

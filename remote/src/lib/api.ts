@@ -632,6 +632,7 @@ export type CommandError =
   | { kind: 'msc_device' }
   | { kind: 'buffer_size'; min: number; max: number }
   | { kind: 'osc_port' }
+  | { kind: 'osc_sender'; entry: string }
   | { kind: 'remote_port' }
   | { kind: 'channels_from_one' }
   | { kind: 'min_channels' }

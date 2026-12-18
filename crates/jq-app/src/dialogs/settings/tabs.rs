@@ -328,7 +328,7 @@ pub(super) fn draft_select<T: Clone + PartialEq + 'static>(
 }
 
 /// A checkbox that writes into the draft.
-fn draft_checkbox(
+pub(super) fn draft_checkbox(
     id: &'static str,
     checked: bool,
     label: String,

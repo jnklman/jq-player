@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::keys::{KeyBinding, default_keys};
 use crate::midi::MidiBinding;
+use crate::osc::SenderRange;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -86,6 +87,11 @@ pub struct LocalSettings {
     pub osc_listen: Option<u16>,
     /// UDP port for incoming OSC written as plain text; `None` = not listening.
     pub osc_text_listen: Option<u16>,
+    /// Take OSC only from `osc_allowed` and this computer; off = from anyone.
+    pub osc_allow_only: bool,
+    /// IPv4 addresses and ranges of them (see [`SenderRange`]) OSC may come
+    /// from.
+    pub osc_allowed: Vec<String>,
     /// Show device id → `host:port` on this machine, overriding the show.
     pub osc_hosts: BTreeMap<String, String>,
     /// Folder the audio file picker starts in; `None` = the show's media
@@ -312,6 +318,8 @@ impl Default for LocalSettings {
             midi_out: None,
             osc_listen: None,
             osc_text_listen: None,
+            osc_allow_only: false,
+            osc_allowed: Vec::new(),
             osc_hosts: BTreeMap::new(),
             audio_dir: None,
             layout: None,
@@ -403,6 +411,8 @@ impl SettingsFile {
         // A key reserved since it was bound (Left and Right, for groups) does nothing, and any change of the settings
         // would be refused along with it: the binding goes.
         general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
+        // What is no address likewise.
+        general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
         let mut file = Self { general, shows, startup_pending, raw, read_as: Value::Null };
         file.read_as = file.to_value();
         Ok(Some(file))
@@ -529,6 +539,19 @@ impl LocalSettings {
 
     pub fn preview_enabled(&self) -> bool {
         self.preview_device.is_some() || self.preview_channel.is_some()
+    }
+
+    /// Whom OSC is taken from besides this computer; `None` = anyone. The
+    /// first entry that is no address is the error.
+    pub fn osc_senders(&self) -> Result<Option<Vec<SenderRange>>, &str> {
+        if !self.osc_allow_only {
+            return Ok(None);
+        }
+        self.osc_allowed
+            .iter()
+            .map(|entry| entry.parse().map_err(|_| entry.as_str()))
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 
     /// Device channels the outputs and a preview pair on the main device
@@ -744,6 +767,19 @@ mod tests {
         )
         .unwrap();
         assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "a reserved key is let go");
+    }
+
+    #[test]
+    fn osc_senders_count_only_while_switched_on() {
+        let path = tempdir("osc-senders").join("settings.json");
+        std::fs::write(&path, r#"{ "osc_allowed": ["10.0.0.5", "desk"] }"#).unwrap();
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        assert_eq!(s.osc_allowed, ["10.0.0.5"], "what is no address is let go");
+        assert_eq!(s.osc_senders(), Ok(None));
+        s.osc_allow_only = true;
+        assert_eq!(s.osc_senders(), Ok(Some(vec!["10.0.0.5".parse().unwrap()])));
+        s.osc_allowed.push("desk".into());
+        assert_eq!(s.osc_senders(), Err("desk"));
     }
 
     #[test]
