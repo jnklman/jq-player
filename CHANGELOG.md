@@ -72,6 +72,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Settings saved by a newer version no longer reset all settings to their defaults. A setting this version cannot
+  read keeps its default here, and a shortcut or MIDI binding it cannot read is left out. Both stay in the settings
+  file as they are until you change that setting, and settings this version does not know stay in the file too.
 - Holding Up or Down in the cue list while the selection follows the playhead now moves one cue per key repeat,
   instead of stalling and then jumping several cues. What you do (a key, a click, MIDI, OSC, the web remote) shows
   in the program and on remote devices at once instead of up to 50 ms later.
