@@ -145,14 +145,59 @@ pub fn loadable(show: &ShowModel, cue: CueId) -> Option<&jq_show::Cue> {
     show.position(cue).and_then(|at| show.cues().get(at)).filter(|cue| !cue.is_scene())
 }
 
-/// The actions a button can do, with their names: a load at a time (of the list's first cue, at its start) after
-/// the plain ones, the page openings last.
-pub fn action_choices(show: &ShowModel) -> Vec<(BoardAction, String)> {
-    let plain = BoardAction::ALL.into_iter().map(|action| (action, action_name(action, show)));
+/// The actions a button can do, under the heading of their group, with their names. A load at a time loads the list's
+/// first cue at its start, and opening a page opens the first page other than `own` (the button's): each is one
+/// choice, whatever it loads or opens, set in the button's inspector.
+pub fn action_choices(show: &ShowModel, own: Option<PageId>) -> Vec<ActionChoice> {
+    use BoardAction::*;
     let first = show.cues().iter().find(|cue| !cue.is_scene());
     let load = first.map(|cue| (BoardAction::load_at(cue.id, 0.0, false), t!("board.load_at_choice")));
-    let pages = show.pages().iter().map(|page| BoardAction::OpenPage(page.id));
-    plain.chain(load).chain(pages.map(|action| (action, action_name(action, show)))).collect()
+    let pages = show.pages();
+    let other = pages.iter().find(|page| Some(page.id) != own).or(pages.first());
+    let open = other.map(|page| (OpenPage(page.id), t!("board.open_page_choice")));
+    let named =
+        |actions: &[BoardAction]| actions.iter().map(|&action| (action, action_name(action, show))).collect();
+    let groups: [(String, Vec<(BoardAction, String)>); 4] = [
+        (t!("board.actions_list"), [named(&[Go, Oops, ResetShow]), Vec::from_iter(load)].concat()),
+        (
+            t!("board.actions_playhead"),
+            named(&[PlayheadNext, PlayheadPrev, SceneNext, ScenePrev, PlayheadToRunning]),
+        ),
+        (t!("board.actions_all"), named(&[FadeAll, TogglePauseAll, StopAll, Panic])),
+        (
+            t!("board.actions_board"),
+            [named(&[FadeBoard, StopBoard, PageNext, PagePrev]), Vec::from_iter(open)].concat(),
+        ),
+    ];
+    groups
+        .into_iter()
+        .flat_map(|(heading, actions)| {
+            actions.into_iter().map(move |(action, name)| ActionChoice {
+                heading: heading.clone(),
+                action,
+                name,
+            })
+        })
+        .collect()
+}
+
+/// An action a button can do, as [`action_choices`] offers it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionChoice {
+    /// The heading of its group.
+    pub heading: String,
+    pub action: BoardAction,
+    pub name: String,
+}
+
+/// Whether `a` and `b` are the same choice of [`action_choices`]: a load at a time or a page opening is one, whatever
+/// it loads or opens.
+pub fn same_choice(a: BoardAction, b: BoardAction) -> bool {
+    match (a, b) {
+        (BoardAction::LoadAt { .. }, BoardAction::LoadAt { .. }) => true,
+        (BoardAction::OpenPage(_), BoardAction::OpenPage(_)) => true,
+        _ => a == b,
+    }
 }
 
 /// Adds a button that loads `cue` at `secs` to the open page, and shows the panel if it is hidden.
@@ -547,6 +592,25 @@ pub(crate) mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Every action is offered once, in a group, and the pages to open as one choice.
+    #[test]
+    fn each_action_is_offered_once_in_a_group() {
+        let show = model(board());
+        let stings = show.pages()[0].id;
+        let choices = action_choices(&show, Some(stings));
+        for action in BoardAction::ALL {
+            assert_eq!(choices.iter().filter(|choice| choice.action == action).count(), 1, "{action:?}");
+        }
+        let opens: Vec<_> =
+            choices.iter().filter(|choice| matches!(choice.action, BoardAction::OpenPage(_))).collect();
+        assert_eq!(opens.len(), 1, "one choice for all pages");
+        assert_eq!(opens[0].action, BoardAction::OpenPage(show.pages()[1].id), "another page than its own");
+        assert!(choices.iter().any(|choice| matches!(choice.action, BoardAction::LoadAt { .. })));
+        let mut headings: Vec<_> = choices.iter().map(|choice| &choice.heading).collect();
+        headings.dedup();
+        assert_eq!(headings.len(), 4, "groups follow one another: {headings:?}");
     }
 
     #[test]

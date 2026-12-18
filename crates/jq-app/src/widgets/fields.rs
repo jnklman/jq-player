@@ -142,11 +142,20 @@ pub struct Choice<T> {
     pub value: T,
     pub label: SharedString,
     pub disabled: bool,
+    /// The heading of the group it is in: where it differs from the entry's before, a separator and the heading come
+    /// first.
+    pub heading: Option<SharedString>,
 }
 
 impl<T> Choice<T> {
     pub fn new(value: T, label: impl Into<SharedString>) -> Self {
-        Self { value, label: label.into(), disabled: false }
+        Self { value, label: label.into(), disabled: false, heading: None }
+    }
+
+    /// In the group under `heading`.
+    pub fn under(mut self, heading: impl Into<SharedString>) -> Self {
+        self.heading = Some(heading.into());
+        self
     }
 }
 
@@ -167,7 +176,7 @@ pub fn with_missing<T: PartialEq + Clone>(
 /// A select: the chosen entry's label in a trigger of the field box with a 14 px caret at its right, disabled in
 /// `fg_2`; a click opens the choices, the chosen one checked; picking one calls `on_change`. `name` is its accessible
 /// name. The choices (at least 144 px, and as wide as the trigger) open below the trigger, centred on it and growing
-/// from the middle of their top edge.
+/// from the middle of their top edge; choices with a [heading](Choice::heading) are grouped under it.
 pub fn select<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<Choice<T>>,
@@ -204,9 +213,18 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
     let on_change = Rc::new(on_change);
     trigger
         .menu(Anchor::TopCenter, move |menu, _, _| {
-            choices.iter().fold(
+            let mut group: Option<&SharedString> = None;
+            choices.iter().enumerate().fold(
                 menu.accessibility_label(name.clone()).min_width(space(36.0)),
-                |menu, choice| {
+                |menu, (i, choice)| {
+                    let menu = match &choice.heading {
+                        Some(heading) if group != Some(heading) => {
+                            group = Some(heading);
+                            let menu = if i == 0 { menu } else { menu.separator() };
+                            menu.heading(heading.clone())
+                        }
+                        _ => menu,
+                    };
                     let on_change = on_change.clone();
                     let picked = choice.value.clone();
                     // The chosen one again changes nothing: a handler that builds the value anew (a control cue's

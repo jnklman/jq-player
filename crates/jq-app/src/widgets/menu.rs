@@ -698,7 +698,7 @@ impl Menu {
                         .into_any_element(),
                     Entry::Heading(label) => caption(("menu-sub-heading", j).into(), label, 1.5),
                     Entry::Label(label) => caption(("menu-sub-label", j).into(), label, 3.0),
-                    Entry::Separator => separator(("menu-sub-separator", j).into()),
+                    Entry::Separator => separator(("menu-sub-separator", j).into(), entries.get(j + 1)),
                     Entry::Sub(..) => div().into_any_element(),
                 })
                 .collect();
@@ -860,9 +860,11 @@ fn caption(id: ElementId, label: &SharedString, inset: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// A 1 px line in `border` across the menu, out to its edges.
-fn separator(id: ElementId) -> AnyElement {
-    div().id(id).mx(space(-1.0)).my(space(1.0)).h(px(1.0)).bg(rgb(color::BORDER)).into_any_element()
+/// A 1 px line in `border` across the menu: out to its edges, or where it starts a group under a heading (`next`),
+/// as far in as the heading's text.
+fn separator(id: ElementId, next: Option<&Entry>) -> AnyElement {
+    let inset = if matches!(next, Some(Entry::Heading(_))) { space(1.5) } else { space(-1.0) };
+    div().id(id).mx(inset).my(space(1.0)).h(px(1.0)).bg(rgb(color::BORDER)).into_any_element()
 }
 
 /// The selectable row after `from` (the first one from `None`), wrapping round; `forward` false goes up.
@@ -920,7 +922,7 @@ impl Render for Menu {
                 Entry::Heading(label) => caption(("menu-heading", ix).into(), label, 1.5),
                 Entry::Label(label) => caption(("menu-label", ix).into(), label, 3.0),
                 Entry::Sub(trigger, entries) => self.sub_row(ix, trigger, entries, window, cx),
-                Entry::Separator => separator(("menu-separator", ix).into()),
+                Entry::Separator => separator(("menu-separator", ix).into(), self.entries.get(ix + 1)),
                 Entry::Item(item) => {
                     self.row(Target::Main(ix), item, self.selected == Some(ix), window, cx).into_any_element()
                 }

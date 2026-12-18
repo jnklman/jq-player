@@ -65,6 +65,10 @@ different in the app, not how the code changed). The Release workflow turns
   steps) can now be learned on a MIDI control too, not only on keys.
 - OSC commands that act on a running cue (stop, fade, pause, levels, position …) now also find cues inside groups.
 - MSC GO with a cue number is refused as a whole by the GO lockout, so the playhead no longer moves on a refused GO.
+- The actions a soundboard button can do are listed in groups with headings (cue list, playhead, everything that
+  plays, soundboard). Opening a page is one action, "Open a page", whose page is chosen in the button's inspector.
+- The inspector of a soundboard button that starts a cue of the list or does an action has its colour and label on
+  top, as a cue's has, and what it starts or does below.
 
 ### Fixed
 
