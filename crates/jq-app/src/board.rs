@@ -200,17 +200,6 @@ pub fn same_choice(a: BoardAction, b: BoardAction) -> bool {
     }
 }
 
-/// Adds a button that loads `cue` at `secs` to the open page, and shows the panel if it is hidden.
-pub fn add_load_point(store: &mut Store, cue: CueId, secs: f64, cx: &mut Context<Store>) {
-    let page = store.open_page().map(|page| page.id);
-    let op = EditOp::Board(BoardOp::AddAction {
-        page,
-        cell: Cell::new(0, 0),
-        action: BoardAction::load_at(cue, secs, false),
-    });
-    store.edit(op, show_panel, cx);
-}
-
 /// Shows the soundboard if it is hidden.
 fn show_panel(store: &mut Store, cx: &mut Context<Store>) {
     if store.layout.placement(PanelId::Soundboard) == Placement::Hidden {

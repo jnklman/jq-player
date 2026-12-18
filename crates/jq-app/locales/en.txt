@@ -1845,10 +1845,9 @@ cuemenu.to_board = Put on the soundboard
 
 load_at.title = Load at a time
 load_at.time = Time
-load_at.hint = Cue {cue} and all it starts play on as if its GO had been this long ago (seconds or m:ss). Load holds them there until the next GO, Start plays them at once.
+load_at.hint = How far into cue {cue} to begin, in seconds or m:ss.
 load_at.load = Load
-load_at.start = Start
-load_at.to_board = Put on the soundboard
+load_at.start = Load & Start
 
 error.library_not_own = Only your own libraries can be changed; make a copy to change this one
 library_error.no_name = The library needs a name
@@ -1991,7 +1990,7 @@ board.load_press = Pressed
 board.load_at_choice = Load a cue at a time
 board.loads = Loads
 board.load_time = At
-board.load_at_hint = The cue and all it starts play on as if its GO had been this long ago (seconds or m:ss): a start point for rehearsals. Load holds them there until the next GO, Start plays them at once.
+board.load_at_hint = How far into the cue to begin, in seconds or m:ss. Load holds it there until the next GO, Load & Start plays it at once.
 board.load_deleted_hint = The cue this button loaded is no longer in the list. Choose another one.
 board.delete_page = Delete page
 board.duplicate_page = Duplicate page

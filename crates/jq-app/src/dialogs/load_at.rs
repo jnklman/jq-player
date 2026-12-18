@@ -1,7 +1,6 @@
 //! Loads or starts a cue at a time: the cue and all it would have started play on as if its GO had been that long ago,
-//! from where they would be now. "Load" holds them paused there (the next GO on the cue plays them on), "Start" plays
-//! them at once, "Put on the soundboard" adds a button that loads it so (a start point for rehearsals). Enter loads.
-//! The time is seconds, `m:ss` or `h:mm:ss`.
+//! from where they would be now. "Load" holds them paused there (the next GO on the cue plays them on), "Load & Start"
+//! plays them at once. Enter loads. The time is seconds, `m:ss` or `h:mm:ss`.
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -16,7 +15,6 @@ use jq_show::CueId;
 use crate::cue::cue_label;
 use crate::i18n::t;
 use crate::input::parse_time;
-use crate::layout::Mode;
 use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
@@ -71,16 +69,6 @@ impl LoadAtDialog {
         self.store.read(cx).control(control);
         cx.emit(DismissEvent);
     }
-
-    /// Adds a button that loads the cue at the time typed to the open page of the soundboard, and closes.
-    fn put_on_board(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(secs) = self.secs(cx) else {
-            return;
-        };
-        let cue = self.cue;
-        self.store.update(cx, |store, cx| crate::board::add_load_point(store, cue, secs, cx));
-        cx.emit(DismissEvent);
-    }
 }
 
 impl DialogView for LoadAtDialog {
@@ -102,10 +90,6 @@ impl Render for LoadAtDialog {
         show_placeholder(&self.time, "1:30", window, cx);
         let name = self.store.read(cx).show.as_ref().and_then(|show| show.cue(self.cue)).map(cue_label);
         let valid = self.secs(cx).is_some();
-        // Buttons load cues of the list only.
-        let listed = self.store.read(cx).show.as_ref().is_some_and(|show| {
-            crate::board::loadable(show, self.cue).is_some() && show.mode() == Mode::Edit
-        });
         let content = div()
             .flex()
             .flex_col()
@@ -113,21 +97,8 @@ impl Render for LoadAtDialog {
             .p(space(4.0))
             .child(field(t!("load_at.time"), text_input(&self.time, false).aria_label(t!("load_at.time"))))
             .child(hint(t!("load_at.hint", cue = name.unwrap_or_default())));
-        let (cancel, start, load) = (t!("common.cancel"), t!("load_at.start"), t!("load_at.load"));
-        let to_board = t!("load_at.to_board");
+        let (start, load) = (t!("load_at.start"), t!("load_at.load"));
         let footer = dialog_footer()
-            .child(
-                outline("load-at-to-board", valid && listed)
-                    .accessibility_label(to_board.clone())
-                    .on_click(cx.listener(|this, _, window, cx| this.put_on_board(window, cx)))
-                    .child(outline_content().child(to_board)),
-            )
-            .child(
-                outline("load-at-cancel", true)
-                    .accessibility_label(cancel.clone())
-                    .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx)))
-                    .child(outline_content().child(cancel)),
-            )
             .child(
                 outline("load-at-start", valid)
                     .accessibility_label(start.clone())
@@ -170,14 +141,8 @@ mod tests {
     use crate::model::{ShowModel, View};
 
     fn dialog(cx: &mut TestAppContext) -> (WindowHandle<LoadAtDialog>, CueId, Receiver<Request>) {
-        dialog_on(cx, Cue::new(CueKind::Scene(Default::default())))
-    }
-
-    fn dialog_on(
-        cx: &mut TestAppContext,
-        cue: Cue,
-    ) -> (WindowHandle<LoadAtDialog>, CueId, Receiver<Request>) {
         crate::theme::init_test(cx);
+        let cue = Cue::new(CueKind::Scene(Default::default()));
         let id = cue.id;
         let model =
             ShowModel::new(View { show: Show { cues: vec![cue], ..Show::default() }, ..View::default() });
@@ -226,31 +191,5 @@ mod tests {
         type_time(window, "12,5", cx);
         window.update(cx, |dialog, window, cx| dialog.send(false, window, cx)).unwrap();
         assert_eq!(controls(&rx), vec![Control::LoadAt { cue: Some(id), secs: 12.5 }]);
-    }
-
-    /// "Put on the soundboard" adds a button that loads the cue at the time typed.
-    #[gpui_kit::test]
-    fn puts_a_start_point_on_the_soundboard(cx: &mut TestAppContext) {
-        let (window, id, rx) = dialog_on(cx, Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 120.0 })));
-        type_time(window, "1:30", cx);
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click("load-at-to-board", cx);
-        })
-        .unwrap();
-        let added: Vec<_> = rx
-            .try_iter()
-            .filter_map(|request| match request {
-                Request::Edit(op, _) => Some(*op),
-                _ => None,
-            })
-            .collect();
-        let action = jq_show::BoardAction::load_at(id, 90.0, false);
-        assert!(
-            matches!(&added[..], [jq_backend::session::EditOp::Board(jq_backend::session::BoardOp::AddAction {
-                action: added, ..
-            })] if *added == action),
-            "{added:?}"
-        );
     }
 }

@@ -1843,10 +1843,9 @@ cuemenu.to_board = Aufs Soundboard legen
 
 load_at.title = Zu einer Zeit laden
 load_at.time = Zeit
-load_at.hint = Cue {cue} und alles, was er startet, laufen weiter, als wäre sein GO so lange her (Sekunden oder m:ss). „Laden“ hält sie dort bis zum nächsten GO, „Starten“ spielt sie sofort.
+load_at.hint = Ab welcher Stelle Cue {cue} spielen soll, in Sekunden oder m:ss.
 load_at.load = Laden
-load_at.start = Starten
-load_at.to_board = Aufs Soundboard legen
+load_at.start = Laden & Starten
 
 error.library_not_own = Nur eigene Bibliotheken können geändert werden; für diese eine Kopie anlegen
 library_error.no_name = Die Bibliothek braucht einen Namen
@@ -1989,7 +1988,7 @@ board.load_press = Gedrückt
 board.load_at_choice = Cue zu einer Zeit laden
 board.loads = Lädt
 board.load_time = Bei
-board.load_at_hint = Der Cue und alles, was er startet, laufen weiter, als wäre sein GO so lange her (Sekunden oder m:ss): ein Einstiegspunkt für Proben. „Laden“ hält sie dort bis zum nächsten GO, „Starten“ spielt sie sofort.
+board.load_at_hint = Ab welcher Stelle der Cue spielen soll, in Sekunden oder m:ss. „Laden“ hält ihn dort bis zum nächsten GO, „Laden & Starten“ spielt ihn sofort.
 board.load_deleted_hint = Der Cue, den dieser Button lud, ist nicht mehr in der Liste. Einen anderen wählen.
 board.delete_page = Seite löschen
 board.duplicate_page = Seite duplizieren
