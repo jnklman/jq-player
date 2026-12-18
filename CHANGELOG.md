@@ -51,6 +51,14 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Number fields take only what makes a number: digits, a minus where the value can go below zero and a decimal
+  point or comma where it can have one. Letters are no longer typed and thrown away when the field is left. The
+  port of a network device and the channel count in the audio menu take only digits.
+- An empty number field that shows a value as its placeholder (such as a playlist item's pan or rate) now steps from
+  that value with the arrow keys or its arrows, not from 0. An empty end field ("file end"), of a sound cue or a
+  playlist item, steps from the file's length.
+- Start and end (of a sound cue, a playlist item and in the waveform editor) no longer take a time past the end of
+  the file: a longer one is set to the file's length.
 - Playlists: a pan or rate step (keys, MIDI or OSC `…/relative`) no longer overrides the next items' own pan and rate:
   they start that many steps from their own values. A pan or rate cue, or a value sent by OSC, still sets the value
   for the items to come.

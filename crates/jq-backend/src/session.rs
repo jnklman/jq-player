@@ -536,6 +536,8 @@ pub struct CueInfo {
     /// Per playlist item, in order: its start and end positions that do
     /// not fit its file.
     pub item_timing: Vec<Vec<TimingIssue>>,
+    /// Per playlist item, in order: the length of its file in seconds, once read.
+    pub item_durations: Vec<Option<f64>>,
     /// The file's length is still being read; `file_duration` and
     /// `duration` follow.
     pub probing: bool,
@@ -3075,6 +3077,8 @@ impl Session {
                 })
                 .sum::<Option<f64>>();
             let item_timing = items.iter().map(|item| self.timing(item)).collect();
+            let item_durations =
+                items.iter().map(|item| self.media.get(&item.file).and_then(|m| m.duration)).collect();
             let gaps = p.gap.max(0.0) * p.items.len().saturating_sub(1) as f64;
             let duration = total.filter(|_| !p.repeat).map(|t| t + gaps);
             let missing_items = items
@@ -3091,6 +3095,7 @@ impl Session {
                 missing,
                 missing_items,
                 item_timing,
+                item_durations,
                 case_mismatch,
                 probing: items.iter().any(|item| probing(&item.file)),
                 importing: items.iter().any(|item| importing(&item.file)),

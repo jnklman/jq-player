@@ -212,6 +212,8 @@ fn range_group(
 ) -> FieldGroup {
     let start = edit.value(|cue| sound(cue).map(|sound| sound.start));
     let end = edit.value(|cue| sound(cue).map(|sound| sound.end));
+    // Within the file, once its length is known (one cue: several have no length in common).
+    let length = info.and_then(|info| info.file_duration);
     let mixed_start = start.is_mixed();
     let mixed_end = end.is_mixed();
     let mixed: SharedString = t!("field.mixed").into();
@@ -224,7 +226,8 @@ fn range_group(
                 setter.set(sound_patch(move |sound| sound.start = value), false, cx);
             }
         });
-        let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: mixed_start };
+        let spec =
+            NumberSpec { min: Some(0.0), max: length, step: 0.1, integer: false, optional: mixed_start };
         let placeholder = if mixed_start { mixed.clone() } else { SharedString::default() };
         field.configure(spec, Some("s".into()), placeholder, window, cx);
         field.show(start.shown().flatten(), rows.locked, window, cx);
@@ -235,9 +238,10 @@ fn range_group(
         field.on_change(move |value, _, cx| {
             setter.set(sound_patch(move |sound| sound.end = value), false, cx)
         });
-        let spec = NumberSpec { min: Some(0.0), max: None, step: 0.1, integer: false, optional: true };
+        let spec = NumberSpec { min: Some(0.0), max: length, step: 0.1, integer: false, optional: true };
         let placeholder = if mixed_end { mixed.clone() } else { t!("overrides.file_end").into() };
         field.configure(spec, Some("s".into()), placeholder, window, cx);
+        field.step_from(length);
         field.show(end.shown().flatten().flatten(), rows.locked, window, cx);
     });
     let fields = div()

@@ -502,13 +502,15 @@ impl WaveformDialog {
             .into_any_element()
     }
 
-    /// A number field in seconds (to the millisecond, in steps of 0.01, optional) bound to the draft by `set`.
+    /// A number field in seconds (to the millisecond, in steps of 0.01, optional, up to `max`) bound to the draft by
+    /// `set`; empty, a step starts at `max` (an end left at the file's end).
     #[allow(clippy::too_many_arguments)]
     fn seconds(
         &self,
         key: &str,
         name: String,
         value: Option<f64>,
+        max: Option<f64>,
         locked: bool,
         set: impl Fn(&mut Times, Option<f64>) + 'static,
         window: &mut Window,
@@ -524,8 +526,9 @@ impl WaveformDialog {
                 let set = &set;
                 let _ = this.update(cx, |this, cx| this.change(|times| set(times, secs), cx));
             });
-            let spec = NumberSpec { min: Some(0.0), max: None, step: 0.01, integer: false, optional: true };
+            let spec = NumberSpec { min: Some(0.0), max, step: 0.01, integer: false, optional: true };
             field.configure(spec, None, SharedString::default(), window, cx);
+            field.step_from(max);
             field.set_name(name, cx);
             field.show(value.map(round_ms), locked, window, cx);
         });
@@ -542,6 +545,8 @@ impl WaveformDialog {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let times = self.shown(cx);
+        // Start and end lie within the file, once its length is known.
+        let length = (duration > 0.0).then_some(duration);
         let row = |field: Entity<NumberField>, button: gpui_kit::AnyElement| {
             div().flex().gap(space(1.5)).child(div().flex_1().min_w_0().child(field)).child(button)
         };
@@ -549,6 +554,7 @@ impl WaveformDialog {
             "wf-start",
             t!("wave.start_s"),
             Some(times.start),
+            length,
             locked,
             |t, v| t.start = round_ms(v.unwrap_or(0.0)),
             window,
@@ -558,6 +564,7 @@ impl WaveformDialog {
             "wf-end",
             t!("wave.end_s"),
             times.end,
+            length,
             locked,
             |t, v| t.end = v.map(round_ms),
             window,
@@ -567,6 +574,7 @@ impl WaveformDialog {
             "wf-fade-in",
             t!("wave.fade_in_s"),
             Some(times.fade_in),
+            None,
             locked,
             |t, v| t.fade_in = round_ms(v.unwrap_or(0.0)),
             window,
@@ -576,6 +584,7 @@ impl WaveformDialog {
             "wf-fade-out",
             t!("wave.fade_out_s"),
             Some(times.fade_out),
+            None,
             locked,
             |t, v| t.fade_out = round_ms(v.unwrap_or(0.0)),
             window,
@@ -749,6 +758,7 @@ impl WaveformDialog {
                 &key,
                 name,
                 Some(value),
+                None,
                 locked,
                 move |times, secs| {
                     if let Some(secs) = secs {
