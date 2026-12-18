@@ -26,7 +26,7 @@ use crate::dialogs::clash::{Choices, Clash};
 use crate::dialogs::question::Ask;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{ListRow, RunState, ShowModel};
-use crate::notices::{Shelf, WARNING_TIME};
+use crate::notices::Shelf;
 use crate::selection::{Move, Selection, selection_follows};
 use crate::shows::Leaving;
 
@@ -537,21 +537,15 @@ impl Store {
         true
     }
 
-    /// Shows a notice from the backend; a warning goes away by itself.
+    /// Shows a notice from the backend; a warning, and news that leads nowhere, goes away by itself.
     pub fn notify(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let id = self.notices.notify(notice);
         self.expire(id, cx);
         cx.notify();
     }
 
-    /// Shows a warning of the UI's own: the text of `key`, worded when drawn.
-    pub fn warn(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let id = self.notices.warn(key);
-        self.expire(id, cx);
-        cx.notify();
-    }
-
-    /// [`Store::warn`] with values filled into the text (`library.installed` with the name).
+    /// Shows a warning of the UI's own: the text of `key` with `args` (`media.drop_skipped` with the count), worded
+    /// when drawn.
     pub fn warn_with(
         &mut self,
         key: &'static str,
@@ -559,6 +553,14 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         let id = self.notices.warn_with(key, args);
+        self.expire(id, cx);
+        cx.notify();
+    }
+
+    /// Shows an info notice of the UI's own that goes away by itself (a library installed): the text of `key` with
+    /// `args`, worded when drawn.
+    pub fn note(&mut self, key: &'static str, args: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+        let id = self.notices.note(key, args);
         self.expire(id, cx);
         cx.notify();
     }
@@ -597,17 +599,37 @@ impl Store {
         cx.notify();
     }
 
-    /// Takes a warning away after [`WARNING_TIME`]; errors stay until dismissed.
-    fn expire(&self, id: u64, cx: &mut Context<Self>) {
-        use crate::notices::Level;
-        if !self.notices.shown().iter().any(|notice| notice.id == id && notice.level == Level::Warning) {
-            return;
+    /// Takes a notice that fades away after [`crate::notices::WARNING_TIME`]; errors and notices with a link stay until dismissed.
+    fn expire(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if let Some(left) = self.notices.start(id, now) {
+            Self::take_away(id, left, cx);
         }
+    }
+
+    /// Takes the notice away after `left` if its time is up then (it may have been paused since, and a later timer
+    /// is then left to do it).
+    fn take_away(id: u64, left: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WARNING_TIME).await;
-            let _ = this.update(cx, |store, cx| store.dismiss(id, cx));
+            cx.background_executor().timer(left).await;
+            let _ = this.update(cx, |store, cx| {
+                if store.notices.due(id, cx.background_executor().now()) {
+                    store.dismiss(id, cx);
+                }
+            });
         })
         .detach();
+    }
+
+    /// The pointer came over a notice (its time stops) or left it (its time runs on).
+    pub fn hover_notice(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if hovered {
+            self.notices.pause(id, now);
+        } else if let Some(left) = self.notices.resume(id, now) {
+            Self::take_away(id, left, cx);
+        }
+        cx.notify();
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {

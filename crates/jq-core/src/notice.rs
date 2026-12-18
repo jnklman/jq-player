@@ -23,6 +23,8 @@ impl CueName {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    /// News, nothing went wrong (a file or device is back, a device asks to be let in).
+    Info,
     /// Fades out by itself.
     Warning,
     /// Stays until dismissed.
@@ -334,6 +336,13 @@ impl Notice {
             | WriterPanicked
             | InternalError
             | RemoteStopped { .. } => Level::Error,
+            DeviceBack { .. }
+            | DeviceSwitched { .. }
+            | FileBack { .. }
+            | FileChanged { .. }
+            | LinkSynced { .. }
+            | NameTaken { .. }
+            | RemoteJoinRequest { .. } => Level::Info,
             _ => Level::Warning,
         }
     }

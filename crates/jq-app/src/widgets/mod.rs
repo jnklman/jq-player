@@ -27,7 +27,7 @@ mod tooltip;
 mod transport;
 mod typing;
 
-pub use bar::{Part, fill_bar, progress_fill};
+pub use bar::{Part, bottom_edge_fill, fill_bar, progress_fill};
 pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{

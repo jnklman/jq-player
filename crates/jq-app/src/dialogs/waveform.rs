@@ -273,7 +273,9 @@ impl WaveformDialog {
                         let next = trim_times(&this.draft, edge, audible, duration);
                         this.commit(next, cx);
                     }
-                    Ok(None) => this.store.update(cx, |store, cx| store.warn("wave.trim_silent", cx)),
+                    Ok(None) => {
+                        this.store.update(cx, |store, cx| store.note("wave.trim_silent", Vec::new(), cx))
+                    }
                     Err(detail) => this.store.update(cx, |store, cx| store.fail(detail, cx)),
                 }
                 cx.notify();

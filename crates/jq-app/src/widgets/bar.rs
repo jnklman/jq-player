@@ -11,7 +11,10 @@
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Bounds, Div, FillMotion, Hsla, PathBuilder, Pixels, Window, canvas, div, point, px, rgb};
+use gpui_kit::{
+    Bounds, ContentMask, Div, FillMotion, Hsla, PathBuilder, Pixels, Window, canvas, div, point, px, rgb,
+    size,
+};
 
 use crate::model::Progress;
 use crate::theme::{alpha, color};
@@ -61,6 +64,28 @@ pub fn progress_fill(progress: Progress, colour: Hsla, corner: Pixels) -> Div {
         canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, corner, &parts, window))
             .absolute()
             .size_full(),
+    )
+}
+
+/// `progress` filling its box from the left as [`progress_fill`] does, but shown only along the box's bottom `height`:
+/// a bar along the bottom edge of something with `corner` radii, which its rounded corners cut (a notice's time). The
+/// caller lays it over that box.
+pub fn bottom_edge_fill(progress: Progress, colour: Hsla, corner: Pixels, height: Pixels) -> Div {
+    div().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let strip = Bounds {
+                    origin: point(bounds.origin.x, bounds.bottom() - height),
+                    size: size(bounds.size.width, height),
+                };
+                window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+                    window.paint_moving_fill(bounds, corner, colour, motion(progress))
+                });
+            },
+        )
+        .absolute()
+        .size_full(),
     )
 }
 

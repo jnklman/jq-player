@@ -14,6 +14,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- A notice that goes away by itself shows a thin bar on its bottom edge for the time it has left, and stays while
+  the pointer is over it; once the pointer leaves, its time runs on from where it stood.
 - Load or start a cue at a time: the cue and everything it would have started play on from where they would be had
   its GO been that long ago (fades, loops, follow cues and level changes included; MIDI and OSC cues on the way send
   nothing). A loaded cue waits paused in the running cues until its next GO, and stopwatch cues on its way start
@@ -49,6 +51,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- A device asking for web remote access is now shown as a neutral notice with a link that opens the web remote
+  settings, and it stays until you go there or dismiss it. Good news and plain information (a file or audio device
+  is back, a file changed on disk, a library installed, a preset saved) now appear as neutral notices, not warnings.
 - A GO (or hotkey, MIDI or OSC start) on a paused cue now resumes it, together with the cues its GO started, whatever
   its second trigger. Before, the second trigger applied, and the default ("ignore") left the cue paused. While part
   of the cue still plays, the second trigger applies as before.

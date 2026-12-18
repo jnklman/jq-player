@@ -1613,7 +1613,8 @@ notice.internal_error = Interner Fehler im Show-Thread (siehe Log)
 notice.remote_stopped = Die Web-Fernsteuerung wurde beendet: {error}
 notice.remote_listen_failed = Web-Fernsteuerung auf Port {port} nicht möglich: {error}
 notice.remote_clients_not_saved = Die Geräte der Web-Fernsteuerung wurden nicht gespeichert: {error}
-notice.remote_join_request = „{name}“ bittet um Fernzugriff (Einstellungen → Web-Fernsteuerung).
+notice.remote_join_request = „{name}“ bittet um Fernzugriff.
+notice.remote_join_request_action = Einstellungen der Web-Fernsteuerung öffnen
 
 # App
 start.not_answering = jQ Player läuft bereits, antwortet aber nicht. Falls das Fenster nicht zurückkommt, das Programm im Task-Manager des Systems beenden und neu starten.

@@ -1615,7 +1615,8 @@ notice.internal_error = Internal error in the show thread (see log)
 notice.remote_stopped = The web remote stopped: {error}
 notice.remote_listen_failed = The web remote on port {port} is not possible: {error}
 notice.remote_clients_not_saved = The devices of the web remote were not saved: {error}
-notice.remote_join_request = “{name}” asks for remote access (Settings → Web remote).
+notice.remote_join_request = “{name}” asks for remote access.
+notice.remote_join_request_action = Open the web remote settings
 
 # App
 start.not_answering = jQ Player is already running but does not answer. If its window does not come back, end it with the system’s task manager and start it again.
