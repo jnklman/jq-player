@@ -849,6 +849,11 @@ impl Store {
         let _ = self.backend.send(Request::Action(action));
     }
 
+    /// A control with values (a cue loaded at a time …), fire-and-forget as [`Self::act`].
+    pub fn control(&self, control: jq_core::Control) {
+        let _ = self.backend.send(Request::Control(control));
+    }
+
     /// An action of the keys or of MIDI on the selected cue. In edit mode the step actions change the cue itself (its
     /// level, pan or rate by the steps of the settings, saved with the show): quick steps on one cue are one undo
     /// step. In show mode, and any other action, it is sent to be done.

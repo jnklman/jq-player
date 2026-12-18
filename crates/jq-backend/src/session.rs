@@ -2251,6 +2251,31 @@ impl Session {
         }
     }
 
+    /// A control for the runner; a load at a time gets the lengths of the show's files first.
+    pub fn control(&mut self, control: jq_core::Control, now: Instant) {
+        if matches!(control, jq_core::Control::LoadAt { .. } | jq_core::Control::StartAt { .. }) {
+            let lengths = self.file_lengths();
+            self.runner.set_file_lengths(lengths);
+        }
+        self.runner.control(control, now);
+    }
+
+    /// The seconds of the show's files, by path. A file whose length is still being read in the background is read
+    /// here and now (only its header), so it does not count as missing.
+    fn file_lengths(&self) -> HashMap<PathBuf, f64> {
+        let media_dir = self.file.media_dir();
+        (self.media.iter())
+            .filter_map(|(stored, file)| {
+                let path = paths::resolve(&media_dir, stored);
+                let duration = match file.duration {
+                    None if file.probing => jq_media::probe_duration(&path).ok().flatten(),
+                    known => known,
+                };
+                Some((path, duration?))
+            })
+            .collect()
+    }
+
     /// Runs the actions of an incoming OSC packet. Returns true if the show changed (`/reset/edits`).
     pub fn handle_osc(&mut self, packet: &[u8], notices: &mut Vec<Notice>) -> bool {
         let mut changed = false;
@@ -2258,7 +2283,7 @@ impl Session {
             let now = Instant::now();
             match osc::incoming(self.runner.show(), &address, &args) {
                 Some(osc::Incoming::Action(action)) => self.runner.handle(action, now),
-                Some(osc::Incoming::Control(control)) => self.runner.control(control, now),
+                Some(osc::Incoming::Control(control)) => self.control(control, now),
                 Some(osc::Incoming::ResetEdits) => {
                     let before = self.editor.revision();
                     // A locked show keeps its edits; the rest of the reset happens all the same.
@@ -4266,6 +4291,24 @@ mod tests {
             let _ = reply.send(result.map(|()| 1));
         }
         answer.try_recv().expect("an answer").map(|_| ())
+    }
+
+    /// A load at a time does not wait for the lengths read in the background: one still being read is read at once.
+    #[test]
+    fn a_load_reads_the_lengths_still_being_read() {
+        let dir = tempdir("lengths");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let media = session.file.media_dir();
+        std::fs::create_dir_all(&media).unwrap();
+        let frames = crate::remote::render::RATE as usize / 2;
+        let mut wav = crate::remote::render::wav_header(frames).to_vec();
+        wav.resize(wav.len() + frames * 4, 0);
+        std::fs::write(media.join("Half.wav"), wav).unwrap();
+        session.media.insert("Half.wav".into(), MediaFile::new(false));
+        let lengths = session.file_lengths();
+        assert_eq!(lengths.get(&paths::resolve(&media, "Half.wav")), Some(&0.5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn save(session: &mut Session, writer: &Writer) -> Result<(), Error> {

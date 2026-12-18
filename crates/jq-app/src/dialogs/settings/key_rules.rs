@@ -93,7 +93,7 @@ pub const ACTION_GROUPS: [ActionGroup; 9] = [
         title: "actions.group.list",
         scope: Some("actions.scope.keys_only"),
         keywords: None,
-        actions: &[A::FocusGoto],
+        actions: &[A::FocusGoto, A::LoadAtCue],
     },
 ];
 
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn every_action_is_in_one_group() {
         let grouped: Vec<_> = ACTION_GROUPS.iter().flat_map(|group| group.actions.iter()).collect();
-        assert_eq!(grouped.len(), 36);
+        assert_eq!(grouped.len(), 37);
         for (i, action) in grouped.iter().enumerate() {
             assert!(!grouped[i + 1..].contains(action), "{action:?} twice");
         }

@@ -85,6 +85,7 @@ pub fn action_name(action: ControlAction) -> String {
         C::RateUp => t!("action.rate_up"),
         C::RateDown => t!("action.rate_down"),
         C::FocusGoto => t!("action.focus_goto"),
+        C::LoadAtCue => t!("action.load_at_cue"),
     }
 }
 

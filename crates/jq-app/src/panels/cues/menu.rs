@@ -1,6 +1,6 @@
 //! The cue list's context menu in edit mode: the actions of the type of the one selected cue, adding above or below the
-//! selection, the clipboard, grouping, links, select all, renumber and delete. Every entry goes through
-//! [`crate::commands`], as the toolbar's buttons and the keys do.
+//! selection, the clipboard, grouping, links, loading at a time, select all, renumber and delete. Every entry goes
+//! through [`crate::commands`], as the toolbar's buttons and the keys do.
 
 use gpui_kit::{App, Context, Entity, Window};
 use jq_show::{Cue, CueKind};
@@ -94,6 +94,18 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             move |_: &mut Window, cx: &mut App| {
                 if let Some(id) = id {
                     store.update(cx, |store, cx| commands::save_preset_from(store, id, cx));
+                }
+            },
+        )
+    })
+    .item({
+        // A cue of the main list, not one inside a group (the runner refuses a running one with a notice).
+        let id = single.as_ref().map(|cue| cue.id).filter(|id| show.position(*id).is_some());
+        let store = store.clone();
+        MenuItem::new(t!("cuemenu.load_at")).icon(Icon::ClockCountdown).disabled(id.is_none()).on_click(
+            move |_: &mut Window, cx: &mut App| {
+                if let Some(id) = id {
+                    store.update(cx, |store, cx| store.open_dialog(DialogKind::LoadAt(id), cx));
                 }
             },
         )

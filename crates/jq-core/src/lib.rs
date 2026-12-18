@@ -1,6 +1,7 @@
 //! Show controller of jQ Player: runs a show's cue list on the audio engine.
 
 pub mod error;
+mod forward;
 mod keepalive;
 pub mod keys;
 mod loader;
@@ -19,7 +20,7 @@ mod watch;
 pub use keepalive::{KeepAlive, KeepAliveState};
 pub use loader::{BufferCache, FileLoader, Hold, MediaLoader};
 pub use media_lock::MediaLock;
-pub use notice::{CueName, DeviceRole, FadingIgnores, Level, Notice};
+pub use notice::{CueName, DeviceRole, FadingIgnores, Level, LoadRefusal, Notice};
 pub use peaks::{PeakCache, Prewarmer};
 pub use preload::PreloadState;
 pub use runner::{

@@ -44,6 +44,17 @@ impl Order {
         }
     }
 
+    /// A fast-forward jumped over `by` steps (whole passes) from the pass that starts at step `from`: that pass plays
+    /// again there, as it was drawn; the passes between, which nobody hears, are drawn anew.
+    pub fn jump(&mut self, from: usize, by: usize, rng: &mut fastrand::Rng) {
+        if !self.per_pass || self.count == 0 {
+            return;
+        }
+        self.reach(from + by + self.count - 1, rng);
+        let pass = from..from + self.count;
+        self.files.copy_within(pass, from + by);
+    }
+
     fn add_pass(&mut self, rng: &mut fastrand::Rng) {
         let mut pass: Vec<usize> = (0..self.count).collect();
         rng.shuffle(&mut pass);
@@ -87,6 +98,17 @@ mod tests {
     fn sorted(mut files: Vec<usize>) -> Vec<usize> {
         files.sort_unstable();
         files
+    }
+
+    /// A jump over whole passes finds the pass it jumped from where it lands.
+    #[test]
+    fn a_jump_plays_the_pass_again_where_it_lands() {
+        let mut rng = fastrand::Rng::with_seed(7);
+        let mut order = Order::draw(&list(4, Shuffle::PerPass, true), &mut rng).unwrap();
+        order.reach(8, &mut rng);
+        let third = pass(&order, 2, 4);
+        order.jump(8, 400, &mut rng);
+        assert_eq!(pass(&order, 102, 4), third);
     }
 
     #[test]

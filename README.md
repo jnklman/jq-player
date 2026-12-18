@@ -121,6 +121,7 @@ the show.
   | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop` | Act on one cue, also inside a group |
   | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue, also inside a group |
   | `/cue/{no}/position s`, `/cue/{no}/position/relative s`, `/cue/{no}/mark n` | Jump within a cue |
+  | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
   | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |

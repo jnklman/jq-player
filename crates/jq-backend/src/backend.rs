@@ -132,6 +132,8 @@ pub enum Request {
     /// and whether cues run.
     RemotePreview(CueId, Reply<(jq_core::PreviewSound, bool)>),
     Action(Action),
+    /// A control with values (a load at a time), as OSC sends them (no reply).
+    Control(jq_core::Control),
     /// Starts, stops or resets a stopwatch of the show (no reply).
     Stopwatch(String, StopwatchAction),
     Edit(Box<EditOp>, Reply),
@@ -461,6 +463,11 @@ fn handle<S: EventSink>(
         Request::Action(action) => {
             if let Some(s) = session.as_mut() {
                 s.runner.handle(action, Instant::now());
+            }
+        }
+        Request::Control(control) => {
+            if let Some(s) = session.as_mut() {
+                s.control(control, Instant::now());
             }
         }
         Request::Stopwatch(id, action) => {

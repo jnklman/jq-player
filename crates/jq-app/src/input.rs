@@ -58,6 +58,15 @@ pub fn parse_clock(text: &str) -> Option<f64> {
     })
 }
 
+/// A time typed as seconds, `m:ss` or `h:mm:ss`, in seconds: "90" → 90, "1:30" → 90, "1:00:00" → 3600; `None` for
+/// anything else. Unlike [`parse_clock`], a bare number is seconds.
+pub fn parse_time(text: &str) -> Option<f64> {
+    if text.contains(':') {
+        return parse_clock(text);
+    }
+    parse_number(text).filter(|secs| *secs >= 0.0)
+}
+
 /// Seconds rounded to whole milliseconds.
 pub fn round_ms(secs: f64) -> f64 {
     (secs * 1000.0).round() / 1000.0
@@ -104,6 +113,17 @@ mod tests {
         assert_eq!(parse_clock("1,5"), Some(90.0));
         for text in ["", "never", "1:", ":30", "-1:00", "1:2:3:4"] {
             assert_eq!(parse_clock(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn times() {
+        assert_eq!(parse_time("90"), Some(90.0));
+        assert_eq!(parse_time("1,5"), Some(1.5));
+        assert_eq!(parse_time("1:30"), Some(90.0));
+        assert_eq!(parse_time("1:00:00"), Some(3600.0));
+        for text in ["", "-5", "1:", "soon"] {
+            assert_eq!(parse_time(text), None, "{text:?}");
         }
     }
 

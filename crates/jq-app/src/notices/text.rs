@@ -24,6 +24,11 @@ pub fn notice_text(notice: &Notice) -> String {
         N::TooManyStretchers { cue } => t!("notice.too_many_stretchers", cue = cue_name(cue)),
         N::TooManyVoices => t!("notice.too_many_voices"),
         N::AlreadyRunning { cue } => t!("notice.already_running", cue = cue_name(cue)),
+        N::LoadRefused { cue, why } => match why {
+            jq_core::LoadRefusal::Running => t!("notice.load_refused_running", cue = cue_name(cue)),
+            jq_core::LoadRefusal::NotInList => t!("notice.load_refused_not_in_list", cue = cue_name(cue)),
+            jq_core::LoadRefusal::Endless => t!("notice.load_refused_endless", cue = cue_name(cue)),
+        },
         N::Placeholder { cue } => t!("notice.placeholder", cue = cue_name(cue)),
         N::NoStopwatchChosen { cue } => t!("notice.no_stopwatch_chosen", cue = cue_name(cue)),
         N::StopwatchMissing { cue } => t!("notice.stopwatch_missing", cue = cue_name(cue)),

@@ -97,6 +97,8 @@ pub enum Key {
     /// Right (`true`) opens the selected group in the list, Left closes it, or the group around the selected cue.
     OpenGroup(bool),
     FocusGoto,
+    /// Asks for a time to load or start the selected cue at.
+    LoadAt(CueId),
     /// The Menu key or Shift+F10 (edit mode): the cue list's context menu, at the selected cue.
     CueMenu,
     Copy,
@@ -312,6 +314,9 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     };
     if bound == ControlAction::FocusGoto {
         return (!now.in_dialog).then_some(Key::FocusGoto);
+    }
+    if bound == ControlAction::LoadAtCue {
+        return now.selected.filter(|_| !now.in_dialog).map(Key::LoadAt);
     }
     if let Some(action) = bound.action(None) {
         return Some(Key::Act(action));

@@ -212,18 +212,19 @@ fn number(arg: Option<&OscType>) -> Option<f64> {
 /// `/go`, `/go/{Q#}` and `/go "Q#"` (playhead to the cue, then GO), `/stop` (also `/hardStop`), `/panic`, `/fade`,
 /// `/fade/{secs}` (over that time), `/oops`, `/reset` (stop, playhead to the top), `/reset/edits` (also unsaved
 /// edits undone), `/pause`, `/resume`, `/pausetoggle`, `/playhead/next|previous|nextscene|previousscene|active`,
-/// `/select/…` (the same),
+/// `/select/…` (the same), `/loadAt secs` and `/startAt secs` (the cue at the playhead),
 /// `/cue/{Q#}/start|stop|fade|playhead|select|pause|resume|pausetoggle|restart|exitloop|keep|cancelfollow`,
 /// `/cue/{Q#}/fade/{secs}`, `/cue/{Q#}/reset [secs]`, `/cue/{Q#}/volume dB [secs]`,
 /// `/cue/{Q#}/volume/relative dB [secs]`, `/cue/{Q#}/pan -1…1 [secs]`, `/cue/{Q#}/position secs`,
 /// `/cue/{Q#}/position/relative secs`, `/cue/{Q#}/rate percent [secs]`, `/cue/{Q#}/rate/relative points [secs]`,
-/// `/cue/{Q#}/transpose semitones [secs]`, `/cue/{Q#}/mark n`, `/select/{Q#}`,
-/// `/stopwatch/{name}/start|stop|reset|restart`, `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`,
-/// `/board/page/next|previous|{page}`. For addresses without a value a first argument of 0 is a button release and
-/// is ignored, so a desk button does not fire twice; a soundboard button takes it as its release.
+/// `/cue/{Q#}/transpose semitones [secs]`, `/cue/{Q#}/loadAt secs`, `/cue/{Q#}/startAt secs`, `/cue/{Q#}/mark n`,
+/// `/select/{Q#}`, `/stopwatch/{name}/start|stop|reset|restart`, `/board/press/{page}/{cell}`, `/board/fade`,
+/// `/board/stop`, `/board/page/next|previous|{page}`. For addresses without a value a first argument of 0 is a button
+/// release and is ignored, so a desk button does not fire twice; a soundboard button takes it as its release.
 ///
-/// What starts a cue or puts the playhead on it (start, go, restart, playhead, select) finds it in the main list;
-/// what acts on a cue that runs (stops, fades, pauses, loops, levels, position …) finds it inside groups too.
+/// What starts a cue or puts the playhead on it (start, go, restart, playhead, select, loadAt, startAt) finds it in the
+/// main list; what acts on a cue that runs (stops, fades, pauses, loops, levels, position …) finds it inside groups
+/// too.
 pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming> {
     let parts: Vec<&str> = address.trim_matches('/').split('/').collect();
     let listed = |number: &str| show.cues.iter().find(|c| c.number == number).map(|c| c.id);
@@ -235,6 +236,19 @@ pub fn incoming(show: &Show, address: &str, args: &[OscType]) -> Option<Incoming
     match parts[..] {
         ["cue", n, "volume"] => {
             return control(Control::Volume { cue: cue(n)?, db: value?, fade, relative: false });
+        }
+        // As if its GO had been that many seconds ago; without a cue, the one at the playhead.
+        ["cue", n, "loadAt" | "loadat"] => {
+            return control(Control::LoadAt { cue: Some(listed(n)?), secs: value.filter(|s| *s >= 0.0)? });
+        }
+        ["cue", n, "startAt" | "startat"] => {
+            return control(Control::StartAt { cue: Some(listed(n)?), secs: value.filter(|s| *s >= 0.0)? });
+        }
+        ["loadAt" | "loadat"] => {
+            return control(Control::LoadAt { cue: None, secs: value.filter(|s| *s >= 0.0)? });
+        }
+        ["startAt" | "startat"] => {
+            return control(Control::StartAt { cue: None, secs: value.filter(|s| *s >= 0.0)? });
         }
         ["cue", n, "volume", "relative"] => {
             return control(Control::Volume { cue: cue(n)?, db: value?, fade, relative: true });
@@ -595,6 +609,17 @@ mod tests {
         );
         assert_eq!(control("/cue/12.5/volume", &[]), None, "no value");
         assert_eq!(control("/fade/2.5", &[]), Some(Control::FadeAll { time: 2.5 }));
+        assert_eq!(control("/loadAt", &[f(90.0)]), Some(Control::LoadAt { cue: None, secs: 90.0 }));
+        assert_eq!(control("/startAt", &[i(5)]), Some(Control::StartAt { cue: None, secs: 5.0 }));
+        assert_eq!(control("/loadAt", &[f(-1.0)]), None, "no time before the GO");
+        assert_eq!(
+            control("/cue/12.5/loadAt", &[f(1.5)]),
+            Some(Control::LoadAt { cue: Some(id), secs: 1.5 })
+        );
+        assert_eq!(
+            control("/cue/12.5/startAt", &[f(1.5)]),
+            Some(Control::StartAt { cue: Some(id), secs: 1.5 })
+        );
         assert_eq!(control("/fade/0", &[i(1)]), Some(Control::FadeAll { time: 0.0 }), "a press");
         assert_eq!(control("/fade/3", &[i(0)]), None, "a release");
         assert_eq!(control("/fade/-1", &[]), None);

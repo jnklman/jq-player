@@ -43,6 +43,17 @@ pub enum FadingIgnores {
     Reset,
 }
 
+/// Why a load or start at a time was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadRefusal {
+    /// The cue (or something in it) runs already, or one it would leave running (the notice names that one).
+    Running,
+    /// Only cues of the list can be loaded.
+    NotInList,
+    /// Its cues start each other without end in no time: the time is never reached.
+    Endless,
+}
+
 /// Something the operator should see, worded by the UI
 /// (`crates/jq-app/src/notices/text.rs`).
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +73,11 @@ pub enum Notice {
     TooManyVoices,
     AlreadyRunning {
         cue: CueName,
+    },
+    /// A load or start at a time (see [`crate::Control::LoadAt`]) was refused.
+    LoadRefused {
+        cue: CueName,
+        why: LoadRefusal,
     },
     Placeholder {
         cue: CueName,

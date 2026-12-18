@@ -198,6 +198,7 @@ impl WindowBase {
             Key::Delete => commands::remove(store, false, cx),
             Key::OpenGroup(open) => store.open_selected(open, cx),
             Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
+            Key::LoadAt(cue) => store.open_dialog(crate::dialogs::DialogKind::LoadAt(cue), cx),
             Key::CueMenu => cx.emit(StoreEvent::CueMenu),
             Key::Copy => commands::copy(store, cx),
             Key::Cut => commands::remove(store, true, cx),

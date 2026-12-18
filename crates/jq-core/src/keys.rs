@@ -59,12 +59,14 @@ pub enum ControlAction {
     // Of the UI alone (keys only):
     /// Focuses the "Go to" field of the cue list toolbar.
     FocusGoto,
+    /// Asks for a time to load or start the selected cue at.
+    LoadAtCue,
 }
 
 impl ControlAction {
-    /// Works on the UI itself (it focuses a field to type into): keys only.
+    /// Works on the UI itself (it focuses a field or opens a dialog to type into): keys only.
     pub fn keys_only(self) -> bool {
-        self == ControlAction::FocusGoto
+        matches!(self, ControlAction::FocusGoto | ControlAction::LoadAtCue)
     }
 
     /// Works on the selected cue, which only the UI knows: from MIDI the UI
@@ -95,7 +97,7 @@ impl ControlAction {
             C::PageNext => Action::PageNext,
             C::PagePrev => Action::PagePrev,
             C::StopPreview => Action::StopPreview,
-            C::FocusGoto => return None,
+            C::FocusGoto | C::LoadAtCue => return None,
             on_cue => {
                 let cue = selected?;
                 match on_cue {
@@ -312,7 +314,7 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 36] = {
+    const ALL: [ControlAction; 37] = {
         use ControlAction as C;
         [
             C::Go,
@@ -351,6 +353,7 @@ mod tests {
             C::RateUp,
             C::RateDown,
             C::FocusGoto,
+            C::LoadAtCue,
         ]
     };
 
@@ -359,7 +362,7 @@ mod tests {
         let id = CueId::new();
         for action in ALL {
             let Some(with) = action.action(Some(id)) else {
-                assert_eq!(action, ControlAction::FocusGoto, "only the UI's own has no runner action");
+                assert!(action.keys_only(), "only the UI's own has no runner action: {action:?}");
                 continue;
             };
             let on_cue = format!("{with:?}").contains(&format!("{id:?}"));

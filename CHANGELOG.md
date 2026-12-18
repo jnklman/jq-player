@@ -14,6 +14,12 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- Load or start a cue at a time: the cue and everything it would have started play on from where they would be had
+  its GO been that long ago (fades, loops, follow cues and level changes included; MIDI and OSC cues on the way send
+  nothing). A loaded cue waits paused in the running cues until its next GO, and stopwatch cues on its way start
+  with that GO. A start also does to the cues already running what the cues on its way would have done (fading
+  them out, ducking, stopping, pausing). From "Load at a time…" in the cue list's menu, a key bound to it, or OSC
+  (`/cue/{no}/loadAt s`, `/cue/{no}/startAt s`).
 - OSC: `/go/{no}` moves the playhead to a cue and GOes in one step (QLab's `/go "no"` works too), `/playhead/nextscene`
   and `/playhead/previousscene` move the playhead by scenes, `/playhead/active` puts it on the first cue that runs,
   and `/cue/{no}/keep` and `/cue/{no}/cancelfollow` keep a fading cue playing or halt its follow cues.
@@ -35,6 +41,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- A GO (or hotkey, MIDI or OSC start) on a paused cue now resumes it, together with the cues its GO started, whatever
+  its second trigger. Before, the second trigger applied, and the default ("ignore") left the cue paused. While part
+  of the cue still plays, the second trigger applies as before.
 - Groups open in the cue list itself instead of a dialog: the arrow before a group's title shows its cues under it,
   where they are edited like any other cue and dragged in and out. Right and Left open and close the selected group;
   like Up and Down they are now reserved keys (shortcuts on them are removed).
