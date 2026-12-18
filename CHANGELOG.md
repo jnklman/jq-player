@@ -101,6 +101,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Number fields take only what makes a number: digits, a minus where the value can go below zero and a decimal
   point or comma where it can have one. Letters are no longer typed and thrown away when the field is left. The
   port of a network device and the channel count in the audio menu take only digits.
+- Time fields ("Load at a time", a soundboard button that loads a cue at a time, a countdown's start) take only what
+  makes a time: digits, colons and a decimal point or comma.
 - An empty number field that shows a value as its placeholder (such as a playlist item's pan or rate) now steps from
   that value with the arrow keys or its arrows, not from 0. An empty end field ("file end"), of a sound cue or a
   playlist item, steps from the file's length.

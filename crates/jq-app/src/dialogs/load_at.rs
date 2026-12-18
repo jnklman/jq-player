@@ -19,7 +19,7 @@ use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
     DialogView, close_button, dialog_box, dialog_footer, dialog_header, field, hint, outline,
-    outline_content, primary, show_placeholder, text_input,
+    outline_content, primary, show_placeholder, text_input, time_only,
 };
 
 /// The dialog's width.
@@ -37,7 +37,7 @@ impl EventEmitter<DismissEvent> for LoadAtDialog {}
 
 impl LoadAtDialog {
     pub fn new(store: Entity<Store>, cue: CueId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let time = cx.new(|cx| InputState::new(window, cx));
+        let time = cx.new(|cx| time_only(InputState::new(window, cx)));
         let subscriptions = vec![
             cx.subscribe_in(&time, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.send(false, window, cx),

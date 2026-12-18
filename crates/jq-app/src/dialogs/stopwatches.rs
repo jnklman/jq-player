@@ -22,7 +22,7 @@ use crate::store::Store;
 use crate::theme::{StyleExt, space};
 use crate::widgets::{
     Choice, DIALOG_WIDTH, DialogHost, DialogView, HoverBar, close_button, dialog_body, dialog_box,
-    dialog_header, field, ghost, hint, icon, outline, outline_content, select, text_input,
+    dialog_header, field, ghost, hint, icon, outline, outline_content, select, text_input, time_only,
 };
 
 /// Whether a stopwatch counts up or down.
@@ -84,7 +84,7 @@ impl StopwatchesDialog {
     fn row(watch: Stopwatch, window: &mut Window, cx: &mut Context<Self>) -> Row {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(watch.name));
         let shown = watch_time(watch.countdown.unwrap_or(DEFAULT_COUNTDOWN));
-        let from = cx.new(|cx| InputState::new(window, cx).default_value(shown));
+        let from = cx.new(|cx| time_only(InputState::new(window, cx).default_value(shown)));
         let id = watch.id.clone();
         let subscriptions = [
             cx.subscribe(&name, |_, _, event: &InputEvent, cx| {
@@ -370,7 +370,7 @@ mod tests {
                 assert_eq!(dialog.rows[0].from.read(cx).value().as_ref(), "15:00");
                 dialog.rows[0].from.update(cx, |from, cx| from.set_value("2:30", window, cx));
                 dialog.set_countdown(&id, window, cx);
-                dialog.rows[0].from.update(cx, |from, cx| from.set_value("never", window, cx));
+                dialog.rows[0].from.update(cx, |from, cx| from.set_value("2:", window, cx));
                 dialog.set_countdown(&id, window, cx);
                 assert_eq!(dialog.rows[0].countdown, Some(150.0));
                 assert_eq!(dialog.rows[0].from.read(cx).value().as_ref(), "2:30");

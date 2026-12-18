@@ -252,9 +252,25 @@ impl BoardBody {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<TextField> {
+        self.field_of(TextField::new, key, name, value, placeholder, on_change, window, cx)
+    }
+
+    /// A field as [`Self::text_field`], made by `make` the first time it is drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn field_of(
+        &self,
+        make: fn(String, &mut Window, &mut Context<TextField>) -> TextField,
+        key: &'static str,
+        name: String,
+        value: &str,
+        placeholder: String,
+        on_change: impl Fn(String, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<TextField> {
         let field = window.use_keyed_state(ElementId::Name(key.into()), cx, {
             let name = name.clone();
-            move |window, cx| TextField::new(name, window, cx)
+            move |window, cx| make(name, window, cx)
         });
         field.update(cx, |field, cx| {
             field.set_name(name, cx);
@@ -399,7 +415,8 @@ impl BoardBody {
             .child(target)
             .children((!exists).then(|| warning(t!("board.load_deleted_hint"))));
         let set = write.clone();
-        let time = self.text_field(
+        let time = self.field_of(
+            TextField::time,
             "board-load-time",
             t!("board.load_time"),
             &time_text(secs),

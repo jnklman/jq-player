@@ -469,6 +469,26 @@ pub fn digits_only(state: InputState) -> InputState {
     state.validate(|text_, _| text_.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A field for a time (seconds or minutes, `m:ss`, `h:mm:ss`): only what can become one can be typed into `state`
+/// ([`time_typeable`]).
+pub fn time_only(state: InputState) -> InputState {
+    state.validate(|text_, _| time_typeable(text_))
+}
+
+/// Whether `text` can be typed into a time field on the way to a time: digits, up to two colons and, after the last
+/// of them, one decimal sign (`.` or `,`).
+fn time_typeable(text_: &str) -> bool {
+    let (mut colons, mut decimal_sign) = (0, false);
+    text_.trim().chars().all(|c| match c {
+        ':' => {
+            colons += 1;
+            colons <= 2 && !decimal_sign
+        }
+        '.' | ',' => !std::mem::replace(&mut decimal_sign, true),
+        _ => c.is_ascii_digit(),
+    })
+}
+
 /// The placeholder of `input` as of now: set when drawing rather than when the input is made, it follows the language.
 pub fn show_placeholder(
     input: &Entity<InputState>,
@@ -558,6 +578,21 @@ type TextHandler = dyn Fn(String, &mut Window, &mut App);
 impl TextField {
     pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
+        Self::with_input(name, input, window, cx)
+    }
+
+    /// A field for a time, which takes only what can become one ([`time_only`]).
+    pub fn time(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| time_only(InputState::new(window, cx)));
+        Self::with_input(name, input, window, cx)
+    }
+
+    fn with_input(
+        name: impl Into<SharedString>,
+        input: Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscription =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
@@ -1675,6 +1710,47 @@ mod tests {
         }
         let above_minus_one = NumberSpec { min: Some(-1.0), ..signed };
         assert!(typeable("-0.5", &above_minus_one));
+    }
+
+    /// A time field takes digits, up to two colons and one decimal sign after them; every time shown can be typed.
+    #[test]
+    fn typing_takes_only_what_can_become_a_time() {
+        for text_ in ["", "90", "1:", "1:30", "1:00:00", ":30", "12,5", "1:05.25", "1:00:00,5", " 3 "] {
+            assert!(time_typeable(text_), "{text_:?}");
+        }
+        for text_ in ["a", "1m", "-5", "\u{2212}5", "+1", "1e3", "1:2:3:4", "1.2.3", "1,5:30", "1 30"] {
+            assert!(!time_typeable(text_), "{text_:?}");
+        }
+        for secs in [0.0, 12.5, 65.25, 3600.5, 360_000.0] {
+            assert!(time_typeable(&crate::input::time_text(secs)), "{secs}");
+            assert!(time_typeable(&crate::format::watch_time(secs)), "{secs}");
+        }
+    }
+
+    /// What cannot be part of a time is not typed at all.
+    #[gpui_kit::test]
+    fn a_time_field_takes_only_times(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| TextField::time("At", window, cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+        })
+        .unwrap();
+        window
+            .update(cx, |field, window, cx| field.input.update(cx, |input, cx| input.focus(window, cx)))
+            .unwrap();
+        for key in ["1", "x", "-", ":", "3", "0", ",", ":", "5"] {
+            cx.update_window(window.into(), |_, window, cx| {
+                let mut stroke = gpui_kit::Keystroke::parse(key).unwrap();
+                stroke.key_char = Some(key.to_owned());
+                window.dispatch_keystroke(stroke, cx);
+            })
+            .unwrap();
+        }
+        let typed = window.update(cx, |field, _, cx| field.input.read(cx).value().to_string()).unwrap();
+        assert_eq!(typed, "1:30,5");
     }
 
     /// A placeholder that shows a number gives it; one in words gives none.
