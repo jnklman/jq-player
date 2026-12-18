@@ -17,7 +17,7 @@ use crate::theme::{StyleExt, color, font, space, text};
 use crate::widgets::{Choice, hint, kbd, link, show_placeholder, stepping, text_input, with_missing};
 
 /// The addresses OSC takes, shown as they are typed.
-const OSC_COMMANDS: [&str; 9] = [
+const OSC_COMMANDS: [&str; 10] = [
     "/go",
     "/stop",
     "/panic",
@@ -25,6 +25,7 @@ const OSC_COMMANDS: [&str; 9] = [
     "/playhead/next",
     "/playhead/previous",
     "/cue/{No.}/start|stop|fade|playhead",
+    "/cue/selected|playhead|active/…",
     "/board/press/{Page}/{Cell}",
     "/board/page/next|previous|{Page}",
 ];
@@ -33,6 +34,7 @@ const OSC_COMMANDS: [&str; 9] = [
 pub struct PortFields {
     pub(super) msc: Entity<InputState>,
     pub(super) osc_listen: Entity<InputState>,
+    pub(super) osc_text_listen: Entity<InputState>,
     /// Per device of the show, its address on this machine (made when first shown).
     pub(super) hosts: HashMap<String, Entity<InputState>>,
     inputs: Vec<String>,
@@ -73,7 +75,21 @@ impl PortFields {
             window,
             cx,
         );
-        Self { msc, osc_listen, hosts: HashMap::new(), inputs: Vec::new(), outputs: Vec::new() }
+        let osc_text_listen = live_input(
+            |draft, typed| draft.osc_text_listen = positive_or_none(typed),
+            |draft| number_text(draft.osc_text_listen),
+            subscriptions,
+            window,
+            cx,
+        );
+        Self {
+            msc,
+            osc_listen,
+            osc_text_listen,
+            hosts: HashMap::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        }
     }
 }
 
@@ -245,12 +261,19 @@ pub fn osc_tab(
     let draft = this.draft.clone();
 
     panel.description(t!("osc_tab.description"));
-    panel.status(|| match (&osc.error, osc.listening) {
-        (Some(error), _) => {
-            status_bar(Status::Error, failed(t!("osc_tab.error_retry", error = detail_text(error))))
+    panel.status(|| {
+        if let Some((port, error)) = osc.packets.error.as_ref().or(osc.text.error.as_ref()) {
+            let error = t!("notice.osc_listen_failed", port = port, error = detail_text(error));
+            return status_bar(Status::Error, failed(t!("osc_tab.error_retry", error = error)));
         }
-        (None, Some(port)) => status_bar(Status::Running, t!("osc_tab.listening", port = port)),
-        (None, None) => status_bar(Status::Off, t!("osc_tab.not_listening")),
+        match (osc.packets.listening, osc.text.listening) {
+            (Some(port), Some(text)) => {
+                status_bar(Status::Running, t!("osc_tab.listening_both", port = port, text = text))
+            }
+            (Some(port), None) => status_bar(Status::Running, t!("osc_tab.listening", port = port)),
+            (None, Some(port)) => status_bar(Status::Running, t!("osc_tab.listening_text", port = port)),
+            (None, None) => status_bar(Status::Off, t!("osc_tab.not_listening")),
+        }
     });
 
     panel.group(Some(t!("osc_tab.receive")));
@@ -259,6 +282,12 @@ pub fn osc_tab(
         show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.osc_listen), window, cx);
         short_field(input, t!("osc_tab.port_label"), (1, 65535))
+    });
+    panel.row(t!("osc_tab.text_port"), t!("osc_tab.text_port_keywords"), || {
+        let input = &this.fields.ports.osc_text_listen;
+        show_placeholder(input, t!("common.off"), window, cx);
+        show_live(input, number_text(draft.osc_text_listen), window, cx);
+        short_field(input, t!("osc_tab.text_port_label"), (1, 65535))
     });
     panel.row(t!("osc_tab.commands"), t!("osc_tab.commands_keywords"), || {
         div()

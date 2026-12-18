@@ -169,12 +169,12 @@ pub fn notice_key(notice: &Notice) -> String {
             return format!("file:{file}");
         }
         N::OutputChannels { output, .. } => return format!("output_channels:{output:?}"),
+        N::OscListenFailed { port, .. } => return format!("osc_listen_failed:{port}"),
         N::AudioUnavailable { .. } => "audio_unavailable",
         N::PreviewUnavailable { .. } => "preview_unavailable",
         N::EngineFailed { .. } => "engine_failed",
         N::PreviewFailed { .. } => "preview_failed",
         N::KeepAwakeFailed { .. } => "keep_awake_failed",
-        N::OscListenFailed { .. } => "osc_listen_failed",
         N::OscSendUnavailable { .. } => "osc_send_unavailable",
         N::MidiInFailed { .. } => "midi_in_failed",
         N::MidiOutFailed { .. } => "midi_out_failed",

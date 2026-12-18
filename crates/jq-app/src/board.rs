@@ -278,6 +278,15 @@ impl Store {
         }
     }
 
+    /// All selected cues, which an OSC message acts on: the one the selected button starts, else the cue list's (of a
+    /// group and cues inside it, the group).
+    pub fn target_cues(&self) -> Vec<CueId> {
+        match self.board {
+            Some(_) => self.target_cue().into_iter().collect(),
+            None => self.selected_outer(),
+        }
+    }
+
     /// Selects something of the soundboard.
     pub fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
         self.board = Some(pick);

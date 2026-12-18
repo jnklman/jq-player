@@ -974,6 +974,10 @@ impl Store {
                 self.act_on_cue(action, cx);
             }
         }
+        // An OSC message about the selected cues goes back with them.
+        for message in inbox.osc {
+            self.post(Request::OscOnSelected(message, self.target_cues()));
+        }
         for notice in inbox.notices {
             self.notify(notice, cx);
         }
@@ -1019,5 +1023,26 @@ mod tests {
             })
             .collect();
         assert_eq!(acted, [Action::FadeCue(id)], "nothing without a selected cue");
+    }
+
+    /// An OSC message about the selected cues goes back to the show thread with all of them.
+    #[gpui_kit::test]
+    fn osc_on_the_selected_cues_goes_back_with_them(cx: &mut TestAppContext) {
+        let cues: Vec<Cue> = (0..3).map(|_| Cue::new(CueKind::Scene(Default::default()))).collect();
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let model = ShowModel::new(View { show: Show { cues, ..Show::default() }, ..View::default() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let message = ("/cue/selected/stop".to_owned(), Vec::new());
+        store.update(cx, |store, cx| {
+            store.selection.select(Some(ids[0]), SelectionMode::Separate, None);
+            store.selection.toggle(ids[2]);
+            store.receive(Inbox { osc: vec![message.clone()], ..Inbox::default() }, cx);
+        });
+        let sent = rx.try_iter().find_map(|request| match request {
+            Request::OscOnSelected(message, cues) => Some((message, cues)),
+            _ => None,
+        });
+        assert_eq!(sent, Some((message, vec![ids[0], ids[2]])));
     }
 }

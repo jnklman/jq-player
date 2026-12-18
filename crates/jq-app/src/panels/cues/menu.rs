@@ -1,8 +1,8 @@
 //! The cue list's context menu in edit mode: the actions of the type of the one selected cue, adding above or below the
-//! selection, the clipboard, grouping, links, loading at a time, select all, renumber and delete. Every entry goes
-//! through [`crate::commands`], as the toolbar's buttons and the keys do.
+//! selection, the clipboard, grouping, links, loading at a time, the cue's id, select all, renumber and delete. What
+//! changes the show goes through [`crate::commands`], as the toolbar's buttons and the keys do.
 
-use gpui_kit::{App, Context, Entity, Window};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Window};
 use jq_show::{Cue, CueKind};
 
 use super::entries::{self, ctrl};
@@ -106,6 +106,17 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             move |_: &mut Window, cx: &mut App| {
                 if let Some(id) = id {
                     store.update(cx, |store, cx| store.open_dialog(DialogKind::LoadAt(id), cx));
+                }
+            },
+        )
+    })
+    .item({
+        // For OSC (`/cue_id/{id}/…`): it stays when the cue is renumbered.
+        let id = single.as_ref().map(|cue| cue.id);
+        MenuItem::new(t!("cuemenu.copy_id")).icon(Icon::Copy).disabled(id.is_none()).on_click(
+            move |_: &mut Window, cx: &mut App| {
+                if let Some(id) = id {
+                    cx.write_to_clipboard(ClipboardItem::new_string(id.0.to_string()));
                 }
             },
         )

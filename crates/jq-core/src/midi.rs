@@ -120,7 +120,13 @@ pub enum MscIn {
     Go(Option<String>),
     Stop(Option<String>),
     Resume(Option<String>),
+    Load(Option<String>),
     AllOff,
+    Reset(Option<String>),
+    StandbyNext,
+    StandbyPrev,
+    SequenceNext,
+    SequencePrev,
 }
 
 /// The device id that addresses every device.
@@ -148,14 +154,25 @@ pub fn msc(message: &[u8], device: u8) -> Option<MscIn> {
         0x01 => MscIn::Go(cue),
         0x02 => MscIn::Stop(cue),
         0x03 => MscIn::Resume(cue),
+        0x05 => MscIn::Load(cue),
         0x08 => MscIn::AllOff,
+        0x0a => MscIn::Reset(cue),
+        // These may name a cue list, of which there is one.
+        0x11 => MscIn::StandbyNext,
+        0x12 => MscIn::StandbyPrev,
+        0x13 => MscIn::SequenceNext,
+        0x14 => MscIn::SequencePrev,
         _ => return None,
     })
 }
 
 /// What an MSC command does: GO with a number moves the playhead to that
 /// cue and goes; STOP pauses and RESUME resumes (one cue or all), as in the
-/// standard; ALL_OFF stops everything. An unknown number is an error.
+/// standard; ALL_OFF stops everything. What stands by is the cue at the
+/// playhead: LOAD puts it on a cue (which the standard requires, so without one
+/// nothing happens), STANDBY_+ and _- move it by a cue, SEQUENCE_+ and _- by a
+/// scene. RESET is [`Action::ResetShow`]; with a number (not in the standard,
+/// but QLab's) it stops that cue. An unknown number is an error.
 pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> {
     let find = |number: &str| {
         show.cues
@@ -171,7 +188,15 @@ pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> 
         MscIn::Stop(Some(n)) => vec![Action::PauseCue(find(n)?)],
         MscIn::Resume(None) => vec![Action::ResumeAll],
         MscIn::Resume(Some(n)) => vec![Action::ResumeCue(find(n)?)],
+        MscIn::Load(None) => vec![],
+        MscIn::Load(Some(n)) => vec![Action::SetPlayhead(find(n)?)],
         MscIn::AllOff => vec![Action::StopAll],
+        MscIn::Reset(None) => vec![Action::ResetShow],
+        MscIn::Reset(Some(n)) => vec![Action::StopCue(find(n)?)],
+        MscIn::StandbyNext => vec![Action::PlayheadNext],
+        MscIn::StandbyPrev => vec![Action::PlayheadPrev],
+        MscIn::SequenceNext => vec![Action::SceneNext],
+        MscIn::SequencePrev => vec![Action::ScenePrev],
     })
 }
 
@@ -337,7 +362,15 @@ mod tests {
         assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x01, 0x01, 0xf7], 1), None, "lighting format");
         assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x10, 0x01, 0xf7], 1), Some(MscIn::Go(None)), "sound format");
         assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x7f, 0x01, b'1'], 1), None, "cut off");
-        assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x7f, 0x05, 0xf7], 1), None, "LOAD is ignored");
+        let read = |data: &[u8]| msc(&[&[0xf0, 0x7f, 1, 0x02, 0x7f], data, &[0xf7]].concat(), 1);
+        assert_eq!(read(&[0x05, b'3']), Some(MscIn::Load(Some("3".into()))));
+        assert_eq!(read(&[0x0a]), Some(MscIn::Reset(None)));
+        assert_eq!(read(&[0x11]), Some(MscIn::StandbyNext));
+        assert_eq!(read(&[0x11, b'1']), Some(MscIn::StandbyNext), "of cue list 1");
+        assert_eq!(read(&[0x12]), Some(MscIn::StandbyPrev));
+        assert_eq!(read(&[0x13]), Some(MscIn::SequenceNext));
+        assert_eq!(read(&[0x14]), Some(MscIn::SequencePrev));
+        assert_eq!(read(&[0x10]), None, "GO/JAM_CLOCK is ignored");
     }
 
     #[test]
@@ -353,6 +386,12 @@ mod tests {
         assert_eq!(msc_actions(&show, &MscIn::Stop(None)), Ok(vec![Action::PauseAll]));
         assert_eq!(msc_actions(&show, &MscIn::Resume(Some("3".into()))), Ok(vec![Action::ResumeCue(id)]));
         assert_eq!(msc_actions(&show, &MscIn::AllOff), Ok(vec![Action::StopAll]));
+        assert_eq!(msc_actions(&show, &MscIn::Load(Some("3".into()))), Ok(vec![Action::SetPlayhead(id)]));
+        assert_eq!(msc_actions(&show, &MscIn::Load(None)), Ok(vec![]));
+        assert_eq!(msc_actions(&show, &MscIn::Reset(None)), Ok(vec![Action::ResetShow]));
+        assert_eq!(msc_actions(&show, &MscIn::Reset(Some("3".into()))), Ok(vec![Action::StopCue(id)]));
+        assert_eq!(msc_actions(&show, &MscIn::StandbyNext), Ok(vec![Action::PlayheadNext]));
+        assert_eq!(msc_actions(&show, &MscIn::SequencePrev), Ok(vec![Action::ScenePrev]));
         assert_eq!(
             msc_actions(&show, &MscIn::Go(Some("4".into()))),
             Err(Detail::MidiMscNoCue { number: "4".into() })

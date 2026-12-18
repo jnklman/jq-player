@@ -104,23 +104,26 @@ the show.
 ### Remote control
 
 - **MIDI in:** learnable commands per action and triggers per cue, plus MSC (GO, STOP, RESUME,
-  ALL_OFF). Handled in the backend, so it works even if the UI hangs.
+  ALL_OFF, RESET; LOAD puts the playhead on a cue, STANDBY+/- moves it by a cue, SEQUENCE+/- by a
+  scene). Handled in the backend, so it works even if the UI hangs.
 - **OSC in** (UDP, port adjustable):
 
   | Address | Effect |
   |---|---|
-  | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` | Global transport |
+  | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`) | Global transport |
   | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
   | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
   | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset; `edits` also undoes the changes since the show was last saved (one undo step) |
-  | `/go/{no}` (or `/go` with the number as a string) | Playhead to the cue, then GO |
-  | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`) | Move or set the playhead |
+  | `/go/{no}`, `/cue/{no}/go` (or `/go` with the number as a string) | Playhead to the cue, then GO |
+  | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead |
   | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
   | `/playhead/active` | Playhead to the first cue that runs or is paused |
   | `/cue/{no}/start`, `restart`, `playhead` | Start a cue of the main list or put the playhead on it |
-  | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop` | Act on one cue, also inside a group |
-  | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue, also inside a group |
-  | `/cue/{no}/position s`, `/cue/{no}/position/relative s`, `/cue/{no}/mark n` | Jump within a cue |
+  | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group |
+  | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
+  | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
+  | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
+  | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
   | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
@@ -129,6 +132,25 @@ the show.
 
   A page is given by its number (from 1) or its name. A 0 argument (button release) is ignored for
   addresses without a value, except that it releases a soundboard button.
+
+  Instead of a cue's number, `{no}` can be
+  - `selected`, `playhead` or `active`: the selected cues, the cue at the playhead, all running cues
+    (`/cue/active/fade`);
+  - a pattern: `*` stands for any characters, `?` for one, `[1-3]` for one of these (`/cue/2*/stop`).
+    `/cue/*/…` means every cue, also those without a number.
+
+  `/cue_id/{id}/…` takes a cue's ID instead, which stays when the cue is renumbered ("Copy OSC ID" in
+  the cue list's context menu). What starts cues acts on all of them, what only one cue can do
+  (go, playhead, loadAt, startAt, preview) on the first.
+
+  Messages made for QLab work where they mean the same: `/workspace/{id}/` before an address is
+  skipped, `level` and `sliderLevel` set the volume by the main level (`/cue/{no}/level 0 0 dB`), and
+  `/live` at the end changes nothing, as every change is live. The rate differs: it is in percent here
+  (100 is normal speed).
+
+  Tools that send only text can do so to a second port (off by default; QLab's is 53535): one message a line, the
+  address and then the arguments with spaces between them (`/cue/12/volume -6 2`). A text with spaces, or a
+  number meant as text, goes in double quotes (`/go "12"`).
 
 - **Web remote** (Settings › Web remote, off by default): tablets, phones and other computers on
   the show network open `http://<address>:<port>/` in a browser (shown with a QR code) and see

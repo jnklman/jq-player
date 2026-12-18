@@ -233,6 +233,7 @@ fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
         })
         .unwrap();
     type_into(window, cx, |dialog| dialog.fields.ports.osc_listen.clone(), "9000");
+    type_into(window, cx, |dialog| dialog.fields.ports.osc_text_listen.clone(), "53535");
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, "setting-Desk"));
@@ -242,6 +243,7 @@ fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
     window
         .update(cx, |dialog, _, _| {
             assert_eq!(dialog.draft.osc_listen, Some(9000));
+            assert_eq!(dialog.draft.osc_text_listen, Some(53535));
             assert_eq!(dialog.draft.osc_hosts.get("desk").map(String::as_str), Some("10.0.0.9:9000"));
         })
         .unwrap();

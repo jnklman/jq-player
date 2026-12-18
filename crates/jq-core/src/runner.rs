@@ -15,7 +15,7 @@ use jq_show::{
     AdvanceAt, BoardAction, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode,
     LoopLevel, LoopMode, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo, RATE_MAX,
     RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch,
-    StopwatchAction, Targets, VolumeAction, VolumeCue,
+    StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -426,8 +426,8 @@ pub enum Control {
         fade: f64,
     },
     /// Rate to `rate` percent (or by `rate` points from the current rate if
-    /// `relative`) and transposition to `transpose` semitones, each `None`
-    /// unchanged, over `fade` seconds.
+    /// `relative`) and transposition to `transpose` semitones (or by them), each
+    /// `None` unchanged, over `fade` seconds.
     Rate {
         cue: CueId,
         rate: Option<f64>,
@@ -1425,6 +1425,15 @@ impl Runner {
 
     pub fn playhead_cue(&self) -> Option<CueId> {
         self.playhead.map(|i| self.show.cues[i].id)
+    }
+
+    /// The cues in no group (the list's, then the soundboard's own) that run, are paused or wait to start, themselves
+    /// or something inside them.
+    pub fn running_roots(&self) -> Vec<CueId> {
+        let runs = |cue: &&Cue| {
+            self.is_running(cue.id) || (matches!(cue.kind, CueKind::Group(_)) && self.is_running_tree(cue.id))
+        };
+        self.show.roots().filter(runs).map(|cue| cue.id).collect()
     }
 
     /// True if the playhead cue's file is decoded and GO starts without disk access.
@@ -4251,7 +4260,7 @@ impl Runner {
     }
 
     /// Moves rate and transposition of the hit cues (each `None` part stays;
-    /// with `relative` the rate is added to each cue's current one) over
+    /// with `relative` both are added to each cue's current ones) over
     /// `d`; whether the pitch follows the rate is each cue's own setting.
     /// Returns the voices it moves.
     fn apply_rate(
@@ -4271,14 +4280,19 @@ impl Runner {
             .iter_mut()
             .filter(|a| hit.hits(a.cue, &a.output))
             .map(|a| {
-                let current = a.speed_set.over(a.speed).clamped().rate;
-                let rate = set.rate.map(|r| if relative { current + r } else { r });
+                let current = a.speed_set.over(a.speed).clamped();
+                let rate = set.rate.map(|r| if relative { current.rate + r } else { r });
+                // A step stays in the range, so nothing beyond it is counted that steps back would have to undo.
+                let transpose = set.transpose.map(|t| match relative {
+                    true => (current.transpose + t).clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX),
+                    false => t,
+                });
                 if rate.is_some() {
                     a.rate_offset = relative && (a.speed_set.rate.is_none() || a.rate_offset);
                 }
                 a.speed_set = SpeedSet {
                     rate: rate.map(|r| r.clamp(RATE_MIN, RATE_MAX)).or(a.speed_set.rate),
-                    transpose: set.transpose.or(a.speed_set.transpose),
+                    transpose: transpose.or(a.speed_set.transpose),
                 };
                 a.speed_moved = true;
                 let (rate, pitch) = a.speed_set.over(a.speed).factors();

@@ -82,6 +82,9 @@ pub trait EventSink: Send + 'static {
     /// A MIDI control pressed for an action on the selected cue, which only the
     /// frontend knows: it carries the action out as it does for a key.
     fn control(&self, action: ControlAction);
+    /// An OSC message about the selected cues, which only the frontend knows: it sends it back with them
+    /// ([`Request::OscOnSelected`]).
+    fn osc_on_selected(&self, message: jq_core::osc::Message);
     /// The language changed.
     fn language(&self, info: &LanguageInfo);
 }
@@ -169,8 +172,10 @@ pub enum Request {
     FlushMidi(Reply<()>),
     /// A message from the MIDI input.
     Midi(Vec<u8>),
-    /// A packet from the OSC listener.
-    Osc(Vec<u8>),
+    /// The messages of a packet from an OSC listener.
+    Osc(Vec<jq_core::osc::Message>),
+    /// An OSC message about the selected cues, as [`EventSink::osc_on_selected`] gave it, with them.
+    OscOnSelected(jq_core::osc::Message, Vec<CueId>),
     /// The show opened at startup has run for a while, so it did not crash
     /// the app.
     StartupSurvived,
@@ -382,6 +387,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::PreviewAt(..)
             | Request::Midi(_)
             | Request::Osc(_)
+            | Request::OscOnSelected(..)
             | Request::SetShowMode(..)
     )
 }
@@ -539,9 +545,20 @@ fn handle<S: EventSink>(
                 out.sink.control(action);
             }
         }
-        Request::Osc(packet) => {
+        Request::Osc(messages) => {
+            let mut for_ui = Vec::new();
             if let Some(s) = session.as_mut()
-                && s.handle_osc(&packet, notices)
+                && s.handle_osc(messages, notices, &mut for_ui)
+            {
+                publish(out, session);
+            }
+            for message in for_ui {
+                out.sink.osc_on_selected(message);
+            }
+        }
+        Request::OscOnSelected(message, cues) => {
+            if let Some(s) = session.as_mut()
+                && s.osc_message(message, Some(&cues), notices, &mut Vec::new())
             {
                 publish(out, session);
             }
@@ -814,6 +831,7 @@ mod tests {
         }
         fn notice(&self, _: Notice) {}
         fn control(&self, _: ControlAction) {}
+        fn osc_on_selected(&self, _: jq_core::osc::Message) {}
         fn language(&self, _: &LanguageInfo) {}
     }
 

@@ -84,6 +84,8 @@ pub struct LocalSettings {
     pub midi_out: Option<String>,
     /// UDP port for incoming OSC; `None` = not listening.
     pub osc_listen: Option<u16>,
+    /// UDP port for incoming OSC written as plain text; `None` = not listening.
+    pub osc_text_listen: Option<u16>,
     /// Show device id → `host:port` on this machine, overriding the show.
     pub osc_hosts: BTreeMap<String, String>,
     /// Folder the audio file picker starts in; `None` = the show's media
@@ -309,6 +311,7 @@ impl Default for LocalSettings {
             focus_warning: true,
             midi_out: None,
             osc_listen: None,
+            osc_text_listen: None,
             osc_hosts: BTreeMap::new(),
             audio_dir: None,
             layout: None,

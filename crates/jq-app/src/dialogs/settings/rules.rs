@@ -40,7 +40,7 @@ fn tab_fields(tab: SettingsTab) -> &'static [Field] {
             fields![keys, jump_back, jump_forward, jump_end, volume_step, pan_step, rate_step]
         }
         SettingsTab::Midi => fields![midi_port, msc_device, midi_out],
-        SettingsTab::Osc => fields![osc_listen, osc_hosts],
+        SettingsTab::Osc => fields![osc_listen, osc_text_listen, osc_hosts],
         SettingsTab::Remote => fields![remote],
         // Applies at once, apart from the draft.
         SettingsTab::Library => fields![],
@@ -88,7 +88,7 @@ pub fn tab_problems(
     if view.midi.error.is_some() || view.midi.out_error.is_some() {
         problems.push(SettingsTab::Midi);
     }
-    if view.osc.error.is_some() {
+    if view.osc.packets.error.is_some() || view.osc.text.error.is_some() {
         problems.push(SettingsTab::Osc);
     }
     if remote.error.is_some() {
@@ -133,9 +133,10 @@ mod tests {
         assert!(tab_problems(&view, &draft, &setup, &RemoteStatus::default()).is_empty());
         view.audio_error = Some("gone".into());
         view.midi.out_error = Some("busy".into());
+        view.osc.text.error = Some((53535, "busy".into()));
         assert_eq!(
             tab_problems(&view, &draft, &setup, &RemoteStatus::default()),
-            [SettingsTab::Device, SettingsTab::Midi]
+            [SettingsTab::Device, SettingsTab::Midi, SettingsTab::Osc]
         );
     }
 }

@@ -5312,6 +5312,35 @@ fn remote_rate_is_clamped_and_can_be_relative() {
     rig.run(500);
     let a = active_state(&rig, "1").unwrap();
     assert!((a.rate - 80.0).abs() < 0.01 && (a.transpose + 5.0).abs() < 0.01, "{a:?}");
+    // In steps, too; those beyond the range do not count on the way back.
+    for step in [2.0, 20.0, -1.0] {
+        let step = Control::Rate { cue: id, rate: None, transpose: Some(step), relative: true, fade: 0.0 };
+        rig.runner.control(step, rig.now());
+    }
+    rig.run(500);
+    let a = active_state(&rig, "1").unwrap();
+    assert!((a.rate - 80.0).abs() < 0.01 && (a.transpose - 11.0).abs() < 0.01, "{a:?}");
+}
+
+#[test]
+fn running_roots_are_the_cues_in_no_group_that_run() {
+    let mut group =
+        Cue::new(CueKind::Group(GroupCue { cues: vec![sound("2.1", "len1000.wav")], ..GroupCue::default() }));
+    group.number = "2".into();
+    let ids = [sound("1", "len1000.wav"), group, sound("3", "len1000.wav")];
+    let wanted = [ids[0].id, ids[1].id];
+    let mut rig = Rig::new(ids.to_vec());
+    assert!(rig.runner.running_roots().is_empty());
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(100);
+    assert_eq!(rig.runner.running_roots(), wanted, "the group, not the cue in it");
+    rig.act(Action::PauseAll);
+    rig.run(100);
+    assert_eq!(rig.runner.running_roots(), wanted, "paused ones too");
+    rig.act(Action::StopAll);
+    rig.run(100);
+    assert!(rig.runner.running_roots().is_empty());
 }
 
 #[test]

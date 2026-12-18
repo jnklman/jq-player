@@ -2232,6 +2232,24 @@ mod tests {
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::SavePreset(id)));
     }
 
+    /// "Copy OSC ID" puts the id of the cue right-clicked on the clipboard.
+    #[gpui_kit::test]
+    fn the_cue_menu_copies_a_cues_id(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let id = cues[1].id;
+        let (_store, window, _rx) = editing(cues, cx);
+        // After "Save as preset" (12) and "Load at a time".
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 1usize), cx);
+            window.render_frame(cx);
+            window.click(("menu-item", 14usize), cx);
+        })
+        .unwrap();
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied, Some(id.0.to_string()));
+    }
+
     /// The edits sent.
     fn edits(rx: &std::sync::mpsc::Receiver<jq_backend::backend::Request>) -> Vec<EditOp> {
         rx.try_iter()

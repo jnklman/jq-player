@@ -27,6 +27,17 @@ different in the app, not how the code changed). The Release workflow turns
   and `/cue/{no}/keep` and `/cue/{no}/cancelfollow` keep a fading cue playing or halt its follow cues.
 - OSC: `/fade/{s}` fades everything out, and `/cue/{no}/fade/{s}` one cue, over the seconds given instead of the
   FADE ALL time or the cue's own fade-out. `/hardStop` (QLab's name) stops everything at once, as `/stop` does.
+- OSC: a message can address the selected cues, the cue at the playhead or all running cues (`/cue/selected/…`,
+  `/cue/playhead/…`, `/cue/active/…`), several cues by a pattern (`/cue/2*/stop`, also `?` and `[1-3]`), and a cue by
+  an ID that stays when it is renumbered (`/cue_id/{id}/…`; "Copy OSC ID" in the cue list's menu).
+- OSC: volume, pan, rate, transposition and position take steps (`/cue/{no}/volume/+ 3`, `…/- 3`, or `…/+/3` for a
+  button), and `/cue/{no}/preview` previews a cue.
+- OSC: more of QLab's addresses work: `/playbackPosition/…`, `togglePause`, `level` and `sliderLevel` (main level),
+  `/live` at the end, and `/workspace/{id}/` before an address.
+- OSC written as plain text (`/cue/12/volume -6`) can be received on a port of its own, for tools that send only text.
+  Set it in Settings › OSC; it is off by default.
+- MSC: LOAD (playhead to a cue), STANDBY+ and - (playhead by a cue), SEQUENCE+ and - (by a scene) and RESET are
+  understood.
 - "Take back GO (oops)": fades out what the last GO started, its follow cues too, over the panic time and puts the
   playhead back on its cue, so it can be fired again; pressed again during that fade, it stops at once. On a key, a
   MIDI control or OSC (`/oops`).
@@ -51,6 +62,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- OSC: `/cue/{no}/go` now puts the playhead on the cue and GOes, as `/go/{no}` and QLab do; before, it started the cue
+  and left the playhead where it was. `/cue/{no}/start` still does that.
 - A device asking for web remote access is now shown as a neutral notice with a link that opens the web remote
   settings, and it stays until you go there or dismiss it. Good news and plain information (a file or audio device
   is back, a file changed on disk, a library installed, a preset saved) now appear as neutral notices, not warnings.

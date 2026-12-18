@@ -27,6 +27,8 @@ pub struct Inbox {
     pub notices: Vec<Notice>,
     /// MIDI controls pressed for actions on the selected cue, in order.
     pub controls: Vec<ControlAction>,
+    /// OSC messages about the selected cues, in order.
+    pub osc: Vec<jq_core::osc::Message>,
     /// The language changed (`jq_i18n::language` has the new one).
     pub language: bool,
     /// The web remote's server and devices changed.
@@ -76,6 +78,10 @@ impl EventSink for Sink {
 
     fn control(&self, action: ControlAction) {
         self.0.put(|inbox| inbox.controls.push(action));
+    }
+
+    fn osc_on_selected(&self, message: jq_core::osc::Message) {
+        self.0.put(|inbox| inbox.osc.push(message));
     }
 
     fn language(&self, _: &LanguageInfo) {
