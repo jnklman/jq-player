@@ -287,6 +287,11 @@ pub enum Action {
     SetPlayhead(CueId),
     /// Moves the playhead to a cue of the list and GOes, as one GO: refused as a whole by the GO lockout.
     GoCue(CueId),
+    /// [`Control::LoadAt`] of a cue at a time in milliseconds after its GO (whole milliseconds, so an action stays
+    /// `Eq`): what a soundboard button that loads a start point does.
+    LoadAt(CueId, u64),
+    /// The same, playing at once ([`Control::StartAt`]).
+    StartAt(CueId, u64),
     /// Starts one cue (honouring its pre-wait) without moving the playhead,
     /// e.g. by its hotkey.
     StartCue(CueId),
@@ -352,13 +357,22 @@ impl From<BoardAction> for Action {
             BoardAction::TogglePauseAll => Self::TogglePauseAll,
             BoardAction::StopAll => Self::StopAll,
             BoardAction::Panic => Self::Panic,
+            BoardAction::Oops => Self::Oops,
+            BoardAction::ResetShow => Self::ResetShow,
             BoardAction::PlayheadNext => Self::PlayheadNext,
             BoardAction::PlayheadPrev => Self::PlayheadPrev,
+            BoardAction::SceneNext => Self::SceneNext,
+            BoardAction::ScenePrev => Self::ScenePrev,
+            BoardAction::PlayheadToRunning => Self::PlayheadToRunning,
             BoardAction::FadeBoard => Self::FadeBoard,
             BoardAction::StopBoard => Self::StopBoard,
             BoardAction::PageNext => Self::PageNext,
             BoardAction::PagePrev => Self::PagePrev,
             BoardAction::OpenPage(page) => Self::OpenPage(page),
+            BoardAction::LoadAt { cue, secs, start } => {
+                let ms = (secs.max(0.0) * 1000.0).round() as u64;
+                if start { Self::StartAt(cue, ms) } else { Self::LoadAt(cue, ms) }
+            }
         }
     }
 }
@@ -1523,6 +1537,8 @@ impl Runner {
                     self.go(now);
                 }
             }
+            Action::LoadAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, false, now),
+            Action::StartAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, true, now),
             Action::FadeCue(id) => self.fade_cue(id, None, now),
             Action::FadeBoard => {
                 let running = |cue: &&Cue| {

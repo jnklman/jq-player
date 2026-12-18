@@ -2251,6 +2251,15 @@ impl Session {
         }
     }
 
+    /// An action for the runner; a load at a time (a soundboard button's) gets the lengths of the show's files first.
+    pub fn act(&mut self, action: jq_core::Action, now: Instant) {
+        if matches!(action, jq_core::Action::LoadAt(..) | jq_core::Action::StartAt(..)) {
+            let lengths = self.file_lengths();
+            self.runner.set_file_lengths(lengths);
+        }
+        self.runner.handle(action, now);
+    }
+
     /// A control for the runner; a load at a time gets the lengths of the show's files first.
     pub fn control(&mut self, control: jq_core::Control, now: Instant) {
         if matches!(control, jq_core::Control::LoadAt { .. } | jq_core::Control::StartAt { .. }) {
@@ -2282,7 +2291,7 @@ impl Session {
         for (address, args) in osc::decode(packet) {
             let now = Instant::now();
             match osc::incoming(self.runner.show(), &address, &args) {
-                Some(osc::Incoming::Action(action)) => self.runner.handle(action, now),
+                Some(osc::Incoming::Action(action)) => self.act(action, now),
                 Some(osc::Incoming::Control(control)) => self.control(control, now),
                 Some(osc::Incoming::ResetEdits) => {
                     let before = self.editor.revision();
@@ -2331,7 +2340,7 @@ impl Session {
             && let Some(command) = midi::msc(message, device)
         {
             match midi::msc_actions(self.editor.show(), &command) {
-                Ok(actions) => actions.into_iter().for_each(|a| self.runner.handle(a, now)),
+                Ok(actions) => actions.into_iter().for_each(|a| self.act(a, now)),
                 Err(error) => notices.push(Notice::MscFailed { error }),
             }
             return false;
@@ -2374,7 +2383,7 @@ impl Session {
         }
         for_ui.extend(midi::on_selected_cue(&self.settings.midi, event));
         for action in midi::actions(self.editor.show(), &self.settings.midi, event) {
-            self.runner.handle(action, now);
+            self.act(action, now);
         }
         false
     }

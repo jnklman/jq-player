@@ -25,15 +25,16 @@ use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Add, Place};
 use crate::control::{type_color, type_title};
 use crate::i18n::t;
+use crate::input::{parse_time, time_text};
 use crate::layout::Mode;
 use crate::model::ShowModel;
 use crate::panels::board::{menu, page_name};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Button, Choice, ColorField, Colors, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, badge, button,
-    hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or, smooth_wheel,
-    with_missing,
+    Button, Choice, ColorField, Colors, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, Toggle,
+    ToggleLook, badge, button, hint, icon, outline, outline_content, parse_hex, scroll_scope, select,
+    select_or, smooth_wheel, toggle_group_with, with_missing,
 };
 
 /// The panel's padding on both sides together.
@@ -101,6 +102,15 @@ fn action(change: impl FnOnce(&mut ButtonAction) + 'static) -> Change {
     Box::new(move |subject| {
         if let Subject::Action(_, action) = subject {
             change(action)
+        }
+    })
+}
+
+/// A change to what a button that loads a cue at a time loads (its cue, its time, whether it plays at once).
+fn load(change: impl FnOnce(&mut CueId, &mut f64, &mut bool) + 'static) -> Change {
+    action(move |own| {
+        if let BoardAction::LoadAt { cue, secs, start } = &mut own.action {
+            change(cue, secs, start);
         }
     })
 }
@@ -361,8 +371,17 @@ impl BoardBody {
                 return Vec::new();
             };
             let name = board::action_name(own.action, show);
+            let mut choices = action_choices(show);
+            // A load at a time is one choice, whatever it loads.
+            if matches!(own.action, BoardAction::LoadAt { .. }) {
+                let load =
+                    choices.iter_mut().find(|choice| matches!(choice.value, BoardAction::LoadAt { .. }));
+                if let Some(load) = load {
+                    load.value = own.action;
+                }
+            }
             // One that opens a deleted page is not among them.
-            let choices = with_missing(action_choices(show), Some(&own.action), name.clone());
+            let choices = with_missing(choices, Some(&own.action), name.clone());
             let shared = shared_with(store, own.hotkey.as_ref(), None, |other| other.button == Some(id));
             (choices, name, shared)
         };
@@ -400,10 +419,75 @@ impl BoardBody {
             forget_midi: Rc::new(move |cx| midi(action(|action| action.midi_trigger = None), cx)),
         };
         let keys = keys_row(keys, &self.store, window, cx);
+        let loads = self.load_rows(own.action, write, window, cx);
+        let button = loads.into_iter().fold(FieldGroup::new(t!("board.button")).row(does), FieldGroup::row);
         vec![
-            FieldGroup::new(t!("board.button")).row(does).row(label).row(colour),
+            button.row(label).row(colour),
             FieldGroup::new(t!("trigger.keys")).row(FieldRow::bare().child(keys)),
         ]
+    }
+
+    /// What a button that loads a cue at a time loads, and when; none for another action.
+    fn load_rows(&self, own: BoardAction, write: &Write, window: &mut Window, cx: &mut App) -> Vec<FieldRow> {
+        let BoardAction::LoadAt { cue, secs, start } = own else {
+            return Vec::new();
+        };
+        let Some(show) = self.store.read(cx).show.as_ref() else {
+            return Vec::new();
+        };
+        let exists = board::loadable(show, cue).is_some();
+        let mut choices = cue_choices(show, |cue| !cue.is_scene());
+        if !exists {
+            choices.insert(0, Choice::new(cue, t!("board.cue_deleted")));
+        }
+        let set = write.clone();
+        let target = select(
+            "board-load-cue",
+            choices,
+            &cue,
+            self.locked,
+            t!("board.loads"),
+            move |next: CueId, _, cx| set(load(move |cue, _, _| *cue = next), cx),
+        );
+        let loads = FieldRow::new(t!("board.loads"))
+            .child(target)
+            .children((!exists).then(|| warning(t!("board.load_deleted_hint"))));
+        let set = write.clone();
+        let time = self.text_field(
+            "board-load-time",
+            t!("board.load_time"),
+            &time_text(secs),
+            "1:30".into(),
+            move |text_, cx| {
+                // Anything but a time keeps the one it has.
+                if let Some(next) = parse_time(&text_) {
+                    set(load(move |_, secs, _| *secs = next), cx);
+                }
+            },
+            window,
+            cx,
+        );
+        let at = FieldRow::new(t!("board.load_time")).child(time);
+        let set = write.clone();
+        let items = vec![
+            Toggle { value: false, label: t!("load_at.load").into() },
+            Toggle { value: true, label: t!("load_at.start").into() },
+        ];
+        let look = ToggleLook { small: true, disabled: self.locked };
+        let starts = toggle_group_with(
+            "toggle-board-load-start",
+            items,
+            Some(start),
+            look,
+            move |next, _, cx| set(load(move |_, _, start| *start = next), cx),
+            window,
+            cx,
+        )
+        .aria_label(t!("board.load_press"));
+        let pressed = FieldRow::new(t!("board.load_press"))
+            .child(div().flex().child(starts))
+            .child(hint(t!("board.load_at_hint")));
+        vec![loads, at, pressed]
     }
 
     /// What can go into an empty cell: the add buttons, a cue of the list to start, and an action.

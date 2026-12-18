@@ -14,6 +14,8 @@ use jq_backend::session::{BoardOp, EditOp};
 use jq_core::Action;
 use jq_show::{BoardAction, BoardButton, BoardPage, ButtonContent, ButtonId, Cell, CueId, PageId, Show};
 
+use crate::cue::cue_label;
+use crate::format;
 use crate::i18n::t;
 use crate::layout::Placement;
 use crate::model::ShowModel;
@@ -112,8 +114,13 @@ pub fn action_name(action: BoardAction, show: &ShowModel) -> String {
         BoardAction::TogglePauseAll => t!("action.pause_all"),
         BoardAction::StopAll => t!("action.stop_all"),
         BoardAction::Panic => t!("action.panic"),
+        BoardAction::Oops => t!("action.oops"),
+        BoardAction::ResetShow => t!("action.reset_show"),
         BoardAction::PlayheadNext => t!("action.playhead_next"),
         BoardAction::PlayheadPrev => t!("action.playhead_prev"),
+        BoardAction::SceneNext => t!("action.scene_next"),
+        BoardAction::ScenePrev => t!("action.scene_prev"),
+        BoardAction::PlayheadToRunning => t!("action.playhead_to_running"),
         BoardAction::FadeBoard => t!("board.fade"),
         BoardAction::StopBoard => t!("board.stop"),
         BoardAction::PageNext => t!("action.page_next"),
@@ -125,14 +132,45 @@ pub fn action_name(action: BoardAction, show: &ShowModel) -> String {
                 None => t!("board.page_deleted"),
             }
         }
+        BoardAction::LoadAt { cue, secs, start } => match loadable(show, cue) {
+            Some(cue) if start => t!("board.start_at", cue = cue_label(cue), time = format::time(Some(secs))),
+            Some(cue) => t!("board.load_at", cue = cue_label(cue), time = format::time(Some(secs))),
+            None => t!("board.cue_deleted"),
+        },
     }
 }
 
-/// The actions a button can do, with their names: the page openings last.
+/// The cue of the list that a button may load at a time: none once it is deleted or no longer in the list.
+pub fn loadable(show: &ShowModel, cue: CueId) -> Option<&jq_show::Cue> {
+    show.position(cue).and_then(|at| show.cues().get(at)).filter(|cue| !cue.is_scene())
+}
+
+/// The actions a button can do, with their names: a load at a time (of the list's first cue, at its start) after
+/// the plain ones, the page openings last.
 pub fn action_choices(show: &ShowModel) -> Vec<(BoardAction, String)> {
+    let plain = BoardAction::ALL.into_iter().map(|action| (action, action_name(action, show)));
+    let first = show.cues().iter().find(|cue| !cue.is_scene());
+    let load = first.map(|cue| (BoardAction::load_at(cue.id, 0.0, false), t!("board.load_at_choice")));
     let pages = show.pages().iter().map(|page| BoardAction::OpenPage(page.id));
-    let actions = BoardAction::ALL.into_iter().chain(pages);
-    actions.map(|action| (action, action_name(action, show))).collect()
+    plain.chain(load).chain(pages.map(|action| (action, action_name(action, show)))).collect()
+}
+
+/// Adds a button that loads `cue` at `secs` to the open page, and shows the panel if it is hidden.
+pub fn add_load_point(store: &mut Store, cue: CueId, secs: f64, cx: &mut Context<Store>) {
+    let page = store.open_page().map(|page| page.id);
+    let op = EditOp::Board(BoardOp::AddAction {
+        page,
+        cell: Cell::new(0, 0),
+        action: BoardAction::load_at(cue, secs, false),
+    });
+    store.edit(op, show_panel, cx);
+}
+
+/// Shows the soundboard if it is hidden.
+fn show_panel(store: &mut Store, cx: &mut Context<Store>) {
+    if store.layout.placement(PanelId::Soundboard) == Placement::Hidden {
+        store.change_layout(|layout| layout.place(PanelId::Soundboard, Placement::Main), cx);
+    }
 }
 
 /// The page a pick is on.
@@ -353,12 +391,7 @@ pub fn add_selected(store: &mut Store, cx: &mut Context<Store>) {
     let cues: Vec<CueId> = store.selected().into_iter().filter(main).collect();
     let page = store.open_page().map(|page| page.id);
     let op = EditOp::Board(BoardOp::AddLinks { page, cell: Cell::new(0, 0), cues });
-    let shown = |store: &mut Store, cx: &mut Context<Store>| {
-        if store.layout.placement(PanelId::Soundboard) == Placement::Hidden {
-            store.change_layout(|layout| layout.place(PanelId::Soundboard, Placement::Main), cx);
-        }
-    };
-    store.edit(op, shown, cx);
+    store.edit(op, show_panel, cx);
 }
 
 /// Moves a button to a cell; what is there goes to the cell it came from.

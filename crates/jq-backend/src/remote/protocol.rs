@@ -66,16 +66,21 @@ pub enum Call {
 /// The global actions a device's keys may trigger: those of the whole show,
 /// none on a selection, of the editor or of the host's preview (mirrors
 /// `REMOTE_ACTIONS` in `remote/src/keys.ts`).
-pub const REMOTE_ACTIONS: [ControlAction; 9] = [
+pub const REMOTE_ACTIONS: [ControlAction; 14] = [
     ControlAction::Go,
     ControlAction::StopAll,
     ControlAction::Panic,
+    ControlAction::Oops,
     ControlAction::FadeAll,
     ControlAction::PauseAll,
     ControlAction::ResumeAll,
     ControlAction::TogglePauseAll,
     ControlAction::PlayheadNext,
     ControlAction::PlayheadPrev,
+    ControlAction::SceneNext,
+    ControlAction::ScenePrev,
+    ControlAction::PlayheadToRunning,
+    ControlAction::ResetShow,
 ];
 
 /// Refuses keys for other actions than [`REMOTE_ACTIONS`], and what the

@@ -12,7 +12,7 @@ pub const FORMAT: &str = "jqshow";
 /// with a higher version is refused as too new. A show is written with the
 /// lowest version that holds all of it (`needed_version`), so older programs
 /// still open what they know completely.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// How deep groups nest: a group in a group in a group, no deeper.
 pub const MAX_GROUP_DEPTH: usize = 3;
@@ -23,9 +23,17 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 ///   templates, the reading of cue numbers (these came while the version was
 ///   still 1, in 0.4 to 0.6), a next cue some time after the end.
 /// - 3: cues kept loaded, the soundboard.
+/// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue.
 fn needed_version(show: &Show) -> u32 {
     let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
-    if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
+    let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
+    let newer_action = |button: &crate::BoardButton| match &button.content {
+        crate::ButtonContent::Action(own) => own.action.since_version_4(),
+        _ => false,
+    };
+    if buttons().any(newer_action) {
+        4
+    } else if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
         3
     } else if show.numbering != Numbering::default()
         || show.devices.iter().any(|device| device.template.is_some())

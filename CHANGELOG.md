@@ -38,6 +38,14 @@ different in the app, not how the code changed). The Release workflow turns
   always hear what you change.
 - "Playhead to next scene", "Playhead to previous scene", "Playhead to running cue", "Keep cue" and "Halt follow
   cues" can be put on a key or a MIDI control.
+- Soundboard buttons can take back a GO (oops), reset the show (stop, playhead to the top) and move the playhead to the
+  next or previous scene or to the running cue.
+- Start points for rehearsals: a soundboard button can load a cue of the list at a time, as "Load at a time" does,
+  either held paused until the next GO or playing from there at once. Choose "Load a cue at a time" as a button's action and set the cue and the time in the
+  inspector, or use "Put on the soundboard" in the "Load at a time" dialog. It works from the web remote too.
+- A show with one of these new soundboard buttons needs this version of jQ Player to open.
+- Web remote: "GO from here" on a picked cue puts the playhead on it and GOes. A device's keys can also take back a GO,
+  reset, and move the playhead by scenes or to the running cue.
 
 ### Changed
 

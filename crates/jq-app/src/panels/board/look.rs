@@ -133,16 +133,23 @@ impl ButtonLook {
             BoardAction::OpenPage(id) => show.view.show.page(id),
             _ => None,
         };
-        let bad = matches!(own.action, BoardAction::OpenPage(_)) && page.is_none();
+        let loaded = own.action.loaded_cue().and_then(|cue| crate::board::loadable(show, cue));
+        let bad = match own.action {
+            BoardAction::OpenPage(_) => page.is_none(),
+            BoardAction::LoadAt { .. } => loaded.is_none(),
+            _ => false,
+        };
         let label = own.label.clone().filter(|label| !label.is_empty());
         let (title, status) = match label {
             Some(label) => (label, name),
             None => (name, String::new()),
         };
+        let inherited =
+            page.and_then(|page| page.color.clone()).or_else(|| loaded.and_then(|cue| cue.color.clone()));
         Self {
             press: (!bad).then(|| own.action.into()),
             title,
-            color: own.color.clone().or_else(|| page.and_then(|page| page.color.clone())),
+            color: own.color.clone().or(inherited),
             mark: Some(Icon::CursorClick),
             status,
             bad,
@@ -366,6 +373,32 @@ mod tests {
         show.soundboard.pop();
         let gone = look(&show, open);
         assert_eq!((gone.press, gone.bad, gone.title), (None, true, t!("board.page_deleted")));
+    }
+
+    #[test]
+    fn a_load_button_names_its_cue_and_time() {
+        let mut show = board();
+        show.cues[0].color = Some("#228844".into());
+        let rain = show.cues[0].id;
+        let state = RunState::default();
+        let look = |show: &jq_show::Show, start| {
+            let own = ButtonAction::new(BoardAction::load_at(rain, 90.0, start));
+            let button =
+                BoardButton { content: ButtonContent::Action(own), ..show.soundboard[0].buttons[0].clone() };
+            ButtonLook::of(&button, &model(show.clone()), &state)
+        };
+        let loads = look(&show, false);
+        assert_eq!(loads.title, t!("board.load_at", cue = "1", time = "1:30"));
+        assert_eq!(
+            (loads.press, loads.color.as_deref()),
+            (Some(Action::LoadAt(rain, 90_000)), Some("#228844"))
+        );
+        let starts = look(&show, true);
+        assert_eq!(starts.title, t!("board.start_at", cue = "1", time = "1:30"));
+        assert_eq!(starts.press, Some(Action::StartAt(rain, 90_000)));
+        show.cues.clear();
+        let gone = look(&show, false);
+        assert_eq!((gone.press, gone.bad, gone.title), (None, true, t!("board.cue_deleted")));
     }
 
     #[test]

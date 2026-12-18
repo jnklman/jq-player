@@ -13,12 +13,17 @@ export const REMOTE_ACTIONS = [
   'go',
   'stop_all',
   'panic',
+  'oops',
   'fade_all',
   'pause_all',
   'resume_all',
   'toggle_pause_all',
   'playhead_next',
   'playhead_prev',
+  'scene_next',
+  'scene_prev',
+  'playhead_to_running',
+  'reset_show',
 ] as const satisfies readonly ControlAction[];
 
 export type RemoteAction = (typeof REMOTE_ACTIONS)[number];

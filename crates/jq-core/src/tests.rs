@@ -6570,6 +6570,37 @@ fn a_load_holds_the_cue_where_it_would_be_and_go_plays_on() {
     assert_eq!(rig.active(), ["1"], "the GO resumed the load and started nothing else");
 }
 
+/// A soundboard button that loads a start point does what the load at a time does.
+#[test]
+fn a_board_button_loads_its_cue_at_its_time() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    let press = Action::from(jq_show::BoardAction::load_at(id_of(&rig, "2"), 1.25, false));
+    assert_eq!(press, Action::LoadAt(id_of(&rig, "2"), 1250));
+    rig.act(press);
+    rig.run(20);
+    let a = active_state(&rig, "2").expect("loaded");
+    assert!(a.paused && (a.elapsed - 1.25).abs() < 0.015, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.act(Action::Go);
+    rig.run(100);
+    assert!(!active_state(&rig, "2").unwrap().paused, "GO plays on");
+}
+
+/// One that starts plays from there at once, as a start at a time does.
+#[test]
+fn a_board_button_starts_its_cue_at_its_time() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    let press = Action::from(jq_show::BoardAction::load_at(id_of(&rig, "1"), 0.5, true));
+    assert_eq!(press, Action::StartAt(id_of(&rig, "1"), 500));
+    rig.act(press);
+    rig.run(200);
+    let a = active_state(&rig, "1").expect("started");
+    assert!(!a.paused && (a.elapsed - 0.7).abs() < 0.025, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "the playhead moves on, as after a GO");
+}
+
 /// The time counts the chain: a cue that has ended by then has handed on to the one it continues to; GO on the
 /// loaded cue plays that on.
 #[test]

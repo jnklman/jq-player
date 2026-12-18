@@ -604,6 +604,8 @@ mod tests {
             link,
             action,
             BoardButton::action(Cell::new(3, 2), BoardAction::FadeAll),
+            BoardButton::action(Cell::new(1, 0), BoardAction::Oops),
+            BoardButton::action(Cell::new(2, 0), BoardAction::load_at(show.cues[0].id, 90.5, true)),
         ];
         show.soundboard.push(page);
         show
@@ -853,12 +855,22 @@ mod tests {
         let board_only = OthersEffect { scope: OthersScope::Board, ..OthersEffect::default() };
         assert_eq!(with(&|show| show.cues[0].others = Some(board_only)), 3);
         assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
+        let on_page = |action: BoardAction| {
+            let mut page = BoardPage::new("Page".into());
+            page.buttons.push(BoardButton::action(Cell::new(0, 0), action));
+            page
+        };
+        assert_eq!(with(&|show| show.soundboard.push(on_page(BoardAction::PlayheadNext))), 3);
+        let load = BoardAction::load_at(plain.cues[0].id, 12.0, false);
+        for newer in BoardAction::ALL.into_iter().filter(|action| action.since_version_4()).chain([load]) {
+            assert_eq!(with(&|show| show.soundboard.push(on_page(newer))), 4, "{newer:?}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every field of a show file, by where it is; those of every cue under `scene`.
     const FIELDS: &str = "
-action: action color hotkey label midi_trigger open_page
+action: action color hotkey label load_at midi_trigger open_page
 advance: at start_next
 args: float int string
 at: at of secs
@@ -872,6 +884,7 @@ hotkey: alt code ctrl label shift
 items: fade_in file gain_db normalize_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
+load_at: cue secs start
 messages: address args channel command cue device kind list program
 midi: messages
 midi_trigger: channel kind program

@@ -67,6 +67,19 @@ pub fn parse_time(text: &str) -> Option<f64> {
     parse_number(text).filter(|secs| *secs >= 0.0)
 }
 
+/// A time as [`parse_time`] reads it back, to the millisecond: seconds under a minute ("12,5"), else `m:ss` ("1:30",
+/// "1:05,25").
+pub fn time_text(secs: f64) -> String {
+    let secs = round_ms(secs.max(0.0));
+    if secs < 60.0 {
+        return plain_number(secs);
+    }
+    let minutes = (secs / 60.0).floor();
+    let rest = round_ms(secs - minutes * 60.0);
+    let pad = if rest < 10.0 { "0" } else { "" };
+    format!("{minutes}:{pad}{}", plain_number(rest))
+}
+
 /// Seconds rounded to whole milliseconds.
 pub fn round_ms(secs: f64) -> f64 {
     (secs * 1000.0).round() / 1000.0
@@ -114,6 +127,14 @@ mod tests {
         for text in ["", "never", "1:", ":30", "-1:00", "1:2:3:4"] {
             assert_eq!(parse_clock(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn times_read_back() {
+        for secs in [0.0, 12.5, 59.999, 60.0, 65.25, 90.0, 3600.5] {
+            assert_eq!(parse_time(&time_text(secs)), Some(secs), "{}", time_text(secs));
+        }
+        assert_eq!(time_text(90.0), "1:30");
     }
 
     #[test]

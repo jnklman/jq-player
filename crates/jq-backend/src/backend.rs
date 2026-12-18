@@ -462,7 +462,7 @@ fn handle<S: EventSink>(
         }
         Request::Action(action) => {
             if let Some(s) = session.as_mut() {
-                s.runner.handle(action, Instant::now());
+                s.act(action, Instant::now());
             }
         }
         Request::Control(control) => {

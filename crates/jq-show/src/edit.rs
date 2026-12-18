@@ -539,13 +539,19 @@ fn aim_go_to(cue: &mut Cue, from: Option<CueId>, to: CueId) {
     }
 }
 
-/// Points the buttons that start cue `from` at `to`.
+/// Points the buttons that start or load cue `from` at `to`.
 fn aim_buttons(show: &mut Show, from: Option<CueId>, to: CueId) {
     for button in show.soundboard.iter_mut().flat_map(|page| &mut page.buttons) {
-        if let ButtonContent::Link(link) = &mut button.content
-            && Some(link.cue) == from
-        {
-            link.cue = to;
+        match &mut button.content {
+            ButtonContent::Link(link) if Some(link.cue) == from => link.cue = to,
+            ButtonContent::Action(own) => {
+                if let crate::BoardAction::LoadAt { cue, .. } = &mut own.action
+                    && Some(*cue) == from
+                {
+                    *cue = to;
+                }
+            }
+            _ => {}
         }
     }
 }

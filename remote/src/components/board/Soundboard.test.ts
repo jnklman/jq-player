@@ -29,19 +29,20 @@ function pages(): ButtonPage[] {
         { id: 'b-link', column: 2, row: 0, ...face, link: 'listed' },
         { id: 'b-fade', column: 3, row: 0, ...face, action: 'fade_all' },
         { id: 'b-open', column: 0, row: 1, ...face, action: { open_page: 'p2' } },
+        { id: 'b-load', column: 1, row: 1, ...face, action: { load_at: { cue: 'listed', secs: 90.5, start: false } } },
+        { id: 'b-start', column: 2, row: 1, ...face, action: { load_at: { cue: 'listed', secs: 5, start: true } } },
       ],
     },
     { id: 'p2', name: 'Act 2', ...size, buttons: [cue('wind', 0)] },
   ];
 }
 
-async function load(state = runtime()) {
+async function load(state = runtime(), cues = [sound('listed', { title: 'Rain' })]) {
   const own = (id: string, title: string) => sound(id, { title });
   const board = [
     { id: 'p1', cues: [own('bell', 'Bell'), own('horn', 'Horn')] },
     { id: 'p2', cues: [own('wind', 'Wind')] },
   ];
-  const cues = [sound('listed', { title: 'Rain' })];
   await loadShow(view(cues, { show: { board, soundboard: { show: 's', pages: pages() } } as never }), state);
 }
 
@@ -131,6 +132,22 @@ describe('Soundboard', () => {
     await up(1);
     expect(backend.actions).toHaveLength(1);
     expect(held()).toEqual([]);
+  });
+
+  it('loads a cue of the list at its time, and says when the cue is gone', async () => {
+    await renderUi(Soundboard);
+    await down(button(/^Load .+ at 1:31/), 1);
+    expect(backend.actions).toEqual([{ action: 'load_at', cue: ['listed', 90500] }]);
+    await up(1);
+    await down(button(/^Start .+ at 5\.0 s/), 1);
+    expect(backend.actions.at(-1), 'plays at once').toEqual({ action: 'start_at', cue: ['listed', 5000] });
+    await up(1);
+    await load(runtime(), []);
+    expect(screen.queryByRole('button', { name: /^Load / })).not.toBeInTheDocument();
+    const gone = screen.getAllByRole('button', { name: /^Cue deleted/ });
+    expect(gone, 'the link, the load and the start').toHaveLength(3);
+    await down(gone[1], 2);
+    expect(backend.actions, 'a load of a deleted cue sends nothing').toHaveLength(2);
   });
 
   it('is held with Enter, and started by a click no pointer made', async () => {
