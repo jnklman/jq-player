@@ -72,6 +72,9 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- Holding Up or Down in the cue list while the selection follows the playhead now moves one cue per key repeat,
+  instead of stalling and then jumping several cues. What you do (a key, a click, MIDI, OSC, the web remote) shows
+  in the program and on remote devices at once instead of up to 50 ms later.
 - Number fields take only what makes a number: digits, a minus where the value can go below zero and a decimal
   point or comma where it can have one. Letters are no longer typed and thrown away when the field is left. The
   port of a network device and the channel count in the audio menu take only digits.
