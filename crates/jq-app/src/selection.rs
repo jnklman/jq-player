@@ -37,9 +37,15 @@ fn playhead_follows(mode: SelectionMode) -> bool {
     matches!(mode, SelectionMode::PlayheadFollows | SelectionMode::Linked)
 }
 
-/// The playhead moves the selection; the selection keys move the playhead.
+/// The playhead moves the selection.
 pub fn selection_follows(mode: SelectionMode) -> bool {
     matches!(mode, SelectionMode::SelectionFollows | SelectionMode::Linked)
+}
+
+/// The selection keys move the playhead, which takes the selection along. Where the selection only follows the playhead,
+/// they move the selection alone, until the playhead moves again.
+pub fn keys_move_playhead(mode: SelectionMode) -> bool {
+    mode == SelectionMode::Linked
 }
 
 fn is_scene(cue: &Cue) -> bool {
@@ -132,9 +138,8 @@ impl Selection {
     }
 
     /// Moves the selection; without one, down goes to the first cue and up to the last. With `extend` the end of a
-    /// range moves (Shift) and the selected cue stays. With the selection following the playhead the keys move the
-    /// playhead instead, stepping over scene markers and disarmed cues. Returns the action to send and the cue to
-    /// scroll to.
+    /// range moves (Shift) and the selected cue stays. With selection and playhead linked the keys move the playhead
+    /// instead, stepping over scene markers and disarmed cues. Returns the action to send and the cue to scroll to.
     pub fn move_by<C: Borrow<Cue>>(
         &mut self,
         to: Move,
@@ -151,7 +156,7 @@ impl Selection {
         let from = if extend { self.range_end.or(self.selected) } else { self.selected };
         let at = from.and_then(|from| list.iter().position(|cue| cue.id == from));
         // The playhead passes over disarmed cues, the selection does not.
-        let following = !extend && selection_follows(mode);
+        let following = !extend && keys_move_playhead(mode);
         let stands = |cue: &Cue| if following { cue.is_playable() } else { !cue.is_scene() };
         let next = match to {
             Move::Start => 0,
@@ -190,31 +195,6 @@ impl Selection {
         (action, Some(id))
     }
 
-    /// Jumps to the cue with this number (of the main list): selects it, or with the selection following the playhead
-    /// moves the playhead there. `None`: there is no such cue; else the action to send and the cue to scroll to.
-    pub fn goto<C: Borrow<Cue>>(
-        &mut self,
-        number: &str,
-        list: &[C],
-        mode: SelectionMode,
-        playhead: Option<CueId>,
-    ) -> Option<(Option<Action>, CueId)> {
-        let wanted = number.trim();
-        if wanted.is_empty() {
-            return None;
-        }
-        let following = selection_follows(mode);
-        let find = |is: &dyn Fn(&str) -> bool| {
-            list.iter().map(Borrow::borrow).find(|cue| is(&cue.number) && !(following && is_scene(cue)))
-        };
-        let cue = find(&|number| number == wanted)
-            .or_else(|| find(&|number| jq_core::osc::same_number(number, wanted)))?;
-        if following {
-            return Some((Some(Action::SetPlayhead(cue.id)), cue.id));
-        }
-        Some((self.select(Some(cue.id), mode, playhead), cue.id))
-    }
-
     /// Selects a scene marker with its cues, up to the next marker.
     pub fn select_scene<C: Borrow<Cue>>(&mut self, id: CueId, list: &[C]) {
         let Some(at) = list.iter().position(|cue| cue.borrow().id == id) else {
@@ -228,6 +208,23 @@ impl Selection {
         let ids: Vec<CueId> = list[at..end].iter().map(|cue| cue.borrow().id).collect();
         self.select_all(&ids);
     }
+}
+
+/// The cue with this number, for "Go to": written just so, else in upper or lower case; a scene marker only where no
+/// cue has it.
+pub fn numbered<C: Borrow<Cue>>(number: &str, list: &[C]) -> Option<CueId> {
+    let wanted = number.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    let find = |scene: bool, is: &dyn Fn(&str) -> bool| {
+        list.iter().map(Borrow::borrow).find(|cue| is_scene(cue) == scene && is(&cue.number))
+    };
+    let find = |scene: bool| {
+        find(scene, &|number| number == wanted)
+            .or_else(|| find(scene, &|number| jq_core::osc::same_number(number, wanted)))
+    };
+    find(false).or_else(|| find(true)).map(|cue| cue.id)
 }
 
 #[cfg(test)]
@@ -292,13 +289,26 @@ mod tests {
         assert_eq!(selection.selected, Some(list[1].id));
         selection.move_by(Move::End, false, &list, SEPARATE, None);
         assert_eq!(selection.selected, Some(list[4].id));
-        // Following the playhead: the keys move it, never onto a marker.
+        // Linked with the playhead: the keys move it, never onto a marker.
         let linked = SelectionMode::Linked;
         let mut following = Selection { selected: Some(list[2].id), ..Selection::default() };
         let (action, _) = following.move_by(Move::By(1), false, &list, linked, None);
         assert_eq!(action, Some(Action::SetPlayhead(list[4].id)));
         let (action, _) = following.move_by(Move::Start, false, &list, linked, None);
         assert_eq!(action, Some(Action::SetPlayhead(list[1].id)));
+    }
+
+    #[test]
+    fn the_keys_move_a_selection_that_only_follows_the_playhead() {
+        let list = vec![cue("1"), scene(), cue("2")];
+        let playhead = Some(list[0].id);
+        let mode = SelectionMode::SelectionFollows;
+        let mut selection = Selection { selected: playhead, ..Selection::default() };
+        for at in [1, 2] {
+            let moved = selection.move_by(Move::By(1), false, &list, mode, playhead);
+            assert_eq!(moved, (None, Some(list[at].id)), "the playhead stays");
+            assert_eq!(selection.selected, Some(list[at].id));
+        }
     }
 
     #[test]
@@ -314,15 +324,16 @@ mod tests {
     }
 
     #[test]
-    fn goto_and_scenes() {
-        let list = vec![cue("1"), scene(), cue("2"), cue("3"), scene()];
+    fn numbers_and_scenes() {
+        let mut list = vec![cue("1"), scene(), cue("2"), cue("a3"), scene()];
+        list[1].number = "2".into();
+        list[4].number = "4".into();
+        assert_eq!(numbered(" 2 ", &list), Some(list[2].id), "the cue, not the marker");
+        assert_eq!(numbered("A3", &list), Some(list[3].id));
+        assert_eq!(numbered("4", &list), Some(list[4].id));
+        assert_eq!(numbered("9", &list), None);
+        assert_eq!(numbered("", &list), None);
         let mut selection = Selection::default();
-        assert_eq!(selection.goto(" 2 ", &list, SEPARATE, None), Some((None, list[2].id)));
-        assert_eq!(selection.selected, Some(list[2].id));
-        assert_eq!(selection.goto("9", &list, SEPARATE, None), None);
-        assert_eq!(selection.goto("", &list, SEPARATE, None), None);
-        let following = selection.goto("3", &list, SelectionMode::SelectionFollows, None);
-        assert_eq!(following, Some((Some(Action::SetPlayhead(list[3].id)), list[3].id)));
         selection.select_scene(list[1].id, &list);
         assert_eq!(selection.ids(&list), [list[1].id, list[2].id, list[3].id]);
     }

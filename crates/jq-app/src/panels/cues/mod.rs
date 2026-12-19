@@ -2286,7 +2286,7 @@ mod tests {
         assert_eq!(store.read_with(cx, |store, _| store.selected()), [one, group]);
     }
 
-    /// With the selection following the playhead, Down and Up walk through an open group's cues without the playhead,
+    /// With selection and playhead linked, Down and Up walk through an open group's cues without the playhead,
     /// which takes the selection along again once it is back in the main list.
     #[gpui_kit::test]
     fn the_selection_walks_through_an_open_group_without_the_playhead(cx: &mut TestAppContext) {
@@ -2312,8 +2312,7 @@ mod tests {
             })
         };
         store.update(cx, |store, cx| {
-            store.show.as_mut().unwrap().view.settings.selection_mode =
-                jq_core::SelectionMode::SelectionFollows;
+            store.show.as_mut().unwrap().view.settings.selection_mode = SelectionMode::Linked;
             store.state.playhead = Some(group);
             store.select(Some(group), cx);
             store.set_open(group, true, cx);
@@ -2332,6 +2331,45 @@ mod tests {
         store.update(cx, |store, cx| store.set_open(group, false, cx));
         store.update(cx, |store, cx| store.move_selection(Move::By(1), false, cx));
         assert_eq!(playheads(&rx), [group]);
+    }
+
+    /// "Go to" moves the playhead in every selection mode; the selection goes along only where it follows the playhead,
+    /// also when the playhead was there already.
+    #[gpui_kit::test]
+    fn go_to_always_moves_the_playhead(cx: &mut TestAppContext) {
+        use SelectionMode::{Linked, PlayheadFollows, SelectionFollows, Separate};
+        let (mut cues, group, _) = with_group(&["Rain"]);
+        cues.insert(2, cue("2.5", "Off"));
+        cues[2].disarmed = true;
+        let (one, off, three) = (cues[0].id, cues[2].id, cues[3].id);
+        let (store, _window, rx) = editing(cues, cx);
+        for (mode, follows) in
+            [(Separate, false), (PlayheadFollows, false), (SelectionFollows, true), (Linked, true)]
+        {
+            // The number, where the playhead is sent, and where it then stands.
+            for (number, sent, stands) in
+                [("3", three, three), ("2.1", group, group), ("2.5", off, three), ("1", one, one)]
+            {
+                let start = if stands == three { one } else { three };
+                store.update(cx, |store, cx| {
+                    store.show.as_mut().unwrap().view.settings.selection_mode = mode;
+                    store.state.playhead = Some(stands);
+                    store.selection.select_all(&[start]);
+                    assert!(store.goto_cue(number, cx));
+                    let selected = if follows { stands } else { start };
+                    assert_eq!(store.selection.selected, Some(selected), "{mode:?}, {number}");
+                });
+                let playheads: Vec<CueId> = rx
+                    .try_iter()
+                    .filter_map(|request| match request {
+                        jq_backend::backend::Request::Action(Action::SetPlayhead(id)) => Some(id),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(playheads, [sent], "{mode:?}, {number}");
+            }
+        }
+        assert!(!store.update(cx, |store, cx| store.goto_cue("9", cx)));
     }
 
     /// "Save as preset …" opens its dialog for the one cue right-clicked (a wait cue can become a preset).

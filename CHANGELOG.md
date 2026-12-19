@@ -110,6 +110,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Changed
 
+- The "Go to" field always moves the playhead, whatever the selection mode. The selection goes along only with
+  "Selection follows playhead" and "Selection and playhead linked".
 - OSC: `/cue/{no}/go` now puts the playhead on the cue and GOes, as `/go/{no}` and QLab do; before, it started the cue
   and left the playhead where it was. `/cue/{no}/start` still does that.
 - A device asking for web remote access is now shown as a neutral notice with a link that opens the web remote
@@ -160,7 +162,10 @@ different in the app, not how the code changed). The Release workflow turns
 - Settings saved by a newer version no longer reset all settings to their defaults. A setting this version cannot
   read keeps its default here, and a shortcut or MIDI binding it cannot read is left out. Both stay in the settings
   file as they are until you change that setting, and settings this version does not know stay in the file too.
-- Holding Up or Down in the cue list while the selection follows the playhead now moves one cue per key repeat,
+- With "Selection follows playhead", the arrow keys, Home and End (and the mouse wheel, where it moves the selection)
+  move the selection and leave the playhead where it is. They move the playhead only with "Playhead follows selection"
+  and "Selection and playhead linked".
+- Holding Up or Down in the cue list while selection and playhead are linked now moves one cue per key repeat,
   instead of stalling and then jumping several cues. What you do (a key, a click, MIDI, OSC, the web remote) shows
   in the program and on remote devices at once instead of up to 50 ms later.
 - Number fields take only what makes a number: digits, a minus where the value can go below zero and a decimal

@@ -30,7 +30,7 @@ use crate::layout::{self, Layout, Mode};
 use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::Shelf;
 use crate::panels::commands::Entry;
-use crate::selection::{Move, Selection, selection_follows};
+use crate::selection::{Move, Selection, keys_move_playhead, numbered, selection_follows};
 use crate::shows::Leaving;
 
 /// Wait after the last resize before storing the layout.
@@ -488,7 +488,7 @@ impl Store {
     pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
         self.board = None;
         let mode = self.selection_mode();
-        let following = !extend && selection_follows(mode);
+        let following = !extend && keys_move_playhead(mode);
         if following
             && let Move::By(by) = to
             && let Some((id, main)) = self.step_through_groups(by)
@@ -522,7 +522,7 @@ impl Store {
         cx.notify();
     }
 
-    /// Up and Down while the selection follows the playhead and a group shows its cues: the step through the rows as
+    /// Up and Down while selection and playhead are linked and a group shows its cues: the step through the rows as
     /// shown (over scene markers), from the selected cue, and whether it lands in the main list. `None` with no group
     /// open, or nothing selected among the rows: the keys then move the playhead through the main list.
     fn step_through_groups(&self, by: i32) -> Option<(CueId, bool)> {
@@ -547,36 +547,29 @@ impl Store {
         Some((cue.id, show.position(cue.id).is_some()))
     }
 
-    /// The "Go to" field: whether there is a cue with the number (of the main list or a group).
+    /// The "Go to" field: moves the playhead to the cue with the number, whatever the selection mode (for a cue inside a
+    /// group to the group, from a scene marker or a disarmed cue on to the next cue). The selection goes along only
+    /// where it follows the playhead. Whether there is such a cue.
     pub fn goto_cue(&mut self, number: &str, cx: &mut Context<Self>) -> bool {
-        let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
             return false;
         };
-        // Also a cue inside a group: the groups around it open.
-        let tree = show.tree();
-        let mut selection = self.selection.clone();
-        let Some((action, id)) = selection.goto(number, &tree, mode, self.state.playhead) else {
+        let Some(id) = numbered(number, &show.tree()) else {
             return false;
         };
-        self.selection = selection;
-        self.board = None;
-        // Following the selection, the playhead goes to the group that holds the cue.
         let top = show.top_of(id).unwrap_or(id);
-        let stands = show.cue(top).is_some_and(jq_show::Cue::is_playable);
-        match action {
-            // Where the playhead cannot stand, only the selection goes.
-            Some(Action::SetPlayhead(_)) if !stands => {
-                self.open_around(id, cx);
-                self.select(Some(id), cx);
-            }
-            Some(Action::SetPlayhead(_)) => self.act(Action::SetPlayhead(top)),
-            other => self.send_action(other),
+        let list = show.cues();
+        let stands = show
+            .position(top)
+            .and_then(|at| list.iter().skip(at).find(|cue| cue.is_playable()))
+            .map(|cue| cue.id);
+        self.act(Action::SetPlayhead(top));
+        if selection_follows(self.selection_mode()) {
+            // Here too, as the playhead may be there already and only the selection elsewhere.
+            self.board = None;
+            self.selection.select(stands, SelectionMode::Separate, None);
         }
-        if !selection_follows(mode) {
-            self.open_around(id, cx);
-        }
-        cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
+        cx.emit(StoreEvent::Reveal(stands.unwrap_or(top), Scroll::Instant));
         cx.notify();
         true
     }
