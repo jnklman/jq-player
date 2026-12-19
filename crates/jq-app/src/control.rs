@@ -6,7 +6,7 @@ use jq_show::{
     PreviousKeyword, Show, StartStopAction, StopwatchAction, Targets, VolumeAction,
 };
 
-use crate::cue::{rate_label, transpose_label};
+use crate::cue::{rate_label, rate_step_label, transpose_label};
 use crate::format::{db, secs, time};
 
 use crate::i18n::t;
@@ -367,18 +367,32 @@ pub fn control_status(show: &ShowModel, cue: &Cue, target_missing: bool) -> Opti
                     t!("control.to_level_in", level = db(control.volume_db), time = secs(duration))
                 }
                 (VolumeAction::FadeTo, None) => t!("control.to_level", level = db(control.volume_db)),
+                (VolumeAction::FadeBy, duration) => {
+                    let step = t!("control.by", step = db(Some(control.volume_db.unwrap_or(0.0))));
+                    format!("{step}{}", within(duration.unwrap_or(0.0)))
+                }
             };
             (&control.targets, Some(info))
         }
         CueKind::Pan(control) => {
-            (&control.targets, Some(format!("{}{}", pan_label(control.pan), within(control.duration))))
+            let what = match (control.relative, control.pan.abs() < 0.005) {
+                (false, _) => pan_label(control.pan),
+                (true, true) => t!("control.no_change"),
+                (true, false) => t!("control.by", step = pan_label(control.pan)),
+            };
+            (&control.targets, Some(format!("{what}{}", within(control.duration))))
         }
         CueKind::Rate(control) => {
-            let parts: Vec<String> = [control.rate.map(rate_label), control.transpose.map(transpose_label)]
+            let rate = if control.relative { rate_step_label } else { rate_label };
+            let parts: Vec<String> = [control.rate.map(rate), control.transpose.map(transpose_label)]
                 .into_iter()
                 .flatten()
                 .collect();
-            let what = if parts.is_empty() { t!("control.no_change") } else { parts.join(", ") };
+            let what = match (parts.is_empty(), control.relative) {
+                (true, _) => t!("control.no_change"),
+                (false, false) => parts.join(", "),
+                (false, true) => t!("control.by", step = parts.join(", ")),
+            };
             (&control.targets, Some(format!("{what}{}", within(control.duration))))
         }
         CueKind::Position(control) => (&control.targets, Some(position_info(control.to))),
@@ -532,6 +546,32 @@ mod tests {
         let status = control_status(&show, &cues[2], false).unwrap();
         assert!(status.info.unwrap().contains("dB") && !status.bad);
         assert!(control_status(&show, &cues[2], true).unwrap().bad, "its target is gone");
+    }
+
+    #[test]
+    fn steps_are_told_from_values() {
+        let info = |fields: serde_json::Value| {
+            let cue = cue("2", "", serde_json::from_value(fields).unwrap());
+            control_status(&model(vec![cue.clone()]), &cue, false).unwrap().info.unwrap()
+        };
+        let by = |step: String| t!("control.by", step = step);
+        let volume = |step: f64, duration: f64| {
+            let fields = serde_json::json!({ "type": "volume", "targets": "all", "action": "fade_by",
+                "volume_db": step, "duration": duration });
+            info(fields)
+        };
+        assert_eq!(volume(3.0, 0.0), by(db(Some(3.0))));
+        assert_eq!(
+            volume(-3.0, 2.0),
+            format!("{} {}", by(db(Some(-3.0))), t!("control.in", time = secs(2.0)))
+        );
+        let pan = |pan: f64| {
+            info(serde_json::json!({ "type": "pan", "targets": "all", "pan": pan, "relative": true }))
+        };
+        assert_eq!(pan(-0.1), by("L 10 %".into()));
+        assert_eq!(pan(0.0), t!("control.no_change"));
+        let rate = serde_json::json!({ "type": "rate", "targets": "all", "rate": -5.0, "relative": true });
+        assert_eq!(info(rate), by("\u{2212}5 %".into()));
     }
 
     /// A start cue can only start the previous cue or chosen cues; a stop cue also stops all or those on an output.

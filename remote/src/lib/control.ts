@@ -4,7 +4,7 @@
 import type { ControlCue, ControlKind, Cue, PositionTo, Show, StopwatchCue, Targets } from './api';
 import { fmtDb, fmtSecs, fmtTime } from './format';
 import { labels, t, type TextKey } from './i18n/index.svelte';
-import { rateLabel, transposeLabel } from './speed';
+import { rateLabel, rateStepLabel, transposeLabel } from './speed';
 
 export type AnyControl = ControlCue | StopwatchCue;
 
@@ -138,6 +138,8 @@ export function controlStatus(
   }
   const target = targetsText(cue.targets, previous, all, show);
   const bad = ('bad' in target && target.bad) || targetMissing;
+  const within = (duration: number | null) =>
+    duration != null && duration > 0 ? ` ${t('control.in', { time: fmtSecs(duration) })}` : '';
   const info = (() => {
     switch (cue.type) {
       case 'start_stop':
@@ -150,18 +152,24 @@ export function controlStatus(
             ? t('control.fade_out_in', { time: fmtSecs(cue.duration) })
             : t('control.target_fade');
         }
+        if (cue.action === 'fade_by') {
+          return `${t('control.by', { step: fmtDb(cue.volume_db ?? 0) })}${within(cue.duration)}`;
+        }
         return cue.duration != null
           ? t('control.to_level_in', { level: fmtDb(cue.volume_db), time: fmtSecs(cue.duration) })
           : t('control.to_level', { level: fmtDb(cue.volume_db) });
-      case 'pan':
-        return `${panLabel(cue.pan)}${cue.duration > 0 ? ` ${t('control.in', { time: fmtSecs(cue.duration) })}` : ''}`;
+      case 'pan': {
+        const step = Math.abs(cue.pan) < 0.005 ? t('control.no_change') : t('control.by', { step: panLabel(cue.pan) });
+        return `${cue.relative ? step : panLabel(cue.pan)}${within(cue.duration)}`;
+      }
       case 'rate': {
         const parts = [
-          cue.rate != null ? rateLabel(cue.rate) : null,
+          cue.rate != null ? (cue.relative ? rateStepLabel : rateLabel)(cue.rate) : null,
           cue.transpose != null ? transposeLabel(cue.transpose) : null,
         ].filter((part) => part !== null);
-        const what = parts.length > 0 ? parts.join(', ') : t('control.no_change');
-        return `${what}${cue.duration > 0 ? ` ${t('control.in', { time: fmtSecs(cue.duration) })}` : ''}`;
+        const values = parts.join(', ');
+        const what = !values ? t('control.no_change') : cue.relative ? t('control.by', { step: values }) : values;
+        return `${what}${within(cue.duration)}`;
       }
       case 'position':
         return positionInfo(cue.to);

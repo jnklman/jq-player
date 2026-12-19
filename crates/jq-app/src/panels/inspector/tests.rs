@@ -528,6 +528,39 @@ fn the_pan_slider_sends_where_it_is_let_go(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A cue that goes by a step has a step instead of the target level, the pan slider or the rate's range.
+#[gpui_kit::test]
+fn a_step_has_fields_of_its_own(cx: &mut TestAppContext) {
+    let volume = |action: &str| {
+        let fields =
+            serde_json::json!({ "type": "volume", "targets": "all", "action": action, "volume_db": 3.0 });
+        cue_of("1", fields)
+    };
+    let pan = |relative: bool| {
+        cue_of("2", serde_json::json!({ "type": "pan", "targets": "all", "pan": 0.1, "relative": relative }))
+    };
+    let cues = vec![volume("fade_to"), volume("fade_by"), pan(false), pan(true)];
+    let ids: Vec<_> = cues.iter().map(|cue| cue.id).collect();
+    let (window, store, _rx) = harness(cues, |_| {}, cx);
+    let shown = |ids: &[CueId], cx: &mut TestAppContext| {
+        select(&store, ids, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("select-action").is_some());
+            let has = |label: String| window.try_find(row(label)).is_some();
+            (has(t!("effect.target_level")), has(t!("effect.step")), window.try_find("slider").is_some())
+        })
+        .unwrap()
+    };
+    assert_eq!(shown(&ids[..1], cx), (true, false, false));
+    assert_eq!(shown(&ids[1..2], cx), (false, true, false));
+    assert_eq!(shown(&ids[..2], cx), (false, false, false), "a level and a step are not the same");
+    assert_eq!(shown(&ids[2..3], cx), (false, false, true));
+    assert_eq!(shown(&ids[3..], cx), (false, true, false));
+    assert_eq!(shown(&ids[2..], cx), (false, false, false));
+}
+
 #[gpui_kit::test]
 fn a_goto_starts_its_target_when_told(cx: &mut TestAppContext) {
     let goto = cue_of("2", serde_json::json!({ "type": "goto" }));

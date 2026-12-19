@@ -24,7 +24,7 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 ///   still 1, in 0.4 to 0.6), a next cue some time after the end.
 /// - 3: cues kept loaded, the soundboard.
 /// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue; disarmed
-///   and flagged cues.
+///   and flagged cues; volume, pan and rate cues that change by a step.
 fn needed_version(show: &Show) -> u32 {
     let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
     let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
@@ -32,7 +32,8 @@ fn needed_version(show: &Show) -> u32 {
         crate::ButtonContent::Action(own) => own.action.since_version_4(),
         _ => false,
     };
-    if buttons().any(newer_action) || show.all().iter().any(|cue| cue.disarmed || cue.flag.is_some()) {
+    let newer_cue = |cue: &Cue| cue.disarmed || cue.flag.is_some() || cue.kind.is_step();
+    if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
         4
     } else if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
         3
@@ -152,6 +153,8 @@ impl Cue {
         match &mut self.kind {
             CueKind::Sound(s) => vec![(id, &mut s.volume_db)],
             CueKind::Playlist(p) => vec![(id, &mut p.volume_db)],
+            // A step is no level.
+            CueKind::Volume(f) if f.action == VolumeAction::FadeBy => Vec::new(),
             CueKind::Volume(f) => f.volume_db.as_mut().map(|db| (id, db)).into_iter().collect(),
             CueKind::Group(g) => g.cues.iter_mut().flat_map(Cue::levels_mut).collect(),
             _ => Vec::new(),
@@ -1203,6 +1206,16 @@ impl CueKind {
         }
     }
 
+    /// Whether it changes its targets by a step from where they are, not to a value.
+    pub fn is_step(&self) -> bool {
+        match self {
+            CueKind::Volume(c) => c.action == VolumeAction::FadeBy,
+            CueKind::Pan(c) => c.relative,
+            CueKind::Rate(c) => c.relative,
+            _ => false,
+        }
+    }
+
     /// A control cue of `kind` with the defaults for a new one.
     pub fn control(kind: ControlKind, targets: Targets) -> Self {
         match kind {
@@ -1217,13 +1230,18 @@ impl CueKind {
                 duration: None,
                 curve: FadeCurve::default(),
             }),
-            ControlKind::Pan => {
-                CueKind::Pan(PanCue { targets, pan: 0.0, duration: 0.0, curve: PanCurve::default() })
-            }
+            ControlKind::Pan => CueKind::Pan(PanCue {
+                targets,
+                pan: 0.0,
+                relative: false,
+                duration: 0.0,
+                curve: PanCurve::default(),
+            }),
             ControlKind::Rate => CueKind::Rate(RateCue {
                 targets,
                 rate: Some(default_rate()),
                 transpose: None,
+                relative: false,
                 duration: 0.0,
                 curve: PanCurve::default(),
             }),
@@ -1490,12 +1508,13 @@ impl<'de> Deserialize<'de> for LoopMode {
     }
 }
 
-/// Fades its targets to a level, or out and stops them.
+/// Fades its targets to a level, by a step, or out and stops them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeCue {
     pub targets: Targets,
     pub action: VolumeAction,
-    /// Target level for [`VolumeAction::FadeTo`].
+    /// Target level for [`VolumeAction::FadeTo`] (`None`: silence), or the step for [`VolumeAction::FadeBy`]
+    /// (`None`: 0).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub volume_db: Option<f64>,
     /// Overrides the target cue's own fade time; `None` uses it.
@@ -1503,6 +1522,21 @@ pub struct VolumeCue {
     pub duration: Option<f64>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub curve: FadeCurve,
+}
+
+impl VolumeCue {
+    /// Changes what it does. A level is no step, so neither is taken for the other; a step is done at once unless it
+    /// has a time, so that it can be repeated quickly.
+    pub fn set_action(&mut self, action: VolumeAction) {
+        let by = |action| action == VolumeAction::FadeBy;
+        if by(action) != by(self.action) {
+            self.volume_db = by(action).then_some(0.0);
+            if by(action) {
+                self.duration = self.duration.or(Some(0.0));
+            }
+        }
+        self.action = action;
+    }
 }
 
 /// What a control cue acts on: `"previous"`, `"all"`, `["<cue id>", …]` or
@@ -1536,6 +1570,8 @@ pub enum AllKeyword {
 #[serde(rename_all = "snake_case")]
 pub enum VolumeAction {
     FadeTo,
+    /// By so many dB from the level each target has, within the show's limits (show file version 4).
+    FadeBy,
     FadeStop,
 }
 
@@ -1591,11 +1627,23 @@ pub struct PanCue {
     /// -1 (left) … +1 (right).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub pan: f64,
+    /// `pan` is a step from where each target is (show file version 4).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub relative: bool,
     /// Seconds; 0 = at once (with a short smoothing).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: f64,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub curve: PanCurve,
+}
+
+impl PanCue {
+    /// Makes it a step or a value; what it was is taken for neither.
+    pub fn set_relative(&mut self, relative: bool) {
+        if relative != self.relative {
+            (self.relative, self.pan) = (relative, 0.0);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1617,11 +1665,25 @@ pub struct RateCue {
     /// Semitones; `None` leaves the transposition as it is.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub transpose: Option<f64>,
+    /// `rate` (then in points) and `transpose` are steps from where each target is (show file version 4).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub relative: bool,
     /// Seconds; 0 = at once (with a short smoothing).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: f64,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub curve: PanCurve,
+}
+
+impl RateCue {
+    /// Makes it a step or a value: what it changes stays, but starts at no change.
+    pub fn set_relative(&mut self, relative: bool) {
+        if relative != self.relative {
+            self.relative = relative;
+            self.rate = self.rate.map(|_| if relative { 0.0 } else { default_rate() });
+            self.transpose = self.transpose.map(|_| 0.0);
+        }
+    }
 }
 
 /// Jumps within running sound cues (a playlist: within its current item,
@@ -1867,6 +1929,8 @@ pub enum MscCommand {
 /// Lowest and highest rate a cue plays at, percent.
 pub const RATE_MIN: f64 = 50.0;
 pub const RATE_MAX: f64 = 150.0;
+/// The largest step of a rate, points: from one end of the range to the other.
+pub const RATE_STEP_MAX: f64 = RATE_MAX - RATE_MIN;
 /// Largest transposition up or down, semitones.
 pub const TRANSPOSE_MAX: f64 = 12.0;
 
@@ -2196,6 +2260,37 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_not_taken_for_a_step() {
+        let previous = || Targets::Previous(PreviousKeyword::Previous);
+        let CueKind::Volume(mut volume) = CueKind::control(ControlKind::Volume, previous()) else { panic!() };
+        volume.set_action(VolumeAction::FadeTo);
+        assert_eq!((volume.volume_db, volume.duration), (None, None));
+        volume.volume_db = Some(-10.0);
+        volume.set_action(VolumeAction::FadeBy);
+        assert_eq!((volume.volume_db, volume.duration), (Some(0.0), Some(0.0)));
+        (volume.volume_db, volume.duration) = (Some(3.0), Some(2.0));
+        volume.set_action(VolumeAction::FadeBy);
+        assert_eq!(volume.volume_db, Some(3.0), "the same again changes nothing");
+        // A step above the maximum level is no level to be lowered.
+        let mut cue = Cue::new(CueKind::Volume(VolumeCue { volume_db: Some(9.0), ..volume.clone() }));
+        cue.cap_changed_levels(None, 6.0);
+        assert!(cue.kind.is_step() && cue.levels().is_empty());
+        assert!(matches!(&cue.kind, CueKind::Volume(v) if v.volume_db == Some(9.0)));
+        volume.set_action(VolumeAction::FadeStop);
+        assert_eq!((volume.volume_db, volume.duration), (None, Some(2.0)));
+
+        let CueKind::Rate(mut rate) = CueKind::control(ControlKind::Rate, previous()) else { panic!() };
+        rate.set_relative(true);
+        assert_eq!((rate.rate, rate.transpose), (Some(0.0), None));
+        rate.set_relative(false);
+        assert_eq!((rate.rate, rate.transpose), (Some(100.0), None));
+        let CueKind::Pan(mut pan) = CueKind::control(ControlKind::Pan, previous()) else { panic!() };
+        pan.pan = 1.0;
+        pan.set_relative(true);
+        assert_eq!((pan.relative, pan.pan), (true, 0.0));
+    }
+
+    #[test]
     fn converting_a_control_cue_keeps_targets_duration_and_curve() {
         let id = CueId::new();
         let volume = CueKind::Volume(VolumeCue {
@@ -2210,6 +2305,7 @@ mod tests {
         let Some(CueKind::Reset(r)) = CueKind::Pan(PanCue {
             targets: Targets::All(AllKeyword::All),
             pan: 1.0,
+            relative: false,
             duration: 2.0,
             curve: PanCurve::SCurve,
         })
@@ -2292,6 +2388,7 @@ mod tests {
         let pan = CueKind::Pan(PanCue {
             targets: Targets::All(AllKeyword::All),
             pan: 0.5,
+            relative: false,
             duration: 3.0,
             curve: PanCurve::Linear,
         });

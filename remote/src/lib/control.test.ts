@@ -68,6 +68,13 @@ describe('controlStatus', () => {
     expect(status(control('x', 'pan')).info).toBe('Center');
     expect(status(control('x', 'rate', { rate: 80, transpose: 2, duration: 1 })).info).toBe('80 %, +2 st in 1.0 s');
     expect(status(control('x', 'rate', { rate: null })).info).toBe('no change');
+    const by = { action: 'fade_by', volume_db: 3 };
+    expect(status(control('x', 'volume', { ...by, duration: 0 })).info).toBe('by +3.0 dB');
+    expect(status(control('x', 'volume', { ...by, duration: 2 })).info).toBe('by +3.0 dB in 2.0 s');
+    expect(status(control('x', 'pan', { pan: -0.1, relative: true })).info).toBe('by L 10 %');
+    expect(status(control('x', 'pan', { relative: true })).info).toBe('no change');
+    const slower = { rate: -5, transpose: 1, relative: true };
+    expect(status(control('x', 'rate', slower)).info).toBe('by −5 %, +1 st');
     expect(status(control('x', 'position')).info).toBe('to 0.0 s');
     expect(status(control('x', 'position', { to: { to: 'relative', secs: -5 } })).info).toBe('−5.0 s');
     expect(status(control('x', 'position', { to: { to: 'relative', secs: 5 } })).info).toBe('+5.0 s');

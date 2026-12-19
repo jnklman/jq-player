@@ -51,6 +51,7 @@ pub fn notice_text(notice: &Notice) -> String {
             let what = match ignores {
                 FadingIgnores::Reset => t!("notice.ignores.reset"),
                 FadingIgnores::FadeToLevel => t!("notice.ignores.fade_to_level"),
+                FadingIgnores::FadeByStep => t!("notice.ignores.fade_by_step"),
             };
             t!("notice.fading_no_effect", cue = cue_name(cue), what = what)
         }

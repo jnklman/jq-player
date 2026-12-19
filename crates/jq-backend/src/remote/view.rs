@@ -208,12 +208,14 @@ enum Kind<'a> {
     Pan {
         targets: &'a Targets,
         pan: f64,
+        relative: bool,
         duration: f64,
     },
     Rate {
         targets: &'a Targets,
         rate: Option<f64>,
         transpose: Option<f64>,
+        relative: bool,
         duration: f64,
     },
     Position {
@@ -412,11 +414,17 @@ impl<'a> Kind<'a> {
                 volume_db: cue.volume_db,
                 duration: cue.duration,
             },
-            CueKind::Pan(cue) => Self::Pan { targets: &cue.targets, pan: cue.pan, duration: cue.duration },
+            CueKind::Pan(cue) => Self::Pan {
+                targets: &cue.targets,
+                pan: cue.pan,
+                relative: cue.relative,
+                duration: cue.duration,
+            },
             CueKind::Rate(cue) => Self::Rate {
                 targets: &cue.targets,
                 rate: cue.rate,
                 transpose: cue.transpose,
+                relative: cue.relative,
                 duration: cue.duration,
             },
             CueKind::Position(cue) => Self::Position { targets: &cue.targets, to: &cue.to },

@@ -305,6 +305,17 @@ pub fn rate_label(rate: f64) -> String {
     format!("{} %", number((rate * 10.0).round() / 10.0, None))
 }
 
+/// A step of the rate: "+5 %", "−2,5 %", "±0 %".
+pub fn rate_step_label(points: f64) -> String {
+    let rounded = (points * 10.0).round() / 10.0;
+    let sign = match rounded {
+        0.0 => "±",
+        up if up > 0.0 => "+",
+        _ => "\u{2212}",
+    };
+    format!("{sign}{}", rate_label(rounded.abs()))
+}
+
 /// "+3 st", "−1,5 st", "±0 st".
 pub fn transpose_label(semitones: f64) -> String {
     let rounded = (semitones * 100.0).round() / 100.0;

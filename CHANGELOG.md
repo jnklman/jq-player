@@ -76,8 +76,12 @@ different in the app, not how the code changed). The Release workflow turns
 - Start points for rehearsals: a soundboard button can load a cue of the list at a time, as "Load at a time" does,
   either held paused until the next GO or playing from there at once. Choose "Load a cue at a time" as a button's action and set the cue and the time in the
   inspector. It works from the web remote too.
-- A show with one of these new soundboard buttons, or with a disarmed or flagged cue, needs this version of jQ Player to
-  open.
+- Volume, pan and rate cues can change by a step: 3 dB louder, 10 % to the left, 5 % slower, two semitones up, always
+  from where each target is at that moment. Choose "Change level by a step" or "Change by a step" as the cue's action.
+  On a soundboard button such a cue makes a "louder" or "quieter" button that can be pressed again and again, also from
+  the web remote. In the command line: `cue 5 set action fade-by and volume by 3`.
+- A show with one of these new soundboard buttons, with a disarmed or flagged cue, or with a cue that changes by a step
+  needs this version of jQ Player to open.
 - Web remote: "GO from here" on a picked cue puts the playhead on it and GOes. A device's keys can also take back a GO,
   reset, and move the playhead by scenes or to the running cue.
 - The cue list has a context menu in show mode too (right click, Menu key or Shift+F10), with "Show waveform …", "Load

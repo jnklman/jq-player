@@ -42,6 +42,7 @@ pub enum DeviceRole {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadingIgnores {
     FadeToLevel,
+    FadeByStep,
     Reset,
 }
 

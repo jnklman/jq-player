@@ -67,7 +67,7 @@ in English and German.
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
 | **Group** | Nested cues, all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
-| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, or bring them back. |
+| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
@@ -180,7 +180,8 @@ cues.
     `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`, `gap`, `shuffle`,
     `second-trigger`, `release-trigger`, `keep-loaded`, `others`, `others-fade`, `others-reduction`, `others-scope`
-  - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action`, `duration`, `jump to 1:30`,
+  - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action` (volume:
+    `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
     `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`
   - others: `group-mode all|sequence`, `device "Desk"`, `messages "/light/go 1" + "/haze 0.5"`, for MIDI
     `messages "note 1 60 127" + "msc go 12"`

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{
-    Cue, CueKind, ExitLoop, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, StartStopAction,
-    TRANSPOSE_MAX, Targets, VolumeAction,
+    Cue, CueKind, ExitLoop, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX,
+    StartStopAction, TRANSPOSE_MAX, Targets, VolumeAction,
 };
 
 use super::edit::{CueEdit, patch};
@@ -19,7 +19,7 @@ use crate::i18n::t;
 use crate::input::clamp;
 use crate::options::{
     curve_choices, devamp_mode_choices, exit_level_choices, group_mode_choices, pause_action_choices,
-    volume_action_choices,
+    relative_choices, volume_action_choices,
 };
 use crate::theme::space;
 use crate::widgets::{NumberSpec, SliderField, SliderSpec, Toggle, hint, select};
@@ -244,7 +244,8 @@ fn lift<T>(value: super::edit::Shared<Option<T>>) -> super::edit::Shared<T> {
     }
 }
 
-/// Action, target level (all "fade to"), duration (empty: the targets' own fade time) and curve of fade cues.
+/// Action, target level (all "fade to") or step (all "by a step"), duration (empty: the targets' own fade time) and
+/// curve of fade cues.
 fn volume_rows(
     edit: &CueEdit,
     rows: &Rows,
@@ -258,10 +259,7 @@ fn volume_rows(
         _ => None,
     };
     let action = edit.value(|cue| volume(cue).map(|control| control.action));
-    let all_fade_to = edit
-        .cues()
-        .iter()
-        .all(|cue| volume(cue).is_some_and(|control| control.action == VolumeAction::FadeTo));
+    let shared_action = lift(action.clone()).shown();
     let mut found = vec![select_row(
         rows,
         "action",
@@ -270,16 +268,17 @@ fn volume_rows(
         lift(action),
         setter.write(|cue, action| {
             if let CueKind::Volume(control) = &mut cue.kind {
-                control.action = *action;
+                control.set_action(*action);
             }
         }),
     )];
-    if all_fade_to {
-        let target = NumberRow {
-            unit: Some("dB".into()),
-            step: 0.5,
-            ..NumberRow::new("volume_db", t!("effect.target_level"))
-        };
+    let level = match shared_action {
+        Some(VolumeAction::FadeTo) => Some(("volume_db", t!("effect.target_level"))),
+        Some(VolumeAction::FadeBy) => Some(("volume_step", t!("effect.step"))),
+        _ => None,
+    };
+    if let Some((key, label)) = level {
+        let target = NumberRow { unit: Some("dB".into()), step: 0.5, ..NumberRow::new(key, label) };
         let value = edit.value(|cue| volume(cue).and_then(|control| control.volume_db));
         let row = number_row(
             rows,
@@ -325,8 +324,8 @@ fn volume_rows(
     found
 }
 
-/// The pan of one cue as a slider (heard live while dragged), of several as a number; duration and
-/// curve.
+/// Whether it goes to a value or by a step; the pan of one cue as a slider, of several as a number, or the step in
+/// percent; duration and curve.
 fn pan_rows(
     edit: &CueEdit,
     rows: &Rows,
@@ -336,7 +335,7 @@ fn pan_rows(
 ) -> Vec<FieldRow> {
     let setter = &rows.setter;
     let read = |cue: &Cue| match &cue.kind {
-        CueKind::Pan(control) => Some((control.pan, control.duration, control.curve)),
+        CueKind::Pan(control) => Some(control.clone()),
         _ => None,
     };
     let write_pan = |pan: f64| {
@@ -346,8 +345,48 @@ fn pan_rows(
             }
         })
     };
-    let pan_row = match edit.single().and_then(read) {
-        Some((pan, _, _)) => {
+    let relative = lift(edit.value(|cue| read(cue).map(|control| control.relative)));
+    let action = select_row(
+        rows,
+        "action",
+        t!("field.action"),
+        relative_choices(),
+        relative.clone(),
+        setter.write(|cue, relative| {
+            if let CueKind::Pan(control) = &mut cue.kind {
+                control.set_relative(*relative);
+            }
+        }),
+    );
+    let pan_row = match (relative.shown(), edit.single().and_then(read)) {
+        (None, _) => None,
+        (Some(true), _) => {
+            let row = NumberRow {
+                unit: Some("%".into()),
+                step: 1.0,
+                min: Some(-100.0),
+                max: Some(100.0),
+                ..NumberRow::new("pan_step", t!("effect.step"))
+            };
+            // Without the noise of the fraction it is kept as.
+            let percent = |pan: f64| (pan * 10_000.0).round() / 100.0;
+            let value = edit.value(|cue| read(cue).map(|control| percent(control.pan)));
+            let row = number_row(
+                rows,
+                row,
+                value,
+                |cue, step| {
+                    if let (CueKind::Pan(control), Some(step)) = (&mut cue.kind, step) {
+                        control.pan = step / 100.0;
+                    }
+                },
+                window,
+                cx,
+            );
+            Some(row.child(hint(t!("effect.negative_left"))))
+        }
+        (Some(false), Some(control)) => {
+            let pan = control.pan;
             let label: SharedString = t!("control.pan").into();
             let slider = pan_slider(label.clone(), window, cx);
             let (commit, typed) = (setter.clone(), setter.clone());
@@ -359,13 +398,13 @@ fn pan_rows(
                 slider.format(pan_label);
                 slider.show(pan, pan, rows.locked, window, cx);
             });
-            FieldRow::new(label).child(slider)
+            Some(FieldRow::new(label).child(slider))
         }
-        None => {
+        (Some(false), None) => {
             let row =
                 NumberRow { min: Some(-1.0), max: Some(1.0), ..NumberRow::new("pan", t!("control.pan")) };
-            let value = edit.value(|cue| read(cue).map(|(pan, _, _)| pan));
-            number_row(
+            let value = edit.value(|cue| read(cue).map(|control| control.pan));
+            Some(number_row(
                 rows,
                 row,
                 value,
@@ -376,10 +415,10 @@ fn pan_rows(
                 },
                 window,
                 cx,
-            )
+            ))
         }
     };
-    let value = edit.value(|cue| read(cue).map(|(_, duration, _)| duration));
+    let value = edit.value(|cue| read(cue).map(|control| control.duration));
     let duration = number_row(
         rows,
         duration,
@@ -392,7 +431,7 @@ fn pan_rows(
         window,
         cx,
     );
-    let curve = edit.value(|cue| read(cue).map(|(_, _, curve)| curve));
+    let curve = edit.value(|cue| read(cue).map(|control| control.curve));
     let curve = select_row(
         rows,
         "curve",
@@ -405,7 +444,7 @@ fn pan_rows(
             }
         }),
     );
-    vec![pan_row, duration, curve]
+    [Some(action), pan_row.map(FieldRow::sub), Some(duration), Some(curve)].into_iter().flatten().collect()
 }
 
 /// The pan slider (−1 … +1 in hundredths, back to the middle on a double click), kept with the element tree.
@@ -420,7 +459,8 @@ fn pan_slider(label: SharedString, window: &mut Window, cx: &mut App) -> Entity<
     slider
 }
 
-/// Rate and transposition (empty: unchanged), duration, curve and the hint of rate cues.
+/// Whether they go to values or by steps, rate and transposition (empty: unchanged), duration, curve and the
+/// hint of rate cues.
 fn rate_rows(
     edit: &CueEdit,
     rows: &Rows,
@@ -432,14 +472,32 @@ fn rate_rows(
         CueKind::Rate(control) => Some(control.clone()),
         _ => None,
     };
+    let relative = lift(edit.value(|cue| read(cue).map(|control| control.relative)));
+    let action = select_row(
+        rows,
+        "action",
+        t!("field.action"),
+        relative_choices(),
+        relative.clone(),
+        rows.setter.write(|cue, relative| {
+            if let CueKind::Rate(control) = &mut cue.kind {
+                control.set_relative(*relative);
+            }
+        }),
+    );
+    let relative = relative.shown();
+    let (key, min, max) = match relative {
+        Some(true) => ("rate_step", -RATE_STEP_MAX, RATE_STEP_MAX),
+        _ => ("rate", RATE_MIN, RATE_MAX),
+    };
     let rate = NumberRow {
         unit: Some("%".into()),
         step: 1.0,
-        min: Some(RATE_MIN),
-        max: Some(RATE_MAX),
+        min: Some(min),
+        max: Some(max),
         optional: true,
         placeholder: t!("effect.unchanged").into(),
-        ..NumberRow::new("rate", t!("control.rate"))
+        ..NumberRow::new(key, t!("control.rate"))
     };
     let rate = number_row(
         rows,
@@ -498,7 +556,10 @@ fn rate_rows(
             }
         }),
     );
-    vec![rate, transpose, duration, curve, FieldRow::bare().child(hint(t!("effect.rate_hint")))]
+    let hint = FieldRow::bare().child(hint(t!("effect.rate_hint")));
+    // Where some go by a step and some do not, the same number would mean two things.
+    let values = relative.map(|_| [rate.sub(), transpose.sub()]);
+    std::iter::once(action).chain(values.into_iter().flatten()).chain([duration, curve, hint]).collect()
 }
 
 /// Where one position cue jumps, its seconds or mark, and the crossfade.

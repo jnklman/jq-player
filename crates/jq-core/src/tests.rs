@@ -4373,7 +4373,7 @@ fn pause_cue(number: &str, targets: Targets, action: PauseAction) -> Cue {
 }
 
 fn pan_cue(number: &str, targets: Targets, pan: f64, duration: f64) -> Cue {
-    control(number, CueKind::Pan(PanCue { targets, pan, duration, curve: PanCurve::Linear }))
+    control(number, CueKind::Pan(PanCue { targets, pan, relative: false, duration, curve: PanCurve::Linear }))
 }
 
 fn position_cue(number: &str, target: CueId, to: PositionTo) -> Cue {
@@ -4970,6 +4970,47 @@ fn remote_volume_can_be_relative_to_the_current_level() {
     assert!((level_db(&rig) + 16.0).abs() < 0.1, "{}", level_db(&rig));
 }
 
+/// Volume, pan and rate cues that go by a step: from where each target is, within its range, again each time.
+#[test]
+fn step_cues_change_by_a_step_each_time() {
+    let target = sound("1", "len10000.wav");
+    let hit = || Targets::Cues(vec![target.id]);
+    let mut volume = fade("2", hit(), VolumeAction::FadeBy, Some(0.0));
+    let mut pan = pan_cue("3", hit(), 0.25, 0.0);
+    let mut rate = rate_cue("4", hit(), Some(-10.0), Some(5.0), 0.0);
+    if let CueKind::Volume(c) = &mut volume.kind {
+        c.volume_db = Some(-6.0);
+    }
+    if let CueKind::Pan(c) = &mut pan.kind {
+        c.relative = true;
+    }
+    if let CueKind::Rate(c) = &mut rate.kind {
+        c.relative = true;
+    }
+    let steps = [volume.id, pan.id, rate.id];
+    let mut rig = Rig::new(vec![target.clone(), volume, pan, rate]);
+    rig.act(Action::Go);
+    rig.run(20);
+    for times in 1..=3 {
+        steps.iter().for_each(|id| rig.act(Action::StartCue(*id)));
+        rig.run(500);
+        let times = f64::from(times);
+        let a = active_state(&rig, "1").unwrap();
+        assert!((f64::from(a.level_db) + 6.0 * times).abs() < 0.1, "{a:?}");
+        assert!((f64::from(a.pan) - 0.25 * times).abs() < 0.01, "{a:?}");
+        assert!((f64::from(a.rate) - (100.0 - 10.0 * times)).abs() < 0.1, "{a:?}");
+        assert!((f64::from(a.transpose) - (5.0 * times).min(12.0)).abs() < 0.01, "{a:?}");
+    }
+    // Fading out to a stop it is left alone.
+    rig.runner.take_notices();
+    rig.act(Action::FadeCue(target.id));
+    rig.act(Action::StartCue(steps[0]));
+    assert_eq!(
+        rig.runner.take_notices(),
+        [Notice::FadingNoEffect { cue: number("1"), ignores: FadingIgnores::FadeByStep }]
+    );
+}
+
 #[test]
 fn step_actions_move_level_pan_and_rate_by_the_settings() {
     let target = sound("1", "len10000.wav");
@@ -5098,7 +5139,9 @@ fn with_speed(mut c: Cue, rate: f64, preserve_pitch: bool, transpose: f64) -> Cu
 }
 
 fn rate_cue(number: &str, targets: Targets, rate: Option<f64>, transpose: Option<f64>, duration: f64) -> Cue {
-    control(number, CueKind::Rate(RateCue { targets, rate, transpose, duration, curve: PanCurve::Linear }))
+    let relative = false;
+    let curve = PanCurve::Linear;
+    control(number, CueKind::Rate(RateCue { targets, rate, transpose, relative, duration, curve }))
 }
 
 #[test]

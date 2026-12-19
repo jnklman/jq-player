@@ -8,6 +8,12 @@ export function rateLabel(rate: number): string {
   return `${fmtNumber(Math.round(rate * 10) / 10)} %`;
 }
 
+/** A step of the rate: "+5 %", "−2,5 %", "±0 %". */
+export function rateStepLabel(points: number): string {
+  const rounded = Math.round(points * 10) / 10;
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${rateLabel(Math.abs(rounded))}`;
+}
+
 /** "+3 st", "−1,5 st", "±0 st" (German: HT, for Halbton). */
 export function transposeLabel(semitones: number): string {
   const rounded = Math.round(semitones * 100) / 100;

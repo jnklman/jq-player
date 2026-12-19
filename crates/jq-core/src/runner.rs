@@ -1917,13 +1917,13 @@ impl Runner {
             match &cue.kind {
                 CueKind::Volume(f) => {
                     let hit = self.hit(id, &f.targets);
-                    let (duration, voices) = self.apply_volume(&hit, f, false, Some(id), now, late);
+                    let (duration, voices) = self.apply_volume(&hit, f, Some(id), now, late);
                     self.fading_for(id, now, go, duration, voices);
                 }
                 CueKind::Pan(p) => {
                     let hit = self.hit(id, &p.targets);
                     let d = left(p.duration);
-                    let voices = self.apply_pan(&hit, p.pan, false, secs(d), p.curve);
+                    let voices = self.apply_pan(&hit, p.pan, p.relative, secs(d), p.curve);
                     let duration = self.moving(&voices, d);
                     self.fading_for(
                         id,
@@ -1937,7 +1937,7 @@ impl Runner {
                     let hit = self.hit(id, &r.targets);
                     let d = left(r.duration);
                     let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                    let voices = self.apply_rate(&hit, set, false, secs(d), r.curve);
+                    let voices = self.apply_rate(&hit, set, r.relative, secs(d), r.curve);
                     let duration = self.moving(&voices, d);
                     let voices = voices.into_iter().map(|v| (v, Held::Speed)).collect();
                     self.fading_for(id, now, go, duration, voices);
@@ -2110,12 +2110,12 @@ impl Runner {
             Control::Volume { cue, db, fade, relative } => {
                 let f = VolumeCue {
                     targets: Targets::Cues(vec![cue]),
-                    action: VolumeAction::FadeTo,
+                    action: if relative { VolumeAction::FadeBy } else { VolumeAction::FadeTo },
                     volume_db: Some(db),
                     duration: Some(fade),
                     curve: FadeCurve::default(),
                 };
-                self.apply_volume(&self.cue_hit(cue), &f, relative, None, now, Duration::ZERO);
+                self.apply_volume(&self.cue_hit(cue), &f, None, now, Duration::ZERO);
             }
             Control::Pan { cue, pan, fade, relative } => {
                 self.apply_pan(&self.cue_hit(cue), pan, relative, secs(fade), PanCurve::SCurve);
@@ -3203,13 +3203,13 @@ impl Runner {
             }
             CueKind::Volume(f) => {
                 let hit = self.hit(id, &f.targets);
-                let (duration, voices) = self.apply_volume(&hit, f, false, Some(id), now, Duration::ZERO);
+                let (duration, voices) = self.apply_volume(&hit, f, Some(id), now, Duration::ZERO);
                 self.fading_for(id, now, go, duration, voices);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Pan(p) => {
                 let hit = self.hit(id, &p.targets);
-                let voices = self.apply_pan(&hit, p.pan, false, secs(p.duration), p.curve);
+                let voices = self.apply_pan(&hit, p.pan, p.relative, secs(p.duration), p.curve);
                 let duration = self.moving(&voices, p.duration);
                 self.fading_for(id, now, go, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
@@ -3217,7 +3217,7 @@ impl Runner {
             CueKind::Rate(r) => {
                 let hit = self.hit(id, &r.targets);
                 let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                let voices = self.apply_rate(&hit, set, false, secs(r.duration), r.curve);
+                let voices = self.apply_rate(&hit, set, r.relative, secs(r.duration), r.curve);
                 let duration = self.moving(&voices, r.duration);
                 self.fading_for(
                     id,
@@ -4172,15 +4172,14 @@ impl Runner {
         self.set_paused(ids.as_deref(), pause, now);
     }
 
-    /// Applies a volume cue (`relative`: its level is added to each target's
-    /// current one, between the show's limits) and returns how long it takes and the voices it fades.
+    /// Applies a volume cue (a step is added to each target's current level,
+    /// between the show's limits) and returns how long it takes and the voices it fades.
     /// No running target counts as success. `by`: the cue that does it. `late`: it was due so long ago (see
     /// [`Runner::replay_on_live`]); its fades are shorter by that.
     fn apply_volume(
         &mut self,
         hit: &Hit,
         f: &VolumeCue,
-        relative: bool,
         by: Option<CueId>,
         now: Instant,
         late: Duration,
@@ -4194,7 +4193,8 @@ impl Runner {
             self.stop_pending(hit);
         }
         if !stop {
-            self.warn_stopping(hit, FadingIgnores::FadeToLevel);
+            let by = f.action == VolumeAction::FadeBy;
+            self.warn_stopping(hit, if by { FadingIgnores::FadeByStep } else { FadingIgnores::FadeToLevel });
         }
         let show = &self.show;
         let targets: Vec<(VoiceId, f64, f64, f64, f64, bool)> = self
@@ -4230,12 +4230,15 @@ impl Runner {
             }
             let c = self.curve(f.curve);
             match f.action {
-                VolumeAction::FadeTo => {
-                    let volume = f.volume_db.unwrap_or(f64::NEG_INFINITY);
-                    // From silence, a step up starts at the minimum; below it
-                    // nothing is counted that steps up would have to undo.
-                    let min = self.show.level_limits.min_db;
-                    let volume = if relative { (current.max(min) + volume).max(min) } else { volume };
+                VolumeAction::FadeTo | VolumeAction::FadeBy => {
+                    let volume = if f.action == VolumeAction::FadeBy {
+                        // From silence, a step up starts at the minimum; below it
+                        // nothing is counted that steps up would have to undo.
+                        let min = self.show.level_limits.min_db;
+                        (current.max(min) + f.volume_db.unwrap_or(0.0)).max(min)
+                    } else {
+                        f.volume_db.unwrap_or(f64::NEG_INFINITY)
+                    };
                     let volume = volume.min(self.show.level_limits.max_db);
                     let gain = level_gain(&self.show.level_limits, volume, normalize_db, trim_db);
                     if let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) {

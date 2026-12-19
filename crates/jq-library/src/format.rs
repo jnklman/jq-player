@@ -10,13 +10,14 @@ pub const FORMAT: &str = "jqlibrary";
 /// The file version this program reads. A library is written with the lowest
 /// version that holds all of it ([`needed_version`]), so older programs open
 /// what they know and refuse the rest as too new.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The lowest file version that knows everything `library` uses. Whatever is
 /// added to what a preset's cue can be is added here, under the version
 /// raised for it:
 /// - 2: a next cue some time after the end.
 /// - 3: an effect on the others that reaches only the soundboard.
+/// - 4: volume, pan and rate cues that change by a step.
 pub fn needed_version(library: &Library) -> u32 {
     fn any(cue: &serde_json::Value, test: &dyn Fn(&serde_json::Value) -> bool) -> bool {
         test(cue)
@@ -29,10 +30,16 @@ pub fn needed_version(library: &Library) -> u32 {
         |cue: &serde_json::Value| cue.pointer("/advance/at/at").is_some_and(|at| at == "after_end");
     let version_3 =
         |cue: &serde_json::Value| cue.pointer("/others/scope").is_some_and(|scope| scope == "board");
+    let version_4 = |cue: &serde_json::Value| {
+        cue.get("action").is_some_and(|action| action == "fade_by")
+            || cue.get("relative").is_some_and(|relative| relative != false)
+    };
     let uses = |test: &dyn Fn(&serde_json::Value) -> bool| {
         library.presets.iter().any(|preset| any(&preset.cue, test))
     };
-    if uses(&version_3) {
+    if uses(&version_4) {
+        4
+    } else if uses(&version_3) {
         3
     } else if uses(&version_2) {
         2

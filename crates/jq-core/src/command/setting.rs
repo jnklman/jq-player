@@ -6,8 +6,8 @@ use jq_show::{
     Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
     GroupMode, LevelLimits, LoopLevel, LoopMode, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
     OthersAction, OthersScope, PanCurve, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
-    RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue, StartStopAction,
-    StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue,
+    StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
 };
 use rosc::OscType;
 
@@ -193,8 +193,8 @@ const FIELDS: &[(Field, &str, Kind)] = {
             F::Action,
             "action",
             Kind::Words(&[
-                "fade-out", "fade-to", "start", "stop", "pause", "resume", "toggle", "reset", "restart",
-                "move", "go",
+                "fade-out", "fade-to", "fade-by", "set", "step", "start", "stop", "pause", "resume",
+                "toggle", "reset", "restart", "move", "go",
             ]),
         ),
         (F::Duration, "duration", Kind::Time),
@@ -404,7 +404,13 @@ const PAN_CURVES: Words<PanCurve> = &[("linear", PanCurve::Linear), ("s", PanCur
 const PLAYLIST_LOOPS: Words<bool> = &[("forever", true), ("off", false)];
 const SHUFFLES: Words<Shuffle> =
     &[("off", Shuffle::Off), ("start", Shuffle::PerStart), ("pass", Shuffle::PerPass)];
-const FADES: Words<VolumeAction> = &[("fade-out", VolumeAction::FadeStop), ("fade-to", VolumeAction::FadeTo)];
+const FADES: Words<VolumeAction> = &[
+    ("fade-out", VolumeAction::FadeStop),
+    ("fade-to", VolumeAction::FadeTo),
+    ("fade-by", VolumeAction::FadeBy),
+];
+/// What a pan or rate cue does: whether it goes by a step, or to a value.
+const STEPS: Words<bool> = &[("set", false), ("step", true)];
 const STARTS: Words<StartStopAction> = &[("start", StartStopAction::Start), ("stop", StartStopAction::Stop)];
 const PAUSES: Words<PauseAction> =
     &[("pause", PauseAction::Pause), ("resume", PauseAction::Resume), ("toggle", PauseAction::Toggle)];
@@ -941,7 +947,24 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
 
 fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
     match kind {
-        CueKind::Volume(c) => choice(&mut c.action, FADES, to),
+        CueKind::Volume(c) => {
+            let mut action = c.action;
+            let given = choice(&mut action, FADES, to)?;
+            c.set_action(action);
+            Some(given)
+        }
+        CueKind::Pan(c) => {
+            let mut relative = c.relative;
+            let given = choice(&mut relative, STEPS, to)?;
+            c.set_relative(relative);
+            Some(given)
+        }
+        CueKind::Rate(c) => {
+            let mut relative = c.relative;
+            let given = choice(&mut relative, STEPS, to)?;
+            c.set_relative(relative);
+            Some(given)
+        }
         CueKind::StartStop(c) => {
             let given = choice(&mut c.action, STARTS, to)?;
             if to.is_some()
@@ -1425,6 +1448,22 @@ fn normalized<'a>(offsets: impl Iterator<Item = &'a mut Option<f64>>, to: Option
 fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>) -> Option<Given> {
     use Field as F;
     match (field, &mut *kind) {
+        // A cue that goes by a step: `by` is that step, a value makes it one that goes there.
+        (F::Volume, CueKind::Volume(c)) if by_step(c.action == VolumeAction::FadeBy, to) => {
+            let mut step = c.volume_db.unwrap_or(0.0);
+            let given = own_step(&mut step, (-STEP_DB, STEP_DB), 1.0, to)?;
+            c.volume_db = Some(step);
+            Some(given)
+        }
+        (F::Pan, CueKind::Pan(c)) if by_step(c.relative, to) => {
+            own_step(&mut c.pan, field.range()?, 100.0, to)
+        }
+        (F::Rate, CueKind::Rate(c)) if by_step(c.relative, to) => {
+            own_maybe_step(&mut c.rate, (-RATE_STEP_MAX, RATE_STEP_MAX), to)
+        }
+        (F::Transpose, CueKind::Rate(c)) if by_step(c.relative, to) => {
+            own_maybe_step(&mut c.transpose, field.range()?, to)
+        }
         (F::Volume, CueKind::Volume(c)) => {
             // It has a level only where it fades to one, and no step starts from nothing.
             let now = c.volume_db.filter(|_| c.action == VolumeAction::FadeTo);
@@ -1440,9 +1479,18 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
             }
             Some(given)
         }
-        (F::Pan, CueKind::Pan(c)) => ranged(&mut c.pan, field, to),
-        (F::Rate, CueKind::Rate(c)) => left_alone(&mut c.rate, field, to),
-        (F::Transpose, CueKind::Rate(c)) => left_alone(&mut c.transpose, field, to),
+        (F::Pan, CueKind::Pan(c)) => {
+            c.set_relative(false);
+            ranged(&mut c.pan, field, to)
+        }
+        (F::Rate, CueKind::Rate(c)) => {
+            c.set_relative(false);
+            left_alone(&mut c.rate, field, to)
+        }
+        (F::Transpose, CueKind::Rate(c)) => {
+            c.set_relative(false);
+            left_alone(&mut c.transpose, field, to)
+        }
         (F::StartPoint, CueKind::StartStop(c)) if c.action == StartStopAction::Start => {
             maybe_time(&mut c.from, to)
         }
@@ -1474,6 +1522,35 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         }
         _ => None,
     }
+}
+
+/// The largest step of a volume cue, dB: more than from silence to the loudest there is.
+const STEP_DB: f64 = 124.0;
+
+/// Whether a cue that goes by a step (`relative`) keeps doing so: unless it is given a value.
+fn by_step(relative: bool, to: Option<&Given>) -> bool {
+    relative && !matches!(to, Some(Given::Number(_)))
+}
+
+/// The step a cue changes others by, read or set; `scale` as for [`amount`].
+fn own_step(slot: &mut f64, (min, max): (f64, f64), scale: f64, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Step(step)) => *slot = tidy(step.clamp(min, max) / scale),
+        Some(_) => return None,
+    }
+    Some(Given::Step(tidy(*slot * scale)))
+}
+
+/// The same for a step that may be missing.
+fn own_maybe_step(slot: &mut Option<f64>, range: (f64, f64), to: Option<&Given>) -> Option<Given> {
+    if slot.is_none() && to.is_none() {
+        return Some(Given::Unset);
+    }
+    let mut step = slot.unwrap_or(0.0);
+    let given = own_step(&mut step, range, 1.0, to)?;
+    *slot = Some(step);
+    Some(given)
 }
 
 /// What a rate cue sets others to; it may leave it alone, and no step starts there.

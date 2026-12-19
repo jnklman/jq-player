@@ -108,14 +108,14 @@ export type Targets = CueId[] | 'all' | 'previous' | { output: string };
 export type ControlKind =
   'start_stop' | 'pause' | 'volume' | 'pan' | 'rate' | 'position' | 'exit_loop' | 'reset' | 'stopwatch';
 
-export type VolumeAction = 'fade_to' | 'fade_stop';
+export type VolumeAction = 'fade_to' | 'fade_by' | 'fade_stop';
 
-/** Fades its targets to a level, or out and stops them. */
+/** Fades its targets to a level, by a step, or out and stops them. */
 export interface VolumeFields {
   type: 'volume';
   targets: Targets;
   action: VolumeAction;
-  /** Target level for "fade_to". */
+  /** Target level for "fade_to", the step for "fade_by". */
   volume_db: number | null;
   /** null = the target cue's own fade-out time. */
   duration: number | null;
@@ -145,6 +145,8 @@ export interface PanFields {
   targets: Targets;
   /** −1 (left) … +1 (right). */
   pan: number;
+  /** `pan` is a step from where each target is. */
+  relative: boolean;
   duration: number;
 }
 
@@ -156,6 +158,8 @@ export interface RateFields {
   rate: number | null;
   /** Semitones; null leaves the transposition as it is. Default null. */
   transpose: number | null;
+  /** Both are steps from where each target is, `rate` in points. */
+  relative: boolean;
   duration: number;
 }
 
