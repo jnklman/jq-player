@@ -31,7 +31,7 @@ use crate::layout::Mode;
 use crate::model::{RunState, ShowModel};
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text as size};
-use crate::widgets::{HoverBar, scroll_scope, show_placeholder, smooth_wheel, text_input};
+use crate::widgets::{HoverBar, scroll_scope, smooth_wheel, text_input};
 use jq_backend::backend::Request;
 
 mod own;
@@ -554,7 +554,6 @@ impl CommandLine {
 
 impl Render for CommandLine {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        show_placeholder(&self.input, t!("command.placeholder"), window, cx);
         // While the log is shown for an empty field, nothing asks for it.
         let suggesting = self.suggesting(window, cx);
         let blank = self.input.read(cx).value().trim().is_empty();

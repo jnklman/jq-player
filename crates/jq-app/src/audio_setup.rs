@@ -134,11 +134,10 @@ impl AudioSetup {
             None => t!("device.default"),
         };
         let mut choices = vec![Choice::new(String::new(), default)];
-        choices.extend(
-            self.buffer_sizes(draft)
-                .into_iter()
-                .map(|size| Choice::new(size.to_string(), format!("{size} ({})", Self::latency(size, view)))),
-        );
+        choices.extend(self.buffer_sizes(draft).into_iter().map(|size| {
+            let label = t!("device.frames", frames = size, latency = Self::latency(size, view));
+            Choice::new(size.to_string(), label)
+        }));
         let frames = draft.buffer_frames.map(|frames| frames.to_string());
         let label = t!("device.unsupported", frames = draft.buffer_frames.unwrap_or(0));
         with_missing(choices, frames.as_ref(), label)

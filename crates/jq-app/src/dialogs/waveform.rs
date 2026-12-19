@@ -523,6 +523,7 @@ impl WaveformDialog {
         &self,
         key: &str,
         name: String,
+        placeholder: String,
         value: Option<f64>,
         max: Option<f64>,
         locked: bool,
@@ -541,7 +542,7 @@ impl WaveformDialog {
                 let _ = this.update(cx, |this, cx| this.change(|times| set(times, secs), cx));
             });
             let spec = NumberSpec { min: Some(0.0), max, step: 0.01, integer: false, optional: true };
-            field.configure(spec, None, SharedString::default(), window, cx);
+            field.configure(spec, None, placeholder.into(), window, cx);
             field.step_from(max);
             field.set_name(name, cx);
             field.show(value.map(round_ms), locked, window, cx);
@@ -567,6 +568,7 @@ impl WaveformDialog {
         let start_field = self.seconds(
             "wf-start",
             t!("wave.start_s"),
+            t!("overrides.file_start"),
             Some(times.start),
             length,
             locked,
@@ -577,6 +579,7 @@ impl WaveformDialog {
         let end_field = self.seconds(
             "wf-end",
             t!("wave.end_s"),
+            t!("overrides.file_end"),
             times.end,
             length,
             locked,
@@ -587,6 +590,7 @@ impl WaveformDialog {
         let fade_in_field = self.seconds(
             "wf-fade-in",
             t!("wave.fade_in_s"),
+            String::new(),
             Some(times.fade_in),
             None,
             locked,
@@ -597,6 +601,7 @@ impl WaveformDialog {
         let fade_out_field = self.seconds(
             "wf-fade-out",
             t!("wave.fade_out_s"),
+            String::new(),
             Some(times.fade_out),
             None,
             locked,
@@ -771,6 +776,7 @@ impl WaveformDialog {
             let field = self.seconds(
                 &key,
                 name,
+                String::new(),
                 Some(value),
                 None,
                 locked,

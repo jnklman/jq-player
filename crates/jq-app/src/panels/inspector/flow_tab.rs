@@ -152,11 +152,11 @@ fn then_group(
             }
         },
     );
-    // The name of the seconds' field and what they count from.
+    // The name of the seconds' field and, where the choice does not say it, what they count from.
     let timed = match kind {
-        Some(AdvanceKind::After) => Some((t!("flow.secs_after_start"), t!("flow.after_start"))),
-        Some(AdvanceKind::BeforeEnd) => Some((t!("flow.secs_before_end"), t!("flow.before_end"))),
-        Some(AdvanceKind::AfterEnd) => Some((t!("flow.secs_after_end"), t!("flow.after_end"))),
+        Some(AdvanceKind::After) => Some((t!("flow.secs_after_start"), Some(t!("flow.after_start")))),
+        Some(AdvanceKind::BeforeEnd) => Some((t!("flow.secs_before_end"), None)),
+        Some(AdvanceKind::AfterEnd) => Some((t!("flow.secs_after_end"), None)),
         _ => None,
     };
     let (name, explain) = timed.unzip();
@@ -194,7 +194,7 @@ fn then_group(
         .gap(space(2.0))
         .child(div().min_w(space(44.0)).flex_grow(1.0).child(point))
         .children(seconds);
-    let explain = explain.map(hint);
+    let explain = explain.flatten().map(hint);
     // A point the cue type reads otherwise (after the fade-in without one).
     let read_as = edit.single().filter(|cue| cue.advance.start_next).and_then(|cue| {
         let effective = AdvanceKind::of(effective_at(cue));

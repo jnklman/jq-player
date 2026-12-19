@@ -289,7 +289,7 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// A note under the title (closer to it than the rest), left out while searching.
+    /// A description with more than text in it (a link), in the same place, left out while searching.
     pub fn note(&mut self, build: impl FnOnce() -> AnyElement) {
         if self.open && !self.search.active() {
             self.note = Some(build());
@@ -409,7 +409,8 @@ impl<'a> Panel<'a> {
             .flex_col()
             .gap(space(1.0))
             .child(title)
-            .children(self.description.filter(|_| !searching).map(hint));
+            .children(self.description.filter(|_| !searching).map(hint))
+            .children(self.note);
         let groups: Vec<_> = self
             .groups
             .into_iter()
@@ -458,7 +459,6 @@ impl<'a> Panel<'a> {
                 }
             })
             .child(header)
-            .children(self.note.map(|note| div().mt(-space(3.0)).child(note)))
             .children(self.above)
             .children(groups)
             .children(self.below)

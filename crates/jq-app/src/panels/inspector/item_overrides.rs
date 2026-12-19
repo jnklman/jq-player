@@ -21,7 +21,7 @@ use crate::problems::timing_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, commit_typing, field, ghost_with, hint, icon,
+    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, commit_typing, field, ghost_with, icon,
     popover_panel, select,
 };
 
@@ -333,20 +333,13 @@ impl Render for OverridesPanel {
                     set_item(&setter, at, None, None, cx)
                 });
         panel
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(space(0.5))
-                    .child(
-                        div()
-                            .truncate()
-                            .text(text::arbitrary(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t!("overrides.item", number = self.at + 1, file = file)),
-                    )
-                    .child(hint(t!("overrides.empty_hint"))),
-            )
+            .child(div().flex().flex_col().gap(space(0.5)).child(
+                div().truncate().text(text::arbitrary(13.0)).font_weight(FontWeight::SEMIBOLD).child(t!(
+                    "overrides.item",
+                    number = self.at + 1,
+                    file = file
+                )),
+            ))
             .child(div().flex().flex_col().gap_y(space(2.0)).children(lines))
             .child(div().flex().justify_end().child(reset))
             .test_support()

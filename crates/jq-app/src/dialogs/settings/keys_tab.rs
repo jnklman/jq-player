@@ -402,11 +402,7 @@ pub fn keys_tab(
     let filter = this.fields.keys.filter;
     let filter = if panel.searching() { Filter::All } else { filter };
 
-    panel.description(t!(
-        "shortcuts.description",
-        modifiers = format!("{}, {} / {}", t!("key.ctrl"), t!("key.alt"), t!("key.shift")),
-        del = t!("key.delete")
-    ));
+    panel.description(t!("shortcuts.description", del = t!("key.delete")));
     panel.above(|| {
         let dialog = cx.weak_entity();
         let items = vec![

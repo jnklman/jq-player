@@ -93,12 +93,7 @@ fn level_group(
             window,
             cx,
         );
-        let pan = NumberRow {
-            min: Some(-1.0),
-            max: Some(1.0),
-            placeholder: "\u{2212}1 \u{2026} +1".into(),
-            ..NumberRow::new("pan", t!("control.pan"))
-        };
+        let pan = NumberRow { min: Some(-1.0), max: Some(1.0), ..NumberRow::new("pan", t!("control.pan")) };
         let pan = number_row(
             rows,
             pan,

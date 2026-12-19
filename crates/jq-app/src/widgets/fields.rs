@@ -510,6 +510,8 @@ fn address_typeable(text_: &str) -> bool {
 }
 
 /// The placeholder of `input` as of now: set when drawing rather than when the input is made, it follows the language.
+/// It says what the empty field stands for ("off", "mixed", another language's text), never an example; what a field
+/// takes belongs in a [`hint`]. Only a search field, which has no label, names itself there.
 pub fn show_placeholder(
     input: &Entity<InputState>,
     placeholder: impl Into<SharedString>,
@@ -980,6 +982,12 @@ impl NumberField {
         if let Some(handler) = self.on_change.clone() {
             handler(next, window, cx);
         }
+    }
+
+    /// The text in the field and its placeholder.
+    #[cfg(test)]
+    pub fn shown_text(&self, cx: &App) -> (SharedString, SharedString) {
+        (self.input.read(cx).value(), self.placeholder.clone())
     }
 
     /// Takes the focus, its text selected (to type over it).

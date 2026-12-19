@@ -21,17 +21,45 @@ use crate::widgets::{
     Choice, address_only, hint, kbd, link, show_placeholder, stepping, text_input, with_missing,
 };
 
-/// The addresses OSC takes, shown as they are typed.
-const OSC_COMMANDS: [&str; 10] = [
+/// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
+/// `|` between alternatives. Other programs' names for the same are left out.
+const OSC_COMMANDS: [&str; 37] = [
     "/go",
+    "/go/{No.}",
     "/stop",
     "/panic",
     "/fade",
-    "/playhead/next",
-    "/playhead/previous",
-    "/cue/{No.}/start|stop|fade|playhead",
-    "/cue/selected|playhead|active/…",
+    "/fade/{s}",
+    "/pause|resume|pausetoggle",
+    "/oops",
+    "/reset",
+    "/reset/edits",
+    "/loadAt|startAt {s}",
+    "/playhead/next|previous|{No.}",
+    "/playhead/nextscene|previousscene|running",
+    "/cue/{No.}/go|start|restart|playhead",
+    "/cue/{No.}/stop|pause|resume|pausetoggle",
+    "/cue/{No.}/fade",
+    "/cue/{No.}/fade/{s}",
+    "/cue/{No.}/exitloop|keep|cancelfollow",
+    "/cue/{No.}/preview",
+    "/cue/{No.}/armed 1|0",
+    "/cue/{No.}/armed/toggle",
+    "/cue/{No.}/volume {dB} {s}",
+    "/cue/{No.}/pan {-1…1} {s}",
+    "/cue/{No.}/rate {%} {s}",
+    "/cue/{No.}/transpose {±n} {s}",
+    "/cue/{No.}/reset {s}",
+    "/cue/{No.}/position {s}",
+    "/cue/{No.}/mark {n}",
+    "/cue/{No.}/volume|pan|rate|…/+|- {n}",
+    "/cue/{No.}/loadAt|startAt {s}",
+    "/cue/selected|playhead|running/…",
+    "/cue/2*/…",
+    "/cue_id/{ID}/…",
+    "/stopwatch/{Name}/start|stop|reset|restart",
     "/board/press/{Page}/{Cell}",
+    "/board/fade|stop",
     "/board/page/next|previous|{Page}",
 ];
 
@@ -327,7 +355,6 @@ pub fn osc_tab(
     };
     let draft = this.draft.clone();
 
-    panel.description(t!("osc_tab.description"));
     panel.status(|| {
         if let Some((port, error)) = osc.packets.error.as_ref().or(osc.text.error.as_ref()) {
             let error = t!("notice.osc_listen_failed", port = port, error = detail_text(error));
@@ -371,7 +398,6 @@ pub fn osc_tab(
         arrange_addresses(fields, &draft.osc_allowed, window, cx);
         let mut inputs = Vec::new();
         for (index, AddressField { input, .. }) in fields.iter().enumerate() {
-            show_placeholder(input, "192.168.1.20", window, cx);
             let label = t!("osc_tab.allowed_label", number = index + 1);
             inputs
                 .push(text_input(input, false).font_family(font::MONO).aria_label(SharedString::from(label)));
@@ -399,7 +425,7 @@ pub fn osc_tab(
     if devices.is_empty() {
         return;
     }
-    panel.group_with(Some(t!("osc_tab.device_addresses")), Some(Badge::Show), Some(t!("osc_tab.empty_hint")));
+    panel.group_with(Some(t!("osc_tab.device_addresses")), Some(Badge::Show), None);
     for device in &devices {
         panel.row(device.name.clone(), t!("osc_tab.device_keywords"), || {
             let input = match this.fields.ports.hosts.get(&device.id) {

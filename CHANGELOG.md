@@ -133,10 +133,23 @@ different in the app, not how the code changed). The Release workflow turns
   plays, soundboard). Opening a page is one action, "Open a page", whose page is chosen in the button's inspector.
 - The inspector of a soundboard button that starts a cue of the list or does an action has its colour and label on
   top, as a cue's has, and what it starts or does below.
+- Fields say what they stand for when empty or 0: the GO lockout and the warning time show "off", the panic fade
+  "at once" and the end in the waveform dialog "end of file", instead of explaining it in the text beside them.
+  Fields no longer show examples or prompts while empty, which looked like a value.
+- Explanations beside fields, tooltips and many messages are shorter, and those that only repeated the field's name are
+  gone.
 - Text fields show the focus ring only when reached with Tab, no longer when a shortcut or a dialog puts the cursor there.
+- The settings explain only what is particular to jQ Player, no longer general things such as what the buffer size does,
+  fixed IP addresses or firewalls.
+- "Keep device awake" in the settings is now "Keep audio output awake", and the memory for preloaded sounds says that it
+  is RAM.
+- The buffer size is given in samples instead of frames, also in the list it is chosen from.
 
 ### Fixed
 
+- The text under the title of Settings › MIDI sits as close to the title as in the other tabs.
+- Settings › OSC lists all OSC commands again; many newer ones were missing, and `/cue/active/…` was shown where
+  `/cue/running/…` is right. The note on MSC in Settings › MIDI names all commands that are understood.
 - Settings saved by a newer version no longer reset all settings to their defaults. A setting this version cannot
   read keeps its default here, and a shortcut or MIDI binding it cannot read is left out. Both stay in the settings
   file as they are until you change that setting, and settings this version does not know stay in the file too.

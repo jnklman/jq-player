@@ -420,7 +420,7 @@ impl BoardBody {
             "board-load-time",
             t!("board.load_time"),
             &time_text(secs),
-            "1:30".into(),
+            String::new(),
             move |text_, cx| {
                 // Anything but a time keeps the one it has.
                 if let Some(next) = parse_time(&text_) {
@@ -430,7 +430,7 @@ impl BoardBody {
             window,
             cx,
         );
-        let at = FieldRow::new(t!("board.load_time")).child(time);
+        let at = FieldRow::new(t!("board.load_time")).child(time).child(hint(t!("board.load_time_hint")));
         let set = write.clone();
         let items = vec![
             Toggle { value: false, label: t!("load_at.load").into() },

@@ -21,13 +21,7 @@
   <h1 class="text-lg font-semibold">{t('remote.join_title')}</h1>
   <p class="text-[13px] text-muted-foreground">{t('remote.join_text')}</p>
   <Label for="remote-name" class="text-xs text-muted-foreground">{t('remote.name')}</Label>
-  <Input
-    id="remote-name"
-    bind:value={name}
-    maxlength={MAX_NAME}
-    autocomplete="off"
-    placeholder={t('remote.name_placeholder')}
-  />
+  <Input id="remote-name" bind:value={name} maxlength={MAX_NAME} autocomplete="off" />
   {#if remote.error}<p class="text-[13px] text-stop-soft" role="alert">{remote.error()}</p>{/if}
   {#if remote.unreachable}<p class="text-[13px] text-stop-soft" role="alert">{t('remote.unreachable')}</p>{/if}
   <Button type="submit" variant="default" size="lg" disabled={!name.trim() || remote.joining}>

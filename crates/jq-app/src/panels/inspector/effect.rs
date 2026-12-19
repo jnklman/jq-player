@@ -362,12 +362,8 @@ fn pan_rows(
             FieldRow::new(label).child(slider)
         }
         None => {
-            let row = NumberRow {
-                min: Some(-1.0),
-                max: Some(1.0),
-                placeholder: "\u{2212}1 \u{2026} +1".into(),
-                ..NumberRow::new("pan", t!("control.pan"))
-            };
+            let row =
+                NumberRow { min: Some(-1.0), max: Some(1.0), ..NumberRow::new("pan", t!("control.pan")) };
             let value = edit.value(|cue| read(cue).map(|(pan, _, _)| pan));
             number_row(
                 rows,
@@ -608,7 +604,7 @@ fn position_rows(
 }
 
 /// How a loop is left, in three rows: when (a select), which loops (segments) and whether the cue ends there (a switch
-/// with what that means below it). `key` tells the controls apart; `sub` indents the rows.
+/// below them). `key` tells the controls apart; `sub` indents the rows.
 pub fn exit_loop_fields(
     rows: &Rows,
     key: &'static str,
@@ -657,10 +653,9 @@ pub fn exit_loop_fields(
         window,
         cx,
     );
-    let means = if exit.stop { t!("exitloop.ends") } else { t!("exitloop.continues") };
     vec![
         indent(FieldRow::new(label).child(mode)),
         indent(level),
-        indent(FieldRow::new(t!("exitloop.then")).child(stop).child(hint(means))),
+        indent(FieldRow::new(t!("exitloop.then")).child(stop)),
     ]
 }

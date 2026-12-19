@@ -16,7 +16,7 @@ use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
     DialogView, close_button, dialog_box, dialog_footer, dialog_header, hint, outline_content, primary,
-    show_placeholder, text_input,
+    text_input,
 };
 
 /// The key context around the field of a flag's note, by which the window's keys know it.
@@ -110,7 +110,6 @@ impl DialogView for FlagNoteDialog {
 
 impl Render for FlagNoteDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        show_placeholder(&self.note, t!("header_cue.flag_note_hint"), window, cx);
         let show = self.store.read(cx).show.as_ref();
         let name = match self.noting.flags.as_slice() {
             [(id, _)] => {

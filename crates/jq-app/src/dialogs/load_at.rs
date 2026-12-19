@@ -19,7 +19,7 @@ use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
     DialogView, close_button, dialog_box, dialog_footer, dialog_header, field, hint, outline,
-    outline_content, primary, show_placeholder, text_input, time_only,
+    outline_content, primary, text_input, time_only,
 };
 
 /// The dialog's width.
@@ -87,7 +87,6 @@ impl DialogView for LoadAtDialog {
 
 impl Render for LoadAtDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        show_placeholder(&self.time, "1:30", window, cx);
         let name = self.store.read(cx).show.as_ref().and_then(|show| show.cue(self.cue)).map(cue_label);
         let valid = self.secs(cx).is_some();
         let content = div()

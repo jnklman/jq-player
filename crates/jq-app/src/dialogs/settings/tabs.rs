@@ -83,6 +83,21 @@ impl Seconds {
         }
     }
 
+    /// What 0 does, where it is no time but a choice of its own: the field shows this word instead, and emptying it
+    /// chooses it too.
+    fn at_zero(self) -> Option<String> {
+        match self {
+            Self::FadeAll => None,
+            Self::PanicFade => Some(t!("control.at_once")),
+            Self::GoLockout | Self::EndWarning => Some(t!("common.off")),
+        }
+    }
+
+    fn spec(self) -> NumberSpec {
+        let optional = self.at_zero().is_some();
+        NumberSpec { min: Some(0.0), step: self.step(), optional, ..NumberSpec::default() }
+    }
+
     /// The field's accessible name.
     fn name(self) -> String {
         format!("{} (s)", self.label())
@@ -93,7 +108,7 @@ const SECONDS: [Seconds; 4] = [Seconds::FadeAll, Seconds::PanicFade, Seconds::Go
 
 /// What the tabs keep between frames: their number, text and slider fields, and the peak cache's size.
 pub struct Fields {
-    seconds: Vec<Entity<NumberField>>,
+    pub(super) seconds: Vec<Entity<NumberField>>,
     channels: Entity<InputState>,
     keep_alive: Entity<SliderField>,
     preload: Entity<NumberField>,
@@ -161,13 +176,11 @@ impl Fields {
         let seconds = SECONDS
             .iter()
             .map(|&which| {
-                let spec = NumberSpec { min: Some(0.0), step: which.step(), ..NumberSpec::default() };
-                let field = cx.new(|cx| NumberField::new(which.name(), spec, window, cx));
+                let field = cx.new(|cx| NumberField::new(which.name(), which.spec(), window, cx));
                 subscriptions.push(cx.subscribe(&field, move |this, _, event: &NumberEvent, cx| {
-                    let NumberEvent::Changed(Some(value)) = *event else {
-                        return;
-                    };
-                    *which.of(&mut this.draft) = value;
+                    let NumberEvent::Changed(value) = *event;
+                    // Only a field with a word for 0 can be emptied.
+                    *which.of(&mut this.draft) = value.unwrap_or(0.0);
                     cx.notify();
                 }));
                 field
@@ -534,7 +547,7 @@ fn device_tab(
                 .map(|max| format!(" · {}", t!("device.up_to", count = max)));
             hint(format!("{known}{}", max.unwrap_or_default()))
         };
-        let field = div()
+        div()
             .flex()
             .flex_wrap()
             .items_center()
@@ -545,9 +558,8 @@ fn device_tab(
                 this.setup.main_max(&draft, &view).map(u32::from),
                 text_input(input, false).aria_label(SharedString::from(label)),
             )))
-            .child(note);
-        let fewest = hint(t!("device.min_channels", count = MIN_CHANNELS));
-        with_hints(field.into_any_element(), [fewest.into_any_element()])
+            .child(note)
+            .into_any_element()
     });
 
     let label = t!("device.buffer");
@@ -562,8 +574,7 @@ fn device_tab(
             |this, frames, _| AudioSetup::set_buffer(&mut this.draft, &frames),
             cx,
         );
-        let note = if sets { t!("device.jack_buffer") } else { t!("device.buffer_hint") };
-        with_hints(select, [hint(note).into_any_element()])
+        with_hints(select, sets.then(|| hint(t!("device.jack_buffer")).into_any_element()))
     });
 
     panel.row(t!("device.underruns"), t!("device.underruns_keywords"), || {
@@ -602,22 +613,27 @@ fn show_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    panel.description(t!("show_tab.description"));
     let mut seconds = |panel: &mut Panel, at: usize, keywords: String, note: Option<String>| {
         let which = SECONDS[at];
         let field = this.fields.seconds[at].clone();
         let value = *which.of(&mut this.draft);
         panel.row(which.label(), keywords, || {
+            let word = which.at_zero();
+            let shown = Some(value).filter(|value| word.is_none() || *value != 0.0);
             field.update(cx, |field, cx| {
                 field.set_name(which.name(), cx);
-                field.show(Some(value), false, window, cx);
+                field.configure(which.spec(), None, word.unwrap_or_default().into(), window, cx);
+                field.show(shown, false, window, cx);
             });
             let control = div()
                 .flex()
                 .items_center()
                 .gap(space(2.0))
                 .child(div().w(space(24.0)).child(field))
-                .child(div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("s"))
+                // No unit after a word.
+                .children(
+                    shown.map(|_| div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("s")),
+                )
                 .into_any_element();
             with_hints(control, note.map(|note| hint(note).into_any_element()))
         });
@@ -626,7 +642,7 @@ fn show_tab(
     seconds(panel, 0, t!("show_tab.fade_keywords"), None);
     seconds(panel, 1, t!("show_tab.panic_keywords"), Some(t!("show_tab.panic_hint")));
     panel.group(Some(t!("show_tab.protection")));
-    seconds(panel, 2, t!("show_tab.lockout_keywords"), Some(t!("show_tab.lockout_hint")));
+    seconds(panel, 2, t!("show_tab.lockout_keywords"), None);
     seconds(panel, 3, t!("show_tab.warning_keywords"), Some(t!("show_tab.warning_hint")));
 }
 
@@ -640,7 +656,7 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
         let choices = std::iter::once(Choice::new(jq_i18n::AUTO.to_owned(), t!("ui_tab.language_auto")))
             .chain(LANGUAGES.iter().map(|(code, name)| Choice::new((*code).to_owned(), *name)))
             .collect();
-        let select = draft_select(
+        draft_select(
             "settings-language",
             choices,
             &draft.language,
@@ -648,8 +664,7 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
             label,
             |this, language, _| this.draft.language = language,
             cx,
-        );
-        with_hints(select, [hint(t!("ui_tab.language_hint")).into_any_element()])
+        )
     });
 
     let label = t!("ui_tab.startup");
@@ -718,14 +733,13 @@ fn ui_tab(this: &mut SettingsDialog, panel: &mut Panel, cx: &mut Context<Setting
     });
 
     panel.row(t!("ui_tab.focus"), t!("ui_tab.focus_keywords"), || {
-        let check = draft_checkbox(
+        draft_checkbox(
             "settings-focus-warning",
             draft.focus_warning,
             t!("ui_tab.focus_warning"),
             |draft, on| draft.focus_warning = on,
             cx,
-        );
-        with_hints(check, [hint(t!("ui_tab.focus_hint")).into_any_element()])
+        )
     });
 
     panel.row(t!("ui_tab.updates"), t!("ui_tab.updates_keywords"), || {
@@ -817,7 +831,6 @@ fn media_tab(
                     .max_w(space(SELECT_WIDTH)),
             )
             .child(div().flex().child(clear))
-            .child(hint(t!("media_tab.cache_hint")))
             .into_any_element()
     });
 }

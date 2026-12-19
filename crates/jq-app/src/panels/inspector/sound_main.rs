@@ -282,7 +282,7 @@ fn loop_group(
         loop_options(),
         "×",
         vamps,
-        vamps.then(|| t!("sound_main.vamps_no_loop_tip").into()),
+        (vamps && single.is_none()).then(|| t!("sound_main.vamps_no_loop_tip").into()),
         |cue| sound(cue).map_or(jq_show::Repeat::Off, |sound| loop_count(sound.loop_mode)),
         |cue, count| {
             if let CueKind::Sound(sound) = &mut cue.kind {

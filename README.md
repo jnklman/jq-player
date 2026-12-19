@@ -91,7 +91,7 @@ in English and German.
   stay unchanged.
 - Long files are streamed and upcoming cues preloaded. If the device fails, cues keep running
   silently and the device is reopened.
-- "Keep device awake" plays an inaudible signal so speakers that switch off in silence don't cut
+- "Keep audio output awake" plays an inaudible signal so speakers that switch off in silence don't cut
   off the start of a cue.
 
 ### Shows and media

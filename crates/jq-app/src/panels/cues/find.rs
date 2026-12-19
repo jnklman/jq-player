@@ -126,7 +126,7 @@ impl FindBar {
 
 impl Render for FindBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        show_placeholder(&self.input, t!("find.placeholder"), window, cx);
+        show_placeholder(&self.input, t!("find.label"), window, cx);
         let focus = self.input.focus_handle(cx);
         let ring = field_focus_visible("find-focus".into(), &focus, window, cx);
         let matches = self.matches(cx);

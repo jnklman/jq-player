@@ -116,7 +116,6 @@ pub fn routing_tab(
     let missing = draft.preview_device.as_deref().map(|device| AudioSetup::missing_label(view, device));
     let mode = PreviewMode::of(&draft);
 
-    panel.description(t!("routing.description"));
     panel.group_with(Some(t!("outputs.title")), Some(Badge::Show), Some(t!("routing.first_of_pair")));
     for output in outputs.iter() {
         panel.row(output.name.clone(), t!("routing.output_keywords"), || {

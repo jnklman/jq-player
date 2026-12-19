@@ -214,6 +214,20 @@ fn routes_the_outputs_and_the_preview(cx: &mut TestAppContext) {
     window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7))).unwrap();
 }
 
+/// The MIDI tab's description, which has a link in it, is a line as the other tabs' are, `space(1)` under the title.
+#[gpui_kit::test]
+fn a_description_with_a_link_sits_as_the_others(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog_with(cx, SettingsTab::Midi);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = window.find("settings-panel-midi").bounds();
+        let link = window.find("settings-midi-keys").bounds();
+        assert_eq!(link.size.height, text::XS.line);
+        assert_eq!(link.origin.y - panel.origin.y, space(4.5) + text::BASE.line + space(1.0));
+    })
+    .unwrap();
+}
+
 /// The MSC device ID and the OSC port are typed live; a device's address on this machine is set by typing and
 /// removed by emptying its field.
 #[gpui_kit::test]
@@ -662,6 +676,35 @@ fn applies_what_is_being_typed_and_keeps_later_edits(cx: &mut TestAppContext) {
             assert!(state.dirty && !state.saving);
         })
         .unwrap();
+}
+
+/// Where 0 switches a time off, the field shows the word for it instead of the number: after typing 0 and after
+/// emptying it.
+#[gpui_kit::test]
+fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog(cx, Some(SettingsTab::Show));
+    let name = format!("{} (s)", t!("settings.problem.go_lockout"));
+    for (typed, lockout, shown) in [("2", 2.0, "2"), ("0", 0.0, ""), ("3", 3.0, "3"), ("", 0.0, "")] {
+        crate::dialogs::test_support::type_into_field(window, &name, typed, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            if typed.is_empty() {
+                // Typing nothing left the old text selected.
+                window.dispatch_keystroke(gpui_kit::Keystroke::parse("backspace").unwrap(), cx);
+            }
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        window
+            .update(cx, |dialog, _, cx| {
+                assert_eq!(dialog.draft.go_lockout, lockout, "typed {typed:?}");
+                let (text, placeholder) = dialog.fields.seconds[2].read(cx).shown_text(cx);
+                assert_eq!((text.as_ref(), placeholder), (shown, t!("common.off").into()), "typed {typed:?}");
+            })
+            .unwrap();
+    }
 }
 
 /// Applying another language leaves the dialog open: its fields' names and placeholders follow, in every tab.

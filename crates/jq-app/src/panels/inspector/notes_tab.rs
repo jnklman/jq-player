@@ -13,7 +13,7 @@ use crate::widgets::RichTextField;
 pub fn notes_tab(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> AnyElement {
     let notes = edit.value(|cue| cue.notes.clone());
     let (value, placeholder): (String, SharedString) = match notes {
-        Shared::Same(text) => (text, t!("notes.placeholder").into()),
+        Shared::Same(text) => (text, SharedString::default()),
         Shared::Mixed => (String::new(), t!("field.mixed").into()),
     };
     let field = window.use_keyed_state(ElementId::Name("notes-field".into()), cx, |window, cx| {

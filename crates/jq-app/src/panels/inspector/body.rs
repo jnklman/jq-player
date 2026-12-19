@@ -17,8 +17,8 @@ use gpui_kit::Focusable;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, MouseButton, Pixels, Role, ScrollHandle, SharedString, Subscription,
-    TestSupportExt, TextAlign, Window, canvas, div, point, px, rgb,
+    AnyElement, App, Context, Entity, MouseButton, Pixels, Role, ScrollHandle, Subscription, TestSupportExt,
+    TextAlign, Window, canvas, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
@@ -38,7 +38,8 @@ use crate::model::CueInfo;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
 use crate::widgets::{
-    Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur, smooth_wheel,
+    Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur, show_placeholder,
+    smooth_wheel,
 };
 
 /// The panel's padding on both sides together, which the rows' width query leaves out.
@@ -63,8 +64,6 @@ pub struct InspectorBody {
     pub(super) flag: Entity<InputState>,
     /// The texts last put into the number, title, script and flag fields (another one was typed, not yet committed).
     synced: [String; 4],
-    /// Whether the script field shows "mixed", and whether the flag's does.
-    texts_mixed: Option<[bool; 2]>,
     /// The notice box is open.
     pub(super) notices_open: bool,
     scroll: ScrollHandle,
@@ -138,7 +137,6 @@ impl InspectorBody {
             script,
             flag,
             synced: Default::default(),
-            texts_mixed: None,
             notices_open: true,
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
@@ -259,18 +257,12 @@ impl InspectorBody {
 
     /// The text fields show the cues as they are, unless being typed in.
     pub(super) fn sync_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mixed = [
-            self.edit.value(|cue| cue.script_ref.clone()).is_mixed(),
-            self.edit.value(|cue| cue.flag.clone()).is_mixed(),
-        ];
-        if self.texts_mixed != Some(mixed) {
-            self.texts_mixed = Some(mixed);
-            let fields = [(&self.script, String::new()), (&self.flag, t!("header_cue.flag_note_hint"))];
-            for ((field, hint), mixed) in fields.into_iter().zip(mixed) {
-                let placeholder: SharedString = if mixed { t!("field.mixed") } else { hint }.into();
-                field.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
-            }
-        }
+        let mixed = |mixed: bool| if mixed { t!("field.mixed") } else { String::new() };
+        let script = mixed(self.edit.value(|cue| cue.script_ref.clone()).is_mixed());
+        let flag = mixed(self.edit.value(|cue| cue.flag.clone()).is_mixed());
+        show_placeholder(&self.title, t!("cue.untitled"), window, cx);
+        show_placeholder(&self.script, script, window, cx);
+        show_placeholder(&self.flag, flag, window, cx);
         for which in [Text::Number, Text::Title, Text::Script, Text::Flag] {
             let input = self.input(which).clone();
             // Not while typed in, nor while what was typed waits for the field's blur (it comes after the frame
