@@ -22,7 +22,7 @@ pub struct ActionGroup {
 use ControlAction as A;
 
 /// The global actions in the table's groups, in order.
-pub const ACTION_GROUPS: [ActionGroup; 9] = [
+pub const ACTION_GROUPS: [ActionGroup; 11] = [
     ActionGroup {
         id: "flow",
         title: "actions.group.flow",
@@ -42,7 +42,14 @@ pub const ACTION_GROUPS: [ActionGroup; 9] = [
         title: "actions.group.playhead",
         scope: None,
         keywords: None,
-        actions: &[A::PlayheadNext, A::PlayheadPrev, A::SceneNext, A::ScenePrev, A::PlayheadToRunning],
+        actions: &[
+            A::PlayheadNext,
+            A::PlayheadPrev,
+            A::SceneNext,
+            A::ScenePrev,
+            A::PlayheadToRunning,
+            A::PlayheadToSelected,
+        ],
     },
     ActionGroup {
         id: "board",
@@ -93,7 +100,31 @@ pub const ACTION_GROUPS: [ActionGroup; 9] = [
         title: "actions.group.list",
         scope: Some("actions.scope.keys_only"),
         keywords: None,
-        actions: &[A::FocusGoto, A::LoadAtCue],
+        actions: &[A::FocusGoto, A::LoadAtCue, A::JumpToTarget],
+    },
+    ActionGroup {
+        id: "edit",
+        title: "layout.editing",
+        scope: Some("actions.scope.keys_only"),
+        keywords: None,
+        actions: &[A::ToggleArmed, A::ToggleFlag],
+    },
+    ActionGroup {
+        id: "view",
+        title: "layout.view",
+        scope: Some("actions.scope.keys_only"),
+        keywords: None,
+        actions: &[
+            A::ToggleMode,
+            A::FullScreen,
+            A::ToggleTransport,
+            A::ToggleCues,
+            A::ToggleActive,
+            A::ToggleInspector,
+            A::TogglePlayhead,
+            A::ToggleStopwatches,
+            A::ToggleSoundboard,
+        ],
     },
 ];
 
@@ -233,7 +264,7 @@ mod tests {
     #[test]
     fn every_action_is_in_one_group() {
         let grouped: Vec<_> = ACTION_GROUPS.iter().flat_map(|group| group.actions.iter()).collect();
-        assert_eq!(grouped.len(), 37);
+        assert_eq!(grouped.len(), 50);
         for (i, action) in grouped.iter().enumerate() {
             assert!(!grouped[i + 1..].contains(action), "{action:?} twice");
         }
@@ -267,7 +298,8 @@ mod tests {
         assert!(!is_fixed(&key("F10"), &fixed_keys()), "plain F10 is free");
         assert!(is_fixed(&key("ArrowUp").ctrl(), &fixed_keys()), "Ctrl+Up moves by scenes");
         assert!(is_fixed(&key("ArrowDown").ctrl().shift(), &fixed_keys()));
-        assert!(!is_fixed(&key("ArrowRight").ctrl(), &fixed_keys()));
+        assert!(is_fixed(&key("ArrowRight").ctrl(), &fixed_keys()), "Ctrl+Right opens all groups");
+        assert!(is_fixed(&Chord::new("Comma", ",").ctrl(), &fixed_keys()));
     }
 
     #[test]

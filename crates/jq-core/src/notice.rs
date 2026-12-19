@@ -76,6 +76,10 @@ pub enum Notice {
     AlreadyRunning {
         cue: CueName,
     },
+    /// A cue started by hand (a GO on it, its hotkey, OSC, a start cue …) is disarmed: nothing happened.
+    Disarmed {
+        cue: CueName,
+    },
     /// A load or start at a time (see [`crate::Control::LoadAt`]) was refused.
     LoadRefused {
         cue: CueName,

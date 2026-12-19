@@ -136,6 +136,7 @@ pub fn app_menu(header: WeakEntity<Header>, store: Entity<Store>) -> MenuTrigger
             .item(
                 MenuItem::new(t!("appmenu.close_show"))
                     .icon(Icon::X)
+                    .keys(format!("{ctrl} + W"))
                     .disabled(now.opening)
                     .on_click(move |window, cx| shows::close_show(&close_store, window, cx)),
             )

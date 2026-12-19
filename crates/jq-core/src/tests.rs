@@ -5403,6 +5403,106 @@ fn the_playhead_passes_over_scene_markers() {
     assert_eq!(rig.playhead(), None, "a marker at the end is not stood on");
 }
 
+fn disarmed(mut c: Cue) -> Cue {
+    c.disarmed = true;
+    c
+}
+
+#[test]
+fn the_playhead_passes_over_disarmed_cues() {
+    let cues = vec![
+        disarmed(sound("1", "len200.wav")),
+        sound("2", "len200.wav"),
+        disarmed(sound("3", "len200.wav")),
+        sound("4", "len200.wav"),
+        scene("II"),
+        disarmed(sound("5", "len200.wav")),
+        sound("6", "len200.wav"),
+        sound("7", "len200.wav"),
+    ];
+    let ids: Vec<CueId> = cues.iter().map(|c| c.id).collect();
+    let mut rig = Rig::new(cues);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.act(Action::Go);
+    assert_eq!((rig.active(), rig.playhead().as_deref()), (vec!["2".to_owned()], Some("4")));
+    rig.act(Action::PlayheadPrev);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.act(Action::SetPlayhead(ids[2]));
+    assert_eq!(rig.playhead().as_deref(), Some("4"));
+    // By scenes: to the first cue that can play, and back out of the scene again.
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("6"));
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    // Disarming the cue at the playhead passes it on; a cue that runs plays on.
+    rig.runner.set_show({
+        let mut show = rig.runner.show().clone();
+        show.cues[1].disarmed = true;
+        show
+    });
+    assert_eq!((rig.active(), rig.playhead().as_deref()), (vec!["2".to_owned()], Some("4")));
+}
+
+#[test]
+fn a_disarmed_cue_started_by_hand_does_nothing() {
+    let start = CueKind::StartStop(StartStopCue {
+        targets: Targets::Cues(vec![]),
+        action: StartStopAction::Start,
+        from: None,
+    });
+    let out = disarmed(with_advance(sound("1", "len200.wav"), AdvanceAt::Start));
+    let mut starts = Cue::new(start);
+    if let CueKind::StartStop(c) = &mut starts.kind {
+        c.targets = Targets::Cues(vec![out.id]);
+    }
+    let (id, starts_id) = (out.id, starts.id);
+    let mut rig = Rig::new(vec![out, sound("2", "len200.wav"), starts]);
+    for action in
+        [Action::StartCue(id), Action::GoCue(id), Action::StartAt(id, 50), Action::StartCue(starts_id)]
+    {
+        rig.act(action);
+        assert!(rig.active().is_empty(), "{action:?}");
+        assert_eq!(rig.runner.take_notices(), [Notice::Disarmed { cue: number("1") }], "{action:?}");
+    }
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "where the playhead passes on to");
+}
+
+#[test]
+fn a_chain_runs_on_past_a_disarmed_cue_with_its_waits() {
+    let mut waits = disarmed(with_advance(sound("2", "len5000.wav"), AdvanceAt::After { secs: 0.2 }));
+    waits.pre_wait = 0.1;
+    let cues = vec![
+        with_advance(sound("1", "len1000.wav"), AdvanceAt::Start),
+        waits,
+        with_advance(sound("3", "len1000.wav"), AdvanceAt::Start),
+        // Its end is now.
+        disarmed(with_advance(sound("4", "len5000.wav"), AdvanceAt::End)),
+        sound("5", "len1000.wav"),
+        with_advance(sound("6", "len1000.wav"), AdvanceAt::Start),
+        // A chain ends at a disarmed cue that starts nothing.
+        disarmed(sound("7", "len1000.wav")),
+        sound("8", "len1000.wav"),
+    ];
+    let mut rig = Rig::new(cues);
+    rig.act(Action::Go);
+    assert_eq!((rig.active(), rig.playhead().as_deref()), (vec!["1".to_owned()], Some("6")));
+    rig.run(290);
+    assert_eq!(rig.active(), ["1"]);
+    rig.run(20);
+    assert_eq!(rig.active(), ["1", "3", "5"]);
+    rig.act(Action::Go);
+    assert_eq!((rig.active().last().map(String::as_str), rig.playhead().as_deref()), (Some("6"), Some("8")));
+}
+
+#[test]
+fn disarmed_cues_are_not_loaded() {
+    let cues = vec![sound("1", "len200.wav"), disarmed(sound("2", "len300.wav")), sound("3", "len400.wav")];
+    let last = cues[2].id;
+    let mut rig = Rig::new(cues);
+    rig.wait_armed(last);
+    assert!(!rig.loader.loads.lock().unwrap().iter().any(|path| path.ends_with("len300.wav")));
+}
+
 #[test]
 fn the_playhead_moves_by_scenes() {
     let mut rig = Rig::new(vec![

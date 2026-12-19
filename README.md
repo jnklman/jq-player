@@ -121,6 +121,7 @@ the show.
   | `/cue/{no}/start`, `restart`, `playhead` | Start a cue of the main list or put the playhead on it |
   | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group |
   | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
+  | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show) |
   | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
@@ -179,8 +180,12 @@ the show.
 
 Space GO · Esc panic · F FADE ALL · Pause toggle pause all · K pause selected cue · P preview ·
 ↑/↓/Home/End selection (Ctrl+↑/↓ by scene) · Del delete (edit) / stop (show) ·
-Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O as usual. Everything except the fixed keys can be
-changed in the settings.
+Ctrl+F find cue · Ctrl+J jump to the cue's target · Ctrl+→/← expand/collapse all groups ·
+Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E edit/show mode · F11 full screen ·
+Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
+Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
+changed in the settings. In the waveform dialog I and O set the start and the end to the position, M sets
+a mark.
 
 ## Code structure
 

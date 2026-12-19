@@ -59,10 +59,12 @@ pub struct InspectorBody {
     pub(super) number: Entity<InputState>,
     pub(super) title: Entity<InputState>,
     pub(super) script: Entity<InputState>,
-    /// The texts last put into the number, title and script fields (another one was typed, not yet committed).
-    synced: [String; 3],
-    /// Whether the script field shows "mixed".
-    script_mixed: Option<bool>,
+    /// The note of the flag.
+    pub(super) flag: Entity<InputState>,
+    /// The texts last put into the number, title, script and flag fields (another one was typed, not yet committed).
+    synced: [String; 4],
+    /// Whether the script field shows "mixed", and whether the flag's does.
+    texts_mixed: Option<[bool; 2]>,
     /// The notice box is open.
     pub(super) notices_open: bool,
     scroll: ScrollHandle,
@@ -103,12 +105,15 @@ impl InspectorBody {
         });
         let title = cx.new(|cx| InputState::new(window, cx));
         let script = cx.new(|cx| InputState::new(window, cx));
+        let flag = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             cx.observe(&store, |this, _, cx| this.refresh(cx)),
             // A body that goes ends a learn for its cue.
             cx.on_release(|this, cx| this.stop_learning(None, cx)),
         ];
-        for (state, which) in [(&number, Text::Number), (&title, Text::Title), (&script, Text::Script)] {
+        let texts =
+            [(&number, Text::Number), (&title, Text::Title), (&script, Text::Script), (&flag, Text::Flag)];
+        for (state, which) in texts {
             subscriptions.push(cx.subscribe_in(
                 state,
                 window,
@@ -131,8 +136,9 @@ impl InspectorBody {
             number,
             title,
             script,
+            flag,
             synced: Default::default(),
-            script_mixed: None,
+            texts_mixed: None,
             notices_open: true,
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
@@ -205,6 +211,19 @@ impl InspectorBody {
         cx.notify();
     }
 
+    /// Changes the cues' flags with `change`; in show mode too, where nothing else of them can be changed.
+    pub(super) fn set_flag(
+        &mut self,
+        change: impl Fn(Option<String>) -> Option<String> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.edit.locked() {
+            return self.set(Rc::new(move |cue| cue.flag = change(cue.flag.take())), false, cx);
+        }
+        let flags = self.edit.cues().iter().map(|cue| (cue.id, change(cue.flag.clone()))).collect();
+        self.store.update(cx, |store, cx| commands::set_flags(store, flags, None, cx));
+    }
+
     /// The writer the rows use; it reaches this body through its handle, so a row's handler must not run inside
     /// this body's own update (none does: they are plain closures).
     pub fn setter(cx: &Context<Self>) -> Setter {
@@ -223,6 +242,7 @@ impl InspectorBody {
             Text::Number => &self.number,
             Text::Title => &self.title,
             Text::Script => &self.script,
+            Text::Flag => &self.flag,
         }
     }
 
@@ -232,20 +252,26 @@ impl InspectorBody {
             Text::Number => cue.number.clone(),
             Text::Title => cue.title.clone(),
             Text::Script => cue.script_ref.clone(),
+            Text::Flag => cue.flag.clone().unwrap_or_default(),
         });
         value.shown().unwrap_or_default()
     }
 
     /// The text fields show the cues as they are, unless being typed in.
     pub(super) fn sync_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mixed = self.edit.value(|cue| cue.script_ref.clone()).is_mixed();
-        if self.script_mixed != Some(mixed) {
-            self.script_mixed = Some(mixed);
-            let placeholder: SharedString =
-                if mixed { t!("field.mixed").into() } else { SharedString::default() };
-            self.script.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        let mixed = [
+            self.edit.value(|cue| cue.script_ref.clone()).is_mixed(),
+            self.edit.value(|cue| cue.flag.clone()).is_mixed(),
+        ];
+        if self.texts_mixed != Some(mixed) {
+            self.texts_mixed = Some(mixed);
+            let fields = [(&self.script, String::new()), (&self.flag, t!("header_cue.flag_note_hint"))];
+            for ((field, hint), mixed) in fields.into_iter().zip(mixed) {
+                let placeholder: SharedString = if mixed { t!("field.mixed") } else { hint }.into();
+                field.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+            }
         }
-        for which in [Text::Number, Text::Title, Text::Script] {
+        for which in [Text::Number, Text::Title, Text::Script, Text::Flag] {
             let input = self.input(which).clone();
             // Not while typed in, nor while what was typed waits for the field's blur (it comes after the frame
             // that draws the field without the focus).
@@ -273,10 +299,15 @@ impl InspectorBody {
         if typed == self.text_value(which) {
             return;
         }
+        if which == Text::Flag {
+            // A flag taken off meanwhile stays off.
+            return self.set_flag(move |flag| flag.map(|_| typed.clone()), cx);
+        }
         let change: Patch = Rc::new(move |cue: &mut Cue| match which {
             Text::Number => cue.number = typed.clone(),
             Text::Title => cue.title = typed.clone(),
             Text::Script => cue.script_ref = typed.clone(),
+            Text::Flag => {}
         });
         self.set(change, false, cx);
     }
@@ -429,6 +460,7 @@ pub(super) enum Text {
     Number,
     Title,
     Script,
+    Flag,
 }
 
 impl Render for InspectorBody {

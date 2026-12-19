@@ -6,11 +6,14 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClickEvent, Context, ElementId, Window, div, px, rgb};
+use jq_core::keys::ControlAction;
 
 use super::toolbar::{AddEntry, Adds};
 use crate::assets::Icon;
 use crate::commands::Add;
 use crate::i18n::t;
+use crate::keys::shortcut;
+use crate::store::Store;
 use crate::theme::color;
 use crate::widgets::{
     Layered, Menu, MenuEntries, MenuExt, MenuItem, Tip, TipExt, button_group, grouped, icon, outline,
@@ -126,8 +129,37 @@ pub fn paste(enabled: bool) -> MenuItem {
     MenuItem::new(t!("cuemenu.paste")).icon(Icon::Clipboard).keys(ctrl("V")).disabled(!enabled)
 }
 
-pub fn duplicate(enabled: bool) -> MenuItem {
-    MenuItem::new(t!("group.duplicate")).icon(Icon::RowsPlusBottom).disabled(!enabled)
+/// "Duplicate"; `keys`: its shortcut where the list has one.
+pub fn duplicate(enabled: bool, keys: String) -> MenuItem {
+    MenuItem::new(t!("group.duplicate")).icon(Icon::RowsPlusBottom).keys(keys).disabled(!enabled)
+}
+
+/// "Disarm", or "Arm" when none of the cues it is for is armed; disabled without such a cue (`now`:
+/// [`crate::commands::armed`]).
+pub fn arm(now: Option<bool>, store: &Store) -> MenuItem {
+    let label = if now == Some(false) { t!("cuemenu.arm") } else { t!("cuemenu.disarm") };
+    MenuItem::new(label)
+        .icon(if now == Some(false) { Icon::Power } else { Icon::Prohibit })
+        .keys(shortcut(store, ControlAction::ToggleArmed))
+        .disabled(now.is_none())
+}
+
+/// "Flag", or "Remove flag" when all the cues it is for have one; disabled without a cue (`now`:
+/// [`crate::commands::flagged`]).
+pub fn flag(now: Option<bool>, store: &Store) -> MenuItem {
+    let label = if now == Some(true) { t!("cuemenu.unflag") } else { t!("cuemenu.flag") };
+    MenuItem::new(label)
+        .icon(if now == Some(true) { Icon::Flag } else { Icon::FlagFill })
+        .keys(shortcut(store, ControlAction::ToggleFlag))
+        .disabled(now.is_none())
+}
+
+/// Selects what the cue acts on or goes to.
+pub fn jump_to_target(enabled: bool, store: &Store) -> MenuItem {
+    MenuItem::new(t!("action.jump_to_target"))
+        .icon(Icon::Crosshair)
+        .keys(shortcut(store, ControlAction::JumpToTarget))
+        .disabled(!enabled)
 }
 
 /// "Group", or "Ungroup" when the picked cues are one group (`ungroup`).

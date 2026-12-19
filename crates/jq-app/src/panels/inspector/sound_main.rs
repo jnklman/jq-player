@@ -442,7 +442,7 @@ fn mark_row(
         "sound",
         &sound.marks,
         next,
-        t!("sound_main.next_mark_tip"),
+        Tip::new(t!("sound_main.next_mark_tip")),
         rows.locked,
         move |marks, _, cx| setter.set(sound_patch(move |sound| sound.marks = marks.clone()), false, cx),
         window,

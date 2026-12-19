@@ -203,7 +203,7 @@ pub fn same_choice(a: BoardAction, b: BoardAction) -> bool {
 /// Shows the soundboard if it is hidden.
 fn show_panel(store: &mut Store, cx: &mut Context<Store>) {
     if store.layout.placement(PanelId::Soundboard) == Placement::Hidden {
-        store.change_layout(|layout| layout.place(PanelId::Soundboard, Placement::Main), cx);
+        store.change_layout(|layout| layout.toggle(PanelId::Soundboard), cx);
     }
 }
 

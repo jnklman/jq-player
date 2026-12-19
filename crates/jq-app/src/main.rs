@@ -68,6 +68,7 @@ use gpui_kit::{
     WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
+use jq_core::keys::ControlAction;
 
 use footer::Footer;
 use header::Header;
@@ -228,6 +229,8 @@ impl Root {
                 self.store.update(cx, |store, cx| store.open_dialog(dialogs::DialogKind::NewShow, cx))
             }
             Key::OpenShow => shows::open_show(&self.store, window, cx),
+            Key::CloseShow => shows::close_show(&self.store, window, cx),
+            Key::Ui(ControlAction::FullScreen) => window.toggle_fullscreen(),
             _ => {}
         }
     }
@@ -588,8 +591,8 @@ mod tests {
         assert!(recent.list().is_empty());
     }
 
-    /// "Close show" asks with unsaved changes; confirmed, the show thread closes it and the start screen shows, with
-    /// nothing of the show left.
+    /// "Close show" (Ctrl+W) asks with unsaved changes; confirmed, the show thread closes it and the start screen
+    /// shows, with nothing of the show left.
     #[gpui_kit::test]
     fn closing_the_show_goes_to_the_start_screen(cx: &mut TestAppContext) {
         use jq_backend::backend::CloseCheck;
@@ -600,7 +603,7 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("welcome").is_none());
-            shows::close_show(&store, window, cx);
+            window.press("ctrl-w", cx);
         })
         .unwrap();
         cx.run_until_parked();

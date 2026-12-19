@@ -6,6 +6,7 @@ pub mod about;
 pub mod clash;
 pub mod devices;
 pub mod edit;
+pub mod flag_note;
 pub mod group;
 pub mod leave;
 pub mod library;
@@ -27,6 +28,7 @@ use crate::widgets::DialogHost;
 use about::AboutDialog;
 use clash::ClashDialog;
 use devices::DevicesDialog;
+use flag_note::FlagNoteDialog;
 use group::GroupDialog;
 use leave::LeaveDialog;
 use library::LibraryDialog;
@@ -76,6 +78,8 @@ pub enum DialogKind {
     SavePreset(CueId),
     /// Loads or starts a cue at a time.
     LoadAt(CueId),
+    /// The note on the flags of the cues in [`Store::noting`].
+    FlagNote,
 }
 
 /// Which of the waiting questions a window asks: whether to leave the show only the main window, the others the window
@@ -145,6 +149,7 @@ pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut Ap
         host.close_all::<Question>(window, cx);
         host.close_all::<ClashDialog>(window, cx);
         host.close_all::<DevicesDialog>(window, cx);
+        host.close_all::<FlagNoteDialog>(window, cx);
         host.close_all::<GroupDialog>(window, cx);
         host.close_all::<LibraryDialog>(window, cx);
         host.close_all::<LoadAtDialog>(window, cx);
@@ -318,6 +323,17 @@ pub fn open(
             }
             let store = store.clone();
             let view = cx.new(|cx| LoadAtDialog::new(store, cue, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::FlagNote => {
+            let Some(noting) = store.update(cx, |store, _| store.noting.take()) else {
+                return;
+            };
+            if host.read(cx).shows::<FlagNoteDialog>() {
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| FlagNoteDialog::new(store, noting, window, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Waveform(cue) => {

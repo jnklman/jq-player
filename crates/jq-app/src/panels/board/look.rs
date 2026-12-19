@@ -60,6 +60,8 @@ pub struct ButtonLook {
     /// It cannot play as set.
     pub bad: bool,
     pub warnings: Vec<String>,
+    /// Its cue is disarmed: a press does nothing.
+    pub disarmed: bool,
     /// Sounds only while it is held.
     pub releases: bool,
 }
@@ -104,6 +106,9 @@ impl ButtonLook {
             }
             None => status.text,
         };
+        // A press does nothing then, unless it still runs.
+        let disarmed = cue.disarmed && !live;
+        let text = if disarmed { t!("cuerow.disarmed") } else { text };
         let title = label.filter(|label| !label.is_empty()).unwrap_or_else(|| cue.title.clone());
         Self {
             press: Some(Action::StartCue(cue.id)),
@@ -118,6 +123,7 @@ impl ButtonLook {
             progress: status.progress.filter(|_| live || status.copying),
             bad: status.bad,
             warnings: cue_warnings(show, cue),
+            disarmed,
             releases: cue.release_trigger,
         }
     }
@@ -242,7 +248,8 @@ pub fn content(look: &ButtonLook, face: &Face, scale: Scale, play: bool, grip: b
         .w_full()
         .text(scale.title)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(color::FG))
+        .text_color(rgb(if look.disarmed { color::DIM } else { color::FG }))
+        .when(look.disarmed, |this| this.line_through())
         .line_clamp(2)
         .text_ellipsis()
         .when(grip, |this| this.pr(scale.title.line))

@@ -15,6 +15,7 @@
 //!
 //! - A right click or the Menu key opens the context menu ([`menu`]): in edit mode for the selection, in show mode a
 //!   shorter one for the cue under the pointer, which leaves the selection and the playhead alone.
+//! - Ctrl+F opens a field that finds a cue by its text ([`find`]).
 //! - Built again (moved into a panel window or back, hidden and shown), the list comes back where it was left.
 //! - In edit mode rows are moved by their handle, also into an open group and out of it, and audio files dropped onto
 //!   the list become sound cues where they are dropped ([`drag`]).
@@ -24,6 +25,7 @@
 
 pub mod drag;
 pub mod entries;
+pub mod find;
 pub mod grid;
 pub mod menu;
 pub mod rows;
@@ -47,6 +49,7 @@ use jq_core::{Action, SelectionMode, WheelMode};
 use jq_show::{Cue, CueId, CueKind};
 
 use self::drag::{FileDrag, FileDrop, FilesLook, Spot, Target};
+use self::find::FindBar;
 use self::grid::{BOTTOM, CUE_ROW, HEADER, MIN_WIDTH, SCENE_ROW};
 use self::rows::{CueLook, Hooks, Nesting, Phase, Rows, SceneLook, is_scene};
 use self::toolbar::Toolbar;
@@ -386,6 +389,8 @@ pub struct CueList {
     drops: u64,
     /// Where the rows were drawn (window).
     rows_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The field that finds a cue, while it is open.
+    find: Option<Entity<FindBar>>,
     /// The Menu key was pressed: the context menu opens at the selected cue with the next frame.
     menu_key: bool,
     hooks: Hooks,
@@ -402,6 +407,10 @@ impl CueList {
                     this.reveal = Some((*id, *how));
                     cx.notify();
                 }
+                StoreEvent::CloseFind => {
+                    this.find = None;
+                    cx.notify();
+                }
                 // The selected cue's row is shown first, so the menu opens beside it.
                 StoreEvent::CueMenu if store.read(cx).board.is_none() => {
                     if let Some(id) = store.read(cx).selection.selected {
@@ -412,6 +421,18 @@ impl CueList {
                     cx.notify();
                 }
                 _ => {}
+            }),
+            cx.subscribe_in(&store, window, |this, store, event, window, cx| {
+                if *event == StoreEvent::Find {
+                    let find = this.find.get_or_insert_with(|| {
+                        let find = cx.new(|cx| FindBar::new(store.clone(), window, cx));
+                        // The match is marked in its row.
+                        cx.observe(&find, |_, _, cx| cx.notify()).detach();
+                        find
+                    });
+                    find.clone().update(cx, |find, cx| find.focus(window, cx));
+                    cx.notify();
+                }
             }),
             // The window lost the focus (Alt+Tab): no release comes, so the drag ends here, moving nothing.
             cx.observe_window_activation(window, |this, window, cx| {
@@ -451,6 +472,7 @@ impl CueList {
             dropped: None,
             drops: 0,
             rows_bounds: Rc::default(),
+            find: None,
             menu_key: false,
             hooks: Hooks { store, grab, suppress_click: Rc::default(), menu_cue: Rc::default() },
             _subscriptions: subscriptions,
@@ -1014,7 +1036,13 @@ impl CueList {
     }
 
     /// What the rows share now.
-    fn context<'a>(&self, store: &'a Store, places: &'a Places, editing: bool) -> Option<rows::Context<'a>> {
+    fn context<'a>(
+        &self,
+        store: &'a Store,
+        places: &'a Places,
+        editing: bool,
+        cx: &App,
+    ) -> Option<rows::Context<'a>> {
         let show = store.show.as_ref()?;
         let rows = &places.rows;
         Some(rows::Context {
@@ -1023,6 +1051,7 @@ impl CueList {
             editing,
             head: store.state.playhead.and_then(|id| rows.position(id)).unwrap_or(rows.len()),
             selection: &store.selection,
+            found: self.find.as_ref().and_then(|find| find.read(cx).found()),
             rows,
         })
     }
@@ -1034,7 +1063,7 @@ impl CueList {
             return div().into_any_element();
         };
         let editing = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit);
-        let Some(context) = self.context(store, places, editing) else {
+        let Some(context) = self.context(store, places, editing, cx) else {
             return div().into_any_element();
         };
         let list = &places.rows.cues;
@@ -1138,7 +1167,7 @@ impl CueList {
         let (shown, at, cut) = places.stuck(self.scrolled())?;
         let scene = places.order[shown];
         let editing = store.show.as_ref()?.mode() == Mode::Edit;
-        let now = self.context(store, places, editing)?;
+        let now = self.context(store, places, editing, cx)?;
         let mut look = SceneLook::of(scene, &now);
         if places.reordered {
             look.through = places.through(shown, &now);
@@ -1156,7 +1185,7 @@ impl CueList {
         let places = self.places.as_ref()?;
         let i = places.rows.position(drag.pressed)?;
         let list = &places.rows.cues;
-        let now = self.context(store, places, true)?;
+        let now = self.context(store, places, true, cx)?;
         let phase = Phase::Float(drag.label());
         let (row, chains) = if is_scene(&list[i]) {
             let look = SceneLook::of(i, &now);
@@ -1436,6 +1465,7 @@ impl Render for CueList {
             .children(self.bar.sideways_scrollbar(&self.sideways, now));
         frame
             .child(area.child(drop_area.child(sideways).child(bars).children(file_listeners).children(zone)))
+            .children(self.find.clone())
             .into_any_element()
     }
 }
@@ -1971,7 +2001,7 @@ mod tests {
             .collect()
     }
 
-    /// In show mode the menu has only what changes nothing in the show, for the cue under the pointer; neither the
+    /// In show mode the menu has only what changes nothing that plays, for the cue under the pointer; neither the
     /// selection nor the playhead moves. A press beside the rows and the Menu key open it for the selected cue.
     #[gpui_kit::test]
     fn the_show_mode_menu_leaves_the_selection_and_the_playhead(cx: &mut TestAppContext) {
@@ -1982,7 +2012,8 @@ mod tests {
         to_show_mode(&store, cx);
         let copy = |window: &mut Window, cx: &mut gpui_kit::App| {
             let labels = menu_labels(window);
-            assert_eq!(labels, [t!("cuemenu.load_at"), t!("cuemenu.copy_id")]);
+            let (load, copy) = (t!("cuemenu.load_at"), t!("cuemenu.copy_id"));
+            assert_eq!(labels, [load, copy, t!("cuemenu.flag"), t!("cuemenu.flag_note")]);
             // After the cue's name and "Load at a time".
             window.click(("menu-item", 2usize), cx);
             window.render_frame(cx);
@@ -2318,13 +2349,13 @@ mod tests {
                 }
             })
         });
-        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link, put on
-        // the soundboard.
+        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link, a
+        // separator, disarm, flag, a separator, put on the soundboard.
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
-            window.click(("menu-item", 12usize), cx);
+            window.click(("menu-item", 16usize), cx);
         })
         .unwrap();
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::SavePreset(id)));
@@ -2336,12 +2367,12 @@ mod tests {
         let cues = vec![cue("1", "One"), cue("2", "Two")];
         let id = cues[1].id;
         let (_store, window, _rx) = editing(cues, cx);
-        // After "Save as preset" (12) and "Load at a time".
+        // After "Save as preset" (16) and "Load at a time".
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
-            window.click(("menu-item", 14usize), cx);
+            window.click(("menu-item", 18usize), cx);
         })
         .unwrap();
         let copied = cx.read_from_clipboard().and_then(|item| item.text());

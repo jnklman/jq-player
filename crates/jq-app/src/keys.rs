@@ -1,19 +1,22 @@
-//! The window's global keys: panic (Esc, fixed), the fixed keys of the cue list (arrows, Home, End and Ctrl + arrows
+//! The window's global keys: panic (Esc, fixed), the fixed keys of the cue list (arrows, Home, End and Ctrl+Up and Down
 //! move the selection, Shift extends it while editing; Delete deletes while editing and stops the selected cue in show
-//! mode), the fixed Ctrl shortcuts of edit mode (undo, redo, copy, cut, paste, select all), the show's own (Ctrl+S
-//! saves, Ctrl+Shift+S saves as, Ctrl+N and Ctrl+O create and open a show; also from a field, not N and O behind a
-//! dialog) and the actions bound in the settings' key bindings (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the
-//! actions on the selected cue, "Go to", …). The main view takes them before the focused element sees them (capture
-//! phase), so a focused control never also acts on them: a button reached with Tab does not click on Space as well, and
-//! GO does not depend on what has the focus. Hotkeys come last (a key bound to an action is never a hotkey): a press
-//! starts every top-level cue and soundboard button with that key, whichever page is open, and opens the page with it;
-//! the cues among them with a release trigger are released when the key goes up (or the window loses the keys).
+//! mode), Ctrl+Left and Right, which close and open all groups, the fixed Ctrl shortcuts of edit mode (undo, redo,
+//! copy, cut, paste, duplicate, select all), the show's own (Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+N, Ctrl+O
+//! and Ctrl+W create, open and close a show; also from a field, not N, O and W behind a dialog), Ctrl+F, which finds a
+//! cue (behind a dialog it is the dialog's), Ctrl+comma, which opens the settings, and the actions bound in the
+//! settings' key bindings (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the actions on the selected cue, "Go
+//! to", …). The main view takes them before the focused element sees them (capture phase), so a focused control never
+//! also acts on them: a button reached with Tab does not click on Space as well, and GO does not depend on what has the
+//! focus. Hotkeys come last (a key bound to an action is never a hotkey): a press starts every top-level cue and
+//! soundboard button with that key, whichever page is open, and opens the page with it; the cues among them with a
+//! release trigger are released when the key goes up (or the window loses the keys).
 //!
-//! Who keeps a key: a text field in edit mode keeps everything but Esc; in show mode GO and panic win even over a text
-//! field, which keeps its other keys. Buttons, switches and toggles keep nothing, except a control of a dialog reached
-//! with Tab: in edit mode it keeps its keys (Space clicks it), but not Esc. Behind an open dialog the cue list keeps
-//! still: its keys (arrows, Home, End, Delete), the clipboard, undo and redo and "Go to" are left alone; GO, panic and
-//! the other transport keys still act.
+//! Who keeps a key: a text field in edit mode keeps everything but Esc, Ctrl+F and the keys of the window itself (the
+//! mode, full screen, the settings), if those type nothing; in show mode GO and panic win even over a text
+//! field, which keeps its other keys (the one that finds a cue and a flag's note also those that type something).
+//! Buttons, switches and toggles keep nothing, except a control of a dialog reached with Tab: in edit mode it keeps its
+//! keys (Space clicks it), but not Esc. Behind an open dialog the cue list keeps still: its keys (arrows, Home, End,
+//! Delete), the clipboard, undo and redo and "Go to" are left alone; GO, panic and the other transport keys still act.
 //!
 //! A binding names the physical key by its web name (`KeyboardEvent.code`), and is matched by it and the modifiers
 //! held: the platform backends tell both (`gpui_kit::physical_key`, a patch of the vendored GPUI), so the numpad's keys
@@ -29,6 +32,7 @@ use jq_show::{Chord, CueId, PageId, Show, Triggered};
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::selection::Move;
+use crate::store::Store;
 
 /// A key press or release as the keys see it: GPUI's keystroke and, where the platform tells it, the physical key
 /// with every modifier held.
@@ -99,17 +103,26 @@ pub enum Key {
     FocusGoto,
     /// Asks for a time to load or start the selected cue at.
     LoadAt(CueId),
+    /// Opens every group in the list, or closes them all.
+    OpenGroups(bool),
+    /// Opens the field that finds a cue.
+    Find,
+    /// Another action of the UI's own ([`ControlAction::keys_only`]).
+    Ui(ControlAction),
     /// The Menu key or Shift+F10: the cue list's context menu, at the selected cue.
     CueMenu,
+    /// Ctrl+comma.
+    OpenSettings,
     Copy,
     Cut,
     /// `linked` with Shift.
     Paste(bool),
+    Duplicate,
     SelectAll,
     Undo,
     Redo,
-    /// Space for the topmost dialog's player (the waveform dialog's preview).
-    Player,
+    /// A key of the topmost dialog's player (the waveform dialog's preview).
+    Player(PlayerKey),
     /// Ctrl+S.
     Save,
     /// Ctrl+Shift+S (nothing in show mode).
@@ -120,7 +133,10 @@ pub enum Key {
     OpenShow,
     /// Starts the cues and opens the soundboard page whose hotkey this is ([`hotkeys`]).
     Hotkey,
-    /// Taken and left without effect (Ctrl+N and Ctrl+O behind a dialog, which would stay open on another show).
+    /// Ctrl+W.
+    CloseShow,
+    /// Taken and left without effect (Ctrl+N, Ctrl+O and Ctrl+W behind a dialog, which would stay open on another
+    /// show).
     Nothing,
 }
 
@@ -128,6 +144,42 @@ impl Key {
     /// Whether a held key does it again on every repeat.
     pub fn repeats(self) -> bool {
         matches!(self, Key::Step(_) | Key::Move(..) | Key::OnBoard(..))
+    }
+}
+
+/// What the waveform dialog's player does on a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerKey {
+    /// Space: plays or stops.
+    Play,
+    /// I: the start to where it plays, or the cursor.
+    Start,
+    /// O: the end to there.
+    End,
+    /// M: a mark there.
+    Mark,
+}
+
+impl PlayerKey {
+    /// Which of them the key named `key` is.
+    fn of(key: &str) -> Option<Self> {
+        match key {
+            "space" => Some(Self::Play),
+            "i" => Some(Self::Start),
+            "o" => Some(Self::End),
+            "m" => Some(Self::Mark),
+            _ => None,
+        }
+    }
+
+    /// The key as tooltips name it.
+    pub fn name(self) -> String {
+        match self {
+            Self::Play => t!("key.space"),
+            Self::Start => "I".into(),
+            Self::End => "O".into(),
+            Self::Mark => "M".into(),
+        }
     }
 }
 
@@ -145,11 +197,13 @@ pub struct Situation<'a> {
     pub has_selection: bool,
     /// The selection is on the soundboard: the arrows move it there.
     pub on_board: bool,
+    /// The focus is in a field whose text is typed during a show: the one that finds a cue, or a flag's note.
+    pub noting: bool,
     /// A dialog is open.
     pub in_dialog: bool,
     /// The topmost dialog steps through its draft with undo and redo.
     pub dialog_undo: bool,
-    /// The topmost dialog takes Space for its player.
+    /// The topmost dialog has a player, which takes Space and the other [`PlayerKey`]s.
     pub player: bool,
 }
 
@@ -205,15 +259,33 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     if ctrl && !modifiers.alt {
         match keystroke.key.as_str() {
             "s" => return Some(if modifiers.shift { Key::SaveAs } else { Key::Save }),
-            "n" | "o" if !modifiers.shift => {
+            "n" | "o" | "w" if !modifiers.shift => {
                 return Some(match keystroke.key.as_str() {
                     _ if now.in_dialog => Key::Nothing,
                     "n" => Key::NewShow,
+                    "w" => Key::CloseShow,
                     _ => Key::OpenShow,
                 });
             }
             _ => {}
         }
+    }
+    if ctrl && !modifiers.alt && !modifiers.shift && !now.in_dialog {
+        match keystroke.key.as_str() {
+            "f" => return Some(Key::Find),
+            "," => return Some(Key::OpenSettings),
+            _ => {}
+        }
+    }
+    let bound = now.keys.iter().find(|binding| matches(&binding.chord, press)).map(|binding| binding.action);
+    // The window's own, from a field too where the key types nothing.
+    let types_nothing = (ctrl && !modifiers.alt) || is_function_key(&keystroke.key.to_uppercase());
+    match bound {
+        Some(ControlAction::FullScreen) if types_nothing => return Some(Key::Ui(ControlAction::FullScreen)),
+        Some(ControlAction::ToggleMode) if types_nothing && !now.in_dialog => {
+            return Some(Key::Ui(ControlAction::ToggleMode));
+        }
+        _ => {}
     }
     let typing = now.focused == Focused::TextField;
     let editing = now.mode == Mode::Edit;
@@ -224,7 +296,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     // redo go to a dialog that claims them.
     if editing && ctrl && !modifiers.alt {
         let shift = modifiers.shift;
-        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v") {
+        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v" | "d") {
             let undo = match keystroke.key.as_str() {
                 "z" => Some(if shift { Key::Redo } else { Key::Undo }),
                 "y" => Some(Key::Redo),
@@ -236,6 +308,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
             "z" => Some(if shift { Key::Redo } else { Key::Undo }),
             "y" => Some(Key::Redo),
             "c" | "x" if now.has_selection => Some(if keystroke.key == "c" { Key::Copy } else { Key::Cut }),
+            "d" if !shift => now.has_selection.then_some(Key::Duplicate),
             "a" => Some(Key::SelectAll),
             "v" => Some(Key::Paste(shift)),
             _ => None,
@@ -244,16 +317,25 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
             return key;
         }
     }
-    let bound = now.keys.iter().find(|binding| matches(&binding.chord, press)).map(|binding| binding.action);
-    // In show mode GO and panic win even over a focused field.
-    let wins = !editing && matches!(bound, Some(ControlAction::Go | ControlAction::Panic));
+    // In show mode GO and panic win even over a focused field, but for what is typed into the one that finds a cue or a
+    // flag's note.
+    let types = !types_nothing && (keystroke.key == "space" || keystroke.key.chars().count() == 1);
+    let wins = !editing
+        && matches!(bound, Some(ControlAction::Go | ControlAction::Panic))
+        && !(typing && now.noting && types);
     if typing && !wins {
         return None;
     }
     // The waveform dialog's player takes Space, but not from a control reached with Tab while editing, which clicks
-    // with it.
-    if now.player && keystroke.key == "space" && !ctrl && !modifiers.alt && !wins {
-        return (!(editing && now.focused == Focused::Tabbed)).then_some(Key::Player);
+    // with it; and the keys that set its times, while editing.
+    if now.player
+        && !ctrl
+        && !modifiers.alt
+        && !wins
+        && let Some(key) = PlayerKey::of(&keystroke.key)
+        && (editing || key == PlayerKey::Play)
+    {
+        return (!(editing && now.focused == Focused::Tabbed)).then_some(Key::Player(key));
     }
     if now.focused == Focused::Tabbed && !wins && bound != Some(ControlAction::Panic) {
         return None;
@@ -267,7 +349,8 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         "end" => Some(Move::End),
         _ => None,
     };
-    let ctrl_move = ctrl && !modifiers.alt && matches!(keystroke.key.as_str(), "up" | "down");
+    let ctrl_move =
+        ctrl && !modifiers.alt && matches!(keystroke.key.as_str(), "up" | "down" | "left" | "right");
     if now.in_dialog && ((plain && list_move.is_some()) || ctrl_move || keystroke.key == "delete") {
         return None;
     }
@@ -287,6 +370,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         match keystroke.key.as_str() {
             "up" => return Some(Key::Move(Move::PrevScene, extend)),
             "down" => return Some(Key::Move(Move::NextScene, extend)),
+            "left" | "right" if !modifiers.shift => return Some(Key::OpenGroups(keystroke.key == "right")),
             _ => {}
         }
     }
@@ -317,6 +401,16 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     }
     if bound == ControlAction::LoadAtCue {
         return now.selected.filter(|_| !now.in_dialog).map(Key::LoadAt);
+    }
+    if bound.keys_only() {
+        use ControlAction as C;
+        let possible = match bound {
+            C::ToggleArmed => editing && now.has_selection,
+            C::ToggleFlag => now.has_selection,
+            C::JumpToTarget => now.selected.is_some(),
+            _ => true,
+        };
+        return ((possible && !now.in_dialog) || bound == C::FullScreen).then_some(Key::Ui(bound));
     }
     if let Some(action) = bound.action(None) {
         return Some(Key::Act(action));
@@ -587,6 +681,11 @@ pub fn key_text(chord: &Chord) -> String {
     key_parts(chord).join(" + ")
 }
 
+/// The keys bound to `action` on this machine, as menu items and tooltips name them; empty if none are.
+pub fn shortcut(store: &Store, action: ControlAction) -> String {
+    store.show.as_ref().map_or_else(String::new, |show| bound_keys(&show.view.settings.keys, &[action]))
+}
+
 /// The keys bound to the first of `actions` that has any, "Leertaste / F1"; empty if none has. Panic always has Esc.
 pub fn bound_keys(keys: &[KeyBinding], actions: &[ControlAction]) -> String {
     for &action in actions {
@@ -623,6 +722,7 @@ mod tests {
             selected: None,
             has_selection: false,
             on_board: false,
+            noting: false,
             in_dialog: false,
             dialog_undo: false,
             player: false,
@@ -656,12 +756,17 @@ mod tests {
         assert_eq!(key("ctrl-shift-s", Mode::Edit, Focused::Control), Some(Key::SaveAs));
         assert_eq!(key("ctrl-n", Mode::Edit, Focused::TextField), Some(Key::NewShow));
         assert_eq!(key("ctrl-o", Mode::Show, Focused::Control), Some(Key::OpenShow));
+        assert_eq!(key("ctrl-w", Mode::Edit, Focused::TextField), Some(Key::CloseShow));
+        assert_eq!(key("ctrl-w", Mode::Show, Focused::Control), Some(Key::CloseShow));
         assert_eq!(key("ctrl-alt-s", Mode::Edit, Focused::TextField), None, "AltGr types");
+        assert_eq!(key("ctrl-f", Mode::Edit, Focused::TextField), Some(Key::Find));
         let mut in_dialog = situation(Mode::Edit, Focused::Control, &[]);
         in_dialog.in_dialog = true;
         let take = |name| global_key(&press(name), &in_dialog);
+        assert_eq!(take("ctrl-f"), None, "the settings' search");
         assert_eq!(take("ctrl-o"), Some(Key::Nothing));
         assert_eq!(take("ctrl-n"), Some(Key::Nothing));
+        assert_eq!(take("ctrl-w"), Some(Key::Nothing));
         assert_eq!(take("ctrl-s"), Some(Key::Save));
     }
 
@@ -729,6 +834,91 @@ mod tests {
         assert_eq!(take("ctrl-g", None), Some(Key::FocusGoto));
         assert_eq!(take("menu", Some(cue)), Some(Key::CueMenu));
         assert!(Key::Step(Action::VolumeUp(cue)).repeats() && !Key::Act(Action::Go).repeats());
+    }
+
+    /// In show mode Space is typed into the field that finds a cue and a flag's note; a GO key that types nothing still
+    /// GOes, and so does Space on the field's buttons or in another field.
+    #[test]
+    fn space_is_typed_into_the_find_and_note_fields() {
+        let mut keys = default_keys();
+        keys.push(bind(Chord::new("F5", ""), ControlAction::Go));
+        let take = |name, focused, noting| {
+            global_key(&press(name), &Situation { noting, ..situation(Mode::Show, focused, &keys) })
+        };
+        let go = Some(Key::Act(Action::Go));
+        assert_eq!(take("space", Focused::TextField, true), None);
+        assert_eq!(take("f5", Focused::TextField, true), go);
+        assert_eq!(take("escape", Focused::TextField, true), Some(Key::Act(Action::Panic)));
+        assert_eq!(take("space", Focused::Control, true), go);
+        assert_eq!(take("space", Focused::TextField, false), go);
+    }
+
+    /// Ctrl+D duplicates while editing, Ctrl+Left and Right close and open all groups, Ctrl+comma opens the settings
+    /// (from a field too); none of them behind a dialog.
+    #[test]
+    fn the_fixed_ctrl_keys_of_the_list_and_the_settings() {
+        let keys = default_keys();
+        let take = |name, mode, focused, has_selection, in_dialog| {
+            let now = Situation { has_selection, in_dialog, ..situation(mode, focused, &keys) };
+            global_key(&press(name), &now)
+        };
+        let (control, field) = (Focused::Control, Focused::TextField);
+        assert_eq!(take("ctrl-d", Mode::Edit, control, true, false), Some(Key::Duplicate));
+        assert_eq!(take("ctrl-d", Mode::Edit, control, false, false), None);
+        assert_eq!(take("ctrl-d", Mode::Edit, field, true, false), None);
+        assert_eq!(take("ctrl-d", Mode::Show, control, true, false), None);
+        for mode in [Mode::Edit, Mode::Show] {
+            assert_eq!(take("ctrl-right", mode, control, false, false), Some(Key::OpenGroups(true)));
+            assert_eq!(take("ctrl-left", mode, control, false, false), Some(Key::OpenGroups(false)));
+            assert_eq!(take("ctrl-left", mode, field, false, false), None, "moves by words");
+            assert_eq!(take("ctrl-,", mode, field, false, false), Some(Key::OpenSettings));
+        }
+        for name in ["ctrl-d", "ctrl-right", "ctrl-left", "ctrl-,"] {
+            assert_eq!(take(name, Mode::Edit, control, true, true), None, "{name}");
+        }
+    }
+
+    /// The UI's own actions: arming only while editing, flagging in both modes, each with a selection; none but full
+    /// screen behind a dialog, and only the window's from a text field, where the key types nothing.
+    #[test]
+    fn the_uis_own_actions() {
+        use ControlAction as C;
+        let mut keys = default_keys();
+        let take = |keys: &[KeyBinding], name, mode, focused, selected: bool, in_dialog| {
+            let now = Situation {
+                selected: selected.then(CueId::new),
+                has_selection: selected,
+                in_dialog,
+                ..situation(mode, focused, keys)
+            };
+            match global_key(&press(name), &now) {
+                Some(Key::Ui(action)) => Some(action),
+                _ => None,
+            }
+        };
+        let (edit, show) = (Mode::Edit, Mode::Show);
+        let (control, field) = (Focused::Control, Focused::TextField);
+        assert_eq!(take(&keys, "d", edit, control, true, false), Some(C::ToggleArmed));
+        assert_eq!(take(&keys, "d", edit, control, false, false), None);
+        assert_eq!(take(&keys, "d", edit, field, true, false), None, "typed");
+        assert_eq!(take(&keys, "d", show, control, true, false), None);
+        for mode in [edit, show] {
+            assert_eq!(take(&keys, "ctrl-m", mode, control, true, false), Some(C::ToggleFlag));
+            assert_eq!(take(&keys, "ctrl-m", mode, control, false, false), None);
+        }
+        assert_eq!(take(&keys, "ctrl-j", show, control, true, false), Some(C::JumpToTarget));
+        assert_eq!(take(&keys, "ctrl-i", edit, control, false, false), Some(C::ToggleInspector));
+        assert_eq!(take(&keys, "ctrl-i", edit, field, false, false), None, "italic");
+        for focused in [control, field] {
+            assert_eq!(take(&keys, "ctrl-e", edit, focused, false, false), Some(C::ToggleMode));
+            assert_eq!(take(&keys, "ctrl-e", show, focused, false, false), Some(C::ToggleMode));
+            assert_eq!(take(&keys, "ctrl-e", edit, focused, false, true), None, "a dialog is open");
+            assert_eq!(take(&keys, "f11", edit, focused, false, true), Some(C::FullScreen));
+        }
+        assert_eq!(take(&keys, "ctrl-b", edit, control, false, true), None);
+        keys.push(bind(Chord::new("KeyM", "m"), C::ToggleMode));
+        assert_eq!(take(&keys, "m", edit, control, false, false), Some(C::ToggleMode));
+        assert_eq!(take(&keys, "m", edit, field, false, false), None, "typed");
     }
 
     /// The Menu key and Shift+F10 open the cue list's context menu in both modes, not behind a dialog; plain F10 does
@@ -802,8 +992,8 @@ mod tests {
         assert_eq!(take("escape", Mode::Edit, Focused::Tabbed), Some(Key::Act(Action::Panic)));
     }
 
-    /// The waveform dialog: Space plays (not from a field, nor from a control reached with Tab while editing; GO
-    /// wins in show mode), Ctrl+Z/Y step through its draft.
+    /// The waveform dialog: I, O and M set its times while editing; Space plays (not from a field, nor from a control
+    /// reached with Tab while editing; GO wins in show mode), Ctrl+Z/Y step through its draft.
     #[test]
     fn the_waveform_dialog_takes_space_and_undo() {
         let keys = default_keys();
@@ -816,8 +1006,14 @@ mod tests {
             };
             global_key(&press(name), &now)
         };
-        assert_eq!(take("space", Mode::Edit, Focused::Control), Some(Key::Player));
-        assert_eq!(take("shift-space", Mode::Edit, Focused::Control), Some(Key::Player));
+        let play = Some(Key::Player(PlayerKey::Play));
+        assert_eq!(take("space", Mode::Edit, Focused::Control), play);
+        assert_eq!(take("shift-space", Mode::Edit, Focused::Control), play);
+        assert_eq!(take("i", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::Start)));
+        assert_eq!(take("shift-o", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::End)));
+        assert_eq!(take("m", Mode::Edit, Focused::Control), Some(Key::Player(PlayerKey::Mark)));
+        assert_eq!(take("m", Mode::Edit, Focused::TextField), None);
+        assert_eq!(take("m", Mode::Show, Focused::Control), None, "nothing to set in show mode");
         assert_eq!(take("space", Mode::Edit, Focused::Tabbed), None);
         assert_eq!(take("space", Mode::Edit, Focused::TextField), None);
         assert_eq!(take("ctrl-space", Mode::Edit, Focused::Control), None);

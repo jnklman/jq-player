@@ -1,6 +1,6 @@
-//! The head of the inspector, outside the tabs: colour, number and title, type and script reference; the link to other
-//! cues. With several cues: how many and what they are, and the fields all of them can share here (colour, script
-//! reference).
+//! The head of the inspector, outside the tabs: colour, number and title, whether the cue is flagged (with the flag's
+//! note) and disarmed, type and script reference; the link to other cues. With several cues: how many and what they
+//! are, and the fields all of them can share here (colour, flag, armed, script reference).
 
 use crate::widgets::{Button, Colors};
 use gpui_kit::component::Disableable;
@@ -10,6 +10,7 @@ use gpui_kit::{
     TestSupportExt, Window, canvas, div, point, px, rgb, transparent_black,
 };
 use jq_backend::session::EditOp;
+use jq_core::keys::ControlAction;
 use jq_show::{Cue, CueKind};
 
 use super::body::InspectorBody;
@@ -18,12 +19,14 @@ use crate::assets::Icon;
 use crate::commands;
 use crate::control::{CONTROL_KINDS, control_label, type_color, type_title};
 use crate::cue::cue_label;
+use crate::dialogs::flag_note::FLAG_NOTE;
 use crate::i18n::t;
+use crate::keys::shortcut;
 use crate::panels::board::page_name;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    Choice, ColorField, PopoverExt, badge, button, clear_outline_content, icon, outline, parse_hex, select,
-    text_input, text_with_icon,
+    Choice, ColorField, PopoverExt, Tip, TipExt, badge, button, clear_outline_content, ghost_with, icon,
+    outline, parse_hex, select, text_input, text_with_icon,
 };
 
 impl InspectorBody {
@@ -79,9 +82,92 @@ impl InspectorBody {
             .child(Styled::h(input, space(7.0)))
     }
 
+    /// Flags the cues or takes the flags off, and arms or disarms them (not scene markers): two toggle buttons, lit
+    /// while the cues have a flag or are disarmed; with several, like the context menu's entries.
+    fn marks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let cues = self.edit.cues();
+        let locked = self.edit.locked();
+        let store = self.store.read(cx);
+        let toggle =
+            |id: &'static str, enabled, glyph: Icon, label: String, tip: String, action, lit: Option<u32>| {
+                ghost_with(id, enabled, lit.unwrap_or(color::DIM))
+                    .size(space(8.0))
+                    .flex_none()
+                    .p_0()
+                    .rounded(radius::MD)
+                    .accessibility_label(label)
+                    .toggled(lit.is_some())
+                    .with_tip(Tip::new(tip).keys(shortcut(store, action)))
+                    .child(div().flex().child(icon(glyph, px(17.0))))
+            };
+        let flagged = cues.iter().all(|cue| cue.flag.is_some());
+        let this = cx.entity().downgrade();
+        let flag = toggle(
+            "cue-flag",
+            true,
+            if flagged { Icon::FlagFill } else { Icon::Flag },
+            t!("cuemenu.flag"),
+            if flagged { t!("cuemenu.unflag") } else { t!("header_cue.flag_tip") },
+            ControlAction::ToggleFlag,
+            flagged.then_some(color::FADE),
+        )
+        .on_click(move |_, _, cx| {
+            let change = move |flag: Option<String>| (!flagged).then(|| flag.unwrap_or_default());
+            let _ = this.update(cx, |body, cx| body.set_flag(change, cx));
+        });
+        let mut marks = vec![flag.into_any_element()];
+        if cues.iter().any(|cue| !cue.is_scene()) {
+            let disarmed = cues.iter().all(|cue| cue.disarmed || cue.is_scene());
+            let setter = Self::setter(cx);
+            let arm = toggle(
+                "cue-disarm",
+                !locked,
+                Icon::Prohibit,
+                t!("cuemenu.disarm"),
+                if disarmed { t!("header_cue.arm_tip") } else { t!("header_cue.disarm_tip") },
+                ControlAction::ToggleArmed,
+                disarmed.then_some(color::STOP_SOFT),
+            )
+            .on_click(move |_, _, cx| {
+                let change = move |cue: &mut Cue| cue.disarmed = !disarmed && !cue.is_scene();
+                setter.set(patch(change), false, cx);
+            });
+            marks.push(arm.into_any_element());
+        }
+        marks
+    }
+
+    /// The note of the flag, while all the cues have one; like the flag itself it can be changed in show mode too.
+    fn flag_note(&self) -> Option<impl IntoElement + use<>> {
+        self.edit.cues().iter().all(|cue| cue.flag.is_some()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(space(2.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .text_color(rgb(color::FADE))
+                        .child(icon(Icon::FlagFill, px(14.0))),
+                )
+                .child(
+                    div().key_context(FLAG_NOTE).flex().flex_1().child(
+                        text_input(&self.flag, false)
+                            .aria_label(t!("header_cue.flag_note"))
+                            .flex_1()
+                            .py_0()
+                            .text_size(text::XS.size)
+                            .map(|input| Styled::h(input, space(7.0))),
+                    ),
+                )
+        })
+    }
+
     /// The head and the linked-cues box or the hint for several cues.
     pub(super) fn header(&self, linked: &[Cue], cx: &mut Context<Self>) -> impl IntoElement {
         let swatch = self.swatch(cx);
+        let marks = self.marks(cx);
         let locked = self.edit.locked();
         let head = div().flex().flex_col().gap(space(2.0)).px(space(4.0)).pt(space(3.0)).pb(space(2.5));
         let line = || div().flex().flex_wrap().items_center().gap_x(space(3.0)).gap_y(space(1.5));
@@ -136,9 +222,17 @@ impl InspectorBody {
                     }
                 };
                 head.child(
-                    div().flex().items_center().gap(space(2.0)).child(swatch).children(number).child(title),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space(2.0))
+                        .child(swatch)
+                        .children(number)
+                        .child(title)
+                        .child(div().flex().flex_none().children(marks)),
                 )
                 .child(line().child(kind).child(self.script_field()))
+                .children(self.flag_note())
                 .children(page.map(|page| {
                     div()
                         .id("board-page-of")
@@ -167,14 +261,22 @@ impl InspectorBody {
                         .test_support()
                 });
                 head.child(
-                    div().flex().items_center().gap(space(2.0)).child(swatch).child(
-                        div()
-                            .text(text::SM)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t!("header_cue.selected", count = cues.len())),
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space(2.0))
+                        .child(swatch)
+                        .child(
+                            div()
+                                .flex_1()
+                                .text(text::SM)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t!("header_cue.selected", count = cues.len())),
+                        )
+                        .child(div().flex().flex_none().children(marks)),
                 )
                 .child(line().children(badges).child(self.script_field()))
+                .children(self.flag_note())
             }
         };
         let below = match self.edit.single() {

@@ -78,9 +78,9 @@ impl MenuItem {
         self
     }
 
-    /// The shortcut, right-aligned.
+    /// The shortcut, right-aligned; empty: none.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
-        self.keys = Some(keys.into());
+        self.keys = Some(keys.into()).filter(|keys| !keys.is_empty());
         self
     }
 

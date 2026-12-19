@@ -21,8 +21,10 @@ use jq_show::{CueId, CueKind};
 
 use crate::board::Pick;
 use crate::bridge::Inbox;
+use crate::commands::FlagPress;
 use crate::dialogs::DialogKind;
 use crate::dialogs::clash::{Choices, Clash};
+use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::Ask;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{ListRow, RunState, ShowModel};
@@ -93,6 +95,10 @@ pub struct Store {
     pub library_view: Option<LibrariesView>,
     /// The run of quick steps the step keys last made on a cue in edit mode, the cue and when ([`Store::act_on_cue`]).
     nudges: Option<(u64, CueId, Instant)>,
+    /// The last press of the flag key ([`crate::commands::press_flag`]).
+    pub flag_press: Option<FlagPress>,
+    /// The cues whose flags' note is to be asked for, taken by the dialog ([`DialogKind::FlagNote`]).
+    pub noting: Option<Noting>,
 }
 
 /// Steps of the step keys on one cue less than this apart are one undo step.
@@ -124,6 +130,10 @@ pub enum StoreEvent {
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
+    /// Ctrl+F: the cue list opens the field that finds a cue.
+    Find,
+    /// Esc in that field, where the settings let it close things: it closes.
+    CloseFind,
     /// The Menu key: the cue list, or the soundboard where something of it is selected, opens its context menu there.
     CueMenu,
     /// Open this dialog (the main view does, on the window's dialog host).
@@ -168,6 +178,8 @@ impl Store {
             recent: None,
             library_view: None,
             nudges: None,
+            flag_press: None,
+            noting: None,
         }
     }
 
@@ -365,6 +377,20 @@ impl Store {
         }
     }
 
+    /// Opens every group in the list, or closes them all; the selected row stays in view.
+    pub fn open_all(&mut self, open: bool, cx: &mut Context<Self>) {
+        let groups: Vec<CueId> = self.show.as_ref().map_or_else(Vec::new, |show| {
+            let groups = show.tree().into_iter().filter(|cue| matches!(cue.kind, CueKind::Group(_)));
+            groups.map(|cue| cue.id).collect()
+        });
+        for group in groups {
+            self.set_open(group, open, cx);
+        }
+        if let Some(shown) = self.selection.selected {
+            cx.emit(StoreEvent::Reveal(shown, Scroll::Instant));
+        }
+    }
+
     /// Opens every group around the cue `id`, so the list has a row for it.
     pub fn open_around(&mut self, id: CueId, cx: &mut Context<Self>) {
         let around = self.show.as_ref().map(|show| show.groups_around(id)).unwrap_or_default();
@@ -379,12 +405,14 @@ impl Store {
         self.act(Action::SetPlayhead(top));
     }
 
-    /// What selecting does to the playhead: nothing for a cue inside a group, where the playhead never stands (its
-    /// group would take the selection back, were it to follow the playhead).
+    /// What selecting does to the playhead: nothing for a cue inside a group or a disarmed one, where the playhead
+    /// never stands (its group, or the next cue, would take the selection back, were it to follow the playhead).
     fn playhead_at(&self, action: Option<Action>) -> Option<Action> {
         match action {
             Some(Action::SetPlayhead(id))
-                if self.show.as_ref().is_some_and(|show| show.position(id).is_none()) =>
+                if self.show.as_ref().is_some_and(|show| {
+                    show.position(id).is_none() || show.cue(id).is_some_and(|cue| cue.disarmed)
+                }) =>
             {
                 None
             }
@@ -498,7 +526,8 @@ impl Store {
             usize::try_from(i)
                 .ok()
                 .and_then(|i| rows.get(i).copied())
-                .filter(|cue| !matches!(cue.kind, CueKind::Scene(_)))
+                // In the main list the playhead goes along, which passes over disarmed cues.
+                .filter(|cue| cue.is_playable() || (!cue.is_scene() && show.position(cue.id).is_none()))
         };
         let mut i = (at as i64 + i64::from(by)).clamp(0, rows.len() as i64 - 1);
         while (0..rows.len() as i64).contains(&i) && playable(i).is_none() {
@@ -524,11 +553,17 @@ impl Store {
         self.selection = selection;
         self.board = None;
         // Following the selection, the playhead goes to the group that holds the cue.
-        let action = match action {
-            Some(Action::SetPlayhead(id)) => Some(Action::SetPlayhead(show.top_of(id).unwrap_or(id))),
-            other => other,
-        };
-        self.send_action(action);
+        let top = show.top_of(id).unwrap_or(id);
+        let stands = show.cue(top).is_some_and(jq_show::Cue::is_playable);
+        match action {
+            // Where the playhead cannot stand, only the selection goes.
+            Some(Action::SetPlayhead(_)) if !stands => {
+                self.open_around(id, cx);
+                self.select(Some(id), cx);
+            }
+            Some(Action::SetPlayhead(_)) => self.act(Action::SetPlayhead(top)),
+            other => self.send_action(other),
+        }
         if !selection_follows(mode) {
             self.open_around(id, cx);
         }
@@ -878,8 +913,11 @@ impl Store {
 
     /// An action of the keys or of MIDI on the selected cue. In edit mode the step actions change the cue itself (its
     /// level, pan or rate by the steps of the settings, saved with the show): quick steps on one cue are one undo
-    /// step. In show mode, and any other action, it is sent to be done.
+    /// step. In show mode, and any other action, it is sent to be done (the playhead goes to the group a cue is in).
     pub fn act_on_cue(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::SetPlayhead(id) = action {
+            return self.set_playhead(id);
+        }
         let Some(show) = self.show.as_ref().filter(|show| show.mode() == Mode::Edit) else {
             return self.act(action);
         };

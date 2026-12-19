@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, Div, Entity, FontWeight, Stateful, Task, Window, div, px, rgb};
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Div, Entity, FontWeight, Stateful, Task, Window, div, px, rgb,
+};
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 
@@ -27,6 +29,7 @@ use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::layout::Mode;
 use crate::model::{KeepAlive, RunState, View};
+use crate::panels::cues::entries::ctrl;
 use crate::stopwatches::watches;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
@@ -378,7 +381,7 @@ impl Header {
                 .child(
                     pill_button("settings", Icon::GearSix)
                         .accessibility_label(t!("header.settings"))
-                        .with_tip(Tip::new(t!("header.settings")).side(Side::Bottom))
+                        .with_tip(Tip::new(t!("header.settings")).keys(ctrl(",")).side(Side::Bottom))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.store
                                 .update(cx, |store, cx| store.open_dialog(DialogKind::Settings(None), cx))
@@ -415,6 +418,25 @@ fn show_menu(name: String, store: Entity<Store>) -> impl IntoElement {
         })
 }
 
+/// Switches to `mode`.
+fn set_mode(store: &Entity<Store>, mode: Mode, window: &mut Window, cx: &mut App) {
+    // What a field holds goes first: in show mode the backend would refuse it.
+    crate::widgets::commit_typing(window, cx);
+    store.read(cx).send(|reply| Request::SetShowMode(mode == Mode::Show, reply), cx);
+}
+
+/// Switches between edit and show mode; a show locked in show mode stays there.
+pub fn toggle_mode(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
+    let Some(show) = store.read(cx).show.as_ref().filter(|show| !show.view.show.show_mode_locked) else {
+        return;
+    };
+    let mode = match show.mode() {
+        Mode::Edit => Mode::Show,
+        Mode::Show => Mode::Edit,
+    };
+    set_mode(store, mode, window, cx);
+}
+
 /// The parts of row 2 that keep state between frames (their transitions), built before the store is read.
 struct Parts {
     mode: Option<AnyElement>,
@@ -439,11 +461,7 @@ impl Header {
                     Toggle { value: Mode::Show, label: t!("header.show").into() },
                 ],
                 mode,
-                move |mode, window, cx| {
-                    // What a field holds goes first: in show mode the backend would refuse it.
-                    crate::widgets::commit_typing(window, cx);
-                    store.read(cx).send(|reply| Request::SetShowMode(mode == Mode::Show, reply), cx);
-                },
+                move |mode, window, cx| set_mode(&store, mode, window, cx),
                 window,
                 cx,
             )

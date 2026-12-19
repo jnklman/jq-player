@@ -1517,15 +1517,16 @@ impl Runner {
             Action::PlayheadNext => self.set_playhead(self.playhead.map_or(self.show.cues.len(), |i| i + 1)),
             Action::PlayheadPrev => {
                 let i = self.playhead.unwrap_or(self.show.cues.len());
-                // Back past scene markers; with none but them before, on the first cue.
-                let prev = (0..i).rev().find(|&k| !self.show.cues[k].is_scene()).unwrap_or(0);
+                // Back past scene markers and disarmed cues; with none but them before, on the first cue.
+                let prev = (0..i).rev().find(|&k| self.show.cues[k].is_playable()).unwrap_or(0);
                 self.set_playhead(prev);
             }
             // The playhead at the end of the list (none) stays there going forward.
             Action::SceneNext if self.playhead.is_none() => {}
             Action::SceneNext | Action::ScenePrev => {
+                let forward = action == Action::SceneNext;
                 if let Some(i) =
-                    jq_show::scene_start(&self.show.cues, self.playhead, action == Action::SceneNext)
+                    jq_show::scene_start(&self.show.cues, self.playhead, forward, Cue::is_playable)
                 {
                     self.set_playhead(i);
                 }
@@ -1542,8 +1543,14 @@ impl Runner {
             }
             Action::GoCue(id) => {
                 if let Some(i) = self.show.index_of(id).filter(|_| !self.go_locked_out(now)) {
-                    self.move_playhead(i);
-                    self.go(now);
+                    if self.show.cues[i].disarmed {
+                        // A GO on this cue, not on the one the playhead passes on to.
+                        self.set_playhead(i);
+                        self.notices.push(Notice::Disarmed { cue: CueName::of(&self.show.cues[i]) });
+                    } else {
+                        self.move_playhead(i);
+                        self.go(now);
+                    }
                 }
             }
             Action::LoadAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, false, now),
@@ -1667,6 +1674,9 @@ impl Runner {
         let name = CueName::of(cue);
         let refuse = |r: &mut Self, why| r.notices.push(Notice::LoadRefused { cue: name.clone(), why });
         let Some(index) = self.show.index_of(id) else { return refuse(self, LoadRefusal::NotInList) };
+        if cue.disarmed {
+            return self.notices.push(Notice::Disarmed { cue: name });
+        }
         // The load before ends first, unless it plays by now (resumed some other way): the cue may be one it holds.
         if let Some((go, _)) = self.loaded.take()
             && !self.go_plays(go)
@@ -2937,10 +2947,10 @@ impl Runner {
     /// the chain can move it elsewhere).
     fn go_on(&mut self, index: usize, now: Instant, go: u64, direct: bool) {
         let Some(index) = self.show.playable_from(index) else { return };
-        // A chain runs on past scene markers.
+        // A chain runs on past scene markers, and past disarmed cues as they go on themselves.
         let mut last = index;
         while self.show.cues[last].advance.start_next
-            && let Some(next) = self.show.playable_from(last + 1)
+            && let Some(next) = (last + 1..self.show.cues.len()).find(|&i| !self.show.cues[i].is_scene())
         {
             last = next;
         }
@@ -3020,6 +3030,13 @@ impl Runner {
                 _ => None,
             };
         }
+        if cue.disarmed {
+            if direct {
+                self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
+                return None;
+            }
+            return self.pass_disarmed(id, now, go);
+        }
         if cue.pre_wait > 0.0 {
             let kind = TimerKind::Fire { direct, from };
             self.add_timer(now, Timer::new(now + secs(cue.pre_wait), id, kind, id, go));
@@ -3027,6 +3044,24 @@ impl Runner {
         } else {
             self.fire(id, now, go, direct, from)
         }
+    }
+
+    /// A chain at the disarmed cue `id`: returns the cue it goes on to if that starts at once, or sets the timer for
+    /// it. The waits of the disarmed cue stay, so what follows in time with its start does not come early; what the cue
+    /// itself would have taken is left out.
+    fn pass_disarmed(&mut self, id: CueId, now: Instant, go: u64) -> Option<CueId> {
+        let cue = self.show.cue(id)?;
+        let (next, at) = self.advance_of(cue)?;
+        let wait = match at {
+            AdvanceAt::After { secs } | AdvanceAt::AfterEnd { secs } => secs,
+            _ => 0.0,
+        };
+        let wait = secs(cue.pre_wait) + secs(wait);
+        if wait.is_zero() {
+            return Some(next);
+        }
+        self.add_timer(now, Timer::new(now + wait, next, TimerKind::Follow, id, go));
+        None
     }
 
     /// Sets timer `t`; one due at once keeps the go-to/start nesting.
@@ -4072,6 +4107,11 @@ impl Runner {
                 return;
             }
             if !self.is_running_tree(target) {
+                // Like one that starts it by hand: nothing of it, nor of its chain.
+                if let Some(cue) = self.show.cue(target).filter(|cue| cue.disarmed) {
+                    self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
+                    continue;
+                }
                 // A start cue starting itself (or one that starts it) would never end.
                 if self.goto_depth >= GOTO_DEPTH {
                     self.endless = Some((go, now));
@@ -4730,8 +4770,8 @@ impl Runner {
     }
 
     /// Without arming; every move (also onto the same cue) starts its
-    /// Repeat count anew. A scene marker passes the playhead on to the
-    /// first cue after it.
+    /// Repeat count anew. A scene marker or disarmed cue passes the playhead
+    /// on to the first cue after it.
     fn move_playhead(&mut self, index: usize) {
         self.playhead = self.show.playable_from(index);
         self.repeat_done = 0;
@@ -4902,7 +4942,8 @@ impl Runner {
             .flat_map(|id| {
                 let mut started = ahead(show, Some(id), false);
                 // Where a go-to cue only moves the playhead, the next GO starts.
-                if let Some(CueKind::GoTo(goto)) = show.cue(id).map(|cue| &cue.kind)
+                if let Some(CueKind::GoTo(goto)) =
+                    show.cue(id).filter(|cue| !cue.disarmed).map(|cue| &cue.kind)
                     && !goto.start
                     && let Some(target) = goto.target.filter(|target| show.index_of(*target).is_some())
                 {
@@ -4932,7 +4973,8 @@ impl Runner {
                         }
                         _ => Vec::new(),
                     };
-                    Some(chosen.into_iter().map(move |t| (t, c.from)))
+                    let armed = |t: &CueId| show.cue(*t).is_some_and(|cue| !cue.disarmed);
+                    Some(chosen.into_iter().filter(armed).map(move |t| (t, c.from)).collect::<Vec<_>>())
                 }
                 _ => None,
             })
@@ -5143,12 +5185,15 @@ fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
         && seen.insert(id)
         && let Some(cue) = show.cue(id)
     {
-        out.push(id);
-        out.extend(cue.descendants());
-        media |= !cue.media_files().is_empty();
+        // A disarmed cue is passed over: nothing of it starts.
+        if !cue.disarmed {
+            out.push(id);
+            out.extend(cue.descendants());
+            media |= !cue.media_files().is_empty();
+        }
         let top_level = |target: Option<CueId>| target.filter(|t| show.index_of(*t).is_some());
         let (to, together) = match &cue.kind {
-            CueKind::GoTo(g) if g.start || list => (top_level(g.target), g.start),
+            CueKind::GoTo(g) if (g.start || list) && !cue.disarmed => (top_level(g.target), g.start),
             _ if cue.advance.start_next => (show.next_after(id), effective_at(cue) == AdvanceAt::Start),
             _ if list => (show.index_of(id).and_then(|i| show.cues.get(i + 1)).map(|c| c.id), false),
             _ => (None, false),

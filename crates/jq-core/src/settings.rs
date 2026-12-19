@@ -10,7 +10,7 @@ use jq_show::ShowPreset;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::keys::{KeyBinding, default_keys};
+use crate::keys::{KEYS_ROUND, KeyBinding, add_new_defaults, default_keys};
 use crate::midi::MidiBinding;
 use crate::osc::SenderRange;
 
@@ -73,6 +73,9 @@ pub struct LocalSettings {
     pub msc_device: Option<u8>,
     /// Global shortcuts (see [`crate::keys`]).
     pub keys: Vec<KeyBinding>,
+    /// The newest default keys `keys` was given ([`crate::keys::KEYS_ROUND`]); 0 in files from before there were any.
+    #[serde(default)]
+    pub keys_round: u32,
     /// Steps of the "+/−" actions on the selected cue: dB, pan (−1…1) and
     /// rate percent points.
     pub volume_step: f64,
@@ -311,6 +314,7 @@ impl Default for LocalSettings {
             midi: Vec::new(),
             msc_device: None,
             keys: default_keys(),
+            keys_round: KEYS_ROUND,
             volume_step: 1.0,
             pan_step: 0.1,
             rate_step: 1.0,
@@ -415,6 +419,9 @@ impl SettingsFile {
         general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
         let mut file = Self { general, shows, startup_pending, raw, read_as: Value::Null };
         file.read_as = file.to_value();
+        // The default keys that came since; after `read_as`, so they are written with the next change.
+        add_new_defaults(&mut file.general.keys, file.general.keys_round);
+        file.general.keys_round = file.general.keys_round.max(KEYS_ROUND);
         Ok(Some(file))
     }
 
@@ -656,6 +663,7 @@ mod tests {
             "fade_all": 2.0,
             "wheel": "sideways",
             "keys": [binding("KeyQ", "go"), binding("KeyW", "time_travel")],
+            "keys_round": KEYS_ROUND,
             "remote": { "enabled": true, "port": "auto", "colour": "red" },
             "shows": { "a": { "outputs": { "main": 3, "side": "far" } } },
             "future": { "setting": [1, 2] },
@@ -759,14 +767,32 @@ mod tests {
         let s = LocalSettings::load(&path, "a").unwrap();
         assert_eq!(s.keys, crate::keys::default_keys());
         assert!(s.focus_warning && s.msc_device.is_none());
-        std::fs::write(&path, r#"{ "keys": [] }"#).unwrap();
+        let write = |keys: &[serde_json::Value]| {
+            let file = serde_json::json!({ "keys": keys, "keys_round": KEYS_ROUND });
+            std::fs::write(&path, file.to_string()).unwrap();
+        };
+        write(&[]);
         assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "an empty list stays empty");
-        std::fs::write(
-            &path,
-            r#"{ "keys": [{ "chord": { "code": "ArrowLeft", "label": "" }, "action": "go" }] }"#,
-        )
-        .unwrap();
+        write(&[binding("ArrowLeft", "go")]);
         assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "a reserved key is let go");
+    }
+
+    #[test]
+    fn shortcuts_from_before_get_the_new_default_keys_once() {
+        let path = tempdir("new-keys").join("settings.json");
+        let file = serde_json::json!({ "keys": [binding("KeyQ", "go")] });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        assert_eq!(s.keys[0].action, crate::keys::ControlAction::Go);
+        assert!(s.keys.len() > 1);
+        // Another setting is changed: they are stored with it.
+        s.fade_all = 2.0;
+        s.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
+        // Taken away, they stay away.
+        s.keys.truncate(1);
+        s.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap().keys, s.keys);
     }
 
     #[test]

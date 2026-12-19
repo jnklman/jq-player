@@ -11,6 +11,7 @@ pub mod stopwatches;
 pub mod transport;
 
 use gpui_kit::{AnyView, App, AppContext, Entity, Window};
+use jq_core::keys::ControlAction;
 
 use crate::i18n::t;
 use crate::store::Store;
@@ -66,6 +67,19 @@ impl PanelId {
             PanelId::Playhead => t!("playhead.title"),
             PanelId::Stopwatches => t!("stopwatches.title"),
             PanelId::Soundboard => t!("board.title"),
+        }
+    }
+
+    /// The shortcut action that shows or hides it.
+    pub fn toggle(self) -> ControlAction {
+        match self {
+            PanelId::Transport => ControlAction::ToggleTransport,
+            PanelId::Cues => ControlAction::ToggleCues,
+            PanelId::Active => ControlAction::ToggleActive,
+            PanelId::Inspector => ControlAction::ToggleInspector,
+            PanelId::Playhead => ControlAction::TogglePlayhead,
+            PanelId::Stopwatches => ControlAction::ToggleStopwatches,
+            PanelId::Soundboard => ControlAction::ToggleSoundboard,
         }
     }
 

@@ -9,6 +9,7 @@ use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Place};
 use crate::i18n::t;
 use crate::panels::cues::entries;
+use crate::panels::cues::entries::ctrl;
 use crate::panels::cues::menu::type_actions;
 use crate::panels::cues::toolbar::{Adds, add_groups_at};
 use crate::store::Store;
@@ -121,11 +122,13 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 .on_click(run(store, |store, cx| commands::remove(store, true, cx))),
         )
         .item(paste_item(store, cx))
-        .item(entries::duplicate(true).on_click(run(store, board::duplicate)))
+        .item(entries::duplicate(true, ctrl("D")).on_click(run(store, board::duplicate)))
         .submenu_of(
             MenuItem::new(t!("board.move_to_page")).icon(Icon::SquaresFour).disabled(show.pages().len() < 2),
             pages,
         )
+        .item(entries::arm(commands::armed(now), now).on_click(run(store, commands::toggle_armed)))
+        .item(entries::flag(commands::flagged(now), now).on_click(run(store, commands::toggle_flag)))
         .item(MenuItem::new(t!("cuemenu.save_preset")).icon(Icon::Books).disabled(!can_save).on_click(run(
             store,
             move |store, cx| {

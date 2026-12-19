@@ -1,15 +1,17 @@
 //! The layout menu: per panel a submenu of where it is (in the main window, in a window of its own, as an overlay,
-//! switched off), "edit layout" and "reset layout", for the current mode's layout. A choice is stored at once with the
-//! machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout" lets the panels be moved by their
-//! titles ([`workspace::set_editing`]).
+//! switched off), "edit layout" and "reset layout", for the current mode's layout, and full screen. A choice is stored
+//! at once with the machine settings (`SetLayout`); the menu stays open and follows it. "Edit layout" lets the panels
+//! be moved by their titles ([`workspace::set_editing`]).
 //!
 //! Where overlays are not offered ([`panel_windows::overlays`]), the overlay choice is left out and an overlay of
 //! the layout shows as the normal window it opens as.
 
 use gpui_kit::{Anchor, App, Entity};
+use jq_core::keys::ControlAction;
 
 use crate::assets::Icon;
 use crate::i18n::t;
+use crate::keys::shortcut;
 use crate::layout::{Layout, Mode, Placement, default_layout};
 use crate::panel_windows;
 use crate::panels::PanelId;
@@ -96,8 +98,15 @@ pub fn layout_menu(store: Entity<Store>) -> MenuTrigger {
                     choices,
                 )
             });
+            let full_screen = shortcut(store.read(cx), ControlAction::FullScreen);
             let reset = store.clone();
             menu.separator()
+                .item(
+                    MenuItem::new(t!("layout.full_screen"))
+                        .keys(full_screen)
+                        .checked(window.is_fullscreen())
+                        .on_click(|window, _| window.toggle_fullscreen()),
+                )
                 .item(
                     MenuItem::new(t!("layout.edit"))
                         .checked(workspace::editing(cx))
@@ -129,7 +138,7 @@ mod tests {
         assert!(choice_enabled(&layout, PanelId::Cues, Placement::Hidden));
         assert!(choice_enabled(&layout, PanelId::Cues, Placement::Window));
         assert!(choice_enabled(&layout, PanelId::Cues, Placement::Overlay));
-        let lone = Layout { root: panel(PanelId::Cues), hidden: Vec::new(), windows: Vec::new() };
+        let lone = Layout { root: panel(PanelId::Cues), ..default_layout(Mode::Show) };
         assert!(!choice_enabled(&lone, PanelId::Cues, Placement::Hidden));
         assert!(!choice_enabled(&lone, PanelId::Cues, Placement::Window));
         assert!(choice_enabled(&lone, PanelId::Cues, Placement::Main));

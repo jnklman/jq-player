@@ -12,14 +12,19 @@ use gpui_kit::{
     AnyElement, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseDownEvent,
     Subscription, Window, canvas,
 };
+use jq_core::keys::ControlAction;
 use jq_core::{Action, EscapeMode};
 use jq_show::CueId;
 
 use crate::board;
 use crate::commands;
+use crate::dialogs::DialogKind;
+use crate::dialogs::flag_note::FLAG_NOTE;
 use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys};
 use crate::no_focus;
 use crate::notices::Notices;
+use crate::panels::PanelId;
+use crate::panels::cues::find::FIND_CUE;
 use crate::store::{Store, StoreEvent};
 use crate::widgets::{self, DialogHost};
 use crate::workspace;
@@ -65,7 +70,8 @@ impl WindowBase {
                 window.focus(&focus, cx);
             }),
             // Tab is bound (gpui-base's Root moves the focus), so no key listener sees it.
-            cx.intercept_keystrokes(move |e, _, _| {
+            cx.intercept_keystrokes(move |e, _, cx| {
+                widgets::key_pressed(&e.keystroke, cx);
                 if e.keystroke.key == "tab" {
                     tabbing.set(false);
                 }
@@ -93,7 +99,7 @@ impl WindowBase {
 
     /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
     /// turn its release into a click, and kept from everything below. The keys that belong to the main window (save,
-    /// save as, new and open show) are returned for the window to run.
+    /// save as, new, open and close show, full screen) are returned for the window to run.
     pub fn on_key(
         &self,
         store: &Entity<Store>,
@@ -135,6 +141,16 @@ impl WindowBase {
             }
             return None;
         }
+        // And the field that finds a cue, while it has the focus.
+        let within = |name| window.context_stack().iter().any(|context| context.contains(name));
+        let noting = within(FIND_CUE) || within(FLAG_NOTE);
+        if closes && within(FIND_CUE) {
+            window.prevent_default();
+            cx.stop_propagation();
+            window.blur(cx);
+            store.update(cx, |_, cx| cx.emit(StoreEvent::CloseFind));
+            return None;
+        }
         let in_dialog = dialogs.is_open();
         let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
         // A panel divider reached with Tab keeps its keys as a field does; a clicked one leaves them.
@@ -153,9 +169,10 @@ impl WindowBase {
                 None => !current.selected().is_empty(),
             },
             on_board: current.board.is_some(),
+            noting,
             in_dialog,
             dialog_undo: dialogs.undo().is_some(),
-            player: dialogs.space().is_some(),
+            player: dialogs.player().is_some(),
         };
         let press = Press::of(&e.keystroke);
         let key = global_key(&press, &now)?;
@@ -166,7 +183,18 @@ impl WindowBase {
             return None;
         }
         match key {
-            Key::Save | Key::SaveAs | Key::NewShow | Key::OpenShow => return Some(key),
+            Key::Save
+            | Key::SaveAs
+            | Key::NewShow
+            | Key::OpenShow
+            | Key::CloseShow
+            | Key::Ui(ControlAction::FullScreen) => {
+                return Some(key);
+            }
+            Key::Ui(ControlAction::ToggleMode) => {
+                crate::header::toggle_mode(store, window, cx);
+                return None;
+            }
             Key::Nothing => return None,
             _ => {}
         }
@@ -177,9 +205,9 @@ impl WindowBase {
         // The topmost dialog's own keys: its player, its draft's history.
         let dialogs = self.dialogs.read(cx);
         match key {
-            Key::Player => {
-                if let Some(space) = dialogs.space() {
-                    space(window, cx);
+            Key::Player(key) => {
+                if let Some(player) = dialogs.player() {
+                    player(key, window, cx);
                 }
                 return None;
             }
@@ -197,21 +225,27 @@ impl WindowBase {
             Key::OnBoard(columns, rows) => board::step(store, columns, rows, cx),
             Key::Delete => commands::remove(store, false, cx),
             Key::OpenGroup(open) => store.open_selected(open, cx),
+            Key::OpenGroups(open) => store.open_all(open, cx),
             Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
-            Key::LoadAt(cue) => store.open_dialog(crate::dialogs::DialogKind::LoadAt(cue), cx),
+            Key::Find => cx.emit(StoreEvent::Find),
+            Key::Ui(action) => run_own(store, action, cx),
+            Key::LoadAt(cue) => store.open_dialog(DialogKind::LoadAt(cue), cx),
             Key::CueMenu => cx.emit(StoreEvent::CueMenu),
+            Key::OpenSettings => store.open_dialog(DialogKind::Settings(None), cx),
             Key::Copy => commands::copy(store, cx),
             Key::Cut => commands::remove(store, true, cx),
             Key::Paste(linked) => commands::paste(store, linked, cx),
+            Key::Duplicate => commands::duplicate(store, false, cx),
             Key::SelectAll => commands::select_every_cue(store, cx),
             Key::Undo => commands::undo(store, false, cx),
             Key::Redo => commands::undo(store, true, cx),
-            Key::Player
+            Key::Player(_)
             | Key::Hotkey
             | Key::Save
             | Key::SaveAs
             | Key::NewShow
             | Key::OpenShow
+            | Key::CloseShow
             | Key::Nothing => {}
         });
         // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
@@ -302,6 +336,25 @@ impl WindowBase {
             ])
             .chain(lost.then(|| no_focus::layer(self.notices.is_some(), overlay, window)))
             .collect()
+    }
+}
+
+/// Runs an action of the UI's own that needs no window.
+fn run_own(store: &mut Store, action: ControlAction, cx: &mut Context<Store>) {
+    use ControlAction as C;
+    match action {
+        C::JumpToTarget => {
+            if let Some(cue) = store.target_cue() {
+                commands::jump_to_target(store, cue, cx);
+            }
+        }
+        C::ToggleArmed => commands::toggle_armed(store, cx),
+        C::ToggleFlag => commands::press_flag(store, cx),
+        panel => {
+            if let Some(panel) = PanelId::ALL.into_iter().find(|id| id.toggle() == panel) {
+                store.change_layout(|layout| layout.toggle(panel), cx);
+            }
+        }
     }
 }
 

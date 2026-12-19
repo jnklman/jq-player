@@ -60,6 +60,7 @@ use super::menu::shadow_2xl;
 use super::{HoverBar, ghost, icon, reveal, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
+use crate::keys::PlayerKey;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 
 /// The box's width unless a dialog asks for another.
@@ -107,18 +108,20 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
     /// One step back (or forward, `redo`) in the draft; see [`DialogView::claims_undo`].
     fn undo(&mut self, _redo: bool, _: &mut Window, _: &mut Context<Self>) {}
 
-    /// Whether Space goes to the dialog's player while it is on top (the waveform dialog's preview).
-    fn takes_space(&self) -> bool {
+    /// Whether the dialog has a player that takes its keys while it is on top (the waveform dialog's preview).
+    fn has_player(&self) -> bool {
         false
     }
 
-    /// Space, for the player; see [`DialogView::takes_space`].
-    fn space(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    /// A key of the player; see [`DialogView::has_player`].
+    fn player(&mut self, _: PlayerKey, _: &mut Window, _: &mut Context<Self>) {}
 }
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Undo (`false`) or redo in a dialog's draft.
 type Undo = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+/// A key of a dialog's player.
+type Player = Rc<dyn Fn(PlayerKey, &mut Window, &mut App)>;
 
 struct Shown {
     view: AnyView,
@@ -137,8 +140,8 @@ struct Shown {
     own_focus: Option<FocusHandle>,
     /// Where the dialog claims undo.
     undo: Option<Undo>,
-    /// Where the dialog takes Space.
-    space: Option<Close>,
+    /// Where the dialog has a player.
+    player: Option<Player>,
     /// When its fade began: at the start of the frame after its first one (see the module documentation).
     opened: Option<Instant>,
     /// When it began to close: it is drawn until its fade is over, but is no longer one of the open dialogs.
@@ -238,11 +241,11 @@ impl DialogHost {
                 let _ = view.update(cx, |view, cx| view.undo(redo, window, cx));
             }) as Undo
         });
-        let space: Option<Close> = view.read(cx).takes_space().then(|| {
+        let player: Option<Player> = view.read(cx).has_player().then(|| {
             let view = view.downgrade();
-            Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |view, cx| view.space(window, cx));
-            }) as Close
+            Rc::new(move |key: PlayerKey, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.player(key, window, cx));
+            }) as Player
         });
         let own_focus = view.read(cx).own_focus();
         self.stack.push(Shown {
@@ -257,7 +260,7 @@ impl DialogHost {
             escapes,
             own_focus,
             undo,
-            space,
+            player,
             opened: None,
             closing: None,
             _dismissed: dismissed,
@@ -362,9 +365,9 @@ impl DialogHost {
         self.top()?.undo.clone()
     }
 
-    /// The topmost dialog's player, if it takes Space.
-    pub fn space(&self) -> Option<Close> {
-        self.top()?.space.clone()
+    /// The topmost dialog's player, if it has one.
+    pub fn player(&self) -> Option<Player> {
+        self.top()?.player.clone()
     }
 
     /// Whether the focus is on a control in the topmost dialog (not on the dialog itself).

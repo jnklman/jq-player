@@ -440,6 +440,8 @@ mod tests {
         cue.midi_trigger = Some(MidiTrigger::Program { channel: 3, program: 12 });
         cue.release_trigger = true;
         cue.keep_loaded = true;
+        cue.flag = Some("Too loud?".into());
+        cue.disarmed = true;
         show.cues.push(cue);
         for targets in [
             Targets::Previous(PreviousKeyword::Previous),
@@ -852,6 +854,8 @@ mod tests {
         };
         assert_eq!(with(&|show| show.devices = vec![device.clone()]), 2);
         assert_eq!(with(&|show| show.cues[0].keep_loaded = true), 3);
+        assert_eq!(with(&|show| show.cues[0].disarmed = true), 4);
+        assert_eq!(with(&|show| show.cues[0].flag = Some(String::new())), 4, "also without a note");
         let board_only = OthersEffect { scope: OthersScope::Board, ..OthersEffect::default() };
         assert_eq!(with(&|show| show.cues[0].others = Some(board_only)), 3);
         assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
@@ -897,7 +901,7 @@ playlist: curve fade_in fade_out gap items output pan preserve_pitch rate repeat
 position: crossfade_ms targets to
 rate: curve duration rate targets transpose
 reset: duration targets
-scene: advance color hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
+scene: advance color disarmed flag hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
 second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
 sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan start vamps volume_db

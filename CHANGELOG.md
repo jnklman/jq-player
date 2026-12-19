@@ -59,11 +59,32 @@ different in the app, not how the code changed). The Release workflow turns
 - Start points for rehearsals: a soundboard button can load a cue of the list at a time, as "Load at a time" does,
   either held paused until the next GO or playing from there at once. Choose "Load a cue at a time" as a button's action and set the cue and the time in the
   inspector. It works from the web remote too.
-- A show with one of these new soundboard buttons needs this version of jQ Player to open.
+- A show with one of these new soundboard buttons, or with a disarmed or flagged cue, needs this version of jQ Player to
+  open.
 - Web remote: "GO from here" on a picked cue puts the playhead on it and GOes. A device's keys can also take back a GO,
   reset, and move the playhead by scenes or to the running cue.
 - The cue list has a context menu in show mode too (right click, Menu key or Shift+F10), with "Show waveform …", "Load
   at a time…" and "Copy OSC ID" for the cue under the pointer. Opening it moves neither the selection nor the playhead.
+
+- Cues can be disarmed: a disarmed cue stays in the list but is skipped. The playhead passes over it, a chain runs on
+  past it, and starting it directly does nothing. Disarm and arm cues from the cue's context menu, its inspector,
+  the D key or OSC (`/cue/{no}/armed 0` or `1`, `/cue/{no}/armed/toggle`). Only in edit mode.
+- Cues can be flagged to come back to, with a note on why. Set the flag in the inspector, from the context menu or with
+  Ctrl+M, also in show mode (even a locked one); it shows in the cue list. Press Ctrl+M twice to write the note at once.
+- Ctrl+F in the cue list opens a search over numbers, titles, notes, script references and flag notes, also inside
+  groups. Typing shows the first match, Enter selects it and then the next ones, Shift+Enter goes back.
+- More shortcuts that can be changed in the settings: edit or show mode (Ctrl+E), full screen (F11, also in the layout
+  menu), jump to the cue's target (Ctrl+J, also in the context menu), and showing or hiding the inspector (Ctrl+I), the
+  running cues (Ctrl+L) and the soundboard (Ctrl+B). The other panels can be given a key too. Where you already use one
+  of these keys for another action, or D or Ctrl+M, it keeps that action. A cue's or button's hotkey on one of them no
+  longer works, and the cue says so.
+- The playhead can be put on the selected cue with a key or a MIDI control, to be set in the settings. For a cue inside
+  a group it goes to the group.
+- New reserved keys: Ctrl+W closes the show (asking first in show mode, while cues run or with unsaved changes), Ctrl+D
+  duplicates, Ctrl+Right and Ctrl+Left open and close all groups, and Ctrl+, opens the settings. A shortcut
+  you had put on one of them is removed.
+- A panel that is switched off and on again comes back where it was and at its size, or in the window it was in.
+- In the waveform dialog, I and O set the start and the end to the playback or cursor position, and M sets a mark there.
 
 ### Changed
 
@@ -92,6 +113,7 @@ different in the app, not how the code changed). The Release workflow turns
   plays, soundboard). Opening a page is one action, "Open a page", whose page is chosen in the button's inspector.
 - The inspector of a soundboard button that starts a cue of the list or does an action has its colour and label on
   top, as a cue's has, and what it starts or does below.
+- Text fields show the focus ring only when reached with Tab, no longer when a shortcut or a dialog puts the cursor there.
 
 ### Fixed
 

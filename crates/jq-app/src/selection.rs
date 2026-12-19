@@ -133,7 +133,8 @@ impl Selection {
 
     /// Moves the selection; without one, down goes to the first cue and up to the last. With `extend` the end of a
     /// range moves (Shift) and the selected cue stays. With the selection following the playhead the keys move the
-    /// playhead instead, stepping over scene markers. Returns the action to send and the cue to scroll to.
+    /// playhead instead, stepping over scene markers and disarmed cues. Returns the action to send and the cue to
+    /// scroll to.
     pub fn move_by<C: Borrow<Cue>>(
         &mut self,
         to: Move,
@@ -149,22 +150,27 @@ impl Selection {
         let last = list.len() - 1;
         let from = if extend { self.range_end.or(self.selected) } else { self.selected };
         let at = from.and_then(|from| list.iter().position(|cue| cue.id == from));
+        // The playhead passes over disarmed cues, the selection does not.
+        let following = !extend && selection_follows(mode);
+        let stands = |cue: &Cue| if following { cue.is_playable() } else { !cue.is_scene() };
         let next = match to {
             Move::Start => 0,
             Move::End => last,
-            Move::PrevScene | Move::NextScene => match scene_start(&list, at, to == Move::NextScene) {
-                Some(start) => start,
-                None => return (None, None),
-            },
+            Move::PrevScene | Move::NextScene => {
+                match scene_start(&list, at, to == Move::NextScene, stands) {
+                    Some(start) => start,
+                    None => return (None, None),
+                }
+            }
             Move::By(by) => match at {
                 None if by > 0 => 0,
                 None => last,
                 Some(at) => (at as i64 + i64::from(by)).clamp(0, last as i64) as usize,
             },
         };
-        if !extend && selection_follows(mode) {
+        if following {
             let step: i64 = if to == Move::End || matches!(to, Move::By(by) if by < 0) { -1 } else { 1 };
-            let playable = |i: i64| i >= 0 && (i as usize) < list.len() && !is_scene(list[i as usize]);
+            let playable = |i: i64| i >= 0 && (i as usize) < list.len() && stands(list[i as usize]);
             let walk = |step: i64| {
                 let mut i = next as i64;
                 while i >= 0 && (i as usize) < list.len() && !playable(i) {
@@ -292,6 +298,18 @@ mod tests {
         assert_eq!(action, Some(Action::SetPlayhead(list[4].id)));
         let (action, _) = following.move_by(Move::Start, false, &list, linked, None);
         assert_eq!(action, Some(Action::SetPlayhead(list[1].id)));
+    }
+
+    #[test]
+    fn the_playhead_steps_over_disarmed_cues_and_the_selection_does_not() {
+        let mut list = vec![cue("1"), cue("2"), cue("3")];
+        list[1].disarmed = true;
+        let mut selection = Selection { selected: Some(list[0].id), ..Selection::default() };
+        let (action, _) = selection.move_by(Move::By(1), false, &list, SelectionMode::Linked, None);
+        assert_eq!(action, Some(Action::SetPlayhead(list[2].id)));
+        let mut selection = Selection { selected: Some(list[0].id), ..Selection::default() };
+        selection.move_by(Move::By(1), false, &list, SEPARATE, None);
+        assert_eq!(selection.selected, Some(list[1].id));
     }
 
     #[test]

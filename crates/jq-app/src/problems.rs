@@ -10,6 +10,7 @@ use crate::errors::detail_text;
 use crate::format::secs;
 use crate::i18n::t;
 use crate::keys::key_text;
+use crate::panels::PanelId;
 
 /// A timing issue's text.
 pub fn timing_text(issue: &TimingIssue) -> String {
@@ -63,6 +64,7 @@ pub fn action_name(action: ControlAction) -> String {
         C::SceneNext => t!("action.scene_next"),
         C::ScenePrev => t!("action.scene_prev"),
         C::PlayheadToRunning => t!("action.playhead_to_running"),
+        C::PlayheadToSelected => t!("action.playhead_to_selected"),
         C::PageNext => t!("action.page_next"),
         C::PagePrev => t!("action.page_prev"),
         C::StopPreview => t!("action.stop_preview"),
@@ -86,6 +88,21 @@ pub fn action_name(action: ControlAction) -> String {
         C::RateDown => t!("action.rate_down"),
         C::FocusGoto => t!("action.focus_goto"),
         C::LoadAtCue => t!("action.load_at_cue"),
+        C::JumpToTarget => t!("action.jump_to_target"),
+        C::ToggleArmed => t!("action.toggle_armed"),
+        C::ToggleFlag => t!("action.toggle_flag"),
+        C::ToggleMode => t!("action.toggle_mode"),
+        C::FullScreen => t!("layout.full_screen"),
+        C::ToggleTransport
+        | C::ToggleCues
+        | C::ToggleActive
+        | C::ToggleInspector
+        | C::TogglePlayhead
+        | C::ToggleStopwatches
+        | C::ToggleSoundboard => {
+            let panel = PanelId::ALL.into_iter().find(|panel| panel.toggle() == action);
+            t!("action.toggle_panel", panel = panel.map_or_else(String::new, PanelId::title))
+        }
     }
 }
 

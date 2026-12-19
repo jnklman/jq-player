@@ -499,8 +499,8 @@ pub fn map_devices(cue: &mut Cue, map: &impl Fn(&str) -> Option<String>) {
 }
 
 /// Fields that belong to a cue's place in the show, not to its preset.
-const INSTANCE_FIELDS: [&str; 7] =
-    ["id", "number", "link", "preset", "hotkey", "midi_trigger", "keep_loaded"];
+const INSTANCE_FIELDS: [&str; 9] =
+    ["id", "number", "link", "preset", "hotkey", "midi_trigger", "keep_loaded", "flag", "disarmed"];
 
 /// A cue's fields as reset and update see them: its JSON (the type's
 /// fields flattened in) without [`INSTANCE_FIELDS`].

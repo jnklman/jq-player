@@ -221,6 +221,8 @@ pub struct Context<'a> {
     /// The playhead's row; the list's length when it is past the end.
     pub head: usize,
     pub selection: &'a Selection,
+    /// The match the find field shows ([`super::find`]).
+    pub found: Option<CueId>,
     pub rows: &'a Rows,
 }
 
@@ -275,6 +277,8 @@ pub enum Badge {
     Repeat(String),
     Warning(String),
     Hotkey(String),
+    /// Flagged, with the flag's note.
+    Flag(String),
 }
 
 /// A chain arrow: its label and whether its next cue waits to start (lit).
@@ -335,6 +339,8 @@ pub struct CueLook {
     pub color: Option<u32>,
     pub badges: Vec<Badge>,
     pub status: Status,
+    /// The find field shows it.
+    pub found: bool,
     /// Vamp regions on the progress bar.
     pub spans: Vec<(f32, f32)>,
     pub background: Background,
@@ -343,6 +349,8 @@ pub struct CueLook {
     pub queued: bool,
     /// Above the playhead and over.
     pub done: bool,
+    /// The show passes over it: its title is struck through.
+    pub disarmed: bool,
     pub selected: bool,
     /// The chain arrow from the row above into this one: it starts there, but this row draws it so the rows below never
     /// paint over it. While rows are dragged, the arrow of the row shown above now ([`arrow_below`]): an arrow goes
@@ -408,6 +416,11 @@ fn notes_line(notes: &str) -> Option<String> {
     (!notes.is_empty()).then(|| crate::rich_text::plain_text(notes.split('\n').next().unwrap_or_default()))
 }
 
+/// The badge of a flagged cue.
+fn flag_badge(cue: &Cue) -> Option<Badge> {
+    cue.flag.as_ref().map(|note| Badge::Flag(note.clone()))
+}
+
 impl CueLook {
     pub fn of(i: usize, now: &Context) -> Self {
         let cues = now.cues();
@@ -437,6 +450,10 @@ impl CueLook {
             .filter(|&above| is_scene(&cues[above]))
             .and_then(|above| now.chain_through(above));
         let mut badges = Vec::new();
+        badges.extend(flag_badge(cue));
+        if cue.disarmed {
+            badges.push(Badge::Icon(Icon::Prohibit, t!("cuerow.disarmed_tip")));
+        }
         if is_placeholder(cue) {
             badges.push(Badge::Icon(Icon::FileDashed, t!("cuerow.placeholder_tip")));
         }
@@ -485,6 +502,8 @@ impl CueLook {
             head,
             queued,
             done: i < now.head && !running && !queued,
+            disarmed: cue.disarmed,
+            found: now.found == Some(cue.id),
             selected,
             incoming,
             incoming_content: 1.0,
@@ -543,6 +562,9 @@ pub struct SceneLook {
     pub title: String,
     pub notes: Option<String>,
     pub color: Option<u32>,
+    pub flag: Option<Badge>,
+    /// The find field shows it.
+    pub found: bool,
     pub selected: bool,
     pub done: bool,
     /// A chain runs past the marker: lit while its next cue waits.
@@ -559,6 +581,8 @@ impl SceneLook {
             title: if cue.title.is_empty() { t!("scene.untitled") } else { cue.title.clone() },
             notes: notes_line(&cue.notes),
             color: parse_color(cue.color.as_deref()),
+            flag: flag_badge(cue),
+            found: now.found == Some(cue.id),
             selected: now.selection.contains(cue.id),
             done: now.scene_done(i),
             through: now.chain_through(i),
@@ -652,6 +676,11 @@ fn stripe(colour: Option<u32>) -> Option<Div> {
 /// The playhead row's frame (1 px in `primary`), inside the bottom line.
 fn head_frame() -> Div {
     div().absolute().top_0().bottom(px(1.0)).left_0().right_0().border_1().border_color(rgb(color::PRIMARY))
+}
+
+/// The frame of the row the find field shows (2 px in `fade`), inside the bottom line.
+fn found_frame() -> Div {
+    div().absolute().top_0().bottom(px(1.0)).left_0().right_0().border_2().border_color(rgb(color::FADE))
 }
 
 fn chain_colour(waiting: bool) -> Hsla {
@@ -903,6 +932,18 @@ fn badge(i: usize, badge: &Badge) -> AnyElement {
             .child(icon(Icon::Warning, px(14.0)))
             .with_tip(Tip::new(tip.clone()))
             .into_any_element(),
+        Badge::Flag(note) => {
+            let label = t!("cuerow.flagged");
+            let tip = if note.is_empty() { label } else { format!("{label}: {note}") };
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .text_color(rgb(color::FADE))
+                .child(icon(Icon::FlagFill, px(14.0)))
+                .with_tip(Tip::new(tip))
+                .into_any_element()
+        }
         Badge::Repeat(passes) => div()
             .id(id)
             .flex_none()
@@ -1053,6 +1094,7 @@ pub fn cue_row(
                 .min_w_0()
                 .font_weight(FontWeight::MEDIUM)
                 .when(look.done, |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
+                .when(look.disarmed, |this| this.text_color(rgb(color::DIM)).line_through())
                 .child(look.title.clone()),
         )
         .children(look.badges.iter().enumerate().map(|(i, each)| badge(i, each)));
@@ -1065,6 +1107,7 @@ pub fn cue_row(
         .children(row_lines(false))
         .children(nested)
         .when(look.head, |this| this.child(head_frame()))
+        .when(look.found, |this| this.child(found_frame()))
         .child(faded(cell(Col::Chain), content))
         .child(faded(
             cell(Col::Mark).flex().text_color(rgb(color::PRIMARY)).map(|this| {
@@ -1082,7 +1125,7 @@ pub fn cue_row(
                 .mono()
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
-                .when(look.done, |this| this.text_color(rgb(color::DIM)))
+                .when(look.done || look.disarmed, |this| this.text_color(rgb(color::DIM)))
                 .child(look.number.clone()),
             content,
         ))
@@ -1271,6 +1314,7 @@ pub fn scene_row(
         .child(div().absolute().top_0().bottom_0().left(px(8.0)).right_0().bg(rgb(tinted)))
         .children(stripe(look.color))
         .children(row_lines(true))
+        .when(look.found, |this| this.child(found_frame()))
         .child(faded(cell(Col::Chain), content))
         .child(faded(
             cell(Col::Mark)
@@ -1291,6 +1335,7 @@ pub fn scene_row(
                         .when(look.done, |this| this.text_color(rgb(color::MUTED_FOREGROUND)))
                         .child(title),
                 )
+                .children(look.flag.as_ref().map(|flag| badge(0, flag)))
                 .when_some(look.notes.clone(), |this, notes| {
                     this.child(
                         div()
@@ -1410,6 +1455,7 @@ mod tests {
             editing: false,
             head: 2,
             selection: &selection,
+            found: None,
             rows: &rows,
         };
         let looks = [0, 1, 2].map(|i| CueLook::of(i, &now));
@@ -1449,6 +1495,7 @@ mod tests {
             editing: true,
             head: 5,
             selection: &selection,
+            found: None,
             rows: &rows,
         };
         let arrows: Vec<bool> = (0..5).map(|i| arrow_below(i, &now).is_some()).collect();

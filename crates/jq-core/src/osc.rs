@@ -240,6 +240,8 @@ pub enum Incoming {
     Control(Control),
     /// Brings back the show as last saved (unsaved edits undone, as one undo step), then [`Action::ResetShow`].
     ResetEdits,
+    /// Arms or disarms a cue; `None`: the other way round. Changes the show.
+    Arm(CueId, Option<bool>),
     /// The message names the selected cues, which only the UI knows: it is read again with [`Named::selected`].
     OnSelected,
 }
@@ -276,6 +278,14 @@ fn decibels(arg: Option<&OscType>) -> Option<f64> {
 /// Whether the first argument is a button's release (0 or false).
 fn is_release(args: &[OscType]) -> bool {
     matches!(args.first(), Some(OscType::Bool(false))) || number(args.first()) == Some(0.0)
+}
+
+/// An on/off argument: a bool, or a number that is 0 for off.
+fn flag(arg: Option<&OscType>) -> Option<bool> {
+    match arg? {
+        OscType::Bool(on) => Some(*on),
+        arg => number(Some(arg)).map(|number| number != 0.0),
+    }
 }
 
 /// Seconds given in an address.
@@ -470,7 +480,8 @@ fn is_like(pattern: &[Like], text: &str) -> bool {
 /// it, then GO), `stop` (also `hardStop`), `fade`, `fade/{secs}`, `playhead` (also `select`), `pause`, `resume`, `pausetoggle` (also
 /// `togglePause`, `pause/toggle`), `restart`, `exitloop`, `keep`, `cancelfollow`, `preview`, `loadAt secs`,
 /// `startAt secs`, `position secs`, `mark n`, `reset [secs]`, `volume dB [secs]`, `pan -1…1 [secs]`,
-/// `rate percent [secs]`, `transpose semitones [secs]` (also `pitch`), and QLab's `level` (see [`main_level`]).
+/// `rate percent [secs]`, `transpose semitones [secs]` (also `pitch`), `armed 0|1`, `armed/toggle`, and QLab's `level`
+/// (see [`main_level`]).
 ///
 /// Volume, pan, rate, transpose and position also take steps: `…/+ step` (also `…/relative step`), `…/- step`, and
 /// `…/+/{step}` for a button, whose release is ignored. QLab's `/live` at the end is skipped: every change is live.
@@ -479,6 +490,11 @@ fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Incoming> {
         [rest @ .., "live"] if !rest.is_empty() => rest,
         all => all,
     };
+    match verb {
+        ["armed"] => return Some(Incoming::Arm(cue, Some(flag(args.first())?))),
+        ["armed", "toggle"] => return (!is_release(args)).then_some(Incoming::Arm(cue, None)),
+        _ => {}
+    }
     if let Some(control) = with_value(cue, verb, args) {
         return Some(Incoming::Control(control));
     }
@@ -897,6 +913,15 @@ mod tests {
         assert_eq!(action("/reset", &[]), Some(Action::ResetShow));
         assert_eq!(action("/reset", &[OscType::Int(0)]), None, "button release");
         assert_eq!(incoming(&show, "/reset/edits", &[]), Some(Incoming::ResetEdits));
+        let cue = show.cues[0].id;
+        let armed = |address: &str, args: &[OscType]| {
+            incoming(&show, &address.replace('#', &show.cues[0].number), args)
+        };
+        assert_eq!(armed("/cue/#/armed", &[OscType::Int(0)]), Some(Incoming::Arm(cue, Some(false))));
+        assert_eq!(armed("/cue/#/armed", &[OscType::Bool(true)]), Some(Incoming::Arm(cue, Some(true))));
+        assert_eq!(armed("/cue/#/armed", &[]), None, "in QLab a question");
+        assert_eq!(armed("/cue/#/armed/toggle", &[]), Some(Incoming::Arm(cue, None)));
+        assert_eq!(armed("/cue/#/armed/toggle", &[OscType::Int(0)]), None, "a button's release");
         assert_eq!(action("/cue/12.5/hardStop", &[]), Some(Action::StopCue(id)));
         assert_eq!(action("/cue/12.5/cancelfollow", &[]), Some(Action::CancelFollow(id)));
     }

@@ -23,7 +23,8 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 ///   templates, the reading of cue numbers (these came while the version was
 ///   still 1, in 0.4 to 0.6), a next cue some time after the end.
 /// - 3: cues kept loaded, the soundboard.
-/// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue.
+/// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue; disarmed
+///   and flagged cues.
 fn needed_version(show: &Show) -> u32 {
     let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
     let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
@@ -31,7 +32,7 @@ fn needed_version(show: &Show) -> u32 {
         crate::ButtonContent::Action(own) => own.action.since_version_4(),
         _ => false,
     };
-    if buttons().any(newer_action) {
+    if buttons().any(newer_action) || show.all().iter().any(|cue| cue.disarmed || cue.flag.is_some()) {
         4
     } else if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
         3
@@ -413,9 +414,9 @@ impl Show {
     }
 
     /// Index of the first top-level cue from `index` on that the playhead
-    /// can stand on (scene markers are passed over).
+    /// can stand on (scene markers and disarmed cues are passed over).
     pub fn playable_from(&self, index: usize) -> Option<usize> {
-        self.cues.iter().skip(index).position(|c| !c.is_scene()).map(|i| i + index)
+        self.cues.iter().skip(index).position(Cue::is_playable).map(|i| i + index)
     }
 
     /// The nearest previous sibling that can receive control-cue changes.
@@ -538,17 +539,29 @@ impl Show {
 }
 
 /// Where a move by scenes from `at` in `list` lands: the first cue of a scene (the cues before the first marker count
-/// as one). Back (`forward` false) to the start of `at`'s scene, or of the one before if `at` is there already; forward
-/// to the start of the next scene, past the last one's start to the last cue. Without `at`, forward goes to the first
-/// scene and back to the last. `None` if `list` has no cue but scene markers.
+/// as one) of those that `stands` says the move can stand on; a scene with none of them is passed over. Back (`forward`
+/// false) to the start of `at`'s scene, or of the one before if `at` is there already; forward to the start of the next
+/// scene, past the last one's start to the last cue. Without `at`, forward goes to the first scene and back to the
+/// last. `None` if `list` has no cue to stand on.
 pub fn scene_start<C: std::borrow::Borrow<Cue>>(
     list: &[C],
     at: Option<usize>,
     forward: bool,
+    stands: impl Fn(&Cue) -> bool,
 ) -> Option<usize> {
-    let is_scene = |i: usize| list[i].borrow().is_scene();
-    let playable: Vec<usize> = (0..list.len()).filter(|&i| !is_scene(i)).collect();
-    let starts: Vec<usize> = playable.iter().copied().filter(|&i| i == 0 || is_scene(i - 1)).collect();
+    let (mut playable, mut starts) = (Vec::new(), Vec::new());
+    let mut begins = true;
+    for (i, cue) in list.iter().enumerate() {
+        let cue = cue.borrow();
+        if cue.is_scene() {
+            begins = true;
+        } else if stands(cue) {
+            playable.push(i);
+            if std::mem::take(&mut begins) {
+                starts.push(i);
+            }
+        }
+    }
     let first = *starts.first()?;
     Some(if forward {
         let after = |i: usize| at.is_none_or(|at| i > at);
@@ -691,6 +704,14 @@ pub struct Cue {
     /// List background colour, e.g. "#5b4a8a".
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub color: Option<String>,
+    /// Flagged to come back to, with a note on why (may be empty).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub flag: Option<String>,
+    /// Taken out of the show without deleting it: the playhead passes over
+    /// it, a direct start does nothing and a chain runs on past it. One that
+    /// runs already plays on.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub disarmed: bool,
     /// Whether and when the next cue starts by itself.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub advance: Advance,
@@ -872,8 +893,13 @@ impl Cue {
         matches!(self.kind, CueKind::Scene(_))
     }
 
+    /// Whether the playhead can stand on it: neither a scene marker nor disarmed.
+    pub fn is_playable(&self) -> bool {
+        !self.is_scene() && !self.disarmed
+    }
+
     /// Takes the part of `from` that linked cues share. Number, title,
-    /// script reference, notes, color, hotkey, MIDI trigger, advance, passes,
+    /// script reference, notes, color, flag, being disarmed, hotkey, MIDI trigger, advance, passes,
     /// second trigger (with its release), being kept loaded and the effect on others belong to
     /// the instance (its place in the list); the rest is shared.
     pub fn copy_shared(&mut self, from: &Cue) {
@@ -885,6 +911,8 @@ impl Cue {
             script_ref: _,
             notes: _,
             color: _,
+            flag: _,
+            disarmed: _,
             advance: _,
             passes: _,
             pre_wait,
@@ -916,6 +944,8 @@ impl Cue {
             script_ref: String::new(),
             notes: String::new(),
             color: None,
+            flag: None,
+            disarmed: false,
             advance: Advance::default(),
             passes: Repeat::Off,
             pre_wait: 0.0,

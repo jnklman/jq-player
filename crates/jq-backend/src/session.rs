@@ -256,8 +256,13 @@ pub enum EditOp {
     SetLevelLimits {
         limits: LevelLimits,
     },
+    /// Flags cues, each with its note, or takes their flags off (`None`), as one undo step. Allowed in show mode, also
+    /// a locked one: it changes nothing that plays.
+    SetFlags {
+        flags: Vec<(CueId, Option<String>)>,
+    },
     /// Locks the show in show mode (entering it) or unlocks it. Allowed in
-    /// show mode, unlike every other edit.
+    /// show mode, unlike most other edits.
     LockShowMode {
         locked: bool,
     },
@@ -2291,8 +2296,9 @@ impl Session {
             .collect()
     }
 
-    /// Runs the actions of incoming OSC messages. Returns true if the show changed (`/reset/edits`). A message about
-    /// the selected cues goes into `for_ui`: only the UI knows them, and sends it back ([`Self::osc_message`]).
+    /// Runs the actions of incoming OSC messages. Returns true if the show changed (`/reset/edits`, `/cue/{no}/armed`).
+    /// A message about the selected cues goes into `for_ui`: only the UI knows them, and sends it back
+    /// ([`Self::osc_message`]).
     pub fn handle_osc(
         &mut self,
         messages: Vec<osc::Message>,
@@ -2318,12 +2324,18 @@ impl Session {
         let (address, args) = &message;
         let running = || self.runner.running_roots();
         let named = osc::Named { playhead: self.runner.playhead_cue(), active: &running, selected };
+        let mut armed = Vec::new();
         for incoming in osc::incoming(self.runner.show(), &named, address, args) {
             let now = Instant::now();
             match incoming {
                 osc::Incoming::Action(action) => self.act(action, now),
                 osc::Incoming::Control(control) => self.control(control, now),
                 osc::Incoming::OnSelected => for_ui.push(message.clone()),
+                osc::Incoming::Arm(cue, to) => {
+                    if let Some(cue) = self.editor.show().cue(cue).filter(|cue| to != Some(!cue.disarmed)) {
+                        armed.push(Cue { disarmed: !cue.disarmed, ..cue.clone() });
+                    }
+                }
                 osc::Incoming::ResetEdits => {
                     let before = self.editor.revision();
                     // A locked show keeps its edits; the rest of the reset happens all the same.
@@ -2333,6 +2345,8 @@ impl Session {
                 }
             }
         }
+        // Nothing in show mode, where the show is not edited.
+        changed |= !armed.is_empty() && self.edit(EditOp::UpdateCues { cues: armed }, notices).is_ok();
         changed
     }
 
@@ -2492,6 +2506,7 @@ impl Session {
         let cues = match &op {
             EditOp::UpdateCue { cue } => vec![cue.id],
             EditOp::UpdateCues { cues } => cues.iter().map(|cue| cue.id).collect(),
+            EditOp::SetFlags { flags } => flags.iter().map(|(id, _)| *id).collect(),
             _ => Vec::new(),
         };
         let before = self.editor.revision();
@@ -2508,7 +2523,7 @@ impl Session {
 
     pub fn edit(&mut self, op: EditOp, notices: &mut Vec<Notice>) -> Result<(), Error> {
         let in_show_mode = match op {
-            EditOp::LockShowMode { .. } => true,
+            EditOp::LockShowMode { .. } | EditOp::SetFlags { .. } => true,
             EditOp::RevertToSaved => !self.editor.show().show_mode_locked,
             _ => false,
         };
@@ -2872,6 +2887,12 @@ impl Session {
                     s.clamp_levels(old, limits);
                     s.level_limits = limits;
                 });
+            }
+            EditOp::SetFlags { flags } => {
+                let show = self.editor.show();
+                let flagged = |(id, flag)| Some(Cue { flag, ..show.cue(id)?.clone() });
+                let cues: Option<Vec<Cue>> = flags.into_iter().map(flagged).collect();
+                self.editor.update_all(cues.ok_or(ShowError::CueNotFound)?);
             }
             EditOp::LockShowMode { locked } => self.editor.change(|s| s.show_mode_locked = locked),
             EditOp::RevertToSaved => {
@@ -4289,6 +4310,7 @@ fn check_scene(show: &Show, cue: &mut Cue) -> Result<(), Error> {
     cue.second_trigger = blank.second_trigger;
     cue.release_trigger = false;
     cue.keep_loaded = false;
+    cue.disarmed = false;
     cue.others = None;
     cue.link = None;
     Ok(())
@@ -5122,6 +5144,32 @@ mod tests {
         session.handle_osc(sent("/cue/active/stop"), &mut notices, &mut for_ui);
         assert!(session.runner.running_roots().is_empty());
         assert!(for_ui.is_empty());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Arming by OSC edits the show: several cues as one undo step, and nothing in show mode.
+    #[test]
+    fn osc_arms_and_disarms_cues() {
+        let dir = tempdir("osc-armed");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cues: Vec<CueId> = (0..2).map(|_| add_wait(&mut session)).collect();
+        let toggle = |session: &mut Session| {
+            let message = ("/cue/*/armed/toggle".to_owned(), Vec::new());
+            session.handle_osc(vec![message], &mut Vec::new(), &mut Vec::new())
+        };
+        let disarmed = |session: &Session| {
+            cues.iter().map(|&id| session.editor.show().cue(id).unwrap().disarmed).collect::<Vec<_>>()
+        };
+        assert!(toggle(&mut session));
+        assert_eq!(disarmed(&session), [true, true]);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(disarmed(&session), [false, false], "one step");
+        session.settings.show_mode = true;
+        assert!(!toggle(&mut session));
+        assert_eq!(disarmed(&session), [false, false]);
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
@@ -5970,6 +6018,34 @@ mod tests {
         );
     }
 
+    /// Flags are set in show mode, also in a locked show; the note after the flag is one undo step with it, and a cue
+    /// that is gone refuses them all.
+    #[test]
+    fn flags_are_set_in_show_mode() {
+        let dir = tempdir("flags");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let id = add_wait(&mut session);
+        session.settings.show_mode = true;
+        let flag = |note: &str| EditOp::SetFlags { flags: vec![(id, Some(note.into()))] };
+        let now = |session: &Session| session.editor.show().cue(id).unwrap().flag.clone();
+        session.edit_in_run(flag(""), 1, &mut Vec::new()).unwrap();
+        assert_eq!(now(&session).as_deref(), Some(""));
+        session.edit_in_run(flag("too loud"), 1, &mut Vec::new()).unwrap();
+        assert_eq!(now(&session).as_deref(), Some("too loud"));
+        let gone = EditOp::SetFlags { flags: vec![(id, None), (CueId::new(), None)] };
+        assert_eq!(edit(&mut session, gone), Err(ShowError::CueNotFound.into()));
+        session.settings.show_mode = false;
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(now(&session), None, "flag and note");
+        edit(&mut session, EditOp::LockShowMode { locked: true }).unwrap();
+        edit(&mut session, flag("late")).unwrap();
+        assert_eq!(now(&session).as_deref(), Some("late"));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_locked_show_takes_no_edits() {
         let dir = tempdir("locked");
@@ -5985,7 +6061,7 @@ mod tests {
         assert_eq!(edit(&mut session, EditOp::Undo), Err(AppError::ShowModeLocked.into()));
         assert_eq!(session.editor.show().cues.len(), 1);
 
-        // Unlocking is the one edit show mode takes.
+        // Unlocking is an edit show mode takes.
         edit(&mut session, EditOp::LockShowMode { locked: false }).unwrap();
         assert!(session.settings.show_mode, "unlocking does not leave show mode");
         session.settings.show_mode = false;

@@ -33,8 +33,8 @@ pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, button_group, clear_outline, clear_outline_content, colour_transition,
     destructive, eased, field_focus_visible, focus_handle, focus_outline, focus_visible, ghost, ghost_with,
-    grouped, icon_button, keyboard_input, link, outline, outline_content, outline_icon, pill, pill_button,
-    pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
+    grouped, icon_button, key_pressed, keyboard_input, link, outline, outline_content, outline_icon, pill,
+    pill_button, pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, close_button, dialog_body,
@@ -50,7 +50,7 @@ pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 use layer::ring;
 pub use layer::{Layered, layered};
-pub use mark_list::mark_list;
+pub use mark_list::{mark_list, with_mark};
 pub use menu::{
     ContextMenu, Entries as MenuEntries, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu,
 };
