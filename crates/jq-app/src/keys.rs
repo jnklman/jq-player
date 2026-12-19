@@ -90,7 +90,7 @@ impl Focused {
 pub enum Key {
     /// Sent once per press (a held key does not repeat it).
     Act(Action),
-    /// Sent on every repeat of a held key too (the step actions on the selected cue: volume, pan, rate).
+    /// Sent on every repeat of a held key too ([`repeating`]).
     Step(Action),
     /// Moves the selection (or, following it, the playhead); `extend` moves the end of a range.
     Move(Move, bool),
@@ -143,7 +143,7 @@ pub enum Key {
 impl Key {
     /// Whether a held key does it again on every repeat.
     pub fn repeats(self) -> bool {
-        matches!(self, Key::Step(_) | Key::Move(..) | Key::OnBoard(..))
+        matches!(self, Key::Step(_) | Key::Move(..) | Key::OnBoard(..) | Key::Undo | Key::Redo)
     }
 }
 
@@ -209,10 +209,26 @@ pub struct Situation<'a> {
     pub player: bool,
 }
 
-/// The step actions, which repeat while their key is held.
+/// The step actions, which repeat while their key is held: the playhead, the soundboard's page and the selected cue's
+/// volume, pan and rate. Not the jumps within a cue: at the speed keys repeat they would be at its end, and start what
+/// follows it, within a moment.
 fn repeating(action: ControlAction) -> bool {
     use ControlAction as C;
-    matches!(action, C::VolumeUp | C::VolumeDown | C::PanLeft | C::PanRight | C::RateUp | C::RateDown)
+    matches!(
+        action,
+        C::PlayheadNext
+            | C::PlayheadPrev
+            | C::SceneNext
+            | C::ScenePrev
+            | C::PageNext
+            | C::PagePrev
+            | C::VolumeUp
+            | C::VolumeDown
+            | C::PanLeft
+            | C::PanRight
+            | C::RateUp
+            | C::RateDown
+    )
 }
 
 /// Leaves Space and Esc to the window's keys (GO and panic) where gpui-component's menus and popovers bind them for
@@ -385,7 +401,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         return if editing {
             now.has_selection.then_some(Key::Delete)
         } else {
-            now.selected.map(|cue| Key::Step(Action::StopCue(cue)))
+            now.selected.map(|cue| Key::Act(Action::StopCue(cue)))
         };
     }
     // The context menu's fixed keys (`jq_core::keys::fixed_keys`): the Menu key, also with Shift, and Shift+F10.
@@ -419,11 +435,11 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         };
         return ((possible && !now.in_dialog) || bound == C::FullScreen).then_some(Key::Ui(bound));
     }
-    if let Some(action) = bound.action(None) {
-        return Some(Key::Act(action));
-    }
-    // An action on the selected cue: nothing without one.
-    let action = bound.action(Some(now.selected?))?;
+    let action = match bound.action(None) {
+        Some(action) => action,
+        // An action on the selected cue: nothing without one.
+        None => bound.action(Some(now.selected?))?,
+    };
     Some(if repeating(bound) { Key::Step(action) } else { Key::Act(action) })
 }
 
@@ -838,10 +854,37 @@ mod tests {
         assert_eq!(take("k", None), None, "nothing to act on");
         assert_eq!(take("k", Some(cue)), Some(Key::Act(Action::TogglePauseCue(cue))));
         assert_eq!(take("v", Some(cue)), Some(Key::Step(Action::VolumeUp(cue))));
-        assert_eq!(take("delete", Some(cue)), Some(Key::Step(Action::StopCue(cue))));
+        assert_eq!(take("delete", Some(cue)), Some(Key::Act(Action::StopCue(cue))));
         assert_eq!(take("ctrl-g", None), Some(Key::FocusGoto));
         assert_eq!(take("menu", Some(cue)), Some(Key::CueMenu));
-        assert!(Key::Step(Action::VolumeUp(cue)).repeats() && !Key::Act(Action::Go).repeats());
+    }
+
+    /// A held key goes on stepping (playhead, scenes, soundboard pages, levels, undo), but starts, stops and jumps once.
+    #[test]
+    fn held_keys_repeat_only_steps() {
+        use ControlAction as C;
+        let cue = CueId::new();
+        let repeats = |action| {
+            let keys = [bind(Chord::new("F5", ""), action)];
+            let now = Situation { selected: Some(cue), ..situation(Mode::Show, Focused::Control, &keys) };
+            global_key(&press("f5"), &now).unwrap().repeats()
+        };
+        for action in [
+            C::PlayheadNext,
+            C::PlayheadPrev,
+            C::SceneNext,
+            C::ScenePrev,
+            C::PageNext,
+            C::PagePrev,
+            C::VolumeUp,
+        ] {
+            assert!(repeats(action), "{action:?}");
+        }
+        for action in [C::Go, C::Panic, C::Oops, C::StopCue, C::NextItem, C::JumpForward, C::TogglePauseAll] {
+            assert!(!repeats(action), "{action:?}");
+        }
+        assert!(Key::Undo.repeats() && Key::Redo.repeats() && Key::Move(Move::By(1), false).repeats());
+        assert!(!Key::Delete.repeats() && !Key::Paste(false).repeats() && !Key::Duplicate.repeats());
     }
 
     /// In show mode Space is typed into the field that finds a cue and a flag's note; a GO key that types nothing still

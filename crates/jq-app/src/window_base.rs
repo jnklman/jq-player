@@ -198,7 +198,7 @@ impl WindowBase {
         let key = global_key(&press, &now)?;
         window.prevent_default();
         cx.stop_propagation();
-        // A held key repeats: GO only once per press.
+        // A held key repeats only steps: GO only once per press.
         if e.is_held && !key.repeats() {
             return None;
         }

@@ -249,6 +249,19 @@ describe('own keys', () => {
     expect(backend.actions).toEqual(keys.map(({ action }) => ({ action })));
   });
 
+  it('repeat while held only where they move the playhead', async () => {
+    await showLoaded();
+    const keys = (['playhead_next', 'scene_prev', 'go', 'oops'] as const).map((action, i) => ({
+      chord: chord(`F${i + 1}`),
+      action,
+    }));
+    as('control', { keys });
+    const held = (code: string) => onRemoteKey(new KeyboardEvent('keydown', { code, key: code, repeat: true }));
+    expect(keys.map(({ chord }) => held(chord.code))).toEqual([true, true, false, false]);
+    await settle();
+    expect(backend.actions).toEqual([{ action: 'playhead_next' }, { action: 'scene_prev' }]);
+  });
+
   it('start from the host keys the remote page carries out, and move a key to the action it is set for', async () => {
     await showLoaded();
     expect(hostKeys()).toEqual([{ chord: chord('Space', { label: ' ' }), action: 'go' }]);

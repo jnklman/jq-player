@@ -142,6 +142,9 @@ different in the app, not how the code changed). The Release workflow turns
   Fields no longer show examples or prompts while empty, which looked like a value.
 - Explanations beside fields, tooltips and many messages are shorter, and those that only repeated the field's name are
   gone.
+- Holding a key down now keeps moving the playhead (by cues or scenes), turning soundboard pages, and undoing or redoing
+  steps, as it already did for the selection and the level steps. On the web remote it does so for the playhead.
+  Holding Delete in show mode now stops the selected cue only once.
 - Text fields show the focus ring only when reached with Tab, no longer when a shortcut or a dialog puts the cursor there.
 - The settings explain only what is particular to jQ Player, no longer general things such as what the buffer size does,
   fixed IP addresses or firewalls.
