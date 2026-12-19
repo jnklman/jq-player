@@ -1,7 +1,8 @@
 //! What every window of the app has, the main window and each panel window ([`crate::panel_windows`]) alike: the
 //! window's own focus, which the global keys go through and which comes back whenever the focused element is gone, so
 //! they never stop working; the keys themselves (GO, the transport, the edit shortcuts: [`crate::keys`]); the dialog
-//! host, the notices, the tooltips' layer and the warning that the keys don't reach the program ([`crate::no_focus`]).
+//! host, the notices, the tooltips' layer, the warning that the keys don't reach the program ([`crate::no_focus`]) and the
+//! taskbar button that blinks while the program needs the operator ([`crate::attention`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use jq_core::keys::ControlAction;
 use jq_core::{Action, EscapeMode};
 use jq_show::CueId;
 
+use crate::attention::Attention;
 use crate::board;
 use crate::commands;
 use crate::dialogs::DialogKind;
@@ -37,6 +39,9 @@ pub struct WindowBase {
     pub dialogs: Entity<DialogHost>,
     /// The notices, only in the main window: the backend's go there.
     pub notices: Option<Entity<Notices>>,
+    /// The blinking of the window's taskbar button.
+    #[cfg_attr(not(test), expect(dead_code, reason = "kept for its subscriptions"))]
+    pub attention: Entity<Attention>,
     /// The last focus was placed by the pointer, not by Tab.
     pub pointer: Rc<Cell<bool>>,
     /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them.
@@ -87,9 +92,14 @@ impl WindowBase {
             }),
             cx.on_release(move |_, cx| no_focus::changed(id, false, cx)),
         ];
+        let attention = {
+            let (store, dialogs) = (store.clone(), dialogs.clone());
+            cx.new(|cx| Attention::new(store, dialogs, notices, window, cx))
+        };
         Self {
             focus,
             dialogs,
+            attention,
             notices: notices.then(|| cx.new(|cx| Notices::new(store.clone(), cx))),
             pointer,
             held,

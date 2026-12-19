@@ -107,6 +107,12 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Whether it calls for the operator: an error, or a notice of the backend's that leads to where it is dealt with
+    /// (a device asking to be let in). The UI's own news (an update) can wait.
+    fn calls(&self) -> bool {
+        self.level == Level::Error || (matches!(self.message, Message::Notice(_)) && self.link.is_some())
+    }
+
     /// The text, in the current language.
     pub fn text(&self) -> String {
         match &self.message {
@@ -131,6 +137,16 @@ pub struct Shelf {
 impl Shelf {
     pub fn shown(&self) -> &[Shown] {
         &self.shown
+    }
+
+    /// The id of the newest notice so far, also one gone already.
+    pub fn last_id(&self) -> u64 {
+        self.last_id
+    }
+
+    /// Whether a notice newer than `id` is shown that calls for the operator ([`crate::attention`]).
+    pub fn calls_since(&self, id: u64) -> bool {
+        self.shown.iter().any(|notice| notice.id > id && notice.calls())
     }
 
     /// Shows a notice in place of one with the same key; the id it got.
@@ -292,6 +308,22 @@ mod tests {
         assert_eq!(shelf.shown().len(), 1);
         shelf.dismiss(failed);
         assert!(shelf.shown().is_empty());
+    }
+
+    /// Errors and a device asking to be let in call for the operator while shown; warnings and news don't.
+    #[test]
+    fn errors_and_requests_call_for_the_operator() {
+        let mut shelf = Shelf::default();
+        shelf.notify(warning("a.wav"));
+        shelf.inform("update.installed", vec![("version", "9.9.9".into())], Some(("x", Link::About)));
+        assert!(!shelf.calls_since(0));
+        let join = shelf.notify(Notice::RemoteJoinRequest { name: "Phone".into() });
+        assert!(shelf.calls_since(0));
+        assert!(!shelf.calls_since(shelf.last_id()), "seen");
+        shelf.dismiss(join);
+        assert!(!shelf.calls_since(0), "dealt with");
+        shelf.fail(AppError::NoShow.into());
+        assert!(shelf.calls_since(join));
     }
 
     /// The pointer over a notice stops its time; it runs on from where it stood.

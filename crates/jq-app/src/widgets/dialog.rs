@@ -341,6 +341,11 @@ impl DialogHost {
         self.top().is_some()
     }
 
+    /// Whether a question waits for its answer.
+    pub fn asks(&self) -> bool {
+        self.open_dialogs().any(|shown| shown.alert)
+    }
+
     /// The open dialog of type `V`, the topmost if several are.
     pub fn find<V: 'static>(&self) -> Option<Entity<V>> {
         self.open_dialogs().rev().find_map(|shown| shown.view.clone().downcast::<V>().ok())

@@ -79,12 +79,21 @@ pub fn changed(id: WindowId, active: bool, cx: &mut App) {
     .detach();
 }
 
+/// Whether a window of the program has the keyboard focus; a loss counts once it has settled, a gain at once.
+pub fn focused(cx: &App) -> bool {
+    cx.try_global::<AppFocus>().is_none_or(|focus| focus.focused || !focus.active.is_empty())
+}
+
+/// Whether the program warns while the keys don't reach it: a show is open and the setting asks for it.
+pub fn warns(store: &Store) -> bool {
+    store.show.as_ref().is_some_and(|show| show.view.settings.focus_warning)
+}
+
 /// Whether `window` warns that the keys don't reach the program: a show is open, the setting asks for it, and neither
 /// this window nor (settled) any other of the program's has the keyboard focus.
 pub fn lost(store: &Store, window: &Window, cx: &App) -> bool {
-    let warns = store.show.as_ref().is_some_and(|show| show.view.settings.focus_warning);
     let focused = cx.try_global::<AppFocus>().is_none_or(|focus| focus.focused);
-    warns && !window.is_window_active() && !focused
+    warns(store) && !window.is_window_active() && !focused
 }
 
 /// What goes over the window while the focus is lost: the red edge (4 px in `stop`, inside the window, rounded as

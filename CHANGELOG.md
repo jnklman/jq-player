@@ -103,6 +103,10 @@ different in the app, not how the code changed). The Release workflow turns
   you had put on one of them is removed.
 - A panel that is switched off and on again comes back where it was and at its size, or in the window it was in.
 - In the waveform dialog, I and O set the start and the end to the playback or cursor position, and M sets a mark there.
+- The taskbar button blinks while jQ Player needs you but another program has the keyboard: for a few seconds when
+  the keys stop reaching it (with the warning for that on), and until you come back when a question waits for an answer
+  (such as whether to quit), an error came up or a device asks for web remote access. On Linux this depends on the
+  desktop; under Wayland it does not work.
 
 ### Changed
 
