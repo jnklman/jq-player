@@ -134,7 +134,7 @@ pub fn duplicate(enabled: bool, keys: String) -> MenuItem {
     MenuItem::new(t!("group.duplicate")).icon(Icon::RowsPlusBottom).keys(keys).disabled(!enabled)
 }
 
-/// "Disarm", or "Arm" when none of the cues it is for is armed; disabled without such a cue (`now`:
+/// "Disarm", or "Arm" when one of the cues it is for is disarmed; disabled without such a cue (`now`:
 /// [`crate::commands::armed`]).
 pub fn arm(now: Option<bool>, store: &Store) -> MenuItem {
     let label = if now == Some(false) { t!("cuemenu.arm") } else { t!("cuemenu.disarm") };

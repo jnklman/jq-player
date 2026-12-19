@@ -200,7 +200,7 @@ pub fn default_layout(mode: Mode) -> Layout {
                 ),
             ],
         ),
-        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard],
+        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Commands],
         windows: Vec::new(),
         kept: Vec::new(),
     }
@@ -415,8 +415,12 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
     let mut root = root;
     for id in PanelId::ALL {
         if !seen.contains(&id) && !hidden.contains(&id) && !windows.iter().any(|window| window.panel == id) {
-            // A layout stored before there was a soundboard keeps its shape.
-            if id == PanelId::Soundboard { hidden.push(id) } else { root = added(root, id) }
+            // A layout stored before there was a soundboard or a command line keeps its shape.
+            if matches!(id, PanelId::Soundboard | PanelId::Commands) {
+                hidden.push(id);
+            } else {
+                root = added(root, id);
+            }
         }
     }
     let there = root.panels();
@@ -768,7 +772,10 @@ mod tests {
             ],
         );
         assert_eq!(layout.root, expected);
-        assert_eq!(layout.hidden, [PanelId::Inspector, PanelId::Stopwatches, PanelId::Soundboard]);
+        assert_eq!(
+            layout.hidden,
+            [PanelId::Inspector, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Commands]
+        );
         assert_eq!(
             layout.windows,
             [Detached {
@@ -798,6 +805,7 @@ mod tests {
                 PanelId::Playhead,
                 // Hidden where the stored layout does not know it yet.
                 PanelId::Soundboard,
+                PanelId::Commands,
             ]
         );
         // The lone cue list plus the stopwatches, added at the right.
@@ -883,7 +891,15 @@ mod tests {
         );
         let bottom =
             split(Horizontal, [(panel(PanelId::Stopwatches), 25.0), (panel(PanelId::Soundboard), 75.0)]);
-        let root = split(Vertical, [(panel(PanelId::Transport), 0.0), (middle, 80.0), (bottom, 20.0)]);
+        let root = split(
+            Vertical,
+            [
+                (panel(PanelId::Transport), 0.0),
+                (middle, 70.0),
+                (bottom, 20.0),
+                (panel(PanelId::Commands), 10.0),
+            ],
+        );
         let before = Layout { root, hidden: Vec::new(), windows: Vec::new(), kept: Vec::new() };
         for id in PanelId::ALL {
             let mut layout = before.clone();

@@ -93,13 +93,15 @@ pub fn action_name(action: ControlAction) -> String {
         C::ToggleFlag => t!("action.toggle_flag"),
         C::ToggleMode => t!("action.toggle_mode"),
         C::FullScreen => t!("layout.full_screen"),
+        C::FocusCommands => t!("action.focus_commands"),
         C::ToggleTransport
         | C::ToggleCues
         | C::ToggleActive
         | C::ToggleInspector
         | C::TogglePlayhead
         | C::ToggleStopwatches
-        | C::ToggleSoundboard => {
+        | C::ToggleSoundboard
+        | C::ToggleCommands => {
             let panel = PanelId::ALL.into_iter().find(|panel| panel.toggle() == action);
             t!("action.toggle_panel", panel = panel.map_or_else(String::new, PanelId::title))
         }

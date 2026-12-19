@@ -214,14 +214,14 @@ fn marked_cues(store: &Store) -> Vec<&Cue> {
     selected_cues(store)
 }
 
-/// Whether any of the selected cues is armed; `None` without one that can be (scene markers cannot).
+/// Whether all the selected cues are armed; `None` without one that can be (scene markers cannot).
 pub fn armed(store: &Store) -> Option<bool> {
     let mut cues = marked_cues(store).into_iter().filter(|cue| !cue.is_scene()).peekable();
     cues.peek()?;
-    Some(cues.any(|cue| !cue.disarmed))
+    Some(cues.all(|cue| !cue.disarmed))
 }
 
-/// Disarms the selected cues, or arms them if none is armed.
+/// Arms the selected cues, or disarms them if all are armed.
 pub fn toggle_armed(store: &mut Store, cx: &mut Context<Store>) {
     let Some(disarm) = armed(store) else {
         return;
@@ -385,12 +385,17 @@ pub fn targets_of(show: &ShowModel, id: CueId) -> Vec<CueId> {
 /// Selects the cues the cue `id` acts on or goes to and shows the first; the groups around them open.
 pub fn jump_to_target(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
     let targets = store.show.as_ref().map(|show| targets_of(show, id)).unwrap_or_default();
-    match targets.as_slice() {
+    select_cues(store, &targets, cx);
+}
+
+/// Selects `ids` and shows the first; the groups around them open.
+pub fn select_cues(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
+    match ids {
         [] => {}
         [one] => store.show_cue(*one, cx),
         several => {
-            for &target in several {
-                store.open_around(target, cx);
+            for &id in several {
+                store.open_around(id, cx);
             }
             select_and_reveal(store, several, cx);
         }
@@ -792,7 +797,7 @@ fn selected_place(store: &Store) -> Option<(Option<CueId>, usize)> {
 }
 
 /// `index` of the main list or of the group `group`.
-fn place_in(group: Option<CueId>, index: usize) -> Place {
+pub fn place_in(group: Option<CueId>, index: usize) -> Place {
     match group {
         Some(group) => Place::in_group(group, index),
         None => Place::at(index),
@@ -922,13 +927,19 @@ pub fn new_number(show: &ShowModel, group: Option<CueId>, at: usize) -> Option<S
     jq_show::new_numbers(list, &prefix, at, 1, &taken, show.view.show.numbering).pop()
 }
 
-/// Picks files and appends them to a playlist cue.
-pub fn add_to_playlist(store: &Entity<Store>, id: CueId, window: &Window, cx: &mut App) {
+/// Picks files and adds them to a playlist cue, before the item `index` or at the end.
+pub fn add_to_playlist(
+    store: &Entity<Store>,
+    id: CueId,
+    index: Option<usize>,
+    window: &Window,
+    cx: &mut App,
+) {
     let picked = pick_audio(store, true, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
         if let Some(picked) = picked.await {
-            let op = EditOp::AddToPlaylist { id, paths: picked.paths, import: picked.import };
+            let op = EditOp::AddToPlaylist { id, paths: picked.paths, index, import: picked.import };
             store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
         }
     })
@@ -1050,8 +1061,8 @@ mod tests {
         (cx.new(|_| Store::new(backend, Some(ShowModel::new(view)))), rx)
     }
 
-    /// Arming sends only the cues it changes: some armed, the armed ones are disarmed. Scene markers are never
-    /// disarmed.
+    /// Arming sends only the cues it changes: where they differ, the disarmed ones are armed. Scene
+    /// markers are never disarmed.
     #[gpui_kit::test]
     fn arming_takes_the_selected_cues(cx: &mut gpui_kit::TestAppContext) {
         let scene = Cue::new(CueKind::Scene(Default::default()));
@@ -1073,7 +1084,8 @@ mod tests {
             });
             sent.flatten().map(|cue| (cue.id, cue.disarmed)).collect::<Vec<_>>()
         };
-        assert_eq!(run(&ids, toggle_armed), [(ids[0], true)]);
+        assert_eq!(run(&ids, toggle_armed), [(ids[1], false)]);
+        assert_eq!(run(&ids[..1], toggle_armed), [(ids[0], true)]);
         assert_eq!(run(&ids[1..], toggle_armed), [(ids[1], false)]);
         assert_eq!(run(&ids[2..], toggle_armed), [], "a scene marker");
     }

@@ -124,6 +124,8 @@ pub const ACTION_GROUPS: [ActionGroup; 11] = [
             A::TogglePlayhead,
             A::ToggleStopwatches,
             A::ToggleSoundboard,
+            A::ToggleCommands,
+            A::FocusCommands,
         ],
     },
 ];
@@ -264,7 +266,7 @@ mod tests {
     #[test]
     fn every_action_is_in_one_group() {
         let grouped: Vec<_> = ACTION_GROUPS.iter().flat_map(|group| group.actions.iter()).collect();
-        assert_eq!(grouped.len(), 50);
+        assert_eq!(grouped.len(), 52);
         for (i, action) in grouped.iter().enumerate() {
             assert!(!grouped[i + 1..].contains(action), "{action:?} twice");
         }

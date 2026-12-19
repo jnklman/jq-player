@@ -1436,6 +1436,16 @@ impl Runner {
         self.show.roots().filter(runs).map(|cue| cue.id).collect()
     }
 
+    /// Whether the cue runs, is paused or waits to start, itself or (a group) something inside it.
+    pub fn runs(&self, cue: CueId) -> bool {
+        self.is_running_tree(cue)
+    }
+
+    /// GOs dropped by the GO lockout so far ([`State::go_rejected`]).
+    pub fn go_rejected(&self) -> u32 {
+        self.go_rejected
+    }
+
     /// True if the playhead cue's file is decoded and GO starts without disk access.
     /// A streamed file counts once the chunk at the start position is loaded.
     pub fn is_armed(&self, id: CueId) -> bool {

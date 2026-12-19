@@ -24,6 +24,7 @@ use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys};
 use crate::no_focus;
 use crate::notices::Notices;
 use crate::panels::PanelId;
+use crate::panels::commands::{BLANK, COMMAND_LINE};
 use crate::panels::cues::find::FIND_CUE;
 use crate::store::{Store, StoreEvent};
 use crate::widgets::{self, DialogHost};
@@ -143,12 +144,20 @@ impl WindowBase {
         }
         // And the field that finds a cue, while it has the focus.
         let within = |name| window.context_stack().iter().any(|context| context.contains(name));
-        let noting = within(FIND_CUE) || within(FLAG_NOTE);
+        let noting = within(FIND_CUE) || within(FLAG_NOTE) || within(COMMAND_LINE);
+        let blank = within(BLANK);
         if closes && within(FIND_CUE) {
             window.prevent_default();
             cx.stop_propagation();
             window.blur(cx);
             store.update(cx, |_, cx| cx.emit(StoreEvent::CloseFind));
+            return None;
+        }
+        // And the command line with something typed, which it keeps.
+        if closes && within(COMMAND_LINE) && !blank {
+            window.prevent_default();
+            cx.stop_propagation();
+            window.focus(&self.focus, cx);
             return None;
         }
         let in_dialog = dialogs.is_open();
@@ -170,6 +179,7 @@ impl WindowBase {
             },
             on_board: current.board.is_some(),
             noting,
+            blank,
             in_dialog,
             dialog_undo: dialogs.undo().is_some(),
             player: dialogs.player().is_some(),
@@ -340,7 +350,7 @@ impl WindowBase {
 }
 
 /// Runs an action of the UI's own that needs no window.
-fn run_own(store: &mut Store, action: ControlAction, cx: &mut Context<Store>) {
+pub fn run_own(store: &mut Store, action: ControlAction, cx: &mut Context<Store>) {
     use ControlAction as C;
     match action {
         C::JumpToTarget => {
@@ -350,6 +360,13 @@ fn run_own(store: &mut Store, action: ControlAction, cx: &mut Context<Store>) {
         }
         C::ToggleArmed => commands::toggle_armed(store, cx),
         C::ToggleFlag => commands::press_flag(store, cx),
+        C::FocusCommands => {
+            store.focus_commands = true;
+            if store.layout.placement(PanelId::Commands) == crate::layout::Placement::Hidden {
+                store.change_layout(|layout| layout.toggle(PanelId::Commands), cx);
+            }
+            cx.emit(StoreEvent::FocusCommands);
+        }
         panel => {
             if let Some(panel) = PanelId::ALL.into_iter().find(|id| id.toggle() == panel) {
                 store.change_layout(|layout| layout.toggle(panel), cx);

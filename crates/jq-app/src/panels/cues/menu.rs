@@ -232,7 +232,7 @@ pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Me
             .item(
                 MenuItem::new(t!("cuemenu.add_item"))
                     .icon(Icon::Plus)
-                    .on_click(move |window, cx| commands::add_to_playlist(&store, id, window, cx)),
+                    .on_click(move |window, cx| commands::add_to_playlist(&store, id, None, window, cx)),
             )
             .separator(),
         CueKind::Sound(_) => {

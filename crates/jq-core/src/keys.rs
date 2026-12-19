@@ -79,6 +79,9 @@ pub enum ControlAction {
     TogglePlayhead,
     ToggleStopwatches,
     ToggleSoundboard,
+    ToggleCommands,
+    /// Shows the command line and puts the focus in its field.
+    FocusCommands,
 }
 
 impl ControlAction {
@@ -101,6 +104,8 @@ impl ControlAction {
                 | C::TogglePlayhead
                 | C::ToggleStopwatches
                 | C::ToggleSoundboard
+                | C::ToggleCommands
+                | C::FocusCommands
         )
     }
 
@@ -183,7 +188,7 @@ pub fn default_keys() -> Vec<KeyBinding> {
 }
 
 /// The newest round of `added_default_keys`; the settings file keeps which one it knows.
-pub const KEYS_ROUND: u32 = 1;
+pub const KEYS_ROUND: u32 = 2;
 
 /// The default keys of actions that came later, each with its round: a machine whose settings are from before gets
 /// them once ([`add_new_defaults`]).
@@ -200,7 +205,9 @@ fn added_default_keys() -> Vec<(u32, KeyBinding)> {
         ctrl("KeyL", "l", C::ToggleActive),
         ctrl("KeyB", "b", C::ToggleSoundboard),
     ];
-    first.into_iter().map(|binding| (1, binding)).collect()
+    let second = [ctrl("KeyK", "k", C::FocusCommands)];
+    let rounds = [(1, first.to_vec()), (2, second.to_vec())];
+    rounds.into_iter().flat_map(|(round, keys)| keys.into_iter().map(move |key| (round, key))).collect()
 }
 
 /// Adds to `keys`, whose settings know the rounds up to `known`, the default keys of the later ones, where the key is
@@ -398,7 +405,7 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 50] = {
+    const ALL: [ControlAction; 52] = {
         use ControlAction as C;
         [
             C::Go,
@@ -451,6 +458,8 @@ mod tests {
             C::TogglePlayhead,
             C::ToggleStopwatches,
             C::ToggleSoundboard,
+            C::ToggleCommands,
+            C::FocusCommands,
         ]
     };
 

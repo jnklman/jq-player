@@ -25,6 +25,8 @@ in English and German.
   selected cue, jumps, level/pan/rate steps).
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
   back, forward and to just before the end.
+- **Command line** panel (Ctrl+K) that plays cues and edits the show by typing, with suggestions and a preview
+  of what a command does (see [Command line](#command-line)).
 - **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
   by click, cue or OSC.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
@@ -101,6 +103,90 @@ it tidy. Machine-specific settings (audio device, channel mapping, keys, MIDI/OS
 in the app's config folder (`~/.config/de.jqplayer.app/`, `%APPDATA%\de.jqplayer.app\`), not in
 the show.
 
+### Command line
+
+A line in the "Command line" panel says who, what is done, which property, the value and how:
+`cue 1 thru 5 live volume by -3 and pan -10 over 2`. While typing it suggests what can come next (Tab takes a
+suggestion, ↑/↓ mark one, cues are found by title too), shows what a property is now, and says what Enter would do. For a
+wrong line it offers what was probably meant; Enter puts that into the field and never does it at once. ↑ in the empty
+field brings earlier lines back. `help` lists topics, `help volume` the commands with a word.
+
+**Who**
+
+| Typed | Means |
+|---|---|
+| `cue 12`, `cue 1 + 3`, `cue 1 thru 5 - 3`, `cue 2*` | Cues by number; `cue` is typed once, before the first number |
+| `selected`, `running`, `playhead` | Those cues, without `cue`; also together: `running - cue 3 + 4 stop` |
+| nothing | The selected cues, for what edits cues, `live`, the clipboard and dialogs about a cue |
+| `cue 8 item 3`, `item 2 thru 4` | Items of a playlist |
+
+What plays cues always names them: `stop` by itself does nothing. A range goes by the order of the list and leaves
+scenes out; both ends are in the main list or in one group; where no cue has one of the numbers it goes as far as
+there are cues between them (`cue 1 thru 99`). Commands are for the cue list, not for the soundboard's own
+cues.
+
+**Playing**
+
+| Command | Effect |
+|---|---|
+| `go`, `cue 12 go` | GO, or playhead to the cue, then GO |
+| `cue 1 start`, `stop`, `fade`, `pause`, `resume`, `toggle-pause`, `restart`, `exit-loop`, `preview` | Play or stop a cue |
+| `cue 1 fade over 3`, `cue 1 start at 1:30`, `cue 1 load at 1:30` | Over a time; from a time in the cue |
+| `cue 1 jump to 1:30`, `by -5`, `to mark 2`, `to mark next`, `to end`, `to next-item` | Jump within a cue |
+| `cue 1 cancel fade`, `cancel follow` | Keep it playing; start nothing after it |
+| `cue 1 live volume -6 over 3`, `cue 1 reset over 3` | Change only how it plays now (`volume`, `pan`, `rate`, `transpose`); back to its own |
+| `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
+| `goto next`, `previous`, `next-scene`, `previous-scene`, `running`, `cue 12` | Move the playhead |
+| `stopwatch "Act 1" start`, `board fade`, `board stop`, `page 2 open`, `page next open`, `preview stop` | Stopwatches, soundboard, preview |
+
+**Editing** (in edit mode; each line is one step to undo)
+
+| Command | Effect |
+|---|---|
+| `cue 1 set volume -6`, `set volume by -3`, `cue 1 set title "Heavy rain" and color #336699` | Set properties; `and` joins several, all or nothing |
+| `cue 1 flag`, `flag "check level"`, `flag off`, `flag toggle` | Flag a cue, also with a note, or take the flag away (also in show mode) |
+| `cue 1 thru 3 armed off`, `armed`, `armed toggle` | Disarm cues, so the show passes over them, and arm them again |
+| `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `targets`, `messages` |
+| `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
+| `insert wait after cue 5`, `insert sound`, `insert library` | New cues |
+| `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
+| `cue 1 thru 3 group`, `ungroup`, `link to cue 5`, `unlink`, `restore preset`, `detach preset`, `choose file` | Groups, links, library presets, files |
+| `cue 8 item 3 set volume -3`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
+| `undo`, `undo 3`, `redo`, `show renumber` | History and numbers |
+
+**The program**
+
+| Command | Effect |
+|---|---|
+| `cue 1 thru 5 select`, `cue * select`, `deselect`, `select targets`, `open waveform`, `find` | Selection and cue list |
+| `show save`, `save-as`, `new`, `open`, `close`, `reset`, `revert` | The show |
+| `show set mode show`, `mode edit`, `mode toggle`, `locked on` | Show mode and its lock |
+| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings outputs open` | Panels and dialogs |
+| `clear` | Empty the list of commands done, and what ↑ brings back |
+
+- `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both
+  modes.
+- `by` makes it a step: `volume -3` is −3 dB, `volume by -3` is 3 dB quieter. `over` goes for all of the line and comes
+  last.
+- Text and names are in quotes, double or single, also a single word. `none` empties a property. Units may be left out:
+  `-6`, `-6dB`, `-6 dB`; `2`, `2 s`, `20ms`, `1:30`. Upper and lower case and hyphens don't matter.
+- Every switch takes `toggle`; for several cues it is off if all are on, otherwise on.
+- Of several cues each takes the properties it has; the line says which are left out of which.
+- The properties (where a cue has them):
+  - every cue: `title`, `number`, `notes`, `script`, `color #336699`, `pre-wait`,
+    `follow start|end|start by 2.5|end by -3|fade-in|fade-out|loop-exit|on|off`, `repeat`, `midi "note 1 60"` (also `cc`,
+    `program`), `hotkey none`
+  - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
+    `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
+    `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`, `gap`, `shuffle`,
+    `second-trigger`, `release-trigger`, `keep-loaded`, `others`, `others-fade`, `others-reduction`, `others-scope`
+  - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action`, `duration`, `jump to 1:30`,
+    `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`
+  - others: `group-mode all|sequence`, `device "Desk"`, `messages "/light/go 1" + "/haze 0.5"`, for MIDI
+    `messages "note 1 60 127" + "msc go 12"`
+- A line that begins with `/` is an OSC message as plain text (`/cue/12/volume -6`).
+- In show mode, Space in the empty field still GOes, as long as it is a GO key.
+
 ### Remote control
 
 - **MIDI in:** learnable commands per action and triggers per cue, plus MSC (GO, STOP, RESUME,
@@ -117,11 +203,11 @@ the show.
   | `/go/{no}`, `/cue/{no}/go` (or `/go` with the number as a string) | Playhead to the cue, then GO |
   | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead |
   | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
-  | `/playhead/active` | Playhead to the first cue that runs or is paused |
+  | `/playhead/running` | Playhead to the first cue that runs or is paused |
   | `/cue/{no}/start`, `restart`, `playhead` | Start a cue of the main list or put the playhead on it |
   | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group |
   | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
-  | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show) |
+  | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show); `toggle` with several cues disarms them if all are armed, otherwise arms them all, as the D key does |
   | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
   | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
   | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
@@ -135,8 +221,8 @@ the show.
   addresses without a value, except that it releases a soundboard button.
 
   Instead of a cue's number, `{no}` can be
-  - `selected`, `playhead` or `active`: the selected cues, the cue at the playhead, all running cues
-    (`/cue/active/fade`);
+  - `selected`, `playhead` or `running`: the selected cues, the cue at the playhead, all running cues
+    (`/cue/running/fade`);
   - a pattern: `*` stands for any characters, `?` for one, `[1-3]` for one of these (`/cue/2*/stop`).
     `/cue/*/…` means every cue, also those without a number.
 

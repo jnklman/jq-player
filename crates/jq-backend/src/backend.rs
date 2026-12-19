@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use jq_core::command::{self, Command, Done};
 use jq_core::keys::ControlAction;
 use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
@@ -176,6 +177,8 @@ pub enum Request {
     Osc(Vec<jq_core::osc::Message>),
     /// An OSC message about the selected cues, as [`EventSink::osc_on_selected`] gave it, with them.
     OscOnSelected(jq_core::osc::Message, Vec<CueId>),
+    /// What was typed into the command line, with the selected cues. Answered with what came of it.
+    Command(Box<Command>, Vec<CueId>, Reply<Result<Done, command::Problem>>),
     /// The show opened at startup has run for a while, so it did not crash
     /// the app.
     StartupSurvived,
@@ -388,6 +391,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::Midi(_)
             | Request::Osc(_)
             | Request::OscOnSelected(..)
+            | Request::Command(..)
             | Request::SetShowMode(..)
     )
 }
@@ -562,6 +566,22 @@ fn handle<S: EventSink>(
             {
                 publish(out, session);
             }
+        }
+        Request::Command(command, cues, reply) => {
+            let result = match session.as_mut() {
+                Some(s) => {
+                    let (changed, mut result) = s.command(&command, &cues, notices);
+                    if changed {
+                        let revision = publish(out, session);
+                        if let Ok(Ok(done)) = &mut result {
+                            done.revision = revision;
+                        }
+                    }
+                    result
+                }
+                None => Err(AppError::NoShow.into()),
+            };
+            let _ = reply.send(result);
         }
         Request::MidiLearn(action, reply) => {
             let result = match session.as_mut() {

@@ -382,6 +382,11 @@ impl Show {
         self.cues.iter().position(|c| c.id == id)
     }
 
+    /// Whether cue `id` is in the main list or in a group of it, not a button's own.
+    pub fn is_in_list(&self, id: CueId) -> bool {
+        siblings(&self.cues, id).is_some()
+    }
+
     /// The list holding cue `id`: the show's or a group's; a button's own cue is alone.
     pub fn siblings(&self, id: CueId) -> Option<&[Cue]> {
         siblings(&self.cues, id)

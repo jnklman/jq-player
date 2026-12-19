@@ -147,6 +147,21 @@
   page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
   and `panels/inspector/board.rs` the fields of links, empty cells and pages.
 
+- **Command line** (`crates/jq-core/src/command/`; the panel is jq-app's `panels/commands/`): a line is who, verb,
+  property, value, options (`cue 1 thru 5 live volume by -3 and pan -10 over 2`; README, "Command line"). The commands are
+  one table (`FORMS` in `grammar.rs`), read by parsing, suggestions and help alike, each standing for an OSC address (a
+  new one gets a form there and a text `command.about.{key}`) or, where OSC has none, an `Act` that becomes an `Edit`,
+  which `Session::command_edit` does with the same `EditOp`s as the UI (what only the UI can do, `Edit::Ui`, and `help` are
+  the panel's: `panels/commands/own.rs`). `set`, `add` and `remove` write the show and never only play, `live` never writes
+  it; the flag and arming have verbs of their own (`flag`, `armed`) and are no properties of `set`. Toggling several cues makes them
+  alike everywhere (keys, menus, OSC, commands): off if all are on, otherwise on. One line is one
+  undo step, all or nothing. A cue's settings are `Field`s in `setting.rs`: `access` there is the one
+  reader and writer of each; a new setting of a cue gets a `Field`, a row in `FIELDS` and a name `command.field.{name}`,
+  a new kind of value its spelling in `value.rs`. `Command::check` says what a line does at the moment; the panel shows
+  it, the show thread (`Session::command`) checks again and does it. What a wrong line was probably meant to be is
+  `fix.rs`: only lines that parse, and only offered, never done. Its words are not translated, its problems are typed
+  (`Problem`) and worded in the panel's `text.rs`.
+
 ## Commands
 
 - `cargo run` (the program), `cargo test --workspace`, `cargo clippy --workspace --all-targets` (without

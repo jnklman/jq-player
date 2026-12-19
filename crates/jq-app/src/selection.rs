@@ -204,10 +204,11 @@ impl Selection {
             return None;
         }
         let following = selection_follows(mode);
-        let cue = list
-            .iter()
-            .map(Borrow::borrow)
-            .find(|cue| cue.number == wanted && !(following && is_scene(cue)))?;
+        let find = |is: &dyn Fn(&str) -> bool| {
+            list.iter().map(Borrow::borrow).find(|cue| is(&cue.number) && !(following && is_scene(cue)))
+        };
+        let cue = find(&|number| number == wanted)
+            .or_else(|| find(&|number| jq_core::osc::same_number(number, wanted)))?;
         if following {
             return Some((Some(Action::SetPlayhead(cue.id)), cue.id));
         }

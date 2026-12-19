@@ -1,0 +1,1422 @@
+use jq_show::{
+    GoToCue, GroupCue, NetDevice, Output, PlaylistCue, PlaylistItem, SoundCue, StartStopAction, Stopwatch,
+    Targets, WaitCue,
+};
+
+use super::*;
+use crate::runner::{Action, Control};
+
+/// Cue 1 "Rain" and 10 "Storm, rain" sound, 2 waits, 3 is a group with 3.1 in it.
+fn show() -> Show {
+    let cue = |number: &str, title: &str, kind: CueKind| Cue {
+        number: number.into(),
+        title: title.into(),
+        ..Cue::new(kind)
+    };
+    let sound = || CueKind::Playlist(PlaylistCue::new(vec!["a.wav".into()]));
+    let inner = cue("3.1", "Inside", sound());
+    Show {
+        cues: vec![
+            cue("1", "Rain", sound()),
+            cue("2", "Break", CueKind::Wait(WaitCue { duration: 1.0 })),
+            cue("3", "Both", CueKind::Group(GroupCue { cues: vec![inner], ..GroupCue::default() })),
+            cue("10", "Storm, rain", sound()),
+        ],
+        stopwatches: vec![Stopwatch { id: "a".into(), name: "Act 1/2".into(), countdown: None }],
+        soundboard: vec![jq_show::BoardPage::new("Act 1".into()), jq_show::BoardPage::new("Act 2".into())],
+        ..Show::default()
+    }
+}
+
+/// What the tests change of a [`Scene`]: the cues by their place in the list.
+#[derive(Clone, Default)]
+struct Now {
+    running: Vec<usize>,
+    selected: Vec<usize>,
+    playhead: Option<usize>,
+    edit: bool,
+    undo: bool,
+    clipboard: bool,
+}
+
+impl Now {
+    fn with<T>(&self, show: &Show, f: impl FnOnce(&Scene) -> T) -> T {
+        let ids = |places: &[usize]| places.iter().map(|at| show.cues[*at].id).collect::<Vec<_>>();
+        let (running, selected) = (ids(&self.running), ids(&self.selected));
+        f(&Scene {
+            show,
+            playhead: self.playhead.map(|at| show.cues[at].id),
+            selected: &selected,
+            active: &|| running.clone(),
+            runs: &|id| running.contains(&id),
+            edit: self.edit,
+            undo: self.undo,
+            redo: false,
+            clipboard: self.clipboard,
+        })
+    }
+
+    fn check(&self, show: &Show, line: &str) -> Result<Plan, Problem> {
+        match parse(line).expect("a line") {
+            Ok(command) => self.with(show, |scene| command.check(scene)),
+            Err((problem, _)) => Err(problem),
+        }
+    }
+
+    /// The words suggested after `line`.
+    fn next(&self, show: &Show, line: &str) -> Vec<String> {
+        let completion = self.with(show, |scene| complete(line, scene));
+        completion.suggestions.into_iter().map(|suggestion| suggestion.insert).collect()
+    }
+}
+
+/// Everything runs, as the show plays.
+fn playing() -> Now {
+    Now { running: vec![0, 1, 2, 3], ..Now::default() }
+}
+
+fn editing() -> Now {
+    Now { edit: true, ..Now::default() }
+}
+
+/// The key of the form `line` is.
+fn key(line: &str) -> &'static str {
+    match parse(line) {
+        Some(Ok(Command(What::Form { form, .. }))) => form.key,
+        other => panic!("{line}: {other:?}"),
+    }
+}
+
+fn wrong(line: &str) -> Problem {
+    parse(line).unwrap().expect_err(line).0
+}
+
+/// A typed line does what its OSC message does.
+#[test]
+fn lines_do_what_their_osc_messages_do() {
+    let show = show();
+    for (line, osc) in [
+        ("go", "/go"),
+        ("cue 10 go", "/go/10"),
+        ("CUE 10 GO", "/go \"10\""),
+        ("stop-all", "/stop"),
+        ("stopall", "/stop"),
+        ("fade-all", "/fade"),
+        ("fade-all over 3", "/fade/3"),
+        ("fade-all over 1:30", "/fade/90"),
+        ("pause-all", "/pause"),
+        ("resume-all", "/resume"),
+        ("toggle-pause-all", "/pausetoggle"),
+        ("panic", "/panic"),
+        ("oops", "/oops"),
+        ("show reset", "/reset"),
+        ("show revert", "/reset/edits"),
+        ("goto next", "/playhead/next"),
+        ("goto previous", "/playhead/previous"),
+        ("goto next-scene", "/playhead/nextscene"),
+        ("goto previous-scene", "/playhead/previousscene"),
+        ("goto cue 10", "/playhead/10"),
+        ("board stop", "/board/stop"),
+        ("board fade", "/board/fade"),
+        ("cue 1 live volume 5", "/cue/1/volume 5"),
+        ("cue 1 live volume -10dB over 3", "/cue/1/volume -10 3"),
+        ("cue 1 live volume -7.5 dB", "/cue/1/volume -7.5"),
+        ("cue 1 live volume -inf over 2 s", "/cue/1/volume -inf 2"),
+        ("cue 1 live volume by 3", "/cue/1/volume/+ 3"),
+        ("cue 1 live volume by -3 over 500ms", "/cue/1/volume/- 3 0.5"),
+        ("cue 1 live pan -50", "/cue/1/pan -0.5"),
+        ("cue 1 live pan left", "/cue/1/pan -1"),
+        ("cue 1 live pan by 25%", "/cue/1/pan/+ 0.25"),
+        ("cue 1 live rate 90 % over 2", "/cue/1/rate 90 2"),
+        ("cue 1 live transpose -2st", "/cue/1/transpose -2"),
+        ("cue 1 jump to 1:05", "/cue/1/position 65"),
+        ("cue 1 jump by -5", "/cue/1/position/- 5"),
+        ("cue 1 jump to mark 2", "/cue/1/mark 2"),
+        ("cue 1 fade over 3", "/cue/1/fade/3"),
+        ("cue 1 fade", "/cue/1/fade"),
+        ("cue 1 reset over 3", "/cue/1/reset 3"),
+        ("cue 1 reset", "/cue/1/reset"),
+        ("cue 1? start", "/cue/1?/start"),
+        ("running stop", "/cue/running/stop"),
+        ("cue 1 start at 4", "/cue/1/startAt 4"),
+        ("cue 1 load at 4", "/cue/1/loadAt 4"),
+        ("cue 1 restart", "/cue/1/restart"),
+        ("cue 1 pause", "/cue/1/pause"),
+        ("cue 1 resume", "/cue/1/resume"),
+        ("cue 1 toggle-pause", "/cue/1/pausetoggle"),
+        ("cue 1 exit-loop", "/cue/1/exitloop"),
+        ("cue 1 cancel fade", "/cue/1/keep"),
+        ("cue 1 cancel follow", "/cue/1/cancelfollow"),
+    ] {
+        let typed = playing().check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        assert!(!typed.incoming.is_empty() && !typed.edits && typed.edit.is_none(), "{line}");
+        assert_eq!(typed.incoming, playing().check(&show, osc).unwrap().incoming, "{line}");
+    }
+    let does = |line: &str| playing().check(&show, line).unwrap().incoming;
+    let cue = show.cues[0].id;
+    let act = Incoming::Action;
+    assert_eq!(does("cue 1 jump to end"), [act(Action::JumpEnd(cue))]);
+    assert_eq!(does("cue 1 jump to next-item"), [act(Action::NextItem(cue))]);
+    let to = jq_show::PositionTo::PreviousMark;
+    assert_eq!(does("cue 1 jump to mark previous"), [Incoming::Control(Control::Position { cue, to })]);
+    assert_eq!(
+        does("cue 1 preview"),
+        [act(Action::StopPreview), act(Action::Preview(cue))],
+        "never stops it"
+    );
+    assert_eq!(does("page next open"), [act(Action::PageNext)]);
+    let page = show.soundboard[1].id;
+    assert_eq!(does("page 2 open"), [act(Action::OpenPage(page))]);
+    assert_eq!(does("page 'act 2' open"), [act(Action::OpenPage(page))]);
+    let watch = "a".to_owned();
+    let action = jq_show::StopwatchAction::Start;
+    assert_eq!(
+        does("stopwatch \"act 1/2\" start"),
+        [Incoming::Control(Control::Stopwatch { watch, action })]
+    );
+}
+
+/// The lines of the design: the key of each command and how it is typed.
+const LINES: &[(&str, &str)] = &[
+    ("go", "go"),
+    ("cue.go", "cue 12 go"),
+    ("cue.start", "cue 1 start"),
+    ("cue.start", "cue 1 start at 5"),
+    ("cue.start", "playhead start at 5"),
+    ("cue.load", "cue 1 load at 5"),
+    ("cue.load", "playhead load at 5"),
+    ("cue.stop", "cue 1 stop"),
+    ("cue.fade", "cue 1 fade"),
+    ("cue.fade", "cue 1 fade over 3"),
+    ("cue.pause", "cue 1 pause"),
+    ("cue.resume", "cue 1 resume"),
+    ("cue.toggle_pause", "cue 1 toggle-pause"),
+    ("cue.restart", "cue 1 restart"),
+    ("cue.restart", "selected restart"),
+    ("cue.exit_loop", "cue 1 exit-loop"),
+    ("cue.cancel_fade", "cue 1 cancel fade"),
+    ("cue.cancel_follow", "cue 1 cancel follow"),
+    ("cue.jump", "cue 1 jump to 1:30"),
+    ("cue.jump", "cue 1 jump by 5"),
+    ("cue.jump", "cue 1 jump to mark 2"),
+    ("cue.jump", "cue 1 jump by -5"),
+    ("cue.jump", "cue 1 jump to end"),
+    ("cue.jump", "cue 1 jump to next-item"),
+    ("cue.live", "cue 1 live volume -6 over 3"),
+    ("cue.live", "cue 1 live volume by 3"),
+    ("cue.live", "cue 1 thru 5 live volume by -3 and pan -10 over 2"),
+    ("cue.reset", "cue 1 reset"),
+    ("cue.reset", "cue 1 reset over 3"),
+    ("cue.preview", "cue 1 preview"),
+    ("preview.stop", "preview stop"),
+    ("goto.cue", "goto cue 12"),
+    ("goto.cue", "goto selected"),
+    ("goto.next", "goto next"),
+    ("goto.previous", "goto previous"),
+    ("goto.next_scene", "goto next-scene"),
+    ("goto.previous_scene", "goto previous-scene"),
+    ("goto.running", "goto running"),
+    ("stop_all", "stop-all"),
+    ("fade_all", "fade-all"),
+    ("fade_all", "fade-all over 3"),
+    ("pause_all", "pause-all"),
+    ("resume_all", "resume-all"),
+    ("toggle_pause_all", "toggle-pause-all"),
+    ("panic", "panic"),
+    ("oops", "oops"),
+    ("stopwatch.start", "stopwatch \"Act 1\" start"),
+    ("stopwatch.stop", "stopwatch \"Act 1\" stop"),
+    ("stopwatch.reset", "stopwatch \"Act 1\" reset"),
+    ("stopwatch.restart", "stopwatch \"Act 1\" restart"),
+    ("board.fade", "board fade"),
+    ("board.stop", "board stop"),
+    ("page.open", "page 2 open"),
+    ("page.open", "page next open"),
+    ("page.open", "page previous open"),
+    ("cue.set", "cue 1 set volume -6 and pan left"),
+    ("cue.set", "cue 1 set volume -6"),
+    ("cue.set", "set volume by -3"),
+    ("cue.armed", "cue 1 armed"),
+    ("cue.armed", "cue 1 thru 3 armed toggle"),
+    ("cue.armed", "armed off"),
+    ("cue.flag", "cue 1 flag"),
+    ("cue.flag", "cue 1 flag on"),
+    ("cue.flag", "cue 1 flag \"check level\""),
+    ("cue.set", "cue 1 set pan -50"),
+    ("cue.set", "cue 4 set targets cue 5 + 6"),
+    ("cue.set", "cue 9 set jump to mark next"),
+    ("cue.set", "cue 1 set curve slow-top"),
+    ("cue.set", "cue 1 set second-trigger exit-loop"),
+    ("cue.set", "cue 7 set messages '/light/go 1' + '/haze 0.5'"),
+    ("cue.flag", "cue 1 flag off"),
+    ("cue.flag", "cue 1 flag toggle"),
+    ("cue.set", "cue 1 set title \"Heavy rain\""),
+    ("cue.set", "cue 1 set notes none"),
+    ("cue.add", "cue 1 add marks 12.5"),
+    ("cue.remove", "cue 1 remove vamps 10 thru 20"),
+    ("cue.add", "cue 4 add targets cue 6"),
+    ("cue.set", "cue 4 set targets previous"),
+    ("cue.set", "cue 4 set targets output \"Main\""),
+    ("cue.set", "cue 9 set jump to 1:30"),
+    ("cue.set", "cue 9 set jump by -5"),
+    ("cue.set", "cue 1 set follow start by 2.5"),
+    ("cue.set", "cue 1 set follow end by 1"),
+    ("cue.set", "cue 1 set normalized off"),
+    ("cue.delete", "cue 1 delete"),
+    ("cue.duplicate", "cue 1 duplicate after cue 5"),
+    ("cue.duplicate", "cue 1 duplicate linked"),
+    ("cue.duplicate", "cue 1 duplicate before linked"),
+    ("cue.move", "cue 1 move after cue 5"),
+    ("cue.move", "cue 1 move before cue 5"),
+    ("cue.move", "cue 1 move after"),
+    ("cue.link", "cue 1 link to cue 5"),
+    ("cue.unlink", "cue 1 unlink"),
+    ("cue.group", "cue 1 thru 3 group"),
+    ("cue.ungroup", "cue 4 ungroup"),
+    ("cue.copy", "cue 1 copy"),
+    ("cue.cut", "cue 1 cut"),
+    ("paste", "paste after cue 1"),
+    ("paste", "paste linked after cue 1"),
+    ("paste", "paste"),
+    ("paste", "paste linked"),
+    ("cue.replace", "cue 1 replace"),
+    ("cue.swap", "cue 1 swap"),
+    ("cue.restore_preset", "cue 1 restore preset"),
+    ("cue.detach_preset", "cue 1 detach preset"),
+    ("cue.choose_file", "cue 1 choose file"),
+    ("cue.waveform", "cue 1 open waveform"),
+    ("cue.select", "cue 1 thru 5 select"),
+    ("cue.select", "cue * select"),
+    ("cue.deselect", "cue * deselect"),
+    ("cue.deselect", "deselect"),
+    ("cue.select_targets", "cue 4 select targets"),
+    ("cue.select_targets", "select targets"),
+    ("insert", "insert wait after cue 5"),
+    ("insert", "insert placeholder after"),
+    ("item.set", "cue 8 item 3 set volume -3"),
+    ("item.set", "item 3 set pan none"),
+    ("item.delete", "cue 8 item 2 thru 4 + 6 - 3 delete"),
+    ("item.move", "cue 8 item 3 move before item 1"),
+    ("item.choose_file", "cue 8 item 3 choose file"),
+    ("item.insert", "cue 8 insert item after item 3"),
+    ("item.insert", "insert item"),
+    ("undo", "undo"),
+    ("undo", "undo 3"),
+    ("redo", "redo"),
+    ("redo", "redo 3"),
+    ("show.save", "show save"),
+    ("show.save_as", "show save-as"),
+    ("show.new", "show new"),
+    ("show.open", "show open"),
+    ("show.close", "show close"),
+    ("show.renumber", "show renumber"),
+    ("show.reset", "show reset"),
+    ("show.revert", "show revert"),
+    ("show.set", "show set mode show"),
+    ("show.set", "show set mode edit"),
+    ("show.set", "show set mode toggle"),
+    ("show.set", "show set locked on"),
+    ("show.set", "show set locked off and mode edit"),
+    ("panel.open", "panel inspector open"),
+    ("panel.close", "panel transport close"),
+    ("panel.toggle", "panel cues toggle"),
+    ("panel.toggle", "panel running toggle"),
+    ("panel.toggle", "panel playhead toggle"),
+    ("panel.toggle", "panel stopwatches toggle"),
+    ("panel.toggle", "panel soundboard toggle"),
+    ("panel.toggle", "panel commands toggle"),
+    ("groups.open", "groups open"),
+    ("groups.close", "groups close"),
+    ("fullscreen", "fullscreen toggle"),
+    ("settings.open", "settings open"),
+    ("settings.outputs", "settings outputs open"),
+    ("settings.devices", "settings devices open"),
+    ("settings.stopwatches", "settings stopwatches open"),
+    ("find", "find"),
+    ("clear", "clear"),
+    ("help", "help"),
+    ("help", "help volume"),
+];
+
+/// Each property and a value as the design has it.
+const VALUES: &[&str] = &[
+    "title \"Heavy rain\"",
+    "number 12.5",
+    "notes \"wait for the door\"",
+    "script \"p. 14\"",
+    "color #336699",
+    "pre-wait 2",
+    "follow end by -3",
+    "repeat 3",
+    "hotkey none",
+    "midi \"note 1 60\"",
+    "volume -6",
+    "pan -10",
+    "rate 95",
+    "transpose -2",
+    "preserve-pitch on",
+    "normalized on",
+    "output \"Main\"",
+    "start-point 1:30",
+    "end-point none",
+    "fade-in 1.5",
+    "fade-out 3",
+    "end-fade on",
+    "curve linear",
+    "loop 3",
+    "loop-gap -0.5",
+    "vamps 10 thru 20 + 1:00 thru 1:15",
+    "marks 4 + 8.5",
+    "gap 2",
+    "shuffle pass",
+    "second-trigger fade",
+    "release-trigger on",
+    "keep-loaded on",
+    "others duck",
+    "others-fade 2",
+    "others-reduction -12",
+    "others-scope output",
+    "type pan",
+    "targets cue 5 + 6",
+    "action fade-to",
+    "duration 5",
+    "jump to mark next",
+    "crossfade 20ms",
+    "exit mark",
+    "exit-level all",
+    "exit-stop on",
+    "stopwatch \"Act 1\"",
+    "device \"Desk\"",
+    "messages '/light/go 1' + '/haze 0.5'",
+    "group-mode sequence",
+];
+
+#[test]
+fn every_line_of_the_design_is_understood() {
+    let mut seen = std::collections::HashSet::new();
+    for (form, line) in LINES {
+        assert_eq!(key(line), *form, "{line}");
+        seen.insert(*form);
+    }
+    for form in FORMS {
+        assert!(seen.contains(form.key), "no line for {}", form.key);
+    }
+    assert_eq!(VALUES.len(), Verb::Set.fields().count());
+    for (field, value) in Verb::Set.fields().zip(VALUES) {
+        assert!(value.starts_with(field.name()), "{value}");
+        assert_eq!(key(&format!("cue 1 set {value}")), "cue.set");
+    }
+    for (word, ..) in TYPES {
+        assert_eq!(key(&format!("insert {word}")), "insert");
+    }
+}
+
+/// The tables agree: a property's place in its table, the words of its values, the keys.
+#[test]
+fn the_tables_are_consistent() {
+    let mut seen = std::collections::HashSet::new();
+    assert!(keys().all(|key| seen.insert(key)));
+    for (at, field) in Field::all().enumerate() {
+        assert_eq!(field as usize, at, "{}", field.name());
+    }
+    let show = all_types();
+    for field in Field::all() {
+        let Kind::Words(words) = field.kind() else { continue };
+        for word in words {
+            let is = |cue: &&Cue| Setting { field, to: Given::Word(word) }.on(cue, &show).is_some();
+            let mut kinds = show.all().into_iter().cloned().collect::<Vec<_>>();
+            let exits = jq_show::SecondTrigger::ExitLoop { exit: jq_show::ExitLoop::default() };
+            kinds[1].second_trigger = exits;
+            assert!(kinds.iter().any(|cue| is(&cue)), "{} {word}", field.name());
+        }
+    }
+}
+
+#[test]
+fn spelling_is_forgiving_where_it_means_the_same() {
+    let show = all_types();
+    let set = |line: &str| match parse(line) {
+        Some(Ok(Command(What::Form { typed, .. }))) => typed.settings[0].to.clone(),
+        other => panic!("{line}: {other:?}"),
+    };
+    let same = |lines: &[&str]| {
+        let all: Vec<Given> = lines.iter().map(|value| set(&format!("set {value}"))).collect();
+        assert!(all.windows(2).all(|two| two[0] == two[1]), "{lines:?}: {all:?}");
+    };
+    same(&["volume -6", "VOLUME -6dB", "volume -6 dB", "volume -6.0 db"]);
+    same(&[
+        "fade-in 90",
+        "fadein 1:30",
+        "Fade-In 90s",
+        "fade-in 90 s",
+        "fade-in 0:01:30",
+        "fade-in 90000 ms",
+    ]);
+    same(&["pan -100", "pan left", "pan -100%", "pan -100 %"]);
+    same(&["crossfade 0.02", "crossfade 20ms", "crossfade 20 ms"]);
+    same(&["title 'It'", "title \"It\""]);
+    same(&["title 'say \"go\"'", "title \"say \\\"go\\\"\""]);
+    same(&["title \"open", "title \"open\""]);
+    same(&["notes none", "notes \"\""]);
+    same(&["vamps 10 thru 20", "vamps 20 thru 10"]);
+    assert_eq!(set("set title \"none\""), Given::Text("none".into()), "in quotes a word like others");
+    assert_eq!(set("set color #ABC"), Given::Text("#aabbcc".into()));
+    assert_eq!(set("set volume by -3"), Given::Step(-3.0));
+    assert_eq!(set("set loop-gap by -0.5"), Given::Step(-0.5));
+    let plan = editing().check(&show, "cue SOUND set title 'x'").unwrap();
+    assert_eq!(plan.cues, [show.cues[1].id], "the case of numbers does not matter either");
+}
+
+#[test]
+fn what_is_wrong_is_said_where_it_is() {
+    let wrong = |line: &str| parse(line).unwrap().unwrap_err();
+    assert!(parse("").is_none() && parse("  ").is_none());
+    let similar = Some("volume");
+    assert_eq!(wrong("cue 1 set volme 5"), (Problem::Unknown { word: "volme".into(), similar }, 10..15));
+    let similar = Some("delete");
+    assert_eq!(wrong("cue 1 delte"), (Problem::Unknown { word: "delte".into(), similar }, 6..11));
+    assert_eq!(wrong("delte"), (Problem::Unknown { word: "delte".into(), similar }, 0..5));
+    assert_eq!(wrong("xyz"), (Problem::Unknown { word: "xyz".into(), similar: None }, 0..3));
+    let missing = |line: &str, expects: Expect| {
+        assert_eq!(wrong(line), (Problem::Incomplete { expects }, line.len()..line.len()), "{line}");
+    };
+    missing("cue 1", Expect::Action);
+    missing("cue", Expect::Cue);
+    missing("cue 1 thru", Expect::Cue);
+    missing("cue 1 thru 3", Expect::Action);
+    missing("cue 1 set", Expect::Property);
+    missing("cue 1 set volume 5 and", Expect::Property);
+    missing("cue 1 set volume", Expect::Value(Field::Volume));
+    missing("cue 1 set volume by", Expect::Step(Field::Volume));
+    missing("cue 1 set follow end by", Expect::Time);
+    missing("cue 1 set vamps 10", Expect::Action);
+    missing("cue 1 fade over", Expect::Time);
+    missing("cue 1 jump to mark", Expect::Mark);
+    missing("cue 4 set targets output", Expect::Output);
+    missing("cue 8 item", Expect::Item);
+    missing("stopwatch", Expect::Watch);
+    missing("goto cue", Expect::Cue);
+    let value = |line: &str, word: &str, expects: Expect| {
+        let at = line.rfind(word).unwrap();
+        let word = word.to_owned();
+        assert_eq!(
+            wrong(line),
+            (Problem::Value { word: word.clone(), expects }, at..at + word.len()),
+            "{line}"
+        );
+    };
+    value("cue 1 set volume loud", "loud", Expect::Value(Field::Volume));
+    value("cue 1 set volume 1e5", "1e5", Expect::Value(Field::Volume));
+    value("cue 1 set loop 1.5", "1.5", Expect::Value(Field::Loop));
+    value("cue 1 set color 336699", "336699", Expect::Value(Field::Color));
+    value("cue 1 set fade-in 1:5", "1:5", Expect::Value(Field::FadeIn));
+    value("cue 1 set others-reduction -inf", "-inf", Expect::Value(Field::OthersReduction));
+    value("cue 8 item 1 set volume -inf", "-inf", Expect::Value(Field::Volume));
+    value("fade-all over ä", "ä", Expect::Time);
+    value("cue 8 item 0 delete", "0", Expect::Item);
+    let over = |line: &str, word: &str| {
+        let at = line.rfind(word).unwrap();
+        assert_eq!(wrong(line), (Problem::Unexpected { word: word.into() }, at..at + word.len()), "{line}");
+    };
+    over("cue 1 go now", "now");
+    over("cue 1 set volume 5 2", "2");
+    over("go 12", "12");
+    over("cue 1 stop over 3", "over");
+    over("cue 1 start at 5 at 6", "at");
+}
+
+/// What a line lacks or has too much is told apart.
+#[test]
+fn rules_of_the_grammar_are_named() {
+    let word = |word: &str| word.to_owned();
+    let cases = [
+        ("stop", Problem::WithoutCue { verb: "stop" }),
+        ("reset", Problem::WithoutCue { verb: "reset" }),
+        ("select", Problem::Incomplete { expects: Expect::Action }),
+        ("jump to 5", Problem::WithoutCue { verb: "jump" }),
+        ("1 stop", Problem::NeedsCue { word: word("1") }),
+        ("running - 3 stop", Problem::NeedsCue { word: word("3") }),
+        ("cue 1 move after 5", Problem::NeedsCue { word: word("5") }),
+        ("goto 12", Problem::NeedsCue { word: word("12") }),
+        ("cue 1 link to 5", Problem::NeedsCue { word: word("5") }),
+        ("cue 1 + cue 2 stop", Problem::CueTwice),
+        ("cue selected stop", Problem::StandsAlone { word: "selected" }),
+        ("cue 1 set title Rain", Problem::Quotes { word: word("Rain") }),
+        ("stopwatch Act start", Problem::Quotes { word: word("Act") }),
+        ("page Act open", Problem::Quotes { word: word("Act") }),
+        ("cue 1 set volume 5 and volume 6", Problem::Twice { name: "volume" }),
+        ("show set mode edit and mode show", Problem::Twice { name: "mode" }),
+        ("cue 1 set volume 5 and set pan -10", Problem::VerbAgain { verb: "set" }),
+        ("cue 1 stop and cue 2 go", Problem::AndCommands),
+        ("cue 1 live volume 5 over 3 and pan 1", Problem::OverLast),
+        ("cue 1 set volume -6 over 3", Problem::SetOver),
+        ("cue 1 set volume + 3", Problem::StepSign { down: false }),
+        ("cue 1 live pan - 3", Problem::StepSign { down: true }),
+        ("cue 1 set fade-in -1", Problem::BelowZero),
+        ("cue 1 start at -1", Problem::BelowZero),
+        ("cue 1 set pre-wait 101:00:00", Problem::TooLong),
+        ("cue 1 set follow start by -1", Problem::BeforeStart),
+        ("cue 1 set midi \"note 17 60\"", Problem::NoTrigger),
+        ("cue 1 set pan 101", Problem::Bounds { field: Field::Pan, min: -100.0, max: 100.0 }),
+        ("cue 1 live rate 200", Problem::Bounds { field: Field::Rate, min: 50.0, max: 150.0 }),
+        ("item 1 set volume 30", Problem::Bounds { field: Field::Volume, min: -60.0, max: 24.0 }),
+        ("cue 1 2 stop", Problem::AnotherCue { word: word("2") }),
+        ("cue 1-3 stop", Problem::Several { name: word("1-3"), typed: word("1 thru 3") }),
+        ("cue 1,2 stop", Problem::Several { name: word("1,2"), typed: word("1 + 2") }),
+        ("move after", Problem::MoveItself),
+    ];
+    for (line, problem) in cases {
+        assert_eq!(wrong(line), problem, "{line}");
+    }
+}
+
+/// Each is offered for a wrong line, the likeliest first; all of them are commands.
+#[test]
+fn wrong_lines_are_corrected() {
+    let cases: &[(&str, &[&str])] = &[
+        ("stop", &["stop-all", "selected stop"]),
+        ("fade", &["fade-all", "selected fade"]),
+        ("fade 3", &["cue 3 fade", "fade-all over 3"]),
+        ("stop all", &["stop-all"]),
+        ("reset", &["selected reset", "show reset"]),
+        ("start", &["selected start"]),
+        ("go 12", &["cue 12 go"]),
+        ("start 5", &["cue 5 start", "playhead start at 5"]),
+        ("delete 1 thru 3", &["cue 1 thru 3 delete"]),
+        ("goto 12", &["goto cue 12"]),
+        ("playhead goto cue 12", &["goto cue 12"]),
+        ("playhead move to 12", &["goto cue 12"]),
+        ("save", &["show save"]),
+        ("saveas", &["show save-as"]),
+        ("volume -6", &["set volume -6"]),
+        ("volume - 3", &["set volume by -3"]),
+        ("cue 1 volume -6", &["cue 1 set volume -6"]),
+        ("cue 1 volume -6 3", &["cue 1 live volume -6 over 3"]),
+        ("cue 1 set volume -6 over 3", &["cue 1 live volume -6 over 3"]),
+        ("cue 1 set volume + 3", &["cue 1 set volume by 3"]),
+        ("cue 1 live volume - 3", &["cue 1 live volume by -3"]),
+        ("cue 1 set title Heavy rain", &["cue 1 set title \"Heavy rain\""]),
+        ("cue 1 name Heavy rain", &["cue 1 set title \"Heavy rain\""]),
+        ("cue 1 notes Heavy rain", &["cue 1 set notes \"Heavy rain\""]),
+        ("cue 1 set output Main", &["cue 1 set output \"Main\""]),
+        ("cue selected stop", &["selected stop"]),
+        ("cue 1 set volume 5 and set pan -10", &["cue 1 set volume 5 and pan -10"]),
+        ("cue 1-3 stop", &["cue 1 thru 3 stop"]),
+        ("cue 1+2 stop", &["cue 1 + 2 stop"]),
+        ("cue 1 move after 5", &["cue 1 move after cue 5"]),
+        ("cue 1 link to 5", &["cue 1 link to cue 5"]),
+        ("add wait after 5", &["insert wait after cue 5"]),
+        ("insert wait before 5", &["insert wait before cue 5"]),
+        ("cue 1 fade 3", &["cue 1 fade over 3"]),
+        ("cue 1 reset 3", &["cue 1 reset over 3"]),
+        ("cue 1 set armed on", &["cue 1 armed on"]),
+        ("set armed off", &["armed off"]),
+        ("cue 1 disarm", &["cue 1 armed off"]),
+        ("cue 1 set flag on", &["cue 1 flag on"]),
+        ("cue 1 set flag-note 'too loud'", &["cue 1 flag 'too loud'"]),
+        ("cue 1 flag check level", &["cue 1 flag \"check level\""]),
+        ("cue 1 unflag", &["cue 1 flag off"]),
+        ("flag 1", &["cue 1 flag", "flag \"1\""]),
+        ("arm 1", &["cue 1 armed on"]),
+        ("disarm", &["armed off"]),
+        ("cue 1 startat 5", &["cue 1 start at 5"]),
+        ("cue 1 position 1:30", &["cue 1 jump to 1:30"]),
+        ("fullscreen", &["fullscreen toggle"]),
+        ("settings outputs", &["settings outputs open"]),
+        ("panel inspector", &["panel inspector open", "panel inspector toggle"]),
+    ];
+    for (line, offered) in cases {
+        assert_eq!(corrections(line), *offered, "{line}");
+        for line in *offered {
+            assert!(matches!(parse(line), Some(Ok(_))), "{line}");
+        }
+    }
+    for line in ["", "xyz", "cue 1 stop", "/cue/1/nothing", "select", "move after"] {
+        assert!(corrections(line).is_empty(), "{line}: {:?}", corrections(line));
+    }
+}
+
+#[test]
+fn what_is_not_there_is_refused() {
+    let show = show();
+    let now = editing();
+    let wrong = |line: &str| now.check(&show, line).unwrap_err();
+    assert_eq!(wrong("cue 12 start"), Problem::NoCue { name: "12".into() });
+    assert_eq!(wrong("cue 3.1 start"), Problem::NotListed { name: "3.1".into() });
+    assert_eq!(wrong("cue 1* go"), Problem::OneCue { count: 2 });
+    assert_eq!(wrong("cue 1* start at 5"), Problem::OneCue { count: 2 });
+    assert!(now.check(&show, "cue 1* start").is_ok());
+    assert_eq!(wrong("goto cue 1 thru 3"), Problem::OneCue { count: 3 });
+    assert_eq!(wrong("selected stop"), Problem::NoneSelected);
+    assert_eq!(wrong("set volume 5"), Problem::NoneSelected);
+    assert_eq!(wrong("running stop"), Problem::NoneRuns);
+    assert_eq!(wrong("playhead start"), Problem::NoPlayhead);
+    assert_eq!(wrong("cue 1 stop"), Problem::NotRunning { cues: vec![show.cues[0].id] });
+    assert_eq!(wrong("cue 1 live volume 5"), Problem::NotRunning { cues: vec![show.cues[0].id] });
+    assert_eq!(wrong("cue 2 live volume 5"), Problem::NoLevel);
+    assert_eq!(wrong("cue 2 set volume 5"), Problem::NoneHas { field: Field::Volume });
+    assert_eq!(wrong("stopwatch 'b' stop"), Problem::NoStopwatch { name: "b".into() });
+    assert_eq!(wrong("page 3 open"), Problem::NoPage { name: "3".into() });
+    assert_eq!(wrong("/nothing"), Problem::Osc { address: "/nothing".into() });
+    assert_eq!(wrong("undo"), Problem::NothingToUndo);
+    assert_eq!(wrong("paste"), Problem::ClipboardEmpty);
+    assert_eq!(playing().check(&show, "/cue/1/armed 1"), Err(Problem::ShowMode));
+}
+
+/// Cues left out are the selected ones, for what does not play cues.
+#[test]
+fn cues_can_be_left_out() {
+    let show = show();
+    let now = Now {
+        edit: true,
+        selected: vec![3, 0],
+        running: vec![0, 3],
+        undo: true,
+        clipboard: true,
+        ..Now::default()
+    };
+    let selected = [show.cues[0].id, show.cues[3].id];
+    for (line, full) in [
+        ("set volume -20", "selected set volume -20"),
+        ("live pan left", "selected live pan left"),
+        ("add marks 5", "selected add marks 5"),
+        ("delete", "selected delete"),
+        ("duplicate linked", "selected duplicate linked"),
+        ("copy", "selected copy"),
+        ("cut", "selected cut"),
+        ("group", "selected group"),
+        ("move after cue 2", "selected move after cue 2"),
+        ("deselect", "selected deselect"),
+        ("select targets", "selected select targets"),
+        ("restore preset", "selected restore preset"),
+    ] {
+        let bare = now.check(&show, line);
+        assert_eq!(bare, now.check(&show, full), "{line}");
+        if let Ok(plan) = bare {
+            assert_eq!(plan.cues, selected, "{line}");
+        }
+    }
+    // `go` by itself is the plain GO.
+    for form in FORMS.iter().filter(|form| form.of_cues() && !form.bare() && form.key != "cue.go") {
+        let (_, line) = LINES.iter().find(|(key, _)| *key == form.key).unwrap();
+        let at = line.find(form.verb().unwrap()).unwrap();
+        assert!(
+            matches!(
+                wrong(&line[at..]),
+                Problem::WithoutCue { .. } | Problem::Unexpected { .. } | Problem::Incomplete { .. }
+            ),
+            "{line}"
+        );
+    }
+}
+
+/// `set` writes the show and never only plays; `live` only plays and never writes it.
+#[test]
+fn set_edits_and_live_plays() {
+    let show = show();
+    let edit = Now { edit: true, running: vec![0], ..Now::default() };
+    for (_, line) in LINES.iter().filter(|(key, _)| matches!(*key, "cue.set" | "cue.add" | "cue.remove")) {
+        if let Ok(plan) = edit.check(&show, line) {
+            assert!(plan.edits && plan.incoming.is_empty(), "{line}");
+        }
+    }
+    let plan = edit.check(&show, "cue 10 set volume -8").unwrap();
+    assert!(plan.edits && plan.incoming.is_empty(), "also while it does not run");
+    for now in [&edit, &Now { edit: false, ..edit.clone() }] {
+        let plan = now.check(&show, "cue 1* live volume -8 and pan by 5 over 2").unwrap();
+        assert!(!plan.edits && plan.edit.is_none());
+        assert_eq!((&plan.cues[..], &plan.skipped[..]), (&[show.cues[0].id][..], &[show.cues[3].id][..]));
+        let cue = show.cues[0].id;
+        assert_eq!(
+            plan.incoming,
+            [
+                Incoming::Control(Control::Volume { cue, db: -8.0, fade: 2.0, relative: false }),
+                Incoming::Control(Control::Pan { cue, pan: 0.05, fade: 2.0, relative: true }),
+            ]
+        );
+        assert_eq!((plan.changes.len(), plan.over), (2, Some(2.0)));
+    }
+    let max = show.level_limits.max_db;
+    for line in ["cue 1 set volume 50", "cue 1 live volume 50"] {
+        assert_eq!(edit.check(&show, line).unwrap().limited, Some(max), "{line}");
+    }
+    assert_eq!(edit.check(&show, "cue 1 set volume -50").unwrap().limited, None);
+    // In show mode only the flag.
+    let shown = Now { edit: false, selected: vec![0], undo: true, ..edit.clone() };
+    for line in [
+        "cue 1 set title 'x'",
+        "cue 1 armed",
+        "cue 1 armed off",
+        "cue 1 set color none",
+        "cue 1 add marks 5",
+        "cue 1 delete",
+        "cue 1 item 1 delete",
+        "copy",
+        "undo",
+        "show renumber",
+        "show save-as",
+    ] {
+        assert_eq!(shown.check(&show, line), Err(Problem::ShowMode), "{line}");
+    }
+    for line in ["cue 1 flag", "flag 'x'", "cue 1 flag off", "show save", "deselect"] {
+        assert!(shown.check(&show, line).is_ok(), "{line}");
+    }
+}
+
+/// A GO on a cue by number is never a plain GO.
+#[test]
+fn a_go_to_a_cue_is_not_a_plain_go() {
+    let show = show();
+    let go = |line| playing().check(&show, line).unwrap().incoming;
+    assert_eq!(go("go"), [Incoming::Action(Action::Go)]);
+    assert_eq!(go("cue 1 go"), [Incoming::Action(Action::GoCue(show.cues[0].id))]);
+    assert_eq!(go("fade-all over 0"), [Incoming::Control(Control::FadeAll { time: 0.0 })]);
+}
+
+/// Ranges go by the list's order and leave scenes out; `+` adds and `-` takes out.
+#[test]
+fn several_cues_are_picked() {
+    let mut show = show();
+    show.cues.insert(2, Cue { title: "Act 2".into(), ..Cue::new(CueKind::Scene(jq_show::SceneCue {})) });
+    let now = Now { edit: true, running: vec![0, 1, 4], selected: vec![4, 0], ..Now::default() };
+    let picked = |line: &str| {
+        let plan = now.check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        let number = |id: &CueId| show.cue(*id).unwrap().number.clone();
+        plan.cues.iter().map(number).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(picked("cue 1 thru 10 armed"), "1 2 3 10");
+    assert_eq!(picked("cue 10 THRU 2 armed"), "2 3 10");
+    assert_eq!(picked("cue 1 thru 3 + 10 - 2 armed"), "1 3 10");
+    // As far as there are cues between the numbers.
+    assert_eq!(picked("cue 1 thru 12 armed"), "1 2 3 10");
+    assert_eq!(picked("cue 1.5 thru 9 armed"), "2 3");
+    assert_eq!(picked("cue 3.1 thru 3.9 armed"), "3.1", "in the list of the end there is");
+    assert_eq!(picked("cue 10 + 1 + 1 armed"), "1 10", "each once, in the list's order");
+    assert_eq!(picked("cue 1 - 3 armed"), "1");
+    assert_eq!(picked("selected armed"), "1 10", "in the list's order too");
+    assert_eq!(picked("selected + cue 2 armed"), "1 2 10");
+    assert_eq!(picked("running - cue 2 stop"), "1 10");
+    assert_eq!(picked("running - cue 2 + 2 - 1 stop"), "2 10");
+    assert_eq!(picked("cue 3 + 3.1 set volume by 3"), "3 3.1", "each is changed once as an edit");
+    let wrong = |line: &str| now.check(&show, line).unwrap_err();
+    assert_eq!(wrong("cue 1 thru 3.1 stop"), Problem::Apart { from: "1".into(), to: "3.1".into() });
+    assert_eq!(wrong("cue 20 thru 30 stop"), Problem::NoCue { name: "20".into() });
+    assert_eq!(wrong("cue 1 thru x stop"), Problem::NoCue { name: "x".into() });
+    assert_eq!(wrong("cue 3 - 3.1 stop"), Problem::InGroup { name: "3.1".into() });
+    assert_eq!(wrong("cue 1 - 1 stop"), Problem::NoneLeft);
+    assert_eq!(wrong("cue 1 thru 3 go"), Problem::OneCue { count: 3 });
+    assert_eq!(wrong("cue 1 thruu 3 stop"), Problem::Unknown { word: "thruu".into(), similar: Some("thru") });
+    // Live, a group takes the step with what is in it.
+    let all = Now { running: vec![0, 1, 3, 4], ..Now::default() };
+    let plan = all.check(&show, "cue 1 + 3 + 3.1 live volume by 3").unwrap();
+    assert_eq!(plan.cues.len(), 2);
+}
+
+#[test]
+fn edits_are_planned() {
+    let show = show();
+    let ids: Vec<CueId> = show.cues.iter().map(|cue| cue.id).collect();
+    let CueKind::Group(group) = &show.cues[2].kind else { unreachable!() };
+    let inner = group.cues[0].id;
+    let now = Now { edit: true, selected: vec![1, 2], undo: true, clipboard: true, ..Now::default() };
+    let edit = |line: &str| {
+        let plan = now.check(&show, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        (plan.edit.unwrap(), plan.edits)
+    };
+    assert_eq!(edit("undo"), (Edit::Undo(1), false));
+    assert_eq!(edit("undo 3"), (Edit::Undo(3), false));
+    assert_eq!(edit("show save"), (Edit::Ui(Ui::Save), false));
+    assert_eq!(edit("show set mode show"), (Edit::Modes(vec![ModeStep::Show(true)]), false));
+    assert_eq!(edit("help vol-ume"), (Edit::Help(Some("volume")), false));
+    assert_eq!(edit("cue * select").0, Edit::Ui(Ui::SelectAll));
+    assert_eq!(edit("cue * deselect").0, Edit::Ui(Ui::SelectNone));
+    assert_eq!(edit("cue 1 select").0, Edit::Ui(Ui::Select));
+    let panel = Ui::Panel(ControlAction::ToggleInspector, Switch::Off);
+    assert_eq!(edit("panel inspector close").0, Edit::Ui(panel));
+    // Counted among the cues that are not moved.
+    let to = |line: &str| match edit(line).0 {
+        Edit::Move { beside, after, group, to } => (beside, after, group, to),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(to("cue 1 move after cue 10"), (ids[3], true, None, 3));
+    assert_eq!(to("cue 10 move before cue 2"), (ids[1], false, None, 1));
+    assert_eq!(to("cue 1 move after cue 3.1"), (inner, true, Some(ids[2]), 1));
+    assert_eq!(to("cue 10 move before"), (ids[1], false, None, 1), "the first of the selected ones");
+    assert_eq!(to("cue 1 move after"), (ids[2], true, None, 2), "the last of them");
+    let spot = |line: &str| edit(line).0.spot().map(|spot| (spot.beside, spot.after, spot.index));
+    assert_eq!(spot("insert wait after cue 1"), Some((ids[0], true, 1)));
+    assert_eq!(spot("insert wait before"), Some((ids[1], false, 1)));
+    assert_eq!(spot("insert wait"), None);
+    assert_eq!(spot("insert scene after cue 3.1"), Some((ids[2], true, 3)), "only in the main list");
+    assert_eq!(spot("paste"), Some((ids[2], true, 3)));
+    assert_eq!(spot("paste linked before cue 1"), Some((ids[0], false, 0)));
+    assert_eq!(spot("cue 1 duplicate"), None);
+    assert_eq!(spot("cue 1 + 2 duplicate"), Some((ids[1], true, 2)));
+    assert_eq!(edit("cue 1 link to cue 10").0, Edit::Link { source: ids[3] });
+    let plan = now.check(&show, "cue 1 + 2 set pre-wait 1:30").unwrap();
+    assert!(plan.edits && plan.cues == ids[..2] && plan.incoming.is_empty());
+
+    let wrong = |line: &str| now.check(&show, line).unwrap_err();
+    assert_eq!(wrong("cue 1 set number 10"), Problem::NumberTaken { number: "10".into() });
+    assert!(now.check(&show, "cue 1 set number 1").is_ok(), "its own");
+    assert_eq!(wrong("cue 1 + 2 set number 5"), Problem::OneCue { count: 2 });
+    assert_eq!(wrong("cue 1 thru 3 move after cue 2"), Problem::MoveItself);
+    assert_eq!(wrong("cue 2 + 3 move after"), Problem::MoveItself);
+    assert_eq!(wrong("cue 3 move after cue 3.1"), Problem::MoveItself);
+    assert_eq!(wrong("cue 1 link to cue 1 + 10"), Problem::OneCue { count: 2 });
+    assert_eq!(wrong("cue 1 link to cue 1"), Problem::NotTheirs);
+    assert_eq!(wrong("redo"), Problem::NothingToRedo);
+    // Nothing is selected: at the end of the list.
+    let none = Now { selected: Vec::new(), ..now.clone() };
+    assert_eq!(none.check(&show, "paste").unwrap().edit.unwrap().spot(), None);
+    assert_eq!(none.check(&show, "insert wait after"), Err(Problem::NoneSelected));
+    // Into show mode and out of it, one step after the other.
+    let shown = Now { edit: false, ..now.clone() };
+    let locked = Show { show_mode_locked: true, ..show.clone() };
+    assert_eq!(shown.check(&locked, "show set mode edit"), Err(Problem::ModeLocked));
+    assert_eq!(shown.check(&locked, "show set mode edit and locked off"), Err(Problem::ModeLocked));
+    let steps = vec![ModeStep::Locked(false), ModeStep::Show(false)];
+    let plan = shown.check(&locked, "show set locked off and mode toggle").unwrap();
+    assert_eq!(plan.edit, Some(Edit::Modes(steps)));
+}
+
+/// A show with a cue of every type, numbered by its name, a button's own cue `b` and what settings can name.
+fn all_types() -> Show {
+    let mut show = Show::default();
+    let previous = || Targets::Previous(jq_show::PreviousKeyword::Previous);
+    let control = |kind| CueKind::control(kind, previous());
+    let inner = Cue { number: "inner".into(), ..Cue::new(CueKind::Sound(SoundCue::new("c.wav"))) };
+    let kinds = [
+        ("scene", CueKind::Scene(jq_show::SceneCue {})),
+        ("sound", CueKind::Sound(SoundCue::new("a.wav"))),
+        ("list", CueKind::Playlist(PlaylistCue::new(vec!["a.wav".into()]))),
+        ("group", CueKind::Group(GroupCue { cues: vec![inner], ..GroupCue::default() })),
+        ("wait", CueKind::Wait(WaitCue { duration: 1.0 })),
+        ("fade", control(ControlKind::Volume)),
+        ("start", control(ControlKind::StartStop)),
+        ("pause", control(ControlKind::Pause)),
+        ("pan", control(ControlKind::Pan)),
+        ("rate", control(ControlKind::Rate)),
+        ("jump", control(ControlKind::Position)),
+        ("exit", control(ControlKind::ExitLoop)),
+        ("reset", control(ControlKind::Reset)),
+        ("watch", control(ControlKind::Stopwatch)),
+        ("osc", CueKind::Osc(jq_show::OscCue::default())),
+        ("midi", CueKind::Midi(jq_show::MidiCue::default())),
+        ("goto", CueKind::GoTo(GoToCue::default())),
+    ];
+    show.cues =
+        kinds.into_iter().map(|(number, kind)| Cue { number: number.into(), ..Cue::new(kind) }).collect();
+    let cell = jq_show::Cell { column: 0, row: 0 };
+    let own = Cue { number: "b".into(), ..Cue::new(CueKind::Sound(SoundCue::new("b.wav"))) };
+    let mut page = jq_show::BoardPage::new("Page".into());
+    let content = jq_show::ButtonContent::Cue(Box::new(own));
+    page.buttons.push(jq_show::BoardButton { id: jq_show::ButtonId::new(), cell, content });
+    show.soundboard.push(page);
+    show.outputs.push(Output { id: "o2".into(), name: "Foyer".into() });
+    let (id, name) = ("d1".to_owned(), "Light desk".to_owned());
+    show.devices.push(NetDevice { id, name, host: "10.0.0.1".into(), port: 8000, template: None });
+    show.stopwatches.push(Stopwatch { id: "a".into(), name: "Act 1".into(), countdown: None });
+    show
+}
+
+/// Does `line` to `show` as the show thread does.
+fn done(show: &mut Show, line: &str) -> Result<Plan, Problem> {
+    let plan = editing().check(show, line)?;
+    assert!(plan.edits && plan.incoming.is_empty(), "{line}");
+    let cues = match &plan.edit {
+        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show),
+        Some(Edit::Items(cue)) => vec![(**cue).clone()],
+        other => panic!("{line}: {other:?}"),
+    };
+    for cue in cues {
+        let id = cue.id;
+        *show.cue_mut(id).unwrap() = cue;
+    }
+    Ok(plan)
+}
+
+fn numbered<'a>(show: &'a Show, number: &str) -> &'a Cue {
+    show.all().into_iter().find(|cue| cue.number == number).unwrap()
+}
+
+/// Every property is read back as it was written.
+#[test]
+fn properties_are_set_and_read_back() {
+    let mut show = all_types();
+    let word = Given::Word;
+    let named = |id: &str, name: &str| Given::Named { id: id.into(), name: name.into() };
+    let text = |text: &str| Given::Text(text.into());
+    let texts = |texts: &[&str]| Given::Texts(texts.iter().map(|text| (*text).to_owned()).collect());
+    let number = Given::Number;
+    let cues = |show: &Show, numbers: &[&str]| {
+        Given::Cues(numbers.iter().map(|number| numbered(show, number).id).collect())
+    };
+    let two = cues(&show, &["sound", "list"]);
+    let one = cues(&show, &["sound"]);
+    let wait = cues(&show, &["wait"]);
+    use Field as F;
+    let lines = [
+        ("scene", "set title 'Act 1'", F::Title, text("Act 1")),
+        ("scene", "set title none", F::Title, word("none")),
+        ("scene", "set color #ABC", F::Color, text("#aabbcc")),
+        ("scene", "set color none", F::Color, word("none")),
+        ("wait", "set notes \"none\"", F::Notes, text("none")),
+        ("wait", "set script 'p. 12 top'", F::Script, text("p. 12 top")),
+        ("wait", "flag", F::Flag, word("on")),
+        ("wait", "flag toggle", F::Flag, word("off")),
+        ("wait", "flag 'loud'", F::Flag, word("on")),
+        ("wait", "flag", F::FlagNote, text("loud")),
+        ("wait", "flag \"\"", F::FlagNote, word("none")),
+        ("wait", "flag on", F::Flag, word("on")),
+        ("wait", "flag off", F::Flag, word("off")),
+        ("scene", "flag 'check'", F::FlagNote, text("check")),
+        ("wait", "armed toggle", F::Armed, word("off")),
+        ("wait", "armed", F::Armed, word("on")),
+        ("wait", "set pre-wait 1:30", F::PreWait, number(90.0)),
+        ("wait", "set pre-wait by -100", F::PreWait, number(0.0)),
+        ("sound", "set follow start by 1:30", F::Follow, Given::By("start", 90.0)),
+        ("sound", "set follow end by -2", F::Follow, Given::By("end", -2.0)),
+        ("sound", "set follow end by 2", F::Follow, Given::By("end", 2.0)),
+        ("sound", "set follow end by 0", F::Follow, word("end")),
+        ("sound", "set follow fade-out", F::Follow, word("fade-out")),
+        ("exit", "set follow loop-exit", F::Follow, word("loop-exit")),
+        ("sound", "set follow off", F::Follow, word("off")),
+        ("sound", "set follow on", F::Follow, word("fade-out")),
+        ("sound", "set repeat 3", F::Repeat, number(3.0)),
+        ("sound", "set repeat 1", F::Repeat, word("off")),
+        ("sound", "set repeat forever", F::Repeat, word("forever")),
+        ("sound", "set midi 'note 1 60'", F::Midi, text("note 1 60")),
+        ("wait", "set midi 'program 16 0'", F::Midi, text("program 16 0")),
+        ("sound", "set midi none", F::Midi, word("none")),
+        ("sound", "set hotkey none", F::Hotkey, word("none")),
+        ("sound", "set volume -6", F::Volume, number(-6.0)),
+        ("sound", "set volume by 0.1", F::Volume, number(-5.9)),
+        ("sound", "set volume -inf", F::Volume, number(f64::NEG_INFINITY)),
+        ("sound", "set volume by 10", F::Volume, number(show.level_limits.min_db + 10.0)),
+        ("sound", "set volume 100", F::Volume, number(show.level_limits.max_db)),
+        ("group", "set volume -3", F::Volume, number(-3.0)),
+        ("inner", "set pan 0", F::Volume, number(-3.0)),
+        ("sound", "set pan -10", F::Pan, number(-10.0)),
+        ("sound", "set pan by -200", F::Pan, number(-100.0)),
+        ("list", "set rate 95", F::Rate, number(95.0)),
+        ("group", "set transpose -2", F::Transpose, number(-2.0)),
+        ("fade", "set volume -6", F::Action, word("fade-to")),
+        ("fade", "set volume by -3", F::Volume, number(-9.0)),
+        ("pan", "set pan right", F::Pan, number(100.0)),
+        ("rate", "set rate 90", F::Rate, number(90.0)),
+        ("rate", "set transpose 2", F::Transpose, number(2.0)),
+        ("group", "set fade-in 2", F::FadeIn, number(2.0)),
+        ("list", "set fade-out by 1.5", F::FadeOut, number(1.5)),
+        ("list", "set second-trigger next-item", F::SecondTrigger, word("next-item")),
+        ("sound", "set second-trigger exit-loop", F::SecondTrigger, word("exit-loop")),
+        ("sound", "set exit now", F::Exit, word("now")),
+        ("sound", "set second-trigger exit-loop", F::Exit, word("now")),
+        ("sound", "set release-trigger on", F::ReleaseTrigger, word("on")),
+        ("sound", "set keep-loaded on", F::KeepLoaded, word("on")),
+        ("sound", "set others duck", F::Others, word("duck")),
+        ("sound", "set others-reduction -6 dB", F::OthersReduction, number(-6.0)),
+        ("sound", "set others-fade by 0.5", F::OthersFade, number(show.others.fade + 0.5)),
+        ("sound", "set others-scope board", F::OthersScope, word("board")),
+        ("sound", "set others default", F::Others, word("default")),
+        ("sound", "set output 'foyer'", F::Output, named("o2", "Foyer")),
+        ("sound", "set start-point 10", F::StartPoint, number(10.0)),
+        ("sound", "set start-point by -12", F::StartPoint, number(0.0)),
+        ("sound", "set end-point 1:00", F::EndPoint, number(60.0)),
+        ("sound", "set end-point by 5", F::EndPoint, number(65.0)),
+        ("sound", "set end-point none", F::EndPoint, word("none")),
+        ("sound", "set loop 5", F::Loop, number(5.0)),
+        ("list", "set loop forever", F::Loop, word("forever")),
+        ("sound", "set loop-gap -0.5", F::LoopGap, number(-0.5)),
+        (
+            "sound",
+            "set vamps 30 thru 40 + 1:00 thru 1:10 + 10 thru 20s",
+            F::Vamps,
+            Given::Ranges(vec![(10.0, 20.0), (30.0, 40.0), (60.0, 70.0)]),
+        ),
+        ("sound", "remove vamps 10 thru 20 + 1:00 thru 1:10", F::Vamps, Given::Ranges(vec![(30.0, 40.0)])),
+        ("sound", "set marks 4 + 2 + 2 + 1:00", F::Marks, Given::Times(vec![2.0, 4.0, 60.0])),
+        ("sound", "add marks 3", F::Marks, Given::Times(vec![2.0, 3.0, 4.0, 60.0])),
+        ("sound", "remove marks 2 + 3", F::Marks, Given::Times(vec![4.0, 60.0])),
+        ("sound", "set marks none", F::Marks, word("none")),
+        ("sound", "set end-fade on", F::EndFade, word("on")),
+        ("sound", "set curve db", F::Curve, word("db")),
+        ("pan", "set curve linear", F::Curve, word("linear")),
+        ("list", "set preserve-pitch off", F::PreservePitch, word("off")),
+        ("list", "set normalized off", F::Normalized, word("off")),
+        ("list", "set gap 1.5", F::Gap, number(1.5)),
+        ("list", "set shuffle pass", F::Shuffle, word("pass")),
+        ("wait", "set duration 4 s", F::Duration, number(4.0)),
+        ("fade", "set duration 3", F::Duration, number(3.0)),
+        ("fade", "set duration none", F::Duration, word("none")),
+        ("fade", "set targets all", F::Targets, word("all")),
+        ("fade", "set targets output 'Foyer'", F::Targets, named("o2", "Foyer")),
+        ("fade", "set targets cue sound + list", F::Targets, two.clone()),
+        ("fade", "remove targets cue list", F::Targets, one),
+        ("fade", "add targets cue list", F::Targets, two),
+        ("fade", "set targets none", F::Targets, word("none")),
+        ("goto", "set targets cue wait", F::Targets, wait),
+        ("goto", "set action go", F::Action, word("go")),
+        ("goto", "set action move", F::Action, word("move")),
+        ("pause", "set action toggle", F::Action, word("toggle")),
+        ("start", "set start-point 5", F::StartPoint, number(5.0)),
+        ("jump", "set jump to 1:00", F::Jump, Given::Jump(Leap::To(60.0))),
+        ("jump", "set jump by -5", F::Jump, Given::Jump(Leap::By(-5.0))),
+        ("jump", "set jump to mark 2", F::Jump, Given::Jump(Leap::Mark(2))),
+        ("jump", "set jump to mark next", F::Jump, Given::Jump(Leap::NextMark)),
+        ("jump", "set crossfade 50ms", F::Crossfade, number(0.05)),
+        ("jump", "set crossfade by 0.1", F::Crossfade, number(0.15)),
+        ("exit", "set exit mark", F::Exit, word("mark")),
+        ("exit", "set exit-level all", F::ExitLevel, word("all")),
+        ("exit", "set exit-stop on", F::ExitStop, word("on")),
+        ("watch", "set stopwatch \"act 1\"", F::Stopwatch, named("a", "Act 1")),
+        ("watch", "set action restart", F::Action, word("restart")),
+        ("osc", "set device \"light desk\"", F::Device, named("d1", "Light desk")),
+        (
+            "osc",
+            "set messages '/go 1 2.0 \"a + b\"' + '/x'",
+            F::Messages,
+            texts(&["/go 1 2.0 \"a + b\"", "/x"]),
+        ),
+        ("osc", "remove messages '/x'", F::Messages, texts(&["/go 1 2.0 \"a + b\""])),
+        (
+            "midi",
+            "set messages 'note 1 60' + 'cc 2 7 100' + 'program 3 5' + 'noteoff 1 60'",
+            F::Messages,
+            texts(&["note 1 60 127", "cc 2 7 100", "program 3 5", "noteoff 1 60"]),
+        ),
+        ("midi", "set messages 'msc go 12.5'", F::Messages, texts(&["msc go \"12.5\" \"\" 127"])),
+        (
+            "midi",
+            "add messages 'note 1 60'",
+            F::Messages,
+            texts(&["msc go \"12.5\" \"\" 127", "note 1 60 127"]),
+        ),
+        ("midi", "set messages none", F::Messages, word("none")),
+        ("group", "set group-mode sequence", F::GroupMode, word("sequence")),
+        ("group", "set number 99", F::GroupMode, word("sequence")),
+    ];
+    for (cue, rest, field, is) in lines {
+        let line = format!("cue {cue} {rest}");
+        done(&mut show, &line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+        let cue = if rest == "set number 99" { "99" } else { cue };
+        assert_eq!(now(field, numbered(&show, cue), &show), Some(is), "{line}");
+    }
+    done(&mut show, "cue fade set type pan").unwrap();
+    assert!(matches!(show.cues[5].kind, CueKind::Pan(_)));
+    // What a property is can be set again and changes nothing.
+    for field in Field::all() {
+        for cue in show.all() {
+            let Some(to) = now(field, cue, &show) else { continue };
+            if let Some(after) = (Setting { field, to }).on(cue, &show) {
+                assert!(after == *cue || field == F::Others, "{field:?} of {}", cue.number);
+            }
+        }
+    }
+}
+
+#[test]
+fn properties_that_do_not_fit_are_refused() {
+    let show = all_types();
+    let wrong = |line: &str| editing().check(&show, line).unwrap_err();
+    for (line, field) in [
+        ("cue scene set follow end", Field::Follow),
+        ("cue scene set number 5", Field::Number),
+        ("cue wait set second-trigger stop", Field::SecondTrigger),
+        ("cue sound set exit now", Field::Exit),
+        ("cue list set end-point 1", Field::EndPoint),
+        ("cue pan set volume 3", Field::Volume),
+        ("cue inner set repeat 2", Field::Repeat),
+        ("cue list add marks 3", Field::Marks),
+    ] {
+        assert_eq!(wrong(line), Problem::NoneHas { field }, "{line}");
+    }
+    for (line, field) in [
+        ("cue sound set second-trigger next-item", Field::SecondTrigger),
+        ("cue osc set follow end", Field::Follow),
+        ("cue group set follow end by -1", Field::Follow),
+        ("cue pan set curve db", Field::Curve),
+        ("cue fade set action pause", Field::Action),
+        ("cue sound set end-point by 1", Field::EndPoint),
+        ("cue fade set volume by 3", Field::Volume),
+        ("cue list set loop 3", Field::Loop),
+        ("cue wait set duration none", Field::Duration),
+        ("cue start set targets all", Field::Targets),
+    ] {
+        assert_eq!(wrong(line), Problem::CannotBe { field }, "{line}");
+    }
+    for line in [
+        "cue sound unlink",
+        "cue sound ungroup",
+        "cue sound restore preset",
+        "cue group link to cue sound",
+        "cue list open waveform",
+        "cue sound item 1 delete",
+        "cue sound select targets",
+    ] {
+        assert_eq!(wrong(line), Problem::NotTheirs, "{line}");
+    }
+    for line in [
+        "cue exit set targets cue list",
+        "cue fade set targets cue fade",
+        "cue goto set targets cue sound + list",
+        "cue goto set targets cue scene",
+    ] {
+        assert_eq!(wrong(line), Problem::NoTarget, "{line}");
+    }
+    assert_eq!(wrong("cue osc set messages 'note 1 60'"), Problem::NoMessage);
+    assert_eq!(wrong("cue midi add messages 'note 17 60'"), Problem::NoMessage);
+    assert_eq!(wrong("cue sound remove marks 5"), Problem::NotAmong { field: Field::Marks });
+    assert_eq!(wrong("cue sound set output 'bar'"), Problem::NoOutput { name: "bar".into() });
+    assert_eq!(wrong("cue osc set device 'bar'"), Problem::NoDevice { name: "bar".into() });
+    assert_eq!(wrong("cue b set volume 1"), Problem::OnBoard, "not those of the soundboard");
+}
+
+/// Several properties in one line: from left to right, each cue what it has, and nothing if one of them is wrong.
+#[test]
+fn and_joins_properties() {
+    let mut show = all_types();
+    let before = show.clone();
+    let plan =
+        done(&mut show, "cue sound + list + wait set volume -6 and pre-wait 2 and end-point 5").unwrap();
+    let id = |number: &str| numbered(&before, number).id;
+    let skipped: Vec<&[CueId]> = plan.changes.iter().map(|change| &change.skipped[..]).collect();
+    assert_eq!(skipped, [&[id("wait")][..], &[], &[id("list"), id("wait")]]);
+    assert_eq!(plan.cues, [id("sound"), id("list"), id("wait")]);
+    let change = &plan.changes[0];
+    assert_eq!((&change.from, &change.to), (&Some(Given::Number(0.0)), &Some(Given::Number(-6.0))));
+    // What comes before counts for what comes after.
+    done(&mut show, "cue sound set second-trigger exit-loop and exit now").unwrap();
+    assert_eq!(now(Field::Exit, numbered(&show, "sound"), &show), Some(Given::Word("now")));
+    done(&mut show, "cue start set action stop and targets all").unwrap();
+    let CueKind::StartStop(stop) = &numbered(&show, "start").kind else { unreachable!() };
+    assert!(stop.action == StartStopAction::Stop && matches!(stop.targets, Targets::All(_)));
+    assert_eq!(
+        editing().check(&show, "cue sound set volume 5 and gap 3"),
+        Err(Problem::NoneHas { field: Field::Gap }),
+        "all or nothing"
+    );
+    let plan = editing().check(&show, "cue osc + sound set volume 5").unwrap();
+    assert_eq!((plan.cues, &plan.changes[0].skipped[..]), (vec![id("sound")], &[id("osc")][..]));
+    // Where the cues differ, nothing is said about what they have in common.
+    let plan = editing().check(&show, "cue sound + group set volume by 1").unwrap();
+    assert_eq!(plan.changes[0].from, Some(Given::Unset));
+}
+
+/// With several cues `toggle` makes them alike: off if all are on, otherwise on.
+#[test]
+fn toggle_makes_cues_alike() {
+    let mut show = all_types();
+    let flagged = |show: &Show| ["sound", "wait"].map(|cue| numbered(show, cue).flag.is_some());
+    let line = "cue sound + wait flag toggle";
+    done(&mut show, "cue wait flag").unwrap();
+    for expected in [[true, true], [false, false], [true, true]] {
+        done(&mut show, line).unwrap();
+        assert_eq!(flagged(&show), expected);
+    }
+}
+
+#[test]
+fn items_of_a_playlist_are_edited() {
+    let mut show = all_types();
+    let files = ["a", "b", "c", "d"];
+    let playlist = PlaylistCue { pan: -0.5, ..PlaylistCue::new(files.map(Into::into).to_vec()) };
+    show.cues[2].kind = CueKind::Playlist(playlist);
+    let items = |show: &Show| match &show.cues[2].kind {
+        CueKind::Playlist(playlist) => playlist.items.clone(),
+        _ => unreachable!(),
+    };
+    let order = |show: &Show| items(show).into_iter().map(|item| item.file).collect::<String>();
+    let own = |show: &Show, at: usize| -> PlaylistItem { items(show)[at].clone() };
+    let plan = done(&mut show, "cue list item 2 thru 3 set volume -3 and pan by 10 and fade-in 2").unwrap();
+    assert_eq!((plan.items, plan.changes.len()), (vec![1, 2], 3));
+    let two = own(&show, 1).overrides;
+    assert_eq!((two.gain_db, two.pan, two.fade_in), (-3.0, Some(-0.4), Some(2.0)), "from the playlist's pan");
+    assert_eq!(own(&show, 0).overrides, jq_show::ItemOverrides::default());
+    done(&mut show, "cue list item 2 set pan none and volume none and preserve-pitch toggle").unwrap();
+    let two = own(&show, 1).overrides;
+    let pitch = PlaylistCue::new(Vec::new()).speed.preserve_pitch;
+    assert_eq!((two.gain_db, two.pan, two.preserve_pitch), (0.0, None, Some(!pitch)));
+    for (line, after) in [
+        ("cue list item 3 move before item 1", "cabd"),
+        ("cue list item 1 move after item 3", "abcd"),
+        ("cue list item 1 + 3 move after item 4", "bdac"),
+        ("cue list item 1 thru 9 - 2 delete", "d"),
+    ] {
+        done(&mut show, line).unwrap();
+        assert_eq!(order(&show), after, "{line}");
+    }
+    let edit = |line: &str| editing().check(&show, line).map(|plan| (plan.edit.unwrap(), plan.edits));
+    assert_eq!(edit("cue list item 1 choose file"), Ok((Edit::Ui(Ui::ItemFile(0)), true)));
+    assert_eq!(edit("cue list insert item"), Ok((Edit::Ui(Ui::AddItems(None)), true)));
+    assert_eq!(edit("cue list insert item before item 1"), Ok((Edit::Ui(Ui::AddItems(Some(0))), true)));
+    assert_eq!(edit("cue list item 2 delete"), Err(Problem::NoItem { item: 2, count: 1 }));
+    assert_eq!(edit("cue list insert item after item 2"), Err(Problem::NoItem { item: 2, count: 1 }));
+    assert_eq!(edit("cue list item 1 move after item 1"), Err(Problem::MoveItself));
+    assert_eq!(edit("cue list + sound item 1 delete"), Err(Problem::OneCue { count: 2 }));
+}
+
+#[test]
+fn suggestions_fit_what_is_typed() {
+    let show = show();
+    let edit = Now {
+        edit: true,
+        running: vec![3],
+        selected: vec![0],
+        playhead: Some(1),
+        clipboard: true,
+        ..Now::default()
+    };
+    let next = |line: &str| edit.next(&show, line);
+    let has = |line: &str, word: &str| next(line).iter().any(|other| other == word);
+    assert!(next("").starts_with(&["go".into(), "cue".into(), "selected".into()]), "{:?}", next(""));
+    assert!(has("", "set") && has("", "stop-all") && !has("", "stop"));
+    assert_eq!(next("got"), ["goto"]);
+    assert_eq!(next("cue 1 set vol"), ["volume"]);
+    assert_eq!(next("cue 1 set fadeo"), ["fade-out"], "hyphens do not matter");
+    assert_eq!(next("cue 1 set fade-"), ["fade-in", "fade-out"]);
+    assert_eq!(next("cue 1 sto"), ["stop"]);
+    assert!(next("go").is_empty() || next("go") == ["go", "goto"]);
+    // The running cue, then those from the playhead on.
+    assert_eq!(next("cue "), ["10", "2", "3", "3.1", "1", "*"]);
+    assert_eq!(next("cue 1"), ["1", "10"]);
+    assert_eq!(next("cue rain"), ["1", "10"], "by title");
+    assert_eq!(next("goto cue 3"), ["3"], "only what can be started");
+    assert_eq!(next("insert wait af"), ["after"]);
+    assert_eq!(next("insert wait after "), ["cue", "selected", "playhead", "running"]);
+    // What fits the cue.
+    assert!(has("cue 1 set ", "volume") && !has("cue 2 set ", "volume") && has("cue 3 set ", "volume"));
+    assert!(!has("cue 1 set volume 5 and ", "volume") && has("cue 1 set volume 5 and ", "pan"));
+    assert!(has("cue 1 ", "item") && !has("cue 2 ", "item"));
+    assert!(next("cue 1 ").ends_with(&["thru".into(), "+".into(), "-".into()]));
+    assert_eq!(next("cue 1 live "), ["volume", "pan", "rate", "transpose"]);
+    assert_eq!(next("cue 1 set volume "), ["by", "-inf"]);
+    assert_eq!(next("cue 1 set pan "), ["by", "left", "center", "right"]);
+    assert_eq!(next("cue 1 armed "), ["on", "off", "toggle"]);
+    assert_eq!(next("cue 1 flag "), ["on", "off", "toggle"]);
+    assert!(!has("cue 1 set ", "flag") && !has("cue 1 set ", "armed") && has("cue 1 ", "armed"));
+    assert_eq!(next("cue 1 set preserve-pitch "), ["on", "off", "toggle"]);
+    assert_eq!(next("cue 1 set volume 5 "), ["and"]);
+    assert_eq!(next("cue 1 live volume 5 "), ["over", "and"]);
+    assert!(next("cue 1 set volume by ").is_empty() && next("cue 1 set volume 5").is_empty());
+    assert_eq!(next("cue 1 item "), ["1"]);
+    assert_eq!(next("stopwatch "), ["\"Act 1/2\""]);
+    assert_eq!(next("stopwatch \"ac"), ["\"Act 1/2\""]);
+    assert_eq!(next("stopwatch \"Act 1/2\" re"), ["reset", "restart"]);
+    assert_eq!(next("page "), ["next", "previous", "\"Act 1\"", "\"Act 2\""]);
+    assert_eq!(next("cue 10 set title "), ["\"Storm, rain\"", "none"], "the title as it is");
+    assert_eq!(next("cue 10 set title \"st"), ["\"Storm, rain\""]);
+    assert_eq!(next("cue 1 + 10 set title "), ["none"]);
+    assert_eq!(next("cue 1 th"), ["thru"]);
+    assert!(!has("cue 1 thru 3 ", "thru") && has("cue 1 thru ", "10"));
+    assert_eq!(next("help volu"), ["volume"]);
+    let expects = |line: &str| edit.with(&show, |scene| complete(line, scene)).expects;
+    assert_eq!(expects("cue 1 set volume "), Some(Expect::Value(Field::Volume)));
+    assert_eq!(expects("fade-all over "), Some(Expect::Time));
+    let completion = edit.with(&show, |scene| complete("cue 1 set vo", scene));
+    assert_eq!((completion.start, completion.cues), (10, vec![show.cues[0].id]));
+    let goes_on = |line: &str| {
+        let completion = edit.with(&show, |scene| complete(line, scene));
+        completion.suggestions.into_iter().map(|one| (one.insert, one.goes_on)).collect::<Vec<_>>()
+    };
+    assert_eq!(goes_on("cue 1 fad"), [("fade".into(), false)]);
+    assert_eq!(goes_on("cue 1 loa"), [("load".into(), true)]);
+}
+
+/// What would be refused at the moment comes last, with the reason.
+#[test]
+fn what_is_off_is_suggested_last() {
+    let show = show();
+    let off = |now: &Now, line: &str| {
+        let completion = now.with(&show, |scene| complete(line, scene));
+        completion.suggestions.into_iter().map(|one| (one.insert, one.off)).collect::<Vec<_>>()
+    };
+    assert_eq!(off(&editing(), "und"), [("undo".into(), Some(Problem::NothingToUndo))]);
+    assert!(!off(&editing(), "").iter().any(|(word, _)| word == "set"), "nothing is selected");
+    assert_eq!(off(&editing(), "set vol"), [("volume".into(), Some(Problem::NoneSelected))]);
+    let shown = off(&playing(), "cue 1 ");
+    assert!(shown.contains(&("flag".into(), None)));
+    assert!(shown.contains(&("set".into(), Some(Problem::ShowMode))));
+    assert!(shown.contains(&("delete".into(), Some(Problem::ShowMode))));
+    assert!(shown.iter().skip_while(|(_, off)| off.is_none()).all(|(_, off)| off.is_some()), "at the end");
+    let fields = off(&playing(), "cue 1 set ");
+    assert!(fields.contains(&("title".into(), Some(Problem::ShowMode))));
+}
+
+/// Whatever is suggested fits there.
+#[test]
+fn suggestions_are_understood() {
+    let show = all_types();
+    let now = Now {
+        edit: true,
+        selected: vec![2],
+        running: vec![2],
+        undo: true,
+        clipboard: true,
+        playhead: Some(1),
+    };
+    let mut lines: Vec<String> = vec![String::new()];
+    for (_, line) in LINES {
+        let ends = line.match_indices(' ').map(|(at, _)| line[..=at].to_owned());
+        lines.extend(ends.chain([format!("{line} ")]));
+    }
+    lines.extend(Verb::Set.fields().map(|field| format!("set {} ", field.name())));
+    for line in lines {
+        let completion = now.with(&show, |scene| complete(&line, scene));
+        for Suggestion { insert, goes_on, .. } in completion.suggestions {
+            let line = format!("{}{insert}", &line[..completion.start]);
+            match parse(&line) {
+                Some(Ok(_)) => assert!(!goes_on, "{line}"),
+                Some(Err((Problem::Incomplete { .. } | Problem::MoveItself, _))) => {
+                    assert!(goes_on, "{line}")
+                }
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+    }
+}
+
+/// The present value is there as soon as the property is typed.
+#[test]
+fn the_present_value_is_known() {
+    let mut show = all_types();
+    done(&mut show, "cue sound set volume -3").unwrap();
+    let now = Now { edit: true, selected: vec![1], ..Now::default() };
+    let present = |line: &str| now.with(&show, |scene| present(line, scene));
+    for line in ["cue sound set volume", "set volume ", "set pan 5 and volume by"] {
+        let found = present(line).unwrap_or_else(|| panic!("{line}"));
+        assert_eq!((found.field, found.now), (Field::Volume, Some(Given::Number(-3.0))), "{line}");
+        assert!(!found.live && found.cues == [show.cues[1].id]);
+    }
+    assert!(present("live volume").unwrap().live);
+    assert_eq!(present("cue sound + list set volume").unwrap().now, Some(Given::Unset));
+    assert_eq!(present("cue sound + wait set volume").unwrap().cues, [show.cues[1].id]);
+    assert_eq!(present("cue list item 1 set pan").unwrap().now, Some(Given::Word("none")));
+    for line in ["cue wait set volume", "cue sound set", "set volume 5", "set volume x", "cue 99 set volume"]
+    {
+        assert_eq!(present(line), None, "{line}");
+    }
+}
+
+#[test]
+fn help_shows_how_commands_are_typed() {
+    assert_eq!(help(None).len(), TOPICS.len() + 1, "the topics first");
+    let all = help(Some(ALL)).len();
+    assert_eq!(all, FORMS.len() + TYPES.len() + Verb::Set.fields().count() + SYNTAX.len());
+    for (topic, _) in TOPICS {
+        assert!(!help(Some(topic)).is_empty(), "{topic}");
+    }
+    for (typed, key) in
+        [("thru", "syntax.thru"), ("+", "syntax.plus"), ("LIVE", "cue.live"), ("stopall", "stop_all")]
+    {
+        let Some(Ok(Command(What::Form { typed: found, .. }))) = parse(&format!("help {typed}")) else {
+            panic!("{typed}")
+        };
+        assert!(help(found.topic).iter().any(|(_, of)| *of == About::Key(key)), "{typed}");
+    }
+    let rows = help(Some("volume"));
+    let volume = Piece::Value(Expect::Value(Field::Volume));
+    let pieces = vec![Piece::Word("set"), Piece::Word("volume"), volume];
+    assert!(rows.contains(&(pieces, About::Field(Field::Volume))));
+    assert!(rows.iter().any(|(_, of)| *of == About::Key("insert.volume")), "the cue of that type");
+}

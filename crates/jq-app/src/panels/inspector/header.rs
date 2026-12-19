@@ -118,18 +118,25 @@ impl InspectorBody {
         let mut marks = vec![flag.into_any_element()];
         if cues.iter().any(|cue| !cue.is_scene()) {
             let disarmed = cues.iter().all(|cue| cue.disarmed || cue.is_scene());
+            // Where the cues differ, a click arms them all.
+            let armed = cues.iter().all(|cue| !cue.disarmed || cue.is_scene());
+            let tip = match (armed, disarmed) {
+                (true, _) => t!("header_cue.disarm_tip"),
+                (_, true) => t!("header_cue.arm_tip"),
+                _ => t!("cuemenu.arm"),
+            };
             let setter = Self::setter(cx);
             let arm = toggle(
                 "cue-disarm",
                 !locked,
                 Icon::Prohibit,
                 t!("cuemenu.disarm"),
-                if disarmed { t!("header_cue.arm_tip") } else { t!("header_cue.disarm_tip") },
+                tip,
                 ControlAction::ToggleArmed,
                 disarmed.then_some(color::STOP_SOFT),
             )
             .on_click(move |_, _, cx| {
-                let change = move |cue: &mut Cue| cue.disarmed = !disarmed && !cue.is_scene();
+                let change = move |cue: &mut Cue| cue.disarmed = armed && !cue.is_scene();
                 setter.set(patch(change), false, cx);
             });
             marks.push(arm.into_any_element());

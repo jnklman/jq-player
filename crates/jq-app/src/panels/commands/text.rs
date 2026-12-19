@@ -1,0 +1,703 @@
+//! The command line's texts: what a line would do or did, what is wrong with it and what can be typed. The commands'
+//! own words are the same in every language, as the OSC addresses they stand for are.
+
+use jq_core::command::{
+    About, Change, Done, Edit, Expect, Field, Given, Kind, Leap, Meaning, ModeStep, Piece, Plan, Present,
+    Problem, Ui, help,
+};
+use jq_core::keys::ControlAction;
+use jq_show::{Cue, CueId, RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX};
+
+use crate::control::pan_label;
+use crate::cue::{others_label, rate_label, transpose_label};
+use crate::errors::error_text;
+use crate::format::{db, number, position};
+use crate::i18n::{t, translate};
+use crate::model::{RunState, ShowModel};
+use crate::panels::PanelId;
+
+/// Cues named one by one at most.
+const NAMED: usize = 6;
+
+/// Why nothing was done.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failure {
+    Problem(Problem),
+    /// The show thread refused it.
+    Refused(jq_core::error::Error),
+}
+
+/// A line that was done.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub line: String,
+    pub done: Done,
+    pub before: Before,
+}
+
+/// What a command is about, as it was before: the log still names it once it is another or gone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Before {
+    /// The cues in it by number and title.
+    names: Vec<(CueId, String, String)>,
+    /// What each property was while it played, for a command that changes only that; `None` where the cues differ.
+    live: Vec<Option<Given>>,
+}
+
+impl Before {
+    /// What `plan` is about.
+    pub fn of(plan: &Plan, show: &ShowModel, state: &RunState) -> Self {
+        let beside = match &plan.edit {
+            Some(Edit::Move { beside, .. } | Edit::Link { source: beside }) => Some(*beside),
+            Some(edit) => edit.spot().map(|spot| spot.beside),
+            None => None,
+        };
+        let mut ids: Vec<CueId> =
+            plan.cues.iter().chain(&plan.skipped).chain(&plan.silent).copied().collect();
+        ids.extend(beside);
+        for change in &plan.changes {
+            ids.extend(&change.skipped);
+            for given in [&change.from, &change.to].into_iter().flatten() {
+                if let Given::Cues(cues) = given {
+                    ids.extend(cues);
+                }
+            }
+        }
+        let name = |id| show.cue(id).map(|cue: &Cue| (id, cue.number.clone(), cue.title.clone()));
+        let live = match plan.edit {
+            None => {
+                plan.changes.iter().map(|change| playing(change.setting.field, &plan.cues, state)).collect()
+            }
+            Some(_) => Vec::new(),
+        };
+        Self { names: ids.into_iter().filter_map(name).collect(), live }
+    }
+
+    /// A cue's number and title, `show` having those that were not there before.
+    fn name<'a>(&'a self, id: CueId, show: &'a ShowModel) -> Option<(&'a str, &'a str)> {
+        let known = self.names.iter().find(|(cue, ..)| *cue == id);
+        known.map(|(_, number, title)| (number.as_str(), title.as_str())).or_else(|| {
+            let cue = show.cue(id)?;
+            Some((cue.number.as_str(), cue.title.as_str()))
+        })
+    }
+}
+
+/// What `field` is now where `cues` play; `None` where they differ, or one of them does not sound by itself.
+fn playing(field: Field, cues: &[CueId], state: &RunState) -> Option<Given> {
+    let value = |id: &CueId| {
+        let active = state.active.iter().find(|active| active.cue == *id)?;
+        Some(match field {
+            Field::Volume => f64::from(active.level_db),
+            Field::Pan => f64::from(active.pan) * 100.0,
+            Field::Rate => f64::from(active.rate),
+            Field::Transpose => f64::from(active.transpose),
+            _ => return None,
+        })
+    };
+    let first = value(cues.first()?)?;
+    cues.iter().all(|cue| value(cue) == Some(first)).then_some(Given::Number(first))
+}
+
+/// What a command does, by its key ([`jq_core::command::keys`]).
+pub fn about(key: &str) -> String {
+    translate(&format!("command.about.{key}"), &[])
+}
+
+/// A property, in the words of the inspector.
+pub fn field_text(field: Field) -> String {
+    translate(&format!("command.field.{}", field.name().replace('-', "_")), &[])
+}
+
+/// The cues by number, one by its title too; of many only the first.
+fn cues_text(ids: &[CueId], before: &Before, show: &ShowModel) -> String {
+    let count = ids.len();
+    let quoted = |title: &str| t!("cue.quoted", title = title);
+    let untitled = || t!("cue.untitled");
+    if let [id] = ids {
+        return match before.name(*id, show) {
+            None => t!("command.cues", count = 1),
+            Some(("", "")) => untitled(),
+            Some(("", title)) => quoted(title),
+            Some((number, "")) => t!("command.cue_number", number = number),
+            Some((number, title)) => t!("command.cue", number = number, title = title),
+        };
+    }
+    let name = |id: &CueId| {
+        Some(match before.name(*id, show)? {
+            ("", "") => untitled(),
+            ("", title) => quoted(title),
+            (number, _) => number.to_owned(),
+        })
+    };
+    // Rather one too many than "and 1 more".
+    let named = if count <= NAMED + 1 { count } else { NAMED };
+    match ids.iter().take(named).map(name).collect::<Option<Vec<_>>>() {
+        None => t!("command.cues", count = count),
+        Some(names) if names.is_empty() => t!("command.cues", count = count),
+        Some(names) if named == count => t!("command.cue_numbers", numbers = names.join(", ")),
+        Some(names) => {
+            t!("command.cue_numbers_more", numbers = names.join(", "), count = count - named)
+        }
+    }
+}
+
+/// The items of a playlist by number; `None` without any.
+fn items_text(items: &[usize]) -> Option<String> {
+    let numbers = items.iter().map(|item| (item + 1).to_string()).collect::<Vec<_>>().join(", ");
+    match items {
+        [] => None,
+        [_] => Some(t!("command.item", number = numbers)),
+        _ => Some(t!("command.items", numbers = numbers)),
+    }
+}
+
+/// `value` with its unit never on the next line.
+fn unbroken(value: String) -> String {
+    value.replace(' ', "\u{a0}")
+}
+
+/// Seconds, below a minute with the unit: "2.5 s", "1:30.000".
+fn secs_text(secs: f64) -> String {
+    if secs.abs() < 60.0 {
+        let secs = (secs * 1000.0).round() / 1000.0;
+        return format!("{}\u{a0}s", number(secs, None).replace('-', "\u{2212}"));
+    }
+    let sign = if secs < 0.0 { "\u{2212}" } else { "" };
+    format!("{sign}{}", position(secs.abs()))
+}
+
+/// Seconds with their sign.
+fn step_secs(secs: f64) -> String {
+    if secs < 0.0 { secs_text(secs) } else { format!("+{}", secs_text(secs)) }
+}
+
+/// A number `field` is, with its unit.
+fn value_text(field: Field, value: f64) -> String {
+    unbroken(match field.kind() {
+        Kind::Decibels => db(Some(value).filter(|value| *value > SILENCE_DB)),
+        Kind::Pan => pan_label(value / 100.0),
+        Kind::Percent => rate_label(value),
+        Kind::Semitones => transpose_label(value),
+        Kind::Time | Kind::SignedTime => secs_text(value),
+        _ => number(value, None),
+    })
+}
+
+/// A step of `field`, with its sign.
+fn step_text(field: Field, step: f64) -> String {
+    let sign = if step < 0.0 { "\u{2212}" } else { "+" };
+    match field.kind() {
+        Kind::Decibels | Kind::Semitones => value_text(field, step),
+        Kind::Pan => format!("{sign}{}\u{a0}%", number(step.abs(), None)),
+        Kind::Time | Kind::SignedTime => step_secs(step),
+        _ => format!("{sign}{}", value_text(field, step.abs())),
+    }
+}
+
+/// What a word of `field` means, in the words of the inspector; the word itself where it says it.
+fn choice_text(field: Field, word: &'static str) -> String {
+    use Field as F;
+    match (field, word) {
+        (F::Follow, "start") => t!("advance.start"),
+        (F::Follow, "end") => t!("advance.end"),
+        (F::Follow, "fade-in") => t!("advance.after_fade_in"),
+        (F::Follow, "fade-out") => t!("advance.before_fade_out"),
+        (F::Follow, "loop-exit") => t!("advance.loop_exit"),
+        (F::Follow, "on") => t!("command.choice.follow_on"),
+        (F::SecondTrigger, "ignore") => t!("second_trigger.ignore"),
+        (F::SecondTrigger, "pause") => t!("second_trigger.pause"),
+        (F::SecondTrigger, "stop") => t!("second_trigger.stop"),
+        (F::SecondTrigger, "fade") => t!("second_trigger.fade_out"),
+        (F::SecondTrigger, "restart") => t!("second_trigger.restart"),
+        (F::SecondTrigger, "exit-loop") => t!("second_trigger.exit_loop"),
+        (F::SecondTrigger, "next-item") => t!("second_trigger.next_item"),
+        (F::Others, "default") => t!("command.choice.default"),
+        (F::Others, "none") => others_label(jq_show::OthersAction::None),
+        (F::Others, "fade") => others_label(jq_show::OthersAction::FadeStop),
+        (F::Others, "duck") => others_label(jq_show::OthersAction::Duck),
+        (F::OthersScope, "all") => t!("options.others_scope.all"),
+        (F::OthersScope, "output") => t!("options.others_scope.output"),
+        (F::OthersScope, "board") => t!("options.others_scope.board"),
+        (F::Curve, "slow-top") => t!("curve.decibel_slow_top"),
+        (F::Curve, "slow-bottom") => t!("curve.decibel_slow_bottom"),
+        (F::Curve, "db-s") => t!("curve.decibel_s"),
+        (F::Curve, "db") => t!("curve.decibel"),
+        (F::Curve, "linear") => t!("curve.linear"),
+        (F::Curve, "s") => t!("curve.s_curve"),
+        (F::Shuffle, "start") => t!("options.shuffle.per_start"),
+        (F::Shuffle, "pass") => t!("options.shuffle.per_pass"),
+        (F::Targets, "previous") => t!("target_mode.previous"),
+        (F::Targets, "all") => t!("target_mode.all"),
+        (F::Targets, "output") => t!("target_mode.output"),
+        (F::Action, "fade-out") => t!("options.volume_action.fade_stop"),
+        (F::Action, "fade-to") => t!("options.volume_action.fade_to"),
+        (F::Action, "move") => t!("goto_fields.select_only"),
+        (F::Action, "go") => t!("goto_fields.select_start"),
+        (F::Action, "start") => t!("effect.start"),
+        (F::Action, "stop") => t!("effect.stop"),
+        (F::Action, "pause") => t!("options.pause_action.pause"),
+        (F::Action, "resume") => t!("options.pause_action.resume"),
+        (F::Action, "toggle") => t!("options.pause_action.toggle"),
+        (F::Action, "reset") => t!("stopwatch_action.reset"),
+        (F::Action, "restart") => t!("stopwatch_action.restart"),
+        (F::Exit, "loop-end") => t!("options.devamp.loop_end"),
+        (F::Exit, "mark") => t!("options.devamp.next_mark"),
+        (F::Exit, "now") => t!("options.devamp.immediate"),
+        (F::ExitLevel, "innermost") => t!("options.exit_level.innermost"),
+        (F::ExitLevel, "all") => t!("options.exit_level.all"),
+        (F::GroupMode, "all") => t!("options.group_mode.all"),
+        (F::GroupMode, "sequence") => t!("options.group_mode.sequence"),
+        (F::Type, "start") => t!("control.start_stop"),
+        (F::Type, "pause") => t!("control.pause"),
+        (F::Type, "volume") => t!("control.volume"),
+        (F::Type, "pan") => t!("control.pan"),
+        (F::Type, "rate") => t!("control.rate"),
+        (F::Type, "position") => t!("control.position"),
+        (F::Type, "exit-loop") => t!("control.exit_loop"),
+        (F::Type, "reset") => t!("control.reset"),
+        (F::Type, "stopwatch") => t!("control.stopwatch"),
+        (F::Volume, "-inf") => t!("command.choice.silence"),
+        (F::Pan, "left") => t!("command.choice.left"),
+        (F::Pan, "center") => t!("command.choice.center"),
+        (F::Pan, "right") => t!("command.choice.right"),
+        (_, "on") => t!("command.choice.on"),
+        (_, "off") => t!("options.off"),
+        (_, "toggle") => t!("command.choice.toggle"),
+        (_, "none") => t!("command.choice.none"),
+        (_, "forever") => t!("command.choice.forever"),
+        (_, word) => word.to_owned(),
+    }
+}
+
+/// Where a jump goes.
+fn leap_text(leap: Leap) -> String {
+    match leap {
+        Leap::To(secs) => t!("command.jump.to", time = secs_text(secs)),
+        Leap::By(secs) => t!("command.jump.by", step = step_secs(secs)),
+        Leap::Mark(mark) => t!("command.jump.mark", mark = mark),
+        Leap::NextMark => t!("command.jump.next_mark"),
+        Leap::PreviousMark => t!("command.jump.previous_mark"),
+        Leap::End => t!("command.jump.end"),
+        Leap::NextItem => t!("command.jump.next_item"),
+    }
+}
+
+/// What `field` is or is set to; `None` where there is nothing to say ([`Given::Unset`]).
+fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) -> Option<String> {
+    let quoted = |text: &str| t!("cue.quoted", title = text);
+    let list = |texts: Vec<String>| texts.join(", ");
+    Some(match given {
+        Given::Word(word) => choice_text(field, word),
+        Given::By("start", secs) => t!("command.follow.after_start", time = secs_text(*secs)),
+        Given::By(_, secs) if *secs < 0.0 => t!("command.follow.before_end", time = secs_text(-secs)),
+        Given::By(_, secs) => t!("command.follow.after_end", time = secs_text(*secs)),
+        Given::Number(value) => value_text(field, *value),
+        Given::Step(step) => step_text(field, *step),
+        Given::Toggle => t!("command.choice.toggle"),
+        Given::Times(times) => list(times.iter().copied().map(secs_text).collect()),
+        Given::Ranges(ranges) => {
+            list(ranges.iter().map(|(from, to)| format!("{}–{}", secs_text(*from), secs_text(*to))).collect())
+        }
+        Given::Text(text)
+            if matches!(field, Field::Title | Field::Notes | Field::Script | Field::FlagNote) =>
+        {
+            quoted(text)
+        }
+        Given::Text(text) => text.clone(),
+        Given::Texts(texts) => texts.join(" + "),
+        Given::Jump(leap) => leap_text(*leap),
+        Given::Name(name) | Given::Named { name, .. } => quoted(name),
+        Given::Cues(cues) => cues_text(cues, before, show),
+        Given::Among { add, those } => {
+            let sign = if *add { "+" } else { "\u{2212}" };
+            format!("{sign} {}", given_text(field, those, before, show)?)
+        }
+        Given::Picked(_) | Given::Unset => return None,
+    })
+}
+
+/// What a step or a value of what plays comes to from `from`, within what it can be.
+fn reached(field: Field, from: f64, to: &Given, show: &ShowModel) -> Option<f64> {
+    let limits = show.view.show.level_limits;
+    let to = match to {
+        Given::Number(to) => *to,
+        Given::Step(step) if field == Field::Volume => from.max(limits.min_db) + step,
+        Given::Step(step) => from + step,
+        _ => return None,
+    };
+    Some(match field {
+        Field::Volume if to <= limits.min_db => f64::NEG_INFINITY,
+        Field::Volume => to.min(limits.max_db),
+        Field::Pan => to.clamp(-100.0, 100.0),
+        Field::Rate => to.clamp(RATE_MIN, RATE_MAX),
+        Field::Transpose => to.clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX),
+        _ => to,
+    })
+}
+
+/// "Level −8.0 dB → +5.0 dB", or where the cues differ "Level to +5.0 dB" and "Level by +3.0 dB". `live`: what it is
+/// while it plays, if that is changed.
+fn change_text(change: &Change, live: Option<&Given>, before: &Before, show: &ShowModel) -> String {
+    let field = change.setting.field;
+    let name = field_text(field);
+    let text = |given: &Given| given_text(field, given, before, show);
+    let (from, to) = match live {
+        Some(Given::Number(from)) => {
+            (live.and_then(text), reached(field, *from, &change.setting.to, show).map(Given::Number))
+        }
+        _ => (change.from.as_ref().and_then(text), change.to.clone()),
+    };
+    match (from, to.as_ref().and_then(text), &change.setting.to) {
+        (Some(from), Some(to), _) if from == to => t!("command.already", name = name, to = to),
+        (Some(from), Some(to), _) => t!("command.from_to", name = name, from = from, to = to),
+        (None, _, Given::Step(step)) => t!("command.by", name = name, step = step_text(field, *step)),
+        (None, Some(to), _) => t!("command.to", name = name, to = to),
+        (_, None, to) => t!("command.to", name = name, to = text(to).unwrap_or_default()),
+    }
+}
+
+/// What `edit` (of the command `key`) does; `None`: its command's text says it.
+fn edit_text(edit: &Edit, key: &str, before: &Before, show: &ShowModel) -> Option<String> {
+    let cue = |id: CueId| cues_text(&[id], before, show);
+    Some(match edit {
+        Edit::Link { source } => t!("command.linked", cue = cue(*source)),
+        Edit::Undo(count) if *count != 1 => t!("command.undo", count = *count),
+        Edit::Redo(count) if *count != 1 => t!("command.redo", count = *count),
+        Edit::Move { beside, after: true, .. } => t!("command.after", cue = cue(*beside)),
+        Edit::Move { beside, .. } => t!("command.before", cue = cue(*beside)),
+        Edit::Modes(steps) => {
+            let step = |step: &ModeStep| {
+                about(match step {
+                    ModeStep::Show(true) => "mode.show",
+                    ModeStep::Show(false) => "mode.edit",
+                    ModeStep::Locked(true) => "locked.on",
+                    ModeStep::Locked(false) => "locked.off",
+                })
+            };
+            steps.iter().map(step).collect::<Vec<_>>().join(", ")
+        }
+        Edit::Ui(Ui::Panel(panel, _)) => format!("{}: {}", about(key), panel_text(*panel)),
+        edit => {
+            let spot = edit.spot()?;
+            let (what, cue) = (about(key), cue(spot.beside));
+            if spot.after {
+                t!("command.new_after", what = what, cue = cue)
+            } else {
+                t!("command.new_before", what = what, cue = cue)
+            }
+        }
+    })
+}
+
+fn panel_text(panel: ControlAction) -> String {
+    PanelId::ALL.into_iter().find(|id| id.toggle() == panel).map(PanelId::title).unwrap_or_default()
+}
+
+/// What `plan` does, in one sentence, with what it leaves out.
+pub fn plan_text(plan: &Plan, before: &Before, show: &ShowModel) -> String {
+    let cues = |ids: &[CueId]| cues_text(ids, before, show);
+    let edit =
+        plan.edit.as_ref().and_then(|edit| edit_text(edit, plan.key.unwrap_or_default(), before, show));
+    let changes =
+        plan.changes.iter().enumerate().map(|(i, change)| {
+            change_text(change, before.live.get(i).and_then(Option::as_ref), before, show)
+        });
+    let what = match (plan.key, plan.jump) {
+        _ if !plan.changes.is_empty() => changes.collect::<Vec<_>>().join(", "),
+        (_, Some(leap)) => t!("command.jump", to = leap_text(leap)),
+        (Some(key), None) => edit.unwrap_or_else(|| about(key)),
+        (None, None) => t!("command.osc"),
+    };
+    let whom = [(!plan.cues.is_empty()).then(|| cues(&plan.cues)), items_text(&plan.items)];
+    let whom: Vec<String> = whom.into_iter().flatten().collect();
+    let mut parts = vec![if whom.is_empty() {
+        what
+    } else {
+        t!("command.with_cues", cues = whom.join(", "), what = what)
+    }];
+    if let Some(at) = plan.at {
+        parts.push(t!("command.at", time = secs_text(at)));
+    }
+    if let Some(secs) = plan.over {
+        parts.push(t!("command.over", time = secs_text(secs)));
+    }
+    if let Some(max) = plan.limited {
+        parts.push(t!("command.limited", max = unbroken(db(Some(max)))));
+    }
+    if plan.edits {
+        parts.push(t!("command.edits"));
+    } else if !plan.changes.is_empty() {
+        parts.push(t!("command.only_plays"));
+    }
+    if !plan.skipped.is_empty() {
+        let cues = cues(&plan.skipped);
+        // What plays needs them to run, what edits a cue of the right kind.
+        parts.push(if plan.edit.is_some() {
+            t!("command.left_out", cues = cues)
+        } else {
+            t!("command.skipped_not_running", cues = cues)
+        });
+    }
+    if !plan.silent.is_empty() {
+        parts.push(t!("command.skipped_silent", cues = cues(&plan.silent)));
+    }
+    for change in plan.changes.iter().filter(|change| !change.skipped.is_empty()) {
+        let (name, cues) = (field_text(change.setting.field), cues(&change.skipped));
+        parts.push(t!("command.left_out_of", name = name, cues = cues));
+    }
+    parts.join(" · ")
+}
+
+/// What was done.
+pub fn entry_text(entry: &Entry, show: &ShowModel) -> String {
+    if entry.done.locked_out {
+        return t!("command.locked_out");
+    }
+    plan_text(&entry.done.plan, &entry.before, show)
+}
+
+/// What the property whose value is being typed is now.
+pub fn present_text(present: &Present, show: &ShowModel, state: &RunState) -> String {
+    let before = Before::default();
+    let field = present.field;
+    let live = present.live.then(|| playing(field, &present.cues, state)).flatten();
+    let now = if present.live { live.as_ref() } else { present.now.as_ref() };
+    let now = now.and_then(|now| given_text(field, now, &before, show));
+    let whom = [Some(cues_text(&present.cues, &before, show)), items_text(&present.items)];
+    let cues = whom.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let what = match now {
+        Some(now) => t!("command.now", name = field_text(field), now = now),
+        None => t!("command.now_differs", name = field_text(field)),
+    };
+    t!("command.with_cues", cues = cues, what = what)
+}
+
+/// The commands `help` lists: how each is typed, and what it does.
+pub fn help_rows(word: Option<&str>) -> Vec<(String, String)> {
+    fn typed(pieces: &[Piece]) -> String {
+        let piece = |piece: &Piece| match piece {
+            Piece::Word(word) => (*word).to_owned(),
+            Piece::Value(expects) => slot_text(*expects),
+            Piece::Maybe(pieces) => format!("[{}]", typed(pieces)),
+        };
+        pieces.iter().map(piece).collect::<Vec<_>>().join(" ")
+    }
+    let does = |of| match of {
+        About::Key(key) => about(key),
+        About::Field(field) => field_text(field),
+    };
+    help(word).into_iter().map(|(pieces, of)| (typed(&pieces), does(of))).collect()
+}
+
+/// What stands in a command's place for `expects` when it is shown how it is typed: words of the commands as they are,
+/// the rest in angle brackets.
+fn slot_text(expects: Expect) -> String {
+    let secs = || format!("<{}>", t!("command.slot.secs"));
+    let number = || format!("<{}>", t!("command.slot.number"));
+    let name = || format!("\"{}\"", t!("command.slot.name"));
+    let text = || format!("\"{}\"", t!("command.slot.text"));
+    let cue = || format!("<{}>", t!("command.slot.cue"));
+    match expects {
+        Expect::Action | Expect::Topic => format!("<{}>", t!("command.slot.word")),
+        Expect::Cue => cue(),
+        Expect::Item | Expect::Mark | Expect::Count | Expect::Step(_) => number(),
+        Expect::Place => format!("after|before [cue {}]", cue()),
+        Expect::ItemPlace => format!("after|before item {}", number()),
+        Expect::Property => format!("<{}>", t!("command.slot.property")),
+        Expect::AnyValue => format!("<{}>", t!("command.slot.value")),
+        Expect::Time => secs(),
+        Expect::Jump => format!("to|by {}", secs()),
+        Expect::Flag => format!("on|off|toggle|{}", text()),
+        Expect::Mode => "mode show|edit|toggle, locked on|off|toggle".to_owned(),
+        Expect::Output | Expect::Watch => name(),
+        Expect::Page => format!("{}|next|previous", number()),
+        Expect::Panel => format!("<{}>", t!("command.slot.panel")),
+        Expect::Type => format!("<{}>", t!("command.slot.type")),
+        Expect::Value(field) => match field.kind() {
+            Kind::Switch => "on|off|toggle".to_owned(),
+            Kind::Count => format!("{}|off|forever", number()),
+            Kind::Words(words) => words.join("|"),
+            Kind::Number => number(),
+            Kind::Text | Kind::Texts => text(),
+            Kind::Name => name(),
+            Kind::Pan => "-100…100".to_owned(),
+            Kind::Decibels => "<dB>".to_owned(),
+            Kind::Percent => "<%>".to_owned(),
+            Kind::Semitones => format!("<{}>", t!("command.slot.semitones")),
+            Kind::Time | Kind::SignedTime | Kind::Times => secs(),
+            Kind::Color => "#rrggbb".to_owned(),
+            Kind::Ranges => format!("{0} thru {0}", secs()),
+            Kind::Targets => format!("previous|all|output {}|cue {}", name(), cue()),
+            Kind::Jump => format!("to|by {}", secs()),
+            Kind::Follow => "start|end|fade-in|fade-out|loop-exit|on|off".to_owned(),
+            Kind::Nothing => "none".to_owned(),
+        },
+    }
+}
+
+/// What has to be typed.
+pub fn expect_text(expects: Expect) -> String {
+    match expects {
+        Expect::Action => t!("command.expect.action"),
+        Expect::Cue => t!("command.expect.cue"),
+        Expect::Item => t!("command.expect.item"),
+        Expect::Place => t!("command.expect.place"),
+        Expect::ItemPlace => t!("command.expect.item_place"),
+        Expect::Property => t!("command.expect.property"),
+        Expect::AnyValue => t!("command.expect.value"),
+        Expect::Value(field) => value_expects(field),
+        Expect::Step(_) => t!("command.expect.step"),
+        Expect::Time => t!("command.expect.time"),
+        Expect::Jump => t!("command.expect.jump"),
+        Expect::Mark => t!("command.expect.mark"),
+        Expect::Flag => t!("command.expect.flag"),
+        Expect::Mode => t!("command.expect.mode"),
+        Expect::Output => t!("command.expect.output"),
+        Expect::Watch => t!("command.expect.watch"),
+        Expect::Page => t!("command.expect.page"),
+        Expect::Panel => t!("command.expect.panel"),
+        Expect::Type => t!("command.expect.type"),
+        Expect::Count => t!("command.expect.count"),
+        Expect::Topic => t!("command.expect.topic"),
+    }
+}
+
+/// What can be typed for `field`.
+fn value_expects(field: Field) -> String {
+    let words = |words: &[&str]| t!("command.expect.words", words = words.join(", "));
+    let what = match field.kind() {
+        Kind::Switch => words(&["on", "off", "toggle"]),
+        Kind::Count => t!("command.expect.times_or_forever"),
+        Kind::Words(all) => words(all),
+        Kind::Number => t!("command.expect.number"),
+        Kind::Text if field == Field::Midi => t!("command.expect.midi"),
+        Kind::Text => t!("command.expect.text"),
+        Kind::Texts => t!("command.expect.messages"),
+        Kind::Name => match field {
+            Field::Device => t!("command.expect.device"),
+            Field::Stopwatch => t!("command.expect.watch"),
+            _ => t!("command.expect.output"),
+        },
+        Kind::Pan => t!("command.expect.pan"),
+        Kind::Decibels => t!("command.expect.decibels"),
+        Kind::Percent => t!("command.expect.percent"),
+        Kind::Semitones => t!("command.expect.semitones"),
+        Kind::Time => t!("command.expect.secs"),
+        Kind::SignedTime => t!("command.expect.signed"),
+        Kind::Color => t!("command.expect.color"),
+        Kind::Times => t!("command.expect.times"),
+        Kind::Ranges => t!("command.expect.ranges"),
+        Kind::Targets => t!("command.expect.targets"),
+        Kind::Jump => t!("command.expect.jump"),
+        Kind::Follow => t!("command.expect.follow"),
+        Kind::Nothing => return t!("command.expect.nothing"),
+    };
+    if field.empties() { t!("command.expect.or_none", what = what) } else { what }
+}
+
+/// Why a line does nothing.
+pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
+    let problem = match failure {
+        Failure::Problem(problem) => problem,
+        Failure::Refused(error) => return error_text(error),
+    };
+    match problem {
+        Problem::Incomplete { expects } => t!("command.incomplete", expects = expect_text(*expects)),
+        Problem::Unknown { word, similar: Some(similar) } => {
+            t!("command.unknown_similar", word = word, similar = similar)
+        }
+        Problem::Unknown { word, similar: None } => t!("command.unknown", word = word),
+        Problem::Value { word, expects } => {
+            t!("command.bad_value", word = word, expects = expect_text(*expects))
+        }
+        Problem::Unexpected { word } => t!("command.unexpected", word = word),
+        Problem::WithoutCue { verb } => t!("command.without_cue", verb = verb),
+        Problem::NeedsCue { word } => t!("command.needs_cue", word = word),
+        Problem::CueTwice => t!("command.cue_twice"),
+        Problem::StandsAlone { word } => t!("command.stands_alone", word = word),
+        Problem::Quotes { word } => t!("command.quotes", word = word),
+        Problem::Twice { name } => t!("command.twice", name = name),
+        Problem::VerbAgain { verb } => t!("command.verb_again", verb = verb),
+        Problem::AndCommands => t!("command.and_commands"),
+        Problem::OverLast => t!("command.over_last"),
+        Problem::SetOver => t!("command.set_over"),
+        Problem::StepSign { down } => {
+            t!(
+                "command.step_sign",
+                sign = if *down { "-" } else { "+" },
+                step = if *down { "-3" } else { "3" }
+            )
+        }
+        Problem::BelowZero => t!("command.below_zero"),
+        Problem::TooLong => t!("command.too_long"),
+        Problem::BeforeStart => t!("command.before_start"),
+        Problem::NoTrigger => t!("command.no_trigger", expects = t!("command.expect.midi")),
+        Problem::Bounds { field, min, max } => {
+            // As they are typed.
+            let typed = |value: f64| match field.kind() {
+                Kind::Pan => number(value, None),
+                _ => value_text(*field, value),
+            };
+            t!("command.range", name = field_text(*field), min = typed(*min), max = typed(*max))
+        }
+        Problem::NoCue { name } => t!("command.no_cue", name = name),
+        Problem::Several { name, typed } => t!("command.several", name = name, typed = typed),
+        Problem::AnotherCue { word } => t!("command.another_cue", word = word),
+        Problem::NoneSelected => t!("command.none_selected"),
+        Problem::NoPlayhead => t!("command.no_playhead"),
+        Problem::NoneRuns => t!("command.none_runs"),
+        Problem::NotListed { name } => t!("command.not_listed", name = name),
+        Problem::OneCue { count } => t!("command.one_cue", count = count),
+        Problem::OneItem { count } => t!("command.one_item", count = count),
+        Problem::NoItem { item, count } => t!("command.no_item", item = item, count = count),
+        Problem::NotRunning { cues } => {
+            t!("command.not_running", cues = cues_text(cues, &Before::default(), show))
+        }
+        Problem::NoLevel => t!("command.no_level"),
+        Problem::NotTheirs => t!("command.not_theirs"),
+        Problem::NoneHas { field } => t!("command.none_has", name = field_text(*field)),
+        Problem::CannotBe { field } => t!("command.cannot_be", name = field_text(*field)),
+        Problem::NotAmong { field } => t!("command.not_among", name = field_text(*field)),
+        Problem::NoTarget => t!("command.no_target"),
+        Problem::NoMessage => t!("command.no_message"),
+        Problem::NoOutput { name } => t!("command.no_output", name = name),
+        Problem::NoDevice { name } => t!("command.no_device", name = name),
+        Problem::NoStopwatch { name } => t!("command.no_stopwatch", name = name),
+        Problem::NoPage { name } => t!("command.no_page", name = name),
+        Problem::ClipboardEmpty => t!("command.clipboard_empty"),
+        Problem::ShowMode => t!("command.show_mode"),
+        Problem::ModeLocked => t!("command.mode_locked"),
+        Problem::Apart { from, to } => t!("command.apart", from = from, to = to),
+        Problem::InGroup { name } => t!("command.in_group", name = name),
+        Problem::NoneLeft => t!("command.none_left"),
+        Problem::NumberTaken { number } => t!("command.number_taken", number = number),
+        Problem::MoveItself => t!("command.move_itself"),
+        Problem::OnBoard => t!("command.on_board"),
+        Problem::NothingToUndo => t!("command.nothing_to_undo"),
+        Problem::NothingToRedo => t!("command.nothing_to_redo"),
+        Problem::Osc { address } => t!("command.osc_nothing", address = address),
+    }
+}
+
+/// What a suggestion stands for.
+pub fn meaning_text(meaning: &Meaning, show: &ShowModel, state: &RunState) -> String {
+    match meaning {
+        Meaning::Word(key) => about(key),
+        Meaning::Field(field) => field_text(*field),
+        Meaning::Choice(field, word) => choice_text(*field, word),
+        Meaning::Current => t!("command.current"),
+        Meaning::Cue(id) => {
+            let Some(cue) = show.cue(*id) else { return String::new() };
+            let title = if cue.title.is_empty() { t!("cue.untitled") } else { cue.title.clone() };
+            if super::runs(show, state, *id) { t!("command.running", title = title) } else { title }
+        }
+        Meaning::Named(cues) => cues_text(cues, &Before::default(), show),
+        Meaning::Item(file) => file.clone(),
+        Meaning::Watch => t!("stopwatches.watch"),
+        Meaning::Page => t!("command.page"),
+        Meaning::Output => t!("field.output"),
+        Meaning::Device => t!("command.field.device"),
+        Meaning::Panel(panel) => panel_text(*panel),
+    }
+}

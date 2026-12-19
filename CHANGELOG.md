@@ -14,6 +14,23 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
+- A command line, as light desks have one: type `cue 12 go`, `cue 1 set volume -6`, `running fade over 3` and so on. It
+  says what Enter would do before you press it, shows what a property is now as soon as it is typed, suggests what can
+  come next (cues also by title; Tab takes a suggestion) and lists what was done. For a wrong line it offers what you
+  probably meant; Enter takes that into the field and never does it at once. It is a panel ("Command line" in the
+  layout menu), and Ctrl+K opens it ready to type; in show mode Space in the empty line still GOes.
+- In the command line `set` changes the show, e.g. `cue 1 set title "Heavy rain"`, `cue 1 set volume by -3` or
+  `cue 4 set targets cue 5 + 6`, for every setting of a cue, and `live` only how a cue plays now:
+  `cue 1 live volume -6 over 3`. `and` joins several, as one step to undo: `cue 1 set volume -6 and pan left`.
+  `add` and `remove` change marks, vamps, targets and messages. `flag` flags a cue, also with a note
+  (`cue 1 flag "check level"`) and in show mode; `armed` and
+  `armed off` arm and disarm cues.
+- The command line takes several cues at once (`cue 1 thru 5 + 8 - 3 set volume -6`), and `selected`, `running` and
+  `playhead`. Without cues, commands that edit are for the selected ones: `duplicate`, `set color #336699`.
+- The command line does most of what the menus and keys do: insert cues (`insert wait after cue 5`), delete, move, copy,
+  group and link them, change the items of a playlist (`cue 8 item 3 set volume -3`, also `move`, `delete` and
+  `insert item`), jump, also to the next mark, undo, select and find cues, open and close panels, and save or open
+  shows. `help` shows what there is help for.
 - A notice that goes away by itself shows a thin bar on its bottom edge for the time it has left, and stays while
   the pointer is over it; once the pointer leaves, its time runs on from where it stood.
 - Load or start a cue at a time: the cue and everything it would have started play on from where they would be had
@@ -23,12 +40,12 @@ different in the app, not how the code changed). The Release workflow turns
   them out, ducking, stopping, pausing). From "Load at a time…" in the cue list's menu, a key bound to it, or OSC
   (`/cue/{no}/loadAt s`, `/cue/{no}/startAt s`).
 - OSC: `/go/{no}` moves the playhead to a cue and GOes in one step (QLab's `/go "no"` works too), `/playhead/nextscene`
-  and `/playhead/previousscene` move the playhead by scenes, `/playhead/active` puts it on the first cue that runs,
+  and `/playhead/previousscene` move the playhead by scenes, `/playhead/running` puts it on the first cue that runs,
   and `/cue/{no}/keep` and `/cue/{no}/cancelfollow` keep a fading cue playing or halt its follow cues.
 - OSC: `/fade/{s}` fades everything out, and `/cue/{no}/fade/{s}` one cue, over the seconds given instead of the
   FADE ALL time or the cue's own fade-out. `/hardStop` (QLab's name) stops everything at once, as `/stop` does.
 - OSC: a message can address the selected cues, the cue at the playhead or all running cues (`/cue/selected/…`,
-  `/cue/playhead/…`, `/cue/active/…`), several cues by a pattern (`/cue/2*/stop`, also `?` and `[1-3]`), and a cue by
+  `/cue/playhead/…`, `/cue/running/…`), several cues by a pattern (`/cue/2*/stop`, also `?` and `[1-3]`), and a cue by
   an ID that stays when it is renumbered (`/cue_id/{id}/…`; "Copy OSC ID" in the cue list's menu).
 - OSC: volume, pan, rate, transposition and position take steps (`/cue/{no}/volume/+ 3`, `…/- 3`, or `…/+/3` for a
   button), and `/cue/{no}/preview` previews a cue.
@@ -68,7 +85,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 - Cues can be disarmed: a disarmed cue stays in the list but is skipped. The playhead passes over it, a chain runs on
   past it, and starting it directly does nothing. Disarm and arm cues from the cue's context menu, its inspector,
-  the D key or OSC (`/cue/{no}/armed 0` or `1`, `/cue/{no}/armed/toggle`). Only in edit mode.
+  the D key or OSC (`/cue/{no}/armed 0` or `1`, `/cue/{no}/armed/toggle`). Only in edit mode. With several
+  cues, the D key and `toggle` disarm them if all are armed, otherwise they arm them all.
 - Cues can be flagged to come back to, with a note on why. Set the flag in the inspector, from the context menu or with
   Ctrl+M, also in show mode (even a locked one); it shows in the cue list. Press Ctrl+M twice to write the note at once.
 - Ctrl+F in the cue list opens a search over numbers, titles, notes, script references and flag notes, also inside
@@ -108,6 +126,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The shortcuts on the selected cue (preview, pause, stop, fade, restart, exit loop, next item, jumps and level
   steps) can now be learned on a MIDI control too, not only on keys.
 - OSC commands that act on a running cue (stop, fade, pause, levels, position …) now also find cues inside groups.
+- Upper and lower case no longer matter in cue numbers for OSC, MSC and "Go to cue": `/cue/a1/stop` finds cue A1. If
+  two cues differ only in that, the one written exactly so is meant.
 - MSC GO with a cue number is refused as a whole by the GO lockout, so the playhead no longer moves on a refused GO.
 - The actions a soundboard button can do are listed in groups with headings (cue list, playhead, everything that
   plays, soundboard). Opening a page is one action, "Open a page", whose page is chosen in the button's inspector.

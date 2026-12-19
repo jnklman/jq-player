@@ -199,6 +199,8 @@ pub struct Situation<'a> {
     pub on_board: bool,
     /// The focus is in a field whose text is typed during a show: the one that finds a cue, or a flag's note.
     pub noting: bool,
+    /// The focus is in the command line with nothing typed: Space there is no text, so it stays a key (GO).
+    pub blank: bool,
     /// A dialog is open.
     pub in_dialog: bool,
     /// The topmost dialog steps through its draft with undo and redo.
@@ -221,6 +223,7 @@ fn repeating(action: ControlAction) -> bool {
 pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
     const LIBRARY_SEARCH: &str = "LibrarySearch > Input";
     const NUMBER_FIELD: &str = "NumberField > Input";
+    const COMMAND_LINE: &str = "CommandLine > Input";
     fn free(key: &'static str, context: &'static str) -> gpui_kit::KeyBinding {
         gpui_kit::KeyBinding::new(key, gpui_kit::NoAction, Some(context))
     }
@@ -240,6 +243,10 @@ pub fn bind_overlay_keys(cx: &mut gpui_kit::App) {
         // A number field steps with them (`widgets::NumberField`).
         free("up", NUMBER_FIELD),
         free("down", NUMBER_FIELD),
+        // The command line moves through suggestions and earlier lines, and Tab takes a suggestion.
+        free("up", COMMAND_LINE),
+        free("down", COMMAND_LINE),
+        free("tab", COMMAND_LINE),
     ]);
     // Tab leaves the rich-text editor rather than typing a tab.
     crate::widgets::rich_text_keys(cx);
@@ -322,7 +329,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     let types = !types_nothing && (keystroke.key == "space" || keystroke.key.chars().count() == 1);
     let wins = !editing
         && matches!(bound, Some(ControlAction::Go | ControlAction::Panic))
-        && !(typing && now.noting && types);
+        && !(typing && now.noting && types && !(now.blank && keystroke.key == "space"));
     if typing && !wins {
         return None;
     }
@@ -723,6 +730,7 @@ mod tests {
             has_selection: false,
             on_board: false,
             noting: false,
+            blank: false,
             in_dialog: false,
             dialog_undo: false,
             player: false,
@@ -851,6 +859,15 @@ mod tests {
         assert_eq!(take("escape", Focused::TextField, true), Some(Key::Act(Action::Panic)));
         assert_eq!(take("space", Focused::Control, true), go);
         assert_eq!(take("space", Focused::TextField, false), go);
+        // The command line with nothing typed: Space GOes, a GO on a letter is typed.
+        keys.push(bind(Chord::new("KeyG", "g"), ControlAction::Go));
+        let blank = |name, mode| {
+            let now = Situation { noting: true, blank: true, ..situation(mode, Focused::TextField, &keys) };
+            global_key(&press(name), &now)
+        };
+        assert_eq!(blank("space", Mode::Show), go);
+        assert_eq!(blank("g", Mode::Show), None);
+        assert_eq!(blank("space", Mode::Edit), None);
     }
 
     /// Ctrl+D duplicates while editing, Ctrl+Left and Right close and open all groups, Ctrl+comma opens the settings

@@ -11,6 +11,7 @@ pub use jq_show::MidiTrigger;
 
 use crate::keys::ControlAction;
 use crate::notice::CueName;
+use crate::osc::same_number;
 use crate::runner::Action;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,9 +176,9 @@ pub fn msc(message: &[u8], device: u8) -> Option<MscIn> {
 /// but QLab's) it stops that cue. An unknown number is an error.
 pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> {
     let find = |number: &str| {
-        show.cues
-            .iter()
-            .find(|c| c.number.trim() == number)
+        let exact = show.cues.iter().find(|c| c.number.trim() == number);
+        exact
+            .or_else(|| show.cues.iter().find(|c| same_number(c.number.trim(), number)))
             .map(|c| c.id)
             .ok_or_else(|| Detail::MidiMscNoCue { number: number.to_owned() })
     };
@@ -396,6 +397,9 @@ mod tests {
             msc_actions(&show, &MscIn::Go(Some("4".into()))),
             Err(Detail::MidiMscNoCue { number: "4".into() })
         );
+        show.cues[0].number = "A3".into();
+        let go = msc_actions(&show, &MscIn::Go(Some("a3".into())));
+        assert_eq!(go, Ok(vec![Action::GoCue(id)]), "in either case");
     }
 
     #[test]

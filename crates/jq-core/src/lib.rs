@@ -1,5 +1,6 @@
 //! Show controller of jQ Player: runs a show's cue list on the audio engine.
 
+pub mod command;
 pub mod error;
 mod forward;
 mod keepalive;

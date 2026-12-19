@@ -246,7 +246,7 @@ pub enum Incoming {
     OnSelected,
 }
 
-/// The cues that the names in an address (`/cue/playhead/…`, `/cue/active/…`, `/cue/selected/…`) mean at the moment.
+/// The cues that the names in an address (`/cue/playhead/…`, `/cue/running/…`, `/cue/selected/…`) mean at the moment.
 pub struct Named<'a> {
     pub playhead: Option<CueId>,
     /// The running cues in no group; only asked for if a message names them.
@@ -297,14 +297,14 @@ fn seconds(text: &str) -> Option<f64> {
 /// `/go`, `/go/{Q#}` and `/go "Q#"` (playhead to the cue, then GO), `/stop` (also `/hardStop`), `/panic`, `/fade`,
 /// `/fade/{secs}` (over that time), `/oops`, `/reset` (stop, playhead to the top), `/reset/edits` (also unsaved
 /// edits undone), `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`, `/pause/toggle`),
-/// `/playhead/next|previous|nextscene|previousscene|active|{Q#}`, `/select/…` and `/playbackPosition/…` (the same),
+/// `/playhead/next|previous|nextscene|previousscene|running|{Q#}`, `/select/…` and `/playbackPosition/…` (the same),
 /// `/playheadID/{id}`, `/loadAt secs` and `/startAt secs` (the cue at the playhead),
 /// `/stopwatch/{name}/start|stop|reset|restart`, `/board/press/{page}/{cell}`, `/board/fade`, `/board/stop`,
 /// `/board/page/next|previous|{page}`, and what `on_cue` lists for `/cue/{Q#}/…` and `/cue_id/{id}/…`. For addresses
 /// without a value a first argument of 0 is a button release and is ignored, so a desk button does not fire twice; a
 /// soundboard button takes it as its release. QLab's `/workspace/{id}` before an address is skipped.
 ///
-/// `{Q#}` is a cue's number, `selected`, `playhead` (also `playbackPosition`) or `active`, or a pattern with `*`, `?`
+/// `{Q#}` is a cue's number in upper or lower case, `selected`, `playhead` (also `playbackPosition`) or `running`, or a pattern with `*`, `?`
 /// and `[…]` (see `is_like`). What starts a cue or puts the playhead on it (start, go, restart, playhead, select,
 /// loadAt, startAt) finds it in the main list; what acts on a cue that runs (stops, fades, pauses, loops, levels,
 /// position …) finds it inside groups too. What can only be done with one cue (go, playhead, select, loadAt,
@@ -345,33 +345,39 @@ fn cue_by_id(show: &Show, id: &str, listed: bool) -> Vec<CueId> {
 
 /// The cues `name` in an address means, see [`incoming`]; `listed`: only those of the main list. Of a group and cues
 /// inside it only the group, as what is done to it is done to them.
-fn cues_named(show: &Show, named: &Named, name: &str, listed: bool) -> Vec<CueId> {
+pub(crate) fn cues_named(show: &Show, named: &Named, name: &str, listed: bool) -> Vec<CueId> {
     let mut cues = match name {
         "" => return Vec::new(),
         "selected" => named.selected.unwrap_or_default().to_vec(),
         "playhead" | "playbackPosition" => named.playhead.into_iter().collect(),
-        "active" => (named.active)(),
+        "running" => (named.active)(),
         number => return cues_numbered(show, number, listed),
     };
     cues.retain(|cue| !listed || show.index_of(*cue).is_some());
     cues
 }
 
-/// The first cue with that number, or else those whose number fits it as a pattern.
-fn cues_numbered(show: &Show, number: &str, listed: bool) -> Vec<CueId> {
+/// Whether two cue numbers are the same: upper and lower case do not count.
+pub fn same_number(one: &str, other: &str) -> bool {
+    one == other || one.to_lowercase() == other.to_lowercase()
+}
+
+/// The first cue with that number (written just so, if there is one), or else those whose number fits it as a pattern.
+pub(crate) fn cues_numbered(show: &Show, number: &str, listed: bool) -> Vec<CueId> {
     let all = if listed { show.cues.iter().collect() } else { show.all() };
     // A number may hold the signs of a pattern itself.
-    if let Some(cue) = all.iter().find(|cue| cue.number == number) {
+    let exact = all.iter().find(|cue| cue.number == number);
+    if let Some(cue) = exact.or_else(|| all.iter().find(|cue| same_number(&cue.number, number))) {
         return vec![cue.id];
     }
     if !number.contains(['*', '?', '[']) {
         return Vec::new();
     }
-    let pattern = Like::parse(number);
+    let pattern = Like::parse(&number.to_lowercase());
     let mut inside = HashSet::new();
     let mut like = Vec::new();
     for cue in all {
-        if inside.contains(&cue.id) || cue.is_scene() || !is_like(&pattern, &cue.number) {
+        if inside.contains(&cue.id) || cue.is_scene() || !is_like(&pattern, &cue.number.to_lowercase()) {
             continue;
         }
         inside.extend(cue.descendants());
@@ -485,7 +491,7 @@ fn is_like(pattern: &[Like], text: &str) -> bool {
 ///
 /// Volume, pan, rate, transpose and position also take steps: `…/+ step` (also `…/relative step`), `…/- step`, and
 /// `…/+/{step}` for a button, whose release is ignored. QLab's `/live` at the end is skipped: every change is live.
-fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Incoming> {
+pub(crate) fn on_cue(cue: CueId, verb: &[&str], args: &[OscType]) -> Option<Incoming> {
     let verb = match verb {
         [rest @ .., "live"] if !rest.is_empty() => rest,
         all => all,
@@ -589,7 +595,7 @@ fn main_level<'v, 'a, 'b>(
 }
 
 /// What an address that is not a cue's does, see [`incoming`].
-fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscType]) -> Option<Incoming> {
+pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscType]) -> Option<Incoming> {
     let listed = |name: &str| cues_named(show, named, name, true).first().copied();
     let control = |c: Control| Some(Incoming::Control(c));
     let value = number(args.first());
@@ -605,7 +611,9 @@ fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscType]) -> Opti
     }
     // `/go "Q#"`: QLab's form, the number as a string (a number argument is a button's press or release).
     if let (["go"], Some(OscType::String(number))) = (parts, args.first()) {
-        let cue = show.cues.iter().find(|cue| cue.number == number.trim())?;
+        let number = number.trim();
+        let exact = show.cues.iter().find(|cue| cue.number == number);
+        let cue = exact.or_else(|| show.cues.iter().find(|cue| same_number(&cue.number, number)))?;
         return Some(Incoming::Action(Action::GoCue(cue.id)));
     }
     let released = is_release(args);
@@ -656,7 +664,7 @@ fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscType]) -> Opti
             // `nextSequence` and `previousSequence` are QLab's names.
             "nextscene" | "nextSequence" => Action::SceneNext,
             "previousscene" | "prevscene" | "previousSequence" => Action::ScenePrev,
-            "active" => Action::PlayheadToRunning,
+            "running" => Action::PlayheadToRunning,
             cue => Action::SetPlayhead(listed(cue)?),
         },
         ["playheadID" | "select_id" | "playbackPositionID", id] => {
@@ -679,7 +687,7 @@ fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscType]) -> Opti
 }
 
 /// A soundboard page by its number, counted from 1, or else by its name in any case.
-fn page_named<'a>(show: &'a Show, name: &str) -> Option<&'a BoardPage> {
+pub(crate) fn page_named<'a>(show: &'a Show, name: &str) -> Option<&'a BoardPage> {
     let numbered = name.parse::<usize>().ok().and_then(|number| show.soundboard.get(number.checked_sub(1)?));
     let lower = name.to_lowercase();
     numbered.or_else(|| show.soundboard.iter().find(|page| page.name.to_lowercase() == lower))
@@ -906,7 +914,7 @@ mod tests {
         assert_eq!(action("/playhead/previousscene", &[]), Some(Action::ScenePrev));
         assert_eq!(action("/playhead/nextSequence", &[]), Some(Action::SceneNext), "QLab's name");
         assert_eq!(action("/select/previousSequence", &[]), Some(Action::ScenePrev));
-        assert_eq!(action("/playhead/active", &[]), Some(Action::PlayheadToRunning));
+        assert_eq!(action("/playhead/running", &[]), Some(Action::PlayheadToRunning));
         assert_eq!(action("/cue/12.5/keep", &[]), Some(Action::KeepCue(id)));
         assert_eq!(action("/hardStop", &[]), Some(Action::StopAll), "QLab's name");
         assert_eq!(action("/oops", &[]), Some(Action::Oops));
@@ -1094,7 +1102,7 @@ mod tests {
         let named = Named { playhead: Some(ids[0]), active: &running, selected: Some(&selected) };
         assert_eq!(stopped(&show, &named, "/cue/playhead/stop"), [ids[0]]);
         assert_eq!(stopped(&show, &named, "/cue/playbackPosition/stop"), [ids[0]], "QLab's other name");
-        assert_eq!(stopped(&show, &named, "/cue/active/stop"), running());
+        assert_eq!(stopped(&show, &named, "/cue/running/stop"), running());
         assert_eq!(stopped(&show, &named, "/cue/selected/stop"), selected);
         let all = |address: &str| super::incoming(&show, &named, address, &[]);
         let action = |action| [Incoming::Action(action)];
@@ -1107,7 +1115,7 @@ mod tests {
         assert_eq!(all("/playhead/selected"), action(Action::SetPlayhead(ids[2])));
         assert_eq!(all("/go/selected"), action(Action::GoCue(ids[2])));
         assert_eq!(all("/cue/selected/go"), action(Action::GoCue(ids[2])), "one GO");
-        assert_eq!(all("/cue/active/preview"), action(Action::Preview(ids[1])), "one preview");
+        assert_eq!(all("/cue/running/preview"), action(Action::Preview(ids[1])), "one preview");
         // Without the selection the message is left to who knows it.
         let unknown = Named { playhead: None, active: &running, selected: None };
         for address in ["/cue/selected/stop", "/workspace/x/cue/selected/volume", "/playhead/selected"] {
@@ -1115,7 +1123,7 @@ mod tests {
             assert_eq!(incoming, [Incoming::OnSelected], "{address}");
         }
         let nothing = Named { playhead: None, active: &Vec::new, selected: Some(&[]) };
-        for name in ["playhead", "active", "selected"] {
+        for name in ["playhead", "running", "selected"] {
             assert_eq!(stopped(&show, &nothing, &format!("/cue/{name}/stop")), []);
         }
     }
@@ -1139,6 +1147,8 @@ mod tests {
         assert_eq!(numbers("/cue/[A-C]1/stop"), ["A1"]);
         assert_eq!(numbers("/cue/[!A-C]*[25]/stop"), ["1.5", "12"]);
         assert_eq!(numbers("/cue/1.5/stop"), ["1.5"], "a number is no pattern");
+        assert_eq!(numbers("/cue/a1/stop"), ["A1"], "in either case");
+        assert_eq!(numbers("/cue/a*/stop"), ["A1"]);
         assert!(numbers("/cue//stop").is_empty(), "nothing is no number");
         assert!(numbers("/cue/[1/stop").is_empty(), "an open bracket is one");
         let starts = super::incoming(&show, &named, "/cue/12*/start", &[]);

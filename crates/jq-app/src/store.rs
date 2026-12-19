@@ -29,6 +29,7 @@ use crate::dialogs::question::Ask;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::Shelf;
+use crate::panels::commands::Entry;
 use crate::selection::{Move, Selection, selection_follows};
 use crate::shows::Leaving;
 
@@ -99,6 +100,10 @@ pub struct Store {
     pub flag_press: Option<FlagPress>,
     /// The cues whose flags' note is to be asked for, taken by the dialog ([`DialogKind::FlagNote`]).
     pub noting: Option<Noting>,
+    /// What was done from the command line, the newest last, until another show is opened.
+    pub commands: Vec<Entry>,
+    /// The command line is to take the focus, also once it is on screen ([`StoreEvent::FocusCommands`]).
+    pub focus_commands: bool,
 }
 
 /// Steps of the step keys on one cue less than this apart are one undo step.
@@ -130,6 +135,8 @@ pub enum StoreEvent {
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
+    /// The command line takes the focus, if [`Store::focus_commands`] still says so.
+    FocusCommands,
     /// Ctrl+F: the cue list opens the field that finds a cue.
     Find,
     /// Esc in that field, where the settings let it close things: it closes.
@@ -180,6 +187,8 @@ impl Store {
             nudges: None,
             flag_press: None,
             noting: None,
+            commands: Vec::new(),
+            focus_commands: false,
         }
     }
 
@@ -873,6 +882,7 @@ impl Store {
     /// and go unanswered.
     pub fn show_replaced(&mut self, cx: &mut Context<Self>) {
         self.asked.retain(|asked| matches!(asked, Asked::Leave(_)));
+        self.commands.clear();
         cx.emit(StoreEvent::ShowReplaced);
     }
 
