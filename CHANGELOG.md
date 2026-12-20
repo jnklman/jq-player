@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.9.0 – 2026-12-20
+
 ### Added
 
 - Command line, as on light desks: type `cue 12 go`, `cue 1 thru 5 set volume -6` or `running fade over 3`. Open it with
