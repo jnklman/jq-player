@@ -488,6 +488,22 @@ mod tests {
         assert!(bounds_of(cx, window, "tip").is_none(), "waits again");
     }
 
+    /// The pointer leaving the window (onto another one) closes the tooltip, though it never left the trigger
+    /// inside the window.
+    #[gpui_kit::test]
+    fn leaving_the_window_closes_it(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window: gpui_kit::AnyWindowHandle = cx.add_window(|_, _| Triggers).into();
+        bounds_of(cx, window, "away");
+        hover(cx, window, ("trigger", 0usize));
+        cx.executor().advance_clock(Duration::from_millis(800));
+        cx.run_until_parked();
+        assert!(bounds_of(cx, window, "tip").is_some(), "open");
+        gpui_kit::VisualTestContext::from_window(window, cx)
+            .simulate_event(gpui_kit::MouseExitEvent::default());
+        assert!(bounds_of(cx, window, "tip").is_none(), "closed");
+    }
+
     /// A closed window's layer goes when another window gets its own.
     #[gpui_kit::test]
     fn closed_windows_leave_no_layer(cx: &mut TestAppContext) {

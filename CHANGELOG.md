@@ -48,6 +48,9 @@ different in the app, not how the code changed). The Release workflow turns
   soundboard); it now does nothing there, like the menu entry.
 - Start, stop and pause cues no longer offer scenes as targets.
 - "Duplicate" in the dialog of a soundboard button's group now selects the copy, as everywhere else.
+- Tooltips close when the pointer moves onto another window, also one that lies over the control (Windows).
+- Menus and popovers (the show, audio and stopwatch popovers, for example) close when you click outside the window, in
+  another program or another window of jQ Player.
 
 ## 0.9.0 – 2026-12-20
 

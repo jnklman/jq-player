@@ -113,7 +113,7 @@ impl WindowsWindowInner {
             WM_CLOSE => self.handle_close_msg(),
             WM_DESTROY => self.handle_destroy_msg(),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
-            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(),
+            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle), // jq-player patch
             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
             // Treat double click as a second single click, since we track the double clicks ourselves.
             // If you don't interact with any elements, this will fall through to the windows default
@@ -414,8 +414,25 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn handle_mouse_leave_msg(&self) -> Option<isize> {
+    fn handle_mouse_leave_msg(&self, handle: HWND) -> Option<isize> {
         self.state.hovered.set(false);
+        // jq-player patch: the pointer left the window, as the other backends tell (`MouseExited`), so what it hovered
+        // is no longer hovered. Not while the window holds the mouse (a press went down in it) and not when it only
+        // crossed between the client area and the frame (the title bar's caption area), still over the window.
+        let mut cursor = POINT::default();
+        let over_window = unsafe { GetCursorPos(&mut cursor) }.is_ok()
+            && unsafe { WindowFromPoint(cursor) } == handle;
+        if unsafe { GetCapture() } != handle
+            && !over_window
+            && let Some(mut func) = self.state.callbacks.input.take()
+        {
+            func(PlatformInput::MouseExited(MouseExitEvent {
+                position: self.state.mouse_position.get(),
+                pressed_button: None,
+                modifiers: current_modifiers(),
+            }));
+            self.state.callbacks.input.set(Some(func));
+        }
         // The next window's `WM_SETCURSOR` picks its own cursor, so we just clear
         // the flag for tight `is_cursor_visible()` semantics.
         self.state.cursor_visible.store(true, Ordering::Relaxed);
@@ -538,11 +555,15 @@ impl WindowsWindowInner {
 
     fn handle_mouse_up_msg(
         &self,
-        _handle: HWND,
+        handle: HWND,
         button: MouseButton,
         lparam: LPARAM,
     ) -> Option<isize> {
         unsafe { ReleaseCapture().log_err() };
+        // jq-player patch: a press released outside the window leaves it now (the leave above waited for the
+        // release); tracking anew posts `WM_MOUSELEAVE` at once when the pointer is not over the window.
+        self.state.hovered.set(false);
+        self.start_tracking_mouse(handle, TME_LEAVE);
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);

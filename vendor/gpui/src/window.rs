@@ -1578,6 +1578,9 @@ pub struct Window {
     focus_lost_path: SmallVec<[FocusId; 8]>,
     default_prevented: bool,
     mouse_position: Point<Pixels>,
+    /// jq-player patch: the pointer left the window (`MouseExited`) and has not come back: nothing is hovered, though
+    /// `mouse_position` is still where it was last seen in the window.
+    pointer_outside: bool,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2792,6 +2795,7 @@ impl Window {
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
             mouse_position,
+            pointer_outside: false, // jq-player patch
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -4550,7 +4554,7 @@ impl Window {
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
-        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        self.mouse_hit_test = self.pointer_hit_test(&self.next_frame); // jq-player patch
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
@@ -6759,6 +6763,21 @@ impl Window {
         if self.last_input_modality != old_modality {
             self.refresh();
         }
+        // jq-player patch: a pointer that left the window hovers nothing until it is back.
+        match &event {
+            PlatformInput::MouseExited(_) => {
+                self.pointer_outside = true;
+                self.refresh();
+            }
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::MouseUp(_)
+            | PlatformInput::Scroll(_)
+            | PlatformInput::Pinch(_)
+            | PlatformInput::FileDrop(_)
+            | PlatformInput::Touch(_) => self.pointer_outside = false,
+            _ => {}
+        }
 
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;
@@ -7091,8 +7110,17 @@ impl Window {
         });
     }
 
+    /// jq-player patch: what `frame` has under the pointer; nothing while the pointer is outside the window.
+    fn pointer_hit_test(&self, frame: &Frame) -> HitTest {
+        if self.pointer_outside {
+            HitTest::default()
+        } else {
+            frame.hit_test(self.mouse_position)
+        }
+    }
+
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame); // jq-player patch
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {

@@ -4,7 +4,8 @@
 //!
 //! Built like [`super::MenuExt`]: gpui-component's `Popover` without its look anchors the content and gives the focus
 //! back when it closes; the panel ([`panel`]) takes the focus, closes on Esc (the window decides, see `main.rs`), on
-//! a click outside (not one in a dialog opened over it, which leaves it open and inert) and when the view emits
+//! a click outside (not one in a dialog opened over it, which leaves it open and inert; also one outside the window:
+//! it closes when the window is no longer the active one) and when the view emits
 //! `DismissEvent`.
 //!
 //! The content is never taller than the room on its side of the trigger, so it stays anchored there instead of being
@@ -23,7 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, Context, Decorations, DismissEvent, Div, ElementId,
     Entity, EventEmitter, FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Window, anchored, canvas, deferred, div, px, rgb,
+    StyleRefinement, Subscription, Window, anchored, canvas, deferred, div, px, rgb,
 };
 
 use super::menu::shadow_2xl;
@@ -154,6 +155,8 @@ struct Open<V> {
     /// The content closed last, while it is on its way out: when it closed (the executor's time) and
     /// where it was.
     leaving: Option<(Entity<V>, Instant, Bounds<Pixels>)>,
+    /// Closes the open content when the window is no longer the active one.
+    activation: Option<Subscription>,
 }
 
 /// The gap between trigger and content: the popover's offset and the content's own 4 px.
@@ -206,6 +209,7 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
             trigger: Rc::new(Cell::new(None)),
             drawn: Rc::new(Cell::new(None)),
             leaving: None,
+            activation: None,
         });
         let build = self.build;
         let anchor = self.anchor;
@@ -258,7 +262,19 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                     return fitted(view);
                 }
                 let view = build(window, cx);
-                state.update(cx, |state, _| state.view = Some(view.clone()));
+                // A click outside the window (another program, another of ours) closes it, as one outside it in the
+                // window does: the window is no longer the active one.
+                let activation = view.update(cx, |_, cx| {
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if !window.is_window_active() {
+                            cx.emit(DismissEvent);
+                        }
+                    })
+                });
+                state.update(cx, |state, _| {
+                    state.view = Some(view.clone());
+                    state.activation = Some(activation);
+                });
                 view.focus_handle(cx).focus(window, cx);
                 let popover = cx.entity().downgrade();
                 let state = state.downgrade();
@@ -277,6 +293,7 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                         let still = !cx.reduce_motion();
                         open.update(cx, |state, cx| {
                             state.view = None;
+                            state.activation = None;
                             state.leaving =
                                 state.drawn.get().filter(|_| still).map(|bounds| (view, now, bounds));
                             cx.notify();

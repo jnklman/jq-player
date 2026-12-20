@@ -118,7 +118,7 @@ index 4ad4cc7..2432cb9 100644
              logical_point(point.x as f32, point.y as f32, scale_factor)
          }
 diff --git a/src/events.rs b/src/events.rs
-index b28715e..c019e1f 100644
+index b28715e..a8f234c 100644
 --- a/src/events.rs
 +++ b/src/events.rs
 @@ -1,4 +1,4 @@
@@ -152,6 +152,15 @@ index b28715e..c019e1f 100644
  
  /// Coordinates window draws on the UI thread. Owned by the platform and
  /// shared with every window (like `WindowsPlatformState::cursor_visible`),
+@@ -111,7 +113,7 @@ impl WindowsWindowInner {
+             WM_CLOSE => self.handle_close_msg(),
+             WM_DESTROY => self.handle_destroy_msg(),
+             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
+-            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(),
++            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle), // jq-player patch
+             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
+             // Treat double click as a second single click, since we track the double clicks ourselves.
+             // If you don't interact with any elements, this will fall through to the windows default
 @@ -158,6 +160,11 @@ impl WindowsWindowInner {
              WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
              WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
@@ -189,7 +198,34 @@ index b28715e..c019e1f 100644
          self.start_tracking_mouse(handle, TME_LEAVE);
          self.restore_cursor_after_hide();
  
-@@ -418,6 +436,8 @@ impl WindowsWindowInner {
+@@ -396,8 +414,25 @@ impl WindowsWindowInner {
+         if handled { Some(0) } else { Some(1) }
+     }
+ 
+-    fn handle_mouse_leave_msg(&self) -> Option<isize> {
++    fn handle_mouse_leave_msg(&self, handle: HWND) -> Option<isize> {
+         self.state.hovered.set(false);
++        // jq-player patch: the pointer left the window, as the other backends tell (`MouseExited`), so what it hovered
++        // is no longer hovered. Not while the window holds the mouse (a press went down in it) and not when it only
++        // crossed between the client area and the frame (the title bar's caption area), still over the window.
++        let mut cursor = POINT::default();
++        let over_window = unsafe { GetCursorPos(&mut cursor) }.is_ok()
++            && unsafe { WindowFromPoint(cursor) } == handle;
++        if unsafe { GetCapture() } != handle
++            && !over_window
++            && let Some(mut func) = self.state.callbacks.input.take()
++        {
++            func(PlatformInput::MouseExited(MouseExitEvent {
++                position: self.state.mouse_position.get(),
++                pressed_button: None,
++                modifiers: current_modifiers(),
++            }));
++            self.state.callbacks.input.set(Some(func));
++        }
+         // The next window's `WM_SETCURSOR` picks its own cursor, so we just clear
+         // the flag for tight `is_cursor_visible()` semantics.
+         self.state.cursor_visible.store(true, Ordering::Relaxed);
+@@ -418,6 +453,8 @@ impl WindowsWindowInner {
          })?;
          let mut func = self.state.callbacks.input.take()?;
  
@@ -198,7 +234,7 @@ index b28715e..c019e1f 100644
          func(input);
          self.state.callbacks.input.set(Some(func));
  
-@@ -447,7 +467,10 @@ impl WindowsWindowInner {
+@@ -447,7 +484,10 @@ impl WindowsWindowInner {
              return Some(1);
          };
  
@@ -209,7 +245,7 @@ index b28715e..c019e1f 100644
  
          self.state.callbacks.input.set(Some(func));
  
-@@ -465,7 +488,10 @@ impl WindowsWindowInner {
+@@ -465,7 +505,10 @@ impl WindowsWindowInner {
              return Some(1);
          };
  
@@ -220,7 +256,24 @@ index b28715e..c019e1f 100644
          self.state.callbacks.input.set(Some(func));
  
          if handled { Some(0) } else { Some(1) }
-@@ -1365,6 +1391,226 @@ impl WindowsWindowInner {
+@@ -512,11 +555,15 @@ impl WindowsWindowInner {
+ 
+     fn handle_mouse_up_msg(
+         &self,
+-        _handle: HWND,
++        handle: HWND,
+         button: MouseButton,
+         lparam: LPARAM,
+     ) -> Option<isize> {
+         unsafe { ReleaseCapture().log_err() };
++        // jq-player patch: a press released outside the window leaves it now (the leave above waited for the
++        // release); tracking anew posts `WM_MOUSELEAVE` at once when the pointer is not over the window.
++        self.state.hovered.set(false);
++        self.start_tracking_mouse(handle, TME_LEAVE);
+ 
+         let Some(mut func) = self.state.callbacks.input.take() else {
+             return Some(1);
+@@ -1365,6 +1412,226 @@ impl WindowsWindowInner {
          Some(0)
      }
  
@@ -447,7 +500,7 @@ index b28715e..c019e1f 100644
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
          None
-@@ -1635,12 +1881,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
+@@ -1635,12 +1902,152 @@ fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
              VK_F22 => "f22",
              VK_F23 => "f23",
              VK_F24 => "f24",
@@ -600,7 +653,7 @@ index b28715e..c019e1f 100644
  fn parse_normal_key(
      vkey: VIRTUAL_KEY,
      lparam: LPARAM,
-@@ -1855,3 +2241,36 @@ fn notify_frame_changed(handle: HWND) {
+@@ -1855,3 +2262,36 @@ fn notify_frame_changed(handle: HWND) {
          .log_err();
      }
  }

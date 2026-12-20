@@ -68,6 +68,10 @@ the mouse; each further one on such an element as a `TouchPressEvent` (`src/gest
 `src/interactive.rs`) with an id of its own, which leaves the mouse where it is: the element hears of its start
 (`InteractiveElement::on_touch_press`), a listener of the window (`Window::on_mouse_event`) of its end.
 
+A pointer that left the window (`MouseExited`) hovers nothing until it comes back (`Window::pointer_outside` and
+`pointer_hit_test` in `src/window.rs`): upstream kept hit-testing at the last position seen inside the window, so the
+next frame hovered the element there again, and its tooltip stayed open while the pointer was on another window.
+
 ## gpui_platform_windows 0.3.0 (Apache-2.0, GPUI's Windows backend; used by `crates/jq-app`)
 
 `src/direct_manipulation.rs` (`on_pointer_down`) and `src/events.rs` (`WM_POINTERDOWN`): touchscreen
@@ -98,6 +102,13 @@ app prevented the default of the drag's move or release (`DispatchEventResult::d
 accepts a drop in `dragover`; the cursor shows a copy there and "no" elsewhere. Upstream reports a copy over the whole
 window. The move is dispatched before the drop target helper hears of it, so the helper gets the app's answer. jq-app's
 cue list and group dialog prevent it over their lists (`panels/cues/drag.rs`, `FileDrop`). Linux: below.
+
+`src/events.rs` (`handle_mouse_leave_msg`, `handle_mouse_up_msg`): the pointer leaving the window (`WM_MOUSELEAVE`)
+is told to the app as `MouseExited`, as the other backends do; upstream sent nothing, so what was hovered stayed
+hovered (a tooltip stayed open over another window). Not while the window holds the mouse (a press that went down in
+it), and not when the pointer only crossed between the client area and the frame (the title bar's caption area,
+`WindowFromPoint` still names the window). A press released outside the window tracks the pointer anew, which posts
+the leave at once.
 
 `src/util.rs` (`load_cursor`): `CursorStyle::OpenHand` and `ClosedHand` show the move cursor (`IDC_SIZEALL`)
 instead of the arrow. Windows has no grab cursors of its own (browsers bring theirs); jq-app shows them while the

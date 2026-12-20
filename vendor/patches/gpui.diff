@@ -1025,7 +1025,7 @@ index 8173b28..e6e47ee 100644
                          }
                      }
 diff --git a/src/window.rs b/src/window.rs
-index 1e993e6..3801920 100644
+index 1e993e6..cb54401 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -26,6 +26,7 @@ use crate::{
@@ -1079,7 +1079,17 @@ index 1e993e6..3801920 100644
          self.deferred_draws.clear();
          self.tab_stops.clear();
          self.focus = None;
-@@ -2613,6 +2629,16 @@ impl Window {
+@@ -1562,6 +1578,9 @@ pub struct Window {
+     focus_lost_path: SmallVec<[FocusId; 8]>,
+     default_prevented: bool,
+     mouse_position: Point<Pixels>,
++    /// jq-player patch: the pointer left the window (`MouseExited`) and has not come back: nothing is hovered, though
++    /// `mouse_position` is still where it was last seen in the window.
++    pointer_outside: bool,
+     mouse_hit_test: HitTest,
+     modifiers: Modifiers,
+     capslock: Capslock,
+@@ -2613,6 +2632,16 @@ impl Window {
                      .unwrap_or(None)
              })
          });
@@ -1096,7 +1106,15 @@ index 1e993e6..3801920 100644
          platform_window.on_hit_test_native_view({
              let mut cx = cx.to_async();
              Box::new(move |position| {
-@@ -3392,8 +3418,9 @@ impl Window {
+@@ -2766,6 +2795,7 @@ impl Window {
+             focus_lost_path: SmallVec::new(),
+             default_prevented: true,
+             mouse_position,
++            pointer_outside: false, // jq-player patch
+             mouse_hit_test: HitTest::default(),
+             modifiers,
+             capslock,
+@@ -3392,8 +3422,9 @@ impl Window {
      }
  
      pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
@@ -1108,7 +1126,16 @@ index 1e993e6..3801920 100644
      }
  
      /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
-@@ -4797,11 +4824,16 @@ impl Window {
+@@ -4523,7 +4554,7 @@ impl Window {
+             tooltip_element = self.prepaint_tooltip(cx);
+         }
+ 
+-        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
++        self.mouse_hit_test = self.pointer_hit_test(&self.next_frame); // jq-player patch
+ 
+         // Now actually paint the elements.
+         #[cfg(feature = "profiler")]
+@@ -4797,11 +4828,16 @@ impl Window {
      }
  
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -1130,7 +1157,7 @@ index 1e993e6..3801920 100644
          self.next_frame.tooltip_requests.extend(
              self.rendered_frame.tooltip_requests
                  [range.start.tooltips_index..range.end.tooltips_index]
-@@ -5036,6 +5068,39 @@ impl Window {
+@@ -5036,6 +5072,39 @@ impl Window {
          result
      }
  
@@ -1170,7 +1197,7 @@ index 1e993e6..3801920 100644
      /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
      /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
      /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
-@@ -5509,6 +5574,34 @@ impl Window {
+@@ -5509,6 +5578,34 @@ impl Window {
          self.insert_quad(quad);
      }
  
@@ -1205,7 +1232,7 @@ index 1e993e6..3801920 100644
      fn insert_quad(&mut self, quad: Quad) {
          let has_background = !quad.background.is_transparent();
          let has_border =
-@@ -5606,9 +5699,24 @@ impl Window {
+@@ -5606,9 +5703,24 @@ impl Window {
          self.invalidator.debug_assert_paint();
  
          let scale_factor = self.scale_factor();
@@ -1231,7 +1258,7 @@ index 1e993e6..3801920 100644
          self.next_frame.scene.insert_primitive(PaintedPath::new(
              path,
              scale_factor,
-@@ -6297,6 +6405,38 @@ impl Window {
+@@ -6297,6 +6409,38 @@ impl Window {
          hitbox
      }
  
@@ -1270,7 +1297,29 @@ index 1e993e6..3801920 100644
      /// Set a hitbox which will act as a control area of the platform window.
      ///
      /// This method should only be called as part of the paint phase of element drawing.
-@@ -6733,6 +6873,8 @@ impl Window {
+@@ -6619,6 +6763,21 @@ impl Window {
+         if self.last_input_modality != old_modality {
+             self.refresh();
+         }
++        // jq-player patch: a pointer that left the window hovers nothing until it is back.
++        match &event {
++            PlatformInput::MouseExited(_) => {
++                self.pointer_outside = true;
++                self.refresh();
++            }
++            PlatformInput::MouseMove(_)
++            | PlatformInput::MouseDown(_)
++            | PlatformInput::MouseUp(_)
++            | PlatformInput::Scroll(_)
++            | PlatformInput::Pinch(_)
++            | PlatformInput::FileDrop(_)
++            | PlatformInput::Touch(_) => self.pointer_outside = false,
++            _ => {}
++        }
+ 
+         // Handlers may set this to false by calling `stop_propagation`.
+         cx.propagate_event = true;
+@@ -6733,6 +6892,8 @@ impl Window {
                  self.mouse_position = touch_drag.start_position;
                  PlatformInput::TouchDrag(touch_drag)
              }
@@ -1279,3 +1328,22 @@ index 1e993e6..3801920 100644
              PlatformInput::BackGesture(back) => {
                  self.mouse_position = back.start_position;
                  PlatformInput::BackGesture(back)
+@@ -6949,8 +7110,17 @@ impl Window {
+         });
+     }
+ 
++    /// jq-player patch: what `frame` has under the pointer; nothing while the pointer is outside the window.
++    fn pointer_hit_test(&self, frame: &Frame) -> HitTest {
++        if self.pointer_outside {
++            HitTest::default()
++        } else {
++            frame.hit_test(self.mouse_position)
++        }
++    }
++
+     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
++        self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame); // jq-player patch
+ 
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         if self.is_inspector_picking(cx) {

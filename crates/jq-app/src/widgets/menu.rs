@@ -8,7 +8,8 @@
 //! (2 px thick) and its text size, and an element item keeps at least that height, so no style reaches these metrics.
 //! This menu draws every row itself and keeps what the `PopupMenu` brings: the `PopupMenu` key context (Esc, which the
 //! window closes it with, is bound there), Up/Down/Enter and Left/Right for submenus, hover highlight, disabled items,
-//! roles and labels for accessibility, dismissal by a click outside, and the popover of gpui-component around it
+//! roles and labels for accessibility, dismissal by a click outside (also outside the window: it closes when the
+//! window is no longer the active one), and the popover of gpui-component around it
 //! (anchoring, focus capture and restoration).
 
 use std::cell::{Cell, RefCell};
@@ -320,6 +321,13 @@ impl Menu {
             let opened = super::dialog::opened(cx);
             menu.follows.push(super::dialog::observe_opened(cx, move |menu, cx| {
                 if super::dialog::opened(cx) != opened {
+                    menu.close(cx);
+                }
+            }));
+            // A click outside the window (another program, another of ours) closes it, as one outside it in the window
+            // does: the window is no longer the active one.
+            menu.follows.push(cx.observe_window_activation(window, |menu, window, cx| {
+                if !window.is_window_active() {
                     menu.close(cx);
                 }
             }));
@@ -1704,6 +1712,29 @@ mod tests {
         let (trigger, menu, _) = open_menu(cx, true, 200);
         assert_eq!(menu.bottom(), trigger.top() - px(4.0), "above, no room below: {menu:?} over {trigger:?}");
         assert_eq!(menu.top(), px(8.0), "as tall as the room above: {menu:?}");
+    }
+
+    /// A click outside the window (it is no longer the active one) closes an open menu.
+    #[gpui_kit::test]
+    fn a_menu_closes_when_its_window_is_left(cx: &mut gpui_kit::TestAppContext) {
+        let _ = open_menu(cx, false, 3);
+        let window = cx.windows()[0];
+        let shown = |cx: &mut gpui_kit::TestAppContext| {
+            use gpui_kit::test::TestWindowExt;
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("menu").is_some()
+            })
+            .unwrap()
+        };
+        assert!(shown(cx), "open");
+        cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+        cx.run_until_parked();
+        assert!(shown(cx), "still open while its window is the active one");
+        gpui_kit::VisualTestContext::from_window(window, cx).deactivate_window();
+        cx.executor().advance_clock(super::super::reveal::DURATION);
+        cx.run_until_parked();
+        assert!(!shown(cx), "closed");
     }
 
     /// A focused field beside an area with a context menu.

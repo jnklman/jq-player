@@ -948,6 +948,29 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// A click outside the window (it is no longer the active one) closes an open popover, as it does a menu.
+    #[gpui_kit::test]
+    fn leaving_the_window_closes_a_popover_and_a_menu(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let (window, _) = covered(cx);
+        for (trigger, content) in [("pop-trigger", "pop-button"), ("menu-trigger", "menu")] {
+            cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
+            frame(window, cx, |window, cx| window.click(trigger, cx));
+            let shown = |cx: &mut TestAppContext| {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find(content).is_some()
+                })
+                .unwrap()
+            };
+            assert!(shown(cx), "{trigger} opens");
+            gpui_kit::VisualTestContext::from_window(window.into(), cx).deactivate_window();
+            cx.executor().advance_clock(super::super::reveal::DURATION);
+            frame(window, cx, |_, _| {});
+            assert!(!shown(cx), "{trigger} closes");
+        }
+    }
+
     /// A dialog opened over an open popover lies over it: the popover stays open, but a press on it reaches the
     /// dialog's overlay (closing the dialog), not the popover, and does not close the popover.
     #[gpui_kit::test]
