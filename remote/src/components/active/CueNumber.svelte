@@ -13,7 +13,7 @@
 </script>
 
 {#if page !== undefined}
-  {@const label = t('board.page_of', { page })}
+  {const label = $derived(t('board.page_of', { page }))}
   <Tooltip tip={label}>
     {#snippet child({ props })}
       <span {...props} role="img" aria-label={label} class="flex shrink-0 text-muted-foreground">

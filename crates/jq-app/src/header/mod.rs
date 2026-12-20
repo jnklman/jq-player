@@ -104,7 +104,7 @@ impl Header {
         let ticker = cx.spawn(async move |this, cx| {
             loop {
                 // At the turn of the second, so the clock ticks with the system's.
-                let into = chrono::Local::now().timestamp_subsec_millis();
+                let into = jiff::ZonedDateTime::now().millisecond().unsigned_abs();
                 let wait = Duration::from_millis(u64::from(1000 - into.min(999)));
                 cx.background_executor().timer(wait).await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -239,7 +239,7 @@ impl Header {
                     )
                 });
         }
-        let clock = crate::format::time_of_day(&chrono::Local::now());
+        let clock = crate::format::time_of_day(jiff::ZonedDateTime::now().time());
         title_bar(div().id("title"), &self.moving)
             .flex()
             .gap(space(4.0))

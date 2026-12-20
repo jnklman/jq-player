@@ -237,8 +237,8 @@
 {/snippet}
 
 {#snippet spot(cell: BoardCell, button: SoundboardButton | undefined)}
-  {@const key = cellKey(cell)}
-  {@const dragged = !!button && drag?.button === button.id && drag.over !== null}
+  {const key = $derived(cellKey(cell))}
+  {const dragged = $derived(!!button && drag?.button === button.id && drag.over !== null)}
   <!-- Its place stays; what is dragged moves out of it. -->
   <div
     data-cell={key}
@@ -296,7 +296,7 @@
         aria-label={t('board.pages')}
       >
         {#each pages as each, index (each.id)}
-          {@const count = running(each.buttons)}
+          {const count = $derived(running(each.buttons))}
           <ToggleGroup.Item value={each.id} class="px-3 text-xs">
             {#if each.color}
               <span class="size-2 shrink-0 rounded-full" style="background:{each.color}"></span>

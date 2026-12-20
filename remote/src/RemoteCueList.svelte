@@ -143,8 +143,8 @@
           {cue.title || t('group.untitled')}
         </div>
       {:else}
-        {@const status = cueStatus(cue, isRunning(cue))}
-        {@const arrow = chainArrow(cue, list[index + 1])}
+        {const status = $derived(cueStatus(cue, isRunning(cue)))}
+        {const arrow = $derived(chainArrow(cue, list[index + 1]))}
         <button
           type="button"
           class={rowClass(cue, index)}
@@ -243,7 +243,7 @@
     </div>
   {/if}
   {#if listening}
-    {@const name = listened ? `${listened.number} ${listened.title || t('group.untitled')}`.trim() : ''}
+    {const name = $derived(listened ? `${listened.number} ${listened.title || t('group.untitled')}`.trim() : '')}
     <!-- A new preview (also of the same cue) starts with a player of its own. -->
     {#key listening.url}
       <PreviewPlayer

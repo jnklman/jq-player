@@ -78,8 +78,8 @@
       <p class={hint}>{own ? t('remote.keys_own_hint') : t('remote.keys_host_hint')}</p>
       <div role="list" class="flex flex-col">
         {#each REMOTE_ACTIONS as action (action)}
-          {@const keys = keysOf(shown, action)}
-          {@const label = ACTION_NAMES[action]}
+          {const keys = $derived(keysOf(shown, action))}
+          {const label = $derived(ACTION_NAMES[action])}
           <div
             role="listitem"
             aria-label={label}
