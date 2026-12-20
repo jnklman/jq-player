@@ -42439,7 +42439,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### libc 0.2.191
+### libc 0.2.192
 
 Lizenz: MIT OR Apache-2.0 · https://github.com/rust-lang/libc
 
@@ -53889,9 +53889,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### ordered-stream 0.2.0
+### ordered-stream 0.2.1
 
-Lizenz: MIT OR Apache-2.0 · https://github.com/danieldg/ordered-stream
+Lizenz: MIT OR Apache-2.0 · https://github.com/z-galaxy/ordered-stream
 
 ```text
 Apache License
@@ -86918,7 +86918,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### tokio 1.54.2
+### tokio 1.55.0
 
 Lizenz: MIT · https://github.com/tokio-rs/tokio
 
@@ -106910,7 +106910,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### svelte 5.62.0
+### svelte 5.63.0
 
 Lizenz: MIT · https://github.com/sveltejs/svelte
 
