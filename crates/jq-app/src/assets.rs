@@ -48,6 +48,8 @@ pub enum Icon {
     FileDashed,
     FilePlus,
     FilmSlate,
+    Flag,
+    FlagFill,
     FloppyDisk,
     FloppyDiskBack,
     FolderOpen,
@@ -76,6 +78,7 @@ pub enum Icon {
     Playlist,
     Plus,
     Power,
+    Prohibit,
     Repeat,
     RowsPlusBottom,
     Scissors,
@@ -120,7 +123,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Icon; 107] = [
+    const ALL: [Icon; 110] = [
         Icon::ArrowClockwise,
         Icon::ArrowCounterClockwise,
         Icon::ArrowCounterClockwiseRegular,
@@ -159,6 +162,8 @@ impl Icon {
         Icon::FileDashed,
         Icon::FilePlus,
         Icon::FilmSlate,
+        Icon::Flag,
+        Icon::FlagFill,
         Icon::FloppyDisk,
         Icon::FloppyDiskBack,
         Icon::FolderOpen,
@@ -187,6 +192,7 @@ impl Icon {
         Icon::Playlist,
         Icon::Plus,
         Icon::Power,
+        Icon::Prohibit,
         Icon::Repeat,
         Icon::RowsPlusBottom,
         Icon::Scissors,
@@ -259,6 +265,9 @@ impl Icon {
             Icon::MouseScroll => ph!("mouse-scroll-bold"),
             Icon::SkipBackFill => ph!("skip-back-fill"),
             Icon::SkipForwardFill => ph!("skip-forward-fill"),
+            Icon::Flag => ph!("flag-bold"),
+            Icon::FlagFill => ph!("flag-fill"),
+            Icon::Prohibit => ph!("prohibit-bold"),
             Icon::Crosshair => ph!("crosshair-bold"),
             Icon::ArrowClockwise => ph!("arrow-clockwise-bold"),
             Icon::ArrowCounterClockwise => ph!("arrow-counter-clockwise-bold"),

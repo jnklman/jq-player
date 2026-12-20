@@ -11,6 +11,7 @@ pub use jq_show::MidiTrigger;
 
 use crate::keys::ControlAction;
 use crate::notice::CueName;
+use crate::osc::same_number;
 use crate::runner::Action;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,8 +70,14 @@ pub fn bound(bindings: &[MidiBinding], trigger: MidiTrigger) -> Option<ControlAc
     bindings.iter().find(|b| b.trigger == trigger).map(|b| b.action)
 }
 
+/// The action on the selected cue `event` presses, which the UI carries out
+/// (only it knows the selection); [`actions`] leaves it out.
+pub fn on_selected_cue(bindings: &[MidiBinding], event: MidiEvent) -> Option<ControlAction> {
+    bound(bindings, event.trigger).filter(|action| event.pressed && action.on_selected_cue())
+}
+
 /// What a MIDI event does: a globally bound control only its action (when
-/// pressed), any other presses the buttons and starts the cues with that
+/// pressed; one on the selected cue is the UI's, see [`on_selected_cue`]), any other presses the buttons and starts the cues with that
 /// trigger and opens the soundboard page that has it; releasing it fires the
 /// release trigger of the cues that have one. The actions of buttons come
 /// first: a control that fades everything out and starts a cue leaves that
@@ -114,7 +121,13 @@ pub enum MscIn {
     Go(Option<String>),
     Stop(Option<String>),
     Resume(Option<String>),
+    Load(Option<String>),
     AllOff,
+    Reset(Option<String>),
+    StandbyNext,
+    StandbyPrev,
+    SequenceNext,
+    SequencePrev,
 }
 
 /// The device id that addresses every device.
@@ -142,30 +155,49 @@ pub fn msc(message: &[u8], device: u8) -> Option<MscIn> {
         0x01 => MscIn::Go(cue),
         0x02 => MscIn::Stop(cue),
         0x03 => MscIn::Resume(cue),
+        0x05 => MscIn::Load(cue),
         0x08 => MscIn::AllOff,
+        0x0a => MscIn::Reset(cue),
+        // These may name a cue list, of which there is one.
+        0x11 => MscIn::StandbyNext,
+        0x12 => MscIn::StandbyPrev,
+        0x13 => MscIn::SequenceNext,
+        0x14 => MscIn::SequencePrev,
         _ => return None,
     })
 }
 
 /// What an MSC command does: GO with a number moves the playhead to that
 /// cue and goes; STOP pauses and RESUME resumes (one cue or all), as in the
-/// standard; ALL_OFF stops everything. An unknown number is an error.
+/// standard; ALL_OFF stops everything. What stands by is the cue at the
+/// playhead: LOAD puts it on a cue (which the standard requires, so without one
+/// nothing happens), STANDBY_+ and _- move it by a cue, SEQUENCE_+ and _- by a
+/// scene. RESET is [`Action::ResetShow`]; with a number (not in the standard,
+/// but QLab's) it stops that cue. An unknown number is an error.
 pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> {
     let find = |number: &str| {
-        show.cues
-            .iter()
-            .find(|c| c.number.trim() == number)
+        let exact = show.cues.iter().find(|c| c.number.trim() == number);
+        exact
+            .or_else(|| show.cues.iter().find(|c| same_number(c.number.trim(), number)))
             .map(|c| c.id)
             .ok_or_else(|| Detail::MidiMscNoCue { number: number.to_owned() })
     };
     Ok(match command {
         MscIn::Go(None) => vec![Action::Go],
-        MscIn::Go(Some(n)) => vec![Action::SetPlayhead(find(n)?), Action::Go],
+        MscIn::Go(Some(n)) => vec![Action::GoCue(find(n)?)],
         MscIn::Stop(None) => vec![Action::PauseAll],
         MscIn::Stop(Some(n)) => vec![Action::PauseCue(find(n)?)],
         MscIn::Resume(None) => vec![Action::ResumeAll],
         MscIn::Resume(Some(n)) => vec![Action::ResumeCue(find(n)?)],
+        MscIn::Load(None) => vec![],
+        MscIn::Load(Some(n)) => vec![Action::SetPlayhead(find(n)?)],
         MscIn::AllOff => vec![Action::StopAll],
+        MscIn::Reset(None) => vec![Action::ResetShow],
+        MscIn::Reset(Some(n)) => vec![Action::StopCue(find(n)?)],
+        MscIn::StandbyNext => vec![Action::PlayheadNext],
+        MscIn::StandbyPrev => vec![Action::PlayheadPrev],
+        MscIn::SequenceNext => vec![Action::SceneNext],
+        MscIn::SequencePrev => vec![Action::ScenePrev],
     })
 }
 
@@ -305,6 +337,13 @@ mod tests {
         let bindings = [MidiBinding { trigger: note, action: ControlAction::Go }];
         assert_eq!(actions(&show, &bindings, event(true)), [Action::Go]);
         assert_eq!(actions(&show, &bindings, event(false)), []);
+        assert_eq!(on_selected_cue(&bindings, event(true)), None, "GO is the runner's");
+        // One on the selected cue is the UI's, also no cue of its own.
+        let bindings = [MidiBinding { trigger: note, action: ControlAction::FadeCue }];
+        assert_eq!(actions(&show, &bindings, event(true)), []);
+        assert_eq!(on_selected_cue(&bindings, event(true)), Some(ControlAction::FadeCue));
+        assert_eq!(on_selected_cue(&bindings, event(false)), None, "only when pressed");
+        assert_eq!(on_selected_cue(&[], event(true)), None);
     }
 
     #[test]
@@ -324,7 +363,15 @@ mod tests {
         assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x01, 0x01, 0xf7], 1), None, "lighting format");
         assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x10, 0x01, 0xf7], 1), Some(MscIn::Go(None)), "sound format");
         assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x7f, 0x01, b'1'], 1), None, "cut off");
-        assert_eq!(msc(&[0xf0, 0x7f, 1, 0x02, 0x7f, 0x05, 0xf7], 1), None, "LOAD is ignored");
+        let read = |data: &[u8]| msc(&[&[0xf0, 0x7f, 1, 0x02, 0x7f], data, &[0xf7]].concat(), 1);
+        assert_eq!(read(&[0x05, b'3']), Some(MscIn::Load(Some("3".into()))));
+        assert_eq!(read(&[0x0a]), Some(MscIn::Reset(None)));
+        assert_eq!(read(&[0x11]), Some(MscIn::StandbyNext));
+        assert_eq!(read(&[0x11, b'1']), Some(MscIn::StandbyNext), "of cue list 1");
+        assert_eq!(read(&[0x12]), Some(MscIn::StandbyPrev));
+        assert_eq!(read(&[0x13]), Some(MscIn::SequenceNext));
+        assert_eq!(read(&[0x14]), Some(MscIn::SequencePrev));
+        assert_eq!(read(&[0x10]), None, "GO/JAM_CLOCK is ignored");
     }
 
     #[test]
@@ -336,14 +383,23 @@ mod tests {
         let id = cue.id;
         show.cues.push(cue);
         let go = msc_actions(&show, &MscIn::Go(Some("3".into())));
-        assert_eq!(go, Ok(vec![Action::SetPlayhead(id), Action::Go]));
+        assert_eq!(go, Ok(vec![Action::GoCue(id)]));
         assert_eq!(msc_actions(&show, &MscIn::Stop(None)), Ok(vec![Action::PauseAll]));
         assert_eq!(msc_actions(&show, &MscIn::Resume(Some("3".into()))), Ok(vec![Action::ResumeCue(id)]));
         assert_eq!(msc_actions(&show, &MscIn::AllOff), Ok(vec![Action::StopAll]));
+        assert_eq!(msc_actions(&show, &MscIn::Load(Some("3".into()))), Ok(vec![Action::SetPlayhead(id)]));
+        assert_eq!(msc_actions(&show, &MscIn::Load(None)), Ok(vec![]));
+        assert_eq!(msc_actions(&show, &MscIn::Reset(None)), Ok(vec![Action::ResetShow]));
+        assert_eq!(msc_actions(&show, &MscIn::Reset(Some("3".into()))), Ok(vec![Action::StopCue(id)]));
+        assert_eq!(msc_actions(&show, &MscIn::StandbyNext), Ok(vec![Action::PlayheadNext]));
+        assert_eq!(msc_actions(&show, &MscIn::SequencePrev), Ok(vec![Action::ScenePrev]));
         assert_eq!(
             msc_actions(&show, &MscIn::Go(Some("4".into()))),
             Err(Detail::MidiMscNoCue { number: "4".into() })
         );
+        show.cues[0].number = "A3".into();
+        let go = msc_actions(&show, &MscIn::Go(Some("a3".into())));
+        assert_eq!(go, Ok(vec![Action::GoCue(id)]), "in either case");
     }
 
     #[test]

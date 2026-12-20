@@ -22,13 +22,13 @@ pub struct ActionGroup {
 use ControlAction as A;
 
 /// The global actions in the table's groups, in order.
-pub const ACTION_GROUPS: [ActionGroup; 9] = [
+pub const ACTION_GROUPS: [ActionGroup; 11] = [
     ActionGroup {
         id: "flow",
         title: "actions.group.flow",
         scope: None,
         keywords: None,
-        actions: &[A::Go, A::StopAll, A::Panic, A::FadeAll],
+        actions: &[A::Go, A::StopAll, A::Panic, A::Oops, A::FadeAll, A::ResetShow],
     },
     ActionGroup {
         id: "pause",
@@ -42,7 +42,14 @@ pub const ACTION_GROUPS: [ActionGroup; 9] = [
         title: "actions.group.playhead",
         scope: None,
         keywords: None,
-        actions: &[A::PlayheadNext, A::PlayheadPrev],
+        actions: &[
+            A::PlayheadNext,
+            A::PlayheadPrev,
+            A::SceneNext,
+            A::ScenePrev,
+            A::PlayheadToRunning,
+            A::PlayheadToSelected,
+        ],
     },
     ActionGroup {
         id: "board",
@@ -61,21 +68,30 @@ pub const ACTION_GROUPS: [ActionGroup; 9] = [
     ActionGroup {
         id: "selected",
         title: "actions.group.selected",
-        scope: Some("actions.scope.keys_only"),
+        scope: None,
         keywords: None,
-        actions: &[A::TogglePauseCue, A::StopCue, A::FadeCue, A::RestartCue, A::ExitLoopCue, A::NextItem],
+        actions: &[
+            A::TogglePauseCue,
+            A::StopCue,
+            A::FadeCue,
+            A::RestartCue,
+            A::ExitLoopCue,
+            A::NextItem,
+            A::KeepCue,
+            A::CancelFollowCue,
+        ],
     },
     ActionGroup {
         id: "jump",
         title: "actions.group.jump",
-        scope: Some("actions.scope.selected_keys_only"),
+        scope: Some("actions.scope.selected"),
         keywords: Some("actions.keywords.jump"),
         actions: &[A::JumpBack, A::JumpForward, A::JumpEnd],
     },
     ActionGroup {
         id: "level",
         title: "actions.group.level",
-        scope: Some("actions.scope.selected_keys_only"),
+        scope: Some("actions.scope.selected"),
         keywords: Some("actions.keywords.level"),
         actions: &[A::VolumeUp, A::VolumeDown, A::PanLeft, A::PanRight, A::RateUp, A::RateDown],
     },
@@ -84,7 +100,33 @@ pub const ACTION_GROUPS: [ActionGroup; 9] = [
         title: "actions.group.list",
         scope: Some("actions.scope.keys_only"),
         keywords: None,
-        actions: &[A::FocusGoto],
+        actions: &[A::FocusGoto, A::LoadAtCue, A::JumpToTarget],
+    },
+    ActionGroup {
+        id: "edit",
+        title: "layout.editing",
+        scope: Some("actions.scope.keys_only"),
+        keywords: None,
+        actions: &[A::ToggleArmed, A::ToggleFlag],
+    },
+    ActionGroup {
+        id: "view",
+        title: "layout.view",
+        scope: Some("actions.scope.keys_only"),
+        keywords: None,
+        actions: &[
+            A::ToggleMode,
+            A::FullScreen,
+            A::ToggleTransport,
+            A::ToggleCues,
+            A::ToggleActive,
+            A::ToggleInspector,
+            A::TogglePlayhead,
+            A::ToggleStopwatches,
+            A::ToggleSoundboard,
+            A::ToggleCommands,
+            A::FocusCommands,
+        ],
     },
 ];
 
@@ -93,11 +135,14 @@ pub fn keys_of(keys: &[KeyBinding], action: ControlAction) -> Vec<Chord> {
     keys.iter().filter(|binding| binding.action == action).map(|binding| binding.chord.clone()).collect()
 }
 
-/// Whether the app keeps `chord` for itself. A fixed key with Ctrl is a letter (as on the key, whatever its place); one
-/// without is a place on the keyboard, with or without Shift unless it is fixed only with Shift.
+/// Whether the app keeps `chord` for itself. A fixed key with Ctrl is a letter (as on the key, whatever its place) or,
+/// without a label, a place on the keyboard; one without Ctrl is a place on the keyboard, with or without Shift unless
+/// it is fixed only with Shift.
 pub fn is_fixed(chord: &Chord, fixed: &[Chord]) -> bool {
     fixed.iter().any(|key| {
-        if key.ctrl {
+        if key.ctrl && key.label.is_empty() {
+            chord.ctrl && !chord.alt && chord.code == key.code
+        } else if key.ctrl {
             chord.ctrl && !chord.alt && key_label(chord).to_lowercase() == key.label
         } else {
             !chord.ctrl && !chord.alt && chord.code == key.code && (!key.shift || chord.shift)
@@ -221,7 +266,7 @@ mod tests {
     #[test]
     fn every_action_is_in_one_group() {
         let grouped: Vec<_> = ACTION_GROUPS.iter().flat_map(|group| group.actions.iter()).collect();
-        assert_eq!(grouped.len(), 29);
+        assert_eq!(grouped.len(), 52);
         for (i, action) in grouped.iter().enumerate() {
             assert!(!grouped[i + 1..].contains(action), "{action:?} twice");
         }
@@ -253,6 +298,10 @@ mod tests {
         assert!(is_fixed(&key("ContextMenu"), &fixed_keys()));
         assert!(is_fixed(&Chord { shift: true, ..key("F10") }, &fixed_keys()));
         assert!(!is_fixed(&key("F10"), &fixed_keys()), "plain F10 is free");
+        assert!(is_fixed(&key("ArrowUp").ctrl(), &fixed_keys()), "Ctrl+Up moves by scenes");
+        assert!(is_fixed(&key("ArrowDown").ctrl().shift(), &fixed_keys()));
+        assert!(is_fixed(&key("ArrowRight").ctrl(), &fixed_keys()), "Ctrl+Right opens all groups");
+        assert!(is_fixed(&Chord::new("Comma", ",").ctrl(), &fixed_keys()));
     }
 
     #[test]

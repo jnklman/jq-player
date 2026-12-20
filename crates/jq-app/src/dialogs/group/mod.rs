@@ -461,7 +461,7 @@ impl GroupDialog {
         }
         let op = match self.picked_outer(cx).last() {
             Some(&after) => EditOp::Paste { after: Some(after), linked: false },
-            None => EditOp::PasteInto { group: self.group, index: None, linked: false },
+            None => EditOp::PasteInto { group: Some(self.group), index: None, linked: false },
         };
         let picked = self.pick_new(cx);
         self.store.update(cx, |store, cx| store.edit(op, picked, cx));
@@ -1457,7 +1457,7 @@ mod tests {
             .unwrap();
         let ops = edits(&requests);
         assert!(
-            matches!(ops[..], [EditOp::PasteInto { group, index: None, linked: false }] if group == outer),
+            matches!(ops[..], [EditOp::PasteInto { group: Some(group), index: None, linked: false }] if group == outer),
             "{ops:?}"
         );
         cx.run_until_parked();

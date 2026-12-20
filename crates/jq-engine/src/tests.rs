@@ -158,6 +158,55 @@ fn fade_in_reaches_gain() {
     assert_eq!(left, [0.0, 0.25, 0.5, 0.5]);
 }
 
+/// A fade handed over part-way through goes on from there on its own curve, sample for sample as the whole fade,
+/// and ends the voice with it if it is one to a stop.
+#[test]
+fn an_envelope_part_way_through_a_fade_goes_on_from_there() {
+    for curve in [Curve::Linear, Curve::SCurve, Curve::decibel(-60.0, Shape::SlowTop)] {
+        let whole = {
+            let (mut ctl, mut mix) = setup(2);
+            let id = ctl.play(VoiceParams::new(constant_buffer(40, 1.0))).unwrap();
+            ctl.ramp(id, 0.0, Duration::from_millis(20), curve, true).unwrap();
+            let mut out = vec![0.0; 30 * 2];
+            mix.process(&mut out);
+            out.chunks(2).map(|f| f[0]).skip(8).collect::<Vec<f32>>()
+        };
+        let (mut ctl, mut mix) = setup(2);
+        let id = ctl.play(VoiceParams::new(constant_buffer(40, 1.0))).unwrap();
+        let mut ramp = Ramp::constant(1.0);
+        ramp.start(0.0, 20, curve);
+        ramp.skip(8);
+        assert_eq!(ramp.left(), 12);
+        ctl.set_envelope(id, ramp, true, None).unwrap();
+        let mut out = vec![0.0; 22 * 2];
+        mix.process(&mut out);
+        let rest: Vec<f32> = out.chunks(2).map(|f| f[0]).collect();
+        assert_eq!(rest, whole, "{curve:?}");
+        assert_eq!(finished(&mut ctl), [id], "ended with the fade");
+    }
+}
+
+/// A voice started inside a loop on a later pass counts on from that pass and makes the jumps back it was given.
+#[test]
+fn a_voice_can_start_on_a_later_pass() {
+    let (mut ctl, mut mix) = engine(EngineConfig { report_rate_hz: 1000, ..EngineConfig::new(RATE, 2) });
+    let mut p = VoiceParams::new(ramp_buffer(20));
+    p.loops = Arc::from([LoopRegion { start: 2, end: 6, repeats: Some(1), delay: 0 }]);
+    p.start = 4;
+    p.pass = 3;
+    ctl.play(p).unwrap();
+    let (mut frames, mut passes) = (Vec::new(), Vec::new());
+    for _ in 0..10 {
+        frames.extend(played_frames(&mut mix, 1));
+        passes.extend(ctl.poll_events().filter_map(|e| match e {
+            Event::Position { pass, .. } => Some(pass.map(|p| p.pass)),
+            _ => None,
+        }));
+    }
+    assert_eq!(frames, [4, 5, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(passes[..6], [Some(3), Some(3), Some(4), Some(4), Some(4), Some(4)], "{passes:?}");
+}
+
 #[test]
 fn stop_all_and_fade_all() {
     let (mut ctl, mut mix) = setup(2);
@@ -573,6 +622,27 @@ fn seek_back_undoes_a_started_end_fade() {
     let mut out = vec![0.0; 95 * 2];
     mix.process(&mut out);
     assert!(out[94 * 2] < 0.5, "end fade running");
+    ctl.seek(id, 20, 0).unwrap();
+    let mut out = vec![0.0; 2 * 2];
+    mix.process(&mut out);
+    assert_eq!(out[2], 0.5, "level restored");
+}
+
+/// An end fade handed over part-way (a load at a time) is the end fade still: a seek back brings the level back.
+#[test]
+fn an_end_fade_handed_over_is_undone_by_a_seek_back() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.end_fade_frames = 10;
+    p.start = 95;
+    let id = ctl.play(p).unwrap();
+    let mut ramp = Ramp::constant(1.0);
+    ramp.start(0.0, 10, Curve::Linear);
+    ramp.skip(5);
+    ctl.set_envelope(id, ramp, false, Some(1.0)).unwrap();
+    let mut out = vec![0.0; 2 * 2];
+    mix.process(&mut out);
+    assert!(out[0] < 0.5 && out[0] > 0.0, "fading: {}", out[0]);
     ctl.seek(id, 20, 0).unwrap();
     let mut out = vec![0.0; 2 * 2];
     mix.process(&mut out);

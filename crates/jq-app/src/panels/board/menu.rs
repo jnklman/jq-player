@@ -2,13 +2,14 @@
 //! page's. The add entries also open from the panel's add button.
 
 use gpui_kit::{App, Context, Entity, Window};
-use jq_show::{BoardAction, ButtonContent, Cue, PageId};
+use jq_show::{ButtonContent, Cue, PageId};
 
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Place};
 use crate::i18n::t;
 use crate::panels::cues::entries;
+use crate::panels::cues::entries::ctrl;
 use crate::panels::cues::menu::type_actions;
 use crate::panels::cues::toolbar::{Adds, add_groups_at};
 use crate::store::Store;
@@ -53,7 +54,8 @@ fn cell_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
 /// What a button at `at` can hold, under the add menu's headings.
 pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell, cx: &App) -> Menu {
     let place = Place::on_board(at);
-    let choices = store.read(cx).show.as_ref().map(board::action_choices).unwrap_or_default();
+    let choices =
+        store.read(cx).show.as_ref().map(|show| board::action_choices(show, at.page)).unwrap_or_default();
     let fits = |add| commands::fits(store.read(cx), add, place);
     let menu = {
         let store = store.clone();
@@ -64,14 +66,18 @@ pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell, cx: &App) -
         })
     };
     let mut actions = SubMenu::default();
-    let mut opens = false;
-    for (action, name) in choices {
-        // The pages to open, apart from the rest.
-        if matches!(action, BoardAction::OpenPage(_)) && !std::mem::replace(&mut opens, true) {
-            actions = actions.separator();
+    let mut group = None;
+    for choice in choices {
+        if group.as_ref() != Some(&choice.heading) {
+            if group.is_some() {
+                actions = actions.separator();
+            }
+            actions = actions.heading(choice.heading.clone());
+            group = Some(choice.heading);
         }
+        let action = choice.action;
         let add = run(store, move |store, cx| board::add_action(store, at, action, cx));
-        actions = actions.item(MenuItem::new(name).on_click(add));
+        actions = actions.item(MenuItem::new(choice.name).on_click(add));
     }
     menu.separator().submenu_of(MenuItem::new(t!("board.action")).icon(Icon::CursorClick), actions)
 }
@@ -116,11 +122,13 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 .on_click(run(store, |store, cx| commands::remove(store, true, cx))),
         )
         .item(paste_item(store, cx))
-        .item(entries::duplicate(true).on_click(run(store, board::duplicate)))
+        .item(entries::duplicate(true, ctrl("D")).on_click(run(store, board::duplicate)))
         .submenu_of(
             MenuItem::new(t!("board.move_to_page")).icon(Icon::SquaresFour).disabled(show.pages().len() < 2),
             pages,
         )
+        .item(entries::arm(commands::armed(now), now).on_click(run(store, commands::toggle_armed)))
+        .item(entries::flag(commands::flagged(now), now).on_click(run(store, commands::toggle_flag)))
         .item(MenuItem::new(t!("cuemenu.save_preset")).icon(Icon::Books).disabled(!can_save).on_click(run(
             store,
             move |store, cx| {

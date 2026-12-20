@@ -1,0 +1,1560 @@
+//! The properties of a cue that a command can change: what each can be ([`Field::kind`]) and where a cue has it
+//! ([`access`], which both reads and writes, so that the two cannot drift apart; [`of_item`] does the same for what an
+//! item of a playlist has of its own). How a value is typed is in `value.rs`.
+
+use jq_show::{
+    Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
+    GroupMode, LevelLimits, LoopLevel, LoopMode, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
+    OthersAction, OthersScope, PanCurve, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
+    RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue,
+    StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+};
+use rosc::OscType;
+
+use super::parse::{Token, tokens};
+use super::pick::Pick;
+use super::{MAX_SECS, Problem, Scene};
+use crate::osc::{self, same_number};
+
+/// A property of a cue, named as it is typed ([`Field::name`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    Title,
+    Number,
+    Notes,
+    Script,
+    Color,
+    Flag,
+    /// The note on the flag; one sets the flag too.
+    FlagNote,
+    Armed,
+    PreWait,
+    /// Whether and when the next cue starts by itself.
+    Follow,
+    /// The GOs the playhead stays on it for.
+    Repeat,
+    /// Only to be taken away: which key it is depends on the keyboard's layout.
+    Hotkey,
+    Midi,
+    Volume,
+    Pan,
+    Rate,
+    Transpose,
+    PreservePitch,
+    Normalized,
+    Output,
+    /// Where its file begins to play, or (a start cue) its targets do.
+    StartPoint,
+    EndPoint,
+    FadeIn,
+    FadeOut,
+    EndFade,
+    Curve,
+    Loop,
+    LoopGap,
+    Vamps,
+    Marks,
+    Gap,
+    Shuffle,
+    SecondTrigger,
+    ReleaseTrigger,
+    KeepLoaded,
+    Others,
+    OthersFade,
+    OthersReduction,
+    OthersScope,
+    /// Of a control cue.
+    Type,
+    Targets,
+    Action,
+    Duration,
+    /// Where a position cue goes.
+    Jump,
+    Crossfade,
+    Exit,
+    ExitLevel,
+    ExitStop,
+    Stopwatch,
+    Device,
+    Messages,
+    GroupMode,
+}
+
+/// What a property can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `on`, `off` or `toggle`.
+    Switch,
+    /// How often, `off` or `forever`.
+    Count,
+    /// One of some words.
+    Words(&'static [&'static str]),
+    /// A cue's number.
+    Number,
+    Text,
+    /// OSC or MIDI messages.
+    Texts,
+    /// Of an output, a device or a stopwatch.
+    Name,
+    /// Percent to the left (below 0) or right.
+    Pan,
+    Decibels,
+    Percent,
+    Semitones,
+    Time,
+    /// Also below 0.
+    SignedTime,
+    /// `#rrggbb`.
+    Color,
+    Times,
+    Ranges,
+    Targets,
+    Jump,
+    Follow,
+    /// Can only be emptied.
+    Nothing,
+}
+
+/// What is done to properties.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Set,
+    Live,
+    Add,
+    Remove,
+    /// [`Verb::Set`], of items of a playlist.
+    Items,
+}
+
+/// In the order of [`Field`].
+const FIELDS: &[(Field, &str, Kind)] = {
+    use Field as F;
+    &[
+        (F::Title, "title", Kind::Text),
+        (F::Number, "number", Kind::Number),
+        (F::Notes, "notes", Kind::Text),
+        (F::Script, "script", Kind::Text),
+        (F::Color, "color", Kind::Color),
+        (F::Flag, "flag", Kind::Switch),
+        (F::FlagNote, "flag-note", Kind::Text),
+        (F::Armed, "armed", Kind::Switch),
+        (F::PreWait, "pre-wait", Kind::Time),
+        (F::Follow, "follow", Kind::Follow),
+        (F::Repeat, "repeat", Kind::Count),
+        (F::Hotkey, "hotkey", Kind::Nothing),
+        (F::Midi, "midi", Kind::Text),
+        (F::Volume, "volume", Kind::Decibels),
+        (F::Pan, "pan", Kind::Pan),
+        (F::Rate, "rate", Kind::Percent),
+        (F::Transpose, "transpose", Kind::Semitones),
+        (F::PreservePitch, "preserve-pitch", Kind::Switch),
+        (F::Normalized, "normalized", Kind::Switch),
+        (F::Output, "output", Kind::Name),
+        (F::StartPoint, "start-point", Kind::Time),
+        (F::EndPoint, "end-point", Kind::Time),
+        (F::FadeIn, "fade-in", Kind::Time),
+        (F::FadeOut, "fade-out", Kind::Time),
+        (F::EndFade, "end-fade", Kind::Switch),
+        (F::Curve, "curve", Kind::Words(&["slow-top", "slow-bottom", "db-s", "db", "linear", "s"])),
+        (F::Loop, "loop", Kind::Count),
+        (F::LoopGap, "loop-gap", Kind::SignedTime),
+        (F::Vamps, "vamps", Kind::Ranges),
+        (F::Marks, "marks", Kind::Times),
+        (F::Gap, "gap", Kind::Time),
+        (F::Shuffle, "shuffle", Kind::Words(&["off", "start", "pass"])),
+        (
+            F::SecondTrigger,
+            "second-trigger",
+            Kind::Words(&["ignore", "pause", "stop", "fade", "restart", "exit-loop", "next-item"]),
+        ),
+        (F::ReleaseTrigger, "release-trigger", Kind::Switch),
+        (F::KeepLoaded, "keep-loaded", Kind::Switch),
+        (F::Others, "others", Kind::Words(&["default", "none", "fade", "duck"])),
+        (F::OthersFade, "others-fade", Kind::Time),
+        (F::OthersReduction, "others-reduction", Kind::Decibels),
+        (F::OthersScope, "others-scope", Kind::Words(&["all", "output", "board"])),
+        (
+            F::Type,
+            "type",
+            Kind::Words(&[
+                "start",
+                "pause",
+                "volume",
+                "pan",
+                "rate",
+                "position",
+                "exit-loop",
+                "reset",
+                "stopwatch",
+            ]),
+        ),
+        (F::Targets, "targets", Kind::Targets),
+        (
+            F::Action,
+            "action",
+            Kind::Words(&[
+                "fade-out", "fade-to", "fade-by", "set", "step", "start", "stop", "pause", "resume",
+                "toggle", "reset", "restart", "move", "go",
+            ]),
+        ),
+        (F::Duration, "duration", Kind::Time),
+        (F::Jump, "jump", Kind::Jump),
+        (F::Crossfade, "crossfade", Kind::Time),
+        (F::Exit, "exit", Kind::Words(&["loop-end", "mark", "now"])),
+        (F::ExitLevel, "exit-level", Kind::Words(&["innermost", "all"])),
+        (F::ExitStop, "exit-stop", Kind::Switch),
+        (F::Stopwatch, "stopwatch", Kind::Name),
+        (F::Device, "device", Kind::Name),
+        (F::Messages, "messages", Kind::Texts),
+        (F::GroupMode, "group-mode", Kind::Words(&["all", "sequence"])),
+    ]
+};
+
+impl Field {
+    pub fn all() -> impl Iterator<Item = Self> {
+        FIELDS.iter().map(|(field, ..)| *field)
+    }
+
+    pub fn name(self) -> &'static str {
+        FIELDS[self as usize].1
+    }
+
+    pub fn kind(self) -> Kind {
+        FIELDS[self as usize].2
+    }
+
+    /// Whether `none` empties it.
+    pub fn empties(self) -> bool {
+        use Field as F;
+        matches!(
+            self,
+            F::Title
+                | F::Number
+                | F::Notes
+                | F::Script
+                | F::Color
+                | F::FlagNote
+                | F::Hotkey
+                | F::Midi
+                | F::StartPoint
+                | F::EndPoint
+                | F::Vamps
+                | F::Marks
+                | F::Duration
+                | F::Targets
+                | F::Stopwatch
+                | F::Device
+                | F::Messages
+        )
+    }
+
+    /// Whether it can be changed in show mode too: the flag, which has a command of its own.
+    pub fn in_show_mode(self) -> bool {
+        matches!(self, Self::Flag | Self::FlagNote)
+    }
+
+    /// The numbers it can be, as they are typed, where they end somewhere.
+    pub(super) fn range(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Pan => Some((-100.0, 100.0)),
+            Self::Rate => Some((RATE_MIN, RATE_MAX)),
+            Self::Transpose => Some((-TRANSPOSE_MAX, TRANSPOSE_MAX)),
+            Self::OthersFade => Some((0.0, 600.0)),
+            Self::OthersReduction => Some((-60.0, 0.0)),
+            // As far as one is played.
+            Self::Crossfade => Some((0.0, 10.0)),
+            _ => None,
+        }
+    }
+}
+
+impl Kind {
+    /// The units its numbers can have, but for times.
+    pub(super) fn units(self) -> &'static [&'static str] {
+        match self {
+            Self::Decibels => &["db"],
+            Self::Pan | Self::Percent => &["%"],
+            Self::Semitones => &["st"],
+            _ => &[],
+        }
+    }
+
+    pub(super) fn is_time(self) -> bool {
+        matches!(self, Self::Time | Self::SignedTime)
+    }
+
+    /// Whether it can be changed by a step.
+    pub(super) fn steps(self) -> bool {
+        self.is_time() || !self.units().is_empty()
+    }
+}
+
+impl Verb {
+    /// What it can be done to.
+    pub fn fields(self) -> impl Iterator<Item = Field> {
+        use Field as F;
+        const LIVE: &[Field] = &[F::Volume, F::Pan, F::Rate, F::Transpose];
+        const ITEMS: &[Field] = &[
+            F::Volume,
+            F::Pan,
+            F::Rate,
+            F::Transpose,
+            F::PreservePitch,
+            F::FadeIn,
+            F::FadeOut,
+            F::StartPoint,
+            F::EndPoint,
+        ];
+        const LISTS: &[Field] = &[F::Marks, F::Vamps, F::Targets, F::Messages];
+        let some = match self {
+            Self::Set => None,
+            Self::Live => Some(LIVE),
+            Self::Items => Some(ITEMS),
+            Self::Add | Self::Remove => Some(LISTS),
+        };
+        // Those have commands of their own.
+        let own = |field: &Field| matches!(field, F::Flag | F::FlagNote | F::Armed);
+        let all = Field::all().filter(move |field| some.is_none() && !own(field));
+        some.unwrap_or_default().iter().copied().chain(all)
+    }
+}
+
+/// Where a jump goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leap {
+    To(f64),
+    By(f64),
+    /// From 1.
+    Mark(usize),
+    NextMark,
+    PreviousMark,
+    /// Just before the end.
+    End,
+    /// Of a playlist.
+    NextItem,
+}
+
+/// What a property is set to, or is. Numbers are in the unit they are typed in: pan in percent, all times in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Given {
+    /// One of its words, or `none`.
+    Word(&'static str),
+    /// `start` or `end` and the seconds from there, below 0 before it.
+    By(&'static str, f64),
+    /// −∞ dB is silence.
+    Number(f64),
+    /// By so much.
+    Step(f64),
+    /// On or off, whatever it is not; only as typed: `settle` says which.
+    Toggle,
+    Times(Vec<f64>),
+    Ranges(Vec<(f64, f64)>),
+    Text(String),
+    Texts(Vec<String>),
+    Jump(Leap),
+    /// As typed; `settle` finds what has it.
+    Name(String),
+    Named {
+        id: String,
+        name: String,
+    },
+    /// As typed, likewise.
+    Picked(Pick),
+    Cues(Vec<CueId>),
+    /// Added to those there, or (not `add`) taken out of them.
+    Among {
+        add: bool,
+        those: Box<Given>,
+    },
+    /// The cues differ, or have it but leave it alone.
+    Unset,
+}
+
+/// A property and what it is to be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub field: Field,
+    pub to: Given,
+}
+
+type Words<T> = &'static [(&'static str, T)];
+
+const ON_OFF: Words<bool> = &[("on", true), ("off", false)];
+const SECOND: Words<SecondTrigger> = &[
+    ("ignore", SecondTrigger::Ignore),
+    ("pause", SecondTrigger::Pause),
+    ("stop", SecondTrigger::Stop),
+    ("fade", SecondTrigger::FadeOut),
+    ("restart", SecondTrigger::Restart),
+    ("next-item", SecondTrigger::NextItem),
+];
+const OTHERS: Words<OthersAction> =
+    &[("none", OthersAction::None), ("fade", OthersAction::FadeStop), ("duck", OthersAction::Duck)];
+const SCOPES: Words<OthersScope> =
+    &[("all", OthersScope::All), ("output", OthersScope::Output), ("board", OthersScope::Board)];
+const CURVES: Words<FadeCurve> = &[
+    ("slow-top", FadeCurve::DecibelSlowTop),
+    ("slow-bottom", FadeCurve::DecibelSlowBottom),
+    ("db-s", FadeCurve::DecibelS),
+    ("db", FadeCurve::Decibel),
+    ("linear", FadeCurve::Linear),
+    ("s", FadeCurve::SCurve),
+];
+const PAN_CURVES: Words<PanCurve> = &[("linear", PanCurve::Linear), ("s", PanCurve::SCurve)];
+const PLAYLIST_LOOPS: Words<bool> = &[("forever", true), ("off", false)];
+const SHUFFLES: Words<Shuffle> =
+    &[("off", Shuffle::Off), ("start", Shuffle::PerStart), ("pass", Shuffle::PerPass)];
+const FADES: Words<VolumeAction> = &[
+    ("fade-out", VolumeAction::FadeStop),
+    ("fade-to", VolumeAction::FadeTo),
+    ("fade-by", VolumeAction::FadeBy),
+];
+/// What a pan or rate cue does: whether it goes by a step, or to a value.
+const STEPS: Words<bool> = &[("set", false), ("step", true)];
+const STARTS: Words<StartStopAction> = &[("start", StartStopAction::Start), ("stop", StartStopAction::Stop)];
+const PAUSES: Words<PauseAction> =
+    &[("pause", PauseAction::Pause), ("resume", PauseAction::Resume), ("toggle", PauseAction::Toggle)];
+const WATCHES: Words<StopwatchAction> = &[
+    ("start", StopwatchAction::Start),
+    ("stop", StopwatchAction::Stop),
+    ("reset", StopwatchAction::Reset),
+    ("restart", StopwatchAction::Restart),
+];
+/// What a go-to does: whether it starts its target too, or only moves the playhead.
+const GO_TOS: Words<bool> = &[("move", false), ("go", true)];
+const EXITS: Words<DevampMode> =
+    &[("loop-end", DevampMode::LoopEnd), ("mark", DevampMode::NextMark), ("now", DevampMode::Immediate)];
+const LEVELS: Words<LoopLevel> = &[("innermost", LoopLevel::Innermost), ("all", LoopLevel::All)];
+const MODES: Words<GroupMode> = &[("all", GroupMode::All), ("sequence", GroupMode::Sequence)];
+const TYPES: Words<ControlKind> = &[
+    ("start", ControlKind::StartStop),
+    ("pause", ControlKind::Pause),
+    ("volume", ControlKind::Volume),
+    ("pan", ControlKind::Pan),
+    ("rate", ControlKind::Rate),
+    ("position", ControlKind::Position),
+    ("exit-loop", ControlKind::ExitLoop),
+    ("reset", ControlKind::Reset),
+    ("stopwatch", ControlKind::Stopwatch),
+];
+const MSC: Words<MscCommand> =
+    &[("go", MscCommand::Go), ("stop", MscCommand::Stop), ("resume", MscCommand::Resume)];
+
+impl Setting {
+    /// With the output, device or stopwatch a name means, and the cues that were typed.
+    fn resolved(&self, scene: &Scene) -> Result<Self, Problem> {
+        let show = scene.show;
+        let to = match &self.to {
+            Given::Name(typed) => {
+                let name = typed.clone();
+                let is = |text: &str| text.trim().to_lowercase() == typed.trim().to_lowercase();
+                let (id, name) = match self.field {
+                    Field::Device => {
+                        devices(show).find(|(_, name)| is(name)).ok_or(Problem::NoDevice { name })
+                    }
+                    Field::Stopwatch => {
+                        stopwatches(show).find(|(_, name)| is(name)).ok_or(Problem::NoStopwatch { name })
+                    }
+                    _ => outputs(show).find(|(_, name)| is(name)).ok_or(Problem::NoOutput { name }),
+                }?;
+                Given::Named { id: id.clone(), name: name.clone() }
+            }
+            Given::Picked(pick) => Given::Cues(pick.cues(scene, false)?),
+            Given::Among { add, those } => {
+                let those = Self { field: self.field, to: (**those).clone() }.resolved(scene)?.to;
+                Given::Among { add: *add, those: Box::new(those) }
+            }
+            to => to.clone(),
+        };
+        Ok(Self { field: self.field, to })
+    }
+
+    /// `cue` with it; `None` if it has no such property, or it cannot be this.
+    pub fn on(&self, cue: &Cue, show: &Show) -> Option<Cue> {
+        let mut after = cue.clone();
+        access(self.field, &mut after, show, Some(&self.to))?;
+        Some(after)
+    }
+
+    /// The same for an item of `playlist`.
+    fn on_item(&self, item: &PlaylistItem, playlist: &PlaylistCue) -> Option<PlaylistItem> {
+        let mut after = item.clone();
+        of_item(self.field, &mut after, playlist, Some(&self.to))?;
+        Some(after)
+    }
+}
+
+/// What `field` is on `cue`; `None` if it has no such property.
+pub fn now(field: Field, cue: &Cue, show: &Show) -> Option<Given> {
+    access(field, &mut cue.clone(), show, None)
+}
+
+/// What `field` is on item `at` of `playlist`.
+pub(super) fn now_of_item(field: Field, playlist: &PlaylistCue, at: usize) -> Option<Given> {
+    of_item(field, &mut playlist.items.get(at)?.clone(), playlist, None)
+}
+
+/// What several have, [`Given::Unset`] where they differ; `None` if none has it.
+pub(super) fn shared(values: impl IntoIterator<Item = Option<Given>>) -> Option<Given> {
+    let mut all = values.into_iter().flatten();
+    let first = all.next()?;
+    Some(if all.all(|other| other == first) { first } else { Given::Unset })
+}
+
+/// A property as a line changes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// With everything that was typed found in the show.
+    pub setting: Setting,
+    /// What the cues have in common before and after it; `None` where the line does not change the show (`live`).
+    pub from: Option<Given>,
+    pub to: Option<Given>,
+    /// The cues that do not have it, or cannot have this.
+    pub skipped: Vec<CueId>,
+}
+
+/// On or off, as `toggle` makes several alike: off if all are on.
+fn toggled(now: &[Option<Given>]) -> Given {
+    let mut now = now.iter().flatten().peekable();
+    on_off(now.peek().is_none() || !now.all(|now| *now == Given::Word("on")))
+}
+
+/// What `settings` change on `cues`, from the first to the last: a later one finds what an earlier one set.
+pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Result<Vec<Change>, Problem> {
+    let show = scene.show;
+    let mut states: Vec<Cue> = cues.iter().filter_map(|id| show.cue(*id)).cloned().collect();
+    let mut changes = Vec::new();
+    for setting in settings {
+        let mut setting = setting.resolved(scene)?;
+        let field = setting.field;
+        let before: Vec<Option<Given>> = states.iter().map(|cue| now(field, cue, show)).collect();
+        if before.iter().all(Option::is_none) {
+            return Err(Problem::NoneHas { field });
+        }
+        if setting.to == Given::Toggle {
+            setting.to = toggled(&before);
+        }
+        if let (Field::Number, Given::Text(number)) = (field, &setting.to) {
+            let [cue] = cues else { return Err(Problem::OneCue { count: cues.len() }) };
+            let mut others = show.all().into_iter().filter(|other| other.id != *cue);
+            if others.any(|other| same_number(&other.number, number)) {
+                return Err(Problem::NumberTaken { number: number.clone() });
+            }
+        }
+        let (mut from, mut to, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+        for (cue, before) in states.iter_mut().zip(before) {
+            let Some(after) = setting.on(cue, show) else {
+                skipped.push(cue.id);
+                continue;
+            };
+            *cue = after;
+            from.push(before);
+            to.push(now(field, cue, show));
+        }
+        if from.is_empty() {
+            return Err(match (field, &setting.to) {
+                (_, Given::Among { add: false, .. }) => Problem::NotAmong { field },
+                (Field::Targets, Given::Cues(_) | Given::Among { .. }) => Problem::NoTarget,
+                (Field::Messages, Given::Texts(_) | Given::Among { .. }) => Problem::NoMessage,
+                _ => Problem::CannotBe { field },
+            });
+        }
+        changes.push(Change { setting, from: shared(from), to: shared(to), skipped });
+    }
+    Ok(changes)
+}
+
+/// Those of `cues` that `settings` (as `settle` found them) change, as they are then.
+pub fn changed(settings: &[Setting], cues: &[CueId], show: &Show) -> Vec<Cue> {
+    let after = |id: &CueId| {
+        let cue = show.cue(*id)?;
+        let after = settings.iter().fold(cue.clone(), |cue, setting| setting.on(&cue, show).unwrap_or(cue));
+        (after != *cue).then_some(after)
+    };
+    cues.iter().filter_map(after).collect()
+}
+
+/// What `settings` change on the items of `playlist` at `places`, and the playlist with that.
+pub(super) fn settle_items(
+    settings: &[Setting],
+    playlist: &PlaylistCue,
+    places: &[usize],
+) -> Result<(Vec<Change>, PlaylistCue), Problem> {
+    let (mut after, mut changes) = (playlist.clone(), Vec::new());
+    for setting in settings {
+        let mut setting = setting.clone();
+        let field = setting.field;
+        let before: Vec<_> = places.iter().map(|at| now_of_item(field, &after, *at)).collect();
+        if setting.to == Given::Toggle {
+            // What is heard, also where it is the playlist's.
+            let heard = |now: &Option<Given>| match now {
+                Some(Given::Word("none")) => Some(on_off(playlist.speed.preserve_pitch)),
+                now => now.clone(),
+            };
+            setting.to = toggled(&before.iter().map(heard).collect::<Vec<_>>());
+        }
+        for at in places {
+            let item = after.items.get(*at).and_then(|item| setting.on_item(item, playlist));
+            after.items[*at] = item.ok_or(Problem::CannotBe { field })?;
+        }
+        let to = shared(places.iter().map(|at| now_of_item(field, &after, *at)));
+        changes.push(Change { setting, from: shared(before), to, skipped: Vec::new() });
+    }
+    Ok((changes, after))
+}
+
+fn on_off(on: bool) -> Given {
+    Given::Word(if on { "on" } else { "off" })
+}
+
+/// The names `field` can be set to.
+pub(super) fn names(field: Field, show: &Show) -> Vec<&String> {
+    match field {
+        Field::Output | Field::Targets => outputs(show).map(|(_, name)| name).collect(),
+        Field::Device => devices(show).map(|(_, name)| name).collect(),
+        Field::Stopwatch => stopwatches(show).map(|(_, name)| name).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn outputs(show: &Show) -> impl Iterator<Item = (&String, &String)> {
+    show.outputs.iter().map(|output| (&output.id, &output.name))
+}
+
+fn devices(show: &Show) -> impl Iterator<Item = (&String, &String)> {
+    show.devices.iter().map(|device| (&device.id, &device.name))
+}
+
+fn stopwatches(show: &Show) -> impl Iterator<Item = (&String, &String)> {
+    show.stopwatches.iter().map(|watch| (&watch.id, &watch.name))
+}
+
+/// One of the values of `all`, read or set.
+fn choice<T: Copy + PartialEq>(slot: &mut T, all: Words<T>, to: Option<&Given>) -> Option<Given> {
+    if let Some(to) = to {
+        let Given::Word(to) = to else { return None };
+        *slot = all.iter().find(|(word, _)| word == to)?.1;
+    }
+    let now = all.iter().find(|(_, value)| value == slot);
+    Some(now.map_or(Given::Unset, |(word, _)| Given::Word(word)))
+}
+
+/// Adds `those` to `list` (what is in it already stays once) or takes them out; `None` if none of them is in it.
+fn among<T: Clone>(list: &mut Vec<T>, those: &[T], add: bool, same: impl Fn(&T, &T) -> bool) -> Option<()> {
+    if add {
+        for one in those {
+            if !list.iter().any(|other| same(one, other)) {
+                list.push(one.clone());
+            }
+        }
+        return Some(());
+    }
+    let before = list.len();
+    list.retain(|one| !those.iter().any(|other| same(one, other)));
+    (list.len() < before).then_some(())
+}
+
+/// To the microsecond: steps of 0.1 add up to what they look like.
+fn tidy(number: f64) -> f64 {
+    (number * 1e6).round() / 1e6
+}
+
+/// A number, read or set; `scale`: how much of what is typed one of what is kept is.
+fn amount(slot: &mut f64, (min, max): (f64, f64), scale: f64, to: Option<&Given>) -> Option<Given> {
+    let now = tidy(*slot * scale);
+    let new = match to {
+        None => return Some(Given::Number(now)),
+        Some(Given::Number(value)) => *value,
+        Some(Given::Step(step)) => tidy(now + step),
+        Some(_) => return None,
+    };
+    let new = new.clamp(min, max);
+    *slot = if scale == 1.0 { new } else { tidy(new / scale) };
+    Some(Given::Number(new))
+}
+
+/// Seconds, not below 0.
+fn time(slot: &mut f64, to: Option<&Given>) -> Option<Given> {
+    amount(slot, (0.0, MAX_SECS), 1.0, to)
+}
+
+/// A number of a field that has a [`Field::range`].
+fn ranged(slot: &mut f64, field: Field, to: Option<&Given>) -> Option<Given> {
+    let scale = match field {
+        Field::Pan => 100.0,
+        // Kept in milliseconds.
+        Field::Crossfade => 0.001,
+        _ => 1.0,
+    };
+    amount(slot, field.range()?, scale, to)
+}
+
+/// A level: at the show's minimum and below it silence, from which a step starts at the minimum.
+fn level(slot: &mut f64, limits: LevelLimits, to: Option<&Given>) -> Option<Given> {
+    let new = match to {
+        None => None,
+        Some(Given::Number(db)) => Some(*db),
+        Some(Given::Step(step)) => Some(tidy(slot.max(limits.min_db) + step)),
+        Some(_) => return None,
+    };
+    if let Some(new) = new {
+        *slot = if new <= limits.min_db { SILENCE_DB } else { new.min(limits.max_db) };
+    }
+    Some(Given::Number(if *slot <= limits.min_db { f64::NEG_INFINITY } else { *slot }))
+}
+
+/// A number that may be missing, then typed `none`; `read` reads or sets one that is there. A step starts from `from`
+/// where it is missing, if there is something to go from.
+fn maybe(
+    slot: &mut Option<f64>,
+    from: Option<f64>,
+    to: Option<&Given>,
+    read: impl Fn(&mut f64, Option<&Given>) -> Option<Given>,
+) -> Option<Given> {
+    let mut value = match to {
+        None => *slot,
+        Some(Given::Word("none")) => None,
+        Some(Given::Step(_)) => Some(slot.or(from)?),
+        Some(_) => Some(slot.unwrap_or_default()),
+    };
+    let given = match &mut value {
+        None => Given::Word("none"),
+        Some(value) => read(value, to)?,
+    };
+    *slot = value;
+    Some(given)
+}
+
+/// Seconds that may be missing.
+fn maybe_time(slot: &mut Option<f64>, to: Option<&Given>) -> Option<Given> {
+    maybe(slot, None, to, time)
+}
+
+/// A text, `none` where it is empty.
+fn text(slot: &mut String, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Word("none")) => slot.clear(),
+        Some(Given::Text(to)) => slot.clone_from(to),
+        Some(_) => return None,
+    }
+    Some(if slot.is_empty() { Given::Word("none") } else { Given::Text(slot.clone()) })
+}
+
+/// Whether two times in a file are the same, to the millisecond.
+fn same_time(one: f64, other: f64) -> bool {
+    (one - other).abs() < 0.000_6
+}
+
+/// A time in a file to the millisecond, as marks are kept.
+fn millis(secs: &f64) -> f64 {
+    (secs * 1000.0).round() / 1000.0
+}
+
+/// How often, read or set: `None` is forever, `Some(0)` off.
+fn times(now: Option<u32>, to: Option<&Given>) -> Option<(Option<u32>, Given)> {
+    let times = match to {
+        None => now,
+        Some(Given::Word("off")) => Some(0),
+        Some(Given::Word("forever")) => None,
+        Some(Given::Number(times)) => Some(*times as u32),
+        Some(_) => return None,
+    };
+    Some(match times {
+        None => (None, Given::Word("forever")),
+        Some(0 | 1) => (Some(0), Given::Word("off")),
+        Some(times) => (Some(times), Given::Number(f64::from(times))),
+    })
+}
+
+/// The id of one of `all` (id and name), or `none`.
+fn named<'a>(
+    slot: &mut Option<String>,
+    all: impl Iterator<Item = (&'a String, &'a String)>,
+    to: Option<&Given>,
+) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Word("none")) => *slot = None,
+        Some(Given::Named { id, .. }) => *slot = Some(id.clone()),
+        Some(_) => return None,
+    }
+    Some(slot.as_ref().map_or(Given::Word("none"), |id| known(id, all)))
+}
+
+/// `id` with its name in `all`, itself where it has none.
+fn known<'a>(id: &str, mut all: impl Iterator<Item = (&'a String, &'a String)>) -> Given {
+    let name = all.find(|(other, _)| *other == id).map_or(id, |(_, name)| name);
+    Given::Named { id: id.to_owned(), name: name.to_owned() }
+}
+
+/// Whether a cue of this kind can start the next one at `given`: as the inspector offers it.
+fn follows_at(kind: &CueKind, given: &Given) -> bool {
+    match given {
+        Given::Word("start") | Given::By("start", _) => true,
+        Given::Word("fade-in") => matches!(kind, CueKind::Sound(_) | CueKind::Playlist(_)),
+        Given::Word("fade-out") => matches!(kind, CueKind::Sound(_)),
+        Given::Word("loop-exit") => matches!(kind, CueKind::ExitLoop(_)),
+        Given::By("end", secs) if *secs < 0.0 && matches!(kind, CueKind::Group(_)) => false,
+        Given::Word("end") | Given::By("end", _) => matches!(
+            kind,
+            CueKind::Sound(_)
+                | CueKind::Playlist(_)
+                | CueKind::Group(_)
+                | CueKind::Wait(_)
+                | CueKind::Volume(_)
+                | CueKind::Pan(_)
+                | CueKind::Rate(_)
+                | CueKind::Reset(_)
+        ),
+        _ => false,
+    }
+}
+
+fn follow(advance: &mut Advance, kind: &CueKind, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Word("off")) => advance.start_next = false,
+        // When it was last; at the start where this cue cannot then.
+        Some(Given::Word("on")) => {
+            if !follows_at(kind, &follow_at(advance.at)) {
+                advance.at = AdvanceAt::Start;
+            }
+            advance.start_next = true;
+        }
+        Some(to) => {
+            if !follows_at(kind, to) {
+                return None;
+            }
+            *advance = Advance::new(match (to, advance.at) {
+                (Given::Word("fade-in"), _) => AdvanceAt::AfterFadeIn,
+                (Given::Word("fade-out"), _) => AdvanceAt::BeforeFadeOut,
+                // Keeps the cue whose loop it waits for.
+                (Given::Word("loop-exit"), at @ AdvanceAt::LoopExit { .. }) => at,
+                (Given::Word("loop-exit"), _) => AdvanceAt::LoopExit { of: None },
+                (Given::By("start", secs), _) if *secs > 0.0 => AdvanceAt::After { secs: *secs },
+                (Given::Word("start") | Given::By("start", _), _) => AdvanceAt::Start,
+                (Given::By("end", secs), _) if *secs < 0.0 => AdvanceAt::BeforeEnd { secs: -secs },
+                (Given::By("end", secs), _) if *secs > 0.0 => AdvanceAt::AfterEnd { secs: *secs },
+                _ => AdvanceAt::End,
+            });
+        }
+    }
+    Some(if advance.start_next { follow_at(advance.at) } else { Given::Word("off") })
+}
+
+/// When the next cue starts, as it is typed.
+fn follow_at(at: AdvanceAt) -> Given {
+    match at {
+        AdvanceAt::Start => Given::Word("start"),
+        AdvanceAt::After { secs } => Given::By("start", secs),
+        AdvanceAt::AfterFadeIn => Given::Word("fade-in"),
+        AdvanceAt::End => Given::Word("end"),
+        AdvanceAt::BeforeFadeOut => Given::Word("fade-out"),
+        AdvanceAt::BeforeEnd { secs } => Given::By("end", -secs),
+        AdvanceAt::AfterEnd { secs } => Given::By("end", secs),
+        AdvanceAt::LoopExit { .. } => Given::Word("loop-exit"),
+    }
+}
+
+/// `note 1 60`, `cc 1 7` or `program 1 5`: the channel from 1, then the number.
+pub(super) fn midi_trigger(text: &str) -> Option<MidiTrigger> {
+    let words = tokens(text);
+    let [kind, channel, number] = &words[..] else { return None };
+    let channel = channel.text.parse::<u8>().ok().filter(|channel| (1..=16).contains(channel))? - 1;
+    let number = number.text.parse::<u8>().ok().filter(|number| *number <= 127)?;
+    Some(match kind.text.to_lowercase().as_str() {
+        "note" => MidiTrigger::Note { channel, note: number },
+        "cc" => MidiTrigger::Cc { channel, controller: number },
+        "program" => MidiTrigger::Program { channel, program: number },
+        _ => return None,
+    })
+}
+
+fn trigger(slot: &mut Option<MidiTrigger>, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Word("none")) => *slot = None,
+        Some(Given::Text(to)) => *slot = Some(midi_trigger(to)?),
+        Some(_) => return None,
+    }
+    let (word, channel, number) = match *slot {
+        None => return Some(Given::Word("none")),
+        Some(MidiTrigger::Note { channel, note }) => ("note", channel, note),
+        Some(MidiTrigger::Cc { channel, controller }) => ("cc", channel, controller),
+        Some(MidiTrigger::Program { channel, program }) => ("program", channel, program),
+    };
+    Some(Given::Text(format!("{word} {} {number}", u16::from(channel) + 1)))
+}
+
+/// Whether a control cue of type `kind` can act on `cue`.
+fn can_act_on(kind: ControlKind, cue: &Cue) -> bool {
+    match kind {
+        ControlKind::StartStop | ControlKind::Pause => !cue.is_scene(),
+        ControlKind::ExitLoop => matches!(cue.kind, CueKind::Sound(_) | CueKind::Group(_)),
+        _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
+    }
+}
+
+/// What a control cue acts on. `on_board`: the cue is a soundboard button's own, where none comes before it.
+fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Option<Given> {
+    let itself = cue.id;
+    if let CueKind::GoTo(go) = &mut cue.kind {
+        match to {
+            None => {}
+            Some(Given::Word("none")) => go.target = None,
+            Some(Given::Cues(cues)) => {
+                let [one] = cues[..] else { return None };
+                let listed = show.cues.iter().any(|other| other.id == one && !other.is_scene());
+                go.target = (listed && one != itself).then_some(one);
+                go.target?;
+            }
+            Some(_) => return None,
+        }
+        return Some(go.target.map_or(Given::Word("none"), |cue| Given::Cues(vec![cue])));
+    }
+    let kind = cue.kind.control_kind()?;
+    // It cannot start whatever runs.
+    let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
+    let targets = cue.kind.targets_mut()?;
+    let acts_on = |id: &CueId| *id != itself && show.cue(*id).is_some_and(|other| can_act_on(kind, other));
+    match to {
+        None => {}
+        Some(Given::Word("none")) => *targets = Targets::Cues(Vec::new()),
+        Some(Given::Word("previous")) if !on_board => {
+            *targets = Targets::Previous(PreviousKeyword::Previous);
+        }
+        Some(Given::Word("all")) if !starts => *targets = Targets::All(AllKeyword::All),
+        Some(Given::Named { id, .. }) if !starts => *targets = Targets::Output { output: id.clone() },
+        Some(Given::Cues(cues)) if cues.iter().all(acts_on) => *targets = Targets::Cues(cues.clone()),
+        Some(Given::Among { add, those }) => {
+            let (Targets::Cues(now), Given::Cues(cues)) = (&mut *targets, &**those) else { return None };
+            if *add && !cues.iter().all(acts_on) {
+                return None;
+            }
+            among(now, cues, *add, |one, other| one == other)?;
+        }
+        Some(_) => return None,
+    }
+    Some(match targets {
+        Targets::Previous(_) => Given::Word("previous"),
+        Targets::All(_) => Given::Word("all"),
+        Targets::Cues(cues) if cues.is_empty() => Given::Word("none"),
+        Targets::Cues(cues) => Given::Cues(cues.clone()),
+        Targets::Output { output } => known(output, outputs(show)),
+    })
+}
+
+fn action(kind: &mut CueKind, to: Option<&Given>) -> Option<Given> {
+    match kind {
+        CueKind::Volume(c) => {
+            let mut action = c.action;
+            let given = choice(&mut action, FADES, to)?;
+            c.set_action(action);
+            Some(given)
+        }
+        CueKind::Pan(c) => {
+            let mut relative = c.relative;
+            let given = choice(&mut relative, STEPS, to)?;
+            c.set_relative(relative);
+            Some(given)
+        }
+        CueKind::Rate(c) => {
+            let mut relative = c.relative;
+            let given = choice(&mut relative, STEPS, to)?;
+            c.set_relative(relative);
+            Some(given)
+        }
+        CueKind::StartStop(c) => {
+            let given = choice(&mut c.action, STARTS, to)?;
+            if to.is_some()
+                && c.action == StartStopAction::Start
+                && matches!(c.targets, Targets::All(_) | Targets::Output { .. })
+            {
+                c.targets = Targets::Previous(PreviousKeyword::Previous);
+            }
+            Some(given)
+        }
+        CueKind::Pause(c) => choice(&mut c.action, PAUSES, to),
+        CueKind::Stopwatch(c) => choice(&mut c.action, WATCHES, to),
+        CueKind::GoTo(c) => choice(&mut c.start, GO_TOS, to),
+        _ => None,
+    }
+}
+
+/// Where a position cue goes.
+fn jump(place: &mut PositionTo, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Jump(leap)) => *place = position(*leap)?,
+        Some(_) => return None,
+    }
+    Some(Given::Jump(match *place {
+        PositionTo::Absolute { secs } => Leap::To(secs),
+        PositionTo::Relative { secs } => Leap::By(secs),
+        PositionTo::Mark { index } => Leap::Mark(index),
+        PositionTo::NextMark => Leap::NextMark,
+        PositionTo::PreviousMark => Leap::PreviousMark,
+    }))
+}
+
+/// `leap` as a position; `None` for what only a cue that plays can do.
+pub(super) fn position(leap: Leap) -> Option<PositionTo> {
+    Some(match leap {
+        Leap::To(secs) => PositionTo::Absolute { secs },
+        Leap::By(secs) => PositionTo::Relative { secs },
+        Leap::Mark(index) => PositionTo::Mark { index },
+        Leap::NextMark => PositionTo::NextMark,
+        Leap::PreviousMark => PositionTo::PreviousMark,
+        Leap::End | Leap::NextItem => return None,
+    })
+}
+
+fn osc_message(text: &str) -> Option<OscMessage> {
+    let (address, args) = osc::decode_text(text.as_bytes()).pop()?;
+    let args = args.into_iter().filter_map(|arg| match arg {
+        OscType::Int(int) => Some(OscArg::Int(int)),
+        OscType::Float(float) => Some(OscArg::Float(float)),
+        OscType::String(text) => Some(OscArg::String(text)),
+        _ => None,
+    });
+    Some(OscMessage { address, args: args.collect() })
+}
+
+fn osc_text(message: &OscMessage) -> String {
+    let arg = |arg: &OscArg| match arg {
+        OscArg::Int(int) => int.to_string(),
+        // Always with a point, by which it is read as a float again.
+        OscArg::Float(float) => format!("{float:?}"),
+        OscArg::String(text) => format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")),
+    };
+    std::iter::once(message.address.clone()).chain(message.args.iter().map(arg)).collect::<Vec<_>>().join(" ")
+}
+
+/// `note 1 60 127`, `noteoff 1 60`, `cc 1 7 100`, `program 1 5` (channels from 1) and `msc go 12.5`, after which a cue
+/// list and the receiver's device number can follow.
+fn midi_message(text: &str) -> Option<MidiMessage> {
+    let words = tokens(text);
+    let (kind, rest) = words.split_first()?;
+    let byte = |word: &Token| word.text.parse::<u8>().ok().filter(|byte| *byte <= 127);
+    let kind = kind.text.to_lowercase();
+    if kind == "msc" {
+        let (command, rest) = rest.split_first()?;
+        let command = MSC.iter().find(|(word, _)| command.text.eq_ignore_ascii_case(word))?.1;
+        let text = |at: usize| rest.get(at).map(|word| word.text.clone()).unwrap_or_default();
+        let device = rest.get(2).map_or(Some(127), byte)?;
+        let number = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
+        let (cue, list) = (text(0), text(1));
+        let fits = rest.len() <= 3 && number(&cue) && number(&list);
+        return fits.then_some(MidiMessage::Msc { device, command, cue, list });
+    }
+    let bytes: Vec<u8> = rest.iter().map(byte).collect::<Option<_>>()?;
+    let (channel, values) = bytes.split_first()?;
+    let channel = channel.checked_sub(1).filter(|channel| *channel < 16)?;
+    Some(match (kind.as_str(), values) {
+        ("note", &[note]) => MidiMessage::NoteOn { channel, note, velocity: 127 },
+        ("note", &[note, velocity]) if velocity > 0 => MidiMessage::NoteOn { channel, note, velocity },
+        ("noteoff", &[note]) => MidiMessage::NoteOff { channel, note },
+        ("cc", &[controller, value]) => MidiMessage::ControlChange { channel, controller, value },
+        ("program", &[program]) => MidiMessage::ProgramChange { channel, program },
+        _ => return None,
+    })
+}
+
+fn midi_text(message: &MidiMessage) -> String {
+    match message {
+        MidiMessage::NoteOn { channel, note, velocity } => format!("note {} {note} {velocity}", channel + 1),
+        MidiMessage::NoteOff { channel, note } => format!("noteoff {} {note}", channel + 1),
+        MidiMessage::ControlChange { channel, controller, value } => {
+            format!("cc {} {controller} {value}", channel + 1)
+        }
+        MidiMessage::ProgramChange { channel, program } => format!("program {} {program}", channel + 1),
+        MidiMessage::Msc { device, command, cue, list } => {
+            let command = MSC.iter().find(|(_, other)| other == command).map_or("go", |(word, _)| word);
+            format!("msc {command} \"{cue}\" \"{list}\" {device}")
+        }
+    }
+}
+
+/// The messages of an OSC or MIDI cue, read or set.
+fn sent<T: Clone + PartialEq>(
+    slot: &mut Vec<T>,
+    to: Option<&Given>,
+    read: impl Fn(&str) -> Option<T>,
+    text: impl Fn(&T) -> String,
+) -> Option<Given> {
+    let all = |texts: &[String]| texts.iter().map(|text| read(text)).collect::<Option<Vec<T>>>();
+    match to {
+        None => {}
+        Some(Given::Word("none")) => slot.clear(),
+        Some(Given::Texts(to)) => *slot = all(to)?,
+        Some(Given::Among { add, those }) => {
+            let Given::Texts(those) = &**those else { return None };
+            let those = all(those)?;
+            if *add {
+                // One may be sent twice.
+                slot.extend(those);
+            } else {
+                among(slot, &those, false, |one, other| one == other)?;
+            }
+        }
+        Some(_) => return None,
+    }
+    Some(if slot.is_empty() { Given::Word("none") } else { Given::Texts(slot.iter().map(text).collect()) })
+}
+
+/// How an exit-loop cue leaves a loop, or a second trigger that does.
+fn exit_of(cue: &mut Cue) -> Option<&mut ExitLoop> {
+    match (&mut cue.kind, &mut cue.second_trigger) {
+        (CueKind::ExitLoop(c), _) => Some(&mut c.exit),
+        (CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_), SecondTrigger::ExitLoop { exit }) => {
+            Some(exit)
+        }
+        _ => None,
+    }
+}
+
+fn second_trigger(cue: &mut Cue, to: Option<&Given>) -> Option<Given> {
+    let exits = |trigger| matches!(trigger, SecondTrigger::ExitLoop { .. });
+    match to {
+        None => {}
+        // Keeps how it leaves the loop.
+        Some(Given::Word("exit-loop")) if exits(cue.second_trigger) => {}
+        Some(Given::Word("exit-loop")) => {
+            cue.second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
+        }
+        Some(Given::Word("next-item")) if !matches!(cue.kind, CueKind::Playlist(_)) => return None,
+        to => {
+            choice(&mut cue.second_trigger, SECOND, to)?;
+        }
+    }
+    if exits(cue.second_trigger) {
+        return Some(Given::Word("exit-loop"));
+    }
+    choice(&mut cue.second_trigger, SECOND, None)
+}
+
+/// What the cue does to the others, read or set; as long as nothing differs from the show's it goes on following them.
+fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Option<Given> {
+    let mut others = cue.others.unwrap_or(show.others);
+    let given = match (field, to) {
+        (Field::Others, Some(Given::Word("default"))) => {
+            cue.others = None;
+            return Some(Given::Word("default"));
+        }
+        (Field::Others, None) if cue.others.is_none() => return Some(Given::Word("default")),
+        (Field::Others, to) => {
+            let given = choice(&mut others.effect, OTHERS, to)?;
+            // Said by name it is the cue's own, also where the show's is the same.
+            cue.others = Some(others);
+            return Some(given);
+        }
+        (Field::OthersFade, to) => ranged(&mut others.fade, field, to),
+        (Field::OthersReduction, to) => ranged(&mut others.duck_db, field, to),
+        (_, to) => choice(&mut others.scope, SCOPES, to),
+    }?;
+    if cue.others.is_some() || others != show.others {
+        cue.others = Some(others);
+    }
+    Some(given)
+}
+
+fn sounds(cue: &Cue) -> bool {
+    matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+}
+
+/// Whether a group has `field` through the cues in it that sound.
+fn is_of_sounds(field: Field) -> bool {
+    use Field as F;
+    matches!(field, F::Volume | F::Pan | F::Rate | F::Transpose | F::FadeIn | F::FadeOut | F::Normalized)
+}
+
+/// Reads `field` of `cue`, or sets it to `to` and reads it then. `None`: the cue has no such property, or it cannot be
+/// that (the cue may be changed in part then).
+fn access(field: Field, cue: &mut Cue, show: &Show, to: Option<&Given>) -> Option<Given> {
+    use Field as F;
+    let of_scenes = matches!(field, F::Title | F::Notes | F::Script | F::Color | F::Flag | F::FlagNote);
+    if cue.is_scene() && !of_scenes {
+        return None;
+    }
+    let listed = show.index_of(cue.id).is_some();
+    let root = listed || show.is_root(cue.id);
+    let on_board = root && !listed;
+    // A button starts no next cue.
+    let has = match field {
+        F::Follow => !on_board,
+        F::Repeat => listed,
+        F::Hotkey | F::Midi => root,
+        F::ReleaseTrigger => root && sounds(cue),
+        F::SecondTrigger
+        | F::KeepLoaded
+        | F::Others
+        | F::OthersFade
+        | F::OthersReduction
+        | F::OthersScope => sounds(cue),
+        _ => true,
+    };
+    if !has {
+        return None;
+    }
+    match field {
+        F::Title => text(&mut cue.title, to),
+        F::Number => text(&mut cue.number, to),
+        F::Notes => text(&mut cue.notes, to),
+        F::Script => text(&mut cue.script_ref, to),
+        F::Color => {
+            match to {
+                None => {}
+                Some(Given::Word("none")) => cue.color = None,
+                Some(Given::Text(to)) => cue.color = Some(to.clone()),
+                Some(_) => return None,
+            }
+            Some(cue.color.clone().map_or(Given::Word("none"), Given::Text))
+        }
+        F::Flag => {
+            let mut on = cue.flag.is_some();
+            let given = choice(&mut on, ON_OFF, to)?;
+            // Keeps the note it has.
+            let note = cue.flag.take().unwrap_or_default();
+            cue.flag = on.then_some(note);
+            Some(given)
+        }
+        F::FlagNote => {
+            let mut note = cue.flag.clone().unwrap_or_default();
+            let given = text(&mut note, to)?;
+            // Taking a note away puts no flag up.
+            if !note.is_empty() || cue.flag.is_some() {
+                cue.flag = Some(note);
+            }
+            Some(given)
+        }
+        F::Armed => {
+            let mut armed = !cue.disarmed;
+            let given = choice(&mut armed, ON_OFF, to)?;
+            cue.disarmed = !armed;
+            Some(given)
+        }
+        F::PreWait => time(&mut cue.pre_wait, to),
+        F::Follow => follow(&mut cue.advance, &cue.kind, to),
+        F::Repeat => {
+            let now = match cue.passes {
+                Repeat::Off => Some(0),
+                Repeat::Times(times) => Some(times),
+                Repeat::Forever => None,
+            };
+            let (times, given) = times(now, to)?;
+            cue.passes = match times {
+                None => Repeat::Forever,
+                Some(0 | 1) => Repeat::Off,
+                Some(times) => Repeat::Times(times),
+            };
+            Some(given)
+        }
+        F::Hotkey => {
+            if let Some(to) = to {
+                let Given::Word("none") = to else { return None };
+                cue.hotkey = None;
+            }
+            let Some(chord) = &cue.hotkey else { return Some(Given::Word("none")) };
+            let name = if chord.label.is_empty() { &chord.code } else { &chord.label };
+            Some(Given::Text(name.clone()))
+        }
+        F::Midi => trigger(&mut cue.midi_trigger, to),
+        F::SecondTrigger => second_trigger(cue, to),
+        F::ReleaseTrigger => choice(&mut cue.release_trigger, ON_OFF, to),
+        F::KeepLoaded => choice(&mut cue.keep_loaded, ON_OFF, to),
+        F::Others | F::OthersFade | F::OthersReduction | F::OthersScope => others(cue, field, show, to),
+        F::Targets => target(cue, on_board, show, to),
+        F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
+        F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),
+        F::ExitStop => choice(&mut exit_of(cue)?.stop, ON_OFF, to),
+        _ => match &mut cue.kind {
+            CueKind::Sound(sound) => of_sound(field, sound, show, to),
+            CueKind::Playlist(playlist) => of_playlist(field, playlist, show, to),
+            CueKind::Group(group) if is_of_sounds(field) => {
+                let inside = group.cues.iter_mut().filter(|cue| sounds(cue));
+                // Collected: each takes it, also after one that differs.
+                shared(inside.map(|cue| access(field, cue, show, to)).collect::<Vec<_>>())
+            }
+            kind => of_control(field, kind, show, to),
+        },
+    }
+}
+
+/// The output `slot`, read or set.
+fn output(slot: &mut String, show: &Show, to: Option<&Given>) -> Option<Given> {
+    if let Some(to) = to {
+        let Given::Named { id, .. } = to else { return None };
+        slot.clone_from(id);
+    }
+    Some(known(slot, outputs(show)))
+}
+
+/// [`access`] to what only a sound cue has.
+fn of_sound(field: Field, sound: &mut SoundCue, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match field {
+        Field::Volume => level(&mut sound.volume_db, show.level_limits, to),
+        Field::Pan => ranged(&mut sound.pan, field, to),
+        Field::Rate => ranged(&mut sound.speed.rate, field, to),
+        Field::Transpose => ranged(&mut sound.speed.transpose, field, to),
+        Field::FadeIn => time(&mut sound.fade_in, to),
+        Field::FadeOut => time(&mut sound.fade_out, to),
+        Field::Output => output(&mut sound.output, show, to),
+        Field::StartPoint => time(&mut sound.start, zero_for_none(to)),
+        Field::EndPoint => maybe_time(&mut sound.end, to),
+        Field::Loop => {
+            let now = match sound.loop_mode {
+                LoopMode::Off => Some(0),
+                LoopMode::Times(times) => Some(times),
+                LoopMode::Forever => None,
+            };
+            let (times, given) = times(now, to)?;
+            sound.loop_mode = match times {
+                None => LoopMode::Forever,
+                Some(0 | 1) => LoopMode::Off,
+                Some(times) => LoopMode::Times(times),
+            };
+            Some(given)
+        }
+        Field::LoopGap => amount(&mut sound.loop_delay, (-MAX_SECS, MAX_SECS), 1.0, to),
+        Field::Vamps => {
+            let vamps = |ranges: &[(f64, f64)]| -> Vec<Vamp> {
+                ranges.iter().map(|&(start, end)| Vamp { start, end }).collect()
+            };
+            match to {
+                None => {}
+                Some(Given::Word("none")) => sound.vamps.clear(),
+                Some(Given::Ranges(to)) => sound.vamps = vamps(to),
+                Some(Given::Among { add, those }) => {
+                    let Given::Ranges(those) = &**those else { return None };
+                    let same = |a: &Vamp, b: &Vamp| same_time(a.start, b.start) && same_time(a.end, b.end);
+                    among(&mut sound.vamps, &vamps(those), *add, same)?;
+                }
+                Some(_) => return None,
+            }
+            if to.is_some() {
+                sound.vamps.sort_by(|a, b| a.start.total_cmp(&b.start));
+            }
+            let ranges: Vec<_> = sound.vamps.iter().map(|vamp| (vamp.start, vamp.end)).collect();
+            Some(if ranges.is_empty() { Given::Word("none") } else { Given::Ranges(ranges) })
+        }
+        Field::Marks => {
+            match to {
+                None => {}
+                Some(Given::Word("none")) => sound.marks.clear(),
+                Some(Given::Times(to)) => sound.marks = to.iter().map(millis).collect(),
+                Some(Given::Among { add, those }) => {
+                    let Given::Times(those) = &**those else { return None };
+                    let those: Vec<f64> = those.iter().map(millis).collect();
+                    among(&mut sound.marks, &those, *add, |one, other| same_time(*one, *other))?;
+                }
+                Some(_) => return None,
+            }
+            if to.is_some() {
+                sound.marks.sort_by(f64::total_cmp);
+                sound.marks.dedup();
+            }
+            let marks = sound.marks.clone();
+            Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
+        }
+        Field::EndFade => choice(&mut sound.end_fade, ON_OFF, to),
+        Field::Curve => choice(&mut sound.curve, CURVES, to),
+        Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
+        Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
+        _ => None,
+    }
+}
+
+/// `to`, `none` being 0: the start of the file, the playlist's level.
+fn zero_for_none(to: Option<&Given>) -> Option<&Given> {
+    if to == Some(&Given::Word("none")) { Some(&Given::Number(0.0)) } else { to }
+}
+
+/// [`access`] to what only a playlist has.
+fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option<&Given>) -> Option<Given> {
+    match field {
+        Field::Volume => level(&mut playlist.volume_db, show.level_limits, to),
+        Field::Pan => ranged(&mut playlist.pan, field, to),
+        Field::Rate => ranged(&mut playlist.speed.rate, field, to),
+        Field::Transpose => ranged(&mut playlist.speed.transpose, field, to),
+        Field::FadeIn => time(&mut playlist.fade_in, to),
+        Field::FadeOut => time(&mut playlist.fade_out, to),
+        Field::Output => output(&mut playlist.output, show, to),
+        Field::Loop => choice(&mut playlist.repeat, PLAYLIST_LOOPS, to),
+        Field::Curve => choice(&mut playlist.curve, CURVES, to),
+        Field::PreservePitch => choice(&mut playlist.speed.preserve_pitch, ON_OFF, to),
+        Field::Normalized => normalized(playlist.items.iter_mut().map(|item| &mut item.normalize_db), to),
+        Field::Gap => time(&mut playlist.gap, to),
+        Field::Shuffle => choice(&mut playlist.shuffle, SHUFFLES, to),
+        _ => None,
+    }
+}
+
+/// How much louder or quieter than its playlist an item can be, dB, as the inspector offers it.
+pub(super) const ITEM_GAINS: (f64, f64) = (-60.0, 24.0);
+
+/// Reads what an item of `playlist` has of its own, or sets it to `to` and reads it then; `none`: as the playlist has it.
+fn of_item(
+    field: Field,
+    item: &mut PlaylistItem,
+    playlist: &PlaylistCue,
+    to: Option<&Given>,
+) -> Option<Given> {
+    let own = &mut item.overrides;
+    let speed = &playlist.speed;
+    let number = |slot: &mut f64, to: Option<&Given>| ranged(slot, field, to);
+    match field {
+        Field::Volume => amount(&mut own.gain_db, ITEM_GAINS, 1.0, zero_for_none(to)),
+        Field::Pan => maybe(&mut own.pan, Some(playlist.pan), to, number),
+        Field::Rate => maybe(&mut own.rate, Some(speed.rate), to, number),
+        Field::Transpose => maybe(&mut own.transpose, Some(speed.transpose), to, number),
+        Field::PreservePitch => {
+            match to {
+                None => {}
+                Some(Given::Word("none")) => own.preserve_pitch = None,
+                to => {
+                    let mut on = speed.preserve_pitch;
+                    choice(&mut on, ON_OFF, to)?;
+                    own.preserve_pitch = Some(on);
+                }
+            }
+            Some(own.preserve_pitch.map_or(Given::Word("none"), on_off))
+        }
+        Field::FadeIn => maybe(&mut own.fade_in, Some(playlist.fade_in), to, time),
+        Field::FadeOut => maybe(&mut own.fade_out, Some(playlist.fade_out), to, time),
+        Field::StartPoint => time(&mut own.start, zero_for_none(to)),
+        Field::EndPoint => maybe_time(&mut own.end, to),
+        _ => None,
+    }
+}
+
+/// Whether all files are normalized, or takes it away. `on` only says that it can be: the offsets come from the files'
+/// measurements, so it is the session that puts them in.
+fn normalized<'a>(offsets: impl Iterator<Item = &'a mut Option<f64>>, to: Option<&Given>) -> Option<Given> {
+    if !matches!(to, None | Some(Given::Word("on" | "off"))) {
+        return None;
+    }
+    let each = offsets.map(|offset| {
+        if to == Some(&Given::Word("off")) {
+            *offset = None;
+        }
+        Some(on_off(offset.is_some()))
+    });
+    let now = shared(each.collect::<Vec<_>>()).unwrap_or(Given::Word("off"));
+    Some(to.cloned().unwrap_or(now))
+}
+
+/// [`access`] to what the other types have.
+fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>) -> Option<Given> {
+    use Field as F;
+    match (field, &mut *kind) {
+        // A cue that goes by a step: `by` is that step, a value makes it one that goes there.
+        (F::Volume, CueKind::Volume(c)) if by_step(c.action == VolumeAction::FadeBy, to) => {
+            let mut step = c.volume_db.unwrap_or(0.0);
+            let given = own_step(&mut step, (-STEP_DB, STEP_DB), 1.0, to)?;
+            c.volume_db = Some(step);
+            Some(given)
+        }
+        (F::Pan, CueKind::Pan(c)) if by_step(c.relative, to) => {
+            own_step(&mut c.pan, field.range()?, 100.0, to)
+        }
+        (F::Rate, CueKind::Rate(c)) if by_step(c.relative, to) => {
+            own_maybe_step(&mut c.rate, (-RATE_STEP_MAX, RATE_STEP_MAX), to)
+        }
+        (F::Transpose, CueKind::Rate(c)) if by_step(c.relative, to) => {
+            own_maybe_step(&mut c.transpose, field.range()?, to)
+        }
+        (F::Volume, CueKind::Volume(c)) => {
+            // It has a level only where it fades to one, and no step starts from nothing.
+            let now = c.volume_db.filter(|_| c.action == VolumeAction::FadeTo);
+            let mut db = match (to, now) {
+                (_, Some(db)) => db,
+                (None, None) => return Some(Given::Unset),
+                (Some(Given::Step(_)), None) => return None,
+                (Some(_), None) => 0.0,
+            };
+            let given = level(&mut db, show.level_limits, to)?;
+            if to.is_some() {
+                (c.action, c.volume_db) = (VolumeAction::FadeTo, Some(db));
+            }
+            Some(given)
+        }
+        (F::Pan, CueKind::Pan(c)) => {
+            c.set_relative(false);
+            ranged(&mut c.pan, field, to)
+        }
+        (F::Rate, CueKind::Rate(c)) => {
+            c.set_relative(false);
+            left_alone(&mut c.rate, field, to)
+        }
+        (F::Transpose, CueKind::Rate(c)) => {
+            c.set_relative(false);
+            left_alone(&mut c.transpose, field, to)
+        }
+        (F::StartPoint, CueKind::StartStop(c)) if c.action == StartStopAction::Start => {
+            maybe_time(&mut c.from, to)
+        }
+        (F::Curve, CueKind::Volume(c)) => choice(&mut c.curve, CURVES, to),
+        (F::Curve, CueKind::Pan(c)) => choice(&mut c.curve, PAN_CURVES, to),
+        (F::Curve, CueKind::Rate(c)) => choice(&mut c.curve, PAN_CURVES, to),
+        (F::Duration, CueKind::Volume(c)) => maybe_time(&mut c.duration, to),
+        (F::Duration, CueKind::Pan(c)) => time(&mut c.duration, to),
+        (F::Duration, CueKind::Rate(c)) => time(&mut c.duration, to),
+        (F::Duration, CueKind::Reset(c)) => time(&mut c.duration, to),
+        (F::Duration, CueKind::Wait(c)) => time(&mut c.duration, to),
+        (F::Jump, CueKind::Position(c)) => jump(&mut c.to, to),
+        (F::Crossfade, CueKind::Position(c)) => ranged(&mut c.crossfade_ms, field, to),
+        (F::Stopwatch, CueKind::Stopwatch(c)) => named(&mut c.watch, stopwatches(show), to),
+        (F::Device, CueKind::Osc(c)) => named(&mut c.device, devices(show), to),
+        (F::Messages, CueKind::Osc(c)) => sent(&mut c.messages, to, osc_message, osc_text),
+        (F::Messages, CueKind::Midi(c)) => sent(&mut c.messages, to, midi_message, midi_text),
+        (F::GroupMode, CueKind::Group(g)) => choice(&mut g.mode, MODES, to),
+        (F::Action, kind) => action(kind, to),
+        (F::Type, kind) => {
+            let mut now = kind.control_kind()?;
+            let before = now;
+            let given = choice(&mut now, TYPES, to)?;
+            // Into the type it is already it would lose its level.
+            if now != before {
+                *kind = kind.convert(now)?;
+            }
+            Some(given)
+        }
+        _ => None,
+    }
+}
+
+/// The largest step of a volume cue, dB: more than from silence to the loudest there is.
+const STEP_DB: f64 = 124.0;
+
+/// Whether a cue that goes by a step (`relative`) keeps doing so: unless it is given a value.
+fn by_step(relative: bool, to: Option<&Given>) -> bool {
+    relative && !matches!(to, Some(Given::Number(_)))
+}
+
+/// The step a cue changes others by, read or set; `scale` as for [`amount`].
+fn own_step(slot: &mut f64, (min, max): (f64, f64), scale: f64, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(Given::Step(step)) => *slot = tidy(step.clamp(min, max) / scale),
+        Some(_) => return None,
+    }
+    Some(Given::Step(tidy(*slot * scale)))
+}
+
+/// The same for a step that may be missing.
+fn own_maybe_step(slot: &mut Option<f64>, range: (f64, f64), to: Option<&Given>) -> Option<Given> {
+    if slot.is_none() && to.is_none() {
+        return Some(Given::Unset);
+    }
+    let mut step = slot.unwrap_or(0.0);
+    let given = own_step(&mut step, range, 1.0, to)?;
+    *slot = Some(step);
+    Some(given)
+}
+
+/// What a rate cue sets others to; it may leave it alone, and no step starts there.
+fn left_alone(slot: &mut Option<f64>, field: Field, to: Option<&Given>) -> Option<Given> {
+    let given = maybe(slot, None, to, |slot, to| ranged(slot, field, to))?;
+    Some(if slot.is_none() { Given::Unset } else { given })
+}

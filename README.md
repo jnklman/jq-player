@@ -11,20 +11,27 @@ in English and German.
 - **GO, STOP ALL, FADE ALL, PAUSE ALL** from the transport bar, keyboard, MIDI or OSC. GO reacts
   immediately and never waits for the UI; a GO lockout drops a second GO that comes too soon.
 - **Panic (Esc):** fades everything out, a second Esc stops at once.
+- **Take back GO (oops)** fades out what the last GO started and puts the playhead back on its cue. **Reset show**
+  stops everything, goes back to the first cue and undoes the unsaved changes.
 - **Edit and show mode:** show mode locks editing and can itself be locked in the show.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
   after a time, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
+- **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
+  cues where they would be.
 - **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys
-  and MIDI triggers of their own
+  and MIDI triggers of their own. A button can also start a cue of the list or do something else (GO, oops, load a
+  cue at a time, open a page …).
 - **Triggers per cue:** hotkey (optionally re-triggering on release, e.g. "play while held"),
   MIDI trigger, and a second-trigger action while the cue runs (pause, stop, fade out, restart,
   exit loop, next item).
 - **Other running cues** on start: leave alone, fade out (exclusive) or duck; set per show and per cue.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
-  selected cue, jumps, level/pan/rate steps).
+  selected cue, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
   back, forward and to just before the end.
+- **Command line** panel (Ctrl+K) that plays cues and edits the show by typing, with suggestions and a preview
+  of what a command does (see [Command line](#command-line)).
 - **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
   by click, cue or OSC.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
@@ -37,7 +44,9 @@ in English and German.
 ### Editing
 
 - Drag and drop, multi-selection, copy/cut/paste, duplicate, undo/redo, renumber; new cues get
-  fitting numbers. Scene markers structure the list.
+  fitting numbers. Scene markers structure the list; groups open in it and nest up to three levels deep.
+- **Disarm** cues to skip them, **flag** them with a note to come back to (also in show mode), and **find** them
+  by number, title, notes, script reference or flag note.
 - **Inspector** for one or several cues (common properties are edited together).
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
@@ -63,9 +72,9 @@ in English and German.
 |---|---|
 | **Sound** | One file: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
-| **Group** | Nested cues, all at once or one after another. |
+| **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
-| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, or bring them back. |
+| **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
 | **Exit loop** | Release the vamp or loop of a running cue: at the loop end, the next mark or at once. A counted loop ("loop ×5") ends after the pass it is on. |
 | **GoTo** | Move the playhead to another cue, optionally starting it. |
@@ -77,7 +86,7 @@ in English and German.
 
 ### Audio
 
-- Linux: PipeWire, JACK, ALSA; Windows: WASAPI and optionally ASIO. Host, device, channel count
+- Linux: PipeWire (or PulseAudio where there is none), JACK, ALSA; Windows: WASAPI and optionally ASIO. Host, device, channel count
   and buffer size can be changed from the header; on Windows "Default device" follows the system
   default.
 - Files: WAV (also RF64/BW64 and Wave64 above 4 GB, and WAV holding MP3/MP2), AIFF, CAF, FLAC,
@@ -89,7 +98,7 @@ in English and German.
   stay unchanged.
 - Long files are streamed and upcoming cues preloaded. If the device fails, cues keep running
   silently and the device is reopened.
-- "Keep device awake" plays an inaudible signal so speakers that switch off in silence don't cut
+- "Keep audio output awake" plays an inaudible signal so speakers that switch off in silence don't cut
   off the start of a cue.
 
 ### Shows and media
@@ -98,22 +107,119 @@ A show is a folder (`<name>.jqshow` plus `media/`) with relative paths and can b
 computer. Imported files are copied into the media folder (or linked). Missing files and changes
 on disk are detected; "Relink", "Save as" (copy or link media) and "Clean up media folder" help keep
 it tidy. Machine-specific settings (audio device, channel mapping, keys, MIDI/OSC, language) live
-in the app's config folder (`~/.config/de.jqplayer.app/`, `%APPDATA%\de.jqplayer.app\`), not in
+in the app's config folder (`~/.config/jq-player/`, `%APPDATA%\jq-player\`), not in
 the show.
+
+### Command line
+
+A line in the "Command line" panel says who, what is done, which property, the value and how:
+`cue 1 thru 5 live volume by -3 and pan -10 over 2`. While typing it suggests what can come next (Tab takes a
+suggestion, ↑/↓ mark one, cues are found by title too), shows what a property is now, and says what Enter would do. For a
+wrong line it offers what was probably meant; Enter puts that into the field and never does it at once. ↑ in the empty
+field brings earlier lines back. `help` lists topics, `help volume` the commands with a word.
+
+**Who**
+
+| Typed | Means |
+|---|---|
+| `cue 12`, `cue 1 + 3`, `cue 1 thru 5 - 3`, `cue 2*` | Cues by number; `cue` is typed once, before the first number |
+| `selected`, `running`, `playhead` | Those cues, without `cue`; also together: `running - cue 3 + 4 stop` |
+| nothing | The selected cues, for what edits cues, `live`, the clipboard and dialogs about a cue |
+| `cue 8 item 3`, `item 2 thru 4` | Items of a playlist |
+
+What plays cues always names them: `stop` by itself does nothing. A range goes by the order of the list and leaves
+scenes out; both ends are in the main list or in one group; where no cue has one of the numbers it goes as far as
+there are cues between them (`cue 1 thru 99`). Commands are for the cue list, not for the soundboard's own
+cues.
+
+**Playing**
+
+| Command | Effect |
+|---|---|
+| `go`, `cue 12 go` | GO, or playhead to the cue, then GO |
+| `cue 1 start`, `stop`, `fade`, `pause`, `resume`, `toggle-pause`, `restart`, `exit-loop`, `preview` | Play or stop a cue |
+| `cue 1 fade over 3`, `cue 1 start at 1:30`, `cue 1 load at 1:30` | Over a time; from a time in the cue |
+| `cue 1 jump to 1:30`, `by -5`, `to mark 2`, `to mark next`, `to end`, `to next-item` | Jump within a cue |
+| `cue 1 cancel fade`, `cancel follow` | Keep it playing; start nothing after it |
+| `cue 1 live volume -6 over 3`, `cue 1 reset over 3` | Change only how it plays now (`volume`, `pan`, `rate`, `transpose`); back to its own |
+| `stop-all`, `fade-all over 3`, `pause-all`, `resume-all`, `toggle-pause-all`, `panic`, `oops` | The whole show |
+| `goto next`, `previous`, `next-scene`, `previous-scene`, `running`, `cue 12` | Move the playhead |
+| `stopwatch "Act 1" start`, `board fade`, `board stop`, `page 2 open`, `page next open`, `preview stop` | Stopwatches, soundboard, preview |
+
+**Editing** (in edit mode; each line is one step to undo)
+
+| Command | Effect |
+|---|---|
+| `cue 1 set volume -6`, `set volume by -3`, `cue 1 set title "Heavy rain" and color #336699` | Set properties; `and` joins several, all or nothing |
+| `cue 1 flag`, `flag "check level"`, `flag off`, `flag toggle` | Flag a cue, also with a note, or take the flag away (also in show mode) |
+| `cue 1 thru 3 armed off`, `armed`, `armed toggle` | Disarm cues, so the show passes over them, and arm them again |
+| `cue 1 add marks 12.5`, `cue 4 remove targets cue 6` | Add to or take out of `marks`, `vamps`, `targets`, `messages` |
+| `cue 1 delete`, `duplicate`, `duplicate linked after cue 5`, `move before cue 5` | Cues in the list and its groups; `after` or `before` alone: the selected cue |
+| `insert wait after cue 5`, `insert sound`, `insert library` | New cues |
+| `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
+| `cue 1 thru 3 group`, `ungroup`, `link to cue 5`, `unlink`, `restore preset`, `detach preset`, `choose file` | Groups, links, library presets, files |
+| `cue 8 item 3 set volume -3`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
+| `undo`, `undo 3`, `redo`, `show renumber` | History and numbers |
+
+**The program**
+
+| Command | Effect |
+|---|---|
+| `cue 1 thru 5 select`, `cue * select`, `deselect`, `select targets`, `open waveform`, `find` | Selection and cue list |
+| `show save`, `save-as`, `new`, `open`, `close`, `reset`, `revert` | The show |
+| `show set mode show`, `mode edit`, `mode toggle`, `locked on` | Show mode and its lock |
+| `panel inspector open`, `close`, `toggle`, `groups open`, `fullscreen toggle`, `settings open`, `settings outputs open` | Panels and dialogs |
+| `clear` | Empty the list of commands done, and what ↑ brings back |
+
+- `set` writes the show and never only plays, so only in edit mode. `live` never changes the show and works in both
+  modes.
+- `by` makes it a step: `volume -3` is −3 dB, `volume by -3` is 3 dB quieter. `over` goes for all of the line and comes
+  last.
+- Text and names are in quotes, double or single, also a single word. `none` empties a property. Units may be left out:
+  `-6`, `-6dB`, `-6 dB`; `2`, `2 s`, `20ms`, `1:30`. Upper and lower case and hyphens don't matter.
+- Every switch takes `toggle`; for several cues it is off if all are on, otherwise on.
+- Of several cues each takes the properties it has; the line says which are left out of which.
+- The properties (where a cue has them):
+  - every cue: `title`, `number`, `notes`, `script`, `color #336699`, `pre-wait`,
+    `follow start|end|start by 2.5|end by -3|fade-in|fade-out|loop-exit|on|off`, `repeat`, `midi "note 1 60"` (also `cc`,
+    `program`), `hotkey none`
+  - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
+    `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
+    `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`, `gap`, `shuffle`,
+    `second-trigger`, `release-trigger`, `keep-loaded`, `others`, `others-fade`, `others-reduction`, `others-scope`
+  - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action` (volume:
+    `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
+    `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`
+  - others: `group-mode all|sequence`, `device "Desk"`, `messages "/light/go 1" + "/haze 0.5"`, for MIDI
+    `messages "note 1 60 127" + "msc go 12"`
+- A line that begins with `/` is an OSC message as plain text (`/cue/12/volume -6`).
+- In show mode, Space in the empty field still GOes, as long as it is a GO key.
 
 ### Remote control
 
 - **MIDI in:** learnable commands per action and triggers per cue, plus MSC (GO, STOP, RESUME,
-  ALL_OFF). Handled in the backend, so it works even if the UI hangs.
+  ALL_OFF, RESET; LOAD puts the playhead on a cue, STANDBY+/- moves it by a cue, SEQUENCE+/- by a
+  scene). Handled in the backend, so it works even if the UI hangs.
 - **OSC in** (UDP, port adjustable):
 
   | Address | Effect |
   |---|---|
-  | `/go`, `/stop`, `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` | Global transport |
-  | `/playhead/next`, `/playhead/previous`, `/select/{no}` | Move or set the playhead |
-  | `/cue/{no}/start`, `stop`, `fade`, `pause`, `resume`, `pausetoggle`, `restart`, `exitloop`, `playhead` | Act on one cue |
-  | `/cue/{no}/volume dB [s]`, `pan`, `rate`, `transpose`, `reset` (`…/relative` for volume and rate) | Change a running cue |
-  | `/cue/{no}/position s`, `/cue/{no}/position/relative s`, `/cue/{no}/mark n` | Jump within a cue |
+  | `/go`, `/stop` (also `/hardStop`), `/panic`, `/fade`, `/pause`, `/resume`, `/pausetoggle` (also `/togglePause`) | Global transport |
+  | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
+  | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
+  | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset; `edits` also undoes the changes since the show was last saved (one undo step) |
+  | `/go/{no}`, `/cue/{no}/go` (or `/go` with the number as a string) | Playhead to the cue, then GO |
+  | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead |
+  | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
+  | `/playhead/running` | Playhead to the first cue that runs or is paused |
+  | `/cue/{no}/start`, `restart`, `playhead` | Start a cue of the main list or put the playhead on it |
+  | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group |
+  | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
+  | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show); `toggle` with several cues disarms them if all are armed, otherwise arms them all, as the D key does |
+  | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
+  | `/cue/{no}/position s`, `/cue/{no}/mark n` | Jump within a cue |
+  | `/cue/{no}/volume/+ step`, `/cue/{no}/volume/- step`, `/cue/{no}/volume/+/{step}` | Change by a step: volume, pan, rate, transpose, position (`…/relative step` is the same as `…/+ step`) |
+  | `/cue/{no}/loadAt s`, `/cue/{no}/startAt s`, `/loadAt s`, `/startAt s` | Load a cue of the main list (without a number: the one at the playhead) as if its GO had been that many seconds ago, held paused until its next GO, or start it so at once |
   | `/stopwatch/{name}/start`, `stop`, `reset`, `restart` | Control a stopwatch |
   | `/board/press/{page}/{cell}` (1 presses, 0 releases) | Press a soundboard button; cells count from 1, row by row |
   | `/board/fade`, `/board/stop` | Fade or stop what the soundboard plays |
@@ -122,12 +228,36 @@ the show.
   A page is given by its number (from 1) or its name. A 0 argument (button release) is ignored for
   addresses without a value, except that it releases a soundboard button.
 
+  Instead of a cue's number, `{no}` can be
+  - `selected`, `playhead` or `running`: the selected cues, the cue at the playhead, all running cues
+    (`/cue/running/fade`);
+  - a pattern: `*` stands for any characters, `?` for one, `[1-3]` for one of these (`/cue/2*/stop`).
+    `/cue/*/…` means every cue, also those without a number.
+
+  `/cue_id/{id}/…` takes a cue's ID instead, which stays when the cue is renumbered ("Copy OSC ID" in
+  the cue list's context menu). What starts cues acts on all of them, what only one cue can do
+  (go, playhead, loadAt, startAt, preview) on the first.
+
+  Messages made for QLab work where they mean the same: `/workspace/{id}/` before an address is
+  skipped, `level` and `sliderLevel` set the volume by the main level (`/cue/{no}/level 0 0 dB`), and
+  `/live` at the end changes nothing, as every change is live. The rate differs: it is in percent here
+  (100 is normal speed).
+
+  Tools that send only text can do so to a second port (off by default; QLab's is 53535): one message a line, the
+  address and then the arguments with spaces between them (`/cue/12/volume -6 2`). A text with spaces, or a
+  number meant as text, goes in double quotes (`/go "12"`).
+
+  By default OSC is taken from any device on the network. Settings › OSC can limit both ports to a list of IPv4
+  addresses and ranges (`10.0.0.0/24`); this computer itself (127.0.0.1) may always send. OSC has no passwords and a
+  sender's address can be forged, so this keeps out stray devices, not an attacker.
+
 - **Web remote** (Settings › Web remote, off by default): tablets, phones and other computers on
   the show network open `http://<address>:<port>/` in a browser (shown with a QR code) and see
-  the next cue, the running cues, the cue list, the notes and the stopwatches. Nothing to install,
+  the next cue, the running cues, the cue list, the notes and the stopwatches; devices that operate
+  also get the soundboard. Nothing to install,
   and nothing can be edited remotely.
   - A new device asks to join by name. On the jQ Player computer it is let in to **watch** or to
-    **operate** (GO, stops, playhead, stopping cues, stopwatches); the role can be changed or the
+    **operate** (GO, stops, playhead, stopping cues, stopwatches, soundboard); the role can be changed or the
     device removed at any time, also in a locked show mode.
   - The page says clearly when the connection is lost and freezes its controls. It has a lock
     against operating by accident, and takes the global keys of a connected keyboard (or keys
@@ -143,10 +273,14 @@ the show.
 
 ### Default keys
 
-Space GO · Esc panic · F FADE ALL · Pause toggle pause all · K pause selected cue · P preview ·
+Space GO · Esc panic (fixed) · F FADE ALL · Pause toggle pause all · K pause selected cue · P preview ·
 ↑/↓/Home/End selection (Ctrl+↑/↓ by scene) · Del delete (edit) / stop (show) ·
-Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O as usual. Everything except the fixed keys can be
-changed in the settings.
+Ctrl+F find cue · Ctrl+G go to cue · Ctrl+K command line · Ctrl+J jump to the cue's target · Ctrl+→/← expand/collapse all groups ·
+Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E edit/show mode · F11 full screen ·
+Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
+Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
+changed in the settings. In the waveform dialog I and O set the start and the end to the position, M sets
+a mark.
 
 ## Code structure
 
@@ -165,6 +299,7 @@ changed in the settings.
 | `crates/jq-app` | The program (GPUI): runs the show thread in its own process and draws the windows; its self-update (`src/update`) and the installers' sources (`packaging/`). |
 | `xtask` | The packaging (`cargo xtask bundle`): installers, the portable program file, signed updater files. |
 | `remote/` | The web remote's page (Svelte 5), which the remote server serves to browsers on other devices. What it exchanges with the server is [remote/src/lib/api.ts](remote/src/lib/api.ts). |
+| `vendor/` | Patched copies of GPUI crates ([vendor/README.md](vendor/README.md)). |
 
 ## Building
 
@@ -179,7 +314,7 @@ libopus); for ASIO also the [ASIO SDK](https://www.steinberg.net/asiosdk) in `CP
 (`cargo build --release -p jq-app --features asio`).
 
 ```sh
-cargo test                     # Rust tests
+cargo test --workspace         # Rust tests
 cargo run -p jq-app -- <show file>   # the program
 cd remote && npm install
 npm run build                  # the web remote's page (served from remote/dist)

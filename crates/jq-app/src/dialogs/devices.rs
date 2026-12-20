@@ -20,8 +20,8 @@ use crate::layout::Mode;
 use crate::store::Store;
 use crate::theme::{StyleExt, space};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, close_button, dialog_body, dialog_box, dialog_header, field, ghost,
-    hint, icon, outline, outline_content, text_input,
+    DialogHost, DialogView, HoverBar, close_button, dialog_body, dialog_box, dialog_header, digits_only,
+    field, ghost, hint, icon, outline, outline_content, text_input,
 };
 
 /// The dialog's width.
@@ -94,7 +94,8 @@ impl DevicesDialog {
         };
         let name = input(device.name, window, cx);
         let host = input(device.host, window, cx);
-        let port = input(device.port.to_string(), window, cx);
+        let port =
+            cx.new(|cx| digits_only(InputState::new(window, cx).default_value(device.port.to_string())));
         let changed = |input: &Entity<InputState>, cx: &mut Context<Self>| {
             cx.subscribe(input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {

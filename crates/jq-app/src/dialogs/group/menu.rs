@@ -68,7 +68,7 @@ pub(super) fn context_menu(menu: Menu, dialog: &WeakEntity<GroupDialog>, cx: &Ap
         .item(entries::cut(has_picked).on_click(run(|dialog, _, cx| dialog.remove(true, cx))))
         .item(entries::paste(can_paste).on_click(run(|dialog, _, cx| dialog.paste(cx))))
         .item(
-            entries::duplicate(picked.is_some())
+            entries::duplicate(picked.is_some(), String::new())
                 .on_click(run(|dialog, window, cx| dialog.duplicate(window, cx))),
         )
         .item(

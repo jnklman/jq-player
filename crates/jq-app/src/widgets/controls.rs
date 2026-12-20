@@ -18,7 +18,8 @@ use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Corners, Div, Edges, ElementId, FocusHandle, FontWeight, KeyDownEvent,
-    MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb, transparent_black,
+    Keystroke, MouseButton, Pixels, Rgba, SharedString, Stateful, Window, canvas, div, px, rgb,
+    transparent_black,
 };
 
 use super::{Button, Colors, Layered, icon, layered, reveal_focus};
@@ -384,6 +385,20 @@ pub fn track_input(window: &Window, cx: &mut App) {
     }
 }
 
+/// Whether the last key pressed was Tab, for [`field_focus_visible`].
+#[derive(Clone, Copy, Default)]
+struct TabPressed(bool);
+
+impl gpui_kit::Global for TabPressed {}
+
+/// Records which key was pressed, before it does anything (the windows intercept every key for it).
+pub fn key_pressed(keystroke: &Keystroke, cx: &mut App) {
+    let tab = keystroke.key == "tab";
+    if cx.default_global::<TabPressed>().0 != tab {
+        cx.set_global(TabPressed(tab));
+    }
+}
+
 /// Records a pointer press, for [`keyboard_input`]: the rings go until the next key press.
 pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
     if keyboard_input(cx) {
@@ -403,18 +418,18 @@ pub fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && keyboard_input(cx)
 }
 
-/// Whether a text field shows its focus ring: only where the focus came from the keyboard (Tab, a shortcut that focuses
-/// it), not from a click. Unlike a button's ([`keyboard_input`]), decided when the field gets the focus and kept while
-/// it has it: typing into a clicked field is keyboard input too, and shows no ring. `key` names the field (its input
+/// Whether a text field shows its focus ring: only where Tab brought the focus, not a click, a shortcut that focuses it
+/// or a dialog it is in (the caret says enough there). Unlike a button's ([`keyboard_input`]), decided when the field
+/// gets the focus and kept while it has it: typing into a field does not change it. `key` names the field (its input
 /// state), so the decision lives with it.
 pub fn field_focus_visible(key: ElementId, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
-    let came_by_keyboard = window.use_keyed_state(key, cx, |_, _| None::<bool>);
+    let came_by_tab = window.use_keyed_state(key, cx, |_, _| None::<bool>);
     let focused = focus.is_focused(window);
-    let keyboard = keyboard_input(cx);
-    came_by_keyboard.update(cx, |came, _| {
+    let tabbed = keyboard_input(cx) && cx.try_global::<TabPressed>().is_some_and(|tab| tab.0);
+    came_by_tab.update(cx, |came, _| {
         *came = match (focused, *came) {
             (false, _) => None,
-            (true, None) => Some(keyboard),
+            (true, None) => Some(tabbed),
             (true, kept) => kept,
         };
         *came == Some(true)
@@ -907,12 +922,14 @@ mod tests {
         }
     }
 
-    /// A text field shows its ring where the focus came from the keyboard, not after a click, also while typing.
+    /// A text field shows its ring where Tab brought the focus, not after a click or a shortcut, also while typing.
     #[gpui_kit::test]
-    fn a_field_rings_only_when_the_keyboard_brought_the_focus(cx: &mut gpui_kit::TestAppContext) {
+    fn a_field_rings_only_when_tab_brought_the_focus(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
         crate::theme::init_test(cx);
         let window = cx.add_window(|_, cx| Spot { focus: cx.focus_handle(), ring: false });
+        // As the windows do.
+        let _keys = cx.update(|cx| cx.intercept_keystrokes(|e, _, cx| key_pressed(&e.keystroke, cx)));
         let focus = window.update(cx, |spot, _, _| spot.focus.clone()).unwrap();
         let ring = |cx: &mut gpui_kit::TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
@@ -929,12 +946,17 @@ mod tests {
         assert!(!ring(cx), "typed into after a click");
         cx.update_window(window.into(), |_, window, cx| window.blur(cx)).unwrap();
         assert!(!ring(cx), "left");
-        cx.update_window(window.into(), |_, window, cx| {
-            window.press("a", cx);
-            focus.focus(window, cx);
-        })
-        .unwrap();
-        assert!(ring(cx), "reached by the keyboard");
+        for (key, rings) in [("ctrl-f", false), ("tab", true)] {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.blur(cx);
+                window.press(key, cx);
+                focus.focus(window, cx);
+            })
+            .unwrap();
+            assert_eq!(ring(cx), rings, "{key}");
+        }
+        cx.update_window(window.into(), |_, window, cx| window.press("a", cx)).unwrap();
+        assert!(ring(cx), "typed into after Tab");
         cx.update_window(window.into(), |_, window, cx| window.hover("spot", cx)).unwrap();
         assert!(ring(cx), "the pointer moved over it");
     }

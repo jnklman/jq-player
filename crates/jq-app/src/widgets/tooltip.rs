@@ -75,9 +75,9 @@ impl Tip {
         Self { text: text.into(), keys: None, side: Side::Top }
     }
 
-    /// The shortcut, shown as a key after the text ("Strg + S").
+    /// The shortcut, shown as a key after the text ("Strg + S"); empty: none.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
-        self.keys = Some(keys.into());
+        self.keys = Some(keys.into()).filter(|keys| !keys.is_empty());
         self
     }
 

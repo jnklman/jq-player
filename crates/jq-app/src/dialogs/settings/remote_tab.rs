@@ -179,7 +179,6 @@ pub fn remote_tab(
     let draft = this.draft.remote;
     let store = this.store.clone();
 
-    panel.description(t!("remote_tab.description"));
     panel.status(|| match (&status.error, status.listening) {
         (Some(error), _) => {
             status_bar(Status::Error, div().text_color(rgb(color::STOP_SOFT)).child(notice_text(error)))
@@ -190,13 +189,14 @@ pub fn remote_tab(
 
     panel.group(Some(t!("remote_tab.server")));
     panel.row(t!("remote_tab.enabled"), t!("remote_tab.enabled_keywords"), || {
-        draft_check(
+        let check = draft_check(
             "remote-enabled",
             draft.enabled,
             t!("remote_tab.enable"),
             |remote, on| remote.enabled = on,
             cx,
-        )
+        );
+        with_hints(check, [hint(t!("remote_tab.enable_hint")).into_any_element()])
     });
     panel.row(t!("midi_tab.port"), t!("remote_tab.port_keywords"), || {
         let input = &this.fields.remote.port;
@@ -293,12 +293,6 @@ pub fn remote_tab(
             cx,
         );
         with_hints(check, [hint(t!("remote_tab.preview_hint")).into_any_element()])
-    });
-    panel.row(t!("remote_tab.security"), t!("remote_tab.security_keywords"), || {
-        hint(t!("remote_tab.security_hint")).pt(space(1.5)).into_any_element()
-    });
-    panel.row(t!("remote_tab.firewall"), t!("remote_tab.firewall_keywords"), || {
-        hint(t!("remote_tab.firewall_hint")).pt(space(1.5)).into_any_element()
     });
 
     let (requests, known): (Vec<_>, Vec<_>) =

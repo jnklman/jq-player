@@ -1,7 +1,8 @@
 //! What every window of the app has, the main window and each panel window ([`crate::panel_windows`]) alike: the
 //! window's own focus, which the global keys go through and which comes back whenever the focused element is gone, so
 //! they never stop working; the keys themselves (GO, the transport, the edit shortcuts: [`crate::keys`]); the dialog
-//! host, the notices, the tooltips' layer and the warning that the keys don't reach the program ([`crate::no_focus`]).
+//! host, the notices, the tooltips' layer, the warning that the keys don't reach the program ([`crate::no_focus`]) and the
+//! taskbar button that blinks while the program needs the operator ([`crate::attention`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -12,14 +13,21 @@ use gpui_kit::{
     AnyElement, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseDownEvent,
     Subscription, Window, canvas,
 };
+use jq_core::keys::ControlAction;
 use jq_core::{Action, EscapeMode};
 use jq_show::CueId;
 
+use crate::attention::Attention;
 use crate::board;
 use crate::commands;
+use crate::dialogs::DialogKind;
+use crate::dialogs::flag_note::FLAG_NOTE;
 use crate::keys::{Focused, Hotkeys, Key, Press, Situation, global_key, hotkeys};
 use crate::no_focus;
 use crate::notices::Notices;
+use crate::panels::PanelId;
+use crate::panels::commands::{BLANK, COMMAND_LINE};
+use crate::panels::cues::find::FIND_CUE;
 use crate::store::{Store, StoreEvent};
 use crate::widgets::{self, DialogHost};
 use crate::workspace;
@@ -31,6 +39,9 @@ pub struct WindowBase {
     pub dialogs: Entity<DialogHost>,
     /// The notices, only in the main window: the backend's go there.
     pub notices: Option<Entity<Notices>>,
+    /// The blinking of the window's taskbar button.
+    #[cfg_attr(not(test), expect(dead_code, reason = "kept for its subscriptions"))]
+    pub attention: Entity<Attention>,
     /// The last focus was placed by the pointer, not by Tab.
     pub pointer: Rc<Cell<bool>>,
     /// Cues started by a held hotkey with a release trigger, by key ([`Press::id`]): its release releases them.
@@ -65,7 +76,8 @@ impl WindowBase {
                 window.focus(&focus, cx);
             }),
             // Tab is bound (gpui-base's Root moves the focus), so no key listener sees it.
-            cx.intercept_keystrokes(move |e, _, _| {
+            cx.intercept_keystrokes(move |e, _, cx| {
+                widgets::key_pressed(&e.keystroke, cx);
                 if e.keystroke.key == "tab" {
                     tabbing.set(false);
                 }
@@ -80,9 +92,14 @@ impl WindowBase {
             }),
             cx.on_release(move |_, cx| no_focus::changed(id, false, cx)),
         ];
+        let attention = {
+            let (store, dialogs) = (store.clone(), dialogs.clone());
+            cx.new(|cx| Attention::new(store, dialogs, notices, window, cx))
+        };
         Self {
             focus,
             dialogs,
+            attention,
             notices: notices.then(|| cx.new(|cx| Notices::new(store.clone(), cx))),
             pointer,
             held,
@@ -93,7 +110,7 @@ impl WindowBase {
 
     /// Takes a global key before the focused element (capture phase): marked handled, so a focused button does not
     /// turn its release into a click, and kept from everything below. The keys that belong to the main window (save,
-    /// save as, new and open show) are returned for the window to run.
+    /// save as, new, open and close show, full screen) are returned for the window to run.
     pub fn on_key(
         &self,
         store: &Entity<Store>,
@@ -135,6 +152,24 @@ impl WindowBase {
             }
             return None;
         }
+        // And the field that finds a cue, while it has the focus.
+        let within = |name| window.context_stack().iter().any(|context| context.contains(name));
+        let noting = within(FIND_CUE) || within(FLAG_NOTE) || within(COMMAND_LINE);
+        let blank = within(BLANK);
+        if closes && within(FIND_CUE) {
+            window.prevent_default();
+            cx.stop_propagation();
+            window.blur(cx);
+            store.update(cx, |_, cx| cx.emit(StoreEvent::CloseFind));
+            return None;
+        }
+        // And the command line with something typed, which it keeps.
+        if closes && within(COMMAND_LINE) && !blank {
+            window.prevent_default();
+            cx.stop_propagation();
+            window.focus(&self.focus, cx);
+            return None;
+        }
         let in_dialog = dialogs.is_open();
         let tabbed = !self.pointer.get() && dialogs.control_focused(window, cx);
         // A panel divider reached with Tab keeps its keys as a field does; a clicked one leaves them.
@@ -153,20 +188,33 @@ impl WindowBase {
                 None => !current.selected().is_empty(),
             },
             on_board: current.board.is_some(),
+            noting,
+            blank,
             in_dialog,
             dialog_undo: dialogs.undo().is_some(),
-            player: dialogs.space().is_some(),
+            player: dialogs.player().is_some(),
         };
         let press = Press::of(&e.keystroke);
         let key = global_key(&press, &now)?;
         window.prevent_default();
         cx.stop_propagation();
-        // A held key repeats: GO only once per press.
+        // A held key repeats only steps: GO only once per press.
         if e.is_held && !key.repeats() {
             return None;
         }
         match key {
-            Key::Save | Key::SaveAs | Key::NewShow | Key::OpenShow => return Some(key),
+            Key::Save
+            | Key::SaveAs
+            | Key::NewShow
+            | Key::OpenShow
+            | Key::CloseShow
+            | Key::Ui(ControlAction::FullScreen) => {
+                return Some(key);
+            }
+            Key::Ui(ControlAction::ToggleMode) => {
+                crate::header::toggle_mode(store, window, cx);
+                return None;
+            }
             Key::Nothing => return None,
             _ => {}
         }
@@ -177,9 +225,9 @@ impl WindowBase {
         // The topmost dialog's own keys: its player, its draft's history.
         let dialogs = self.dialogs.read(cx);
         match key {
-            Key::Player => {
-                if let Some(space) = dialogs.space() {
-                    space(window, cx);
+            Key::Player(key) => {
+                if let Some(player) = dialogs.player() {
+                    player(key, window, cx);
                 }
                 return None;
             }
@@ -192,25 +240,32 @@ impl WindowBase {
             _ => {}
         }
         store.update(cx, |store, cx| match key {
-            Key::Act(action) | Key::Step(action) => store.act(action),
+            Key::Act(action) | Key::Step(action) => store.act_on_cue(action, cx),
             Key::Move(to, extend) => store.move_selection(to, extend, cx),
             Key::OnBoard(columns, rows) => board::step(store, columns, rows, cx),
             Key::Delete => commands::remove(store, false, cx),
             Key::OpenGroup(open) => store.open_selected(open, cx),
+            Key::OpenGroups(open) => store.open_all(open, cx),
             Key::FocusGoto => cx.emit(StoreEvent::FocusGoto),
+            Key::Find => cx.emit(StoreEvent::Find),
+            Key::Ui(action) => run_own(store, action, cx),
+            Key::LoadAt(cue) => store.open_dialog(DialogKind::LoadAt(cue), cx),
             Key::CueMenu => cx.emit(StoreEvent::CueMenu),
+            Key::OpenSettings => store.open_dialog(DialogKind::Settings(None), cx),
             Key::Copy => commands::copy(store, cx),
             Key::Cut => commands::remove(store, true, cx),
             Key::Paste(linked) => commands::paste(store, linked, cx),
+            Key::Duplicate => commands::duplicate(store, false, cx),
             Key::SelectAll => commands::select_every_cue(store, cx),
             Key::Undo => commands::undo(store, false, cx),
             Key::Redo => commands::undo(store, true, cx),
-            Key::Player
+            Key::Player(_)
             | Key::Hotkey
             | Key::Save
             | Key::SaveAs
             | Key::NewShow
             | Key::OpenShow
+            | Key::CloseShow
             | Key::Nothing => {}
         });
         // Esc leaves a text field (the "Go to" field's `blur`), so the keys are the window's again.
@@ -301,6 +356,32 @@ impl WindowBase {
             ])
             .chain(lost.then(|| no_focus::layer(self.notices.is_some(), overlay, window)))
             .collect()
+    }
+}
+
+/// Runs an action of the UI's own that needs no window.
+pub fn run_own(store: &mut Store, action: ControlAction, cx: &mut Context<Store>) {
+    use ControlAction as C;
+    match action {
+        C::JumpToTarget => {
+            if let Some(cue) = store.target_cue() {
+                commands::jump_to_target(store, cue, cx);
+            }
+        }
+        C::ToggleArmed => commands::toggle_armed(store, cx),
+        C::ToggleFlag => commands::press_flag(store, cx),
+        C::FocusCommands => {
+            store.focus_commands = true;
+            if store.layout.placement(PanelId::Commands) == crate::layout::Placement::Hidden {
+                store.change_layout(|layout| layout.toggle(PanelId::Commands), cx);
+            }
+            cx.emit(StoreEvent::FocusCommands);
+        }
+        panel => {
+            if let Some(panel) = PanelId::ALL.into_iter().find(|id| id.toggle() == panel) {
+                store.change_layout(|layout| layout.toggle(panel), cx);
+            }
+        }
     }
 }
 

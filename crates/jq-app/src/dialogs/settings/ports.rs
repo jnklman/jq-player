@@ -1,31 +1,65 @@
 //! The MIDI tab (input and output port, MSC device ID; the learned bindings are in the keys tab) and the OSC tab (the
-//! port this machine listens on, the commands it takes, and its own addresses of the show's devices).
+//! port this machine listens on and whom it takes OSC from, the commands it takes, and its own addresses of the show's
+//! devices).
 
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, rgb};
 
 use super::SettingsDialog;
 use super::search::{Badge, Panel, SettingsTab};
-use super::tabs::{SELECT_WIDTH, Status, draft_select, live_input, show_live, status_bar, with_hints};
+use super::tabs::{
+    SELECT_WIDTH, Status, draft_checkbox, draft_select, live_input, show_live, status_bar, with_hints,
+};
 use crate::audio_setup::positive_or_none;
 use crate::errors::detail_text;
 use crate::i18n::t;
 use crate::theme::{StyleExt, color, font, space, text};
-use crate::widgets::{Choice, hint, kbd, link, show_placeholder, stepping, text_input, with_missing};
+use crate::widgets::{
+    Choice, address_only, hint, kbd, link, show_placeholder, stepping, text_input, with_missing,
+};
 
-/// The addresses OSC takes, shown as they are typed.
-const OSC_COMMANDS: [&str; 9] = [
+/// The addresses OSC takes (`jq_core::osc::incoming`; the README says what each does), shown as they are typed, with
+/// `|` between alternatives. Other programs' names for the same are left out.
+const OSC_COMMANDS: [&str; 37] = [
     "/go",
+    "/go/{No.}",
     "/stop",
     "/panic",
     "/fade",
-    "/playhead/next",
-    "/playhead/previous",
-    "/cue/{No.}/start|stop|fade|playhead",
+    "/fade/{s}",
+    "/pause|resume|pausetoggle",
+    "/oops",
+    "/reset",
+    "/reset/edits",
+    "/loadAt|startAt {s}",
+    "/playhead/next|previous|{No.}",
+    "/playhead/nextscene|previousscene|running",
+    "/cue/{No.}/go|start|restart|playhead",
+    "/cue/{No.}/stop|pause|resume|pausetoggle",
+    "/cue/{No.}/fade",
+    "/cue/{No.}/fade/{s}",
+    "/cue/{No.}/exitloop|keep|cancelfollow",
+    "/cue/{No.}/preview",
+    "/cue/{No.}/armed 1|0",
+    "/cue/{No.}/armed/toggle",
+    "/cue/{No.}/volume {dB} {s}",
+    "/cue/{No.}/pan {-1…1} {s}",
+    "/cue/{No.}/rate {%} {s}",
+    "/cue/{No.}/transpose {±n} {s}",
+    "/cue/{No.}/reset {s}",
+    "/cue/{No.}/position {s}",
+    "/cue/{No.}/mark {n}",
+    "/cue/{No.}/volume|pan|rate|…/+|- {n}",
+    "/cue/{No.}/loadAt|startAt {s}",
+    "/cue/selected|playhead|running/…",
+    "/cue/2*/…",
+    "/cue_id/{ID}/…",
+    "/stopwatch/{Name}/start|stop|reset|restart",
     "/board/press/{Page}/{Cell}",
+    "/board/fade|stop",
     "/board/page/next|previous|{Page}",
 ];
 
@@ -33,6 +67,9 @@ const OSC_COMMANDS: [&str; 9] = [
 pub struct PortFields {
     pub(super) msc: Entity<InputState>,
     pub(super) osc_listen: Entity<InputState>,
+    pub(super) osc_text_listen: Entity<InputState>,
+    /// One per address OSC may come from, and an empty one for the next (made when first shown).
+    pub(super) osc_allowed: Vec<AddressField>,
     /// Per device of the show, its address on this machine (made when first shown).
     pub(super) hosts: HashMap<String, Entity<InputState>>,
     inputs: Vec<String>,
@@ -51,6 +88,65 @@ fn id_or_none(text_: &str) -> Option<u8> {
 
 fn number_text<T: ToString>(number: Option<T>) -> String {
     number.map(|number| number.to_string()).unwrap_or_default()
+}
+
+/// One field of the addresses OSC may come from, and what writes it into the draft.
+pub(super) struct AddressField {
+    pub(super) input: Entity<InputState>,
+    _typed: Subscription,
+}
+
+impl AddressField {
+    fn new(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Self {
+        let input = cx.new(|cx| address_only(InputState::new(window, cx)));
+        let typed = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.draft.osc_allowed = typed_addresses(&this.fields.ports.osc_allowed, cx);
+                cx.notify();
+            }
+            // One left empty goes.
+            InputEvent::Blur => cx.notify(),
+            _ => {}
+        });
+        Self { input, _typed: typed }
+    }
+
+    fn text(&self, cx: &App) -> String {
+        self.input.read(cx).value().trim().to_owned()
+    }
+}
+
+/// What the fields hold, the empty ones left out.
+fn typed_addresses(fields: &[AddressField], cx: &App) -> Vec<String> {
+    fields.iter().map(|field| field.text(cx)).filter(|address| !address.is_empty()).collect()
+}
+
+/// Brings the address fields in line: they show `allowed` (unless one is being typed into), the last one is empty, for
+/// the next address, and no other is once it is left.
+fn arrange_addresses(
+    fields: &mut Vec<AddressField>,
+    allowed: &[String],
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) {
+    let focused =
+        |field: &AddressField, window: &Window, cx: &App| field.input.focus_handle(cx).is_focused(window);
+    if typed_addresses(fields, cx) != allowed && !fields.iter().any(|field| focused(field, window, cx)) {
+        fields.clear();
+        for address in allowed {
+            let field = AddressField::new(window, cx);
+            field.input.update(cx, |input, cx| input.set_value(address.clone(), window, cx));
+            fields.push(field);
+        }
+    }
+    let mut after = fields.len();
+    fields.retain(|field| {
+        after -= 1;
+        after == 0 || !field.text(cx).is_empty() || focused(field, window, cx)
+    });
+    if fields.last().is_none_or(|field| !field.text(cx).is_empty()) {
+        fields.push(AddressField::new(window, cx));
+    }
 }
 
 impl PortFields {
@@ -73,7 +169,22 @@ impl PortFields {
             window,
             cx,
         );
-        Self { msc, osc_listen, hosts: HashMap::new(), inputs: Vec::new(), outputs: Vec::new() }
+        let osc_text_listen = live_input(
+            |draft, typed| draft.osc_text_listen = positive_or_none(typed),
+            |draft| number_text(draft.osc_text_listen),
+            subscriptions,
+            window,
+            cx,
+        );
+        Self {
+            msc,
+            osc_listen,
+            osc_text_listen,
+            osc_allowed: Vec::new(),
+            hosts: HashMap::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        }
     }
 }
 
@@ -244,13 +355,19 @@ pub fn osc_tab(
     };
     let draft = this.draft.clone();
 
-    panel.description(t!("osc_tab.description"));
-    panel.status(|| match (&osc.error, osc.listening) {
-        (Some(error), _) => {
-            status_bar(Status::Error, failed(t!("osc_tab.error_retry", error = detail_text(error))))
+    panel.status(|| {
+        if let Some((port, error)) = osc.packets.error.as_ref().or(osc.text.error.as_ref()) {
+            let error = t!("notice.osc_listen_failed", port = port, error = detail_text(error));
+            return status_bar(Status::Error, failed(t!("osc_tab.error_retry", error = error)));
         }
-        (None, Some(port)) => status_bar(Status::Running, t!("osc_tab.listening", port = port)),
-        (None, None) => status_bar(Status::Off, t!("osc_tab.not_listening")),
+        match (osc.packets.listening, osc.text.listening) {
+            (Some(port), Some(text)) => {
+                status_bar(Status::Running, t!("osc_tab.listening_both", port = port, text = text))
+            }
+            (Some(port), None) => status_bar(Status::Running, t!("osc_tab.listening", port = port)),
+            (None, Some(port)) => status_bar(Status::Running, t!("osc_tab.listening_text", port = port)),
+            (None, None) => status_bar(Status::Off, t!("osc_tab.not_listening")),
+        }
     });
 
     panel.group(Some(t!("osc_tab.receive")));
@@ -259,6 +376,41 @@ pub fn osc_tab(
         show_placeholder(input, t!("common.off"), window, cx);
         show_live(input, number_text(draft.osc_listen), window, cx);
         short_field(input, t!("osc_tab.port_label"), (1, 65535))
+    });
+    panel.row(t!("osc_tab.text_port"), t!("osc_tab.text_port_keywords"), || {
+        let input = &this.fields.ports.osc_text_listen;
+        show_placeholder(input, t!("common.off"), window, cx);
+        show_live(input, number_text(draft.osc_text_listen), window, cx);
+        short_field(input, t!("osc_tab.text_port_label"), (1, 65535))
+    });
+    panel.row(t!("osc_tab.senders"), t!("osc_tab.senders_keywords"), || {
+        let check = draft_checkbox(
+            "settings-osc-allow-only",
+            draft.osc_allow_only,
+            t!("osc_tab.allow_only"),
+            |draft, on| draft.osc_allow_only = on,
+            cx,
+        );
+        if !draft.osc_allow_only {
+            return check;
+        }
+        let fields = &mut this.fields.ports.osc_allowed;
+        arrange_addresses(fields, &draft.osc_allowed, window, cx);
+        let mut inputs = Vec::new();
+        for (index, AddressField { input, .. }) in fields.iter().enumerate() {
+            let label = t!("osc_tab.allowed_label", number = index + 1);
+            inputs
+                .push(text_input(input, false).font_family(font::MONO).aria_label(SharedString::from(label)));
+        }
+        let list = div()
+            .w(space(48.0))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(space(1.5))
+            .children(inputs)
+            .into_any_element();
+        with_hints(check, [list, hint(t!("osc_tab.allowed_hint")).into_any_element()])
     });
     panel.row(t!("osc_tab.commands"), t!("osc_tab.commands_keywords"), || {
         div()
@@ -273,7 +425,7 @@ pub fn osc_tab(
     if devices.is_empty() {
         return;
     }
-    panel.group_with(Some(t!("osc_tab.device_addresses")), Some(Badge::Show), Some(t!("osc_tab.empty_hint")));
+    panel.group_with(Some(t!("osc_tab.device_addresses")), Some(Badge::Show), None);
     for device in &devices {
         panel.row(device.name.clone(), t!("osc_tab.device_keywords"), || {
             let input = match this.fields.ports.hosts.get(&device.id) {

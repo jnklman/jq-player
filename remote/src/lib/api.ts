@@ -108,14 +108,14 @@ export type Targets = CueId[] | 'all' | 'previous' | { output: string };
 export type ControlKind =
   'start_stop' | 'pause' | 'volume' | 'pan' | 'rate' | 'position' | 'exit_loop' | 'reset' | 'stopwatch';
 
-export type VolumeAction = 'fade_to' | 'fade_stop';
+export type VolumeAction = 'fade_to' | 'fade_by' | 'fade_stop';
 
-/** Fades its targets to a level, or out and stops them. */
+/** Fades its targets to a level, by a step, or out and stops them. */
 export interface VolumeFields {
   type: 'volume';
   targets: Targets;
   action: VolumeAction;
-  /** Target level for "fade_to". */
+  /** Target level for "fade_to", the step for "fade_by". */
   volume_db: number | null;
   /** null = the target cue's own fade-out time. */
   duration: number | null;
@@ -145,6 +145,8 @@ export interface PanFields {
   targets: Targets;
   /** −1 (left) … +1 (right). */
   pan: number;
+  /** `pan` is a step from where each target is. */
+  relative: boolean;
   duration: number;
 }
 
@@ -156,6 +158,8 @@ export interface RateFields {
   rate: number | null;
   /** Semitones; null leaves the transposition as it is. Default null. */
   transpose: number | null;
+  /** Both are steps from where each target is, `rate` in points. */
+  relative: boolean;
   duration: number;
 }
 
@@ -369,20 +373,27 @@ export type SoundboardButton = BoardCell & {
 export type ButtonDoes = { cue: CueId } | { link: CueId } | { action: BoardAction };
 
 /** The plain ones are `Action`s of the same name, but for the pages': a device turns its own. `open_page`: the page may
- * be deleted. */
+ * be deleted. `load_at`: loads a cue of the list as if its GO had been `secs` ago, held paused until its next GO, or
+ * with `start` plays it from there at once (a start point for rehearsals); the cue may be deleted. */
 export type BoardAction =
   | 'go'
+  | 'oops'
   | 'fade_all'
   | 'toggle_pause_all'
   | 'stop_all'
   | 'panic'
+  | 'reset_show'
   | 'playhead_next'
   | 'playhead_prev'
+  | 'scene_next'
+  | 'scene_prev'
+  | 'playhead_to_running'
   | 'fade_board'
   | 'stop_board'
   | 'page_next'
   | 'page_prev'
-  | { open_page: PageId };
+  | { open_page: PageId }
+  | { load_at: { cue: CueId; secs: number; start: boolean } };
 
 /** Where this device has the buttons it moved, by page, in the show with the id `show`. */
 export interface OwnBoard {
@@ -463,19 +474,24 @@ export interface Chord {
 
 /**
  * Global actions for keys and MIDI. The ones from `preview` on work on the selected cue: keys only (the UI sends the
- * matching `Action` with the selection). `focus_goto` is the UI's own (keys only, too): it
- * focuses the "Go to" field and sends nothing.
+ * matching `Action` with the selection). `focus_goto` and `load_at_cue` are the UI's own (keys only, too): they
+ * focus the "Go to" field or ask for a time, and send nothing.
  */
 export type ControlAction =
   | 'go'
   | 'stop_all'
   | 'panic'
+  | 'oops'
+  | 'reset_show'
   | 'fade_all'
   | 'pause_all'
   | 'resume_all'
   | 'toggle_pause_all'
   | 'playhead_next'
   | 'playhead_prev'
+  | 'scene_next'
+  | 'scene_prev'
+  | 'playhead_to_running'
   | 'page_next'
   | 'page_prev'
   | 'stop_preview'
@@ -486,6 +502,8 @@ export type ControlAction =
   | 'restart_cue'
   | 'exit_loop_cue'
   | 'next_item'
+  | 'keep_cue'
+  | 'cancel_follow_cue'
   | 'jump_back'
   | 'jump_forward'
   | 'jump_end'
@@ -495,7 +513,8 @@ export type ControlAction =
   | 'pan_right'
   | 'rate_up'
   | 'rate_down'
-  | 'focus_goto';
+  | 'focus_goto'
+  | 'load_at_cue';
 
 export interface KeyBinding {
   chord: Chord;
@@ -617,6 +636,7 @@ export type CommandError =
   | { kind: 'msc_device' }
   | { kind: 'buffer_size'; min: number; max: number }
   | { kind: 'osc_port' }
+  | { kind: 'osc_sender'; entry: string }
   | { kind: 'remote_port' }
   | { kind: 'channels_from_one' }
   | { kind: 'min_channels' }
@@ -898,13 +918,28 @@ export type Action =
   | { action: 'stop_all' }
   /** Esc: fades everything over the host's setting `panic_fade`; a second panic during the fade stops at once. */
   | { action: 'panic' }
+  /** Takes back the last GO: fades out what it started over the panic time and puts the playhead back on its cue; a
+   * second one during that fade stops at once. */
+  | { action: 'oops' }
+  /** Stops everything at once, puts the playhead on the first cue and resets the stopwatches (the show's edits stay). */
+  | { action: 'reset_show' }
   | { action: 'fade_all' }
   /** Fades out or stops what the soundboard's buttons play of their own. */
   | { action: 'fade_board' }
   | { action: 'stop_board' }
   | { action: 'playhead_next' }
   | { action: 'playhead_prev' }
+  /** The playhead to the first cue of the next scene, or of this one (the one before if it is there already). */
+  | { action: 'scene_next' }
+  | { action: 'scene_prev' }
+  /** The playhead to the first cue of the list that runs, is paused or waits to start. */
+  | { action: 'playhead_to_running' }
   | { action: 'set_playhead'; cue: CueId }
+  /** The playhead to a cue of the list, then GO, as one GO (the GO lockout refuses it as a whole). */
+  | { action: 'go_cue'; cue: CueId }
+  /** What a soundboard button's `load_at` does: the cue at a time in whole milliseconds after its GO. */
+  | { action: 'load_at'; cue: [CueId, number] }
+  | { action: 'start_at'; cue: [CueId, number] }
   /** Starts a cue (with its pre-wait) without moving the playhead, e.g. by hotkey. */
   | { action: 'start_cue'; cue: CueId }
   | { action: 'stop_cue'; cue: CueId }

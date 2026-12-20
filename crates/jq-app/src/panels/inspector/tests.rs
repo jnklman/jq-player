@@ -528,6 +528,39 @@ fn the_pan_slider_sends_where_it_is_let_go(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A cue that goes by a step has a step instead of the target level, the pan slider or the rate's range.
+#[gpui_kit::test]
+fn a_step_has_fields_of_its_own(cx: &mut TestAppContext) {
+    let volume = |action: &str| {
+        let fields =
+            serde_json::json!({ "type": "volume", "targets": "all", "action": action, "volume_db": 3.0 });
+        cue_of("1", fields)
+    };
+    let pan = |relative: bool| {
+        cue_of("2", serde_json::json!({ "type": "pan", "targets": "all", "pan": 0.1, "relative": relative }))
+    };
+    let cues = vec![volume("fade_to"), volume("fade_by"), pan(false), pan(true)];
+    let ids: Vec<_> = cues.iter().map(|cue| cue.id).collect();
+    let (window, store, _rx) = harness(cues, |_| {}, cx);
+    let shown = |ids: &[CueId], cx: &mut TestAppContext| {
+        select(&store, ids, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("select-action").is_some());
+            let has = |label: String| window.try_find(row(label)).is_some();
+            (has(t!("effect.target_level")), has(t!("effect.step")), window.try_find("slider").is_some())
+        })
+        .unwrap()
+    };
+    assert_eq!(shown(&ids[..1], cx), (true, false, false));
+    assert_eq!(shown(&ids[1..2], cx), (false, true, false));
+    assert_eq!(shown(&ids[..2], cx), (false, false, false), "a level and a step are not the same");
+    assert_eq!(shown(&ids[2..3], cx), (false, false, true));
+    assert_eq!(shown(&ids[3..], cx), (false, true, false));
+    assert_eq!(shown(&ids[2..], cx), (false, false, false));
+}
+
 #[gpui_kit::test]
 fn a_goto_starts_its_target_when_told(cx: &mut TestAppContext) {
     let goto = cue_of("2", serde_json::json!({ "type": "goto" }));
@@ -1313,11 +1346,15 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
 }
 
 /// The soundboard's selection: a button's own cue has the cue's fields without a number and without "Then", a button
-/// that starts a cue of the list its label and triggers, an empty cell what can go there, a page its settings.
+/// that starts a cue of the list or does an action its colour and label on top and below what it starts or does (the
+/// page a page opening opens) and its triggers, an empty cell what can go there, a page its settings.
 #[gpui_kit::test]
 fn the_soundboard_selection_has_its_fields(cx: &mut TestAppContext) {
     use crate::board::Pick;
-    let show = crate::board::tests::board();
+    let mut show = crate::board::tests::board();
+    let beds = show.soundboard[1].id;
+    let opens = jq_show::BoardButton::action(jq_show::Cell::new(2, 0), jq_show::BoardAction::OpenPage(beds));
+    show.soundboard[0].buttons.push(opens);
     let page = show.soundboard[0].clone();
     let (window, store, rx) = harness(Vec::new(), |view| view.show = show.clone(), cx);
     let pick = |pick, cx: &mut TestAppContext| {
@@ -1339,6 +1376,10 @@ fn the_soundboard_selection_has_its_fields(cx: &mut TestAppContext) {
 
     pick(Pick::Button(page.buttons[1].id), cx);
     assert!(found("trigger-keys", cx) && !found("inspector-tab-trigger", cx));
+    assert!(found("swatch", cx) && found("board-type", cx), "a head like a cue's");
+
+    pick(Pick::Button(page.buttons[2].id), cx);
+    assert!(found("swatch", cx) && found("board-action", cx) && found("board-open-page", cx));
 
     pick(Pick::Cell(page.id, jq_show::Cell::new(3, 3)), cx);
     assert!(found("board-add-sound", cx) && found("board-cell-cue", cx));

@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 
 use jq_show::ShowPreset;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-use crate::keys::{KeyBinding, default_keys};
+use crate::keys::{KEYS_ROUND, KeyBinding, add_new_defaults, default_keys};
 use crate::midi::MidiBinding;
+use crate::osc::SenderRange;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -71,6 +73,9 @@ pub struct LocalSettings {
     pub msc_device: Option<u8>,
     /// Global shortcuts (see [`crate::keys`]).
     pub keys: Vec<KeyBinding>,
+    /// The newest default keys `keys` was given ([`crate::keys::KEYS_ROUND`]); 0 in files from before there were any.
+    #[serde(default)]
+    pub keys_round: u32,
     /// Steps of the "+/−" actions on the selected cue: dB, pan (−1…1) and
     /// rate percent points.
     pub volume_step: f64,
@@ -83,6 +88,13 @@ pub struct LocalSettings {
     pub midi_out: Option<String>,
     /// UDP port for incoming OSC; `None` = not listening.
     pub osc_listen: Option<u16>,
+    /// UDP port for incoming OSC written as plain text; `None` = not listening.
+    pub osc_text_listen: Option<u16>,
+    /// Take OSC only from `osc_allowed` and this computer; off = from anyone.
+    pub osc_allow_only: bool,
+    /// IPv4 addresses and ranges of them (see [`SenderRange`]) OSC may come
+    /// from.
+    pub osc_allowed: Vec<String>,
     /// Show device id → `host:port` on this machine, overriding the show.
     pub osc_hosts: BTreeMap<String, String>,
     /// Folder the audio file picker starts in; `None` = the show's media
@@ -302,12 +314,16 @@ impl Default for LocalSettings {
             midi: Vec::new(),
             msc_device: None,
             keys: default_keys(),
+            keys_round: KEYS_ROUND,
             volume_step: 1.0,
             pan_step: 0.1,
             rate_step: 1.0,
             focus_warning: true,
             midi_out: None,
             osc_listen: None,
+            osc_text_listen: None,
+            osc_allow_only: false,
+            osc_allowed: Vec::new(),
             osc_hosts: BTreeMap::new(),
             audio_dir: None,
             layout: None,
@@ -337,44 +353,80 @@ struct ShowSettings {
 
 /// The machine's settings file: the general settings at the top level, each
 /// show's [`ShowSettings`] under `shows`, keyed by show id.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+///
+/// The file may come from a newer version of the program (the same machine
+/// runs several). What this one does not know is kept: a field it does not
+/// know stays in the file as it is, and a value it cannot read (a choice added
+/// later, such as a new action of a shortcut) is the default here but stays in
+/// the file until that setting is changed. A shortcut or MIDI binding that
+/// cannot be read is left out here and stays in the file until the list is
+/// changed.
+#[derive(Debug, Default)]
 struct SettingsFile {
-    #[serde(flatten)]
     general: LocalSettings,
     shows: BTreeMap<String, ShowSettings>,
     /// Set while a show opened at startup has not yet run for a while; still
     /// set on the next start means it crashed the app.
     startup_pending: bool,
-    /// One jump time for all three jumps (before they were separate).
-    jump: Option<f64>,
+    /// The file as it was read (`Null` = none): what is written goes over it.
+    raw: Value,
+    /// What this program read from it, as it would write it: a value equal to
+    /// it in what is written is unchanged, and `raw`'s is kept.
+    read_as: Value,
+}
+
+/// What this program reads of the settings file.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Stored {
+    #[serde(flatten)]
+    general: LocalSettings,
+    shows: BTreeMap<String, ShowSettings>,
+    startup_pending: bool,
 }
 
 impl SettingsFile {
-    /// `None` if there is no file yet.
+    /// `None` if there is no file yet. An error only if it cannot be read or
+    /// is no JSON object at all.
     fn read(path: &Path) -> Result<Option<Self>, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let mut file: Self =
-                    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-                if let Some(jump) = file.jump.take() {
-                    let g = &mut file.general;
-                    (g.jump_back, g.jump_forward, g.jump_end) = (jump, jump, jump);
+        let error = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(error(&e)),
+        };
+        let mut raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
+        if let Some(map) = raw.as_object_mut() {
+            // One jump time for all three jumps (before they were separate).
+            if let Some(jump) = map.get("jump").and_then(Value::as_f64) {
+                map.remove("jump");
+                for key in ["jump_back", "jump_forward", "jump_end"] {
+                    map.insert(key.into(), jump.into());
                 }
-                // Fewer than two channels cannot be set, and any change of the settings would be refused along with
-                // them: the device's default instead.
-                file.general.channels = file.general.channels.filter(|&channels| channels >= 2);
-                // A key reserved since it was bound (Left and Right, for groups) does nothing, and any change of the
-                // settings would be refused along with it: the binding goes.
-                file.general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
-                Ok(Some(file))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", path.display())),
         }
+        let mut readable = raw.clone();
+        readable_part(&mut readable, &|value| Stored::deserialize(value).is_ok());
+        let Stored { mut general, shows, startup_pending } =
+            Stored::deserialize(&readable).map_err(|e| error(&e))?;
+        // Fewer than two channels cannot be set, and any change of the settings would be refused along with them: the
+        // device's default instead.
+        general.channels = general.channels.filter(|&channels| channels >= 2);
+        // A key reserved since it was bound (Left and Right, for groups) does nothing, and any change of the settings
+        // would be refused along with it: the binding goes.
+        general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
+        // What is no address likewise.
+        general.osc_allowed.retain(|entry| entry.parse::<SenderRange>().is_ok());
+        let mut file = Self { general, shows, startup_pending, raw, read_as: Value::Null };
+        file.read_as = file.to_value();
+        // The default keys that came since; after `read_as`, so they are written with the next change.
+        add_new_defaults(&mut file.general.keys, file.general.keys_round);
+        file.general.keys_round = file.general.keys_round.max(KEYS_ROUND);
+        Ok(Some(file))
     }
 
-    fn write(&self, path: &Path) -> Result<(), String> {
+    /// What this program has to write, without what it keeps of the file.
+    fn to_value(&self) -> Value {
         let mut json = serde_json::to_value(&self.general).expect("settings serialize");
         let map = json.as_object_mut().expect("settings are an object");
         // Only per show.
@@ -386,13 +438,66 @@ impl SettingsFile {
         if self.startup_pending {
             map.insert("startup_pending".into(), true.into());
         }
+        json
+    }
+
+    fn write(&self, path: &Path) -> Result<(), String> {
+        let mut json = self.raw.clone();
+        write_over(&mut json, &self.read_as, &self.to_value());
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         jq_show::write_atomic(path, &text).map_err(|e| format!("{}: {e}", path.display()))
     }
+}
 
+/// Leaves of `value` only what can be read: `fits` says whether a value in
+/// its place can. Of an object that cannot, each field is tried alone, and of
+/// a list each item; what cannot be read even so goes (and the program uses
+/// the default in its place). False if nothing of `value` can be read.
+fn readable_part(value: &mut Value, fits: &dyn Fn(&Value) -> bool) -> bool {
+    if fits(value) {
+        return true;
+    }
+    match value {
+        Value::Object(map) => map.retain(|key, field| {
+            readable_part(field, &|field| {
+                fits(&Value::Object(Map::from_iter([(key.clone(), field.clone())])))
+            })
+        }),
+        Value::Array(items) => {
+            items.retain_mut(|item| readable_part(item, &|item| fits(&Value::Array(vec![item.clone()]))))
+        }
+        _ => return false,
+    }
+    fits(value)
+}
+
+/// Puts `new` into `file`, read as `old`: a field of `file` neither of them
+/// has stays, and so does a value that is the same in `old` and `new`; a field
+/// `new` no longer has goes.
+fn write_over(file: &mut Value, old: &Value, new: &Value) {
+    match (file, old, new) {
+        (Value::Object(file), Value::Object(old), Value::Object(new)) => {
+            for (key, value) in new {
+                match (file.get_mut(key), old.get(key)) {
+                    (Some(field), Some(was)) => write_over(field, was, value),
+                    _ => {
+                        file.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            for key in old.keys().filter(|key| !new.contains_key(*key)) {
+                file.remove(key);
+            }
+        }
+        (file, old, new) if old != new => *file = new.clone(),
+        _ => {}
+    }
+}
+
+impl SettingsFile {
     fn settings(self, show: &str) -> LocalSettings {
         let ShowSettings { outputs, osc_hosts } = self.shows.get(show).cloned().unwrap_or_default();
         LocalSettings { outputs, osc_hosts, ..self.general }
@@ -441,6 +546,19 @@ impl LocalSettings {
 
     pub fn preview_enabled(&self) -> bool {
         self.preview_device.is_some() || self.preview_channel.is_some()
+    }
+
+    /// Whom OSC is taken from besides this computer; `None` = anyone. The
+    /// first entry that is no address is the error.
+    pub fn osc_senders(&self) -> Result<Option<Vec<SenderRange>>, &str> {
+        if !self.osc_allow_only {
+            return Ok(None);
+        }
+        self.osc_allowed
+            .iter()
+            .map(|entry| entry.parse().map_err(|_| entry.as_str()))
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 
     /// Device channels the outputs and a preview pair on the main device
@@ -524,12 +642,84 @@ mod tests {
     fn unreadable_file_is_backed_up_before_save() {
         let dir = tempdir("backup");
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"language": 5, "shows": {"x": {}}}"#).unwrap();
+        std::fs::write(&path, r#"{"language": "de", "shows": {"x": {}}"#).unwrap();
         assert!(LocalSettings::load(&path, "a").is_err());
         LocalSettings::default().save(&path, "a").unwrap();
         let bak = dir.join("settings.json.bak");
         assert!(std::fs::read_to_string(bak).unwrap().contains("\"x\""));
         assert!(LocalSettings::load(&path, "a").is_ok());
+        std::fs::write(&path, "[]").unwrap();
+        assert!(LocalSettings::load(&path, "a").is_err(), "no object");
+    }
+
+    fn binding(code: &str, action: &str) -> serde_json::Value {
+        serde_json::json!({ "chord": { "code": code, "label": "" }, "action": action })
+    }
+
+    #[test]
+    fn what_a_newer_version_wrote_is_the_default_and_kept() {
+        let path = tempdir("newer").join("settings.json");
+        let file = serde_json::json!({
+            "fade_all": 2.0,
+            "wheel": "sideways",
+            "keys": [binding("KeyQ", "go"), binding("KeyW", "time_travel")],
+            "keys_round": KEYS_ROUND,
+            "remote": { "enabled": true, "port": "auto", "colour": "red" },
+            "shows": { "a": { "outputs": { "main": 3, "side": "far" } } },
+            "future": { "setting": [1, 2] },
+        });
+        std::fs::write(&path, file.to_string()).unwrap();
+
+        let s = LocalSettings::load(&path, "a").unwrap();
+        assert_eq!((s.fade_all, s.wheel), (2.0, WheelMode::Scroll));
+        assert_eq!(s.keys.len(), 1, "the binding with an unknown action is left out");
+        assert_eq!(s.keys[0].action, crate::keys::ControlAction::Go);
+        assert!(s.remote.enabled);
+        assert_eq!(s.remote.port, DEFAULT_REMOTE_PORT);
+        assert_eq!(s.outputs, BTreeMap::from([("main".into(), 3)]));
+
+        // Saved with another setting changed: what this version could not read stays as it was.
+        LocalSettings { end_warning: 5.0, ..s.clone() }.save(&path, "a").unwrap();
+        let read = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let saved = read(&path);
+        for key in ["wheel", "keys", "future"] {
+            assert_eq!(saved[key], file[key], "{key}");
+        }
+        assert_eq!(saved["remote"]["port"], "auto");
+        assert_eq!(saved["remote"]["colour"], "red");
+        assert_eq!(saved["shows"]["a"]["outputs"]["side"], "far");
+        assert_eq!(saved["end_warning"], 5.0);
+        assert_eq!(saved["go_lockout"], 0.3, "the settings this version knows are all written");
+
+        // Changed, they are written as they are now.
+        let s = LocalSettings::load(&path, "a").unwrap();
+        let changed = LocalSettings {
+            wheel: WheelMode::Playhead,
+            keys: Vec::new(),
+            remote: RemoteSettings { port: 9000, ..s.remote },
+            ..s
+        };
+        changed.save(&path, "a").unwrap();
+        let saved = read(&path);
+        assert_eq!(saved["wheel"], "playhead");
+        assert_eq!(saved["keys"], serde_json::json!([]));
+        assert_eq!(saved["remote"]["port"], 9000);
+        assert_eq!(saved["remote"]["colour"], "red", "a field this version does not know stays");
+        assert_eq!(saved["future"], file["future"]);
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), changed);
+    }
+
+    #[test]
+    fn pending_startup_keeps_what_a_newer_version_wrote() {
+        let path = tempdir("newer-pending").join("settings.json");
+        std::fs::write(&path, r#"{ "wheel": "sideways", "future": 1 }"#).unwrap();
+        Startup::set_pending(&path, true).unwrap();
+        Startup::set_pending(&path, false).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!((&saved["wheel"], &saved["future"]), (&"sideways".into(), &1.into()));
+        assert!(saved.get("startup_pending").is_none());
     }
 
     #[test]
@@ -577,14 +767,45 @@ mod tests {
         let s = LocalSettings::load(&path, "a").unwrap();
         assert_eq!(s.keys, crate::keys::default_keys());
         assert!(s.focus_warning && s.msc_device.is_none());
-        std::fs::write(&path, r#"{ "keys": [] }"#).unwrap();
+        let write = |keys: &[serde_json::Value]| {
+            let file = serde_json::json!({ "keys": keys, "keys_round": KEYS_ROUND });
+            std::fs::write(&path, file.to_string()).unwrap();
+        };
+        write(&[]);
         assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "an empty list stays empty");
-        std::fs::write(
-            &path,
-            r#"{ "keys": [{ "chord": { "code": "ArrowLeft", "label": "" }, "action": "go" }] }"#,
-        )
-        .unwrap();
+        write(&[binding("ArrowLeft", "go")]);
         assert!(LocalSettings::load(&path, "a").unwrap().keys.is_empty(), "a reserved key is let go");
+    }
+
+    #[test]
+    fn shortcuts_from_before_get_the_new_default_keys_once() {
+        let path = tempdir("new-keys").join("settings.json");
+        let file = serde_json::json!({ "keys": [binding("KeyQ", "go")] });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        assert_eq!(s.keys[0].action, crate::keys::ControlAction::Go);
+        assert!(s.keys.len() > 1);
+        // Another setting is changed: they are stored with it.
+        s.fade_all = 2.0;
+        s.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
+        // Taken away, they stay away.
+        s.keys.truncate(1);
+        s.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap().keys, s.keys);
+    }
+
+    #[test]
+    fn osc_senders_count_only_while_switched_on() {
+        let path = tempdir("osc-senders").join("settings.json");
+        std::fs::write(&path, r#"{ "osc_allowed": ["10.0.0.5", "desk"] }"#).unwrap();
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        assert_eq!(s.osc_allowed, ["10.0.0.5"], "what is no address is let go");
+        assert_eq!(s.osc_senders(), Ok(None));
+        s.osc_allow_only = true;
+        assert_eq!(s.osc_senders(), Ok(Some(vec!["10.0.0.5".parse().unwrap()])));
+        s.osc_allowed.push("desk".into());
+        assert_eq!(s.osc_senders(), Err("desk"));
     }
 
     #[test]

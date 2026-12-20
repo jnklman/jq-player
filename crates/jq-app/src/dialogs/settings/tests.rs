@@ -214,6 +214,20 @@ fn routes_the_outputs_and_the_preview(cx: &mut TestAppContext) {
     window.update(cx, |dialog, _, _| assert_eq!(dialog.draft.preview_channel, Some(7))).unwrap();
 }
 
+/// The MIDI tab's description, which has a link in it, is a line as the other tabs' are, `space(1)` under the title.
+#[gpui_kit::test]
+fn a_description_with_a_link_sits_as_the_others(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog_with(cx, SettingsTab::Midi);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let panel = window.find("settings-panel-midi").bounds();
+        let link = window.find("settings-midi-keys").bounds();
+        assert_eq!(link.size.height, text::XS.line);
+        assert_eq!(link.origin.y - panel.origin.y, space(4.5) + text::BASE.line + space(1.0));
+    })
+    .unwrap();
+}
+
 /// The MSC device ID and the OSC port are typed live; a device's address on this machine is set by typing and
 /// removed by emptying its field.
 #[gpui_kit::test]
@@ -233,6 +247,7 @@ fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
         })
         .unwrap();
     type_into(window, cx, |dialog| dialog.fields.ports.osc_listen.clone(), "9000");
+    type_into(window, cx, |dialog| dialog.fields.ports.osc_text_listen.clone(), "53535");
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, "setting-Desk"));
@@ -242,11 +257,62 @@ fn sets_the_midi_and_osc_ports(cx: &mut TestAppContext) {
     window
         .update(cx, |dialog, _, _| {
             assert_eq!(dialog.draft.osc_listen, Some(9000));
+            assert_eq!(dialog.draft.osc_text_listen, Some(53535));
             assert_eq!(dialog.draft.osc_hosts.get("desk").map(String::as_str), Some("10.0.0.9:9000"));
         })
         .unwrap();
     type_into(window, cx, |dialog| dialog.fields.ports.hosts["desk"].clone(), " ");
     window.update(cx, |dialog, _, _| assert!(dialog.draft.osc_hosts.is_empty())).unwrap();
+}
+
+/// The addresses OSC may come from show once only they may send: a field each and an empty one for the next. One that
+/// is emptied goes when it is left.
+#[gpui_kit::test]
+fn limits_whom_osc_is_taken_from(cx: &mut TestAppContext) {
+    let (window, rx) = dialog_with(cx, SettingsTab::Osc);
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    };
+    let shown = |cx: &mut TestAppContext| -> Vec<String> {
+        draw(cx);
+        window
+            .update(cx, |dialog, _, cx| {
+                let fields = &dialog.fields.ports.osc_allowed;
+                fields.iter().map(|field| field.input.read(cx).value().to_string()).collect()
+            })
+            .unwrap()
+    };
+    assert!(shown(cx).is_empty());
+    cx.update_window(window.into(), |_, window, cx| window.click("settings-osc-allow-only", cx)).unwrap();
+    assert_eq!(shown(cx), [""]);
+    for (index, address) in ["10.0.0.5", "10.0.0.6", "10.1.0.0/16"].into_iter().enumerate() {
+        type_into(window, cx, |dialog| dialog.fields.ports.osc_allowed[index].input.clone(), address);
+        assert_eq!(shown(cx).len(), index + 2);
+    }
+    // Emptied, it stays while it is typed into.
+    type_into(window, cx, |dialog| dialog.fields.ports.osc_allowed[1].input.clone(), " ");
+    assert_eq!(shown(cx), ["10.0.0.5", " ", "10.1.0.0/16", ""]);
+    window
+        .update(cx, |dialog, window, cx| {
+            let last = dialog.fields.ports.osc_allowed[3].input.clone();
+            last.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+    assert_eq!(shown(cx), ["10.0.0.5", "10.1.0.0/16", ""]);
+    cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+    let sent = sent(&rx);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].osc_allow_only);
+    assert_eq!(sent[0].osc_allowed, ["10.0.0.5", "10.1.0.0/16"]);
+    // Set from elsewhere, the fields follow once none is typed into.
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.draft.osc_allowed = vec!["10.0.0.9".into()];
+            window.blur(cx);
+            cx.notify();
+        })
+        .unwrap();
+    assert_eq!(shown(cx), ["10.0.0.9", ""]);
 }
 
 fn keys_dialog(cx: &mut TestAppContext) -> (WindowHandle<SettingsDialog>, Receiver<Request>) {
@@ -325,7 +391,8 @@ fn learns_and_removes_midi_controls(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(found(window, "shortcut-Go-unbind"), "a learned control");
-        assert!(!found(window, "shortcut-TogglePauseCue-learn"), "keys only");
+        assert!(found(window, "shortcut-TogglePauseCue-learn"), "on the selected cue too");
+        assert!(!found(window, "shortcut-FocusGoto-learn"), "keys only");
         window.click("shortcut-Go-unbind", cx);
         // Without a MIDI input, learning is disabled.
         window.click("shortcut-StopAll-learn", cx);
@@ -609,6 +676,35 @@ fn applies_what_is_being_typed_and_keeps_later_edits(cx: &mut TestAppContext) {
             assert!(state.dirty && !state.saving);
         })
         .unwrap();
+}
+
+/// Where 0 switches a time off, the field shows the word for it instead of the number: after typing 0 and after
+/// emptying it.
+#[gpui_kit::test]
+fn a_time_switched_off_says_so(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog(cx, Some(SettingsTab::Show));
+    let name = format!("{} (s)", t!("settings.problem.go_lockout"));
+    for (typed, lockout, shown) in [("2", 2.0, "2"), ("0", 0.0, ""), ("3", 3.0, "3"), ("", 0.0, "")] {
+        crate::dialogs::test_support::type_into_field(window, &name, typed, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            if typed.is_empty() {
+                // Typing nothing left the old text selected.
+                window.dispatch_keystroke(gpui_kit::Keystroke::parse("backspace").unwrap(), cx);
+            }
+            window.blur(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        window
+            .update(cx, |dialog, _, cx| {
+                assert_eq!(dialog.draft.go_lockout, lockout, "typed {typed:?}");
+                let (text, placeholder) = dialog.fields.seconds[2].read(cx).shown_text(cx);
+                assert_eq!((text.as_ref(), placeholder), (shown, t!("common.off").into()), "typed {typed:?}");
+            })
+            .unwrap();
+    }
 }
 
 /// Applying another language leaves the dialog open: its fields' names and placeholders follow, in every tab.

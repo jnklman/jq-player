@@ -13,15 +13,23 @@ export const REMOTE_ACTIONS = [
   'go',
   'stop_all',
   'panic',
+  'oops',
   'fade_all',
   'pause_all',
   'resume_all',
   'toggle_pause_all',
   'playhead_next',
   'playhead_prev',
+  'scene_next',
+  'scene_prev',
+  'playhead_to_running',
+  'reset_show',
 ] as const satisfies readonly ControlAction[];
 
 export type RemoteAction = (typeof REMOTE_ACTIONS)[number];
+
+/** The actions a held key goes on doing (as in the program); the others are done once per press. */
+const REPEATING: readonly RemoteAction[] = ['playhead_next', 'playhead_prev', 'scene_next', 'scene_prev'];
 
 /** Keys per action at most (`KEYS_PER_ACTION` in `crates/jq-core/src/keys.rs`; Esc for panic does not count). */
 export const KEYS_PER_ACTION = 2;
@@ -68,12 +76,13 @@ export function remoteAction(e: KeyboardEvent): RemoteAction | null {
 
 /** Handles a key press on the page; returns whether it did something. */
 export function onRemoteKey(e: KeyboardEvent): boolean {
-  if (e.repeat || e.defaultPrevented || keyCapture.active) return false;
+  if (e.defaultPrevented || keyCapture.active) return false;
   // Typing a name (join form) is not operating.
   const target = e.target as HTMLElement | null;
   if (target?.closest('input, textarea, [contenteditable="true"]')) return false;
   const action = remoteAction(e);
   if (!action || !canControl()) return false;
+  if (e.repeat && !REPEATING.includes(action)) return false;
   // In a dialog (the device's keys) only panic: Space there clicks the focused button. With "close_first" Esc
   // closes the dialog instead (as in the app).
   const inDialog = document.querySelector('[data-slot="dialog-content"]') !== null;

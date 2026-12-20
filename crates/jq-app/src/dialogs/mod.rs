@@ -6,9 +6,11 @@ pub mod about;
 pub mod clash;
 pub mod devices;
 pub mod edit;
+pub mod flag_note;
 pub mod group;
 pub mod leave;
 pub mod library;
+pub mod load_at;
 pub mod new_show;
 pub mod outputs;
 pub mod question;
@@ -26,12 +28,14 @@ use crate::widgets::DialogHost;
 use about::AboutDialog;
 use clash::ClashDialog;
 use devices::DevicesDialog;
+use flag_note::FlagNoteDialog;
 use group::GroupDialog;
 use leave::LeaveDialog;
 use library::LibraryDialog;
 use library::editor::LibraryEditorDialog;
 use library::import::LibraryImportDialog;
 use library::save_preset::SavePresetDialog;
+use load_at::LoadAtDialog;
 use new_show::{NewShowDialog, SaveAsDialog};
 use outputs::OutputsDialog;
 use question::Question;
@@ -72,6 +76,10 @@ pub enum DialogKind {
     LibraryEditor(uuid::Uuid),
     /// The save preset dialog of a cue.
     SavePreset(CueId),
+    /// Loads or starts a cue at a time.
+    LoadAt(CueId),
+    /// The note on the flags of the cues in [`Store::noting`].
+    FlagNote,
 }
 
 /// Which of the waiting questions a window asks: whether to leave the show only the main window, the others the window
@@ -141,8 +149,10 @@ pub fn show_replaced(host: &Entity<DialogHost>, window: &mut Window, cx: &mut Ap
         host.close_all::<Question>(window, cx);
         host.close_all::<ClashDialog>(window, cx);
         host.close_all::<DevicesDialog>(window, cx);
+        host.close_all::<FlagNoteDialog>(window, cx);
         host.close_all::<GroupDialog>(window, cx);
         host.close_all::<LibraryDialog>(window, cx);
+        host.close_all::<LoadAtDialog>(window, cx);
         host.close_all::<OutputsDialog>(window, cx);
         host.close_all::<RelinkDialog>(window, cx);
         host.close_all::<SavePresetDialog>(window, cx);
@@ -302,6 +312,28 @@ pub fn open(
             };
             let (store, weak) = (store.clone(), host.downgrade());
             let view = cx.new(|cx| SavePresetDialog::new(store, weak, cue, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::LoadAt(cue) => {
+            // One at a time: the open one keeps the cue it was opened for.
+            if host.read(cx).shows::<LoadAtDialog>()
+                || store.read(cx).show.as_ref().and_then(|show| show.cue(cue)).is_none()
+            {
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| LoadAtDialog::new(store, cue, window, cx));
+            host.update(cx, |host, cx| host.open(view, window, cx));
+        }
+        DialogKind::FlagNote => {
+            let Some(noting) = store.update(cx, |store, _| store.noting.take()) else {
+                return;
+            };
+            if host.read(cx).shows::<FlagNoteDialog>() {
+                return;
+            }
+            let store = store.clone();
+            let view = cx.new(|cx| FlagNoteDialog::new(store, noting, window, cx));
             host.update(cx, |host, cx| host.open(view, window, cx));
         }
         DialogKind::Waveform(cue) => {

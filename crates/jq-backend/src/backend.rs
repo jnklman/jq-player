@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use jq_core::command::{self, Command, Done};
+use jq_core::keys::ControlAction;
 use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
@@ -31,11 +33,14 @@ use crate::writer::{Key, Writer};
 pub const EVENT_STATE: &str = "state";
 pub const EVENT_SHOW: &str = "show";
 
-/// 20 times a second: smooth enough for times (to a tenth). Every changed
-/// state makes the program render its whole window (some 10 ms of work) and
-/// the remote pages theirs, so it is not raised for smooth bars: the state
-/// says how fast each bar moves (`progress_per_sec`), and the program moves
-/// them on between two states without rendering.
+/// 20 times a second while the state changes by itself (cues run, a stopwatch):
+/// smooth enough for times (to a tenth). Every changed state makes the program
+/// render its whole window (some 10 ms of work) and the remote pages theirs, so
+/// it is not raised for smooth bars: the state says how fast each bar moves
+/// (`progress_per_sec`), and the program moves them on between two states
+/// without rendering. What an operator's request changed is sent at once
+/// ([`from_operator`]), so the program never steps on from a playhead it has
+/// moved itself (a held arrow key repeats faster than this).
 const STATE_INTERVAL: Duration = Duration::from_millis(50);
 /// Longest wait for a request between ticks while cues run or wait: engine
 /// events and timers (follow-ons, pre-waits) are handled this precisely.
@@ -75,6 +80,12 @@ pub trait EventSink: Send + 'static {
     fn state(&self, state: &RuntimeState);
     /// A notice for the main window.
     fn notice(&self, notice: Notice);
+    /// A MIDI control pressed for an action on the selected cue, which only the
+    /// frontend knows: it carries the action out as it does for a key.
+    fn control(&self, action: ControlAction);
+    /// An OSC message about the selected cues, which only the frontend knows: it sends it back with them
+    /// ([`Request::OscOnSelected`]).
+    fn osc_on_selected(&self, message: jq_core::osc::Message);
     /// The language changed.
     fn language(&self, info: &LanguageInfo);
 }
@@ -128,6 +139,8 @@ pub enum Request {
     /// and whether cues run.
     RemotePreview(CueId, Reply<(jq_core::PreviewSound, bool)>),
     Action(Action),
+    /// A control with values (a load at a time), as OSC sends them (no reply).
+    Control(jq_core::Control),
     /// Starts, stops or resets a stopwatch of the show (no reply).
     Stopwatch(String, StopwatchAction),
     Edit(Box<EditOp>, Reply),
@@ -160,8 +173,12 @@ pub enum Request {
     FlushMidi(Reply<()>),
     /// A message from the MIDI input.
     Midi(Vec<u8>),
-    /// A packet from the OSC listener.
-    Osc(Vec<u8>),
+    /// The messages of a packet from an OSC listener.
+    Osc(Vec<jq_core::osc::Message>),
+    /// An OSC message about the selected cues, as [`EventSink::osc_on_selected`] gave it, with them.
+    OscOnSelected(jq_core::osc::Message, Vec<CueId>),
+    /// What was typed into the command line, with the selected cues. Answered with what came of it.
+    Command(Box<Command>, Vec<CueId>, Reply<Result<Done, command::Problem>>),
     /// The show opened at startup has run for a while, so it did not crash
     /// the app.
     StartupSurvived,
@@ -287,6 +304,7 @@ fn run<S: EventSink>(
         // Everything queued meanwhile, e.g. a burst of MIDI from a fader, so
         // a GO behind it does not wait for a tick per message.
         let requests: Vec<Request> = first.into_iter().chain(rx.try_iter().take(MAX_BATCH)).collect();
+        let operated = requests.iter().any(from_operator);
         let mut notices = Vec::new();
         // A bug in one request must not take the running show down.
         let mut failed = false;
@@ -333,7 +351,7 @@ fn run<S: EventSink>(
                     view_changed |= s.midi_out_tick(&mut notices);
                 }
                 notices.extend(s.runner.take_notices());
-                state_pending = now.duration_since(last_state) < STATE_INTERVAL;
+                state_pending = !operated && now.duration_since(last_state) < STATE_INTERVAL;
                 if !state_pending {
                     last_state = now;
                     let state = runtime_state(s, now);
@@ -356,6 +374,26 @@ fn run<S: EventSink>(
             out.sink.notice(n);
         }
     }
+}
+
+/// A request by which an operator changes what runs, the show or its mode (the program, a remote device, MIDI, OSC):
+/// the state it leaves is sent as soon as it has been handled, not at the next [`STATE_INTERVAL`].
+fn from_operator(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Action(_)
+            | Request::Control(_)
+            | Request::Stopwatch(..)
+            | Request::Edit(..)
+            | Request::EditInRun(..)
+            | Request::LiveCue(_)
+            | Request::PreviewAt(..)
+            | Request::Midi(_)
+            | Request::Osc(_)
+            | Request::OscOnSelected(..)
+            | Request::Command(..)
+            | Request::SetShowMode(..)
+    )
 }
 
 /// A request that a save under way may hold up (see [`must_wait`]).
@@ -456,7 +494,12 @@ fn handle<S: EventSink>(
         }
         Request::Action(action) => {
             if let Some(s) = session.as_mut() {
-                s.runner.handle(action, Instant::now());
+                s.act(action, Instant::now());
+            }
+        }
+        Request::Control(control) => {
+            if let Some(s) = session.as_mut() {
+                s.control(control, Instant::now());
             }
         }
         Request::Stopwatch(id, action) => {
@@ -496,16 +539,49 @@ fn handle<S: EventSink>(
             let _ = reply.send(result);
         }
         Request::Midi(message) => {
+            let mut for_ui = Vec::new();
             if let Some(s) = session.as_mut()
-                && s.handle_midi(&message, notices)
+                && s.handle_midi(&message, notices, &mut for_ui)
+            {
+                publish(out, session);
+            }
+            for action in for_ui {
+                out.sink.control(action);
+            }
+        }
+        Request::Osc(messages) => {
+            let mut for_ui = Vec::new();
+            if let Some(s) = session.as_mut()
+                && s.handle_osc(messages, notices, &mut for_ui)
+            {
+                publish(out, session);
+            }
+            for message in for_ui {
+                out.sink.osc_on_selected(message);
+            }
+        }
+        Request::OscOnSelected(message, cues) => {
+            if let Some(s) = session.as_mut()
+                && s.osc_message(message, Some(&cues), notices, &mut Vec::new())
             {
                 publish(out, session);
             }
         }
-        Request::Osc(packet) => {
-            if let Some(s) = session.as_mut() {
-                s.handle_osc(&packet);
-            }
+        Request::Command(command, cues, reply) => {
+            let result = match session.as_mut() {
+                Some(s) => {
+                    let (changed, mut result) = s.command(&command, &cues, notices);
+                    if changed {
+                        let revision = publish(out, session);
+                        if let Ok(Ok(done)) = &mut result {
+                            done.revision = revision;
+                        }
+                    }
+                    result
+                }
+                None => Err(AppError::NoShow.into()),
+            };
+            let _ = reply.send(result);
         }
         Request::MidiLearn(action, reply) => {
             let result = match session.as_mut() {
@@ -774,18 +850,46 @@ mod tests {
             let _ = self.states.send(state.clone());
         }
         fn notice(&self, _: Notice) {}
+        fn control(&self, _: ControlAction) {}
+        fn osc_on_selected(&self, _: jq_core::osc::Message) {}
         fn language(&self, _: &LanguageInfo) {}
     }
 
     const PATIENCE: Duration = Duration::from_secs(10);
 
-    /// Saving, the question before closing and opening another show, with a disk that does not respond: a GO works
-    /// meanwhile, and nothing of the save is lost.
-    #[test]
-    fn a_save_never_holds_up_a_go() {
-        let dir = std::env::temp_dir().join(format!("jq-backend-save-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A show thread as the program has it, with what it sends; its shows go into `dir`.
+    struct Running {
+        backend: Backend,
+        shows: Receiver<ShowEvent>,
+        states: Receiver<RuntimeState>,
+        writer: Writer,
+        recent: Arc<RecentShows>,
+        dir: PathBuf,
+    }
+
+    impl Running {
+        /// Creates a show; the answer comes once it is open.
+        fn create(&self, name: &str) -> Receiver<Result<u64, Error>> {
+            let (reply, answer) = mpsc::channel();
+            let options =
+                Box::new(NewShowOptions { dir: Some(self.dir.clone()), ..NewShowOptions::default() });
+            self.backend.send(Request::New { name: name.into(), options, reply }).unwrap();
+            answer
+        }
+
+        /// A show with `count` wait cues, open; their ids.
+        fn with_waits(&self, count: usize) -> Vec<CueId> {
+            self.create("One").recv_timeout(PATIENCE).unwrap().unwrap();
+            for _ in 0..count {
+                let wait = Box::new(EditOp::AddWait { index: None, group: None });
+                self.backend.ask_blocking(|reply| Request::Edit(wait, reply), PATIENCE).unwrap();
+            }
+            let view = self.shows.try_iter().last().unwrap().view.unwrap();
+            view.show.cues.iter().map(|cue| cue.id).collect()
+        }
+    }
+
+    fn running(dir: &std::path::Path) -> Running {
         let (writer, writes) = Writer::spawn();
         let recent = Arc::new(RecentShows::default());
         let services = Services {
@@ -812,17 +916,47 @@ mod tests {
             };
             Remote::new(shared, Arc::new(|_| {}))
         });
-        let backend = Backend::new(tx);
-        let new = |name: &str| {
-            let (reply, answer) = mpsc::channel();
-            let options = Box::new(NewShowOptions { dir: Some(dir.clone()), ..NewShowOptions::default() });
-            backend.send(Request::New { name: name.into(), options, reply }).unwrap();
-            answer
+        Running { backend: Backend::new(tx), shows, states, writer, recent, dir: dir.to_owned() }
+    }
+
+    /// A folder of its own for a test, empty.
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jq-backend-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The playhead moved by the operator is in the next state at once, not at the next state interval, so a held
+    /// arrow key (faster than the interval) steps on from where the last step took it.
+    #[test]
+    fn a_state_follows_an_operators_request_at_once() {
+        let dir = test_dir("state");
+        let running = running(&dir);
+        let cues = running.with_waits(3);
+        let moved_to = |cue: CueId| {
+            running.backend.send(Request::Action(Action::SetPlayhead(cue))).unwrap();
+            let sent = Instant::now();
+            while running.states.recv_timeout(PATIENCE).unwrap().run.playhead != Some(cue) {}
+            sent.elapsed()
         };
-        new("One").recv_timeout(PATIENCE).unwrap().unwrap();
-        let wait = || EditOp::AddWait { index: None, group: None };
-        backend.ask_blocking(|reply| Request::Edit(Box::new(wait()), reply), PATIENCE).unwrap();
-        let cue = shows.try_iter().last().unwrap().view.unwrap().show.cues[0].id;
+        moved_to(cues[0]);
+        // Right after a state, the interval would hold the next one back; a busy machine may delay one.
+        let fastest = (0..6).map(|i| moved_to(cues[1 + i % 2])).min().unwrap();
+        assert!(fastest < STATE_INTERVAL / 2, "{fastest:?}");
+        drop(running);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Saving, the question before closing and opening another show, with a disk that does not respond: a GO works
+    /// meanwhile, and nothing of the save is lost.
+    #[test]
+    fn a_save_never_holds_up_a_go() {
+        let dir = test_dir("save");
+        let running = running(&dir);
+        let cue = running.with_waits(1)[0];
+        let Running { backend, shows, states, writer, recent, .. } = &running;
+        let new = |name: &str| running.create(name);
 
         let release = writer.hold();
         let ((save, saved), (check, checked)) = (mpsc::channel(), mpsc::channel());
@@ -858,7 +992,8 @@ mod tests {
         assert_eq!(names, ["Two", "One"]);
         writer.flush_all();
         assert_eq!(jq_core::Startup::read(&dir.join("settings.json"), false), jq_core::Startup::Nothing);
-        drop(backend);
+        let writer = writer.clone();
+        drop(running);
         writer.flush_all();
         let _ = std::fs::remove_dir_all(dir);
     }

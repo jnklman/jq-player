@@ -9,25 +9,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::runner::Action;
 
-/// Actions that can be bound to keys and (those the runner carries out
-/// without the UI) to MIDI.
+/// Actions that can be bound to keys and (all but the UI's own) to MIDI. Those on
+/// the selected cue go through the UI, which knows the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlAction {
     Go,
     StopAll,
     Panic,
+    /// Takes back the last GO.
+    Oops,
+    /// Stops everything and puts the playhead on the first cue (the show's edits stay).
+    ResetShow,
     FadeAll,
     PauseAll,
     ResumeAll,
     TogglePauseAll,
     PlayheadNext,
     PlayheadPrev,
+    /// The playhead by scenes (Ctrl+Up and Down move the selection so).
+    SceneNext,
+    ScenePrev,
+    PlayheadToRunning,
     /// Turns the soundboard's page.
     PageNext,
     PagePrev,
     StopPreview,
-    // On the selected cue (keys only):
+    // On the selected cue:
+    PlayheadToSelected,
     Preview,
     TogglePauseCue,
     StopCue,
@@ -35,6 +44,10 @@ pub enum ControlAction {
     RestartCue,
     ExitLoopCue,
     NextItem,
+    /// Breaks off the fade-out to a stop of the selected cue.
+    KeepCue,
+    /// Breaks off what the selected cue would still start (post-wait, auto-follow …).
+    CancelFollowCue,
     JumpBack,
     JumpForward,
     JumpEnd,
@@ -47,13 +60,59 @@ pub enum ControlAction {
     // Of the UI alone (keys only):
     /// Focuses the "Go to" field of the cue list toolbar.
     FocusGoto,
+    /// Asks for a time to load or start the selected cue at.
+    LoadAtCue,
+    /// Selects what the selected cue acts on or goes to.
+    JumpToTarget,
+    /// Arms the selected cues, or disarms them.
+    ToggleArmed,
+    /// Flags the selected cues, or takes their flags off.
+    ToggleFlag,
+    /// Between edit and show mode.
+    ToggleMode,
+    FullScreen,
+    // Show a panel where it was last, or hide it.
+    ToggleTransport,
+    ToggleCues,
+    ToggleActive,
+    ToggleInspector,
+    TogglePlayhead,
+    ToggleStopwatches,
+    ToggleSoundboard,
+    ToggleCommands,
+    /// Shows the command line and puts the focus in its field.
+    FocusCommands,
 }
 
 impl ControlAction {
-    /// Works on the selected cue, which only the UI knows, or on the UI
-    /// itself: keys only.
+    /// Works on the UI itself (what it shows, its selection) or edits the show from there: keys only.
     pub fn keys_only(self) -> bool {
-        self.action(None).is_none()
+        use ControlAction as C;
+        matches!(
+            self,
+            C::FocusGoto
+                | C::LoadAtCue
+                | C::JumpToTarget
+                | C::ToggleArmed
+                | C::ToggleFlag
+                | C::ToggleMode
+                | C::FullScreen
+                | C::ToggleTransport
+                | C::ToggleCues
+                | C::ToggleActive
+                | C::ToggleInspector
+                | C::TogglePlayhead
+                | C::ToggleStopwatches
+                | C::ToggleSoundboard
+                | C::ToggleCommands
+                | C::FocusCommands
+        )
+    }
+
+    /// Works on the selected cue, which only the UI knows: from MIDI the UI
+    /// carries it out.
+    pub fn on_selected_cue(self) -> bool {
+        !self.keys_only() && self.action(None).is_none()
     }
 
     /// The runner's action; `None` if it needs a cue and `selected` is none,
@@ -64,19 +123,25 @@ impl ControlAction {
             C::Go => Action::Go,
             C::StopAll => Action::StopAll,
             C::Panic => Action::Panic,
+            C::Oops => Action::Oops,
+            C::ResetShow => Action::ResetShow,
             C::FadeAll => Action::FadeAll,
             C::PauseAll => Action::PauseAll,
             C::ResumeAll => Action::ResumeAll,
             C::TogglePauseAll => Action::TogglePauseAll,
             C::PlayheadNext => Action::PlayheadNext,
             C::PlayheadPrev => Action::PlayheadPrev,
+            C::SceneNext => Action::SceneNext,
+            C::ScenePrev => Action::ScenePrev,
+            C::PlayheadToRunning => Action::PlayheadToRunning,
             C::PageNext => Action::PageNext,
             C::PagePrev => Action::PagePrev,
             C::StopPreview => Action::StopPreview,
-            C::FocusGoto => return None,
+            own if own.keys_only() => return None,
             on_cue => {
                 let cue = selected?;
                 match on_cue {
+                    C::PlayheadToSelected => Action::SetPlayhead(cue),
                     C::Preview => Action::Preview(cue),
                     C::TogglePauseCue => Action::TogglePauseCue(cue),
                     C::StopCue => Action::StopCue(cue),
@@ -84,6 +149,8 @@ impl ControlAction {
                     C::RestartCue => Action::RestartCue(cue),
                     C::ExitLoopCue => Action::ExitLoopCue(cue),
                     C::NextItem => Action::NextItem(cue),
+                    C::KeepCue => Action::KeepCue(cue),
+                    C::CancelFollowCue => Action::CancelFollow(cue),
                     C::JumpBack => Action::JumpBack(cue),
                     C::JumpForward => Action::JumpForward(cue),
                     C::JumpEnd => Action::JumpEnd(cue),
@@ -113,9 +180,49 @@ pub const PANIC_KEY: &str = "Escape";
 /// Keys per action at most (a fixed key such as [`PANIC_KEY`] does not count).
 pub const KEYS_PER_ACTION: usize = 2;
 
-/// The keys of a new machine (the transport keys from before they could be
-/// changed).
+/// The keys of a new machine.
 pub fn default_keys() -> Vec<KeyBinding> {
+    let mut keys = first_default_keys();
+    keys.extend(added_default_keys().into_iter().map(|(_, binding)| binding));
+    keys
+}
+
+/// The newest round of `added_default_keys`; the settings file keeps which one it knows.
+pub const KEYS_ROUND: u32 = 2;
+
+/// The default keys of actions that came later, each with its round: a machine whose settings are from before gets
+/// them once ([`add_new_defaults`]).
+fn added_default_keys() -> Vec<(u32, KeyBinding)> {
+    use ControlAction as C;
+    let ctrl = |code: &str, label: &str, action| KeyBinding { chord: Chord::new(code, label).ctrl(), action };
+    let first = [
+        ctrl("KeyE", "e", C::ToggleMode),
+        KeyBinding { chord: Chord::new("F11", "F11"), action: C::FullScreen },
+        KeyBinding { chord: Chord::new("KeyD", "d"), action: C::ToggleArmed },
+        ctrl("KeyM", "m", C::ToggleFlag),
+        ctrl("KeyJ", "j", C::JumpToTarget),
+        ctrl("KeyI", "i", C::ToggleInspector),
+        ctrl("KeyL", "l", C::ToggleActive),
+        ctrl("KeyB", "b", C::ToggleSoundboard),
+    ];
+    let second = [ctrl("KeyK", "k", C::FocusCommands)];
+    let rounds = [(1, first.to_vec()), (2, second.to_vec())];
+    rounds.into_iter().flat_map(|(round, keys)| keys.into_iter().map(move |key| (round, key))).collect()
+}
+
+/// Adds to `keys`, whose settings know the rounds up to `known`, the default keys of the later ones, where the key is
+/// free and the action has none.
+pub fn add_new_defaults(keys: &mut Vec<KeyBinding>, known: u32) {
+    for (round, binding) in added_default_keys() {
+        let taken = keys.iter().any(|own| own.action == binding.action || own.chord.same(&binding.chord));
+        if round > known && !taken {
+            keys.push(binding);
+        }
+    }
+}
+
+/// The keys a machine had first (the transport keys from before they could be changed, and "Go to").
+fn first_default_keys() -> Vec<KeyBinding> {
     let bind = |code: &str, label: &str, action| KeyBinding { chord: Chord::new(code, label), action };
     vec![
         bind("Space", " ", ControlAction::Go),
@@ -127,9 +234,10 @@ pub fn default_keys() -> Vec<KeyBinding> {
     ]
 }
 
-/// Letters that with Ctrl are the app's own commands (save, open, undo,
-/// clipboard, the settings' search …), by the letter on the key, whatever its position.
-const FIXED_CTRL_LETTERS: [&str; 10] = ["s", "n", "o", "z", "y", "c", "x", "v", "a", "f"];
+/// Characters that with Ctrl are the app's own commands (save, open, close, undo,
+/// clipboard, duplicate, finding a cue or a setting, the settings …), by the character on the key, whatever its
+/// position.
+const FIXED_CTRL_LETTERS: [&str; 13] = ["s", "n", "o", "w", "z", "y", "c", "x", "v", "a", "f", "d", ","];
 /// Panic and the keys of the list (Left and Right open and close groups), of focus and of the context menu, with or
 /// without Shift.
 const FIXED_CODES: [&str; 12] = [
@@ -148,13 +256,21 @@ const FIXED_CODES: [&str; 12] = [
 ];
 /// Keys fixed only with Shift: Shift+F10 opens the context menu, as the Menu key does.
 const FIXED_SHIFTED_CODES: [&str; 1] = ["F10"];
+/// Keys fixed with Ctrl, with or without Shift: Ctrl+Up and Down move the selection by scenes, Ctrl+Left and Right
+/// close and open all groups.
+const FIXED_CTRL_CODES: [&str; 4] = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
 /// Keys the app keeps for itself (Esc always panics); they cannot be bound.
 pub fn fixed_keys() -> Vec<Chord> {
-    let ctrl = FIXED_CTRL_LETTERS.iter().map(|l| Chord::new(&format!("Key{}", l.to_uppercase()), l).ctrl());
+    let code = |letter: &str| match letter {
+        "," => "Comma".to_owned(),
+        letter => format!("Key{}", letter.to_uppercase()),
+    };
+    let ctrl = FIXED_CTRL_LETTERS.iter().map(|l| Chord::new(&code(l), l).ctrl());
     let plain = FIXED_CODES.iter().map(|c| Chord::new(c, ""));
     let shifted = FIXED_SHIFTED_CODES.iter().map(|c| Chord::new(c, "").shift());
-    ctrl.chain(plain).chain(shifted).collect()
+    let ctrl_codes = FIXED_CTRL_CODES.iter().map(|c| Chord::new(c, "").ctrl());
+    ctrl.chain(ctrl_codes).chain(plain).chain(shifted).collect()
 }
 
 /// True if the app keeps `chord` for itself (see [`fixed_keys`]).
@@ -163,10 +279,12 @@ pub fn is_fixed(chord: &Chord) -> bool {
         // The letter as recorded on this machine's layout; the code if there is none.
         let letter = if chord.label.chars().count() == 1 {
             chord.label.to_lowercase()
+        } else if chord.code == "Comma" {
+            ",".to_owned()
         } else {
             chord.code.strip_prefix("Key").unwrap_or("").to_lowercase()
         };
-        if FIXED_CTRL_LETTERS.contains(&letter.as_str()) {
+        if FIXED_CTRL_LETTERS.contains(&letter.as_str()) || FIXED_CTRL_CODES.contains(&chord.code.as_str()) {
             return true;
         }
     }
@@ -252,9 +370,15 @@ mod tests {
         assert!(check_keys(&[go(Chord::new("KeyZ", "y").ctrl().shift())]).is_err());
         assert!(check_keys(&[go(Chord::new("KeyB", "b").ctrl())]).is_ok());
         assert!(check_keys(&[go(Chord::new("ArrowUp", ""))]).is_err());
-        assert!(check_keys(&[go(Chord::new("ArrowUp", "").ctrl())]).is_ok());
+        assert!(check_keys(&[go(Chord::new("ArrowUp", "").ctrl())]).is_err(), "Ctrl+Up moves by scenes");
+        assert!(check_keys(&[go(Chord::new("ArrowDown", "").ctrl().shift())]).is_err());
+        let mut alt = Chord::new("ArrowUp", "").ctrl();
+        alt.alt = true;
+        assert!(check_keys(&[go(alt)]).is_ok(), "Ctrl+Alt+Up is free");
         assert!(check_keys(&[go(Chord::new("ArrowLeft", ""))]).is_err(), "Left closes a group");
-        assert!(check_keys(&[go(Chord::new("ArrowRight", "").ctrl())]).is_ok());
+        assert!(check_keys(&[go(Chord::new("ArrowRight", "").ctrl())]).is_err(), "Ctrl+Right opens all");
+        assert!(check_keys(&[go(Chord::new("KeyD", "d").ctrl())]).is_err(), "Ctrl+D duplicates");
+        assert!(check_keys(&[go(Chord::new("Comma", "").ctrl())]).is_err(), "Ctrl+, opens the settings");
         let panic = |chord: Chord| KeyBinding { chord, action: ControlAction::Panic };
         assert!(check_keys(&[panic(Chord::new(PANIC_KEY, "Escape"))]).is_err(), "Esc is panic anyway");
         assert!(check_keys(&[panic(Chord::new(PANIC_KEY, "").shift())]).is_err());
@@ -270,9 +394,10 @@ mod tests {
 
     #[test]
     fn selected_cue_actions_need_a_cue() {
-        assert!(ControlAction::Preview.keys_only());
-        assert!(!ControlAction::Go.keys_only());
+        assert!(ControlAction::Preview.on_selected_cue() && !ControlAction::Preview.keys_only());
+        assert!(!ControlAction::Go.keys_only() && !ControlAction::Go.on_selected_cue());
         assert!(ControlAction::FocusGoto.keys_only(), "the UI's own");
+        assert!(!ControlAction::FocusGoto.on_selected_cue());
         assert_eq!(ControlAction::FocusGoto.action(Some(CueId::new())), None);
         assert_eq!(ControlAction::Preview.action(None), None);
         let id = CueId::new();
@@ -280,21 +405,27 @@ mod tests {
         assert_eq!(ControlAction::Go.action(Some(id)), Some(Action::Go));
     }
 
-    const ALL: [ControlAction; 29] = {
+    const ALL: [ControlAction; 52] = {
         use ControlAction as C;
         [
             C::Go,
             C::StopAll,
             C::Panic,
+            C::Oops,
+            C::ResetShow,
             C::FadeAll,
             C::PauseAll,
             C::ResumeAll,
             C::TogglePauseAll,
             C::PlayheadNext,
             C::PlayheadPrev,
+            C::SceneNext,
+            C::ScenePrev,
+            C::PlayheadToRunning,
             C::PageNext,
             C::PagePrev,
             C::StopPreview,
+            C::PlayheadToSelected,
             C::Preview,
             C::TogglePauseCue,
             C::StopCue,
@@ -302,6 +433,8 @@ mod tests {
             C::RestartCue,
             C::ExitLoopCue,
             C::NextItem,
+            C::KeepCue,
+            C::CancelFollowCue,
             C::JumpBack,
             C::JumpForward,
             C::JumpEnd,
@@ -312,19 +445,54 @@ mod tests {
             C::RateUp,
             C::RateDown,
             C::FocusGoto,
+            C::LoadAtCue,
+            C::JumpToTarget,
+            C::ToggleArmed,
+            C::ToggleFlag,
+            C::ToggleMode,
+            C::FullScreen,
+            C::ToggleTransport,
+            C::ToggleCues,
+            C::ToggleActive,
+            C::ToggleInspector,
+            C::TogglePlayhead,
+            C::ToggleStopwatches,
+            C::ToggleSoundboard,
+            C::ToggleCommands,
+            C::FocusCommands,
         ]
     };
+
+    #[test]
+    fn new_default_keys_take_nothing_away() {
+        let latest = added_default_keys().iter().map(|(round, _)| *round).max();
+        assert_eq!(latest, Some(KEYS_ROUND));
+        // Ctrl+E is taken, full screen has a key of its own.
+        let own = vec![
+            KeyBinding { chord: Chord::new("KeyE", "e").ctrl(), action: ControlAction::Go },
+            KeyBinding { chord: Chord::new("F5", ""), action: ControlAction::FullScreen },
+        ];
+        let mut keys = own.clone();
+        add_new_defaults(&mut keys, KEYS_ROUND);
+        assert_eq!(keys, own, "known already");
+        add_new_defaults(&mut keys, 0);
+        assert_eq!(check_keys(&keys), Ok(()));
+        assert_eq!(keys[..2], own);
+        assert!(keys.iter().all(|binding| binding.action != ControlAction::ToggleMode));
+        assert_eq!(bound(&keys, &Chord::new("F11", "")), None);
+        assert_eq!(bound(&keys, &Chord::new("KeyD", "")), Some(ControlAction::ToggleArmed));
+    }
 
     #[test]
     fn cue_actions_act_on_the_selected_cue() {
         let id = CueId::new();
         for action in ALL {
             let Some(with) = action.action(Some(id)) else {
-                assert_eq!(action, ControlAction::FocusGoto, "only the UI's own has no runner action");
+                assert!(action.keys_only(), "only the UI's own has no runner action: {action:?}");
                 continue;
             };
             let on_cue = format!("{with:?}").contains(&format!("{id:?}"));
-            assert_eq!(on_cue, action.keys_only(), "{action:?} → {with:?}");
+            assert_eq!(on_cue, action.on_selected_cue(), "{action:?} → {with:?}");
             // The same action on another cue is another runner action.
             assert_eq!(with == action.action(Some(CueId::new())).unwrap(), !on_cue, "{action:?}");
         }
@@ -347,7 +515,7 @@ mod tests {
         // A Ctrl key whose recorded label is no single letter goes by its code.
         assert!(is_fixed(&Chord::new("KeyV", "").ctrl()));
         assert!(!is_fixed(&Chord::new("Digit1", "").ctrl()));
-        // Ctrl+F searches the settings.
+        // Ctrl+F finds a cue, or a setting.
         assert!(is_fixed(&Chord::new("KeyF", "f").ctrl()));
         // The context menu's keys: the Menu key, and F10 only with Shift.
         assert!(is_fixed(&Chord::new("ContextMenu", "")));

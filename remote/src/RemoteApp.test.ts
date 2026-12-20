@@ -125,6 +125,11 @@ describe('RemoteCueList', () => {
     expect(backend.actions).toEqual([{ action: 'set_playhead', cue: 'b' }]);
     expect(rows[1], 'the pick is let go').toHaveAttribute('aria-selected', 'false');
     expect(screen.queryByRole('button', { name: 'Set as next' })).not.toBeInTheDocument();
+
+    await user.click(rows[1]);
+    await user.click(screen.getByRole('button', { name: 'GO from here' }));
+    expect(backend.actions.at(-1), 'playhead and GO as one').toEqual({ action: 'go_cue', cue: 'b' });
+    expect(rows[1]).toHaveAttribute('aria-selected', 'false');
   });
 });
 
@@ -229,6 +234,32 @@ describe('own keys', () => {
     expect(onRemoteKey(key('Escape')), 'Esc always panics').toBe(true);
     await settle();
     expect(backend.actions).toEqual([{ action: 'stop_all' }, { action: 'panic' }]);
+  });
+
+  it('carry out the show-wide actions that need no selection', async () => {
+    await showLoaded();
+    const keys = (['oops', 'scene_next', 'scene_prev', 'playhead_to_running', 'reset_show'] as const).map(
+      (action, i) => ({ chord: chord(`F${i + 1}`), action }),
+    );
+    as('control', { keys });
+    for (const { chord } of keys) {
+      expect(onRemoteKey(new KeyboardEvent('keydown', { code: chord.code, key: chord.code }))).toBe(true);
+    }
+    await settle();
+    expect(backend.actions).toEqual(keys.map(({ action }) => ({ action })));
+  });
+
+  it('repeat while held only where they move the playhead', async () => {
+    await showLoaded();
+    const keys = (['playhead_next', 'scene_prev', 'go', 'oops'] as const).map((action, i) => ({
+      chord: chord(`F${i + 1}`),
+      action,
+    }));
+    as('control', { keys });
+    const held = (code: string) => onRemoteKey(new KeyboardEvent('keydown', { code, key: code, repeat: true }));
+    expect(keys.map(({ chord }) => held(chord.code))).toEqual([true, true, false, false]);
+    await settle();
+    expect(backend.actions).toEqual([{ action: 'playhead_next' }, { action: 'scene_prev' }]);
   });
 
   it('start from the host keys the remote page carries out, and move a key to the action it is set for', async () => {

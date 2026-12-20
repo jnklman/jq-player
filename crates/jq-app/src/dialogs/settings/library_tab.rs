@@ -317,7 +317,7 @@ pub fn library_tab(
             .flex_col()
             .gap(space(1.5))
             .child(buttons)
-            .child(hint(t!("library_tab.import_hint")))
+            .children(folder.is_some().then(|| hint(t!("library_tab.import_hint"))))
             .children(folder.map(|folder| {
                 div()
                     .id("library-folder")

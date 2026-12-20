@@ -27,7 +27,13 @@ pub fn volume_action_choices() -> Vec<Choice<VolumeAction>> {
     vec![
         Choice::new(VolumeAction::FadeStop, t!("options.volume_action.fade_stop")),
         Choice::new(VolumeAction::FadeTo, t!("options.volume_action.fade_to")),
+        Choice::new(VolumeAction::FadeBy, t!("options.volume_action.fade_by")),
     ]
+}
+
+/// Whether a pan or rate cue goes by a step, or to a value.
+pub fn relative_choices() -> Vec<Choice<bool>> {
+    vec![Choice::new(false, t!("options.change.to_value")), Choice::new(true, t!("options.change.by_step"))]
 }
 
 /// What a pause cue does.

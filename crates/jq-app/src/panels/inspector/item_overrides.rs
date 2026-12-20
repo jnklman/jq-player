@@ -21,7 +21,7 @@ use crate::problems::timing_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, commit_typing, field, ghost_with, hint, icon,
+    Choice, NumberField, NumberSpec, PopoverExt, Tip, TipExt, commit_typing, field, ghost_with, icon,
     popover_panel, select,
 };
 
@@ -135,9 +135,10 @@ impl Own {
         }
     }
 
-    fn spec(self) -> NumberSpec {
+    /// The field's bounds; start and end lie within the item's file, of `length` seconds once read.
+    fn spec(self, length: Option<f64>) -> NumberSpec {
         let (step, min, max) = match self {
-            Own::Start | Own::End => (0.1, Some(0.0), None),
+            Own::Start | Own::End => (0.1, Some(0.0), length),
             Own::Gain => (0.5, Some(-60.0), Some(24.0)),
             Own::Pan => (0.1, Some(-1.0), Some(1.0)),
             Own::Rate => (1.0, Some(RATE_MIN), Some(RATE_MAX)),
@@ -220,7 +221,7 @@ impl OverridesPanel {
         let fields = Own::ALL
             .iter()
             .map(|&which| {
-                let field = cx.new(|cx| NumberField::new(which.label(), which.spec(), window, cx));
+                let field = cx.new(|cx| NumberField::new(which.label(), which.spec(None), window, cx));
                 let setter = setter.clone();
                 field.update(cx, |field, _| {
                     field.on_change(move |value, _, cx| set_item(&setter, at, Some(which.write()), value, cx))
@@ -232,17 +233,19 @@ impl OverridesPanel {
         Self { store, setter, id, at, focus: cx.focus_handle(), fields, _subscriptions: subscriptions }
     }
 
-    /// The playlist as the inspector's fields show it (the draft), the item's timing warnings and show mode.
-    fn current(&self, cx: &App) -> Option<(PlaylistCue, Vec<TimingIssue>, bool)> {
+    /// The playlist as the inspector's fields show it (the draft), the item's timing warnings, the length of its file
+    /// (once read) and show mode.
+    fn current(&self, cx: &App) -> Option<(PlaylistCue, Vec<TimingIssue>, Option<f64>, bool)> {
         let cue = self.setter.current(cx).filter(|cue| cue.id == self.id)?;
         let CueKind::Playlist(playlist) = cue.kind else {
             return None;
         };
         let store = self.store.read(cx);
         let show = store.show.as_ref()?;
-        let timing =
-            show.info(self.id).and_then(|info| info.item_timing.get(self.at).cloned()).unwrap_or_default();
-        Some((playlist, timing, show.mode() == Mode::Show))
+        let info = show.info(self.id);
+        let timing = info.and_then(|info| info.item_timing.get(self.at).cloned()).unwrap_or_default();
+        let length = info.and_then(|info| info.item_durations.get(self.at).copied().flatten());
+        Some((playlist, timing, length, show.mode() == Mode::Show))
     }
 }
 
@@ -250,7 +253,7 @@ impl Render for OverridesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = t!("overrides.settings_of", number = self.at + 1);
         let panel = popover_panel("item-overrides-panel", label, &self.focus, cx);
-        let Some((playlist, timing, locked)) = self.current(cx) else {
+        let Some((playlist, timing, length, locked)) = self.current(cx) else {
             return panel.test_support();
         };
         let Some(item) = playlist.items.get(self.at) else {
@@ -263,7 +266,15 @@ impl Render for OverridesPanel {
             let which = *which;
             number_field.update(cx, |field, cx| {
                 field.set_name(which.label(), cx);
-                field.configure(which.spec(), which.unit(), which.placeholder(&playlist).into(), window, cx);
+                field.configure(
+                    which.spec(length),
+                    which.unit(),
+                    which.placeholder(&playlist).into(),
+                    window,
+                    cx,
+                );
+                // "File end" stands for the file's length.
+                field.step_from(length.filter(|_| which == Own::End));
                 field.show(which.value(&own), locked, window, cx);
             });
             let mut cell = field(which.label(), number_field.clone()).flex_1().min_w_0();
@@ -322,20 +333,13 @@ impl Render for OverridesPanel {
                     set_item(&setter, at, None, None, cx)
                 });
         panel
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(space(0.5))
-                    .child(
-                        div()
-                            .truncate()
-                            .text(text::arbitrary(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t!("overrides.item", number = self.at + 1, file = file)),
-                    )
-                    .child(hint(t!("overrides.empty_hint"))),
-            )
+            .child(div().flex().flex_col().gap(space(0.5)).child(
+                div().truncate().text(text::arbitrary(13.0)).font_weight(FontWeight::SEMIBOLD).child(t!(
+                    "overrides.item",
+                    number = self.at + 1,
+                    file = file
+                )),
+            ))
             .child(div().flex().flex_col().gap_y(space(2.0)).children(lines))
             .child(div().flex().justify_end().child(reset))
             .test_support()
@@ -364,5 +368,15 @@ mod tests {
         assert_eq!(Own::Gain.value(&own), Some(-3.0));
         let playlist = PlaylistCue::new(vec!["a.wav".into()]);
         assert_eq!(Own::Rate.placeholder(&playlist), "100");
+    }
+
+    /// Start and end lie within the item's file once its length is known; the fades are not bound to it.
+    #[test]
+    fn start_and_end_stop_at_the_files_end() {
+        assert_eq!(Own::Start.spec(Some(30.0)).max, Some(30.0));
+        assert_eq!(Own::End.spec(Some(30.0)).max, Some(30.0));
+        assert_eq!(Own::End.spec(None).max, None, "not yet read");
+        assert_eq!(Own::FadeIn.spec(Some(30.0)).max, None);
+        assert_eq!(Own::FadeOut.spec(Some(30.0)).max, None);
     }
 }

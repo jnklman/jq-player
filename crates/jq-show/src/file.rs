@@ -440,6 +440,8 @@ mod tests {
         cue.midi_trigger = Some(MidiTrigger::Program { channel: 3, program: 12 });
         cue.release_trigger = true;
         cue.keep_loaded = true;
+        cue.flag = Some("Too loud?".into());
+        cue.disarmed = true;
         show.cues.push(cue);
         for targets in [
             Targets::Previous(PreviousKeyword::Previous),
@@ -544,6 +546,7 @@ mod tests {
         show.cues.push(Cue::new(CueKind::Pan(PanCue {
             targets: first.clone(),
             pan: -0.5,
+            relative: true,
             duration: 3.0,
             curve: PanCurve::Linear,
         })));
@@ -551,6 +554,7 @@ mod tests {
             targets: first.clone(),
             rate: Some(80.0),
             transpose: None,
+            relative: true,
             duration: 2.0,
             curve: PanCurve::SCurve,
         })));
@@ -604,6 +608,8 @@ mod tests {
             link,
             action,
             BoardButton::action(Cell::new(3, 2), BoardAction::FadeAll),
+            BoardButton::action(Cell::new(1, 0), BoardAction::Oops),
+            BoardButton::action(Cell::new(2, 0), BoardAction::load_at(show.cues[0].id, 90.5, true)),
         ];
         show.soundboard.push(page);
         show
@@ -850,15 +856,40 @@ mod tests {
         };
         assert_eq!(with(&|show| show.devices = vec![device.clone()]), 2);
         assert_eq!(with(&|show| show.cues[0].keep_loaded = true), 3);
+        assert_eq!(with(&|show| show.cues[0].disarmed = true), 4);
+        assert_eq!(with(&|show| show.cues[0].flag = Some(String::new())), 4, "also without a note");
+        let control = |kind| CueKind::control(kind, Targets::All(AllKeyword::All));
+        use crate::model::ControlKind as K;
+        for kind in [K::Volume, K::Pan, K::Rate] {
+            assert_eq!(with(&|show| show.cues.push(Cue::new(control(kind)))), 1);
+            let mut step = control(kind);
+            match &mut step {
+                CueKind::Volume(c) => c.set_action(VolumeAction::FadeBy),
+                CueKind::Pan(c) => c.set_relative(true),
+                CueKind::Rate(c) => c.set_relative(true),
+                _ => unreachable!(),
+            }
+            assert_eq!(with(&|show| show.cues.push(Cue::new(step.clone()))), 4, "{kind:?} by a step");
+        }
         let board_only = OthersEffect { scope: OthersScope::Board, ..OthersEffect::default() };
         assert_eq!(with(&|show| show.cues[0].others = Some(board_only)), 3);
         assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
+        let on_page = |action: BoardAction| {
+            let mut page = BoardPage::new("Page".into());
+            page.buttons.push(BoardButton::action(Cell::new(0, 0), action));
+            page
+        };
+        assert_eq!(with(&|show| show.soundboard.push(on_page(BoardAction::PlayheadNext))), 3);
+        let load = BoardAction::load_at(plain.cues[0].id, 12.0, false);
+        for newer in BoardAction::ALL.into_iter().filter(|action| action.since_version_4()).chain([load]) {
+            assert_eq!(with(&|show| show.soundboard.push(on_page(newer))), 4, "{newer:?}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every field of a show file, by where it is; those of every cue under `scene`.
     const FIELDS: &str = "
-action: action color hotkey label midi_trigger open_page
+action: action color hotkey label load_at midi_trigger open_page
 advance: at start_next
 args: float int string
 at: at of secs
@@ -872,19 +903,20 @@ hotkey: alt code ctrl label shift
 items: fade_in file gain_db normalize_db
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
+load_at: cue secs start
 messages: address args channel command cue device kind list program
 midi: messages
 midi_trigger: channel kind program
 osc: device messages
 others: duck_db effect fade scope
 outputs: id name
-pan: curve duration pan targets
+pan: curve duration pan relative targets
 pause: action targets
 playlist: curve fade_in fade_out gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
 position: crossfade_ms targets to
-rate: curve duration rate targets transpose
+rate: curve duration rate relative targets transpose
 reset: duration targets
-scene: advance color hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
+scene: advance color disarmed flag hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
 second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
 sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan start vamps volume_db

@@ -374,6 +374,144 @@ fn fade_all_fades_everything() {
 }
 
 #[test]
+fn fade_all_and_fade_cue_over_a_time_given() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { fade_all: 10.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    let now = rig.now();
+    rig.runner.control(Control::FadeCue { cue: id_of(&rig, "1"), time: 0.1 }, now);
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2"], "still fading");
+    rig.run(100);
+    assert_eq!(rig.active(), ["2"], "over the time given, not the FADE ALL time");
+    let now = rig.now();
+    rig.runner.control(Control::FadeAll { time: 0.1 }, now);
+    rig.run(50);
+    assert_eq!(rig.active(), ["2"]);
+    rig.run(100);
+    assert!(rig.active().is_empty());
+}
+
+#[test]
+fn oops_fades_out_what_the_last_go_started_and_puts_the_playhead_back() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_advance(sound("2", "len5000.wav"), AdvanceAt::Start),
+        sound("3", "len5000.wav"),
+        sound("4", "len5000.wav"),
+    ]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.1, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2", "3"]);
+    assert_eq!(rig.playhead().as_deref(), Some("4"));
+    rig.act(Action::Oops);
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "back on the cue of the GO");
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2", "3"], "still fading");
+    rig.run(100);
+    assert_eq!(rig.active(), ["1"], "what an earlier GO started plays on");
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["1", "2", "3"], "fired again");
+}
+
+#[test]
+fn reset_show_stops_everything_and_starts_over() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_advance(sound("2", "len100.wav"), AdvanceAt::End),
+        sound("3", "len5000.wav"),
+    ]);
+    let mut show = rig.runner.show().clone();
+    show.stopwatches.push(Stopwatch { id: "w".into(), name: "Vorstellung".into(), countdown: None });
+    rig.runner.set_show(show);
+    let now = rig.now();
+    rig.runner.stopwatch("w", StopwatchAction::Start, now);
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    let id = id_of(&rig, "1");
+    rig.runner.control(Control::Volume { cue: id, db: -20.0, fade: 0.0, relative: false }, rig.now());
+    rig.act(Action::ResetShow);
+    rig.run(200);
+    assert!(rig.active().is_empty(), "stopped, and what the chain would start too: {:?}", rig.active());
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    let watch = &rig.runner.state(rig.now()).stopwatches[0];
+    assert!(!watch.running && watch.elapsed == 0);
+    rig.act(Action::Oops);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "nothing to take back");
+}
+
+#[test]
+fn go_and_oops_again_while_an_oops_fades() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len5000.wav"),
+        with_advance(sound("2", "len5000.wav"), AdvanceAt::Start),
+        sound("3", "len5000.wav"),
+        sound("4", "len5000.wav"),
+    ]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.2, ..rig.runner.settings().clone() });
+    rig.act(Action::SetPlayhead(id_of(&rig, "2")));
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Oops);
+    rig.run(50);
+    // GO again while it fades: the whole GO starts anew, its chain too.
+    rig.act(Action::Go);
+    rig.run(20);
+    assert_eq!(rig.active(), ["2", "3"]);
+    rig.run(300);
+    assert_eq!(rig.active(), ["2", "3"], "the new ones are not caught by the first oops' fade");
+    assert_eq!(rig.playhead().as_deref(), Some("4"));
+    // An oops right after: it takes back the new GO with a fade of its own, not at once.
+    rig.act(Action::Oops);
+    rig.run(50);
+    assert_eq!(rig.active(), ["2", "3"], "fading");
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.run(200);
+    assert!(rig.active().is_empty());
+}
+
+#[test]
+fn a_second_oops_while_it_fades_stops_at_once() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 10.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Oops);
+    rig.run(50);
+    assert_eq!(rig.active(), ["1", "2"]);
+    rig.act(Action::Oops);
+    rig.run(20);
+    assert_eq!(rig.active(), ["1"]);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+}
+
+#[test]
+fn oops_breaks_off_what_the_go_would_still_start() {
+    let mut rig = Rig::new(vec![
+        with_advance(sound("1", "len100.wav"), AdvanceAt::End),
+        sound("2", "len5000.wav"),
+        sound("3", "len5000.wav"),
+    ]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.0, ..rig.runner.settings().clone() });
+    rig.act(Action::Go);
+    rig.run(50);
+    assert_eq!(rig.playhead().as_deref(), Some("3"));
+    rig.act(Action::Oops);
+    rig.run(200);
+    assert!(rig.active().is_empty(), "{:?}", rig.active());
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    rig.act(Action::Oops);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "nothing more to take back");
+}
+
+#[test]
 fn panic_fades_and_a_second_panic_stops_at_once() {
     let cues = ["1", "2", "3"].map(|n| sound(n, "len5000.wav"));
     let mut rig = Rig::new(cues.into());
@@ -2606,6 +2744,76 @@ fn pause_holds_the_cue_and_resume_plays_on() {
     assert!(rig.active().is_empty());
 }
 
+/// A GO or direct start on a paused cue resumes it, whatever its second trigger.
+#[test]
+fn go_on_a_paused_cue_resumes_it() {
+    for second in [SecondTrigger::Ignore, SecondTrigger::Stop, SecondTrigger::Restart, SecondTrigger::FadeOut]
+    {
+        for direct in [false, true] {
+            let mut c = sound("1", "len1000.wav");
+            c.second_trigger = second;
+            let mut rig = Rig::new(vec![c]);
+            let id = id_of(&rig, "1");
+            rig.act(Action::Go);
+            rig.run(200);
+            rig.act(Action::PauseCue(id));
+            rig.run(500);
+            if direct {
+                rig.act(Action::StartCue(id));
+            } else {
+                rig.act(Action::SetPlayhead(id));
+                rig.act(Action::Go);
+            }
+            rig.run(100);
+            let a = active_state(&rig, "1").expect("still running");
+            assert!(!a.paused && (a.elapsed - 0.3).abs() < 0.015, "{second:?}, direct {direct}: {a:?}");
+        }
+    }
+}
+
+/// The GO that resumes a paused cue resumes what its GO started with it: the follow cues of its chain.
+#[test]
+fn go_on_a_paused_cue_resumes_its_chain() {
+    let mut post = with_advance(sound("2", "len1000.wav"), AdvanceAt::After { secs: 0.3 });
+    post.pre_wait = 0.0;
+    let mut rig = Rig::new(vec![
+        with_advance(sound("1", "len1000.wav"), AdvanceAt::Start),
+        post,
+        sound("3", "len1000.wav"),
+        sound("4", "len1000.wav"),
+    ]);
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(100);
+    rig.act(Action::PauseAll);
+    rig.run(500);
+    rig.act(Action::SetPlayhead(id_of(&rig, "1")));
+    rig.act(Action::Go);
+    rig.run(50);
+    // The chain is 1, 2 and (0.3 s after 2) 3; the second GO started 4.
+    assert_eq!(sorted(rig.active()), ["1", "2", "4"], "4 was started by another GO and stays paused");
+    let paused: Vec<bool> = ["1", "2", "4"].iter().map(|n| active_state(&rig, n).unwrap().paused).collect();
+    assert_eq!(paused, [false, false, true]);
+    rig.run(100);
+    assert_eq!(sorted(rig.active()), ["1", "2", "4"], "the post-wait of 2 stood while paused");
+    rig.run(100);
+    assert_eq!(sorted(rig.active()), ["1", "2", "3", "4"], "and then runs out");
+}
+
+/// While some of a cue still plays, a GO on it is its second trigger, not a resume.
+#[test]
+fn go_on_a_partly_paused_cue_is_its_second_trigger() {
+    let mut g = group_of("G", GroupMode::All, vec![sound("a", "len1000.wav"), sound("b", "len1000.wav")]);
+    g.second_trigger = SecondTrigger::Stop;
+    let mut rig = Rig::new(vec![g]);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::PauseCue(id_of(&rig, "a")));
+    rig.act(Action::StartCue(id_of(&rig, "G")));
+    rig.run(20);
+    assert!(rig.active().is_empty(), "stopped");
+}
+
 #[test]
 fn pause_holds_a_pre_wait() {
     let mut c = sound("1", "len500.wav");
@@ -4165,7 +4373,7 @@ fn pause_cue(number: &str, targets: Targets, action: PauseAction) -> Cue {
 }
 
 fn pan_cue(number: &str, targets: Targets, pan: f64, duration: f64) -> Cue {
-    control(number, CueKind::Pan(PanCue { targets, pan, duration, curve: PanCurve::Linear }))
+    control(number, CueKind::Pan(PanCue { targets, pan, relative: false, duration, curve: PanCurve::Linear }))
 }
 
 fn position_cue(number: &str, target: CueId, to: PositionTo) -> Cue {
@@ -4762,6 +4970,47 @@ fn remote_volume_can_be_relative_to_the_current_level() {
     assert!((level_db(&rig) + 16.0).abs() < 0.1, "{}", level_db(&rig));
 }
 
+/// Volume, pan and rate cues that go by a step: from where each target is, within its range, again each time.
+#[test]
+fn step_cues_change_by_a_step_each_time() {
+    let target = sound("1", "len10000.wav");
+    let hit = || Targets::Cues(vec![target.id]);
+    let mut volume = fade("2", hit(), VolumeAction::FadeBy, Some(0.0));
+    let mut pan = pan_cue("3", hit(), 0.25, 0.0);
+    let mut rate = rate_cue("4", hit(), Some(-10.0), Some(5.0), 0.0);
+    if let CueKind::Volume(c) = &mut volume.kind {
+        c.volume_db = Some(-6.0);
+    }
+    if let CueKind::Pan(c) = &mut pan.kind {
+        c.relative = true;
+    }
+    if let CueKind::Rate(c) = &mut rate.kind {
+        c.relative = true;
+    }
+    let steps = [volume.id, pan.id, rate.id];
+    let mut rig = Rig::new(vec![target.clone(), volume, pan, rate]);
+    rig.act(Action::Go);
+    rig.run(20);
+    for times in 1..=3 {
+        steps.iter().for_each(|id| rig.act(Action::StartCue(*id)));
+        rig.run(500);
+        let times = f64::from(times);
+        let a = active_state(&rig, "1").unwrap();
+        assert!((f64::from(a.level_db) + 6.0 * times).abs() < 0.1, "{a:?}");
+        assert!((f64::from(a.pan) - 0.25 * times).abs() < 0.01, "{a:?}");
+        assert!((f64::from(a.rate) - (100.0 - 10.0 * times)).abs() < 0.1, "{a:?}");
+        assert!((f64::from(a.transpose) - (5.0 * times).min(12.0)).abs() < 0.01, "{a:?}");
+    }
+    // Fading out to a stop it is left alone.
+    rig.runner.take_notices();
+    rig.act(Action::FadeCue(target.id));
+    rig.act(Action::StartCue(steps[0]));
+    assert_eq!(
+        rig.runner.take_notices(),
+        [Notice::FadingNoEffect { cue: number("1"), ignores: FadingIgnores::FadeByStep }]
+    );
+}
+
 #[test]
 fn step_actions_move_level_pan_and_rate_by_the_settings() {
     let target = sound("1", "len10000.wav");
@@ -4890,7 +5139,9 @@ fn with_speed(mut c: Cue, rate: f64, preserve_pitch: bool, transpose: f64) -> Cu
 }
 
 fn rate_cue(number: &str, targets: Targets, rate: Option<f64>, transpose: Option<f64>, duration: f64) -> Cue {
-    control(number, CueKind::Rate(RateCue { targets, rate, transpose, duration, curve: PanCurve::Linear }))
+    let relative = false;
+    let curve = PanCurve::Linear;
+    control(number, CueKind::Rate(RateCue { targets, rate, transpose, relative, duration, curve }))
 }
 
 #[test]
@@ -5104,6 +5355,35 @@ fn remote_rate_is_clamped_and_can_be_relative() {
     rig.run(500);
     let a = active_state(&rig, "1").unwrap();
     assert!((a.rate - 80.0).abs() < 0.01 && (a.transpose + 5.0).abs() < 0.01, "{a:?}");
+    // In steps, too; those beyond the range do not count on the way back.
+    for step in [2.0, 20.0, -1.0] {
+        let step = Control::Rate { cue: id, rate: None, transpose: Some(step), relative: true, fade: 0.0 };
+        rig.runner.control(step, rig.now());
+    }
+    rig.run(500);
+    let a = active_state(&rig, "1").unwrap();
+    assert!((a.rate - 80.0).abs() < 0.01 && (a.transpose - 11.0).abs() < 0.01, "{a:?}");
+}
+
+#[test]
+fn running_roots_are_the_cues_in_no_group_that_run() {
+    let mut group =
+        Cue::new(CueKind::Group(GroupCue { cues: vec![sound("2.1", "len1000.wav")], ..GroupCue::default() }));
+    group.number = "2".into();
+    let ids = [sound("1", "len1000.wav"), group, sound("3", "len1000.wav")];
+    let wanted = [ids[0].id, ids[1].id];
+    let mut rig = Rig::new(ids.to_vec());
+    assert!(rig.runner.running_roots().is_empty());
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(100);
+    assert_eq!(rig.runner.running_roots(), wanted, "the group, not the cue in it");
+    rig.act(Action::PauseAll);
+    rig.run(100);
+    assert_eq!(rig.runner.running_roots(), wanted, "paused ones too");
+    rig.act(Action::StopAll);
+    rig.run(100);
+    assert!(rig.runner.running_roots().is_empty());
 }
 
 #[test]
@@ -5164,6 +5444,176 @@ fn the_playhead_passes_over_scene_markers() {
     let mut rig = Rig::new(vec![sound("1", "len200.wav"), scene("Ende")]);
     rig.act(Action::Go);
     assert_eq!(rig.playhead(), None, "a marker at the end is not stood on");
+}
+
+fn disarmed(mut c: Cue) -> Cue {
+    c.disarmed = true;
+    c
+}
+
+#[test]
+fn the_playhead_passes_over_disarmed_cues() {
+    let cues = vec![
+        disarmed(sound("1", "len200.wav")),
+        sound("2", "len200.wav"),
+        disarmed(sound("3", "len200.wav")),
+        sound("4", "len200.wav"),
+        scene("II"),
+        disarmed(sound("5", "len200.wav")),
+        sound("6", "len200.wav"),
+        sound("7", "len200.wav"),
+    ];
+    let ids: Vec<CueId> = cues.iter().map(|c| c.id).collect();
+    let mut rig = Rig::new(cues);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.act(Action::Go);
+    assert_eq!((rig.active(), rig.playhead().as_deref()), (vec!["2".to_owned()], Some("4")));
+    rig.act(Action::PlayheadPrev);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.act(Action::SetPlayhead(ids[2]));
+    assert_eq!(rig.playhead().as_deref(), Some("4"));
+    // By scenes: to the first cue that can play, and back out of the scene again.
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("6"));
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    // Disarming the cue at the playhead passes it on; a cue that runs plays on.
+    rig.runner.set_show({
+        let mut show = rig.runner.show().clone();
+        show.cues[1].disarmed = true;
+        show
+    });
+    assert_eq!((rig.active(), rig.playhead().as_deref()), (vec!["2".to_owned()], Some("4")));
+}
+
+#[test]
+fn a_disarmed_cue_started_by_hand_does_nothing() {
+    let start = CueKind::StartStop(StartStopCue {
+        targets: Targets::Cues(vec![]),
+        action: StartStopAction::Start,
+        from: None,
+    });
+    let out = disarmed(with_advance(sound("1", "len200.wav"), AdvanceAt::Start));
+    let mut starts = Cue::new(start);
+    if let CueKind::StartStop(c) = &mut starts.kind {
+        c.targets = Targets::Cues(vec![out.id]);
+    }
+    let (id, starts_id) = (out.id, starts.id);
+    let mut rig = Rig::new(vec![out, sound("2", "len200.wav"), starts]);
+    for action in
+        [Action::StartCue(id), Action::GoCue(id), Action::StartAt(id, 50), Action::StartCue(starts_id)]
+    {
+        rig.act(action);
+        assert!(rig.active().is_empty(), "{action:?}");
+        assert_eq!(rig.runner.take_notices(), [Notice::Disarmed { cue: number("1") }], "{action:?}");
+    }
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "where the playhead passes on to");
+}
+
+#[test]
+fn a_chain_runs_on_past_a_disarmed_cue_with_its_waits() {
+    let mut waits = disarmed(with_advance(sound("2", "len5000.wav"), AdvanceAt::After { secs: 0.2 }));
+    waits.pre_wait = 0.1;
+    let cues = vec![
+        with_advance(sound("1", "len1000.wav"), AdvanceAt::Start),
+        waits,
+        with_advance(sound("3", "len1000.wav"), AdvanceAt::Start),
+        // Its end is now.
+        disarmed(with_advance(sound("4", "len5000.wav"), AdvanceAt::End)),
+        sound("5", "len1000.wav"),
+        with_advance(sound("6", "len1000.wav"), AdvanceAt::Start),
+        // A chain ends at a disarmed cue that starts nothing.
+        disarmed(sound("7", "len1000.wav")),
+        sound("8", "len1000.wav"),
+    ];
+    let mut rig = Rig::new(cues);
+    rig.act(Action::Go);
+    assert_eq!((rig.active(), rig.playhead().as_deref()), (vec!["1".to_owned()], Some("6")));
+    rig.run(290);
+    assert_eq!(rig.active(), ["1"]);
+    rig.run(20);
+    assert_eq!(rig.active(), ["1", "3", "5"]);
+    rig.act(Action::Go);
+    assert_eq!((rig.active().last().map(String::as_str), rig.playhead().as_deref()), (Some("6"), Some("8")));
+}
+
+#[test]
+fn disarmed_cues_are_not_loaded() {
+    let cues = vec![sound("1", "len200.wav"), disarmed(sound("2", "len300.wav")), sound("3", "len400.wav")];
+    let last = cues[2].id;
+    let mut rig = Rig::new(cues);
+    rig.wait_armed(last);
+    assert!(!rig.loader.loads.lock().unwrap().iter().any(|path| path.ends_with("len300.wav")));
+}
+
+#[test]
+fn the_playhead_moves_by_scenes() {
+    let mut rig = Rig::new(vec![
+        sound("1", "len200.wav"),
+        sound("2", "len200.wav"),
+        scene("Akt 2"),
+        scene("Szene 1"),
+        sound("3", "len200.wav"),
+        sound("4", "len200.wav"),
+        scene("Szene 2"),
+        sound("5", "len200.wav"),
+        sound("6", "len200.wav"),
+    ]);
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("3"), "past both markers");
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("5"));
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead().as_deref(), Some("6"), "past the last scene's start: its last cue");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("5"), "to the start of its own scene");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("3"), "from a scene's start, to the one before");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "the cues before the first marker are a scene");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    rig.act(Action::SetPlayhead(id_of(&rig, "6")));
+    rig.act(Action::Go);
+    assert_eq!(rig.playhead(), None);
+    rig.act(Action::SceneNext);
+    assert_eq!(rig.playhead(), None, "at the end it stays");
+    rig.act(Action::ScenePrev);
+    assert_eq!(rig.playhead().as_deref(), Some("5"));
+}
+
+#[test]
+fn the_playhead_goes_to_the_first_cue_that_runs() {
+    let mut rig =
+        Rig::new(vec![sound("1", "len200.wav"), sound("2", "len5000.wav"), sound("3", "len5000.wav")]);
+    rig.act(Action::PlayheadToRunning);
+    assert_eq!(rig.playhead().as_deref(), Some("1"), "nothing runs: it stays");
+    rig.act(Action::SetPlayhead(id_of(&rig, "2")));
+    rig.act(Action::Go);
+    rig.act(Action::Go);
+    rig.run(20);
+    rig.act(Action::PauseCue(id_of(&rig, "2")));
+    assert_eq!(rig.playhead(), None);
+    rig.act(Action::PlayheadToRunning);
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "a paused cue counts");
+}
+
+#[test]
+fn go_to_a_cue_moves_the_playhead_and_goes_unless_locked_out() {
+    let mut rig =
+        Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav"), sound("3", "len5000.wav")]);
+    let mut settings = rig.runner.settings().clone();
+    settings.go_lockout = 0.3;
+    rig.runner.set_settings(settings);
+    rig.act(Action::GoCue(id_of(&rig, "2")));
+    rig.run(20);
+    assert_eq!(rig.active(), ["2"]);
+    assert_eq!(rig.playhead().as_deref(), Some("3"));
+    rig.act(Action::GoCue(id_of(&rig, "1")));
+    rig.run(20);
+    assert_eq!(rig.active(), ["2"]);
+    assert_eq!(rig.playhead().as_deref(), Some("3"), "a refused GO leaves the playhead too");
+    assert_eq!(rig.runner.state(rig.now()).go_rejected, 1);
 }
 
 #[test]
@@ -5340,6 +5790,44 @@ fn an_item_pan_replaces_the_playlists_until_a_pan_cue_moves_it() {
     rig.run(300);
     assert_eq!(item(&rig), Some((2, 3)));
     assert_eq!(frame(&mut rig), [0.5, 0.5], "a pan cue's pan goes on to the next item");
+}
+
+#[test]
+fn steps_go_on_to_the_next_item_as_steps_and_set_values_as_values() {
+    let list = playlist("1", &["len5000.wav", "len5000.wav", "len5000.wav"], 0.0, false);
+    let id = list.id;
+    let own = ItemOverrides { pan: Some(-1.0), rate: Some(80.0), ..Default::default() };
+    let mut rig = Rig::new(vec![with_overrides(list, 1, own)]);
+    rig.runner.set_settings(LocalSettings {
+        pan_step: 0.5,
+        rate_step: 10.0,
+        ..rig.runner.settings().clone()
+    });
+    let settled = |rig: &mut Rig| {
+        rig.run(500);
+        let a = active_state(rig, "1").unwrap();
+        (a.item.map(|i| i.index), a.pan, a.rate)
+    };
+    rig.act(Action::Go);
+    rig.run(20);
+    rig.act(Action::PanRight(id));
+    rig.act(Action::RateUp(id));
+    let (index, pan, rate) = settled(&mut rig);
+    assert!(index == Some(0) && (pan - 0.5).abs() < 1e-3 && (rate - 110.0).abs() < 0.01, "{pan} {rate}");
+    rig.act(Action::NextItem(id));
+    let (index, pan, rate) = settled(&mut rig);
+    assert_eq!(index, Some(1));
+    assert!((pan + 0.5).abs() < 1e-3, "that far from the item's own pan: {pan}");
+    assert!((rate - 90.0).abs() < 0.01, "and from its own rate: {rate}");
+    // A value sent (as a pan cue sets one) goes on as that value.
+    let now = rig.now();
+    rig.runner.control(Control::Pan { cue: id, pan: 0.25, fade: 0.0, relative: false }, now);
+    rig.run(100);
+    rig.act(Action::NextItem(id));
+    let (index, pan, rate) = settled(&mut rig);
+    assert_eq!(index, Some(2));
+    assert!((pan - 0.25).abs() < 1e-3, "{pan}");
+    assert!((rate - 110.0).abs() < 0.01, "the rate step still from the item's own: {rate}");
 }
 
 #[test]
@@ -6211,4 +6699,410 @@ fn midi_presses_buttons_and_opens_pages() {
     );
     assert_eq!(actions(false), [Action::ReleaseCue(first[0])]);
     rig.runner.set_show(show);
+}
+
+/// The lengths of the test files `files` as the session gives them for a load at a time.
+fn know_lengths(rig: &mut Rig, files: &[&str]) {
+    let lengths = files
+        .iter()
+        .map(|f| {
+            let frames: f64 = f.trim_start_matches("len").trim_end_matches(".wav").parse().unwrap();
+            (jq_show::paths::resolve(Path::new("media"), f), frames / f64::from(RATE))
+        })
+        .collect();
+    rig.runner.set_file_lengths(lengths);
+}
+
+fn load_at(rig: &mut Rig, number: &str, secs: f64, start: bool) {
+    let cue = id_of(rig, number);
+    let now = rig.now();
+    let cue = Some(cue);
+    let control = if start { Control::StartAt { cue, secs } } else { Control::LoadAt { cue, secs } };
+    rig.runner.control(control, now);
+    rig.run(20);
+}
+
+/// A load puts the cue where it would be, paused, with the playhead on it; GO plays on from there.
+#[test]
+fn a_load_holds_the_cue_where_it_would_be_and_go_plays_on() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    rig.act(Action::SetPlayhead(id_of(&rig, "2")));
+    load_at(&mut rig, "1", 0.5, false);
+    let a = active_state(&rig, "1").expect("loaded");
+    assert!(a.paused && (a.elapsed - 0.5).abs() < 0.015, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+    rig.run(500);
+    assert!((elapsed(&rig, "1") - 0.5).abs() < 0.015, "it waits");
+    rig.act(Action::Go);
+    rig.run(200);
+    let a = active_state(&rig, "1").unwrap();
+    assert!(!a.paused && (a.elapsed - 0.7).abs() < 0.025, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    assert_eq!(rig.active(), ["1"], "the GO resumed the load and started nothing else");
+}
+
+/// A soundboard button that loads a start point does what the load at a time does.
+#[test]
+fn a_board_button_loads_its_cue_at_its_time() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    let press = Action::from(jq_show::BoardAction::load_at(id_of(&rig, "2"), 1.25, false));
+    assert_eq!(press, Action::LoadAt(id_of(&rig, "2"), 1250));
+    rig.act(press);
+    rig.run(20);
+    let a = active_state(&rig, "2").expect("loaded");
+    assert!(a.paused && (a.elapsed - 1.25).abs() < 0.015, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.act(Action::Go);
+    rig.run(100);
+    assert!(!active_state(&rig, "2").unwrap().paused, "GO plays on");
+}
+
+/// One that starts plays from there at once, as a start at a time does.
+#[test]
+fn a_board_button_starts_its_cue_at_its_time() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    let press = Action::from(jq_show::BoardAction::load_at(id_of(&rig, "1"), 0.5, true));
+    assert_eq!(press, Action::StartAt(id_of(&rig, "1"), 500));
+    rig.act(press);
+    rig.run(200);
+    let a = active_state(&rig, "1").expect("started");
+    assert!(!a.paused && (a.elapsed - 0.7).abs() < 0.025, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("2"), "the playhead moves on, as after a GO");
+}
+
+/// The time counts the chain: a cue that has ended by then has handed on to the one it continues to; GO on the
+/// loaded cue plays that on.
+#[test]
+fn a_load_follows_the_chain() {
+    let mut rig = Rig::new(vec![
+        with_advance(sound("1", "len500.wav"), AdvanceAt::End),
+        sound("2", "len2000.wav"),
+        sound("3", "len2000.wav"),
+    ]);
+    know_lengths(&mut rig, &["len500.wav", "len2000.wav"]);
+    load_at(&mut rig, "1", 1.2, false);
+    assert_eq!(rig.active(), ["2"]);
+    let a = active_state(&rig, "2").unwrap();
+    assert!(a.paused && (a.elapsed - 0.7).abs() < 0.02, "{a:?}");
+    rig.act(Action::Go);
+    rig.run(100);
+    let a = active_state(&rig, "2").unwrap();
+    assert!(!a.paused && (a.elapsed - 0.8).abs() < 0.03, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("3"));
+}
+
+/// A start at a time plays at once, as a GO would.
+#[test]
+fn a_start_at_a_time_plays_at_once() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    load_at(&mut rig, "1", 1.0, true);
+    rig.run(200);
+    let a = active_state(&rig, "1").unwrap();
+    assert!(!a.paused && (a.elapsed - 1.22).abs() < 0.03, "{a:?}");
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+    rig.run(800);
+    assert!(rig.active().is_empty(), "ends where it would");
+}
+
+/// An endless loop is where it would be by now: in its eleventh pass, where a GO 2.1 s before and a pause now leave
+/// it.
+#[test]
+fn a_load_lands_inside_an_endless_loop() {
+    let looping = || {
+        let mut song = sound("1", "len200.wav");
+        if let CueKind::Sound(s) = &mut song.kind {
+            s.loop_mode = LoopMode::Forever;
+        }
+        song
+    };
+    let mut played = Rig::new(vec![looping()]);
+    played.act(Action::Go);
+    played.run(2100);
+    played.act(Action::PauseAll);
+    played.run(20);
+    let expected = active_state(&played, "1").unwrap();
+    let mut rig = Rig::new(vec![looping()]);
+    know_lengths(&mut rig, &["len200.wav"]);
+    load_at(&mut rig, "1", 2.1, false);
+    let a = active_state(&rig, "1").unwrap();
+    assert_eq!(a.pass.map(|p| p.pass), Some(11), "{a:?}");
+    assert!((a.progress - expected.progress).abs() < 0.02, "{a:?} against {expected:?}");
+}
+
+/// A running cue is not loaded; a new load replaces the one before.
+#[test]
+fn a_load_needs_a_cue_that_does_not_run_and_replaces_the_one_before() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.runner.take_notices();
+    load_at(&mut rig, "1", 0.5, false);
+    assert!(
+        rig.runner
+            .take_notices()
+            .iter()
+            .any(|n| matches!(n, Notice::LoadRefused { why: LoadRefusal::Running, .. }))
+    );
+    rig.act(Action::StopAll);
+    rig.run(50);
+    load_at(&mut rig, "1", 0.5, false);
+    load_at(&mut rig, "2", 0.3, false);
+    assert_eq!(rig.active(), ["2"]);
+    assert_eq!(rig.playhead().as_deref(), Some("2"));
+}
+
+/// A playlist is on the item it would be on, the gaps counted; GO plays the rest of the list on.
+#[test]
+fn a_load_finds_a_playlists_item() {
+    let mut rig = Rig::new(vec![playlist("P", &["len500.wav", "len500.wav", "len500.wav"], 0.2, false)]);
+    know_lengths(&mut rig, &["len500.wav"]);
+    // 0.5 played, 0.2 gap, then 0.3 into the second item.
+    load_at(&mut rig, "P", 1.0, false);
+    let a = active_state(&rig, "P").unwrap();
+    assert_eq!(a.item.map(|i| i.index), Some(1), "{a:?}");
+    assert!(a.paused && (a.progress - 0.6).abs() < 0.03, "{a:?}");
+    rig.act(Action::Go);
+    rig.run(150);
+    assert_eq!(active_state(&rig, "P").unwrap().item.map(|i| i.index), Some(1));
+    // Its 0.2 s left, then the gap of 0.2 s.
+    rig.run(400);
+    assert_eq!(active_state(&rig, "P").unwrap().item.map(|i| i.index), Some(2), "the gap, then the third");
+}
+
+/// A pan move a load lands in the middle of goes on from there once the GO plays the load on, not at once.
+#[test]
+fn a_load_goes_on_with_a_move_it_landed_in() {
+    let target = with_advance(sound("1", "len5000.wav"), AdvanceAt::Start);
+    let id = target.id;
+    let mut rig =
+        Rig::new(vec![target, pan_cue("2", Targets::Cues(vec![id]), -1.0, 2.0), sound("3", "len5000.wav")]);
+    know_lengths(&mut rig, &["len5000.wav"]);
+    load_at(&mut rig, "1", 1.0, false);
+    rig.run(200);
+    let a = active_state(&rig, "1").unwrap();
+    assert!(a.paused && (a.pan + 0.5).abs() < 0.03, "halfway and held: {a:?}");
+    rig.act(Action::Go);
+    rig.run(500);
+    let a = active_state(&rig, "1").unwrap();
+    assert!(!a.paused && (a.pan + 0.75).abs() < 0.03, "on from there: {a:?}");
+    rig.run(600);
+    assert!((active_state(&rig, "1").unwrap().pan + 1.0).abs() < 1e-3);
+}
+
+/// A cue the time would have started that runs already is not started a second time: the load is refused.
+#[test]
+fn a_load_that_would_start_a_running_cue_is_refused() {
+    let mut rig =
+        Rig::new(vec![with_advance(sound("1", "len2000.wav"), AdvanceAt::Start), sound("2", "len5000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav", "len5000.wav"]);
+    rig.act(Action::StartCue(id_of(&rig, "2")));
+    rig.run(50);
+    rig.runner.take_notices();
+    load_at(&mut rig, "1", 0.5, false);
+    assert_eq!(rig.active(), ["2"]);
+    let notices = rig.runner.take_notices();
+    assert!(
+        notices.iter().any(|n| matches!(n, Notice::LoadRefused { why: LoadRefusal::Running, .. })),
+        "{notices:?}"
+    );
+}
+
+/// A load played on some other way (resume all) is a running cue like any other: the next load leaves it alone, and a
+/// GO on it is its second trigger.
+#[test]
+fn a_load_resumed_otherwise_is_no_longer_held() {
+    let mut c = sound("1", "len5000.wav");
+    c.second_trigger = SecondTrigger::Stop;
+    let mut rig = Rig::new(vec![c, sound("2", "len5000.wav")]);
+    know_lengths(&mut rig, &["len5000.wav"]);
+    load_at(&mut rig, "1", 0.5, false);
+    rig.act(Action::ResumeAll);
+    rig.run(50);
+    load_at(&mut rig, "2", 0.5, false);
+    assert_eq!(sorted(rig.active()), ["1", "2"], "the first plays on");
+    assert!(!active_state(&rig, "1").unwrap().paused);
+    rig.act(Action::StartCue(id_of(&rig, "1")));
+    rig.run(50);
+    assert_eq!(rig.active(), ["2"], "its second trigger stopped it");
+}
+
+/// An oops after the GO that played a load on takes the load back.
+#[test]
+fn oops_takes_back_a_load_played_on() {
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { panic_fade: 0.0, ..rig.runner.settings().clone() });
+    know_lengths(&mut rig, &["len5000.wav"]);
+    load_at(&mut rig, "1", 1.0, false);
+    rig.act(Action::Go);
+    rig.run(100);
+    assert_eq!(rig.active(), ["1"]);
+    rig.act(Action::Oops);
+    rig.run(50);
+    assert!(rig.active().is_empty());
+    assert_eq!(rig.playhead().as_deref(), Some("1"));
+}
+
+/// A cue with nothing to play ends at once, also in a fast-forward: what follows its end starts then.
+#[test]
+fn a_load_goes_on_past_a_cue_with_nothing_to_play() {
+    let mut rig =
+        Rig::new(vec![with_advance(sound("1", "len0.wav"), AdvanceAt::End), sound("2", "len5000.wav")]);
+    know_lengths(&mut rig, &["len0.wav", "len5000.wav"]);
+    load_at(&mut rig, "1", 1.0, false);
+    let a = active_state(&rig, "2").expect("followed");
+    assert!(a.paused && (a.elapsed - 1.0).abs() < 0.015, "{a:?}");
+}
+
+/// A start at a time does to the cues that ran already what the cues on its way did, as far as it would have come:
+/// an effect on the others over by now is done at once, one part-way takes the rest of its time. A load leaves them be.
+#[test]
+fn a_start_at_a_time_acts_on_the_cues_that_run_already() {
+    let rig_with = |fade: f64| {
+        let mut exclusive = sound("2", "len5000.wav");
+        exclusive.others = Some(OthersEffect { effect: OthersAction::FadeStop, fade, ..Default::default() });
+        let mut rig = Rig::new(vec![sound("1", "len20000.wav"), exclusive]);
+        know_lengths(&mut rig, &["len20000.wav", "len5000.wav"]);
+        rig.act(Action::Go);
+        rig.run(50);
+        rig
+    };
+    let mut rig = rig_with(1.0);
+    load_at(&mut rig, "2", 3.0, true);
+    rig.run(30);
+    assert_eq!(rig.active(), ["2"], "its fade over, cue 1 stopped at once");
+
+    let mut rig = rig_with(1.0);
+    load_at(&mut rig, "2", 0.5, true);
+    rig.run(300);
+    let mut active = rig.active();
+    active.sort();
+    assert_eq!(active, ["1", "2"], "still fading");
+    rig.run(300);
+    assert_eq!(rig.active(), ["2"], "for the rest of the fade");
+
+    let mut rig = rig_with(1.0);
+    load_at(&mut rig, "2", 3.0, false);
+    rig.run(1500);
+    let a = active_state(&rig, "1").expect("a load leaves it be");
+    assert!(!a.paused && a.level_db > -1.0, "{a:?}");
+}
+
+/// A volume cue on the way of a start at a time fades a cue that ran already for the rest of its time.
+#[test]
+fn a_start_at_a_time_goes_on_with_a_fade_of_a_cue_that_ran_already() {
+    let target = sound("1", "len20000.wav");
+    let f = fade("2", Targets::Cues(vec![target.id]), VolumeAction::FadeStop, Some(2.0));
+    let mut rig = Rig::new(vec![target, f]);
+    know_lengths(&mut rig, &["len20000.wav"]);
+    rig.act(Action::Go);
+    rig.run(50);
+    load_at(&mut rig, "2", 1.0, true);
+    rig.run(700);
+    assert_eq!(rig.active(), ["1"], "1 s of the fade left");
+    rig.run(500);
+    assert!(rig.active().is_empty(), "faded out");
+}
+
+/// A cue a pause cue on the way paused stays paused after a start at a time, where it was paused.
+#[test]
+fn a_start_at_a_time_keeps_what_was_paused_on_the_way_paused() {
+    let first = with_advance(sound("1", "len5000.wav"), AdvanceAt::After { secs: 0.5 });
+    let pause = pause_cue("2", Targets::Cues(vec![first.id]), PauseAction::Pause);
+    let mut rig = Rig::new(vec![first, pause]);
+    know_lengths(&mut rig, &["len5000.wav"]);
+    load_at(&mut rig, "1", 2.0, true);
+    rig.run(300);
+    let a = active_state(&rig, "1").expect("held");
+    assert!(a.paused && (a.elapsed - 0.5).abs() < 0.02, "{a:?}");
+}
+
+/// The stopwatch cues on the way of a load act once it plays on, as long after its GO as they were before the time
+/// it was loaded at; a start at a time sets them at once.
+#[test]
+fn stopwatches_on_the_way_of_a_load_start_with_its_go() {
+    let rig_with = || {
+        let watch = control(
+            "1",
+            CueKind::Stopwatch(StopwatchCue { watch: Some("w".into()), action: StopwatchAction::Start }),
+        );
+        let mut rig = Rig::new(vec![with_advance(watch, AdvanceAt::Start), sound("2", "len20000.wav")]);
+        know_lengths(&mut rig, &["len20000.wav"]);
+        let mut show = rig.runner.show().clone();
+        show.stopwatches.push(Stopwatch { id: "w".into(), name: "Show".into(), countdown: None });
+        rig.runner.set_show(show);
+        rig
+    };
+    let watch = |rig: &Rig| rig.runner.state(rig.now()).stopwatches[0].clone();
+    let mut rig = rig_with();
+    load_at(&mut rig, "1", 2.5, false);
+    rig.run(1000);
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, false), "held with the load");
+    rig.act(Action::Go);
+    rig.run(600);
+    assert_eq!(
+        (watch(&rig).elapsed, watch(&rig).running),
+        (3, true),
+        "2.5 s before the load and 0.6 s since its GO"
+    );
+
+    let mut rig = rig_with();
+    load_at(&mut rig, "1", 2.5, true);
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (2, true), "at once");
+
+    // A stop all ends the load and what it held.
+    let mut rig = rig_with();
+    load_at(&mut rig, "1", 2.5, false);
+    rig.act(Action::StopAll);
+    rig.run(100);
+    rig.act(Action::ResumeAll);
+    assert_eq!((watch(&rig).elapsed, watch(&rig).running), (0, false), "a stop all ends the load");
+}
+
+/// A load far into a repeating playlist jumps over its whole passes: it lands where playing them through would, in no
+/// time.
+#[test]
+fn a_load_far_into_a_repeating_playlist_jumps_its_passes() {
+    let state_after = |files: &[&str], secs: f64, skip: bool| {
+        let mut rig = Rig::new(vec![playlist("P", files, 0.5, true)]);
+        know_lengths(&mut rig, &["len1000.wav"]);
+        rig.runner.skip_repeats = skip;
+        let took = std::time::Instant::now();
+        load_at(&mut rig, "P", secs, false);
+        let took = took.elapsed();
+        let a = active_state(&rig, "P").expect("loaded");
+        // Its rest, the gap of 0.5 s, then into the next.
+        rig.act(Action::Go);
+        rig.run(1200);
+        let later = rig.runner.state(rig.now()).active.first().cloned();
+        (a, later, took)
+    };
+    // Into an item: each item starts a frame (1 ms at the tests' rate) after the one before ended.
+    // Passes of three items of 1 s, each with a gap of 0.5 s after it; of one item, 1.501 s.
+    let three = ["len1000.wav", "len1000.wav", "len1000.wav"];
+    for (files, secs) in [(&three[..], 4.503 * 300.0 + 2.0), (&three[..1], 1.501 * 900.0 + 0.5)] {
+        let (through, through_later, _) = state_after(files, secs, false);
+        let (jumped, jumped_later, _) = state_after(files, secs, true);
+        assert_eq!(through.item, jumped.item, "{through:?} {jumped:?}");
+        assert!(jumped.paused && (through.elapsed - jumped.elapsed).abs() < 0.003, "{through:?} {jumped:?}");
+        let item = |state: &Option<ActiveState>| state.as_ref().and_then(|a| a.item);
+        assert_eq!(item(&through_later), item(&jumped_later), "{through_later:?} {jumped_later:?}");
+    }
+    let (_, _, took) = state_after(&three, 86_400.0, true);
+    assert!(took < Duration::from_millis(500), "a day in no time: {took:?}");
+    // Shuffled anew for each pass, it jumps as well.
+    let mut shuffled = playlist("P", &three, 0.5, true);
+    if let CueKind::Playlist(p) = &mut shuffled.kind {
+        p.shuffle = Shuffle::PerPass;
+    }
+    let mut rig = Rig::new(vec![shuffled]);
+    know_lengths(&mut rig, &["len1000.wav"]);
+    let took = std::time::Instant::now();
+    load_at(&mut rig, "P", 86_400.0, false);
+    assert!(took.elapsed() < Duration::from_millis(500), "{:?}", took.elapsed());
+    assert!(rig.runner.take_notices().is_empty());
 }

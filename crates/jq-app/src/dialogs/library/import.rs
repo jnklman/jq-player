@@ -127,7 +127,7 @@ impl LibraryImportDialog {
             store.update(cx, |store, cx| match done {
                 Ok(()) => {
                     store.change_libraries(|_| Ok(()), cx);
-                    store.warn_with("library.installed", vec![("name", name)], cx);
+                    store.note("library.installed", vec![("name", name)], cx);
                 }
                 Err(e) => store.fail(e, cx),
             });

@@ -7,9 +7,10 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jq_audio::{AudioError, AudioOutput, DeviceProbe, OutputInfo, OutputSpec};
+use jq_core::command::{self, Command, Done, Field, Scene};
 use jq_core::keys::{self, ControlAction};
 use jq_core::midi::{self, MidiDecoder};
-use jq_core::osc::{self, OscListener, UdpOut};
+use jq_core::osc::{self, OscListener, SenderRange, UdpOut};
 use jq_core::{
     CueName, DeviceRole, FileLoader, KeepAlive, KeepAliveState, LocalSettings, MediaLock, MediaWatcher,
     NewShowOptions, Notice, PeakCache, Prewarmer, Runner, SaveAsOptions, SelectionMode, Snapshot,
@@ -165,10 +166,11 @@ pub enum EditOp {
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
-    /// Appends files to a playlist cue.
+    /// Adds files to a playlist cue, before the item `index` or at the end.
     AddToPlaylist {
         id: CueId,
         paths: Vec<PathBuf>,
+        index: Option<usize>,
         import: Import,
     },
     /// Gives one sound cue (or one item of a playlist) another file (stored
@@ -218,10 +220,10 @@ pub enum EditOp {
         /// Into this group instead of the main list.
         group: Option<CueId>,
     },
-    /// Pastes the clipboard into `group` at `index` (default: its end): where no cue is to paste after, as in an empty
-    /// group.
+    /// Pastes the clipboard into `group` (`None`: the main list) at `index` (default: the end): where no cue is to
+    /// paste after, as in an empty group.
     PasteInto {
-        group: CueId,
+        group: Option<CueId>,
         index: Option<usize>,
         linked: bool,
     },
@@ -256,10 +258,29 @@ pub enum EditOp {
     SetLevelLimits {
         limits: LevelLimits,
     },
+    /// Flags cues, each with its note, or takes their flags off (`None`), as one undo step. Allowed in show mode, also
+    /// a locked one: it changes nothing that plays.
+    SetFlags {
+        flags: Vec<(CueId, Option<String>)>,
+    },
     /// Locks the show in show mode (entering it) or unlocks it. Allowed in
-    /// show mode, unlike every other edit.
+    /// show mode, unlike most other edits.
     LockShowMode {
         locked: bool,
+    },
+    /// Brings back the show as last saved (or loaded): what was edited since is undone, as one undo step; the
+    /// show-mode lock stays as it is. Allowed in show mode while it is not locked.
+    RevertToSaved,
+    /// Moves the level (dB), pan and rate (percentage points) of a sound or playlist cue (a group: of those inside it)
+    /// by so much: the step keys on the selected cue in edit mode. The level stays within the show's limits (at the
+    /// minimum it is silence, and from silence it starts at the minimum), pan within −1…1, rate within 50…150 %.
+    /// What is heard changes: the pan and rate of a playlist's item that plays now and has its own go to that item;
+    /// its level is the playlist's, below which each item keeps its own gain.
+    Nudge {
+        cue: CueId,
+        volume_db: f64,
+        pan: f64,
+        rate: f64,
     },
     Delete {
         ids: Vec<CueId>,
@@ -279,6 +300,14 @@ pub enum EditOp {
     /// A `linked` copy is an instance of the original (not for groups).
     Duplicate {
         id: CueId,
+        linked: bool,
+    },
+    /// Puts copies of `ids` into `group` (`None`: the main list) at `index`, as [`EditOp::Paste`] would; the clipboard
+    /// stays as it is.
+    DuplicateInto {
+        ids: Vec<CueId>,
+        group: Option<CueId>,
+        index: usize,
         linked: bool,
     },
     /// Links `ids` with `source`: they take its settings and keep them in
@@ -457,9 +486,17 @@ pub struct ShowView {
 
 #[derive(Clone, Debug, Default)]
 pub struct OscView {
+    pub packets: OscPortView,
+    /// For OSC written as plain text.
+    pub text: OscPortView,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OscPortView {
     /// UDP port incoming OSC is received on.
     pub listening: Option<u16>,
-    pub error: Option<Detail>,
+    /// The port that could not be opened, and why.
+    pub error: Option<(u16, Detail)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -522,6 +559,8 @@ pub struct CueInfo {
     /// Per playlist item, in order: its start and end positions that do
     /// not fit its file.
     pub item_timing: Vec<Vec<TimingIssue>>,
+    /// Per playlist item, in order: the length of its file in seconds, once read.
+    pub item_durations: Vec<Option<f64>>,
     /// The file's length is still being read; `file_duration` and
     /// `duration` follow.
     pub probing: bool,
@@ -802,9 +841,9 @@ pub struct Session {
     midi_tx: Sender<Request>,
     midi_decoder: MidiDecoder,
     learning: Option<LearnTarget>,
-    osc_in: Option<OscListener>,
-    /// The port that could not be opened, and why.
-    osc_error: Option<(u16, Detail)>,
+    osc_in: OscPort,
+    /// For OSC written as plain text.
+    osc_text_in: OscPort,
     /// The runner sends to it.
     midi_out: Option<MidiOutput>,
     /// Until the port is open, and the failure told before.
@@ -922,8 +961,8 @@ impl Session {
             midi_tx,
             midi_decoder: MidiDecoder::default(),
             learning: None,
-            osc_in: None,
-            osc_error: None,
+            osc_in: OscPort::default(),
+            osc_text_in: OscPort::default(),
             midi_out: None,
             midi_out_opening: None,
             midi_out_failed: mpsc::channel(),
@@ -1721,8 +1760,11 @@ impl Session {
         // Set as shows are created.
         settings.new_show = self.settings.new_show.clone();
         settings.save_as = self.settings.save_as;
-        if settings.osc_listen == Some(0) {
+        if settings.osc_listen == Some(0) || settings.osc_text_listen == Some(0) {
             return Err(AppError::OscPort.into());
+        }
+        if let Err(entry) = settings.osc_senders() {
+            return Err(AppError::OscSender { entry: entry.into() }.into());
         }
         if settings.remote.port == 0 {
             return Err(AppError::RemotePort.into());
@@ -1775,10 +1817,7 @@ impl Session {
         if !reopen && (self.midi_out_error.is_some() || self.settings.midi_out != self.midi_out_setting) {
             self.connect_midi_out();
         }
-        if self.osc_error.is_some() || self.settings.osc_listen != self.osc_in.as_ref().map(OscListener::port)
-        {
-            self.listen_osc(notices);
-        }
+        self.listen_osc(notices);
         // A new runner (after reopening) needs its preview engine again.
         if reopen || preview_changed {
             self.open_preview(notices);
@@ -2162,23 +2201,21 @@ impl Session {
         }
     }
 
-    /// Listens for OSC on the configured port (closing the old one first).
+    /// Listens for OSC on the configured ports; one that listens as set stays open.
     fn listen_osc(&mut self, notices: &mut Vec<Notice>) {
-        self.osc_in = None;
-        let previous = self.osc_error.take();
-        let Some(port) = self.settings.osc_listen else { return };
-        let tx = self.midi_tx.clone();
-        match OscListener::start(port, move |packet| {
-            let _ = tx.send(Request::Osc(packet.to_vec()));
-        }) {
-            Ok(listener) => self.osc_in = Some(listener),
-            Err(e) => {
-                let error = (port, Detail::text(e.to_string()));
-                if is_new(previous.as_ref(), &error) {
-                    notices.push(Notice::OscListenFailed { port, error: error.1.clone() });
-                }
-                self.osc_error = Some(error);
-            }
+        let (settings, tx) = (&self.settings, &self.midi_tx);
+        // Checked as they were set and read; should one be no address after all, only this computer may send.
+        let allowed = settings.osc_senders().unwrap_or_else(|_| Some(Vec::new()));
+        let packets = (&mut self.osc_in, settings.osc_listen, osc::decode as Decode);
+        let text = (&mut self.osc_text_in, settings.osc_text_listen, osc::decode_text as Decode);
+        let mut changed: Vec<_> =
+            [packets, text].into_iter().filter(|(open, port, _)| open.differs(*port, &allowed)).collect();
+        // All old ones first: the ports may have been exchanged.
+        for (open, ..) in &mut changed {
+            open.listener = None;
+        }
+        for (open, port, decode) in changed {
+            open.listen(port, allowed.clone(), decode, tx.clone(), notices);
         }
     }
 
@@ -2235,16 +2272,271 @@ impl Session {
         }
     }
 
-    /// Runs the actions of an incoming OSC packet.
-    pub fn handle_osc(&mut self, packet: &[u8]) {
-        let now = Instant::now();
-        for (address, args) in osc::decode(packet) {
-            match osc::incoming(self.runner.show(), &address, &args) {
-                Some(osc::Incoming::Action(action)) => self.runner.handle(action, now),
-                Some(osc::Incoming::Control(control)) => self.runner.control(control, now),
-                None => {}
+    /// An action for the runner; a load at a time (a soundboard button's) gets the lengths of the show's files first.
+    pub fn act(&mut self, action: jq_core::Action, now: Instant) {
+        if matches!(action, jq_core::Action::LoadAt(..) | jq_core::Action::StartAt(..)) {
+            let lengths = self.file_lengths();
+            self.runner.set_file_lengths(lengths);
+        }
+        self.runner.handle(action, now);
+    }
+
+    /// A control for the runner; a load at a time gets the lengths of the show's files first.
+    pub fn control(&mut self, control: jq_core::Control, now: Instant) {
+        if matches!(control, jq_core::Control::LoadAt { .. } | jq_core::Control::StartAt { .. }) {
+            let lengths = self.file_lengths();
+            self.runner.set_file_lengths(lengths);
+        }
+        self.runner.control(control, now);
+    }
+
+    /// The seconds of the show's files, by path. A file whose length is still being read in the background is read
+    /// here and now (only its header), so it does not count as missing.
+    fn file_lengths(&self) -> HashMap<PathBuf, f64> {
+        let media_dir = self.file.media_dir();
+        (self.media.iter())
+            .filter_map(|(stored, file)| {
+                let path = paths::resolve(&media_dir, stored);
+                let duration = match file.duration {
+                    None if file.probing => jq_media::probe_duration(&path).ok().flatten(),
+                    known => known,
+                };
+                Some((path, duration?))
+            })
+            .collect()
+    }
+
+    /// Runs the actions of incoming OSC messages. Returns true if the show changed (`/reset/edits`, `/cue/{no}/armed`).
+    /// A message about the selected cues goes into `for_ui`: only the UI knows them, and sends it back
+    /// ([`Self::osc_message`]).
+    pub fn handle_osc(
+        &mut self,
+        messages: Vec<osc::Message>,
+        notices: &mut Vec<Notice>,
+        for_ui: &mut Vec<osc::Message>,
+    ) -> bool {
+        let mut changed = false;
+        for message in messages {
+            changed |= self.osc_message(message, None, notices, for_ui);
+        }
+        changed
+    }
+
+    /// Runs the actions of one OSC message, as [`Self::handle_osc`]; `selected`: the selected cues, if they are known.
+    pub fn osc_message(
+        &mut self,
+        message: osc::Message,
+        selected: Option<&[CueId]>,
+        notices: &mut Vec<Notice>,
+        for_ui: &mut Vec<osc::Message>,
+    ) -> bool {
+        let (address, args) = &message;
+        let running = || self.runner.running_roots();
+        let named = osc::Named { playhead: self.runner.playhead_cue(), active: &running, selected };
+        let incoming = osc::incoming(self.runner.show(), &named, address, args);
+        if incoming.contains(&osc::Incoming::OnSelected) {
+            for_ui.push(message);
+            return false;
+        }
+        // Arming is refused in show mode, where the show is not edited.
+        self.run_incoming(incoming, notices).unwrap_or(false)
+    }
+
+    /// Does what OSC messages or a command ask for. Whether the show changed; an error if arming was refused.
+    fn run_incoming(
+        &mut self,
+        incoming: Vec<osc::Incoming>,
+        notices: &mut Vec<Notice>,
+    ) -> Result<bool, Error> {
+        let mut changed = false;
+        let mut armed = Vec::new();
+        // Toggling makes several cues alike: armed, unless all are. A scene marker is never disarmed.
+        let toggled = incoming.iter().filter_map(|one| match one {
+            osc::Incoming::Arm(cue, None) => self.editor.show().cue(*cue).filter(|cue| !cue.is_scene()),
+            _ => None,
+        });
+        let arm = toggled.into_iter().any(|cue| cue.disarmed);
+        for incoming in incoming {
+            let now = Instant::now();
+            match incoming {
+                osc::Incoming::Action(action) => self.act(action, now),
+                osc::Incoming::Control(control) => self.control(control, now),
+                // Asked of the UI before ([`Self::osc_message`]).
+                osc::Incoming::OnSelected => {}
+                osc::Incoming::Arm(cue, to) => {
+                    let disarmed = !to.unwrap_or(arm);
+                    let cue = self.editor.show().cue(cue);
+                    if let Some(cue) = cue.filter(|cue| !cue.is_scene() && cue.disarmed != disarmed) {
+                        armed.push(Cue { disarmed, ..cue.clone() });
+                    }
+                }
+                osc::Incoming::ResetEdits => {
+                    let before = self.editor.revision();
+                    // A locked show keeps its edits; the rest of the reset happens all the same.
+                    let _ = self.edit(EditOp::RevertToSaved, notices);
+                    changed |= self.editor.revision() != before;
+                    self.runner.handle(jq_core::Action::ResetShow, Instant::now());
+                }
             }
         }
+        if !armed.is_empty() {
+            self.edit(EditOp::UpdateCues { cues: armed }, notices)?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// Does what was typed into the command line, `selected` being the selected cues: what came of it, or why it does
+    /// nothing. The first of the pair: whether the show changed.
+    pub fn command(
+        &mut self,
+        command: &Command,
+        selected: &[CueId],
+        notices: &mut Vec<Notice>,
+    ) -> (bool, Result<Result<Done, command::Problem>, Error>) {
+        let runner = &self.runner;
+        let scene = Scene {
+            show: runner.show(),
+            playhead: runner.playhead_cue(),
+            selected,
+            active: &|| runner.running_roots(),
+            runs: &|cue| runner.runs(cue),
+            edit: !self.settings.show_mode,
+            undo: self.editor.can_undo(),
+            redo: self.editor.can_redo(),
+            clipboard: !self.clipboard.is_empty(),
+        };
+        let mut plan = match command.check(&scene) {
+            Ok(plan) => plan,
+            Err(problem) => return (false, Ok(Err(problem))),
+        };
+        let (rejected, revision) = (runner.go_rejected(), self.editor.revision());
+        let (show_mode, clipboard) = (self.settings.show_mode, self.clipboard.is_empty());
+        let before = adds_cues(plan.edit.as_ref()).then(|| self.listed_cues());
+        let done = match &mut plan.edit {
+            Some(command::Edit::Undo(count)) => self.history_steps(count, true, notices),
+            Some(command::Edit::Redo(count)) => self.history_steps(count, false, notices),
+            Some(edit) => self.command_edit(edit, &plan.cues, notices),
+            None => self.run_incoming(plan.incoming.clone(), notices).map(|_| ()),
+        };
+        let locked_out = self.runner.go_rejected() != rejected;
+        let changed = self.editor.revision() != revision
+            || self.settings.show_mode != show_mode
+            || self.clipboard.is_empty() != clipboard;
+        let added = before.map(|before| self.added_since(&before)).unwrap_or_default();
+        (changed, done.map(|()| Ok(Done { plan, locked_out, added, revision: 0 })))
+    }
+
+    /// Every cue of the list, those in groups too.
+    fn listed_cues(&self) -> HashSet<CueId> {
+        let cues = &self.editor.show().cues;
+        cues.iter().flat_map(|cue| std::iter::once(cue.id).chain(cue.descendants())).collect()
+    }
+
+    /// The cues of the list that are not in `before`, without those inside a new group.
+    fn added_since(&self, before: &HashSet<CueId>) -> Vec<CueId> {
+        let show = self.editor.show();
+        let is_new = |id: CueId| !before.contains(&id);
+        let in_new = |id: CueId| show.parent(id).is_some_and(|group| is_new(group.id));
+        let cues = show.cues.iter().flat_map(|cue| std::iter::once(cue.id).chain(cue.descendants()));
+        cues.filter(|id| is_new(*id) && !in_new(*id)).collect()
+    }
+
+    /// Takes back (`undo`) or redoes `count` edits, or as many as there are; `count` is how many it were then.
+    fn history_steps(&mut self, count: &mut u32, undo: bool, notices: &mut Vec<Notice>) -> Result<(), Error> {
+        let mut done = 0;
+        while done < *count && if undo { self.editor.can_undo() } else { self.editor.can_redo() } {
+            self.edit(if undo { EditOp::Undo } else { EditOp::Redo }, notices)?;
+            done += 1;
+        }
+        *count = done;
+        Ok(())
+    }
+
+    /// Does `edit` to `cues` as one undo step; none if it leaves them as they are.
+    fn command_edit(
+        &mut self,
+        edit: &command::Edit,
+        cues: &[CueId],
+        notices: &mut Vec<Notice>,
+    ) -> Result<(), Error> {
+        use command::{Edit, ModeStep, Spot};
+        let ids = cues.to_vec();
+        let op = match edit {
+            Edit::Set(settings) => self.set_op(settings, cues, notices),
+            Edit::Items(playlist) => {
+                let same = self.editor.show().cue(playlist.id) == Some(&**playlist);
+                EditOp::UpdateCues { cues: if same { Vec::new() } else { vec![(**playlist).clone()] } }
+            }
+            Edit::Delete => EditOp::Delete { ids },
+            Edit::Duplicate { linked, at: Some(Spot { group, index, .. }) } => {
+                EditOp::DuplicateInto { ids, group: *group, index: *index, linked: *linked }
+            }
+            Edit::Duplicate { linked, at: None } => match ids[..] {
+                [id] => EditOp::Duplicate { id, linked: *linked },
+                _ => return Ok(()),
+            },
+            Edit::Link { source } => {
+                EditOp::LinkCues { source: *source, ids: std::iter::once(*source).chain(ids).collect() }
+            }
+            Edit::Unlink => EditOp::UnlinkCues { ids },
+            Edit::Group => EditOp::Group { ids },
+            Edit::Ungroup => EditOp::Ungroup { ids },
+            Edit::Copy => EditOp::Copy { ids },
+            Edit::Cut => EditOp::Cut { ids },
+            Edit::Paste { at, linked } => EditOp::PasteInto {
+                group: at.and_then(|at| at.group),
+                index: at.map(|at| at.index),
+                linked: *linked,
+            },
+            Edit::Replace { swap } => EditOp::PasteReplace { ids, swap: *swap },
+            Edit::PresetReset => EditOp::ResetToPreset { ids, fields: None },
+            Edit::PresetDetach => EditOp::DetachPreset { ids },
+            Edit::Move { group, to, .. } => EditOp::MoveInto { ids, group: *group, to: *to },
+            Edit::Renumber => EditOp::Renumber,
+            Edit::Modes(steps) => {
+                return steps.iter().try_for_each(|step| match *step {
+                    ModeStep::Show(show) => self.set_show_mode(show, notices),
+                    ModeStep::Locked(locked) => self.edit(EditOp::LockShowMode { locked }, notices),
+                });
+            }
+            // Done in steps by [`Self::history_steps`], or by the UI.
+            Edit::Undo(_) | Edit::Redo(_) | Edit::Ui(_) | Edit::Help(_) => return Ok(()),
+        };
+        match &op {
+            EditOp::UpdateCues { cues } if cues.is_empty() => Ok(()),
+            EditOp::SetFlags { flags } if flags.is_empty() => Ok(()),
+            _ => self.edit(op, notices),
+        }
+    }
+
+    /// The edit that makes `settings` on `cues`, with only those it changes. Flags have one of their own, which show mode
+    /// allows.
+    fn set_op(&self, settings: &[command::Setting], cues: &[CueId], notices: &mut Vec<Notice>) -> EditOp {
+        let show = self.editor.show();
+        let on = command::Setting { field: Field::Normalized, to: command::Given::Word("on") };
+        let mut changed = command::changed(settings, cues, show);
+        if settings.contains(&on) {
+            // The offsets come from what was measured of the files.
+            let mut after = show.clone();
+            for cue in changed {
+                let id = cue.id;
+                if let Some(now) = after.cue_mut(id) {
+                    *now = cue;
+                }
+            }
+            let (offsets, waiting) = normalization(&after, cues, false, |file| self.file_offset(file));
+            if waiting > 0 {
+                notices.push(Notice::NormalizeWaiting { count: waiting });
+            }
+            set_offsets(&mut after, &offsets, false);
+            let differs = |id: &CueId| after.cue(*id).filter(|cue| show.cue(*id) != Some(cue)).cloned();
+            changed = cues.iter().filter_map(differs).collect();
+        }
+        if settings.iter().all(|setting| setting.field.in_show_mode()) {
+            return EditOp::SetFlags { flags: changed.into_iter().map(|cue| (cue.id, cue.flag)).collect() };
+        }
+        EditOp::UpdateCues { cues: changed }
     }
 
     /// Opens the configured MIDI input (closing the old one first).
@@ -2268,14 +2560,20 @@ impl Session {
 
     /// Runs what a MIDI message does (MSC, a global binding, cue triggers),
     /// or learns it. Returns true if the show view changed (something was
-    /// learned).
-    pub fn handle_midi(&mut self, message: &[u8], notices: &mut Vec<Notice>) -> bool {
+    /// learned). An action on the selected cue goes into `for_ui`: only the UI
+    /// knows the selection.
+    pub fn handle_midi(
+        &mut self,
+        message: &[u8],
+        notices: &mut Vec<Notice>,
+        for_ui: &mut Vec<ControlAction>,
+    ) -> bool {
         let now = Instant::now();
         if let Some(device) = self.settings.msc_device
             && let Some(command) = midi::msc(message, device)
         {
             match midi::msc_actions(self.editor.show(), &command) {
-                Ok(actions) => actions.into_iter().for_each(|a| self.runner.handle(a, now)),
+                Ok(actions) => actions.into_iter().for_each(|a| self.act(a, now)),
                 Err(error) => notices.push(Notice::MscFailed { error }),
             }
             return false;
@@ -2316,8 +2614,9 @@ impl Session {
             }
             return true;
         }
+        for_ui.extend(midi::on_selected_cue(&self.settings.midi, event));
         for action in midi::actions(self.editor.show(), &self.settings.midi, event) {
-            self.runner.handle(action, now);
+            self.act(action, now);
         }
         false
     }
@@ -2396,6 +2695,7 @@ impl Session {
         let cues = match &op {
             EditOp::UpdateCue { cue } => vec![cue.id],
             EditOp::UpdateCues { cues } => cues.iter().map(|cue| cue.id).collect(),
+            EditOp::SetFlags { flags } => flags.iter().map(|(id, _)| *id).collect(),
             _ => Vec::new(),
         };
         let before = self.editor.revision();
@@ -2411,7 +2711,12 @@ impl Session {
     }
 
     pub fn edit(&mut self, op: EditOp, notices: &mut Vec<Notice>) -> Result<(), Error> {
-        if self.settings.show_mode && !matches!(op, EditOp::LockShowMode { .. }) {
+        let in_show_mode = match op {
+            EditOp::LockShowMode { .. } | EditOp::SetFlags { .. } => true,
+            EditOp::RevertToSaved => !self.editor.show().show_mode_locked,
+            _ => false,
+        };
+        if self.settings.show_mode && !in_show_mode {
             return Err(AppError::ShowModeLocked.into());
         }
         self.planned.clear();
@@ -2645,7 +2950,7 @@ impl Session {
                 self.place(group, index, vec![cue])?;
                 self.normalize_when_measured([id]);
             }
-            EditOp::AddToPlaylist { id, paths, import } => {
+            EditOp::AddToPlaylist { id, paths, index, import } => {
                 self.editor.show().cue(id).ok_or_else(|| Error::from(ShowError::CueNotFound))?;
                 let files = self.store_all(&paths, &import, notices)?;
                 if files.is_empty() {
@@ -2653,7 +2958,8 @@ impl Session {
                 }
                 self.editor.change(|s| {
                     if let Some(Cue { kind: CueKind::Playlist(p), .. }) = s.cue_mut(id) {
-                        p.items.extend(files.into_iter().map(jq_show::PlaylistItem::new));
+                        let at = index.map_or(p.items.len(), |index| index.min(p.items.len()));
+                        p.items.splice(at..at, files.into_iter().map(jq_show::PlaylistItem::new));
                     }
                 });
                 self.normalize_when_measured([id]);
@@ -2772,7 +3078,30 @@ impl Session {
                     s.level_limits = limits;
                 });
             }
+            EditOp::SetFlags { flags } => {
+                let show = self.editor.show();
+                let flagged = |(id, flag)| Some(Cue { flag, ..show.cue(id)?.clone() });
+                let cues: Option<Vec<Cue>> = flags.into_iter().map(flagged).collect();
+                self.editor.update_all(cues.ok_or(ShowError::CueNotFound)?);
+            }
             EditOp::LockShowMode { locked } => self.editor.change(|s| s.show_mode_locked = locked),
+            EditOp::RevertToSaved => {
+                if self.editor.is_dirty() {
+                    let saved = self.editor.saved().clone();
+                    self.editor.change(|s| *s = Show { show_mode_locked: s.show_mode_locked, ..saved });
+                }
+            }
+            EditOp::Nudge { cue, volume_db, pan, rate } => {
+                let show = self.editor.show();
+                let Some(before) = show.cue(cue) else { return Err(ShowError::CueNotFound.into()) };
+                let mut after = before.clone();
+                let playing = |playlist| self.runner.playing_item(playlist);
+                nudge(&mut after, show.level_limits, Nudge { volume_db, pan, rate }, &playing);
+                // Nothing to move (another kind of cue, or at a limit already): no undo step.
+                if after != *before {
+                    self.editor.update(after);
+                }
+            }
             EditOp::Delete { ids } => self.editor.delete(&ids),
             EditOp::Move { ids, to } => {
                 self.editor.move_to(&ids, to);
@@ -2798,7 +3127,11 @@ impl Session {
             }
             EditOp::Paste { after, linked } => self.paste(after, linked)?,
             EditOp::PasteReplace { ids, swap } => self.paste_replace(&ids, swap)?,
-            EditOp::PasteInto { group, index, linked } => self.paste_at(Some(group), index, linked)?,
+            EditOp::PasteInto { group, index, linked } => self.paste_at(group, index, linked)?,
+            EditOp::DuplicateInto { ids, group, index, linked } => {
+                let copies = self.copies(&ids)?;
+                self.insert_copies(copies, group, Some(index), linked)?;
+            }
             EditOp::Relink { dir, copy_outside } => {
                 if self.search.is_some() {
                     return Err(AppError::SearchRunning.into());
@@ -2889,10 +3222,7 @@ impl Session {
                 .recovery
                 .as_ref()
                 .map(|(_, at)| at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)),
-            osc: OscView {
-                listening: self.osc_in.as_ref().map(OscListener::port),
-                error: self.osc_error.as_ref().map(|(_, error)| error.clone()),
-            },
+            osc: OscView { packets: self.osc_in.view(), text: self.osc_text_in.view() },
             preview: PreviewView {
                 device: self.preview_output.as_ref().map(|o| o.info().device.clone()),
                 error: self.preview_error.clone(),
@@ -3023,6 +3353,8 @@ impl Session {
                 })
                 .sum::<Option<f64>>();
             let item_timing = items.iter().map(|item| self.timing(item)).collect();
+            let item_durations =
+                items.iter().map(|item| self.media.get(&item.file).and_then(|m| m.duration)).collect();
             let gaps = p.gap.max(0.0) * p.items.len().saturating_sub(1) as f64;
             let duration = total.filter(|_| !p.repeat).map(|t| t + gaps);
             let missing_items = items
@@ -3039,6 +3371,7 @@ impl Session {
                 missing,
                 missing_items,
                 item_timing,
+                item_durations,
                 case_mismatch,
                 probing: items.iter().any(|item| probing(&item.file)),
                 importing: items.iter().any(|item| importing(&item.file)),
@@ -3285,13 +3618,23 @@ impl Session {
         if self.clipboard.is_empty() {
             return Ok(());
         }
+        self.insert_copies(self.clipboard.clone(), group, index, linked)
+    }
+
+    /// [`Session::paste_at`] of `new`, which are cues as they are or were in the show.
+    fn insert_copies(
+        &mut self,
+        mut new: Vec<Cue>,
+        group: Option<CueId>,
+        index: Option<usize>,
+        linked: bool,
+    ) -> Result<(), Error> {
         let show = self.editor.show();
-        if group.is_some() && self.clipboard.iter().any(Cue::is_scene) {
+        if group.is_some() && new.iter().any(Cue::is_scene) {
             return Err(AppError::SceneMainOnly.into());
         }
         let taken: std::collections::HashSet<&str> =
             show.all().into_iter().map(|c| c.number.as_str()).collect();
-        let mut new = self.clipboard.clone();
         // Originals that get a link for their copies.
         let mut originals = Vec::new();
         for cue in &mut new {
@@ -3689,6 +4032,62 @@ fn attach_osc_out(runner: &mut Runner, notices: &mut Vec<Notice>) {
     }
 }
 
+/// Reads the messages out of what an OSC port received.
+type Decode = fn(&[u8]) -> Vec<osc::Message>;
+
+/// A port incoming OSC is received on, if one is set.
+#[derive(Default)]
+struct OscPort {
+    listener: Option<OscListener>,
+    /// Whom the listener takes OSC from (see [`OscListener::start`]).
+    allowed: Option<Vec<SenderRange>>,
+    /// The port that could not be opened, and why.
+    error: Option<(u16, Detail)>,
+}
+
+impl OscPort {
+    /// Whether it does not listen on `port` to `allowed` as set; one that failed is tried again.
+    fn differs(&self, port: Option<u16>, allowed: &Option<Vec<SenderRange>>) -> bool {
+        let listening = self.listener.as_ref().map(OscListener::port);
+        self.error.is_some() || port != listening || (port.is_some() && *allowed != self.allowed)
+    }
+
+    /// Listens on `port`, the old one closed first; what comes in goes to the show thread.
+    fn listen(
+        &mut self,
+        port: Option<u16>,
+        allowed: Option<Vec<SenderRange>>,
+        decode: Decode,
+        tx: Sender<Request>,
+        notices: &mut Vec<Notice>,
+    ) {
+        self.listener = None;
+        self.allowed.clone_from(&allowed);
+        let previous = self.error.take();
+        let Some(port) = port else { return };
+        let on_packet = move |packet: &[u8]| {
+            let messages = decode(packet);
+            if !messages.is_empty() {
+                let _ = tx.send(Request::Osc(messages));
+            }
+        };
+        match OscListener::start(port, allowed, on_packet) {
+            Ok(listener) => self.listener = Some(listener),
+            Err(e) => {
+                let error = (port, Detail::text(e.to_string()));
+                if is_new(previous.as_ref(), &error) {
+                    notices.push(Notice::OscListenFailed { port, error: error.1.clone() });
+                }
+                self.error = Some(error);
+            }
+        }
+    }
+
+    fn view(&self) -> OscPortView {
+        OscPortView { listening: self.listener.as_ref().map(OscListener::port), error: self.error.clone() }
+    }
+}
+
 /// Whether a device's failure is worth a notice: not when it failed before
 /// for the same reason. Every settings change (switching modes, say) tries a
 /// failed device again; one still missing must not bring back the notice the
@@ -3773,6 +4172,50 @@ fn check_loudness_target(target: f64) -> Result<(), Error> {
     }
     let (min, max) = LOUDNESS_TARGETS.into_inner();
     Err(AppError::LoudnessRange { min, max }.into())
+}
+
+/// How far [`EditOp::Nudge`] moves.
+#[derive(Clone, Copy)]
+struct Nudge {
+    volume_db: f64,
+    pan: f64,
+    rate: f64,
+}
+
+/// Whether `edit` puts cues into the list that were not there.
+fn adds_cues(edit: Option<&command::Edit>) -> bool {
+    use command::Edit;
+    matches!(edit, Some(Edit::Duplicate { .. } | Edit::Paste { .. } | Edit::Replace { .. } | Edit::Group))
+}
+
+/// [`EditOp::Nudge`] on one cue: a sound or playlist cue changes, a group changes those inside it; others stay. `playing`
+/// tells the item a playlist plays now.
+fn nudge(cue: &mut Cue, limits: LevelLimits, by: Nudge, playing: &dyn Fn(CueId) -> Option<usize>) {
+    let level = |db: &mut f64| {
+        if by.volume_db != 0.0 {
+            let to = (db.max(limits.min_db) + by.volume_db).min(limits.max_db);
+            *db = if to <= limits.min_db { jq_show::SILENCE_DB } else { to };
+        }
+    };
+    let pan = |pan: &mut f64| *pan = (*pan + by.pan).clamp(-1.0, 1.0);
+    let rate = |rate: &mut f64| *rate = (*rate + by.rate).clamp(jq_show::RATE_MIN, jq_show::RATE_MAX);
+    match &mut cue.kind {
+        CueKind::Sound(s) => {
+            level(&mut s.volume_db);
+            pan(&mut s.pan);
+            rate(&mut s.speed.rate);
+        }
+        CueKind::Playlist(p) => {
+            level(&mut p.volume_db);
+            let item = playing(cue.id).and_then(|index| p.items.get_mut(index));
+            let (own_pan, own_rate) =
+                item.map_or((None, None), |item| (item.overrides.pan.as_mut(), item.overrides.rate.as_mut()));
+            pan(own_pan.unwrap_or(&mut p.pan));
+            rate(own_rate.unwrap_or(&mut p.speed.rate));
+        }
+        CueKind::Group(g) => g.cues.iter_mut().for_each(|c| nudge(c, limits, by, playing)),
+        _ => {}
+    }
 }
 
 /// Level limits must lie in the range offered and leave room between them.
@@ -4067,6 +4510,7 @@ fn check_scene(show: &Show, cue: &mut Cue) -> Result<(), Error> {
     cue.second_trigger = blank.second_trigger;
     cue.release_trigger = false;
     cue.keep_loaded = false;
+    cue.disarmed = false;
     cue.others = None;
     cue.link = None;
     Ok(())
@@ -4161,6 +4605,24 @@ mod tests {
             let _ = reply.send(result.map(|()| 1));
         }
         answer.try_recv().expect("an answer").map(|_| ())
+    }
+
+    /// A load at a time does not wait for the lengths read in the background: one still being read is read at once.
+    #[test]
+    fn a_load_reads_the_lengths_still_being_read() {
+        let dir = tempdir("lengths");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let media = session.file.media_dir();
+        std::fs::create_dir_all(&media).unwrap();
+        let frames = crate::remote::render::RATE as usize / 2;
+        let mut wav = crate::remote::render::wav_header(frames).to_vec();
+        wav.resize(wav.len() + frames * 4, 0);
+        std::fs::write(media.join("Half.wav"), wav).unwrap();
+        session.media.insert("Half.wav".into(), MediaFile::new(false));
+        let lengths = session.file_lengths();
+        assert_eq!(lengths.get(&paths::resolve(&media, "Half.wav")), Some(&0.5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn save(session: &mut Session, writer: &Writer) -> Result<(), Error> {
@@ -4448,7 +4910,7 @@ mod tests {
             let settings = LocalSettings { show_mode, ..session.settings.clone() };
             session.set_settings(settings, &mut notices).unwrap();
             assert_eq!(failures(&notices), 0, "{notices:?}");
-            assert!(session.midi_error.is_some() && session.osc_error.is_some());
+            assert!(session.midi_error.is_some() && session.osc_in.error.is_some());
         }
 
         // Another port failing for the same reason is told.
@@ -4461,6 +4923,89 @@ mod tests {
             matches!(&notices[..], [Notice::OscListenFailed { port: p, .. }] if *p == port),
             "{notices:?}"
         );
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn osc_is_received_as_packets_and_as_text_on_ports_of_their_own() {
+        let dir = tempdir("osc-ports");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        session.output = AudioOutput::null(48_000, 2, 1).0;
+        session.audio_error = None;
+        let (tx, received) = mpsc::channel();
+        session.midi_tx = tx;
+        // Two ports that are free.
+        let ports = {
+            let free = || std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+            [free(), free()].map(|socket| socket.local_addr().unwrap().port())
+        };
+        let packet = osc::encode(&jq_show::OscMessage { address: "/panic".into(), args: vec![] }).unwrap();
+        let out = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let next = || match received.recv_timeout(Duration::from_secs(60)) {
+            Ok(Request::Osc(messages)) => messages,
+            _ => panic!("no OSC came in"),
+        };
+        // Then exchanged.
+        for [packets, text] in [ports, [ports[1], ports[0]]] {
+            let mut notices = Vec::new();
+            let settings = LocalSettings {
+                osc_listen: Some(packets),
+                osc_text_listen: Some(text),
+                ..session.settings.clone()
+            };
+            session.set_settings(settings, &mut notices).unwrap();
+            assert!(notices.is_empty(), "{notices:?}");
+            out.send_to(&packet, ("127.0.0.1", packets)).unwrap();
+            assert_eq!(next(), [("/panic".to_owned(), vec![])]);
+            out.send_to(b"/go\n/stop", ("127.0.0.1", text)).unwrap();
+            assert_eq!(next(), [("/go".to_owned(), vec![]), ("/stop".to_owned(), vec![])]);
+        }
+        // One port cannot take both.
+        let mut notices = Vec::new();
+        let settings = LocalSettings { osc_listen: Some(ports[0]), ..session.settings.clone() };
+        session.set_settings(settings, &mut notices).unwrap();
+        assert!(
+            matches!(&notices[..], [Notice::OscListenFailed { port, .. }] if *port == ports[0]),
+            "{notices:?}"
+        );
+        assert_eq!(session.osc_text_in.view().listening, Some(ports[0]), "the other still listens");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_addresses_osc_may_come_from_take_effect_at_once() {
+        let dir = tempdir("osc-senders");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        session.output = AudioOutput::null(48_000, 2, 1).0;
+        session.audio_error = None;
+        let port = std::net::UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let mut set = |allow_only: bool, allowed: &[&str]| {
+            let settings = LocalSettings {
+                osc_listen: Some(port),
+                osc_allow_only: allow_only,
+                osc_allowed: allowed.iter().map(|&entry| entry.into()).collect(),
+                ..session.settings.clone()
+            };
+            let mut notices = Vec::new();
+            let set = session.set_settings(settings, &mut notices);
+            assert!(notices.is_empty(), "{notices:?}");
+            assert_eq!(session.osc_in.view().listening, Some(port));
+            set.map(|()| session.osc_in.allowed.clone())
+        };
+        assert_eq!(set(false, &["10.0.0.5"]), Ok(None));
+        assert_eq!(set(true, &["10.0.0.5"]), Ok(Some(vec!["10.0.0.5".parse().unwrap()])));
+        assert_eq!(
+            set(true, &["10.0.0.5", "desk"]),
+            Err(AppError::OscSender { entry: "desk".into() }.into())
+        );
+        assert_eq!(set(true, &[]), Ok(Some(vec![])));
+        assert_eq!(set(false, &[]), Ok(None));
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
@@ -4758,6 +5303,77 @@ mod tests {
         session.set_show_mode(false, &mut Vec::new()).unwrap();
         session.set_show_mode(true, &mut Vec::new()).unwrap();
         assert!(session.learning.is_some());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn midi_on_the_selected_cue_goes_to_the_ui() {
+        let dir = tempdir("midi-selected");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let note = jq_core::midi::MidiTrigger::Note { channel: 0, note: 60 };
+        midi::learn(&mut session.settings.midi, ControlAction::FadeCue, note);
+        let mut for_ui = Vec::new();
+        session.handle_midi(&[0x90, 60, 100], &mut Vec::new(), &mut for_ui);
+        session.handle_midi(&[0x80, 60, 0], &mut Vec::new(), &mut for_ui);
+        assert_eq!(for_ui, [ControlAction::FadeCue], "once, when pressed");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn osc_on_the_selected_cues_goes_to_the_ui_and_comes_back() {
+        let dir = tempdir("osc-selected");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cues: Vec<CueId> = (0..3).map(|_| add_wait(&mut session)).collect();
+        let sent = |address: &str| vec![(address.to_owned(), Vec::new())];
+        let (mut notices, mut for_ui) = (Vec::new(), Vec::new());
+        session.handle_osc(sent("/cue/selected/start"), &mut notices, &mut for_ui);
+        assert!(session.runner.running_roots().is_empty(), "not known here");
+        let message = for_ui.pop().expect("left to the UI");
+        let mut selected = vec![cues[0], cues[2]];
+        session.osc_message(message, Some(&selected), &mut notices, &mut for_ui);
+        let mut running = session.runner.running_roots();
+        running.sort();
+        selected.sort();
+        assert_eq!(running, selected);
+        session.handle_osc(sent("/cue/running/stop"), &mut notices, &mut for_ui);
+        assert!(session.runner.running_roots().is_empty());
+        assert!(for_ui.is_empty());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Arming by OSC edits the show: several cues as one undo step, and nothing in show mode.
+    #[test]
+    fn osc_arms_and_disarms_cues() {
+        let dir = tempdir("osc-armed");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cues: Vec<CueId> = (0..2).map(|_| add_wait(&mut session)).collect();
+        let toggle = |session: &mut Session| {
+            let message = ("/cue/*/armed/toggle".to_owned(), Vec::new());
+            session.handle_osc(vec![message], &mut Vec::new(), &mut Vec::new())
+        };
+        let disarmed = |session: &Session| {
+            cues.iter().map(|&id| session.editor.show().cue(id).unwrap().disarmed).collect::<Vec<_>>()
+        };
+        assert!(toggle(&mut session));
+        assert_eq!(disarmed(&session), [true, true]);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(disarmed(&session), [false, false], "one step");
+        let one = session.editor.show().cue(cues[1]).unwrap().clone();
+        edit(&mut session, EditOp::UpdateCues { cues: vec![Cue { disarmed: true, ..one }] }).unwrap();
+        assert!(toggle(&mut session));
+        assert_eq!(disarmed(&session), [false, false], "where they differ all are armed");
+        session.settings.show_mode = true;
+        assert!(!toggle(&mut session));
+        assert_eq!(disarmed(&session), [false, false]);
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
@@ -5484,6 +6100,331 @@ mod tests {
     }
 
     #[test]
+    fn revert_to_saved_undoes_the_edits_since_in_one_step() {
+        let dir = tempdir("revert");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        add_wait(&mut session);
+        add_wait(&mut session);
+        let revision = session.editor.revision();
+        assert!(session.editor.is_dirty());
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert!(session.editor.show().cues.is_empty() && !session.editor.is_dirty());
+        assert!(session.runner.show().cues.is_empty(), "the runner follows");
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert_eq!(session.editor.revision(), revision + 1, "nothing to revert: no step");
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(session.editor.show().cues.len(), 2, "one undo brings both back");
+
+        // In show mode while not locked; the lock stays as it is.
+        session.settings.show_mode = true;
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert!(session.editor.show().cues.is_empty());
+        session.settings.show_mode = false;
+        edit(&mut session, EditOp::Undo).unwrap();
+        edit(&mut session, EditOp::LockShowMode { locked: true }).unwrap();
+        assert_eq!(edit(&mut session, EditOp::RevertToSaved), Err(AppError::ShowModeLocked.into()));
+        session.settings.show_mode = false;
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert!(session.editor.show().cues.is_empty() && session.editor.show().show_mode_locked);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nudge_moves_level_pan_and_rate_within_their_limits() {
+        let dir = tempdir("nudge");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+        let id = session.editor.show().cues[0].id;
+        let sound = |session: &Session| match &session.editor.show().cue(id).unwrap().kind {
+            CueKind::Sound(s) => (s.volume_db, s.pan, s.speed.rate),
+            _ => unreachable!(),
+        };
+        let nudge = |session: &mut Session, volume_db, pan, rate| {
+            edit(session, EditOp::Nudge { cue: id, volume_db, pan, rate }).unwrap();
+        };
+        let (db, ..) = sound(&session);
+        nudge(&mut session, 1.0, 0.1, 1.0);
+        let (after, pan, rate) = sound(&session);
+        assert!((after - (db + 1.0)).abs() < 1e-9 && (pan - 0.1).abs() < 1e-9 && (rate - 101.0).abs() < 1e-9);
+        nudge(&mut session, 100.0, 5.0, 100.0);
+        let limits = session.editor.show().level_limits;
+        assert_eq!(sound(&session), (limits.max_db, 1.0, 150.0), "within the limits");
+        nudge(&mut session, -200.0, 0.0, 0.0);
+        assert_eq!(sound(&session).0, jq_show::SILENCE_DB, "at the minimum it is silence");
+        nudge(&mut session, 1.0, 0.0, 0.0);
+        assert_eq!(sound(&session).0, limits.min_db + 1.0, "from silence it starts at the minimum");
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(sound(&session).0, jq_show::SILENCE_DB, "each nudge is an undo step");
+        assert!(
+            edit(&mut session, EditOp::Nudge { cue: CueId::new(), volume_db: 1.0, pan: 0.0, rate: 0.0 })
+                .is_err()
+        );
+        // Quick steps (one run, as the program sends them) are one undo step.
+        let before = sound(&session);
+        let step = |session: &mut Session, volume_db: f64, pan: f64| {
+            let op = EditOp::Nudge { cue: id, volume_db, pan, rate: 0.0 };
+            session.edit_in_run(op, 7, &mut Vec::new()).unwrap();
+        };
+        step(&mut session, 1.0, 0.0);
+        step(&mut session, 1.0, 0.0);
+        step(&mut session, 0.0, -0.1);
+        assert_ne!(sound(&session), before);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(sound(&session), before, "one undo takes back the whole run");
+        nudge(&mut session, 0.0, 0.0, 200.0);
+        let revision = session.editor.revision();
+        nudge(&mut session, 0.0, 0.0, 1.0);
+        assert_eq!(session.editor.revision(), revision, "at the limit already: no step");
+        session.settings.show_mode = true;
+        assert!(edit(&mut session, EditOp::Nudge { cue: id, volume_db: 1.0, pan: 0.0, rate: 0.0 }).is_err());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What the command line does to the show is one undo step each; what it does comes back with the answer.
+    #[test]
+    fn commands_edit_and_play() {
+        let dir = tempdir("command");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        for _ in 0..2 {
+            edit(&mut session, EditOp::AddPlaceholder { index: None, group: None }).unwrap();
+        }
+        let ids: Vec<CueId> = session.editor.show().cues.iter().map(|cue| cue.id).collect();
+        let levels = |session: &Session| -> Vec<(f64, f64)> {
+            let cues = session.editor.show().cues.iter();
+            cues.filter_map(|cue| match &cue.kind {
+                CueKind::Sound(s) => Some((s.volume_db, s.speed.transpose)),
+                _ => None,
+            })
+            .collect()
+        };
+        let run = |session: &mut Session, line: &str| {
+            let command = command::parse(line).unwrap().unwrap();
+            let (changed, done) = session.command(&command, &ids, &mut Vec::new());
+            done.unwrap().map(|done| (changed, done))
+        };
+        let before = levels(&session);
+        let (changed, done) = run(&mut session, "set volume -12 and transpose by -2").unwrap();
+        assert!(changed && done.plan.edits && done.plan.cues == ids);
+        assert_eq!(levels(&session), [(-12.0, -2.0); 2]);
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(levels(&session), before, "all of it is one undo step");
+        run(&mut session, "selected set volume 90").unwrap();
+        assert_eq!(levels(&session)[0].0, session.editor.show().level_limits.max_db);
+        run(&mut session, "set volume -inf").unwrap();
+        assert_eq!(levels(&session)[1].0, jq_show::SILENCE_DB);
+        assert!(run(&mut session, "armed toggle").unwrap().0);
+        assert!(session.editor.show().cues.iter().all(|cue| cue.disarmed));
+        let problem = run(&mut session, "selected stop").unwrap_err();
+        assert_eq!(problem, command::Problem::NotRunning { cues: ids.clone() });
+
+        let show = |session: &Session| session.editor.show().clone();
+        let numbers = |session: &Session| -> Vec<String> {
+            session.editor.show().cues.iter().map(|cue| cue.number.clone()).collect()
+        };
+        let before = show(&session);
+        for line in [
+            "cue 1 thru 2 set title 'Both'",
+            "cue 1 set number 7",
+            "cue 2 set notes \"quiet please\"",
+            "flag 'again'",
+            "flag",
+            "set pre-wait by 2 and volume -8 and color #abc",
+            "set follow end by 3",
+            "set fade-in 1.5",
+            "cue 1 set midi 'note 1 60'",
+            "cue 1 set loop forever",
+            "cue 1 add marks 2 + 3",
+            "cue 1 move after cue 2",
+            "cue 1 link to cue 2",
+            "cue 1 thru 2 group",
+            "cue 1 duplicate",
+            "cue 1 duplicate linked",
+            "cue 1 duplicate linked after cue 2",
+            "cue 1 thru 2 duplicate before cue 1",
+            "cue 1 delete",
+            "cue 1 cut",
+            "paste",
+            "paste before cue 1",
+            "duplicate",
+            "cut",
+            "cue 2 replace",
+        ] {
+            let same = show(&session);
+            let (changed, _) =
+                run(&mut session, line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
+            assert!(changed, "{line}");
+            assert_ne!(show(&session), same, "{line}");
+            assert!(run(&mut session, "undo").unwrap().0);
+            assert_eq!(show(&session), same, "{line} is one undo step");
+        }
+        assert_eq!(show(&session), before);
+        for line in
+            ["cue 1 set number 1", "cue 1 set output 'main'", "cue 1 set volume -inf and pan 0", "cue 1 copy"]
+        {
+            assert!(!run(&mut session, line).unwrap().0, "{line} changes nothing: no undo step");
+        }
+        assert_eq!(show(&session), before);
+        // All or nothing.
+        assert!(run(&mut session, "set volume -3 and number 5").is_err());
+        assert_eq!(show(&session), before);
+
+        run(&mut session, "cue 1 move after cue 2").unwrap();
+        assert_eq!(numbers(&session), ["2", "1"]);
+        run(&mut session, "show renumber").unwrap();
+        assert_eq!(numbers(&session), ["1", "2"]);
+        run(&mut session, "undo 2").unwrap();
+        assert_eq!(numbers(&session), ["1", "2"]);
+        assert_eq!(show(&session), before);
+        run(&mut session, "cue 1 set pre-wait 99:59:59").unwrap();
+        run(&mut session, "cue 1 set pre-wait by 99:00:00").unwrap();
+        let pre_wait = |session: &Session| session.editor.show().cue(ids[0]).unwrap().pre_wait;
+        assert_eq!(pre_wait(&session), command::MAX_SECS, "not beyond the longest time");
+        run(&mut session, "undo 2").unwrap();
+        assert_eq!(pre_wait(&session), 0.0);
+        let (_, done) = run(&mut session, "redo 9").unwrap();
+        assert_eq!(done.plan.edit, Some(command::Edit::Redo(2)), "as many as there were");
+        run(&mut session, "undo 2").unwrap();
+
+        // What is new is named, to be selected; a group without what is in it.
+        for (line, count) in
+            [("cue 1 duplicate", 1), ("cue 1 thru 2 duplicate after cue 2", 2), ("cue 1 thru 2 group", 1)]
+        {
+            let (_, done) = run(&mut session, line).unwrap();
+            assert_eq!(done.added.len(), count, "{line}");
+            assert!(done.added.iter().all(|id| session.editor.show().index_of(*id).is_some()));
+            run(&mut session, "undo").unwrap();
+        }
+
+        run(&mut session, "show set locked on").unwrap();
+        assert!(session.settings.show_mode && session.editor.show().show_mode_locked);
+        assert_eq!(run(&mut session, "show set mode edit"), Err(command::Problem::ModeLocked));
+        run(&mut session, "show set locked off and mode edit").unwrap();
+        assert!(!session.settings.show_mode && !session.editor.show().show_mode_locked);
+
+        let wait = add_wait(&mut session);
+        assert!(run(&mut session, "show set mode show").unwrap().0);
+        assert!(session.settings.show_mode);
+        assert!(run(&mut session, "cue 1 flag 'loud'").unwrap().0, "also during the show");
+        for line in ["undo", "armed", "set volume 0"] {
+            assert_eq!(run(&mut session, line), Err(command::Problem::ShowMode), "{line}");
+        }
+        let command = command::parse("selected start").unwrap().unwrap();
+        let (changed, done) = session.command(&command, &[wait], &mut Vec::new());
+        assert!(!changed && done.unwrap().is_ok());
+        assert!(session.runner.runs(wait));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `normalized on` takes the offsets from what was measured, in the same undo step as the rest of the line, and says
+    /// how many files are not measured yet.
+    #[test]
+    fn a_command_normalizes() {
+        let dir = tempdir("command-normalize");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let inner = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner.clone()], ..GroupCue::default() }));
+        let playlist = Cue::new(CueKind::Playlist(PlaylistCue::new(vec!["b.wav".into()])));
+        let cues = vec![group.clone(), playlist.clone()];
+        session.editor.change(|show| show.cues.clone_from(&cues));
+        // Any edit: the runner gets the show with it.
+        edit(&mut session, EditOp::SetNumbering { numbering: Numbering::default() }).unwrap();
+        let loud = Loudness { lufs: Some(-10.0), peak_db: Some(-6.0) };
+        session.media.insert("a.wav".into(), MediaFile { loudness: Some(loud), ..MediaFile::new(false) });
+        let before = session.editor.show().clone();
+        let command = command::parse("set volume -3 and normalized on").unwrap().unwrap();
+        let mut notices = Vec::new();
+        let (changed, done) = session.command(&command, &[group.id, inner.id, playlist.id], &mut notices);
+        done.unwrap().unwrap();
+        assert!(changed);
+        assert_eq!(notices, [Notice::NormalizeWaiting { count: 1 }]);
+        let CueKind::Sound(sound) = &session.editor.show().cue(inner.id).unwrap().kind else {
+            unreachable!()
+        };
+        let target = session.editor.show().loudness_target;
+        assert_eq!((sound.volume_db, sound.normalize_db), (-3.0, loud.offset(target, NORMALIZE_CEILING)));
+        assert!(sound.normalize_db.is_some());
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(*session.editor.show(), before);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nudge_on_a_playlist_moves_what_is_heard() {
+        let mut list = jq_show::PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
+        list.items[1].overrides.pan = Some(-1.0);
+        list.items[1].overrides.rate = Some(80.0);
+        let mut cue = Cue::new(CueKind::Playlist(list));
+        let limits = LevelLimits::default();
+        let by = Nudge { volume_db: 1.0, pan: 0.5, rate: 10.0 };
+        let values = |cue: &Cue| match &cue.kind {
+            CueKind::Playlist(p) => {
+                let own = &p.items[1].overrides;
+                (p.volume_db, p.pan, p.speed.rate, own.pan, own.rate)
+            }
+            _ => unreachable!(),
+        };
+        let (db, ..) = values(&cue);
+        nudge(&mut cue, limits, by, &|_| Some(1));
+        assert_eq!(
+            values(&cue),
+            (db + 1.0, 0.0, 100.0, Some(-0.5), Some(90.0)),
+            "the item's own pan and rate"
+        );
+        nudge(&mut cue, limits, by, &|_| Some(0));
+        assert_eq!(
+            values(&cue),
+            (db + 2.0, 0.5, 110.0, Some(-0.5), Some(90.0)),
+            "an item without: the playlist's"
+        );
+        nudge(&mut cue, limits, by, &|_| None);
+        assert_eq!(
+            values(&cue),
+            (db + 3.0, 1.0, 120.0, Some(-0.5), Some(90.0)),
+            "none plays: the playlist's"
+        );
+    }
+
+    /// Flags are set in show mode, also in a locked show; the note after the flag is one undo step with it, and a cue
+    /// that is gone refuses them all.
+    #[test]
+    fn flags_are_set_in_show_mode() {
+        let dir = tempdir("flags");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let id = add_wait(&mut session);
+        session.settings.show_mode = true;
+        let flag = |note: &str| EditOp::SetFlags { flags: vec![(id, Some(note.into()))] };
+        let now = |session: &Session| session.editor.show().cue(id).unwrap().flag.clone();
+        session.edit_in_run(flag(""), 1, &mut Vec::new()).unwrap();
+        assert_eq!(now(&session).as_deref(), Some(""));
+        session.edit_in_run(flag("too loud"), 1, &mut Vec::new()).unwrap();
+        assert_eq!(now(&session).as_deref(), Some("too loud"));
+        let gone = EditOp::SetFlags { flags: vec![(id, None), (CueId::new(), None)] };
+        assert_eq!(edit(&mut session, gone), Err(ShowError::CueNotFound.into()));
+        session.settings.show_mode = false;
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert_eq!(now(&session), None, "flag and note");
+        edit(&mut session, EditOp::LockShowMode { locked: true }).unwrap();
+        edit(&mut session, flag("late")).unwrap();
+        assert_eq!(now(&session).as_deref(), Some("late"));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_locked_show_takes_no_edits() {
         let dir = tempdir("locked");
         let (writer, _) = Writer::spawn();
@@ -5498,7 +6439,7 @@ mod tests {
         assert_eq!(edit(&mut session, EditOp::Undo), Err(AppError::ShowModeLocked.into()));
         assert_eq!(session.editor.show().cues.len(), 1);
 
-        // Unlocking is the one edit show mode takes.
+        // Unlocking is an edit show mode takes.
         edit(&mut session, EditOp::LockShowMode { locked: false }).unwrap();
         assert!(session.settings.show_mode, "unlocking does not leave show mode");
         session.settings.show_mode = false;
@@ -6337,7 +7278,7 @@ mod tests {
         assert!(board(&mut session, with(Chord::new("Space", " "), "")).is_err(), "GO's key");
         board(&mut session, with(Chord::new("KeyB", "b"), " ")).unwrap();
         session.learning = Some(LearnTarget::Button { button });
-        session.handle_midi(&[0x90, 60, 100], &mut Vec::new());
+        session.handle_midi(&[0x90, 60, 100], &mut Vec::new(), &mut Vec::new());
         let ButtonContent::Action(action) = &session.show().button(button).unwrap().content else {
             unreachable!()
         };

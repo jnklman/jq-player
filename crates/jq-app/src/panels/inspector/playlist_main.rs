@@ -246,7 +246,7 @@ fn items_group(
         .collect();
     let store = store.clone();
     let add = small_button("playlist-add", t!("playlist.add_item"), !rows.locked)
-        .on_click(move |_, window, cx| add_to_playlist(&store, id, window, cx));
+        .on_click(move |_, window, cx| add_to_playlist(&store, id, None, window, cx));
     FieldGroup::new(title)
         .aside(t!("status.items", count = count))
         .row(FieldRow::bare().field("files").children(lines).child(div().flex().child(add)))

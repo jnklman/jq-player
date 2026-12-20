@@ -521,11 +521,7 @@ impl SavePresetDialog {
                             .find(|(id, _)| *id == library)
                             .map_or_else(|| localized(&this.new_name), |(_, name)| name);
                         this.store.update(cx, |store, cx| {
-                            store.warn_with(
-                                "save_preset.saved",
-                                vec![("title", title), ("library", name)],
-                                cx,
-                            )
+                            store.note("save_preset.saved", vec![("title", title), ("library", name)], cx)
                         });
                         cx.emit(DismissEvent);
                     }

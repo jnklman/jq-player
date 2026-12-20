@@ -5,6 +5,7 @@
 //! trigger of its own; the menu is at least as wide as the trigger. Inputs are gpui-component's `Input` in the app's
 //! field box.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -141,11 +142,20 @@ pub struct Choice<T> {
     pub value: T,
     pub label: SharedString,
     pub disabled: bool,
+    /// The heading of the group it is in: where it differs from the entry's before, a separator and the heading come
+    /// first.
+    pub heading: Option<SharedString>,
 }
 
 impl<T> Choice<T> {
     pub fn new(value: T, label: impl Into<SharedString>) -> Self {
-        Self { value, label: label.into(), disabled: false }
+        Self { value, label: label.into(), disabled: false, heading: None }
+    }
+
+    /// In the group under `heading`.
+    pub fn under(mut self, heading: impl Into<SharedString>) -> Self {
+        self.heading = Some(heading.into());
+        self
     }
 }
 
@@ -166,7 +176,7 @@ pub fn with_missing<T: PartialEq + Clone>(
 /// A select: the chosen entry's label in a trigger of the field box with a 14 px caret at its right, disabled in
 /// `fg_2`; a click opens the choices, the chosen one checked; picking one calls `on_change`. `name` is its accessible
 /// name. The choices (at least 144 px, and as wide as the trigger) open below the trigger, centred on it and growing
-/// from the middle of their top edge.
+/// from the middle of their top edge; choices with a [heading](Choice::heading) are grouped under it.
 pub fn select<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     choices: Vec<Choice<T>>,
@@ -203,9 +213,18 @@ pub fn select_or<T: Clone + PartialEq + 'static>(
     let on_change = Rc::new(on_change);
     trigger
         .menu(Anchor::TopCenter, move |menu, _, _| {
-            choices.iter().fold(
+            let mut group: Option<&SharedString> = None;
+            choices.iter().enumerate().fold(
                 menu.accessibility_label(name.clone()).min_width(space(36.0)),
-                |menu, choice| {
+                |menu, (i, choice)| {
+                    let menu = match &choice.heading {
+                        Some(heading) if group != Some(heading) => {
+                            group = Some(heading);
+                            let menu = if i == 0 { menu } else { menu.separator() };
+                            menu.heading(heading.clone())
+                        }
+                        _ => menu,
+                    };
                     let on_change = on_change.clone();
                     let picked = choice.value.clone();
                     // The chosen one again changes nothing: a handler that builds the value anew (a control cue's
@@ -450,7 +469,49 @@ pub fn digits_only(state: InputState) -> InputState {
     state.validate(|text_, _| text_.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A field for a time (seconds or minutes, `m:ss`, `h:mm:ss`): only what can become one can be typed into `state`
+/// ([`time_typeable`]).
+pub fn time_only(state: InputState) -> InputState {
+    state.validate(|text_, _| time_typeable(text_))
+}
+
+/// Whether `text` can be typed into a time field on the way to a time: digits, up to two colons and, after the last
+/// of them, one decimal sign (`.` or `,`).
+fn time_typeable(text_: &str) -> bool {
+    let (mut colons, mut decimal_sign) = (0, false);
+    text_.trim().chars().all(|c| match c {
+        ':' => {
+            colons += 1;
+            colons <= 2 && !decimal_sign
+        }
+        '.' | ',' => !std::mem::replace(&mut decimal_sign, true),
+        _ => c.is_ascii_digit(),
+    })
+}
+
+/// A field for an IPv4 address or a range of them (`10.0.0.0/24`): only what can become one can be typed into `state`
+/// ([`address_typeable`]).
+pub fn address_only(state: InputState) -> InputState {
+    state.validate(|text_, _| address_typeable(text_))
+}
+
+/// Whether `text` can be typed into an address field on the way to an address or a range: digits, up to three dots
+/// and, after the last of them, one slash. Numbers too large are let through, or deleting a dot could be refused.
+fn address_typeable(text_: &str) -> bool {
+    let (mut dots, mut slash) = (0, false);
+    text_.trim().chars().all(|c| match c {
+        '.' => {
+            dots += 1;
+            dots <= 3 && !slash
+        }
+        '/' => !std::mem::replace(&mut slash, true),
+        _ => c.is_ascii_digit(),
+    })
+}
+
 /// The placeholder of `input` as of now: set when drawing rather than when the input is made, it follows the language.
+/// It says what the empty field stands for ("off", "mixed", another language's text), never an example; what a field
+/// takes belongs in a [`hint`]. Only a search field, which has no label, names itself there.
 pub fn show_placeholder(
     input: &Entity<InputState>,
     placeholder: impl Into<SharedString>,
@@ -539,6 +600,21 @@ type TextHandler = dyn Fn(String, &mut Window, &mut App);
 impl TextField {
     pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx));
+        Self::with_input(name, input, window, cx)
+    }
+
+    /// A field for a time, which takes only what can become one ([`time_only`]).
+    pub fn time(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| time_only(InputState::new(window, cx)));
+        Self::with_input(name, input, window, cx)
+    }
+
+    fn with_input(
+        name: impl Into<SharedString>,
+        input: Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscription =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
@@ -676,6 +752,39 @@ pub struct NumberSpec {
     pub optional: bool,
 }
 
+impl NumberSpec {
+    /// Whether a number below zero can be entered.
+    fn negative(&self) -> bool {
+        self.min.is_none_or(|min| min < 0.0)
+    }
+}
+
+/// Whether `text` can be typed into a field of `spec` on the way to a number: digits, a minus at the start where the
+/// field takes numbers below zero, one decimal sign (`.` or `,`) where it takes fractions.
+fn typeable(text_: &str, spec: &NumberSpec) -> bool {
+    let text_ = text_.trim();
+    let unsigned = match text_.strip_prefix(['-', '\u{2212}']) {
+        Some(rest) if spec.negative() => rest,
+        Some(_) => return false,
+        None => text_,
+    };
+    let mut decimal_signs = 0;
+    unsigned.chars().all(|c| {
+        if c == '.' || c == ',' {
+            decimal_signs += 1;
+            !spec.integer && decimal_signs == 1
+        } else {
+            c.is_ascii_digit()
+        }
+    })
+}
+
+/// The number a placeholder stands for, where it shows one (a playlist item's default "100", "±0"); a step from an
+/// empty field starts there.
+fn placeholder_number(placeholder: &str) -> Option<f64> {
+    parse_number(placeholder.trim().trim_start_matches('±'))
+}
+
 /// What an entry `text` in a field of `spec` that showed `value` comes to: `Ok(new value)` to send (clamped, rounded),
 /// `Err(text)` to show again.
 pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Option<f64>, String> {
@@ -709,6 +818,13 @@ pub fn step_run(cx: &App) -> Option<u64> {
     cx.try_global::<StepRun>().and_then(|run| run.current)
 }
 
+/// A new run of quick steps, for steps that are not a [`NumberField`]'s (the step keys on the selected cue).
+pub fn new_step_run(cx: &mut App) -> u64 {
+    let runs = cx.default_global::<StepRun>();
+    runs.last += 1;
+    runs.last
+}
+
 /// Sets what [`step_run`] gives and returns what it gave before (to set again after), for a change only sent once
 /// something else has answered.
 pub fn set_step_run(run: Option<u64>, cx: &mut App) -> Option<u64> {
@@ -719,11 +835,12 @@ pub fn set_step_run(run: Option<u64>, cx: &mut App) -> Option<u64> {
 /// (`keys::bind_overlay_keys`), so the field steps with them.
 pub const NUMBER_FIELD: &str = "NumberField";
 
-/// A number field: an input whose entry is sent when it is left or Enter is pressed (clamped to `min`/`max`, rounded
-/// with `integer`; anything not a number puts the value back), and the step arrows at its right while it is hovered or
-/// focused; Up and Down step it as the arrows do, sending at once, quick steps in a row as one run ([`step_run`]). The
-/// value shown follows [`NumberField::show`] while
-/// the field is not being typed in.
+/// A number field: an input that takes only what can become a number ([`typeable`]), whose entry is sent when it is
+/// left or Enter is pressed (clamped to `min`/`max`, rounded with `integer`; anything not a number puts the value
+/// back), and the step arrows at its right while it is hovered or focused; Up and Down step it as the arrows do,
+/// sending at once, quick steps in a row as one run ([`step_run`]); an empty one steps from what it stands for
+/// ([`NumberField::step_from`]) or the number its placeholder shows. The value shown follows [`NumberField::show`]
+/// while the field is not being typed in.
 pub struct NumberField {
     input: Entity<InputState>,
     spec: NumberSpec,
@@ -737,6 +854,10 @@ pub struct NumberField {
     /// Without a unit, the value in the monospaced font at `text::XS` (a mark's time).
     mono: bool,
     placeholder: SharedString,
+    /// Where a step from the empty field starts when its placeholder shows no number (see [`NumberField::step_from`]).
+    origin: Option<f64>,
+    /// The spec as the input's check of what is typed reads it ([`typeable`]).
+    typing: Rc<Cell<NumberSpec>>,
     /// Another height than `space(8)` (`space(7)` for a small one).
     height: Option<Pixels>,
     /// The text last put into the input (a different one was typed and not yet committed).
@@ -760,7 +881,10 @@ impl NumberField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let typing = Rc::new(Cell::new(spec));
+        let check = typing.clone();
+        let input =
+            cx.new(|cx| InputState::new(window, cx).validate(move |text_, _| typeable(text_, &check.get())));
         let subscription =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => {
@@ -785,6 +909,8 @@ impl NumberField {
             unit: None,
             mono: false,
             placeholder: SharedString::default(),
+            origin: None,
+            typing,
             height: None,
             synced: String::new(),
             run: None,
@@ -818,6 +944,7 @@ impl NumberField {
         cx: &mut Context<Self>,
     ) {
         self.spec = spec;
+        self.typing.set(spec);
         if unit != self.unit {
             self.unit = unit;
             let align = if self.unit.is_some() { TextAlign::Right } else { TextAlign::Left };
@@ -828,6 +955,12 @@ impl NumberField {
             self.placeholder = placeholder.clone();
             self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
         }
+    }
+
+    /// What an empty field stands for, where its placeholder says it in words ("file end": the file's length): a step
+    /// from the empty field starts there. Set when drawing, with the placeholder.
+    pub fn step_from(&mut self, origin: Option<f64>) {
+        self.origin = origin;
     }
 
     /// Another height than `space(8)` (e.g. `space(7)`).
@@ -849,6 +982,12 @@ impl NumberField {
         if let Some(handler) = self.on_change.clone() {
             handler(next, window, cx);
         }
+    }
+
+    /// The text in the field and its placeholder.
+    #[cfg(test)]
+    pub fn shown_text(&self, cx: &App) -> (SharedString, SharedString) {
+        (self.input.read(cx).value(), self.placeholder.clone())
     }
 
     /// Takes the focus, its text selected (to type over it).
@@ -911,7 +1050,11 @@ impl NumberField {
     /// A step arrow: as the arrow keys of a number input, then sent.
     fn step_by(&mut self, direction: f64, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_string();
-        let from = parse_number(&typed).or(self.value).unwrap_or(0.0);
+        let from = parse_number(&typed)
+            .or(self.value)
+            .or(self.origin)
+            .or_else(|| placeholder_number(&self.placeholder))
+            .unwrap_or(0.0);
         let next = clamp(from + direction * self.spec.step, self.spec.min, self.spec.max);
         let next = parse_number(&plain_number(next)).unwrap_or(next);
         self.synced = plain_number(next);
@@ -920,11 +1063,7 @@ impl NumberField {
             let now = cx.background_executor().now();
             let run = match self.run {
                 Some((run, last)) if now.saturating_duration_since(last) <= RUN_GAP => run,
-                _ => {
-                    let runs = cx.default_global::<StepRun>();
-                    runs.last += 1;
-                    runs.last
-                }
+                _ => new_step_run(cx),
             };
             self.run = Some((run, now));
             let before = set_step_run(Some(run), cx);
@@ -1579,6 +1718,162 @@ mod tests {
         assert!(sent.borrow().is_empty(), "nothing was typed: {:?}", sent.borrow());
         let shown = inputs.map(|input| input.read_with(cx, |input, _| input.value().to_string()));
         assert_eq!(shown, ["Newer", "4"]);
+    }
+
+    /// A number field takes digits; a minus only at the start and only where it goes below zero; one decimal sign
+    /// only where it takes fractions.
+    #[test]
+    fn typing_takes_only_what_can_become_a_number() {
+        let signed = NumberSpec { step: 0.1, ..NumberSpec::default() };
+        let whole = NumberSpec { min: Some(0.0), step: 1.0, integer: true, ..NumberSpec::default() };
+        for text_ in ["", "-", "\u{2212}", "-1", "1.", ",5", "-0,25", " 3 "] {
+            assert!(typeable(text_, &signed), "{text_:?}");
+        }
+        for text_ in ["a", "1a", "1-", "--1", "1.2.3", "1,2.3", "1e3", "+1", "∞"] {
+            assert!(!typeable(text_, &signed), "{text_:?}");
+        }
+        assert!(typeable("42", &whole));
+        for text_ in ["-", "-1", "1.5", "1,"] {
+            assert!(!typeable(text_, &whole), "{text_:?}");
+        }
+        let above_minus_one = NumberSpec { min: Some(-1.0), ..signed };
+        assert!(typeable("-0.5", &above_minus_one));
+    }
+
+    /// A time field takes digits, up to two colons and one decimal sign after them; every time shown can be typed.
+    #[test]
+    fn typing_takes_only_what_can_become_a_time() {
+        for text_ in ["", "90", "1:", "1:30", "1:00:00", ":30", "12,5", "1:05.25", "1:00:00,5", " 3 "] {
+            assert!(time_typeable(text_), "{text_:?}");
+        }
+        for text_ in ["a", "1m", "-5", "\u{2212}5", "+1", "1e3", "1:2:3:4", "1.2.3", "1,5:30", "1 30"] {
+            assert!(!time_typeable(text_), "{text_:?}");
+        }
+        for secs in [0.0, 12.5, 65.25, 3600.5, 360_000.0] {
+            assert!(time_typeable(&crate::input::time_text(secs)), "{secs}");
+            assert!(time_typeable(&crate::format::watch_time(secs)), "{secs}");
+        }
+    }
+
+    /// What cannot be part of a time is not typed at all.
+    #[test]
+    fn an_address_field_takes_what_can_become_an_address() {
+        for text_ in ["", "1", "10.", "10.0.0.5", " 10.0.0.5 ", "10.0.0.0/", "10.0.0.0/24", "10..5", "1010.0"]
+        {
+            assert!(address_typeable(text_), "{text_:?}");
+        }
+        for text_ in
+            ["x", "-1", "10,0", "10.0.0.5.", "10.0.0.0/2/4", "10.0.0/2.4", "10.0.0.5 10.0.0.6", "::1"]
+        {
+            assert!(!address_typeable(text_), "{text_:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_time_field_takes_only_times(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|window, cx| TextField::time("At", window, cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+        })
+        .unwrap();
+        window
+            .update(cx, |field, window, cx| field.input.update(cx, |input, cx| input.focus(window, cx)))
+            .unwrap();
+        for key in ["1", "x", "-", ":", "3", "0", ",", ":", "5"] {
+            cx.update_window(window.into(), |_, window, cx| {
+                let mut stroke = gpui_kit::Keystroke::parse(key).unwrap();
+                stroke.key_char = Some(key.to_owned());
+                window.dispatch_keystroke(stroke, cx);
+            })
+            .unwrap();
+        }
+        let typed = window.update(cx, |field, _, cx| field.input.read(cx).value().to_string()).unwrap();
+        assert_eq!(typed, "1:30,5");
+    }
+
+    /// A placeholder that shows a number gives it; one in words gives none.
+    #[test]
+    fn a_placeholder_may_stand_for_a_number() {
+        assert_eq!(placeholder_number("100"), Some(100.0));
+        assert_eq!(placeholder_number("±0"), Some(0.0));
+        assert_eq!(placeholder_number("-0,5"), Some(-0.5));
+        assert_eq!(placeholder_number("file end"), None);
+        assert_eq!(placeholder_number(""), None);
+    }
+
+    /// Letters and signs the field does not take are not typed at all; an empty field steps from its placeholder.
+    #[gpui_kit::test]
+    fn a_number_field_takes_only_numbers_and_steps_from_its_placeholder(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let seen = sent.clone();
+        let spec = NumberSpec { min: Some(50.0), max: Some(150.0), step: 1.0, integer: true, optional: true };
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut field = NumberField::new("Rate", spec, window, cx);
+                field.on_change(move |value, _, _| seen.borrow_mut().push(value));
+                field.configure(spec, Some("%".into()), "100".into(), window, cx);
+                field.show(None, false, window, cx);
+                field
+            });
+            Stepper(field)
+        });
+        let field = window.read_entity(&view, |view, _| view.0.clone());
+        window.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            window.press("up", cx);
+        });
+        assert_eq!(*sent.borrow(), vec![Some(101.0)], "from the 100 shown, not from 0");
+        window.update(|window, cx| {
+            field.update(cx, |field, cx| field.input.update(cx, |input, cx| input.set_value("", window, cx)));
+        });
+        for key in ["8", "x", "-", ".", "0"] {
+            window.update(|window, cx| {
+                let mut stroke = gpui_kit::Keystroke::parse(key).unwrap();
+                stroke.key_char = Some(key.to_owned());
+                window.dispatch_keystroke(stroke, cx);
+            });
+        }
+        let typed = window.update(|_, cx| field.read(cx).input.read(cx).value().to_string());
+        assert_eq!(typed, "80", "no letter, minus or decimal sign in a whole number from 50");
+    }
+
+    /// An empty end field that says "file end" steps from the file's length; a value typed in or shown comes first.
+    #[gpui_kit::test]
+    fn an_empty_field_steps_from_what_it_stands_for(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let seen = sent.clone();
+        let spec = NumberSpec { min: Some(0.0), step: 0.1, optional: true, ..NumberSpec::default() };
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut field = NumberField::new("End", spec, window, cx);
+                field.on_change(move |value, _, _| seen.borrow_mut().push(value));
+                field.configure(spec, Some("s".into()), "file end".into(), window, cx);
+                field.step_from(Some(12.5));
+                field.show(None, false, window, cx);
+                field
+            });
+            Stepper(field)
+        });
+        let field = window.read_entity(&view, |view, _| view.0.clone());
+        window.update(|window, cx| field.update(cx, |field, cx| field.step_by(-1.0, window, cx)));
+        window.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.show(Some(3.0), false, window, cx);
+                field.step_by(1.0, window, cx);
+            })
+        });
+        assert_eq!(*sent.borrow(), vec![Some(12.4), Some(3.1)]);
     }
 
     /// Digits too many for a number step within the limits too.

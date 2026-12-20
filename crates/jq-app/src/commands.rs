@@ -5,19 +5,38 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Entity, Task, Window};
 use jq_backend::session::{BoardOp, EditOp, Import};
 use jq_i18n::Lang;
-use jq_show::{ControlKind, Cue, CueId, CueKind};
+use jq_show::{ControlKind, Cue, CueId, CueKind, Targets};
 
 use crate::board::{self, BoardCell};
 use crate::cue::is_placeholder;
+use crate::dialogs::DialogKind;
+use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::{Answer, Ask};
 use crate::i18n::{t, translate_in};
 use crate::media::{import_audio, is_audio_file, pick_audio};
 use crate::model::ShowModel;
 use crate::store::{Scroll, Store, StoreEvent};
+
+/// "Reset show": brings back the show as last saved (the edits since are one undo step), then stops everything and
+/// puts the playhead on the first cue. A show locked in show mode keeps its edits; the rest happens all the same.
+pub fn reset_show(store: &mut Store, cx: &mut Context<Store>) {
+    let Some(show) = store.show.as_ref() else { return };
+    if show.view.show.show_mode_locked {
+        store.act(jq_core::Action::ResetShow);
+        return;
+    }
+    store.edit_or(
+        EditOp::RevertToSaved,
+        |store, _| store.act(jq_core::Action::ResetShow),
+        |store, _| store.act(jq_core::Action::ResetShow),
+        cx,
+    );
+}
 
 /// The ids of the main list and its groups.
 fn list_ids(store: &Store) -> HashSet<CueId> {
@@ -140,6 +159,9 @@ fn cue_after(list: &[Cue], id: CueId) -> Option<CueId> {
 /// Duplicates the selected cue; `linked`: the copy is an instance of it. A copy in the list (or a group of it) is
 /// selected.
 pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
+    if store.board.is_some() {
+        return board::duplicate(store, cx);
+    }
     let Some(id) = store.selection.selected else {
         return;
     };
@@ -181,6 +203,203 @@ fn selected_cues(store: &Store) -> Vec<&Cue> {
         return Vec::new();
     };
     show.all_cues().into_iter().filter(|cue| store.selection.contains(cue.id)).collect()
+}
+
+/// The cues arming and flagging act on: the cue of the selected soundboard button, else the selected ones.
+fn marked_cues(store: &Store) -> Vec<&Cue> {
+    if store.board.is_some() {
+        let cue = store.target_cue().and_then(|id| store.show.as_ref()?.cue(id));
+        return cue.into_iter().collect();
+    }
+    selected_cues(store)
+}
+
+/// Whether all the selected cues are armed; `None` without one that can be (scene markers cannot).
+pub fn armed(store: &Store) -> Option<bool> {
+    let mut cues = marked_cues(store).into_iter().filter(|cue| !cue.is_scene()).peekable();
+    cues.peek()?;
+    Some(cues.all(|cue| !cue.disarmed))
+}
+
+/// Arms the selected cues, or disarms them if all are armed.
+pub fn toggle_armed(store: &mut Store, cx: &mut Context<Store>) {
+    let Some(disarm) = armed(store) else {
+        return;
+    };
+    let cues = marked_cues(store)
+        .into_iter()
+        .filter(|cue| !cue.is_scene() && cue.disarmed != disarm)
+        .map(|cue| Cue { disarmed: disarm, ..cue.clone() })
+        .collect();
+    update_cues(store, cues, |_, _| {}, cx);
+}
+
+/// Cues with their flags: the note, `None` without a flag.
+pub type Flags = Vec<(CueId, Option<String>)>;
+
+/// How soon the flag key is pressed again to write the note.
+const DOUBLE_PRESS: Duration = Duration::from_millis(400);
+
+/// How long the flag key waits before it takes a flag off: a quick second press comes before, so the flag doesn't
+/// flicker, and a single one is not felt to lag.
+const REMOVE_DELAY: Duration = Duration::from_millis(100);
+
+/// The last press of the flag key: when, the run of edits it began and the flags before it.
+pub struct FlagPress {
+    at: Instant,
+    run: u64,
+    before: Flags,
+    /// Takes the flags off after [`REMOVE_DELAY`]; dropped before, they stay.
+    removing: Option<Task<()>>,
+    /// It has taken them off.
+    removed: bool,
+}
+
+/// Whether all the selected cues are flagged; `None` without one.
+pub fn flagged(store: &Store) -> Option<bool> {
+    let cues = marked_cues(store);
+    (!cues.is_empty()).then(|| cues.iter().all(|cue| cue.flag.is_some()))
+}
+
+/// The flags of the cues `ids` that are in the show.
+fn flags_of(store: &Store, ids: &[CueId]) -> Flags {
+    let Some(show) = store.show.as_ref() else {
+        return Vec::new();
+    };
+    ids.iter().filter_map(|&id| Some((id, show.cue(id)?.flag.clone()))).collect()
+}
+
+/// All of them flagged, those there are with their notes.
+fn all_flagged(flags: Flags) -> Flags {
+    flags.into_iter().map(|(id, flag)| (id, Some(flag.unwrap_or_default()))).collect()
+}
+
+/// The flags after toggling: all flagged (a flag there is keeps its note), or none if all were.
+fn toggled(flags: Flags) -> Flags {
+    if flags.iter().all(|(_, flag)| flag.is_some()) {
+        return flags.into_iter().map(|(id, _)| (id, None)).collect();
+    }
+    all_flagged(flags)
+}
+
+/// `set_flags`, also in show mode; `run`: the run of edits it belongs to, one undo step together.
+pub fn set_flags(store: &mut Store, flags: Flags, run: Option<u64>, cx: &mut Context<Store>) {
+    if flags.is_empty() {
+        return;
+    }
+    let before = crate::widgets::set_step_run(run, cx);
+    store.edit(EditOp::SetFlags { flags }, |_, _| {}, cx);
+    crate::widgets::set_step_run(before, cx);
+}
+
+/// Flags the selected cues (a flag there is keeps its note), or takes the flags off if all have one.
+pub fn toggle_flag(store: &mut Store, cx: &mut Context<Store>) {
+    let ids: Vec<CueId> = marked_cues(store).iter().map(|cue| cue.id).collect();
+    toggle_flag_of(store, &ids, cx);
+}
+
+/// [`toggle_flag`] for the cues `ids`.
+pub fn toggle_flag_of(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
+    let flags = toggled(flags_of(store, ids));
+    set_flags(store, flags, None, cx);
+}
+
+/// The flag key: toggles the flags; pressed again at once it flags the cues in any case, with the notes they had, and
+/// asks for the note. Flagging is done at once, taking flags off after [`REMOVE_DELAY`]; a second press after that puts
+/// them back. All of it is one undo step with the note.
+pub fn press_flag(store: &mut Store, cx: &mut Context<Store>) {
+    let now = cx.background_executor().now();
+    let ids: Vec<CueId> = marked_cues(store).iter().map(|cue| cue.id).collect();
+    if let Some(last) = store.flag_press.take() {
+        let same = last.before.iter().map(|(id, _)| *id).eq(ids.iter().copied());
+        if same && now.saturating_duration_since(last.at) <= DOUBLE_PRESS {
+            let flags = all_flagged(last.before);
+            if last.removed {
+                set_flags(store, flags.clone(), Some(last.run), cx);
+            }
+            return ask_note(store, Noting { flags, run: Some(last.run) }, cx);
+        }
+        // Other cues now: those before still lose their flags.
+        if let Some(removing) = last.removing {
+            removing.detach();
+        }
+    }
+    let before = flags_of(store, &ids);
+    if before.is_empty() {
+        return;
+    }
+    let run = crate::widgets::new_step_run(cx);
+    let after = toggled(before.clone());
+    let removing = if after.iter().all(|(_, flag)| flag.is_none()) {
+        Some(cx.spawn(async move |store, cx| {
+            cx.background_executor().timer(REMOVE_DELAY).await;
+            let _ = store.update(cx, |store, cx| {
+                let off = flags_of(store, &ids).into_iter().map(|(id, _)| (id, None)).collect();
+                set_flags(store, off, Some(run), cx);
+                if let Some(press) = store.flag_press.as_mut().filter(|press| press.run == run) {
+                    press.removed = true;
+                }
+            });
+        }))
+    } else {
+        set_flags(store, after, Some(run), cx);
+        None
+    };
+    store.flag_press = Some(FlagPress { at: now, run, before, removing, removed: false });
+}
+
+/// Asks for the note on the flag of the cue `id`, flagged or not.
+pub fn note_flag(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
+    let flags = flags_of(store, &[id]);
+    if !flags.is_empty() {
+        ask_note(store, Noting { flags, run: None }, cx);
+    }
+}
+
+fn ask_note(store: &mut Store, noting: Noting, cx: &mut Context<Store>) {
+    store.noting = Some(noting);
+    store.open_dialog(DialogKind::FlagNote, cx);
+}
+
+/// Whether cues of this type act on other cues or go to one.
+pub fn has_targets(kind: &CueKind) -> bool {
+    matches!(kind, CueKind::GoTo(_)) || kind.targets().is_some()
+}
+
+/// The cues the cue `id` acts on or goes to, as far as it names any (not all of them, nor those of an output).
+pub fn targets_of(show: &ShowModel, id: CueId) -> Vec<CueId> {
+    let Some(cue) = show.cue(id) else {
+        return Vec::new();
+    };
+    let targets = match (&cue.kind, cue.kind.targets()) {
+        (CueKind::GoTo(goto), _) => goto.target.into_iter().collect(),
+        (_, Some(Targets::Cues(cues))) => cues.clone(),
+        (_, Some(Targets::Previous(_))) => {
+            show.view.show.previous_control_target_before(id).into_iter().collect()
+        }
+        _ => Vec::new(),
+    };
+    targets.into_iter().filter(|&target| show.cue(target).is_some()).collect()
+}
+
+/// Selects the cues the cue `id` acts on or goes to and shows the first; the groups around them open.
+pub fn jump_to_target(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
+    let targets = store.show.as_ref().map(|show| targets_of(show, id)).unwrap_or_default();
+    select_cues(store, &targets, cx);
+}
+
+/// Selects `ids` and shows the first; the groups around them open.
+pub fn select_cues(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
+    match ids {
+        [] => {}
+        [one] => store.show_cue(*one, cx),
+        several => {
+            for &id in several {
+                store.open_around(id, cx);
+            }
+            select_and_reveal(store, several, cx);
+        }
+    }
 }
 
 /// The cue whose settings linking the selection would take (the selected one), if the selection can be linked: several
@@ -578,7 +797,7 @@ fn selected_place(store: &Store) -> Option<(Option<CueId>, usize)> {
 }
 
 /// `index` of the main list or of the group `group`.
-fn place_in(group: Option<CueId>, index: usize) -> Place {
+pub fn place_in(group: Option<CueId>, index: usize) -> Place {
     match group {
         Some(group) => Place::in_group(group, index),
         None => Place::at(index),
@@ -708,13 +927,19 @@ pub fn new_number(show: &ShowModel, group: Option<CueId>, at: usize) -> Option<S
     jq_show::new_numbers(list, &prefix, at, 1, &taken, show.view.show.numbering).pop()
 }
 
-/// Picks files and appends them to a playlist cue.
-pub fn add_to_playlist(store: &Entity<Store>, id: CueId, window: &Window, cx: &mut App) {
+/// Picks files and adds them to a playlist cue, before the item `index` or at the end.
+pub fn add_to_playlist(
+    store: &Entity<Store>,
+    id: CueId,
+    index: Option<usize>,
+    window: &Window,
+    cx: &mut App,
+) {
     let picked = pick_audio(store, true, window, cx);
     let store = store.clone();
     cx.spawn(async move |cx| {
         if let Some(picked) = picked.await {
-            let op = EditOp::AddToPlaylist { id, paths: picked.paths, import: picked.import };
+            let op = EditOp::AddToPlaylist { id, paths: picked.paths, index, import: picked.import };
             store.update(cx, |store, cx| store.edit(op, |_, _| {}, cx));
         }
     })
@@ -813,12 +1038,163 @@ pub fn undo(store: &mut Store, redo: bool, cx: &mut Context<Store>) {
 
 #[cfg(test)]
 mod tests {
+    use jq_core::Action;
+    use jq_core::keys::ControlAction;
     use jq_show::{GroupCue, WaitCue};
 
     use super::*;
 
     fn wait() -> Cue {
         Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }))
+    }
+
+    /// A store on `cues` and the requests it sends.
+    fn store_of(
+        cues: Vec<Cue>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<Store>, std::sync::mpsc::Receiver<jq_backend::backend::Request>) {
+        use gpui_kit::AppContext;
+        let mut view = crate::model::View::default();
+        view.show.cues = cues;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let backend = jq_backend::channel::Backend::new(tx);
+        (cx.new(|_| Store::new(backend, Some(ShowModel::new(view)))), rx)
+    }
+
+    /// Arming sends only the cues it changes: where they differ, the disarmed ones are armed. Scene
+    /// markers are never disarmed.
+    #[gpui_kit::test]
+    fn arming_takes_the_selected_cues(cx: &mut gpui_kit::TestAppContext) {
+        let scene = Cue::new(CueKind::Scene(Default::default()));
+        let off = Cue { disarmed: true, ..wait() };
+        let cues = vec![wait(), off, scene];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, rx) = store_of(cues, cx);
+        let mut run = |ids: &[CueId], command: fn(&mut Store, &mut Context<Store>)| {
+            store.update(cx, |store, cx| {
+                store.select_all(ids, cx);
+                command(store, cx);
+            });
+            let sent = rx.try_iter().filter_map(|request| match request {
+                jq_backend::backend::Request::Edit(op, _) => match *op {
+                    EditOp::UpdateCues { cues } => Some(cues),
+                    _ => None,
+                },
+                _ => None,
+            });
+            sent.flatten().map(|cue| (cue.id, cue.disarmed)).collect::<Vec<_>>()
+        };
+        assert_eq!(run(&ids, toggle_armed), [(ids[1], false)]);
+        assert_eq!(run(&ids[..1], toggle_armed), [(ids[0], true)]);
+        assert_eq!(run(&ids[1..], toggle_armed), [(ids[1], false)]);
+        assert_eq!(run(&ids[2..], toggle_armed), [], "a scene marker");
+    }
+
+    /// The playhead goes to the selected cue, or to the group of the main list that holds it.
+    #[gpui_kit::test]
+    fn the_playhead_goes_to_the_selected_cue(cx: &mut gpui_kit::TestAppContext) {
+        let inner = wait();
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner.clone()], ..Default::default() }));
+        let single = wait();
+        let (store, rx) = store_of(vec![group.clone(), single.clone()], cx);
+        for (selected, head) in [(single.id, single.id), (inner.id, group.id)] {
+            store.update(cx, |store, cx| {
+                store.select_all(&[selected], cx);
+                let action = ControlAction::PlayheadToSelected.action(store.target_cue());
+                store.act_on_cue(action.unwrap(), cx);
+            });
+            let sent: Vec<_> = rx
+                .try_iter()
+                .filter_map(|request| match request {
+                    jq_backend::backend::Request::Action(action) => Some(action),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sent, [Action::SetPlayhead(head)]);
+        }
+    }
+
+    /// The flag key flags the selected cues, or takes the flags off if all have one. Pressed twice they are flagged
+    /// with the notes they had, in one run, and the note is asked for, without a flag going meanwhile; a later press
+    /// toggles again.
+    #[gpui_kit::test]
+    fn the_flag_key_pressed_twice_asks_for_the_note(cx: &mut gpui_kit::TestAppContext) {
+        use jq_backend::backend::Request;
+        let noted = Cue { flag: Some("too loud".into()), ..wait() };
+        let cues = vec![wait(), noted.clone(), Cue { id: CueId::new(), ..noted }];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, rx) = store_of(cues, cx);
+        // The flags sent; the requests are dropped at once, as the tasks that wait for their answers run here.
+        let (sent, flags) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for request in rx {
+                if let Request::EditInRun(op, _, _reply) = request
+                    && let EditOp::SetFlags { flags } = *op
+                {
+                    sent.send(flags).unwrap();
+                }
+            }
+        });
+        // The flags sent and the notes asked for.
+        let press = |ids: &[CueId], times: usize, cx: &mut gpui_kit::TestAppContext| {
+            let noting = store.update(cx, |store, cx| {
+                store.select_all(ids, cx);
+                (0..times).for_each(|_| press_flag(store, cx));
+                store.noting.take()
+            });
+            cx.executor().advance_clock(DOUBLE_PRESS * 2);
+            cx.run_until_parked();
+            (flags.try_iter().collect::<Vec<Flags>>(), noting.map(|noting| noting.flags))
+        };
+        let flagged = vec![(ids[0], Some(String::new())), (ids[1], Some("too loud".into()))];
+        let both = &ids[..2];
+        assert_eq!(press(both, 1, cx), (vec![flagged.clone()], None));
+        assert_eq!(press(both, 1, cx), (vec![flagged.clone()], None), "too late for a second press");
+        assert_eq!(press(both, 2, cx), (vec![flagged.clone()], Some(flagged.clone())));
+        let off = |id: CueId| vec![(id, None)];
+        assert_eq!(press(&ids[1..2], 1, cx), (vec![off(ids[1])], None));
+        assert_eq!(press(&ids[1..2], 2, cx), (Vec::new(), Some(flagged[1..].to_vec())), "the flag stays");
+        assert_eq!(press(&[], 2, cx), (Vec::new(), None));
+        // A second press after the flag went brings it back.
+        store.update(cx, |store, cx| {
+            store.select_all(&ids[1..2], cx);
+            press_flag(store, cx);
+        });
+        cx.executor().advance_clock(REMOVE_DELAY);
+        cx.run_until_parked();
+        let again = press(&ids[1..2], 1, cx);
+        assert_eq!(again, (vec![off(ids[1]), flagged[1..].to_vec()], Some(flagged[1..].to_vec())));
+        // Another cue's press in between: both lose their flags.
+        store.update(cx, |store, cx| {
+            store.select_all(&ids[1..2], cx);
+            press_flag(store, cx);
+        });
+        let (sent, noting) = press(&ids[2..], 1, cx);
+        assert!(sent.len() == 2 && ids[1..].iter().all(|&id| sent.contains(&off(id))), "{sent:?}");
+        assert_eq!(noting, None);
+    }
+
+    /// Jumping to a cue's targets selects them, the groups around them open; a cue without any does nothing.
+    #[gpui_kit::test]
+    fn jumping_to_targets_selects_them(cx: &mut gpui_kit::TestAppContext) {
+        let (inner, last) = (wait(), wait());
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner.clone()], ..GroupCue::default() }));
+        let mut goto = Cue::new(CueKind::GoTo(Default::default()));
+        let CueKind::GoTo(content) = &mut goto.kind else { unreachable!() };
+        content.target = Some(inner.id);
+        let (from, around) = (goto.id, group.id);
+        let (store, _rx) = store_of(vec![goto, group, last.clone()], cx);
+        store.update(cx, |store, cx| {
+            jump_to_target(store, last.id, cx);
+            assert_eq!(store.selection.selected, None);
+            jump_to_target(store, from, cx);
+            assert_eq!(store.selection.selected, Some(inner.id));
+            assert!(store.is_open(around));
+            store.open_all(false, cx);
+            assert!(!store.is_open(around));
+            store.open_all(true, cx);
+            assert!(store.is_open(around));
+        });
     }
 
     /// The number shown for a cue about to be added (a dropped file, the group dialog) reads as the show says.

@@ -420,7 +420,7 @@ fn wait_loaded(render: &Render, buffer: &AudioBuffer, at: usize) -> Result<(), E
 }
 
 /// The header of a 16-bit stereo WAV of `frames` frames at [`RATE`].
-fn wav_header(frames: usize) -> [u8; HEADER] {
+pub(crate) fn wav_header(frames: usize) -> [u8; HEADER] {
     let data = (frames * FRAME_BYTES).min(u32::MAX as usize - HEADER) as u32;
     let mut h = [0u8; HEADER];
     let mut put = |at: usize, bytes: &[u8]| h[at..at + bytes.len()].copy_from_slice(bytes);

@@ -10,6 +10,7 @@
 extern crate gpui_kit as gpui;
 
 mod assets;
+mod attention;
 mod audio_setup;
 mod board;
 mod bridge;
@@ -68,6 +69,7 @@ use gpui_kit::{
     WindowOptions, div, px, rgb, size,
 };
 use jq_backend::backend::Request;
+use jq_core::keys::ControlAction;
 
 use footer::Footer;
 use header::Header;
@@ -228,6 +230,8 @@ impl Root {
                 self.store.update(cx, |store, cx| store.open_dialog(dialogs::DialogKind::NewShow, cx))
             }
             Key::OpenShow => shows::open_show(&self.store, window, cx),
+            Key::CloseShow => shows::close_show(&self.store, window, cx),
+            Key::Ui(ControlAction::FullScreen) => window.toggle_fullscreen(),
             _ => {}
         }
     }
@@ -588,8 +592,8 @@ mod tests {
         assert!(recent.list().is_empty());
     }
 
-    /// "Close show" asks with unsaved changes; confirmed, the show thread closes it and the start screen shows, with
-    /// nothing of the show left.
+    /// "Close show" (Ctrl+W) asks with unsaved changes; confirmed, the show thread closes it and the start screen
+    /// shows, with nothing of the show left.
     #[gpui_kit::test]
     fn closing_the_show_goes_to_the_start_screen(cx: &mut TestAppContext) {
         use jq_backend::backend::CloseCheck;
@@ -600,7 +604,7 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("welcome").is_none());
-            shows::close_show(&store, window, cx);
+            window.press("ctrl-w", cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -1332,5 +1336,86 @@ mod tests {
         cx.executor().advance_clock(no_focus::SETTLE);
         cx.run_until_parked();
         assert_eq!(shown(cx, main), (false, false));
+    }
+
+    /// The main window's taskbar button blinks while the program is without the focus and needs the operator: briefly for
+    /// the focus warning, steadily for a question, or an error or request reported meanwhile; not for a dialog left open.
+    #[gpui_kit::test]
+    fn the_taskbar_button_blinks_while_the_operator_is_needed(cx: &mut TestAppContext) {
+        use attention::Blink::{Briefly, Off, Steadily};
+
+        let (main, store, _rx) = open(cx);
+        let warn = |cx: &mut TestAppContext, on: bool| {
+            store.update(cx, |store, cx| {
+                store.show.as_mut().unwrap().view.settings.focus_warning = on;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let blinks = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            let mut blink = Off;
+            cx.update(|cx| with_main(cx, |root, _, cx| blink = root.base.attention.read(cx).blink()));
+            blink
+        };
+        let leave = |cx: &mut TestAppContext| {
+            gpui_kit::VisualTestContext::from_window(main, cx).deactivate_window();
+            cx.run_until_parked();
+            cx.executor().advance_clock(no_focus::SETTLE);
+        };
+        let back = |cx: &mut TestAppContext| {
+            cx.update_window(main, |_, window, _| window.activate_window()).unwrap();
+        };
+        back(cx);
+        assert_eq!(blinks(cx), Off);
+        // The focus warning, which the setting turns off.
+        leave(cx);
+        assert_eq!(blinks(cx), Briefly);
+        warn(cx, false);
+        assert_eq!(blinks(cx), Off);
+        warn(cx, true);
+        assert_eq!(blinks(cx), Briefly);
+        back(cx);
+        assert_eq!(blinks(cx), Off, "at once, before the gain has settled");
+        warn(cx, false);
+        // An error seen before does not blink, a new one does until the program has the focus.
+        store.update(cx, |store, cx| store.notify(jq_core::Notice::TooManyVoices, cx));
+        leave(cx);
+        assert_eq!(blinks(cx), Off);
+        store.update(cx, |store, cx| {
+            store.notify(jq_core::Notice::RemoteJoinRequest { name: "Phone".into() }, cx)
+        });
+        assert_eq!(blinks(cx), Steadily);
+        back(cx);
+        assert_eq!(blinks(cx), Off);
+        leave(cx);
+        assert_eq!(blinks(cx), Off, "seen meanwhile");
+        // A dialog to edit something waits for nobody, a question does, until it is gone.
+        store.update(cx, |store, cx| store.open_dialog(dialogs::DialogKind::Stopwatches, cx));
+        cx.run_until_parked();
+        leave(cx);
+        assert_eq!(blinks(cx), Off);
+        let check = jq_backend::backend::CloseCheck {
+            show_mode: false,
+            show_mode_locked: false,
+            dirty: true,
+            running: 0,
+            imports: 0,
+        };
+        let proceed: shows::Proceed = std::rc::Rc::new(|_, _| gpui_kit::Task::ready(Ok(())));
+        let leaving = shows::Leaving { kind: shows::LeaveKind::Quit, check, proceed };
+        store.update(cx, |store, cx| store.leave(leaving, cx));
+        assert_eq!(blinks(cx), Steadily);
+        warn(cx, true);
+        assert_eq!(blinks(cx), Steadily, "the question counts, not the warning");
+        warn(cx, false);
+        cx.update(|cx| {
+            with_main(cx, |root, window, cx| {
+                root.base
+                    .dialogs
+                    .update(cx, |host, cx| host.close_all::<dialogs::leave::LeaveDialog>(window, cx));
+            })
+        });
+        assert_eq!(blinks(cx), Off);
     }
 }

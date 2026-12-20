@@ -160,6 +160,10 @@ pub struct VoiceParams {
     /// Starts paused at `start`, silent from the first frame (no pause
     /// blend), until [`crate::Controller::resume`].
     pub paused: bool,
+    /// The pass, from 1, that `start` lies in when it lies in a loop (a voice
+    /// that takes over where another one would be); its `repeats` are the
+    /// jumps back still to come.
+    pub pass: u32,
 }
 
 impl VoiceParams {
@@ -183,6 +187,7 @@ impl VoiceParams {
             rate: 1.0,
             pitch: 1.0,
             paused: false,
+            pass: 1,
         }
     }
 
@@ -310,6 +315,9 @@ impl Head {
             jumps: 0,
         };
         head.enter_loop(&p.loops);
+        if p.loops.get(current).is_some_and(|l| l.start <= p.start) {
+            head.pass = p.pass.max(1);
+        }
         head
     }
 
@@ -1083,6 +1091,16 @@ impl Voice {
         self.gain.start(sane_gain(gain), frames, curve);
         self.envelope_held = false;
         self.end_fading = false;
+        self.stop_after_ramp = stop;
+    }
+
+    /// The envelope from `ramp` on, as it is (see [`crate::Controller::set_envelope`]); with `end_fade_from` it is
+    /// the end fade, begun at that level.
+    pub(crate) fn set_envelope(&mut self, ramp: Ramp, stop: bool, end_fade_from: Option<f32>) {
+        self.gain = ramp;
+        self.envelope_held = false;
+        self.end_fading = end_fade_from.is_some();
+        self.end_fade_from = end_fade_from;
         self.stop_after_ramp = stop;
     }
 

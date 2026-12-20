@@ -15,6 +15,11 @@ use crate::input::round_ms;
 use crate::sound_times::tidy;
 use crate::theme::{radius, space};
 
+/// `marks` with one more at `at`.
+pub fn with_mark(marks: &[f64], at: f64) -> Vec<f64> {
+    tidy(marks.iter().copied().chain([at]))
+}
+
 /// What a [`mark_list`] calls with the new marks.
 type OnMarks = dyn Fn(Vec<f64>, &mut Window, &mut App);
 
@@ -24,7 +29,7 @@ pub fn mark_list(
     key: &str,
     marks: &[f64],
     next: Option<f64>,
-    next_tip: impl Into<SharedString>,
+    next_tip: Tip,
     disabled: bool,
     on_change: impl Fn(Vec<f64>, &mut Window, &mut App) + 'static,
     window: &mut Window,
@@ -91,11 +96,11 @@ pub fn mark_list(
         .on_click(move |_, window, cx| {
             if let Some(next) = next {
                 commit_typing(window, cx);
-                let list = tidy(latest.borrow().iter().copied().chain([next]));
+                let list = with_mark(&latest.borrow(), next);
                 on_change(list, window, cx);
             }
         })
         .child(outline_content().child(t!("marks.add")))
-        .with_tip(Tip::new(next_tip));
+        .with_tip(next_tip);
     div().flex().flex_wrap().items_center().gap(space(1.5)).children(items).child(add)
 }

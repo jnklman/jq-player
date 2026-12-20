@@ -17,9 +17,20 @@ import {
 import { type Cells, moved } from './board';
 import { typeLabel } from './control';
 import { cueStatus } from './cueStatus';
-import { fmtRunning } from './format';
+import { fmtRunning, fmtTime } from './format';
 import { t, type TextKey } from './i18n/index.svelte';
-import { activeFor, attempt, cueById, gapFor, isRunning, pauseResumes, ui, waitingFor } from './store.svelte';
+import {
+  activeFor,
+  attempt,
+  cueById,
+  cueName,
+  cues,
+  gapFor,
+  isRunning,
+  pauseResumes,
+  ui,
+  waitingFor,
+} from './store.svelte';
 
 /** Where following the program's page is remembered on this device; a convenience, so it may be lost. */
 const FOLLOW_KEY = 'jq-remote-board-follow';
@@ -75,10 +86,19 @@ function step(by: 1 | -1) {
   if (next) turnTo(next.id);
 }
 
+/** The cue of the list a button loads at a time; none once it is deleted or no longer in the list. */
+function loadable(cue: CueId): Cue | undefined {
+  return cues().find((listed) => listed.id === cue && listed.type !== 'scene');
+}
+
 /** Does what a button without a cue is for. A device turns its own page, not the program's. */
 export function act(action: BoardAction) {
   if (typeof action === 'object') {
-    if (soundboard()?.pages.some((page) => page.id === action.open_page)) turnTo(action.open_page);
+    if ('load_at' in action) {
+      const { cue, secs, start } = action.load_at;
+      const ms = Math.round(Math.max(0, secs) * 1000);
+      void api.action({ action: start ? 'start_at' : 'load_at', cue: [cue, ms] }).catch(() => {});
+    } else if (soundboard()?.pages.some((page) => page.id === action.open_page)) turnTo(action.open_page);
   } else if (action === 'page_next') step(1);
   else if (action === 'page_prev') step(-1);
   else void api.action({ action }).catch(() => {});
@@ -127,12 +147,17 @@ export function resetBoard(page: PageId | null) {
 
 const ACTION_LABELS = {
   go: 'action.go',
+  oops: 'action.oops',
   fade_all: 'action.fade_all',
   toggle_pause_all: 'action.pause_all',
   stop_all: 'action.stop_all',
   panic: 'action.panic',
+  reset_show: 'action.reset_show',
   playhead_next: 'action.playhead_next',
   playhead_prev: 'action.playhead_prev',
+  scene_next: 'action.scene_next',
+  scene_prev: 'action.scene_prev',
+  playhead_to_running: 'action.playhead_to_running',
   fade_board: 'board.fade',
   stop_board: 'board.stop',
   page_next: 'action.page_next',
@@ -168,7 +193,13 @@ function actionLook(button: SoundboardButton, action: BoardAction): ButtonLook {
   let name: string;
   let color = button.color;
   let bad = false;
-  if (typeof action === 'object') {
+  if (typeof action === 'object' && 'load_at' in action) {
+    const cue = loadable(action.load_at.cue);
+    bad = !cue;
+    const point = cue && { cue: cueName(cue), time: fmtTime(action.load_at.secs) };
+    name = point ? t(action.load_at.start ? 'board.start_at' : 'board.load_at', point) : t('board.cue_deleted');
+    color ??= cue?.color ?? null;
+  } else if (typeof action === 'object') {
     const index = pages.findIndex((page) => page.id === action.open_page);
     bad = index < 0;
     name = bad ? t('board.page_deleted') : t('board.open_named', { page: pageName(pages[index], index) });

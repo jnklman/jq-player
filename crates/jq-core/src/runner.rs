@@ -15,13 +15,14 @@ use jq_show::{
     AdvanceAt, BoardAction, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode,
     LoopLevel, LoopMode, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo, RATE_MAX,
     RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch,
-    StopwatchAction, Targets, VolumeAction, VolumeCue,
+    StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
+use crate::forward::{VirtualEngine, Voices};
 use crate::loader::{BufferCache, Hold, MediaLoader};
 use crate::midi::{self, MidiSink};
-use crate::notice::{CueName, FadingIgnores, Notice};
+use crate::notice::{CueName, FadingIgnores, LoadRefusal, Notice};
 use crate::order::{Order, step_file};
 use crate::osc::{self, OscOut};
 use crate::preload::{self, Length, PreloadState, Standby};
@@ -69,6 +70,188 @@ const CATCH_UP_TIMERS: usize = 64;
 /// GOs whose first cue is remembered for [`FollowState::root`].
 const ROOTS_KEPT: usize = 64;
 
+/// The longest time a cue can be loaded at (a day).
+const MAX_LOAD_AT: f64 = 86_400.0;
+/// Steps of a fast-forward at most (a timer, a fade's end or a voice's report each): more and its cues start each
+/// other without end.
+const MAX_FORWARD_STEPS: usize = 1_000_000;
+
+/// What runs, set aside while a fast-forward plays (see [`Runner::load_at`]), or what the fast-forward left running.
+struct Aside {
+    active: Vec<Active>,
+    timers: Vec<Timer>,
+    fading: Vec<Fading>,
+    group_follows: Vec<GroupFollow>,
+    ducks: Vec<Duck>,
+    orders: HashMap<CueId, Order>,
+    notices: Vec<Notice>,
+    playhead: Option<usize>,
+    last_list_go: Option<(u64, CueId)>,
+    repeat_done: u32,
+    endless: Option<(u64, Instant)>,
+}
+
+impl Aside {
+    fn take(r: &mut Runner) -> Self {
+        Self {
+            active: std::mem::take(&mut r.active),
+            timers: std::mem::take(&mut r.timers),
+            fading: std::mem::take(&mut r.fading),
+            group_follows: std::mem::take(&mut r.group_follows),
+            ducks: std::mem::take(&mut r.ducks),
+            orders: std::mem::take(&mut r.orders),
+            notices: std::mem::take(&mut r.notices),
+            playhead: r.playhead,
+            last_list_go: r.last_list_go,
+            repeat_done: r.repeat_done,
+            endless: r.endless.take(),
+        }
+    }
+
+    /// Back as it was.
+    fn put_back(self, r: &mut Runner) {
+        (r.active, r.timers, r.fading, r.group_follows, r.ducks, r.orders, r.notices) = (
+            self.active,
+            self.timers,
+            self.fading,
+            self.group_follows,
+            self.ducks,
+            self.orders,
+            self.notices,
+        );
+        (r.playhead, r.last_list_go, r.repeat_done, r.endless) =
+            (self.playhead, self.last_list_go, self.repeat_done, self.endless);
+    }
+
+    /// All its times later by `by` (see [`RepeatSkip`]).
+    fn shift(&mut self, by: Duration) {
+        for a in &mut self.active {
+            for at in [&mut a.started, &mut a.frame_at, &mut a.paused_at] {
+                *at = at.map(|at| at + by);
+            }
+            if let Some(left) = &mut a.fade_left {
+                left.since = left.since.map(|at| at + by);
+            }
+        }
+        for t in &mut self.timers {
+            t.at += by;
+        }
+        for f in &mut self.fading {
+            f.started += by;
+            f.paused_at = f.paused_at.map(|at| at + by);
+        }
+        for f in &mut self.group_follows {
+            f.last += by;
+        }
+    }
+
+    /// Added to what runs; the playhead where the fast-forward left it (a go-to cue may have moved it).
+    fn join(self, r: &mut Runner) {
+        r.active.extend(self.active);
+        r.timers.extend(self.timers);
+        r.fading.extend(self.fading);
+        r.group_follows.extend(self.group_follows);
+        r.ducks.extend(self.ducks);
+        r.orders.extend(self.orders);
+        r.playhead = self.playhead;
+        r.repeat_done = 0;
+    }
+}
+
+/// A repeating playlist, the only thing a fast-forward plays, starting its first item again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RepeatMark {
+    cue: CueId,
+    /// See [`Item::step`].
+    step: usize,
+    /// Items in the list.
+    count: usize,
+    /// When the item started.
+    at: Instant,
+    /// Voices and timers that run then.
+    active: usize,
+    timers: usize,
+}
+
+/// Whole passes of a repeating playlist a fast-forward jumps over: once its last two passes took equally long with
+/// nothing else running, the passes that fit before the time it runs to are left out, and what it leaves running is
+/// that much later (see [`Runner::load_at`]). A pass with nothing else running takes as long every time, in whatever
+/// order it plays; one shuffled anew for each pass plays the pass it was jumped at again where it lands (see
+/// [`crate::order::Order::jump`]).
+#[derive(Default)]
+struct RepeatSkip {
+    /// The last starts of the first item, newest last.
+    marks: Vec<RepeatMark>,
+    /// The time jumped over, from the start it was jumped at, and the passes.
+    skipped: Option<(Duration, RepeatMark, usize)>,
+}
+
+impl RepeatSkip {
+    /// Takes the start `mark`; returns how long to jump over if the passes that fit before `until` can be.
+    fn mark(&mut self, mark: RepeatMark, until: Instant) -> Option<Duration> {
+        if self.skipped.is_some() || self.marks.last().is_some_and(|m| m.step == mark.step) {
+            return None;
+        }
+        self.marks.push(mark);
+        if self.marks.len() > 3 {
+            self.marks.remove(0);
+        }
+        let [a, b, c] = self.marks[..] else { return None };
+        let same = |x: RepeatMark, y: RepeatMark| {
+            x.cue == y.cue && y.step == x.step + x.count && (x.active, x.timers) == (y.active, y.timers)
+        };
+        let pass = c.at.saturating_duration_since(b.at);
+        let even = pass.abs_diff(b.at.saturating_duration_since(a.at)) <= Duration::from_micros(2);
+        if !same(a, b) || !same(b, c) || !even || pass.is_zero() {
+            return None;
+        }
+        let passes = (until.saturating_duration_since(c.at).as_nanos() / pass.as_nanos()) as u32;
+        if passes == 0 {
+            return None;
+        }
+        let by = pass * passes;
+        self.skipped = Some((by, c, passes as usize));
+        Some(by)
+    }
+}
+
+/// The rest of a move that a voice handed over paused by a load is sent once it is resumed (see
+/// [`Runner::hand_over`]): target and output frames (rate also pitch), and the curve.
+#[derive(Clone, Copy, Debug)]
+enum PendingMove {
+    Duck(f32, u32, Curve),
+    Pan(f32, u32, Curve),
+    Speed(f32, f32, u32, Curve),
+}
+
+impl PendingMove {
+    fn send(self, voice: VoiceId, engine: &mut Controller) {
+        let _ = match self {
+            Self::Duck(to, frames, curve) => engine.set_duck(voice, to, frames_to(frames, engine), curve),
+            Self::Pan(to, frames, curve) => engine.pan_to(voice, to, frames_to(frames, engine), curve),
+            Self::Speed(rate, pitch, frames, curve) => {
+                engine.speed_to(voice, rate, pitch, frames_to(frames, engine), curve)
+            }
+        };
+    }
+}
+
+/// Files as a fast-forward needs them: their length only.
+struct Lengths(HashMap<PathBuf, f64>);
+
+impl MediaLoader for Lengths {
+    fn load(&self, path: &std::path::Path, rate: u32, _: Hold) -> Result<AudioBuffer, Detail> {
+        let secs = self.0.get(path).copied().ok_or(Detail::MediaCorrupt)?;
+        let frames = (secs.clamp(0.0, MAX_SECS) * f64::from(rate)).round() as usize;
+        Ok(AudioBuffer::streamed(rate, Arc::new(jq_engine::stream::StreamData::new(frames))))
+    }
+}
+
+/// The time `frames` of the engine stand for.
+fn frames_to(frames: u32, engine: &Controller) -> Duration {
+    Duration::from_secs_f64(f64::from(frames) / f64::from(engine.config().sample_rate.max(1)))
+}
+
 /// Control commands shared by keyboard, MIDI and (later) OSC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "action", content = "cue", rename_all = "snake_case")]
@@ -87,9 +270,28 @@ pub enum Action {
     /// Esc: fades everything out over the panic time; a second panic while
     /// that fade runs (or a panic time of 0) stops at once.
     Panic,
+    /// Back to the top for a new run: stops everything at once (what was changed live goes with it), puts the
+    /// playhead on the first cue, resets the stopwatches and opens the soundboard's first page. The preview plays on.
+    ResetShow,
+    /// Takes back the last GO: fades out over the panic time what it started (its chain too) and puts the playhead
+    /// back on its cue; a second one while that fade runs (or a panic time of 0) stops it at once.
+    Oops,
     PlayheadNext,
     PlayheadPrev,
+    /// The playhead to the first cue of the next scene; past the last scene's first cue, to the last cue.
+    SceneNext,
+    /// The playhead to the first cue of its scene, or of the scene before if it is there already.
+    ScenePrev,
+    /// The playhead to the first cue of the list that runs, is paused or waits to start; nothing if none does.
+    PlayheadToRunning,
     SetPlayhead(CueId),
+    /// Moves the playhead to a cue of the list and GOes, as one GO: refused as a whole by the GO lockout.
+    GoCue(CueId),
+    /// [`Control::LoadAt`] of a cue at a time in milliseconds after its GO (whole milliseconds, so an action stays
+    /// `Eq`): what a soundboard button that loads a start point does.
+    LoadAt(CueId, u64),
+    /// The same, playing at once ([`Control::StartAt`]).
+    StartAt(CueId, u64),
     /// Starts one cue (honouring its pre-wait) without moving the playhead,
     /// e.g. by its hotkey.
     StartCue(CueId),
@@ -155,13 +357,22 @@ impl From<BoardAction> for Action {
             BoardAction::TogglePauseAll => Self::TogglePauseAll,
             BoardAction::StopAll => Self::StopAll,
             BoardAction::Panic => Self::Panic,
+            BoardAction::Oops => Self::Oops,
+            BoardAction::ResetShow => Self::ResetShow,
             BoardAction::PlayheadNext => Self::PlayheadNext,
             BoardAction::PlayheadPrev => Self::PlayheadPrev,
+            BoardAction::SceneNext => Self::SceneNext,
+            BoardAction::ScenePrev => Self::ScenePrev,
+            BoardAction::PlayheadToRunning => Self::PlayheadToRunning,
             BoardAction::FadeBoard => Self::FadeBoard,
             BoardAction::StopBoard => Self::StopBoard,
             BoardAction::PageNext => Self::PageNext,
             BoardAction::PagePrev => Self::PagePrev,
             BoardAction::OpenPage(page) => Self::OpenPage(page),
+            BoardAction::LoadAt { cue, secs, start } => {
+                let ms = (secs.max(0.0) * 1000.0).round() as u64;
+                if start { Self::StartAt(cue, ms) } else { Self::LoadAt(cue, ms) }
+            }
         }
     }
 }
@@ -170,6 +381,27 @@ impl From<BoardAction> for Action {
 /// not a cue in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
+    /// FADE ALL over `time` seconds instead of the FADE ALL time.
+    FadeAll {
+        time: f64,
+    },
+    /// Loads cue `cue` of the list as if its GO had been `secs` ago, its follow cues and what it starts included:
+    /// what would play now is there, paused, and the playhead on it; a GO on it plays on. Replaces the load before.
+    /// Only for a cue that does not run; `None`: the cue at the playhead.
+    LoadAt {
+        cue: Option<CueId>,
+        secs: f64,
+    },
+    /// The same, playing at once, as a GO on it would (the playhead moves on).
+    StartAt {
+        cue: Option<CueId>,
+        secs: f64,
+    },
+    /// Fades one cue out over `time` seconds instead of its own fade-out time, and stops it.
+    FadeCue {
+        cue: CueId,
+        time: f64,
+    },
     /// To `db`, or by `db` from the current level if `relative` (not below
     /// the show's minimum, where silence counts from), over `fade` seconds.
     Volume {
@@ -194,8 +426,8 @@ pub enum Control {
         fade: f64,
     },
     /// Rate to `rate` percent (or by `rate` points from the current rate if
-    /// `relative`) and transposition to `transpose` semitones, each `None`
-    /// unchanged, over `fade` seconds.
+    /// `relative`) and transposition to `transpose` semitones (or by them), each
+    /// `None` unchanged, over `fade` seconds.
     Rate {
         cue: CueId,
         rate: Option<f64>,
@@ -484,6 +716,8 @@ struct Fading {
     /// What a volume, pan, rate or reset cue moves; a pause holds those
     /// moves, a stop ends them where they are.
     moves: Vec<Move>,
+    /// The GO it belongs to.
+    go: u64,
 }
 
 /// A voice's level, balance or speed moved by a running cue.
@@ -562,11 +796,17 @@ struct Active {
     level: Option<f64>,
     /// Pan a pan cue set; the next playlist item starts there.
     pan_set: Option<f64>,
+    /// `pan_set` came from relative steps only (keys, OSC `…/relative`): the next playlist item starts that far from
+    /// its own pan instead of at it.
+    pan_offset: bool,
     /// Balance as the engine last reported it.
     pan_now: f32,
     /// Rate and transposition a rate cue set (each `None` = the cue's own);
     /// the next playlist item starts there.
     speed_set: SpeedSet,
+    /// The rate of `speed_set` came from relative steps only: the next playlist item starts that far from its own
+    /// rate instead of at it.
+    rate_offset: bool,
     /// The cue's own speed settings as last applied (live edits compare
     /// against it, like `pan`).
     speed: Speed,
@@ -719,15 +959,37 @@ enum TimerKind {
     Item { step: usize, carry: Carry },
 }
 
-/// What a playlist's next item takes over from the one before.
+/// What a playlist's next item takes over from the one before: what a cue (or a value sent) set, as that value; what
+/// relative steps moved, as that far from the item's own value. Its level is always the playlist's, below which each
+/// item keeps its own gain.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Carry {
     /// See [`Active::level`].
     level: Option<f64>,
     /// See [`Active::pan_set`].
     pan: Option<f64>,
-    /// See [`Active::speed_set`].
+    /// Pan steps away from the item's own pan (see [`Active::pan_offset`]).
+    pan_by: Option<f64>,
+    /// See [`Active::speed_set`]; without the rate where `rate_by` has it.
     speed: SpeedSet,
+    /// Rate steps away from the item's own rate (see [`Active::rate_offset`]).
+    rate_by: Option<f64>,
+}
+
+impl Active {
+    /// What the next item of its playlist takes over.
+    fn carry(&self) -> Carry {
+        let (pan, pan_by) = match self.pan_set {
+            Some(pan) if self.pan_offset => (None, Some(pan - self.pan)),
+            pan => (pan, None),
+        };
+        let (rate, rate_by) = match self.speed_set.rate {
+            Some(rate) if self.rate_offset => (None, Some(rate - self.speed.rate)),
+            rate => (rate, None),
+        };
+        let speed = SpeedSet { rate, ..self.speed_set };
+        Carry { level: self.level, pan, pan_by, speed, rate_by }
+    }
 }
 
 /// Rate (percent) and transposition (semitones) set by a rate cue; `None`
@@ -812,6 +1074,13 @@ pub struct Runner {
     go_rejected: u32,
     /// End of the fade of the last panic.
     panic_until: Option<Instant>,
+    /// The last GO on the list and the cue it started, which [`Action::Oops`] takes back.
+    last_list_go: Option<(u64, CueId)>,
+    /// The GO an oops fades out, and when that fade ends.
+    oops_until: Option<(u64, Instant)>,
+    /// The cues the last oops faded out (with what is inside them): a GO that comes to one of them while it still
+    /// fades starts it again from the top, as a GO on it does, also by its chain.
+    oops_faded: Vec<CueId>,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
     repeat_done: u32,
     /// The cue each recent GO started first, and whether it was a direct
@@ -835,6 +1104,32 @@ pub struct Runner {
     /// that the file they begin with can be armed.
     drawn: HashMap<CueId, Order>,
     rng: fastrand::Rng,
+    /// The engine of a fast-forward under way (see [`Runner::load_at`]): voices go there instead.
+    forward: Option<Box<VirtualEngine>>,
+    /// The GO of the load waiting for its GO, and the cue it loaded (see [`Control::LoadAt`]).
+    loaded: Option<(u64, CueId)>,
+    /// Seconds of the show's files by path, as the session knows them, for a fast-forward.
+    lengths: HashMap<PathBuf, f64>,
+    /// Moves of voices a load holds paused, for when they are resumed (see [`PendingMove`]).
+    pending_moves: Vec<(VoiceId, PendingMove)>,
+    /// The cues a fast-forward fired, and when (see [`Runner::load_at`]).
+    fired: Vec<(CueId, Instant)>,
+    /// What the stopwatch cues on the way of a load did, for when it plays (see [`HeldWatches`]).
+    held_watches: Option<HeldWatches>,
+    /// A fast-forward jumps over whole passes of a repeating playlist (see [`RepeatSkip`]); tests compare with it
+    /// off.
+    pub(crate) skip_repeats: bool,
+}
+
+/// The stopwatch cues a load passed on its way: they act once the load plays on, as long after that as they were
+/// before the time it was loaded at.
+struct HeldWatches {
+    /// The load's GO.
+    go: u64,
+    /// When it was loaded.
+    since: Instant,
+    /// Each stopwatch, what was done to it, and when.
+    actions: Vec<(String, StopwatchAction, Instant)>,
 }
 
 impl Runner {
@@ -873,6 +1168,9 @@ impl Runner {
             last_go: None,
             go_rejected: 0,
             panic_until: None,
+            last_list_go: None,
+            oops_until: None,
+            oops_faded: Vec::new(),
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
@@ -882,6 +1180,13 @@ impl Runner {
             orders: HashMap::new(),
             drawn: HashMap::new(),
             rng: fastrand::Rng::new(),
+            forward: None,
+            loaded: None,
+            lengths: HashMap::new(),
+            pending_moves: Vec::new(),
+            fired: Vec::new(),
+            held_watches: None,
+            skip_repeats: true,
         };
         runner.arm();
         runner
@@ -1113,8 +1418,32 @@ impl Runner {
         self.midi_out = out;
     }
 
+    /// The item (its index in the playlist) that playlist `cue` plays now, unless it is on its way out.
+    pub fn playing_item(&self, cue: CueId) -> Option<usize> {
+        self.active.iter().find(|a| a.cue == cue && !a.stopping).and_then(|a| a.item).map(|item| item.file)
+    }
+
     pub fn playhead_cue(&self) -> Option<CueId> {
         self.playhead.map(|i| self.show.cues[i].id)
+    }
+
+    /// The cues in no group (the list's, then the soundboard's own) that run, are paused or wait to start, themselves
+    /// or something inside them.
+    pub fn running_roots(&self) -> Vec<CueId> {
+        let runs = |cue: &&Cue| {
+            self.is_running(cue.id) || (matches!(cue.kind, CueKind::Group(_)) && self.is_running_tree(cue.id))
+        };
+        self.show.roots().filter(runs).map(|cue| cue.id).collect()
+    }
+
+    /// Whether the cue runs, is paused or waits to start, itself or (a group) something inside it.
+    pub fn runs(&self, cue: CueId) -> bool {
+        self.is_running_tree(cue)
+    }
+
+    /// GOs dropped by the GO lockout so far ([`State::go_rejected`]).
+    pub fn go_rejected(&self) -> u32 {
+        self.go_rejected
     }
 
     /// True if the playhead cue's file is decoded and GO starts without disk access.
@@ -1171,13 +1500,7 @@ impl Runner {
                 self.cancel_all();
                 self.send(|e| e.stop_all());
             }
-            Action::FadeAll => {
-                self.cancel_all();
-                let d = secs(self.settings.fade_all);
-                self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
-                let c = self.decibel(Shape::SlowTop);
-                self.send(|e| e.fade_all(d, c));
-            }
+            Action::FadeAll => self.fade_all(self.settings.fade_all, now),
             Action::Panic => {
                 self.cancel_all();
                 let fade = secs(self.settings.panic_fade);
@@ -1191,18 +1514,57 @@ impl Runner {
                     self.send(|e| e.fade_all(fade, c));
                 }
             }
+            Action::Oops => self.oops(now),
+            Action::ResetShow => {
+                self.cancel_all();
+                self.send(|e| e.stop_all());
+                (self.panic_until, self.last_list_go, self.oops_until) = (None, None, None);
+                self.oops_faded.clear();
+                self.stopwatches.clear();
+                self.page = None;
+                self.set_playhead(0);
+            }
             Action::PlayheadNext => self.set_playhead(self.playhead.map_or(self.show.cues.len(), |i| i + 1)),
             Action::PlayheadPrev => {
                 let i = self.playhead.unwrap_or(self.show.cues.len());
-                // Back past scene markers; with none but them before, on the first cue.
-                let prev = (0..i).rev().find(|&k| !self.show.cues[k].is_scene()).unwrap_or(0);
+                // Back past scene markers and disarmed cues; with none but them before, on the first cue.
+                let prev = (0..i).rev().find(|&k| self.show.cues[k].is_playable()).unwrap_or(0);
                 self.set_playhead(prev);
+            }
+            // The playhead at the end of the list (none) stays there going forward.
+            Action::SceneNext if self.playhead.is_none() => {}
+            Action::SceneNext | Action::ScenePrev => {
+                let forward = action == Action::SceneNext;
+                if let Some(i) =
+                    jq_show::scene_start(&self.show.cues, self.playhead, forward, Cue::is_playable)
+                {
+                    self.set_playhead(i);
+                }
+            }
+            Action::PlayheadToRunning => {
+                if let Some(i) = self.show.cues.iter().position(|cue| self.is_running_tree(cue.id)) {
+                    self.set_playhead(i);
+                }
             }
             Action::SetPlayhead(id) => {
                 if let Some(i) = self.show.index_of(id) {
                     self.set_playhead(i);
                 }
             }
+            Action::GoCue(id) => {
+                if let Some(i) = self.show.index_of(id).filter(|_| !self.go_locked_out(now)) {
+                    if self.show.cues[i].disarmed {
+                        // A GO on this cue, not on the one the playhead passes on to.
+                        self.set_playhead(i);
+                        self.notices.push(Notice::Disarmed { cue: CueName::of(&self.show.cues[i]) });
+                    } else {
+                        self.move_playhead(i);
+                        self.go(now);
+                    }
+                }
+            }
+            Action::LoadAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, false, now),
+            Action::StartAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, true, now),
             Action::FadeCue(id) => self.fade_cue(id, None, now),
             Action::FadeBoard => {
                 let running = |cue: &&Cue| {
@@ -1309,18 +1671,451 @@ impl Runner {
         }
     }
 
+    /// The seconds of the show's files, by path, for a load at a time (see [`Control::LoadAt`]).
+    pub fn set_file_lengths(&mut self, lengths: HashMap<PathBuf, f64>) {
+        self.lengths = lengths;
+    }
+
+    /// Plays cue `id` of the list from its GO `secs` ago to now without sound, on a virtual engine (see
+    /// [`crate::forward`]), with what runs set aside meanwhile; then starts what plays now where it is, paused for a
+    /// load (`start` false) or playing. OSC and MIDI cues on the way send nothing.
+    fn load_at(&mut self, id: CueId, secs_ago: f64, start: bool, now: Instant) {
+        let Some(cue) = self.show.cue(id) else { return };
+        let name = CueName::of(cue);
+        let refuse = |r: &mut Self, why| r.notices.push(Notice::LoadRefused { cue: name.clone(), why });
+        let Some(index) = self.show.index_of(id) else { return refuse(self, LoadRefusal::NotInList) };
+        if cue.disarmed {
+            return self.notices.push(Notice::Disarmed { cue: name });
+        }
+        // The load before ends first, unless it plays by now (resumed some other way): the cue may be one it holds.
+        if let Some((go, _)) = self.loaded.take()
+            && !self.go_plays(go)
+        {
+            self.remove_go(go);
+            self.held_watches = None;
+        }
+        if self.is_running_tree(id) {
+            return refuse(self, LoadRefusal::Running);
+        }
+        let ago = secs(secs_ago.clamp(0.0, MAX_LOAD_AT));
+        let t0 = now.checked_sub(ago).unwrap_or(now);
+        let ago = now.saturating_duration_since(t0);
+        let rate = self.engine.config().sample_rate;
+        let live = Aside::take(self);
+        let lengths: Arc<dyn MediaLoader> = Arc::new(Lengths(self.lengths.clone()));
+        let cache = std::mem::replace(&mut self.cache, BufferCache::new(lengths, rate));
+        let virtual_engine = VirtualEngine::new(rate, t0);
+        let mut end = virtual_engine.frames_in(ago);
+        self.forward = Some(Box::new(virtual_engine));
+        // The time it runs to: now, less the passes of a playlist jumped over.
+        let mut until = now;
+        let mut skip = RepeatSkip::default();
+        let go = self.new_go(id, true);
+        self.fired.clear();
+        self.go_on(index, t0, go, true);
+        let mut settled = false;
+        for _ in 0..MAX_FORWARD_STEPS {
+            let Some(virtual_engine) = self.forward.as_deref_mut() else { break };
+            let clock = virtual_engine.clock();
+            let due = self.next_due().map(|at| {
+                let virtual_engine = self.forward.as_deref().expect("set above");
+                virtual_engine.frames_in(at.saturating_duration_since(t0)).max(clock)
+            });
+            let Some(virtual_engine) = self.forward.as_deref_mut() else { break };
+            let reached = virtual_engine.advance_until(due.unwrap_or(end).min(end));
+            // A hair later than the frame: what is due at it is due then.
+            let at = t0 + virtual_engine.duration_of(reached) + Duration::from_micros(1);
+            self.tick(at.min(until));
+            // (What the tick's commands made the voices report is taken by the next one.)
+            let reported = self.forward.as_deref().is_some_and(VirtualEngine::has_events);
+            if reached >= end && !reported && self.next_due().is_none_or(|at| at > until) {
+                settled = true;
+                break;
+            }
+            if !reported
+                && self.skip_repeats
+                && let Some(mark) = self.repeat_mark()
+                && let Some(by) = skip.mark(mark, until)
+            {
+                until -= by;
+                let virtual_engine = self.forward.as_deref().expect("set above");
+                end = virtual_engine.frames_in(until.saturating_duration_since(t0));
+            }
+        }
+        let virtual_engine = self.forward.take().expect("set above");
+        let mut fired = std::mem::take(&mut self.fired);
+        let mut played = Aside::take(self);
+        if let Some((by, mark, passes)) = skip.skipped {
+            played.shift(by);
+            for (_, at) in fired.iter_mut().filter(|(_, at)| *at >= mark.at) {
+                *at += by;
+            }
+            let steps = passes * mark.count;
+            for item in played.active.iter_mut().filter(|a| a.cue == mark.cue).filter_map(|a| a.item.as_mut())
+            {
+                item.step += steps;
+            }
+            for t in played.timers.iter_mut().filter(|t| t.cue == mark.cue) {
+                if let TimerKind::Item { step, .. } = &mut t.kind {
+                    *step += steps;
+                }
+            }
+            if let Some(order) = played.orders.get_mut(&mark.cue) {
+                order.jump(mark.step, steps, &mut self.rng);
+            }
+        }
+        self.cache = cache;
+        live.put_back(self);
+        if !settled {
+            return refuse(self, LoadRefusal::Endless);
+        }
+        // A cue runs at most once at a time: what the time leaves running must not run already.
+        let clash = (played.active.iter().map(|a| a.cue))
+            .chain(played.fading.iter().map(|f| f.cue))
+            .chain(played.timers.iter().filter(|t| t.kind != TimerKind::Follow).map(|t| t.cue))
+            .chain(played.group_follows.iter().map(|f| f.group))
+            .find(|cue| self.is_running_tree(*cue));
+        if let Some(cue) = clash.and_then(|cue| self.show.cue(cue)) {
+            let cue = CueName::of(cue);
+            return self.notices.push(Notice::LoadRefused { cue, why: LoadRefusal::Running });
+        }
+        let watches = self.watches_of(&fired);
+        if start {
+            // What the cues on the way did to those that ran already, done now.
+            self.replay_on_live(&fired, go, now);
+        }
+        self.hand_over(*virtual_engine, played, start);
+        if start {
+            for (watch, action, at) in watches {
+                self.stopwatch(&watch, action, at);
+            }
+            self.last_list_go = Some((go, id));
+        } else {
+            self.loaded = Some((go, id));
+            self.held_watches = Some(HeldWatches { go, since: now, actions: watches });
+            let held = self.cues_of_go(go);
+            self.set_paused(Some(&held), true, now);
+            self.set_playhead(index);
+        }
+        self.arm();
+    }
+
+    /// Starts the voices of a fast-forward on the engine where they are and takes on what the fast-forward left
+    /// running (`played`), after what runs already.
+    fn hand_over(&mut self, virtual_engine: VirtualEngine, mut played: Aside, start: bool) {
+        let mut voices = HashMap::new();
+        for h in virtual_engine.hand_over() {
+            let Ok((buffer, _)) = self.cache.get_now(&h.file) else { continue };
+            let mut p = h.params;
+            p.buffer = buffer;
+            p.paused |= !start;
+            p.wait_frames = self.engine.frames(START_WAIT) as usize;
+            let loading = !ready_at(&p.buffer, p.start);
+            let (frame, paused) = (p.start, p.paused);
+            let Ok(voice) = self.engine.play(p) else { continue };
+            let engine = &mut self.engine;
+            let _ = engine.set_envelope(voice, h.envelope, h.stop, h.end_fade_from);
+            let _ = engine.hold_fade(voice, h.envelope_held);
+            let _ = engine.set_trim(voice, h.trim);
+            let (duck, duck_to, duck_curve) = h.duck;
+            if duck < 1.0 || duck_to.is_some() {
+                let _ = engine.set_duck(voice, duck, Duration::ZERO, duck_curve);
+            }
+            let _ = engine.hold_pan(voice, h.pan_held);
+            let _ = engine.hold_speed(voice, h.speed_held);
+            for exit in &h.exits {
+                let _ = engine.exit_loop(voice, *exit, false, h.stop_on_exit);
+            }
+            // The rest of its moves; a paused voice would take them at once, so it gets them when it is resumed.
+            let moves = (duck_to.map(|(to, frames)| PendingMove::Duck(to, frames, duck_curve)))
+                .into_iter()
+                .chain(h.pan.map(|((pan, frames), curve)| PendingMove::Pan(pan, frames, curve)))
+                .chain(
+                    h.speed
+                        .map(|(rate, pitch, frames, curve)| PendingMove::Speed(rate, pitch, frames, curve)),
+                );
+            if paused {
+                self.pending_moves.extend(moves.map(|m| (voice, m)));
+            } else {
+                moves.for_each(|m| m.send(voice, &mut self.engine));
+            }
+            if let Some(a) = played.active.iter_mut().find(|a| a.voice == h.id) {
+                (a.voice, a.frame, a.loading, a.pass, a.frame_at) = (voice, frame, loading, h.pass, None);
+            }
+            voices.insert(h.id, voice);
+        }
+        played.active.retain(|a| voices.values().any(|v| *v == a.voice));
+        for f in &mut played.fading {
+            for m in &mut f.moves {
+                if let Some(v) = voices.get(&m.voice) {
+                    m.voice = *v;
+                }
+            }
+        }
+        played.join(self);
+    }
+
+    /// Sends the voices `voices`, just resumed, the rest of the moves a load handed them over with (see
+    /// [`PendingMove`]), unless something newer moves them by now.
+    fn send_pending_moves(&mut self, voices: &[VoiceId]) {
+        if self.pending_moves.is_empty() {
+            return;
+        }
+        let (due, kept) =
+            std::mem::take(&mut self.pending_moves).into_iter().partition(|(v, _)| voices.contains(v));
+        self.pending_moves = kept;
+        for (voice, m) in due {
+            let ramp = match m {
+                PendingMove::Duck(..) => None,
+                PendingMove::Pan(..) => Some(Held::Pan),
+                PendingMove::Speed(..) => Some(Held::Speed),
+            };
+            let moves = self.fading.iter().flat_map(|f| &f.moves);
+            if ramp.is_none_or(|ramp| moves.filter(|m| m.voice == voice && m.ramp == ramp).any(|m| !m.over)) {
+                m.send(voice, &mut self.engine);
+            }
+        }
+    }
+
+    /// What the stopwatch cues among `fired` do to the show's stopwatches, and when.
+    fn watches_of(&self, fired: &[(CueId, Instant)]) -> Vec<(String, StopwatchAction, Instant)> {
+        (fired.iter())
+            .filter_map(|&(id, at)| match &self.show.cue(id)?.kind {
+                CueKind::Stopwatch(w) => Some((w.watch.clone()?, w.action, at)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The stopwatch cues a load passed act once it plays (whatever played it on: a GO, a resume): as long after
+    /// that as they were before the time it was loaded at.
+    fn release_held_watches(&mut self, now: Instant) {
+        if !self.held_watches.as_ref().is_some_and(|held| self.go_plays(held.go)) {
+            return;
+        }
+        let Some(held) = self.held_watches.take() else { return };
+        let late = now.saturating_duration_since(held.since);
+        for (watch, action, at) in held.actions {
+            self.stopwatch(&watch, action, at + late);
+        }
+    }
+
+    /// A start at a time: what the cues a fast-forward fired (`fired`, with when) do to the cues that ran already
+    /// (their effect on the others; volume, pan, rate and reset cues, stops, pauses, jumps and loop exits on them),
+    /// done to these now as far as it would have come by now: a fade over by now is done at once, one part-way takes
+    /// the rest of its time. As part of the GO `go`; the chains of the cues on the way are the fast-forward's.
+    fn replay_on_live(&mut self, fired: &[(CueId, Instant)], go: u64, now: Instant) {
+        for &(id, at) in fired {
+            let Some(cue) = self.show.cue(id).cloned() else { continue };
+            let late = now.saturating_duration_since(at);
+            let left = |d: f64| (d - late.as_secs_f64()).max(0.0);
+            let top = self.show.index_of(id).is_some();
+            if let Some(mut effect) = cue.others.or(top.then_some(self.show.others)) {
+                effect.fade = left(effect.fade);
+                self.affect_others(&Cue { others: Some(effect), ..cue.clone() }, now, go);
+            }
+            match &cue.kind {
+                CueKind::Volume(f) => {
+                    let hit = self.hit(id, &f.targets);
+                    let (duration, voices) = self.apply_volume(&hit, f, Some(id), now, late);
+                    self.fading_for(id, now, go, duration, voices);
+                }
+                CueKind::Pan(p) => {
+                    let hit = self.hit(id, &p.targets);
+                    let d = left(p.duration);
+                    let voices = self.apply_pan(&hit, p.pan, p.relative, secs(d), p.curve);
+                    let duration = self.moving(&voices, d);
+                    self.fading_for(
+                        id,
+                        now,
+                        go,
+                        duration,
+                        voices.into_iter().map(|v| (v, Held::Pan)).collect(),
+                    );
+                }
+                CueKind::Rate(r) => {
+                    let hit = self.hit(id, &r.targets);
+                    let d = left(r.duration);
+                    let set = SpeedSet { rate: r.rate, transpose: r.transpose };
+                    let voices = self.apply_rate(&hit, set, r.relative, secs(d), r.curve);
+                    let duration = self.moving(&voices, d);
+                    let voices = voices.into_iter().map(|v| (v, Held::Speed)).collect();
+                    self.fading_for(id, now, go, duration, voices);
+                }
+                CueKind::Reset(r) => {
+                    let hit = self.hit(id, &r.targets);
+                    let d = left(r.duration);
+                    let voices = self.apply_reset(&hit, secs(d));
+                    let moved: Vec<VoiceId> = voices.iter().map(|(v, _)| *v).collect();
+                    let duration = self.moving(&moved, d);
+                    self.fading_for(id, now, go, duration, voices);
+                }
+                CueKind::StartStop(c) if c.action == StartStopAction::Stop => {
+                    let hit = self.hit(id, &c.targets);
+                    self.stop_hit(&hit, Some(id));
+                }
+                CueKind::Pause(c) => {
+                    let hit = self.hit(id, &c.targets);
+                    self.pause_hit(&hit, c.action, now);
+                }
+                CueKind::Position(c) => {
+                    let hit = self.hit(id, &c.targets);
+                    // Where a jump to a time would be by now; one by a time is the same from where the cue is now.
+                    let to = match c.to {
+                        PositionTo::Absolute { secs } => {
+                            PositionTo::Absolute { secs: secs + late.as_secs_f64() }
+                        }
+                        to => to,
+                    };
+                    let crossfade =
+                        self.engine.frames(Duration::from_secs_f64(c.crossfade_ms.clamp(0.0, 1e4) / 1e3));
+                    self.apply_position(&hit, to, crossfade, now);
+                }
+                CueKind::ExitLoop(d) => {
+                    let hit = self.hit(id, &d.targets);
+                    let ids = self.hit_cues(&hit);
+                    self.exit_loops(&ids, d.exit);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The first item of a repeating playlist in the list's order starting again, with nothing else running in the
+    /// fast-forward (see [`RepeatSkip`]).
+    fn repeat_mark(&self) -> Option<RepeatMark> {
+        // The newest: the item before may still fade out (of a list of one, it is the first item too).
+        let first = (self.active.iter())
+            .filter(|a| a.item.is_some_and(|i| i.step > 0 && i.step % i.count.max(1) == 0))
+            .max_by_key(|a| a.item.map(|i| i.step))?;
+        let (cue, item) = (first.cue, first.item?);
+        let CueKind::Playlist(p) = &self.show.cue(cue)?.kind else { return None };
+        let only = self.active.iter().all(|a| a.cue == cue && a.paused_at.is_none())
+            && self.timers.iter().all(|t| t.cue == cue && t.owner == cue && t.paused.is_none())
+            && self.fading.is_empty()
+            && self.group_follows.is_empty()
+            && self.ducks.iter().all(|d| d.by == cue);
+        let voices = self.forward.as_deref()?.voice_count();
+        (p.repeat && only && voices == self.active.len()).then_some(RepeatMark {
+            cue,
+            step: item.step,
+            count: item.count,
+            at: first.started?,
+            active: self.active.len(),
+            timers: self.timers.len(),
+        })
+    }
+
+    /// The GO `go` has something that plays (not paused) or runs its time.
+    fn go_plays(&self, go: u64) -> bool {
+        self.active.iter().any(|a| a.go == go && a.paused_at.is_none())
+            || self.timers.iter().any(|t| t.go == go && t.paused.is_none())
+            || self.fading.iter().any(|f| f.go == go && f.paused_at.is_none())
+    }
+
+    /// The cues the GO `go` holds: what runs of it, waits or moves.
+    fn cues_of_go(&self, go: u64) -> Vec<CueId> {
+        let mut cues: Vec<CueId> = (self.active.iter().filter(|a| a.go == go).map(|a| a.cue))
+            .chain(self.timers.iter().filter(|t| t.go == go).map(|t| t.owner))
+            .chain(self.fading.iter().filter(|f| f.go == go).map(|f| f.cue))
+            .collect();
+        cues.sort_unstable();
+        cues.dedup();
+        cues
+    }
+
+    /// Ends at once what the GO `go` started and what it is still to start.
+    fn remove_go(&mut self, go: u64) {
+        let voices: Vec<VoiceId> = self.active.iter().filter(|a| a.go == go).map(|a| a.voice).collect();
+        for v in voices {
+            self.send(|e| e.stop(v));
+        }
+        self.active.retain(|a| a.go != go);
+        self.timers.retain(|t| t.go != go);
+        self.fading.retain(|f| f.go != go);
+        self.group_follows.retain(|f| f.go != go);
+    }
+
+    /// When the next timer runs out or a fade or wait ends, of those that run.
+    fn next_due(&self) -> Option<Instant> {
+        let timers = self.timers.iter().filter(|t| t.paused.is_none()).map(|t| t.at);
+        let fades = self.fading.iter().filter(|f| f.paused_at.is_none()).map(|f| f.started + f.duration);
+        timers.chain(fades).min()
+    }
+
+    /// [`Action::Oops`]: what the last GO on the list started and still runs or waits to start fades out over the
+    /// panic time (stops at once with none, or on a second oops while that fade runs); the playhead goes back to the
+    /// GO's cue, if it is still in the list.
+    fn oops(&mut self, now: Instant) {
+        let Some((go, cue)) = self.last_list_go else { return };
+        let again = self.oops_until.is_some_and(|(of, until)| of == go && now < until);
+        let mut ids: Vec<CueId> = Vec::new();
+        let mut add = |id: CueId| {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        };
+        self.active.iter().filter(|a| a.go == go).for_each(|a| add(a.cue));
+        self.fading.iter().filter(|f| f.go == go).for_each(|f| add(f.cue));
+        self.timers.iter().filter(|t| t.go == go).for_each(|t| add(t.cue));
+        self.group_follows.iter().filter(|f| f.go == go).for_each(|f| add(f.group));
+        let fade = self.settings.panic_fade;
+        self.oops_faded = ids.iter().flat_map(|id| self.with_descendants(*id)).collect();
+        if again || fade <= 0.0 {
+            self.oops_until = None;
+            self.stop_hit(&self.cues_hit(ids), None);
+        } else {
+            self.oops_until = Some((go, now + secs(fade)));
+            // What it would still start, and moves of volume, pan and rate cues, end now; what sounds (a group: anything
+            // in it) fades out, each cue once.
+            let sounds = |id: CueId| {
+                let tree = self.with_descendants(id);
+                self.active.iter().any(|a| a.go == go && tree.contains(&a.cue))
+            };
+            let (sounding, rest): (Vec<CueId>, Vec<CueId>) = ids.into_iter().partition(|id| sounds(*id));
+            let inside_another = |id: &CueId| {
+                sounding.iter().any(|other| other != id && self.with_descendants(*other).contains(id))
+            };
+            let fading: Vec<CueId> = sounding.iter().copied().filter(|id| !inside_another(id)).collect();
+            self.stop_hit(&self.cues_hit(rest), None);
+            for id in fading {
+                self.fade_cue(id, Some(fade), now);
+            }
+        }
+        if let Some(i) = self.show.index_of(cue) {
+            self.set_playhead(i);
+        }
+    }
+
+    /// FADE ALL over `time` seconds.
+    fn fade_all(&mut self, time: f64, now: Instant) {
+        self.cancel_all();
+        let d = secs(time);
+        self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
+        let c = self.decibel(Shape::SlowTop);
+        self.send(|e| e.fade_all(d, c));
+    }
+
     /// Applies a remote control's value to a cue or a stopwatch.
     pub fn control(&mut self, control: Control, now: Instant) {
         match control {
+            Control::FadeAll { time } => self.fade_all(time.max(0.0), now),
+            Control::LoadAt { cue, secs } | Control::StartAt { cue, secs } => {
+                let start = matches!(control, Control::StartAt { .. });
+                if let Some(id) = cue.or_else(|| self.playhead_cue()) {
+                    self.load_at(id, secs, start, now);
+                }
+            }
+            Control::FadeCue { cue, time } => self.fade_cue(cue, Some(time.max(0.0)), now),
             Control::Volume { cue, db, fade, relative } => {
                 let f = VolumeCue {
                     targets: Targets::Cues(vec![cue]),
-                    action: VolumeAction::FadeTo,
+                    action: if relative { VolumeAction::FadeBy } else { VolumeAction::FadeTo },
                     volume_db: Some(db),
                     duration: Some(fade),
                     curve: FadeCurve::default(),
                 };
-                self.apply_volume(&self.cue_hit(cue), &f, relative, None, now);
+                self.apply_volume(&self.cue_hit(cue), &f, None, now, Duration::ZERO);
             }
             Control::Pan { cue, pan, fade, relative } => {
                 self.apply_pan(&self.cue_hit(cue), pan, relative, secs(fade), PanCurve::SCurve);
@@ -1408,8 +2203,12 @@ impl Runner {
                 left.hold(held, now);
             }
         }
-        for v in voices {
+        for &v in &voices {
             self.send(|e| if pause { e.pause(v) } else { e.resume(v) });
+        }
+        if !pause {
+            self.send_pending_moves(&voices);
+            self.release_held_watches(now);
         }
         // A paused volume or pan cue holds its move; the cues it moves play on.
         for Move { voice: v, ramp, .. } in held {
@@ -1442,6 +2241,50 @@ impl Runner {
     /// GO `go` was a direct start (see [`Runner::roots`]).
     fn is_direct_go(&self, go: u64) -> bool {
         self.roots.iter().any(|&(g, _, direct)| g == go && direct)
+    }
+
+    /// A GO or direct start of a cue that is paused, with nothing of it playing: resumes it together with what the
+    /// GOs that started it started (its chain), whatever its second trigger. False if it is not paused so (nothing of
+    /// it runs, or some of it still plays: then its second trigger applies).
+    fn resume_paused(&mut self, id: CueId, now: Instant) -> bool {
+        // A cue loaded to a time: what the load holds, also when the cue itself has ended by then.
+        if let Some((go, cue)) = self.loaded
+            && cue == id
+        {
+            self.loaded = None;
+            let held = self.cues_of_go(go);
+            // (Resumed some other way meanwhile, it is a running cue like any other.)
+            if !held.is_empty() && !self.go_plays(go) {
+                self.set_paused(Some(&held), false, now);
+                return true;
+            }
+        }
+        let ids = self.with_descendants(id);
+        let paused = self.active.iter().any(|a| ids.contains(&a.cue) && a.paused_at.is_some())
+            || self.timers.iter().any(|t| ids.contains(&t.owner) && t.paused.is_some())
+            || self.fading.iter().any(|f| ids.contains(&f.cue) && f.paused_at.is_some());
+        if !paused || self.is_playing(Some(&ids)) {
+            return false;
+        }
+        let mut gos: Vec<u64> = (self.active.iter().filter(|a| ids.contains(&a.cue)).map(|a| a.go))
+            .chain(self.timers.iter().filter(|t| ids.contains(&t.owner)).map(|t| t.go))
+            .chain(self.fading.iter().filter(|f| ids.contains(&f.cue)).map(|f| f.go))
+            .collect();
+        gos.sort_unstable();
+        gos.dedup();
+        // The load is resumed so as well (its cue may be a scene marker, which GO passes on).
+        if self.loaded.is_some_and(|(go, _)| gos.contains(&go)) {
+            self.loaded = None;
+        }
+        let mut chain: Vec<CueId> = (self.active.iter().filter(|a| gos.contains(&a.go)).map(|a| a.cue))
+            .chain(self.timers.iter().filter(|t| gos.contains(&t.go)).map(|t| t.owner))
+            .chain(self.fading.iter().filter(|f| gos.contains(&f.go)).map(|f| f.cue))
+            .chain(ids)
+            .collect();
+        chain.sort_unstable();
+        chain.dedup();
+        self.set_paused(Some(&chain), false, now);
+        true
     }
 
     /// A GO or direct start of a cue that is already running.
@@ -1503,7 +2346,10 @@ impl Runner {
             let ms = frames * 1000 / self.engine.config().sample_rate.max(1) as u64;
             self.notices.push(Notice::Underrun { file: name, ms });
         }
-        let events: Vec<Event> = self.engine.poll_events().collect();
+        let events: Vec<Event> = match self.forward.as_deref_mut() {
+            Some(virtual_engine) => virtual_engine.take_events(),
+            None => self.engine.poll_events().collect(),
+        };
         if frees_buffer(&events) {
             crate::trim::soon();
         }
@@ -1511,7 +2357,8 @@ impl Runner {
             match event {
                 Event::Started(v) => {
                     let rate = self.engine.config().sample_rate as f64;
-                    if let Some(a) = self.active.iter_mut().find(|a| a.voice == v) {
+                    // One handed over by a fast-forward started back then.
+                    if let Some(a) = self.active.iter_mut().find(|a| a.voice == v && a.started.is_none()) {
                         // Paused before it played, it starts when the pause
                         // began. Started from a position, the part before it
                         // counts as played, as after a jump (see `seek_voices`),
@@ -1553,8 +2400,7 @@ impl Runner {
                         self.note_in_groups(a.cue, now);
                         self.follow_ended(&a, now);
                         if let (true, Some(item)) = (a.continues, a.item) {
-                            let carry = Carry { level: a.level, pan: a.pan_set, speed: a.speed_set };
-                            self.next_item(a.cue, item.step + 1, carry, now, a.go);
+                            self.next_item(a.cue, item.step + 1, a.carry(), now, a.go);
                         }
                     }
                 }
@@ -1588,15 +2434,18 @@ impl Runner {
             }
         }
 
-        let preview_events: Vec<Event> =
-            self.preview_engine.as_mut().map(|e| e.poll_events().collect()).unwrap_or_default();
-        if frees_buffer(&preview_events) {
-            crate::trim::soon();
+        // The preview is not part of a fast-forward: it goes on with the live cache and time.
+        if self.forward.is_none() {
+            let preview_events: Vec<Event> =
+                self.preview_engine.as_mut().map(|e| e.poll_events().collect()).unwrap_or_default();
+            if frees_buffer(&preview_events) {
+                crate::trim::soon();
+            }
+            for event in &preview_events {
+                self.preview_event(event, now);
+            }
+            self.start_preview_when_loaded();
         }
-        for event in &preview_events {
-            self.preview_event(event, now);
-        }
-        self.start_preview_when_loaded();
 
         // The earliest first: after a stall several are due.
         let mut caught_up = 0;
@@ -1654,6 +2503,10 @@ impl Runner {
             self.start_next(f.group, f.next, caught_up_to(f.last, now), now, f.go);
         }
         self.end_ducks();
+        if !self.pending_moves.is_empty() {
+            let active = &self.active;
+            self.pending_moves.retain(|(v, _)| active.iter().any(|a| a.voice == *v));
+        }
     }
 
     /// Something of cue `cue` started or ended at `at`: the groups it is in
@@ -2045,10 +2898,18 @@ impl Runner {
         }
     }
 
-    fn go(&mut self, now: Instant) {
+    /// A GO now would come too soon after the last one: counts it as refused.
+    fn go_locked_out(&mut self, now: Instant) -> bool {
         let lockout = secs(self.settings.go_lockout);
-        if self.last_go.is_some_and(|last| now.saturating_duration_since(last) < lockout) {
+        let locked = self.last_go.is_some_and(|last| now.saturating_duration_since(last) < lockout);
+        if locked {
             self.go_rejected = self.go_rejected.wrapping_add(1);
+        }
+        locked
+    }
+
+    fn go(&mut self, now: Instant) {
+        if self.go_locked_out(now) {
             return;
         }
         self.last_go = Some(now);
@@ -2057,11 +2918,19 @@ impl Runner {
         let Some(i) = self.playhead else { return };
         let cue = &self.show.cues[i];
         let (id, passes, restarts) = (cue.id, cue.passes, cue.second_trigger == SecondTrigger::Restart);
+        // A GO that plays a load on is the GO an oops takes back.
+        let load = self.loaded.filter(|&(go, cue)| cue == id && !self.go_plays(go));
         if passes != Repeat::Off {
             // Only a GO that starts the cue anew is a pass; on the running
             // cue the others (fade, stop, pause, ignore) are its second
             // trigger, and the playhead stays. A cue fading out to a stop
             // starts anew.
+            if self.resume_paused(id, now) {
+                if load.is_some() && self.loaded.is_none() {
+                    self.last_list_go = load;
+                }
+                return;
+            }
             if !restarts && self.is_running_tree(id) && !self.is_fading_out(id) {
                 self.second_trigger(id, now, 0);
                 return;
@@ -2069,13 +2938,18 @@ impl Runner {
             self.repeat_done += 1;
             if passes == Repeat::Forever || matches!(passes, Repeat::Times(n) if self.repeat_done < n) {
                 let go = self.new_go(id, false);
+                self.last_list_go = Some((go, id));
                 self.trigger(id, now, true, go);
                 self.arm();
                 return;
             }
         }
         let go = self.new_go(id, false);
+        self.last_list_go = Some((go, id));
         self.go_on(i, now, go, true);
+        if load.is_some() && self.loaded.is_none() {
+            self.last_list_go = load;
+        }
     }
 
     /// Starts top-level cue `index` as GO `go` does, with the playhead set
@@ -2083,10 +2957,10 @@ impl Runner {
     /// the chain can move it elsewhere).
     fn go_on(&mut self, index: usize, now: Instant, go: u64, direct: bool) {
         let Some(index) = self.show.playable_from(index) else { return };
-        // A chain runs on past scene markers.
+        // A chain runs on past scene markers, and past disarmed cues as they go on themselves.
         let mut last = index;
         while self.show.cues[last].advance.start_next
-            && let Some(next) = self.show.playable_from(last + 1)
+            && let Some(next) = (last + 1..self.show.cues.len()).find(|&i| !self.show.cues[i].is_scene())
         {
             last = next;
         }
@@ -2137,9 +3011,13 @@ impl Runner {
         from: Option<f64>,
     ) -> Option<CueId> {
         // A GO on a cue fading out to a stop breaks the fade off and starts
-        // the cue again from the top, whatever its second trigger.
-        if direct && self.is_fading_out(id) {
+        // the cue again from the top, whatever its second trigger; so does its
+        // chain on a cue that an oops fades out.
+        if (direct || self.oops_faded.contains(&id)) && self.is_fading_out(id) {
             self.remove_now(&self.with_descendants(id));
+        }
+        if direct && self.loaded.is_some_and(|(_, cue)| cue == id) && self.resume_paused(id, now) {
+            return None;
         }
         let cue = self.show.cue(id)?;
         // A scene marker is only a heading: starting it does nothing.
@@ -2149,7 +3027,9 @@ impl Runner {
         // A cue runs at most once at a time; the running cue list can show it only once.
         if self.is_running_tree(id) {
             if direct {
-                self.second_trigger(id, now, go);
+                if !self.resume_paused(id, now) {
+                    self.second_trigger(id, now, go);
+                }
                 return None;
             }
             self.notices.push(Notice::AlreadyRunning { cue: CueName::of(cue) });
@@ -2160,6 +3040,13 @@ impl Runner {
                 _ => None,
             };
         }
+        if cue.disarmed {
+            if direct {
+                self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
+                return None;
+            }
+            return self.pass_disarmed(id, now, go);
+        }
         if cue.pre_wait > 0.0 {
             let kind = TimerKind::Fire { direct, from };
             self.add_timer(now, Timer::new(now + secs(cue.pre_wait), id, kind, id, go));
@@ -2167,6 +3054,24 @@ impl Runner {
         } else {
             self.fire(id, now, go, direct, from)
         }
+    }
+
+    /// A chain at the disarmed cue `id`: returns the cue it goes on to if that starts at once, or sets the timer for
+    /// it. The waits of the disarmed cue stay, so what follows in time with its start does not come early; what the cue
+    /// itself would have taken is left out.
+    fn pass_disarmed(&mut self, id: CueId, now: Instant, go: u64) -> Option<CueId> {
+        let cue = self.show.cue(id)?;
+        let (next, at) = self.advance_of(cue)?;
+        let wait = match at {
+            AdvanceAt::After { secs } | AdvanceAt::AfterEnd { secs } => secs,
+            _ => 0.0,
+        };
+        let wait = secs(cue.pre_wait) + secs(wait);
+        if wait.is_zero() {
+            return Some(next);
+        }
+        self.add_timer(now, Timer::new(now + wait, next, TimerKind::Follow, id, go));
+        None
     }
 
     /// Sets timer `t`; one due at once keeps the go-to/start nesting.
@@ -2232,6 +3137,9 @@ impl Runner {
     /// starts at once.
     fn fire(&mut self, id: CueId, now: Instant, go: u64, direct: bool, from: Option<f64>) -> Option<CueId> {
         let cue = self.show.cue(id).cloned()?;
+        if self.forward.is_some() {
+            self.fired.push((id, now));
+        }
         let advance = self.advance_of(&cue);
         // The point the next cue waits for, if the cue's own mechanics measure it.
         let (end_next, near_end) = match advance {
@@ -2295,23 +3203,29 @@ impl Runner {
             }
             CueKind::Volume(f) => {
                 let hit = self.hit(id, &f.targets);
-                let (duration, voices) = self.apply_volume(&hit, f, false, Some(id), now);
-                self.fading_for(id, now, duration, voices);
+                let (duration, voices) = self.apply_volume(&hit, f, Some(id), now, Duration::ZERO);
+                self.fading_for(id, now, go, duration, voices);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Pan(p) => {
                 let hit = self.hit(id, &p.targets);
-                let voices = self.apply_pan(&hit, p.pan, false, secs(p.duration), p.curve);
+                let voices = self.apply_pan(&hit, p.pan, p.relative, secs(p.duration), p.curve);
                 let duration = self.moving(&voices, p.duration);
-                self.fading_for(id, now, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
+                self.fading_for(id, now, go, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Rate(r) => {
                 let hit = self.hit(id, &r.targets);
                 let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                let voices = self.apply_rate(&hit, set, false, secs(r.duration), r.curve);
+                let voices = self.apply_rate(&hit, set, r.relative, secs(r.duration), r.curve);
                 let duration = self.moving(&voices, r.duration);
-                self.fading_for(id, now, duration, voices.into_iter().map(|v| (v, Held::Speed)).collect());
+                self.fading_for(
+                    id,
+                    now,
+                    go,
+                    duration,
+                    voices.into_iter().map(|v| (v, Held::Speed)).collect(),
+                );
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::Reset(r) => {
@@ -2319,7 +3233,7 @@ impl Runner {
                 let voices = self.apply_reset(&hit, secs(r.duration));
                 let moved: Vec<VoiceId> = voices.iter().map(|(v, _)| *v).collect();
                 let duration = self.moving(&moved, r.duration);
-                self.fading_for(id, now, duration, voices);
+                self.fading_for(id, now, go, duration, voices);
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
             }
             CueKind::StartStop(c) => {
@@ -2342,6 +3256,8 @@ impl Runner {
                 self.apply_position(&hit, c.to, crossfade, now);
                 ended = true;
             }
+            // A fast-forward leaves the stopwatches alone until it is over (see `Runner::load_at`).
+            CueKind::Stopwatch(_) if self.forward.is_some() => ended = true,
             CueKind::Stopwatch(w) => {
                 match &w.watch {
                     None => self.notices.push(Notice::NoStopwatchChosen { cue: CueName::of(&cue) }),
@@ -2376,6 +3292,8 @@ impl Runner {
                     _ => ended = true,
                 }
             }
+            // A fast-forward passes them by: a burst of what they would have sent is no rehearsal.
+            CueKind::Osc(_) | CueKind::Midi(_) if self.forward.is_some() => ended = true,
             CueKind::Osc(o) => {
                 if let Err(e) = self.send_osc(o) {
                     self.notices.push(Notice::CueFailed { cue: CueName::of(&cue), item: None, error: e });
@@ -2393,7 +3311,7 @@ impl Runner {
                 if duration.is_zero() {
                     ended = true;
                 } else {
-                    self.fading_for(id, now, duration, Vec::new());
+                    self.fading_for(id, now, go, duration, Vec::new());
                     self.follow_at_end(id, now, duration, end_next, near_end, go);
                 }
             }
@@ -2418,10 +3336,17 @@ impl Runner {
 
     /// Shows a cue with a duration (volume, pan, rate, reset, wait) as
     /// running for it; a pause holds the moves of `voices`.
-    fn fading_for(&mut self, cue: CueId, now: Instant, duration: Duration, voices: Vec<(VoiceId, Held)>) {
+    fn fading_for(
+        &mut self,
+        cue: CueId,
+        now: Instant,
+        go: u64,
+        duration: Duration,
+        voices: Vec<(VoiceId, Held)>,
+    ) {
         if !duration.is_zero() {
             let moves = voices.into_iter().map(|(voice, ramp)| Move { voice, ramp, over: false }).collect();
-            self.fading.push(Fading { cue, started: now, duration, paused_at: None, moves });
+            self.fading.push(Fading { cue, started: now, duration, paused_at: None, moves, go });
         }
     }
 
@@ -2675,7 +3600,18 @@ impl Runner {
         p.paused = paused.is_some();
         let loading = !ready_at(&p.buffer, play_from);
 
-        let voice = self.engine.play(p).map_err(|e| e.detail())?;
+        // A fast-forward's voice starts when its time has got to, from where it plays (see `Event::Started`).
+        let mut started = None;
+        let voice = match self.forward.as_deref_mut() {
+            Some(virtual_engine) => {
+                self.engine.validate(&p).map_err(|e| e.detail())?;
+                let played = (play_from - start) as f64 / rate / f64::from(p.rate).max(0.01);
+                let now = paused.unwrap_or(virtual_engine.now());
+                started = Some(now.checked_sub(secs(played)).unwrap_or(now));
+                virtual_engine.play(p, path)
+            }
+            None => self.engine.play(p).map_err(|e| e.detail())?,
+        };
         // The next item of a ducked playlist starts ducked.
         let duck = self.duck_gain(id);
         if duck < 1.0 {
@@ -2694,7 +3630,7 @@ impl Runner {
             open_loops,
             devamped: passed,
             cut_short: false,
-            started: None,
+            started,
             loading,
             frame: play_from,
             gain: 0.0,
@@ -2712,8 +3648,10 @@ impl Runner {
             continued: false,
             level: None,
             pan_set: None,
+            pan_offset: false,
             pan_now: s.pan.clamp(-1.0, 1.0) as f32,
             speed_set,
+            rate_offset: false,
             speed: s.speed,
             rate_now: rate_factor as f32,
             pitch_now: pitch_factor as f32,
@@ -2770,8 +3708,7 @@ impl Runner {
             let a = self.active.remove(i);
             self.send(|e| e.stop(a.voice));
             let Some(item) = a.item else { return };
-            let carry = Carry { level: a.level, pan: a.pan_set, speed: a.speed_set };
-            self.next_items_from(id, item.step + 1, carry, a.go, Some(now), now);
+            self.next_items_from(id, item.step + 1, a.carry(), a.go, Some(now), now);
             return;
         }
         let a = &mut self.active[i];
@@ -2887,7 +3824,12 @@ impl Runner {
             // playlist's volume: it stays through fades and volume edits.
             let (offset_db, own_pan) = item_offset_pan(p, file);
             (item.volume_db, item.normalize_db) = (p.volume_db, Some(offset_db));
-            item.pan = carry.pan.unwrap_or(own_pan);
+            let pan_set = carry.pan.or(carry.pan_by.map(|by| (own_pan + by).clamp(-1.0, 1.0)));
+            item.pan = pan_set.unwrap_or(own_pan);
+            let mut speed = carry.speed;
+            if let Some(by) = carry.rate_by {
+                speed.rate = Some((item.speed.rate + by).clamp(RATE_MIN, RATE_MAX));
+            }
             // The points at the end wait for the playlist's last item.
             let last = step + 1 == count && !p.repeat;
             let advance = self.advance_of(&cue).filter(|_| last);
@@ -2896,22 +3838,15 @@ impl Runner {
                 _ => None,
             };
             let lead = near_end.map(|(_, lead)| lead);
-            match self.start_sound(
-                id,
-                &item,
-                &CueName::of(&cue),
-                carry.level,
-                carry.speed,
-                go,
-                lead,
-                None,
-                paused,
-            ) {
+            match self.start_sound(id, &item, &CueName::of(&cue), carry.level, speed, go, lead, None, paused)
+            {
                 Ok(()) => {
                     if let Some(a) = self.active.last_mut() {
                         (a.item, a.continues) = (Some(Item { step, file, count }), !last);
                         // Live edits compare against the item's own pan.
-                        (a.level, a.pan_set, a.pan) = (carry.level, carry.pan, own_pan);
+                        (a.level, a.pan_set, a.pan) = (carry.level, pan_set, own_pan);
+                        (a.pan_offset, a.rate_offset) =
+                            (carry.pan.is_none() && pan_set.is_some(), carry.rate_by.is_some());
                         a.near_end = near_end;
                         if let Some(next) = at_end(advance) {
                             a.follow = Some(next);
@@ -3182,6 +4117,11 @@ impl Runner {
                 return;
             }
             if !self.is_running_tree(target) {
+                // Like one that starts it by hand: nothing of it, nor of its chain.
+                if let Some(cue) = self.show.cue(target).filter(|cue| cue.disarmed) {
+                    self.notices.push(Notice::Disarmed { cue: CueName::of(cue) });
+                    continue;
+                }
                 // A start cue starting itself (or one that starts it) would never end.
                 if self.goto_depth >= GOTO_DEPTH {
                     self.endless = Some((go, now));
@@ -3232,16 +4172,17 @@ impl Runner {
         self.set_paused(ids.as_deref(), pause, now);
     }
 
-    /// Applies a volume cue (`relative`: its level is added to each target's
-    /// current one, between the show's limits) and returns how long it takes and the voices it fades.
-    /// No running target counts as success. `by`: the cue that does it.
+    /// Applies a volume cue (a step is added to each target's current level,
+    /// between the show's limits) and returns how long it takes and the voices it fades.
+    /// No running target counts as success. `by`: the cue that does it. `late`: it was due so long ago (see
+    /// [`Runner::replay_on_live`]); its fades are shorter by that.
     fn apply_volume(
         &mut self,
         hit: &Hit,
         f: &VolumeCue,
-        relative: bool,
         by: Option<CueId>,
         now: Instant,
+        late: Duration,
     ) -> (Duration, Vec<(VoiceId, Held)>) {
         let mut longest = Duration::ZERO;
         let stop = f.action == VolumeAction::FadeStop;
@@ -3252,7 +4193,8 @@ impl Runner {
             self.stop_pending(hit);
         }
         if !stop {
-            self.warn_stopping(hit, FadingIgnores::FadeToLevel);
+            let by = f.action == VolumeAction::FadeBy;
+            self.warn_stopping(hit, if by { FadingIgnores::FadeByStep } else { FadingIgnores::FadeToLevel });
         }
         let show = &self.show;
         let targets: Vec<(VoiceId, f64, f64, f64, f64, bool)> = self
@@ -3281,19 +4223,22 @@ impl Runner {
         }
         for (voice, own_fade, trim_db, normalize_db, current, paused) in targets {
             self.take_over(voice, Held::Gain);
-            let d = secs(f.duration.unwrap_or(own_fade));
+            let d = secs(f.duration.unwrap_or(own_fade)).saturating_sub(late);
             // The engine applies a fade to a paused voice at once.
             if !paused {
                 longest = longest.max(d);
             }
             let c = self.curve(f.curve);
             match f.action {
-                VolumeAction::FadeTo => {
-                    let volume = f.volume_db.unwrap_or(f64::NEG_INFINITY);
-                    // From silence, a step up starts at the minimum; below it
-                    // nothing is counted that steps up would have to undo.
-                    let min = self.show.level_limits.min_db;
-                    let volume = if relative { (current.max(min) + volume).max(min) } else { volume };
+                VolumeAction::FadeTo | VolumeAction::FadeBy => {
+                    let volume = if f.action == VolumeAction::FadeBy {
+                        // From silence, a step up starts at the minimum; below it
+                        // nothing is counted that steps up would have to undo.
+                        let min = self.show.level_limits.min_db;
+                        (current.max(min) + f.volume_db.unwrap_or(0.0)).max(min)
+                    } else {
+                        f.volume_db.unwrap_or(f64::NEG_INFINITY)
+                    };
                     let volume = volume.min(self.show.level_limits.max_db);
                     let gain = level_gain(&self.show.level_limits, volume, normalize_db, trim_db);
                     if let Some(a) = self.active.iter_mut().find(|a| a.voice == voice) {
@@ -3348,6 +4293,8 @@ impl Runner {
             .map(|a| {
                 let to = if relative { a.pan_set.unwrap_or(a.pan) + pan } else { pan };
                 let to = to.clamp(-1.0, 1.0);
+                // Steps from the item's own pan carry over as steps; a value set (a cue's) as that value.
+                a.pan_offset = relative && (a.pan_set.is_none() || a.pan_offset);
                 a.pan_set = Some(to);
                 (a.voice, to)
             })
@@ -3366,7 +4313,7 @@ impl Runner {
     }
 
     /// Moves rate and transposition of the hit cues (each `None` part stays;
-    /// with `relative` the rate is added to each cue's current one) over
+    /// with `relative` both are added to each cue's current ones) over
     /// `d`; whether the pitch follows the rate is each cue's own setting.
     /// Returns the voices it moves.
     fn apply_rate(
@@ -3386,11 +4333,19 @@ impl Runner {
             .iter_mut()
             .filter(|a| hit.hits(a.cue, &a.output))
             .map(|a| {
-                let current = a.speed_set.over(a.speed).clamped().rate;
-                let rate = set.rate.map(|r| if relative { current + r } else { r });
+                let current = a.speed_set.over(a.speed).clamped();
+                let rate = set.rate.map(|r| if relative { current.rate + r } else { r });
+                // A step stays in the range, so nothing beyond it is counted that steps back would have to undo.
+                let transpose = set.transpose.map(|t| match relative {
+                    true => (current.transpose + t).clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX),
+                    false => t,
+                });
+                if rate.is_some() {
+                    a.rate_offset = relative && (a.speed_set.rate.is_none() || a.rate_offset);
+                }
                 a.speed_set = SpeedSet {
                     rate: rate.map(|r| r.clamp(RATE_MIN, RATE_MAX)).or(a.speed_set.rate),
-                    transpose: set.transpose.or(a.speed_set.transpose),
+                    transpose: transpose.or(a.speed_set.transpose),
                 };
                 a.speed_moved = true;
                 let (rate, pitch) = a.speed_set.over(a.speed).factors();
@@ -3425,7 +4380,7 @@ impl Runner {
             .filter(|a| !a.stopping && hit.hits(a.cue, &a.output))
             .map(|a| {
                 a.level = None;
-                a.pan_set = None;
+                (a.pan_set, a.pan_offset, a.rate_offset) = (None, false, false);
                 let pan = own_pan(show, a);
                 let gain = own_gain(a);
                 // Rate and transposition back to the cue's own, if a rate cue moved them.
@@ -3811,6 +4766,9 @@ impl Runner {
 
     /// Clears pending pre-waits and auto-follows (STOP/FADE ALL).
     fn cancel_all(&mut self) {
+        self.loaded = None;
+        self.held_watches = None;
+        self.pending_moves.clear();
         self.timers.clear();
         self.fading.clear();
         self.group_follows.clear();
@@ -3825,8 +4783,8 @@ impl Runner {
     }
 
     /// Without arming; every move (also onto the same cue) starts its
-    /// Repeat count anew. A scene marker passes the playhead on to the
-    /// first cue after it.
+    /// Repeat count anew. A scene marker or disarmed cue passes the playhead
+    /// on to the first cue after it.
     fn move_playhead(&mut self, index: usize) {
         self.playhead = self.show.playable_from(index);
         self.repeat_done = 0;
@@ -3835,7 +4793,7 @@ impl Runner {
     /// Requests the files of the next sound cues and, within the memory limit, of the cues that can be started directly
     /// ([`Runner::standing_by`]); drops buffers no longer needed.
     fn arm(&mut self) {
-        if self.firing > 0 {
+        if self.firing > 0 || self.forward.is_some() {
             return;
         }
         let show = &self.show;
@@ -3997,7 +4955,8 @@ impl Runner {
             .flat_map(|id| {
                 let mut started = ahead(show, Some(id), false);
                 // Where a go-to cue only moves the playhead, the next GO starts.
-                if let Some(CueKind::GoTo(goto)) = show.cue(id).map(|cue| &cue.kind)
+                if let Some(CueKind::GoTo(goto)) =
+                    show.cue(id).filter(|cue| !cue.disarmed).map(|cue| &cue.kind)
                     && !goto.start
                     && let Some(target) = goto.target.filter(|target| show.index_of(*target).is_some())
                 {
@@ -4027,7 +4986,8 @@ impl Runner {
                         }
                         _ => Vec::new(),
                     };
-                    Some(chosen.into_iter().map(move |t| (t, c.from)))
+                    let armed = |t: &CueId| show.cue(*t).is_some_and(|cue| !cue.disarmed);
+                    Some(chosen.into_iter().filter(armed).map(move |t| (t, c.from)).collect::<Vec<_>>())
                 }
                 _ => None,
             })
@@ -4079,8 +5039,12 @@ impl Runner {
         self.preload
     }
 
-    fn send(&mut self, f: impl FnOnce(&mut Controller) -> Result<(), jq_engine::EngineError>) {
-        if let Err(e) = f(&mut self.engine) {
+    fn send(&mut self, f: impl FnOnce(&mut dyn Voices) -> Result<(), jq_engine::EngineError>) {
+        let voices: &mut dyn Voices = match self.forward.as_deref_mut() {
+            Some(virtual_engine) => virtual_engine,
+            None => &mut self.engine,
+        };
+        if let Err(e) = f(voices) {
             self.notices.push(Notice::EngineFailed { error: e.detail() });
         }
     }
@@ -4234,12 +5198,15 @@ fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
         && seen.insert(id)
         && let Some(cue) = show.cue(id)
     {
-        out.push(id);
-        out.extend(cue.descendants());
-        media |= !cue.media_files().is_empty();
+        // A disarmed cue is passed over: nothing of it starts.
+        if !cue.disarmed {
+            out.push(id);
+            out.extend(cue.descendants());
+            media |= !cue.media_files().is_empty();
+        }
         let top_level = |target: Option<CueId>| target.filter(|t| show.index_of(*t).is_some());
         let (to, together) = match &cue.kind {
-            CueKind::GoTo(g) if g.start || list => (top_level(g.target), g.start),
+            CueKind::GoTo(g) if (g.start || list) && !cue.disarmed => (top_level(g.target), g.start),
             _ if cue.advance.start_next => (show.next_after(id), effective_at(cue) == AdvanceAt::Start),
             _ if list => (show.index_of(id).and_then(|i| show.cues.get(i + 1)).map(|c| c.id), false),
             _ => (None, false),

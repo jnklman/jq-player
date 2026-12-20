@@ -10,6 +10,7 @@ use crate::errors::detail_text;
 use crate::format::secs;
 use crate::i18n::t;
 use crate::keys::key_text;
+use crate::panels::PanelId;
 
 /// A timing issue's text.
 pub fn timing_text(issue: &TimingIssue) -> String {
@@ -52,12 +53,18 @@ pub fn action_name(action: ControlAction) -> String {
         C::Go => t!("action.go"),
         C::StopAll => t!("action.stop_all"),
         C::Panic => t!("action.panic"),
+        C::Oops => t!("action.oops"),
+        C::ResetShow => t!("action.reset_show"),
         C::FadeAll => t!("action.fade_all"),
         C::PauseAll => t!("action.pause_all"),
         C::ResumeAll => t!("action.resume_all"),
         C::TogglePauseAll => t!("action.toggle_pause_all"),
         C::PlayheadNext => t!("action.playhead_next"),
         C::PlayheadPrev => t!("action.playhead_prev"),
+        C::SceneNext => t!("action.scene_next"),
+        C::ScenePrev => t!("action.scene_prev"),
+        C::PlayheadToRunning => t!("action.playhead_to_running"),
+        C::PlayheadToSelected => t!("action.playhead_to_selected"),
         C::PageNext => t!("action.page_next"),
         C::PagePrev => t!("action.page_prev"),
         C::StopPreview => t!("action.stop_preview"),
@@ -68,6 +75,8 @@ pub fn action_name(action: ControlAction) -> String {
         C::RestartCue => t!("action.restart_cue"),
         C::ExitLoopCue => t!("action.exit_loop_cue"),
         C::NextItem => t!("action.next_item"),
+        C::KeepCue => t!("action.keep_cue"),
+        C::CancelFollowCue => t!("action.cancel_follow_cue"),
         C::JumpBack => t!("action.jump_back"),
         C::JumpForward => t!("action.jump_forward"),
         C::JumpEnd => t!("action.jump_end"),
@@ -78,6 +87,24 @@ pub fn action_name(action: ControlAction) -> String {
         C::RateUp => t!("action.rate_up"),
         C::RateDown => t!("action.rate_down"),
         C::FocusGoto => t!("action.focus_goto"),
+        C::LoadAtCue => t!("action.load_at_cue"),
+        C::JumpToTarget => t!("action.jump_to_target"),
+        C::ToggleArmed => t!("action.toggle_armed"),
+        C::ToggleFlag => t!("action.toggle_flag"),
+        C::ToggleMode => t!("action.toggle_mode"),
+        C::FullScreen => t!("layout.full_screen"),
+        C::FocusCommands => t!("action.focus_commands"),
+        C::ToggleTransport
+        | C::ToggleCues
+        | C::ToggleActive
+        | C::ToggleInspector
+        | C::TogglePlayhead
+        | C::ToggleStopwatches
+        | C::ToggleSoundboard
+        | C::ToggleCommands => {
+            let panel = PanelId::ALL.into_iter().find(|panel| panel.toggle() == action);
+            t!("action.toggle_panel", panel = panel.map_or_else(String::new, PanelId::title))
+        }
     }
 }
 

@@ -2,9 +2,10 @@
 //! settings (`LocalSettings.layout`, `{ edit, show }`). Each panel is in exactly one place: the tree, `hidden` or
 //! `windows`. Which panels exist is [`PanelId`].
 //!
-//! Panels can be switched off and on again ([`Layout::place`], the layout menu), moved onto another panel
-//! ([`moved`]) or to an edge of the workspace ([`docked`]), the panes of a split resized ([`Layout::resize`]) and the
-//! layout reset; the result is stored with [`stored_with`]. A panel in a window of its own ([`Detached`]) keeps where
+//! Panels can be switched off and on again ([`Layout::place`], the layout menu; [`Layout::toggle`], the shortcuts),
+//! coming back where they were ([`Kept`]), moved onto another panel ([`moved`]) or to an edge of the workspace
+//! ([`docked`]), the panes of a split resized ([`Layout::resize`]) and the layout reset; the result is stored with
+//! [`stored_with`]. A panel in a window of its own ([`Detached`]) keeps where
 //! the operator put the window ([`Layout::window_moved`]) and an overlay's opacity ([`Layout::set_opacity`]); the
 //! windows themselves are [`crate::panel_windows`]'.
 
@@ -43,6 +44,27 @@ pub struct Detached {
     pub rect: [Option<f64>; 4],
 }
 
+/// Where a panel was beside others in the main window, so it can go back there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beside {
+    /// At which side of `panels`, all of one sibling in its split.
+    pub edge: Edge,
+    pub panels: Vec<PanelId>,
+    /// Its share (percent) of that split.
+    pub share: f64,
+}
+
+/// Where a panel that is not in the main window was last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub panel: PanelId,
+    /// Its place in the main window: its siblings in its split, the nearest first, then those of the splits around.
+    /// The first with a panel still there says where it goes.
+    pub beside: Vec<Beside>,
+    /// Its window, if it was in one when it was switched off.
+    pub window: Option<Detached>,
+}
+
 /// Where a panel is: in the main window, in a window of its own (of a kind), or switched off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
@@ -70,6 +92,8 @@ pub struct Layout {
     pub hidden: Vec<PanelId>,
     /// Panels in windows of their own while this mode is on.
     pub windows: Vec<Detached>,
+    /// Where panels that are not in the main window were.
+    pub kept: Vec<Kept>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +129,18 @@ impl Edge {
         match self {
             Edge::Left | Edge::Right => Direction::Horizontal,
             Edge::Top | Edge::Bottom => Direction::Vertical,
+        }
+    }
+
+    const ALL: [Edge; 4] = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
+
+    /// The name in stored layouts.
+    fn key(self) -> &'static str {
+        match self {
+            Edge::Left => "left",
+            Edge::Right => "right",
+            Edge::Top => "top",
+            Edge::Bottom => "bottom",
         }
     }
 
@@ -164,8 +200,9 @@ pub fn default_layout(mode: Mode) -> Layout {
                 ),
             ],
         ),
-        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard],
+        hidden: vec![hidden, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Commands],
         windows: Vec::new(),
+        kept: Vec::new(),
     }
 }
 
@@ -227,6 +264,131 @@ fn added(root: Node, id: PanelId) -> Node {
     }
 }
 
+/// Where panel `id` is in `root` ([`Kept::beside`]).
+fn places_beside(root: &Node, id: PanelId) -> Vec<Beside> {
+    let Node::Split { direction, children, sizes } = root else { return Vec::new() };
+    let Some(at) = children.iter().position(|child| child.panels().contains(&id)) else { return Vec::new() };
+    let mut found = places_beside(&children[at], id);
+    let mut siblings: Vec<usize> = (0..children.len()).filter(|&i| i != at).collect();
+    siblings.sort_by_key(|&i| i.abs_diff(at));
+    found.extend(siblings.into_iter().map(|i| Beside {
+        edge: match (direction, at < i) {
+            (Direction::Horizontal, true) => Edge::Left,
+            (Direction::Horizontal, false) => Edge::Right,
+            (Direction::Vertical, true) => Edge::Top,
+            (Direction::Vertical, false) => Edge::Bottom,
+        },
+        panels: children[i].panels(),
+        share: sizes[at],
+    }));
+    found
+}
+
+/// Puts panel `id` back beside those of `place` that are in the tree, with its share; the inverse of [`without`] while
+/// the rest is as it was. `None` if none of them is there.
+fn put_back(root: &Node, id: PanelId, place: &Beside) -> Option<Node> {
+    let there = root.panels();
+    let beside: Vec<PanelId> = place.panels.iter().copied().filter(|panel| there.contains(panel)).collect();
+    if beside.is_empty() { None } else { tidy(put(root, id, &beside, place.edge, place.share)) }
+}
+
+/// [`put_back`] in one part of the tree, which has all of `beside`.
+fn put(node: &Node, id: PanelId, beside: &[PanelId], edge: Edge, share: f64) -> Node {
+    // Beside a whole part of the tree: a split of the two in its place.
+    let around = |part: Node| {
+        let (new, old) = ((panel(id), share), (part, 100.0 - share));
+        split(edge.direction(), if edge.before() { [new, old] } else { [old, new] })
+    };
+    let Node::Split { direction, children, sizes } = node else { return around(node.clone()) };
+    let holds = |child: &Node| child.panels().iter().any(|panel| beside.contains(panel));
+    let first = children.iter().position(holds).unwrap_or(0);
+    let last = children.iter().rposition(holds).unwrap_or(first);
+    let (mut children, mut sizes) = (children.clone(), sizes.clone());
+    // A part that has more than those it goes beside: its place is in there.
+    if first == last && children[first].panels().len() > beside.len() {
+        children[first] = put(&children[first], id, beside, edge, share);
+    } else if *direction == edge.direction() {
+        // Between the parts of this split, which make room.
+        let at = if edge.before() { first } else { last + 1 };
+        // All of it went only beside parts as small as they can be; not beside others.
+        let all = share >= 100.0 && sizes.iter().any(|size| *size > 0.0);
+        let share = if all { 100.0 / (children.len() + 1) as f64 } else { share };
+        sizes.iter_mut().for_each(|size| *size *= (100.0 - share) / 100.0);
+        children.insert(at, panel(id));
+        sizes.insert(at, share);
+    } else if first == last {
+        children[first] = put(&children[first], id, beside, edge, share);
+    } else if last - first + 1 == children.len() {
+        return around(node.clone());
+    } else {
+        // Several in a row: a split that was merged into this one when the panel left.
+        let total = sizes[first..=last].iter().sum();
+        let shares = scaled(&sizes[first..=last]);
+        let run: Vec<Node> = children.drain(first..=last).collect();
+        children.insert(first, around(split(*direction, run.into_iter().zip(shares))));
+        sizes.splice(first..=last, [total]);
+    }
+    Node::Split { direction: *direction, children, sizes }
+}
+
+/// A panel window as stored (`windows`, [`Kept::window`]); `None` without a known panel.
+fn read_window(entry: &Value) -> Option<Detached> {
+    let opacity = entry.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
+    Some(Detached {
+        panel: entry.get("panel").and_then(Value::as_str).and_then(PanelId::from_key)?,
+        overlay: entry.get("kind").and_then(Value::as_str) == Some("overlay"),
+        opacity: if opacity.is_finite() { opacity.clamp(MIN_OPACITY, 1.0) } else { 1.0 },
+        rect: RECT.map(|field| entry.get(field).and_then(Value::as_f64).filter(|value| value.is_finite())),
+    })
+}
+
+fn window_json(window: &Detached) -> Value {
+    let mut entry = json!({
+        "panel": window.panel.key(),
+        "kind": if window.overlay { "overlay" } else { "window" },
+        "opacity": window.opacity,
+    });
+    for (field, value) in RECT.iter().zip(window.rect) {
+        entry[*field] = json!(value);
+    }
+    entry
+}
+
+/// Where a panel was, as stored; `None` without a known panel. A place that can't be read is left out.
+fn read_kept(entry: &Value) -> Option<Kept> {
+    let id = entry.get("panel").and_then(Value::as_str).and_then(PanelId::from_key)?;
+    let beside = |place: &Value| {
+        let edge = place.get("edge")?.as_str()?;
+        let panels = place.get("panels")?.as_array()?;
+        Some(Beside {
+            edge: Edge::ALL.into_iter().find(|each| each.key() == edge)?,
+            panels: panels.iter().filter_map(|panel| PanelId::from_key(panel.as_str()?)).collect(),
+            share: place.get("share")?.as_f64().filter(|share| (0.0..=100.0).contains(share))?,
+        })
+    };
+    let places = entry.get("beside").and_then(Value::as_array);
+    Some(Kept {
+        panel: id,
+        beside: places.map(|places| places.iter().filter_map(beside).collect()).unwrap_or_default(),
+        window: entry.get("window").and_then(read_window).filter(|window| window.panel == id),
+    })
+}
+
+fn kept_json(kept: &Kept) -> Value {
+    let beside = kept.beside.iter().map(|place| {
+        json!({
+            "edge": place.edge.key(),
+            "panels": place.panels.iter().map(|panel| panel.key()).collect::<Vec<_>>(),
+            "share": place.share,
+        })
+    });
+    json!({
+        "panel": kept.panel.key(),
+        "beside": beside.collect::<Vec<_>>(),
+        "window": kept.window.as_ref().map(window_json),
+    })
+}
+
 /// Checks stored data: drops unknown or repeated panels, repairs sizes and adds known panels that are neither
 /// placed nor hidden (e.g. new ones).
 fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
@@ -244,30 +406,31 @@ fn normalized(data: Option<&Value>, fallback: Layout) -> Layout {
         }
     }
     let mut windows: Vec<Detached> = Vec::new();
-    for entry in strings("windows") {
-        let Some(id) = entry.get("panel").and_then(Value::as_str).and_then(PanelId::from_key) else {
-            continue;
-        };
-        if seen.contains(&id) || hidden.contains(&id) || windows.iter().any(|window| window.panel == id) {
-            continue;
+    for window in strings("windows").iter().filter_map(read_window) {
+        let id = window.panel;
+        if !seen.contains(&id) && !hidden.contains(&id) && !windows.iter().any(|window| window.panel == id) {
+            windows.push(window);
         }
-        let opacity = entry.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
-        windows.push(Detached {
-            panel: id,
-            overlay: entry.get("kind").and_then(Value::as_str) == Some("overlay"),
-            opacity: if opacity.is_finite() { opacity.clamp(MIN_OPACITY, 1.0) } else { 1.0 },
-            rect: RECT
-                .map(|field| entry.get(field).and_then(Value::as_f64).filter(|value| value.is_finite())),
-        });
     }
     let mut root = root;
     for id in PanelId::ALL {
         if !seen.contains(&id) && !hidden.contains(&id) && !windows.iter().any(|window| window.panel == id) {
-            // A layout stored before there was a soundboard keeps its shape.
-            if id == PanelId::Soundboard { hidden.push(id) } else { root = added(root, id) }
+            // A layout stored before there was a soundboard or a command line keeps its shape.
+            if matches!(id, PanelId::Soundboard | PanelId::Commands) {
+                hidden.push(id);
+            } else {
+                root = added(root, id);
+            }
         }
     }
-    Layout { root, hidden, windows }
+    let there = root.panels();
+    let mut kept: Vec<Kept> = Vec::new();
+    for entry in strings("kept").iter().filter_map(read_kept) {
+        if !there.contains(&entry.panel) && !kept.iter().any(|kept| kept.panel == entry.panel) {
+            kept.push(entry);
+        }
+    }
+    Layout { root, hidden, windows, kept }
 }
 
 /// The tree without `id`; `None` if nothing is left.
@@ -365,6 +528,14 @@ pub fn docked(root: &Node, id: PanelId, edge: Edge) -> Node {
 }
 
 impl Node {
+    /// The panels in it, in order.
+    fn panels(&self) -> Vec<PanelId> {
+        match self {
+            Node::Panel(id) => vec![*id],
+            Node::Split { children, .. } => children.iter().flat_map(Node::panels).collect(),
+        }
+    }
+
     /// The split at `path` (child indices from here), if there is one.
     pub fn split_at(&self, path: &[usize]) -> Option<&Node> {
         match (path.split_first(), self) {
@@ -414,8 +585,24 @@ impl Layout {
         self.placement(id) != Placement::Main || without(&self.root, id).is_some()
     }
 
-    /// Moves a panel to the main window (at the right edge), into a window of its own or switches it off;
+    /// Switches a panel off, or on where it was last (at the right edge of the main window if it never was anywhere);
     /// whether anything changed.
+    pub fn toggle(&mut self, id: PanelId) -> bool {
+        let to = match (self.placement(id), self.kept(id).and_then(|kept| kept.window.as_ref())) {
+            (Placement::Hidden, Some(window)) if window.overlay => Placement::Overlay,
+            (Placement::Hidden, Some(_)) => Placement::Window,
+            (Placement::Hidden, None) => Placement::Main,
+            _ => Placement::Hidden,
+        };
+        self.place(id, to)
+    }
+
+    fn kept(&self, id: PanelId) -> Option<&Kept> {
+        self.kept.iter().find(|kept| kept.panel == id)
+    }
+
+    /// Moves a panel to the main window (where it was there, else at the right edge), into a window of its own (the one
+    /// it was switched off in, if it was) or switches it off; whether anything changed.
     pub fn place(&mut self, id: PanelId, placement: Placement) -> bool {
         let from = self.placement(id);
         if from == placement || !self.can_leave(id) {
@@ -428,21 +615,34 @@ impl Layout {
             }
             return true;
         }
-        let window = self.windows.iter().find(|window| window.panel == id).cloned();
+        let mut kept = self.kept(id).cloned().unwrap_or(Kept { panel: id, beside: Vec::new(), window: None });
         if from == Placement::Main
             && let Some(rest) = without(&self.root, id)
         {
+            kept.beside = places_beside(&self.root, id);
             self.root = rest;
         }
+        let window = self.window(id).cloned().or(kept.window.take());
         self.hidden.retain(|other| *other != id);
         self.windows.retain(|window| window.panel != id);
+        self.kept.retain(|kept| kept.panel != id);
         match placement {
-            Placement::Main => self.root = added(self.root.clone(), id),
-            Placement::Hidden => self.hidden.push(id),
+            Placement::Main => {
+                let back = kept.beside.iter().find_map(|place| put_back(&self.root, id, place));
+                self.root = back.unwrap_or_else(|| added(self.root.clone(), id));
+                return true;
+            }
+            Placement::Hidden => {
+                self.hidden.push(id);
+                kept.window = window;
+            }
             Placement::Window | Placement::Overlay => self.windows.push(Detached {
                 overlay: placement == Placement::Overlay,
                 ..window.unwrap_or(Detached { panel: id, overlay: false, opacity: 1.0, rect: [None; 4] })
             }),
+        }
+        if !kept.beside.is_empty() || kept.window.is_some() {
+            self.kept.push(kept);
         }
         true
     }
@@ -485,25 +685,11 @@ impl Layout {
                 }),
             }
         }
-        let windows: Vec<Value> = self
-            .windows
-            .iter()
-            .map(|window| {
-                let mut entry = json!({
-                    "panel": window.panel.key(),
-                    "kind": if window.overlay { "overlay" } else { "window" },
-                    "opacity": window.opacity,
-                });
-                for (field, value) in RECT.iter().zip(window.rect) {
-                    entry[*field] = json!(value);
-                }
-                entry
-            })
-            .collect();
         json!({
             "root": tree(&self.root),
             "hidden": self.hidden.iter().map(|id| id.key()).collect::<Vec<_>>(),
-            "windows": windows,
+            "windows": self.windows.iter().map(window_json).collect::<Vec<_>>(),
+            "kept": self.kept.iter().map(kept_json).collect::<Vec<_>>(),
         })
     }
 }
@@ -586,7 +772,10 @@ mod tests {
             ],
         );
         assert_eq!(layout.root, expected);
-        assert_eq!(layout.hidden, [PanelId::Inspector, PanelId::Stopwatches, PanelId::Soundboard]);
+        assert_eq!(
+            layout.hidden,
+            [PanelId::Inspector, PanelId::Stopwatches, PanelId::Soundboard, PanelId::Commands]
+        );
         assert_eq!(
             layout.windows,
             [Detached {
@@ -616,6 +805,7 @@ mod tests {
                 PanelId::Playhead,
                 // Hidden where the stored layout does not know it yet.
                 PanelId::Soundboard,
+                PanelId::Commands,
             ]
         );
         // The lone cue list plus the stopwatches, added at the right.
@@ -655,16 +845,115 @@ mod tests {
         assert_eq!(layout.placement(PanelId::Active), Placement::Hidden);
         assert!(!format!("{:?}", layout.root).contains("Active"));
         assert!(layout.place(PanelId::Active, Placement::Main));
-        // Back at the right edge of the top split.
+        assert_eq!(layout, default_layout(Mode::Show), "where it was");
+        // One that never was anywhere: at the right edge of the top split.
+        assert!(layout.place(PanelId::Inspector, Placement::Main));
         let Node::Split { direction: Direction::Horizontal, children, .. } = &layout.root else {
             panic!("a horizontal split at the top: {:?}", layout.root)
         };
-        assert_eq!(children.last(), Some(&panel(PanelId::Active)));
+        assert_eq!(children.last(), Some(&panel(PanelId::Inspector)));
         assert!(!layout.place(PanelId::Active, Placement::Main), "already there");
 
-        let mut lone = Layout { root: panel(PanelId::Cues), hidden: Vec::new(), windows: Vec::new() };
+        let mut lone = Layout { root: panel(PanelId::Cues), ..default_layout(Mode::Show) };
         assert!(!lone.can_leave(PanelId::Cues));
         assert!(!lone.place(PanelId::Cues, Placement::Hidden));
+        assert!(!lone.toggle(PanelId::Cues));
+    }
+
+    /// The layout as it is read after it was stored.
+    fn stored(layout: &Layout) -> Layout {
+        restore(Some(&stored_with(None, Mode::Edit, layout)), Mode::Edit)
+    }
+
+    /// The same tree, but for rounding in the sizes.
+    fn assert_same(node: &Node, expected: &Node) {
+        match (node, expected) {
+            (
+                Node::Split { direction, children, sizes },
+                Node::Split { direction: wanted, children: others, sizes: shares },
+            ) if direction == wanted && children.len() == others.len() => {
+                let close = sizes.iter().zip(shares).all(|(size, share)| (size - share).abs() < 1e-6);
+                assert!(close, "{node:?}\n{expected:?}");
+                children.iter().zip(others).for_each(|(child, other)| assert_same(child, other));
+            }
+            _ => assert_eq!(node, expected),
+        }
+    }
+
+    /// Each panel of a nested layout comes back exactly where it was, also from the stored layout.
+    #[test]
+    fn a_panel_comes_back_where_it_was() {
+        use Direction::{Horizontal, Vertical};
+        let right = split(Vertical, [(panel(PanelId::Active), 40.0), (panel(PanelId::Inspector), 60.0)]);
+        let middle = split(
+            Horizontal,
+            [(panel(PanelId::Cues), 50.0), (right, 30.0), (panel(PanelId::Playhead), 20.0)],
+        );
+        let bottom =
+            split(Horizontal, [(panel(PanelId::Stopwatches), 25.0), (panel(PanelId::Soundboard), 75.0)]);
+        let root = split(
+            Vertical,
+            [
+                (panel(PanelId::Transport), 0.0),
+                (middle, 70.0),
+                (bottom, 20.0),
+                (panel(PanelId::Commands), 10.0),
+            ],
+        );
+        let before = Layout { root, hidden: Vec::new(), windows: Vec::new(), kept: Vec::new() };
+        for id in PanelId::ALL {
+            let mut layout = before.clone();
+            assert!(layout.toggle(id));
+            layout = stored(&layout);
+            assert_eq!(layout.placement(id), Placement::Hidden);
+            assert!(layout.toggle(id));
+            assert_same(&layout.root, &before.root);
+            assert!(layout.kept.is_empty() && layout.hidden.is_empty());
+        }
+        // Two beside each other, back in the opposite order.
+        let mut layout = before.clone();
+        for id in [PanelId::Active, PanelId::Inspector, PanelId::Inspector, PanelId::Active] {
+            assert!(layout.toggle(id));
+        }
+        assert_same(&layout.root, &before.root);
+        // The panel it was beside has gone elsewhere meanwhile: still shown once.
+        let mut layout = before.clone();
+        assert!(layout.toggle(PanelId::Active));
+        layout.root = docked(&layout.root, PanelId::Inspector, Edge::Left);
+        assert!(layout.toggle(PanelId::Active));
+        assert_eq!(layout.root.panels().len(), PanelId::ALL.len());
+        assert_eq!(layout.placement(PanelId::Active), Placement::Main);
+    }
+
+    /// Where hiding a panel merged what it was stacked on into the row around, showing it takes them apart again.
+    #[test]
+    fn a_merged_split_comes_apart_again() {
+        use Direction::{Horizontal, Vertical};
+        let row = split(Horizontal, [(panel(PanelId::Cues), 60.0), (panel(PanelId::Active), 40.0)]);
+        let column = split(Vertical, [(panel(PanelId::Transport), 10.0), (row, 90.0)]);
+        let before = split(Horizontal, [(column, 70.0), (panel(PanelId::Inspector), 30.0)]);
+        let mut layout = Layout { root: before.clone(), ..default_layout(Mode::Edit) };
+        assert!(layout.toggle(PanelId::Transport));
+        assert!(matches!(&layout.root, Node::Split { children, .. } if children.len() == 3), "merged");
+        assert!(layout.toggle(PanelId::Transport));
+        assert_same(&layout.root, &before);
+    }
+
+    #[test]
+    fn a_panel_switched_off_in_a_window_comes_back_in_it() {
+        let mut layout = default_layout(Mode::Edit);
+        assert!(layout.place(PanelId::Active, Placement::Overlay));
+        assert!(layout.window_moved(PanelId::Active, [10.0, 20.0, 300.0, 200.0]));
+        assert!(layout.set_opacity(PanelId::Active, 0.5));
+        let window = layout.window(PanelId::Active).cloned();
+        assert!(layout.toggle(PanelId::Active));
+        assert_eq!(layout.placement(PanelId::Active), Placement::Hidden);
+        layout = stored(&layout);
+        assert!(layout.toggle(PanelId::Active));
+        assert_eq!(layout.window(PanelId::Active).cloned(), window);
+        // From the window to its place in the main window.
+        assert!(layout.place(PanelId::Active, Placement::Main));
+        assert_same(&layout.root, &default_layout(Mode::Edit).root);
     }
 
     fn edit_root() -> Node {

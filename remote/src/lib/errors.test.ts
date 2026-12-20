@@ -86,6 +86,7 @@ const errors: Data<CommandError> = {
   msc_device: {},
   buffer_size: { min: 32, max: 4096 },
   osc_port: {},
+  osc_sender: { entry: 'desk' },
   remote_port: {},
   channels_from_one: {},
   min_channels: {},

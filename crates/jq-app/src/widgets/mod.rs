@@ -27,30 +27,30 @@ mod tooltip;
 mod transport;
 mod typing;
 
-pub use bar::{Part, fill_bar, progress_fill};
+pub use bar::{Part, bottom_edge_fill, fill_bar, progress_fill};
 pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, button_group, clear_outline, clear_outline_content, colour_transition,
     destructive, eased, field_focus_visible, focus_handle, focus_outline, focus_visible, ghost, ghost_with,
-    grouped, icon_button, keyboard_input, link, outline, outline_content, outline_icon, pill, pill_button,
-    pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
+    grouped, icon_button, key_pressed, keyboard_input, link, outline, outline_content, outline_icon, pill,
+    pill_button, pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, close_button, dialog_body,
     dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with, fit_buttons,
 };
 pub use fields::{
-    Choice, NumberEvent, NumberField, NumberSpec, TextField, checkbox, checkbox_with, digits_only, field,
-    folder_input, hint, select, select_or, set_step_run, show_placeholder, step_run, stepping, text_input,
-    with_missing,
+    Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,
+    digits_only, field, folder_input, hint, new_step_run, select, select_or, set_step_run, show_placeholder,
+    step_run, stepping, text_input, time_only, with_missing,
 };
 pub use focus_scroll::{reveal_focus, scroll_scope, track_focus_moves};
 pub use inline_icon::text_with_icon;
 pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 use layer::ring;
 pub use layer::{Layered, layered};
-pub use mark_list::mark_list;
+pub use mark_list::{mark_list, with_mark};
 pub use menu::{
     ContextMenu, Entries as MenuEntries, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu,
 };

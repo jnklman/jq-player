@@ -95,7 +95,7 @@ pub fn osc_fields(
                     let typed = typed.trim().to_owned();
                     set_message(&setter, i, move |message| message.address = typed.clone(), cx)
                 });
-                address.configure("/pb/1/go", true, window, cx);
+                address.configure(SharedString::default(), true, window, cx);
                 address.show(&message.address, rows.locked, window, cx);
             });
             let setter = rows.setter.clone();
@@ -104,7 +104,7 @@ pub fn osc_fields(
                     let parsed = parse_osc_args(&typed);
                     set_message(&setter, i, move |message| message.args = parsed.clone(), cx)
                 });
-                args.configure(t!("osc_fields.args_placeholder"), true, window, cx);
+                args.configure(t!("osc_fields.no_args"), true, window, cx);
                 args.show(&format_osc_args(&message.args), rows.locked, window, cx);
             });
             let setter = rows.setter.clone();

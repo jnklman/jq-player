@@ -3,6 +3,7 @@
 
 pub mod active;
 pub mod board;
+pub mod commands;
 pub mod cues;
 pub mod frame;
 pub mod inspector;
@@ -11,6 +12,7 @@ pub mod stopwatches;
 pub mod transport;
 
 use gpui_kit::{AnyView, App, AppContext, Entity, Window};
+use jq_core::keys::ControlAction;
 
 use crate::i18n::t;
 use crate::store::Store;
@@ -25,11 +27,12 @@ pub enum PanelId {
     Playhead,
     Stopwatches,
     Soundboard,
+    Commands,
 }
 
 impl PanelId {
     /// In the order of the "View" menu.
-    pub const ALL: [PanelId; 7] = [
+    pub const ALL: [PanelId; 8] = [
         PanelId::Transport,
         PanelId::Cues,
         PanelId::Active,
@@ -37,6 +40,7 @@ impl PanelId {
         PanelId::Playhead,
         PanelId::Stopwatches,
         PanelId::Soundboard,
+        PanelId::Commands,
     ];
 
     /// The id in stored layouts; never rename.
@@ -49,6 +53,7 @@ impl PanelId {
             PanelId::Playhead => "playhead",
             PanelId::Stopwatches => "stopwatches",
             PanelId::Soundboard => "soundboard",
+            PanelId::Commands => "commands",
         }
     }
 
@@ -66,6 +71,21 @@ impl PanelId {
             PanelId::Playhead => t!("playhead.title"),
             PanelId::Stopwatches => t!("stopwatches.title"),
             PanelId::Soundboard => t!("board.title"),
+            PanelId::Commands => t!("command.title"),
+        }
+    }
+
+    /// The shortcut action that shows or hides it.
+    pub fn toggle(self) -> ControlAction {
+        match self {
+            PanelId::Transport => ControlAction::ToggleTransport,
+            PanelId::Cues => ControlAction::ToggleCues,
+            PanelId::Active => ControlAction::ToggleActive,
+            PanelId::Inspector => ControlAction::ToggleInspector,
+            PanelId::Playhead => ControlAction::TogglePlayhead,
+            PanelId::Stopwatches => ControlAction::ToggleStopwatches,
+            PanelId::Soundboard => ControlAction::ToggleSoundboard,
+            PanelId::Commands => ControlAction::ToggleCommands,
         }
     }
 
@@ -89,6 +109,7 @@ pub fn view(id: PanelId, store: &Entity<Store>, window: &mut Window, cx: &mut Ap
         PanelId::Playhead => cx.new(|cx| playhead::PlayheadCue::new(store, cx)).into(),
         PanelId::Stopwatches => cx.new(|cx| stopwatches::StopwatchesPanel::new(store, cx)).into(),
         PanelId::Soundboard => cx.new(|cx| board::Soundboard::new(store, window, cx)).into(),
+        PanelId::Commands => cx.new(|cx| commands::CommandLine::new(store, window, cx)).into(),
         PanelId::Inspector => cx.new(|cx| inspector::Inspector::new(store, window, cx)).into(),
     }
 }

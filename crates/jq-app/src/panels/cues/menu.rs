@@ -1,9 +1,12 @@
-//! The cue list's context menu in edit mode: the actions of the type of the one selected cue, adding above or below the
-//! selection, the clipboard, grouping, links, select all, renumber and delete. Every entry goes through
-//! [`crate::commands`], as the toolbar's buttons and the keys do.
+//! The cue list's context menus. In edit mode ([`cue_menu`]): the actions of the type of the one selected
+//! cue, adding above or below the selection, the clipboard, grouping, links, arming and flagging, loading at a time,
+//! the cue's id, select all, renumber and delete. What changes the show goes through [`crate::commands`], as the
+//! toolbar's buttons and the keys do. In show mode ([`show_menu`]): the few entries that change nothing that plays,
+//! for one cue.
 
-use gpui_kit::{App, Context, Entity, Window};
-use jq_show::{Cue, CueKind};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Window};
+use jq_core::CueName;
+use jq_show::{Cue, CueId, CueKind};
 
 use super::entries::{self, ctrl};
 use super::toolbar::{Adds, add_groups, link_entries};
@@ -13,6 +16,7 @@ use crate::cue::is_placeholder;
 use crate::dialogs::DialogKind;
 use crate::dialogs::waveform::can_open;
 use crate::i18n::t;
+use crate::problems::cue_name;
 use crate::store::Store;
 use crate::widgets::{Menu, MenuItem, SubMenu};
 
@@ -69,7 +73,7 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 .on_click(run(|store, cx| commands::paste_over(store, true, cx))),
         )
         .item(
-            entries::duplicate(now.selection.selected.is_some())
+            entries::duplicate(now.selection.selected.is_some(), ctrl("D"))
                 .on_click(run(|store, cx| commands::duplicate(store, false, cx))),
         )
         .item(entries::group(grouping.ungroup, grouping.enabled).on_click(run(commands::toggle_group)));
@@ -81,6 +85,10 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             .disabled(now.selection.selected.is_none() && !can_paste),
         links,
     )
+    .separator()
+    .item(entries::arm(commands::armed(now), now).on_click(run(commands::toggle_armed)))
+    .item(entries::flag(commands::flagged(now), now).on_click(run(commands::toggle_flag)))
+    .separator()
     .item(
         MenuItem::new(t!("cuemenu.to_board"))
             .icon(Icon::SquaresFour)
@@ -98,6 +106,8 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
             },
         )
     })
+    .item(load_at(store, single.as_ref().map(|cue| cue.id), cx))
+    .item(copy_id(single.as_ref().map(|cue| cue.id)))
     .separator()
     .item(
         MenuItem::new(t!("cuemenu.select_all"))
@@ -116,8 +126,94 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     .item(entries::delete(has_selection).on_click(run(|store, cx| commands::remove(store, false, cx))))
 }
 
+/// The menu in show mode, for the cue `pointed` at, or else the selected one, named at its top: the waveform of a sound
+/// cue (its dialog only plays then), loading at a time, the cue's id, and its flag with
+/// the note.
+pub fn show_menu(menu: Menu, store: &Entity<Store>, pointed: Option<CueId>, cx: &App) -> Menu {
+    let now = store.read(cx);
+    let Some(show) = now.show.as_ref() else {
+        return menu;
+    };
+    let cue = pointed.or(now.selection.selected).and_then(|id| show.cue(id));
+    let id = cue.map(|cue| cue.id);
+    let mut menu = menu.accessibility_label(t!("cuelist.title"));
+    if let Some(cue) = cue {
+        menu = menu.label(cue_name(&CueName::of(cue)));
+        if matches!(cue.kind, CueKind::Sound(_)) {
+            menu = menu.item(waveform(t!("cuemenu.show_waveform"), store, cue.id, cx));
+        }
+        if commands::has_targets(&cue.kind) {
+            menu = menu.item(jump_to_target(store, cue.id, cx));
+        }
+    }
+    menu.item(load_at(store, id, cx)).item(copy_id(id)).separator().item(toggle_flag(store, id, cx)).item(
+        MenuItem::new(t!("cuemenu.flag_note")).inset().disabled(id.is_none()).on_click({
+            let store = store.clone();
+            move |_, cx| {
+                if let Some(id) = id {
+                    store.update(cx, |store, cx| commands::note_flag(store, id, cx));
+                }
+            }
+        }),
+    )
+}
+
+/// Flags the cue `id`, or takes its flag off.
+fn toggle_flag(store: &Entity<Store>, id: Option<CueId>, cx: &App) -> MenuItem {
+    let now = store.read(cx);
+    let cue = id.and_then(|id| now.show.as_ref()?.cue(id));
+    let store = store.clone();
+    entries::flag(cue.map(|cue| cue.flag.is_some()), now).on_click(move |_, cx| {
+        store.update(cx, |store, cx| commands::toggle_flag_of(store, id.as_slice(), cx))
+    })
+}
+
+/// Opens the waveform of the sound cue `id`.
+fn waveform(label: String, store: &Entity<Store>, id: CueId, cx: &App) -> MenuItem {
+    let can = can_open(store.read(cx), id);
+    let store = store.clone();
+    MenuItem::new(label)
+        .icon(Icon::Waveform)
+        .disabled(!can)
+        .on_click(move |_, cx| store.update(cx, |store, cx| store.open_dialog(DialogKind::Waveform(id), cx)))
+}
+
+/// Selects what the cue `id` acts on or goes to.
+fn jump_to_target(store: &Entity<Store>, id: CueId, cx: &App) -> MenuItem {
+    let now = store.read(cx);
+    let can = now.show.as_ref().is_some_and(|show| !commands::targets_of(show, id).is_empty());
+    let store = store.clone();
+    entries::jump_to_target(can, now)
+        .on_click(move |_, cx| store.update(cx, |store, cx| commands::jump_to_target(store, id, cx)))
+}
+
+/// Asks for a time to load `cue` at: a cue of the main list, not one inside a group (the runner refuses a running one
+/// with a notice).
+fn load_at(store: &Entity<Store>, cue: Option<CueId>, cx: &App) -> MenuItem {
+    let show = store.read(cx).show.as_ref();
+    let id = cue.filter(|id| show.is_some_and(|show| show.position(*id).is_some()));
+    let store = store.clone();
+    MenuItem::new(t!("cuemenu.load_at")).icon(Icon::ClockCountdown).disabled(id.is_none()).on_click(
+        move |_, cx| {
+            if let Some(id) = id {
+                store.update(cx, |store, cx| store.open_dialog(DialogKind::LoadAt(id), cx));
+            }
+        },
+    )
+}
+
+/// Copies the id of `cue` for OSC (`/cue_id/{id}/…`): it stays when the cue is renumbered.
+fn copy_id(cue: Option<CueId>) -> MenuItem {
+    MenuItem::new(t!("cuemenu.copy_id")).icon(Icon::Copy).disabled(cue.is_none()).on_click(move |_, cx| {
+        if let Some(id) = cue {
+            cx.write_to_clipboard(ClipboardItem::new_string(id.0.to_string()));
+        }
+    })
+}
+
 /// The entries for the type of the one selected cue, then a separator: edit a soundboard button's own group, add items
-/// to a playlist, a sound cue's waveform and file. Other types have none (a group of the list opens by its caret).
+/// to a playlist, a sound cue's waveform and file, what a cue acts on or goes to. Other types have none (a group of the
+/// list opens by its caret).
 pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Menu {
     let id = cue.id;
     let store = store.clone();
@@ -136,21 +232,13 @@ pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Me
             .item(
                 MenuItem::new(t!("cuemenu.add_item"))
                     .icon(Icon::Plus)
-                    .on_click(move |window, cx| commands::add_to_playlist(&store, id, window, cx)),
+                    .on_click(move |window, cx| commands::add_to_playlist(&store, id, None, window, cx)),
             )
             .separator(),
         CueKind::Sound(_) => {
             let label =
                 if is_placeholder(&cue) { t!("cuemenu.choose_file") } else { t!("cuemenu.replace_file") };
-            let waveform = {
-                let store = store.clone();
-                MenuItem::new(t!("cuemenu.edit_waveform"))
-                    .icon(Icon::Waveform)
-                    .disabled(!can_open(store.read(cx), id))
-                    .on_click(move |_, cx| {
-                        store.update(cx, |store, cx| store.open_dialog(DialogKind::Waveform(id), cx))
-                    })
-            };
+            let waveform = waveform(t!("cuemenu.edit_waveform"), &store, id, cx);
             menu.item(waveform)
                 .item(
                     MenuItem::new(label)
@@ -159,6 +247,7 @@ pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Me
                 )
                 .separator()
         }
+        kind if commands::has_targets(kind) => menu.item(jump_to_target(&store, id, cx)).separator(),
         _ => menu,
     }
 }

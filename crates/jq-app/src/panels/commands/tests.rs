@@ -1,0 +1,413 @@
+use std::sync::mpsc::Receiver;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{TestAppContext, WindowHandle};
+use jq_backend::channel::Backend;
+use jq_backend::session::EditOp;
+use jq_core::command::{Done, Field, keys};
+use jq_show::{CueKind, SoundCue, WaitCue};
+
+use super::*;
+use crate::i18n::translate;
+use crate::model::View;
+
+fn cue(number: &str, title: &str, kind: CueKind) -> Cue {
+    Cue { number: number.into(), title: title.into(), ..Cue::new(kind) }
+}
+
+/// The panel over a show in edit mode with the sound cue 1 "Rain" at −8 dB and the wait cue 2 "Break".
+fn panel(cx: &mut TestAppContext) -> (WindowHandle<CommandLine>, Entity<Store>, Receiver<Request>) {
+    crate::theme::init_test(cx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut view = View::default();
+    let sound = SoundCue { volume_db: -8.0, ..SoundCue::new("a.wav") };
+    view.show.cues = vec![
+        cue("1", "Rain", CueKind::Sound(sound)),
+        cue("2", "Break", CueKind::Wait(WaitCue { duration: 1.0 })),
+    ];
+    let store = cx.new(|_| {
+        let mut store = Store::new(Backend::new(tx), Some(ShowModel::new(view)));
+        store.focus_commands = true;
+        store
+    });
+    let window = cx.add_window({
+        let store = store.clone();
+        |window, cx| CommandLine::new(store, window, cx)
+    });
+    cx.update(crate::keys::bind_overlay_keys);
+    (window, store, rx)
+}
+
+/// Types `text` and then presses `keys`; returns the line and the status after it.
+/// Does not run the tasks: one that waits for an answer would block the test before [`answer`] gives it.
+fn press(
+    window: WindowHandle<CommandLine>,
+    text: &str,
+    keys: &[&str],
+    cx: &mut TestAppContext,
+) -> (String, (String, bool)) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        if !text.is_empty() {
+            window.input(text, cx);
+        }
+        for key in keys {
+            window.press(key, cx);
+        }
+        window.render_frame(cx);
+    })
+    .unwrap();
+    window
+        .update(cx, |line, _, cx| {
+            let completion = line.completion(cx);
+            (line.input.read(cx).value().to_string(), line.status(&completion, cx))
+        })
+        .unwrap()
+}
+
+/// Answers the command that was sent as the show thread does it for a show like `store`'s.
+fn answer(store: &Entity<Store>, requests: &Receiver<Request>, cx: &mut TestAppContext) {
+    let Ok(Request::Command(command, _, reply)) = requests.try_recv() else { panic!("a command") };
+    let plan = store.read_with(cx, |store, _| with_scene(store, |_, _, scene| command.check(scene)).unwrap());
+    reply.send(Ok(plan.map(|plan| Done { plan, ..Done::default() }))).unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_line_says_what_it_does_is_sent_and_logged(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    let (_, (status, wrong)) = press(window, "cue 1 set volume 5", &[], cx);
+    assert!(!wrong);
+    for part in ["1", "Rain", "\u{2212}8.0\u{a0}dB", "+5.0\u{a0}dB"] {
+        assert!(status.contains(part), "{status}");
+    }
+    let (line, _) = press(window, "", &["enter", "enter"], cx);
+    assert_eq!(line, "cue 1 set volume 5", "until it is done");
+    answer(&store, &requests, cx);
+    assert!(requests.try_recv().is_err(), "once");
+    assert_eq!(press(window, "", &[], cx).0, "");
+    store.read_with(cx, |store, _| {
+        let [entry] = &store.commands[..] else { panic!("one line") };
+        assert_eq!(entry.line, "cue 1 set volume 5");
+        let text = text::entry_text(entry, store.show.as_ref().unwrap());
+        assert_eq!(text, status, "the same once it is done");
+    });
+    cx.update_window(window.into(), |_, window, _| {
+        assert!(window.try_find(("command-done", 0usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_refused_line_stays_with_the_wrong_word_selected(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    assert!(!press(window, "cue 1 set vol", &[], cx).1.1, "it can still be completed");
+    let (line, (status, wrong)) = press(window, "xme 5", &["enter"], cx);
+    assert_eq!(line, "cue 1 set volxme 5");
+    assert!(wrong && status.contains("volume"), "{status}");
+    assert!(requests.try_recv().is_err());
+    let selected = window.update(cx, |line, _, cx| line.input.read(cx).selected_range()).unwrap();
+    assert_eq!(selected, 10..16);
+    let (line, _) = press(window, "pan", &[], cx);
+    assert_eq!(line, "cue 1 set pan 5", "typed over");
+    // What only the show thread refuses.
+    window.update(cx, |line, window, cx| line.set("cue 1 stop".into(), window, cx)).unwrap();
+    press(window, "", &["enter"], cx);
+    answer(&store, &requests, cx);
+    let (line, (_, wrong)) = press(window, "", &[], cx);
+    assert!(wrong && line == "cue 1 stop");
+}
+
+#[gpui_kit::test]
+fn suggestions_are_taken_with_tab_and_the_arrows(cx: &mut TestAppContext) {
+    let (window, _store, requests) = panel(cx);
+    assert_eq!(press(window, "cu", &["tab"], cx).0, "cue ");
+    assert_eq!(press(window, "rain", &["tab"], cx).0, "cue 1 ", "a cue by its title");
+    assert_eq!(press(window, "se", &["tab"], cx).0, "cue 1 set ");
+    assert_eq!(press(window, "vol", &["tab"], cx).0, "cue 1 set volume ");
+    // Enter takes only one that is marked.
+    assert_eq!(press(window, "", &["down", "enter"], cx).0, "cue 1 set volume by ");
+    assert!(requests.try_recv().is_err());
+    press(window, "-3", &["enter"], cx);
+    assert!(matches!(requests.try_recv(), Ok(Request::Command(..))));
+}
+
+/// Enter puts the likeliest correction of a wrong line into the field and does nothing else; the others can be marked.
+#[gpui_kit::test]
+fn a_wrong_line_is_corrected_but_not_done(cx: &mut TestAppContext) {
+    let (window, _store, requests) = panel(cx);
+    let (_, (status, _)) = press(window, "stop", &[], cx);
+    assert!(status.contains("cue 12 stop"), "{status}");
+    assert_eq!(press(window, "", &["enter"], cx).0, "stop-all");
+    assert!(requests.try_recv().is_err(), "only offered");
+    press(window, "", &["enter"], cx);
+    assert!(matches!(requests.try_recv(), Ok(Request::Command(..))), "now it is meant");
+    for (line, keys, after) in [
+        ("stop", &["down", "down", "enter"][..], "selected stop"),
+        ("cue 1 set title Heavy rain", &["tab"], "cue 1 set title \"Heavy rain\""),
+        ("cue 1 volume -6", &["enter"], "cue 1 set volume -6"),
+    ] {
+        window.update(cx, |panel, window, cx| panel.set(line.into(), window, cx)).unwrap();
+        assert_eq!(press(window, "", keys, cx).0, after, "{line}");
+        assert!(requests.try_recv().is_err(), "{line}");
+    }
+}
+
+/// What a property is now is there as soon as it is typed.
+#[gpui_kit::test]
+fn the_present_value_is_shown(cx: &mut TestAppContext) {
+    let (window, store, _requests) = panel(cx);
+    let (_, (status, wrong)) = press(window, "cue 1 set volume", &[], cx);
+    assert!(!wrong && status.contains("Rain") && status.contains("\u{2212}8.0\u{a0}dB"), "{status}");
+    store.update(cx, commands::select_every_cue);
+    window.update(cx, |panel, window, cx| panel.set("set pre-wait ".into(), window, cx)).unwrap();
+    let (_, (status, _)) = press(window, "", &[], cx);
+    assert!(status.contains("cues 1, 2") && status.contains("0\u{a0}s"), "{status}");
+}
+
+/// Cues a property is not for are named with it.
+#[gpui_kit::test]
+fn what_is_left_out_is_named(cx: &mut TestAppContext) {
+    let (window, _store, _requests) = panel(cx);
+    let (_, (status, wrong)) = press(window, "cue 1 + 2 set pre-wait 2 and volume by -3", &[], cx);
+    let out = translate("command.left_out_of", &[("name", &"Level"), ("cues", &"cue 2 “Break”")]);
+    assert!(!wrong && status.ends_with(&out), "{status}");
+    assert!(status.starts_with("cues 1, 2: "), "{status}");
+}
+
+#[gpui_kit::test]
+fn earlier_lines_come_back(cx: &mut TestAppContext) {
+    let (window, store, _requests) = panel(cx);
+    store.update(cx, |store, _| {
+        store.commands = ["go", "stop-all", "stop-all"]
+            .map(|line| Entry { line: line.into(), done: Done::default(), before: Before::default() })
+            .into();
+    });
+    assert_eq!(press(window, "", &["up"], cx).0, "stop-all");
+    assert_eq!(press(window, "", &["up"], cx).0, "go", "the same line only once");
+    assert_eq!(press(window, "", &["up"], cx).0, "go");
+    assert_eq!(press(window, "", &["down"], cx).0, "stop-all");
+    assert_eq!(press(window, "", &["down", "down"], cx).0, "");
+}
+
+/// What was changed is still named in the log when it is another, or gone.
+#[gpui_kit::test]
+fn the_log_names_what_was_there(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    let (_, (status, _)) = press(window, "cue 1 set title \"Heavy rain\"", &["enter"], cx);
+    assert!(status.contains("Rain") && status.contains("Heavy rain"), "{status}");
+    answer(&store, &requests, cx);
+    press(window, "cue 1 delete", &["enter"], cx);
+    answer(&store, &requests, cx);
+    store.update(cx, |store, _| {
+        let mut view = View::default();
+        view.show.cues = Vec::new();
+        store.show = Some(ShowModel::new(view));
+    });
+    store.read_with(cx, |store, _| {
+        let show = store.show.as_ref().unwrap();
+        let texts: Vec<String> = store.commands.iter().map(|entry| text::entry_text(entry, show)).collect();
+        assert!(texts[0].contains("Rain") && texts[0].contains("Heavy rain"), "{texts:?}");
+        assert!(texts[1].contains("Rain"), "{texts:?}");
+    });
+}
+
+/// A suggestion takes the place of the whole word the cursor is in, and the line stays readable.
+#[gpui_kit::test]
+fn a_word_inside_the_line_is_replaced(cx: &mut TestAppContext) {
+    let (window, _store, _requests) = panel(cx);
+    for (line, cursor, after) in [
+        ("cue 1 set volume -6", 12, "cue 1 set volume -6"),
+        ("cue 1 fa over 3", 8, "cue 1 fade over 3"),
+        ("cue 1 set volu", 14, "cue 1 set volume "),
+    ] {
+        window
+            .update(cx, |panel, window, cx| {
+                panel.set(line.into(), window, cx);
+                panel.input.update(cx, |input, cx| input.set_selected_range(cursor..cursor, cx));
+            })
+            .unwrap();
+        assert_eq!(press(window, "", &["tab"], cx).0, after);
+    }
+    assert_eq!((rest_of_word("\"ac", "t 1\" start"), rest_of_word("\"Act\"", " x")), (4, 0));
+    assert_eq!(rest_of_word("'ac", "t 1' start"), 4);
+    assert_eq!((rest_of_word("", "volume"), rest_of_word("vo", "lume")), (0, 4));
+}
+
+/// Tab completes: with nothing to complete the field keeps the focus, unless it is empty.
+#[gpui_kit::test]
+fn tab_stays_in_a_line(cx: &mut TestAppContext) {
+    let (window, _store, _requests) = panel(cx);
+    let (line, _) = press(window, "cue 1 set volume 5", &["tab"], cx);
+    assert_eq!(line, "cue 1 set volume 5");
+    assert_eq!(press(window, "5", &[], cx).0, "cue 1 set volume 55", "still typing in it");
+}
+
+/// Another line can be sent while one is on its way, and what came of the first is not lost.
+#[gpui_kit::test]
+fn a_line_under_way_holds_nothing_up(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    press(window, "cue 1 stop", &["enter", "enter"], cx);
+    window.update(cx, |panel, window, cx| panel.set("stop-all".into(), window, cx)).unwrap();
+    press(window, "", &["enter"], cx);
+    let sent: Vec<Request> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 2, "each once");
+    let mut sent = sent.into_iter();
+    let Some(Request::Command(_, _, first)) = sent.next() else { panic!("a command") };
+    first.send(Ok(Err(Problem::NoLevel))).unwrap();
+    drop(sent);
+    cx.run_until_parked();
+    let (line, (_, wrong)) = press(window, "", &[], cx);
+    assert!(line == "stop-all" && !wrong, "the refusal is not about this line");
+    store.read_with(cx, |store, _| assert_eq!(store.notices.shown().len(), 1));
+}
+
+/// Copies are selected once they are shown, as after the keys.
+#[gpui_kit::test]
+fn copies_are_selected(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    press(window, "cue 1 duplicate", &["enter"], cx);
+    let Ok(Request::Command(.., reply)) = requests.try_recv() else { panic!("a command") };
+    let second = store.read_with(cx, |store, _| store.show.as_ref().unwrap().view.show.cues[1].id);
+    reply.send(Ok(Ok(Done { added: vec![second], ..Done::default() }))).unwrap();
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| assert_eq!(store.selected(), [second]));
+}
+
+/// `show save` goes the way of the save button, which says when it is done: the line is free at once.
+#[gpui_kit::test]
+fn save_holds_nothing_up(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    press(window, "show save", &["enter"], cx);
+    store.read_with(cx, |store, _| assert_eq!(store.commands.len(), 1));
+    assert_eq!(press(window, "stop-all", &["enter"], cx).0, "stop-all");
+    assert!(matches!(requests.try_recv(), Ok(Request::Command(..))), "sent at once");
+}
+
+/// `clear` leaves no line, itself included, and none to bring back.
+#[gpui_kit::test]
+fn clear_empties_the_list(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    press(window, "cue 1 select", &["enter"], cx);
+    store.read_with(cx, |store, _| assert_eq!(store.commands.len(), 1));
+    assert_eq!(press(window, "clear", &["enter"], cx).0, "");
+    store.read_with(cx, |store, _| assert!(store.commands.is_empty()));
+    assert_eq!(press(window, "", &["up"], cx).0, "");
+    assert!(requests.try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn help_is_shown_without_the_show_thread(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    assert_eq!(press(window, "help volume", &["enter"], cx).0, "");
+    assert!(requests.try_recv().is_err());
+    store.read_with(cx, |store, _| assert_eq!(store.commands.len(), 1));
+    let rows = text::help_rows(Some("volume"));
+    assert!(rows.iter().any(|(typed, _)| typed == "set volume <dB>"), "{rows:?}");
+    let moving = text::help_rows(Some("move"));
+    assert!(
+        moving.iter().any(|(typed, _)| typed == "[cue <cue>] move after|before [cue <cue>]"),
+        "{moving:?}"
+    );
+    press(window, "help", &["enter"], cx);
+}
+
+/// A setting says what it was and what it will be, in the words of the inspector.
+#[gpui_kit::test]
+fn settings_say_from_what_to_what(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    let cases: [(&str, &[&str]); 8] = [
+        ("cue 1 set second-trigger pause", &["Rain", &translate("second_trigger.pause", &[])]),
+        ("cue 1 set follow start by 2.5", &["Rain", "2.5\u{a0}s after the start"]),
+        ("cue 1 set pan -10 and fade-in 2", &["Rain", "L\u{a0}10\u{a0}%", "2\u{a0}s"]),
+        ("cue 2 set duration by 1", &["Break", "1\u{a0}s", "2\u{a0}s"]),
+        ("cue 1 set loop forever", &["Rain", &translate("command.choice.forever", &[])]),
+        ("cue 1 set volume -8", &["Rain", "is \u{2212}8.0\u{a0}dB already"]),
+        ("cue 1 + 2 set pre-wait by 3", &["cues 1, 2", "0\u{a0}s → 3\u{a0}s"]),
+        ("cue 1 set color #336699", &["Rain", "#336699"]),
+    ];
+    for (line, parts) in cases {
+        window.update(cx, |panel, window, cx| panel.set(line.into(), window, cx)).unwrap();
+        let (_, (status, wrong)) = press(window, "", &[], cx);
+        assert!(!wrong, "{line}: {status}");
+        for part in parts {
+            assert!(status.contains(part), "{line}: {status}");
+        }
+    }
+    press(window, "", &["enter"], cx);
+    answer(&store, &requests, cx);
+    store.read_with(cx, |store, _| {
+        let text = text::entry_text(&store.commands[0], store.show.as_ref().unwrap());
+        assert!(text.contains("#336699"), "{text}");
+    });
+}
+
+/// What only the UI can do is done at once and logged, without the show thread.
+#[gpui_kit::test]
+fn the_ui_does_its_own_commands(cx: &mut TestAppContext) {
+    let (window, store, requests) = panel(cx);
+    assert_eq!(press(window, "cue 2 select", &["enter"], cx).0, "");
+    let second = store.read_with(cx, |store, _| store.show.as_ref().unwrap().view.show.cues[1].id);
+    store.read_with(cx, |store, _| assert_eq!(store.selected(), [second]));
+    press(window, "cue 1 select", &["enter"], cx);
+    let first = store.read_with(cx, |store, _| store.show.as_ref().unwrap().view.show.cues[0].id);
+    store.read_with(cx, |store, _| assert_eq!(store.selected(), [first]));
+    press(window, "cue * select", &["enter"], cx);
+    store.read_with(cx, |store, _| assert_eq!(store.selected().len(), 2));
+    press(window, "cue 2 deselect", &["enter"], cx);
+    store.read_with(cx, |store, _| assert_eq!(store.selected(), [first]));
+    press(window, "cue * deselect", &["enter"], cx);
+    store.read_with(cx, |store, _| assert!(store.selected().is_empty()));
+    assert!(requests.try_recv().is_err());
+    press(window, "insert wait before cue 2", &["enter"], cx);
+    let Ok(Request::Edit(op, ..)) = requests.try_recv() else { panic!("the edit the menu sends") };
+    assert!(matches!(*op, EditOp::AddWait { index: Some(1), group: None }), "{op:?}");
+    store.read_with(cx, |store, _| {
+        let text = text::entry_text(store.commands.last().unwrap(), store.show.as_ref().unwrap());
+        assert!(text.contains("Break"), "{text}");
+    });
+    store.read_with(cx, |store, _| assert_eq!(store.commands.len(), 6));
+}
+
+/// `open` and `close` leave a panel that is as they say alone.
+#[gpui_kit::test]
+fn panels_open_and_close(cx: &mut TestAppContext) {
+    let (window, store, _requests) = panel(cx);
+    let shown = |cx: &mut TestAppContext| {
+        store.read_with(cx, |store, _| {
+            store.layout.placement(PanelId::Stopwatches) != crate::layout::Placement::Hidden
+        })
+    };
+    for (verb, after) in [
+        ("open", true),
+        ("open", true),
+        ("close", false),
+        ("close", false),
+        ("toggle", true),
+        ("toggle", false),
+    ] {
+        press(window, &format!("panel stopwatches {verb}"), &["enter"], cx);
+        assert_eq!(shown(cx), after, "{verb}");
+    }
+}
+
+/// Every word that is suggested says what it does, and every property has a name.
+#[test]
+fn every_command_is_explained() {
+    for field in Field::all() {
+        let key = format!("command.field.{}", field.name().replace('-', "_"));
+        assert_ne!(translate(&key, &[]), key);
+    }
+    for key in keys() {
+        let key = format!("command.about.{key}");
+        assert_ne!(translate(&key, &[]), key);
+    }
+}
+
+#[gpui_kit::test]
+fn the_panel_follows_the_language(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    crate::i18n::testing::follows_the_language(cx, |window, cx| CommandLine::new(store.clone(), window, cx));
+}

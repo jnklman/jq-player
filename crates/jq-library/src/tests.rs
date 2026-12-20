@@ -221,6 +221,13 @@ fn a_library_needs_the_lowest_version_that_holds_it() {
         json!({ "type": "wait", "duration": 1.0, "others": { "effect": "fade_stop", "scope": "board" } });
     assert_eq!(needed(board.clone()), 3);
     assert_eq!(needed(json!({ "type": "group", "cues": [after, board] })), 3);
+    assert_eq!(
+        needed(json!({ "type": "volume", "targets": "all", "action": "fade_to", "volume_db": -3 })),
+        1
+    );
+    let louder = json!({ "type": "volume", "targets": "all", "action": "fade_by", "volume_db": 3 });
+    assert_eq!(needed(louder), 4);
+    assert_eq!(needed(json!({ "type": "pan", "targets": "all", "pan": 0.1, "relative": true })), 4);
 }
 
 #[test]

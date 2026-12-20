@@ -13,7 +13,7 @@ use crate::model::ShowModel;
 use crate::options::others_choices;
 use crate::store::Store;
 use crate::theme::space;
-use crate::widgets::{Choice, NumberSpec, Toggle, hint, select_or};
+use crate::widgets::{Choice, NumberSpec, Toggle, select_or};
 
 /// The choice of a cue: the show's default, or an effect of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,12 +74,8 @@ pub fn others_group(
             setter.set(patch(move |cue| cue.others = others_after(cue, next, show_others)), false, cx)
         },
     );
-    let mut group = FieldGroup::new(t!("others_group.on_start")).row(
-        FieldRow::new(t!("others_group.other_cues"))
-            .own(true)
-            .child(select)
-            .child(hint(t!("others_group.hint"))),
-    );
+    let mut group = FieldGroup::new(t!("others_group.on_start"))
+        .row(FieldRow::new(t!("others_group.other_cues")).own(true).child(select));
     let Some(others) =
         edit.single().and_then(|cue| cue.others).filter(|others| others.effect != OthersAction::None)
     else {

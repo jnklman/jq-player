@@ -116,7 +116,7 @@ impl ButtonLink {
 }
 
 /// What a button without a cue does when it is pressed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardAction {
     Go,
@@ -125,8 +125,16 @@ pub enum BoardAction {
     TogglePauseAll,
     StopAll,
     Panic,
+    /// Takes back the last GO (show file version 4).
+    Oops,
+    /// Stops everything and puts the playhead on the first cue (show file version 4).
+    ResetShow,
     PlayheadNext,
     PlayheadPrev,
+    /// The playhead by scenes, and to the first cue that runs (show file version 4).
+    SceneNext,
+    ScenePrev,
+    PlayheadToRunning,
     /// Fades out what the buttons play of their own.
     FadeBoard,
     StopBoard,
@@ -134,23 +142,63 @@ pub enum BoardAction {
     PagePrev,
     /// Opens this page; it does nothing once that is deleted.
     OpenPage(PageId),
+    /// Loads a cue of the list as if its GO had been `secs` ago, held paused until its next GO, or with `start`
+    /// plays it from there at once: a start point for a rehearsal (show file version 4). It does nothing once the cue
+    /// is deleted.
+    LoadAt {
+        cue: CueId,
+        secs: f64,
+        #[serde(default, skip_serializing_if = "omit_in_file")]
+        start: bool,
+    },
 }
 
 impl BoardAction {
     /// Every action but opening a certain page, in the order they are offered.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 16] = [
         Self::Go,
+        Self::Oops,
         Self::FadeAll,
         Self::TogglePauseAll,
         Self::StopAll,
         Self::Panic,
+        Self::ResetShow,
         Self::PlayheadNext,
         Self::PlayheadPrev,
+        Self::SceneNext,
+        Self::ScenePrev,
+        Self::PlayheadToRunning,
         Self::FadeBoard,
         Self::StopBoard,
         Self::PageNext,
         Self::PagePrev,
     ];
+
+    /// Came with show file version 4: a program before refuses the show.
+    pub fn since_version_4(self) -> bool {
+        matches!(
+            self,
+            Self::Oops
+                | Self::ResetShow
+                | Self::SceneNext
+                | Self::ScenePrev
+                | Self::PlayheadToRunning
+                | Self::LoadAt { .. }
+        )
+    }
+
+    /// A load of `cue` at `secs` (not before its GO; an invalid time is 0), played at once if `start`.
+    pub fn load_at(cue: CueId, secs: f64, start: bool) -> Self {
+        Self::LoadAt { cue, secs: if secs.is_finite() { secs.max(0.0) } else { 0.0 }, start }
+    }
+
+    /// The cue it loads, if it does.
+    pub fn loaded_cue(self) -> Option<CueId> {
+        match self {
+            Self::LoadAt { cue, .. } => Some(cue),
+            _ => None,
+        }
+    }
 }
 
 /// A button that does a [`BoardAction`].

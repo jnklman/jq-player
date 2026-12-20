@@ -340,7 +340,13 @@ impl Toolbar {
                 .into_any_element(),
             paste_more.into_any_element(),
             grouped(
-                square("duplicate", Icon::RowsPlusBottom, t!("group.duplicate"), None, has_selected),
+                square(
+                    "duplicate",
+                    Icon::RowsPlusBottom,
+                    t!("group.duplicate"),
+                    Some(ctrl("D")),
+                    has_selected,
+                ),
                 4,
                 6,
             )

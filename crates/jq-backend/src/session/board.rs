@@ -131,9 +131,11 @@ impl Session {
                 self.set_content(button, ButtonContent::Link(link))?;
             }
             BoardOp::AddAction { page, cell, action } => {
+                let action = valid_time(action);
                 self.put_buttons(Place { page, cell }, vec![BoardButton::action(cell, action)], |_| {})?;
             }
             BoardOp::SetAction { button, mut action } => {
+                action.action = valid_time(action.action);
                 check_trigger(&self.settings, &mut action.hotkey, action.midi_trigger)?;
                 action.label = action.label.filter(|label| !label.trim().is_empty());
                 self.set_content(button, ButtonContent::Action(action))?;
@@ -357,6 +359,14 @@ impl Session {
             }
         });
         Ok(())
+    }
+}
+
+/// A load at a time no earlier than the GO (an invalid time is 0); other actions as they are.
+fn valid_time(action: BoardAction) -> BoardAction {
+    match action {
+        BoardAction::LoadAt { cue, secs, start } => BoardAction::load_at(cue, secs, start),
+        other => other,
     }
 }
 

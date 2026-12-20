@@ -7,7 +7,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::buffer::AudioBuffer;
 use crate::pool::StretchUnit;
-use crate::ramp::Curve;
+use crate::ramp::{Curve, Ramp};
 use crate::resample::kernel_table;
 use crate::stream::{NO_POSITION, StreamData};
 use crate::voice::{Context, LoopExit, LoopPass, LoopRegion, Voice, VoiceId, VoiceParams};
@@ -124,6 +124,17 @@ pub enum Command {
     Resume {
         id: VoiceId,
         frames: u32,
+    },
+    /// Puts the fade envelope where `ramp` is (a fade part-way through goes
+    /// on from there, on its own curve); with `stop` the voice ends once it
+    /// is done, as after [`Command::Ramp`] to a stop. `end_fade_from`: the
+    /// ramp is the voice's end fade, begun at that level (a seek back before
+    /// it brings that level back).
+    SetEnvelope {
+        id: VoiceId,
+        ramp: Ramp,
+        stop: bool,
+        end_fade_from: Option<f32>,
     },
     /// Holds a running fade or pan move where it is (`held`), or lets it
     /// go on; the voice plays on. A new fade (pan move) releases it.
@@ -369,6 +380,17 @@ impl Controller {
         self.send(Command::Ramp { id, gain, frames, curve, stop })
     }
 
+    /// See [`Command::SetEnvelope`].
+    pub fn set_envelope(
+        &mut self,
+        id: VoiceId,
+        ramp: Ramp,
+        stop: bool,
+        end_fade_from: Option<f32>,
+    ) -> Result<(), EngineError> {
+        self.send(Command::SetEnvelope { id, ramp, stop, end_fade_from })
+    }
+
     pub fn fade_out(&mut self, id: VoiceId, d: Duration, curve: Curve) -> Result<(), EngineError> {
         self.ramp(id, 0.0, d, curve, true)
     }
@@ -520,7 +542,9 @@ impl Controller {
         self.commands.push(cmd).map_err(|_| EngineError::QueueFull)
     }
 
-    fn validate(&self, p: &VoiceParams) -> Result<(), EngineError> {
+    /// The error [`Controller::play`] refuses `p` with, if any (a fast-forward that only reckons where voices would
+    /// be refuses what the engine would).
+    pub fn validate(&self, p: &VoiceParams) -> Result<(), EngineError> {
         let (buffer, engine) = (p.buffer.sample_rate(), self.config.sample_rate);
         if buffer != engine {
             return Err(EngineError::SampleRateMismatch { buffer, engine });
@@ -694,6 +718,11 @@ impl Mixer {
             Command::Ramp { id, gain, frames, curve, stop } => {
                 if let Some(v) = self.voice(id) {
                     v.ramp(gain, frames, curve, stop);
+                }
+            }
+            Command::SetEnvelope { id, ramp, stop, end_fade_from } => {
+                if let Some(v) = self.voice(id) {
+                    v.set_envelope(ramp, stop, end_fade_from);
                 }
             }
             Command::Stop(id) => {

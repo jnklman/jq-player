@@ -4,7 +4,9 @@
 
 use serde::Serialize;
 
-use crate::model::{AdvanceAt, Cue, CueKind, RATE_MAX, RATE_MIN, SecondTrigger, Show, TRANSPOSE_MAX};
+use crate::model::{
+    AdvanceAt, Cue, CueKind, RATE_MAX, RATE_MIN, RATE_STEP_MAX, SecondTrigger, Show, TRANSPOSE_MAX,
+};
 
 /// A time field a hand-edited show file can hold a negative value in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -91,7 +93,16 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
         CueKind::Rate(r) => {
             negative(r.duration, TimeField::Duration);
-            speed_issues(r.rate.unwrap_or(100.0), r.transpose.unwrap_or(0.0), None, &mut issues);
+            let (rate, transpose) = (r.rate, r.transpose.unwrap_or(0.0));
+            if r.relative {
+                let max = RATE_STEP_MAX;
+                if rate.is_some_and(|step| !(-max..=max).contains(&step)) {
+                    issues.push(ValueIssue::RateRange { item: None, min: -max, max });
+                }
+                speed_issues(100.0, transpose, None, &mut issues);
+            } else {
+                speed_issues(rate.unwrap_or(100.0), transpose, None, &mut issues);
+            }
             None
         }
         CueKind::Volume(f) => {
@@ -238,6 +249,19 @@ mod tests {
                 (r.duration, r.rate, r.transpose) = (-1.0, Some(200.0), Some(20.0));
             }),
             [negative(TimeField::Duration), RATE, TRANSPOSE]
+        );
+        assert!(
+            control(ControlKind::Rate, |k| if let CueKind::Rate(r) = k {
+                (r.relative, r.rate) = (true, Some(-5.0));
+            })
+            .is_empty(),
+            "a step"
+        );
+        assert_eq!(
+            control(ControlKind::Rate, |k| if let CueKind::Rate(r) = k {
+                (r.relative, r.rate) = (true, Some(120.0));
+            }),
+            [RateRange { item: None, min: -RATE_STEP_MAX, max: RATE_STEP_MAX }]
         );
         assert_eq!(
             control(ControlKind::Volume, |k| if let CueKind::Volume(v) = k {

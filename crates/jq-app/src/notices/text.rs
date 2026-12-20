@@ -24,6 +24,12 @@ pub fn notice_text(notice: &Notice) -> String {
         N::TooManyStretchers { cue } => t!("notice.too_many_stretchers", cue = cue_name(cue)),
         N::TooManyVoices => t!("notice.too_many_voices"),
         N::AlreadyRunning { cue } => t!("notice.already_running", cue = cue_name(cue)),
+        N::Disarmed { cue } => t!("notice.disarmed", cue = cue_name(cue)),
+        N::LoadRefused { cue, why } => match why {
+            jq_core::LoadRefusal::Running => t!("notice.load_refused_running", cue = cue_name(cue)),
+            jq_core::LoadRefusal::NotInList => t!("notice.load_refused_not_in_list", cue = cue_name(cue)),
+            jq_core::LoadRefusal::Endless => t!("notice.load_refused_endless", cue = cue_name(cue)),
+        },
         N::Placeholder { cue } => t!("notice.placeholder", cue = cue_name(cue)),
         N::NoStopwatchChosen { cue } => t!("notice.no_stopwatch_chosen", cue = cue_name(cue)),
         N::StopwatchMissing { cue } => t!("notice.stopwatch_missing", cue = cue_name(cue)),
@@ -45,6 +51,7 @@ pub fn notice_text(notice: &Notice) -> String {
             let what = match ignores {
                 FadingIgnores::Reset => t!("notice.ignores.reset"),
                 FadingIgnores::FadeToLevel => t!("notice.ignores.fade_to_level"),
+                FadingIgnores::FadeByStep => t!("notice.ignores.fade_by_step"),
             };
             t!("notice.fading_no_effect", cue = cue_name(cue), what = what)
         }
@@ -164,12 +171,12 @@ pub fn notice_key(notice: &Notice) -> String {
             return format!("file:{file}");
         }
         N::OutputChannels { output, .. } => return format!("output_channels:{output:?}"),
+        N::OscListenFailed { port, .. } => return format!("osc_listen_failed:{port}"),
         N::AudioUnavailable { .. } => "audio_unavailable",
         N::PreviewUnavailable { .. } => "preview_unavailable",
         N::EngineFailed { .. } => "engine_failed",
         N::PreviewFailed { .. } => "preview_failed",
         N::KeepAwakeFailed { .. } => "keep_awake_failed",
-        N::OscListenFailed { .. } => "osc_listen_failed",
         N::OscSendUnavailable { .. } => "osc_send_unavailable",
         N::MidiInFailed { .. } => "midi_in_failed",
         N::MidiOutFailed { .. } => "midi_out_failed",

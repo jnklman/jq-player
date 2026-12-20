@@ -125,6 +125,16 @@ impl Ramp {
         self.elapsed >= self.total
     }
 
+    /// Steps `frames` ahead at once, as that many [`Ramp::tick`]s would.
+    pub fn skip(&mut self, frames: u64) {
+        self.elapsed = (u64::from(self.elapsed) + frames).min(u64::from(self.total)) as u32;
+    }
+
+    /// Frames until the target is reached.
+    pub fn left(&self) -> u32 {
+        self.total.saturating_sub(self.elapsed)
+    }
+
     pub fn target(&self) -> f32 {
         self.to
     }

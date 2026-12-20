@@ -1,22 +1,22 @@
 //! The inspector of what is selected on the soundboard and is no cue of its own: a button that starts a cue of the
-//! list ([`link_fields`](BoardBody::link_fields)) or does an action, an empty cell (what can go there) and a page (name, colour, grid, how
-//! it is opened). A button's own cue has the fields of every cue ([`super::body`]).
+//! list ([`link_fields`](BoardBody::link_fields)) or does an action, an empty cell (what can go there) and a page (grid,
+//! how it is opened). A button and a page have their colour and name on top, as a cue has; a button's own cue has the
+//! fields of every cue ([`super::body`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, MouseButton, Pixels, ScrollHandle,
     SharedString, Subscription, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_backend::session::{BoardOp, EditOp, LearnTarget};
-use jq_show::{BoardAction, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId};
+use jq_show::{BoardAction, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId, PageId};
 
-use super::goto::{cue_choices, cue_name};
+use super::goto::cue_choices;
 use super::header::color_swatch;
 use super::rows::{FieldGroup, FieldRow, Rows, Setter, groups, number_field, small_button, warning};
 use super::trigger_tab::{Keys, keys_row, learning, midi_learn, shared_with};
@@ -25,15 +25,16 @@ use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Add, Place};
 use crate::control::{type_color, type_title};
 use crate::i18n::t;
+use crate::input::{parse_time, time_text};
 use crate::layout::Mode;
 use crate::model::ShowModel;
 use crate::panels::board::{menu, page_name};
 use crate::store::Store;
-use crate::theme::{StyleExt, color, radius, space, text};
+use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Button, Choice, ColorField, Colors, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, badge, button,
+    Choice, ColorField, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, Toggle, ToggleLook, badge,
     hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or, smooth_wheel,
-    with_missing,
+    toggle_group_with, with_missing,
 };
 
 /// The panel's padding on both sides together.
@@ -105,6 +106,15 @@ fn action(change: impl FnOnce(&mut ButtonAction) + 'static) -> Change {
     })
 }
 
+/// A change to what a button that loads a cue at a time loads (its cue, its time, whether it plays at once).
+fn load(change: impl FnOnce(&mut CueId, &mut f64, &mut bool) + 'static) -> Change {
+    action(move |own| {
+        if let BoardAction::LoadAt { cue, secs, start } = &mut own.action {
+            change(cue, secs, start);
+        }
+    })
+}
+
 /// A change to a page.
 fn page(change: impl FnOnce(&mut BoardPage) + 'static) -> Change {
     Box::new(move |subject| {
@@ -119,9 +129,21 @@ fn some_text(text_: String) -> Option<String> {
     Some(text_.trim().to_owned()).filter(|text_| !text_.is_empty())
 }
 
-/// The actions a button can do, for a select.
-fn action_choices(show: &ShowModel) -> Vec<Choice<BoardAction>> {
-    board::action_choices(show).into_iter().map(|(action, name)| Choice::new(action, name)).collect()
+/// A change to the page a button that opens one opens.
+fn opens(change: impl FnOnce(&mut PageId) + 'static) -> Change {
+    action(move |own| {
+        if let BoardAction::OpenPage(page) = &mut own.action {
+            change(page);
+        }
+    })
+}
+
+/// The actions a button on `own` (its page) can do, for a select, under the headings of their groups.
+fn action_choices(show: &ShowModel, own: Option<PageId>) -> Vec<Choice<BoardAction>> {
+    board::action_choices(show, own)
+        .into_iter()
+        .map(|choice| Choice::new(choice.action, choice.name).under(choice.heading))
+        .collect()
 }
 
 /// The box of the head, over the fields.
@@ -230,9 +252,25 @@ impl BoardBody {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<TextField> {
+        self.field_of(TextField::new, key, name, value, placeholder, on_change, window, cx)
+    }
+
+    /// A field as [`Self::text_field`], made by `make` the first time it is drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn field_of(
+        &self,
+        make: fn(String, &mut Window, &mut Context<TextField>) -> TextField,
+        key: &'static str,
+        name: String,
+        value: &str,
+        placeholder: String,
+        on_change: impl Fn(String, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<TextField> {
         let field = window.use_keyed_state(ElementId::Name(key.into()), cx, {
             let name = name.clone();
-            move |window, cx| TextField::new(name, window, cx)
+            move |window, cx| make(name, window, cx)
         });
         field.update(cx, |field, cx| {
             field.set_name(name, cx);
@@ -241,37 +279,6 @@ impl BoardBody {
             field.show(value, self.locked, window, cx);
         });
         field
-    }
-
-    /// The colour as a swatch that opens the colour field.
-    fn color_row(&self, value: Option<String>, set: impl Fn(Option<String>, &mut App) + 'static) -> FieldRow {
-        let fill = value.as_deref().and_then(parse_hex);
-        let locked = self.locked;
-        let shown = fill.unwrap_or(rgb(color::HOVER).into());
-        let set = Rc::new(set);
-        let trigger: Button = button("board-color", color::FG, None)
-            .custom(
-                Colors::new()
-                    .color(rgb(color::LINE_STRONG).into())
-                    .foreground(rgb(color::FG).into())
-                    .hover(shown)
-                    .active(shown),
-            )
-            .bg(shown)
-            .accessibility_label(t!("field.color"))
-            .disabled(locked)
-            .h(space(8.0))
-            .w(space(16.0))
-            .rounded(radius::MD)
-            .border_1()
-            .border_color(rgb(color::LINE_STRONG));
-        FieldRow::new(t!("field.color")).child(div().flex().child(trigger.popover(
-            Anchor::TopLeft,
-            move |window, cx| {
-                let (set, value) = (set.clone(), value.clone());
-                cx.new(|cx| ColorField::new(value, false, locked, move |next, cx| set(next, cx), window, cx))
-            },
-        )))
     }
 
     /// The fields of a button that starts a cue of the list.
@@ -313,21 +320,6 @@ impl BoardBody {
             .child(target)
             .children(cue.is_none().then(|| warning(t!("board.cue_deleted_hint"))))
             .child(div().flex().child(show_in_list));
-        let title = cue.as_ref().map(|cue| cue.title.clone()).unwrap_or_default();
-        let set = write.clone();
-        let label = self.text_field(
-            "board-link-label",
-            t!("board.label"),
-            own.label.as_deref().unwrap_or_default(),
-            title,
-            move |text_, cx| set(link(move |link| link.label = some_text(text_)), cx),
-            window,
-            cx,
-        );
-        let label = FieldRow::new(t!("board.label")).child(label).child(hint(t!("board.label_hint")));
-        let set = write.clone();
-        let colour =
-            self.color_row(own.color.clone(), move |next, cx| set(link(move |link| link.color = next), cx));
         let (hotkey, midi) = (write.clone(), write.clone());
         let keys = Keys {
             target: LearnTarget::Button { button: id },
@@ -340,7 +332,7 @@ impl BoardBody {
         };
         let keys = keys_row(keys, &self.store, window, cx);
         vec![
-            FieldGroup::new(t!("board.button")).row(starts).row(label).row(colour),
+            FieldGroup::new(t!("board.button")).row(starts),
             FieldGroup::new(t!("trigger.keys"))
                 .row(FieldRow::bare().child(keys).child(hint(t!("board.link_keys_hint")))),
         ]
@@ -355,16 +347,21 @@ impl BoardBody {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<FieldGroup> {
-        let (choices, name, shared) = {
+        let (choices, shared) = {
             let store = self.store.read(cx);
             let Some(show) = store.show.as_ref() else {
                 return Vec::new();
             };
-            let name = board::action_name(own.action, show);
-            // One that opens a deleted page is not among them.
-            let choices = with_missing(action_choices(show), Some(&own.action), name.clone());
+            let on = board::find_button(&show.view.show, id).map(|(page, _)| page.id);
+            let mut choices = action_choices(show, on);
+            // A load at a time and a page opening are one choice each, whatever they load or open.
+            if let Some(same) = choices.iter_mut().find(|choice| board::same_choice(choice.value, own.action))
+            {
+                same.value = own.action;
+            }
+            let choices = with_missing(choices, Some(&own.action), board::action_name(own.action, show));
             let shared = shared_with(store, own.hotkey.as_ref(), None, |other| other.button == Some(id));
-            (choices, name, shared)
+            (choices, shared)
         };
         let set = write.clone();
         let does = FieldRow::new(t!("board.action")).child(select(
@@ -375,20 +372,6 @@ impl BoardBody {
             t!("board.action"),
             move |next: BoardAction, _, cx| set(action(move |action| action.action = next), cx),
         ));
-        let set = write.clone();
-        let label = self.text_field(
-            "board-action-label",
-            t!("board.label"),
-            own.label.as_deref().unwrap_or_default(),
-            name,
-            move |text_, cx| set(action(move |action| action.label = some_text(text_)), cx),
-            window,
-            cx,
-        );
-        let label = FieldRow::new(t!("board.label")).child(label).child(hint(t!("board.action_label_hint")));
-        let set = write.clone();
-        let colour = self
-            .color_row(own.color.clone(), move |next, cx| set(action(move |action| action.color = next), cx));
         let (hotkey, midi) = (write.clone(), write.clone());
         let keys = Keys {
             target: LearnTarget::Button { button: id },
@@ -400,10 +383,103 @@ impl BoardBody {
             forget_midi: Rc::new(move |cx| midi(action(|action| action.midi_trigger = None), cx)),
         };
         let keys = keys_row(keys, &self.store, window, cx);
-        vec![
-            FieldGroup::new(t!("board.button")).row(does).row(label).row(colour),
-            FieldGroup::new(t!("trigger.keys")).row(FieldRow::bare().child(keys)),
-        ]
+        let mut more = self.load_rows(own.action, write, window, cx);
+        more.extend(self.page_rows(own.action, write, cx));
+        let button = more.into_iter().fold(FieldGroup::new(t!("board.action")).row(does), FieldGroup::row);
+        vec![button, FieldGroup::new(t!("trigger.keys")).row(FieldRow::bare().child(keys))]
+    }
+
+    /// What a button that loads a cue at a time loads, and when; none for another action.
+    fn load_rows(&self, own: BoardAction, write: &Write, window: &mut Window, cx: &mut App) -> Vec<FieldRow> {
+        let BoardAction::LoadAt { cue, secs, start } = own else {
+            return Vec::new();
+        };
+        let Some(show) = self.store.read(cx).show.as_ref() else {
+            return Vec::new();
+        };
+        let exists = board::loadable(show, cue).is_some();
+        let mut choices = cue_choices(show, |cue| !cue.is_scene());
+        if !exists {
+            choices.insert(0, Choice::new(cue, t!("board.cue_deleted")));
+        }
+        let set = write.clone();
+        let target = select(
+            "board-load-cue",
+            choices,
+            &cue,
+            self.locked,
+            t!("board.loads"),
+            move |next: CueId, _, cx| set(load(move |cue, _, _| *cue = next), cx),
+        );
+        let loads = FieldRow::new(t!("board.loads"))
+            .child(target)
+            .children((!exists).then(|| warning(t!("board.load_deleted_hint"))));
+        let set = write.clone();
+        let time = self.field_of(
+            TextField::time,
+            "board-load-time",
+            t!("board.load_time"),
+            &time_text(secs),
+            String::new(),
+            move |text_, cx| {
+                // Anything but a time keeps the one it has.
+                if let Some(next) = parse_time(&text_) {
+                    set(load(move |_, secs, _| *secs = next), cx);
+                }
+            },
+            window,
+            cx,
+        );
+        let at = FieldRow::new(t!("board.load_time")).child(time).child(hint(t!("board.load_time_hint")));
+        let set = write.clone();
+        let items = vec![
+            Toggle { value: false, label: t!("load_at.load").into() },
+            Toggle { value: true, label: t!("load_at.start").into() },
+        ];
+        let look = ToggleLook { small: true, disabled: self.locked };
+        let starts = toggle_group_with(
+            "toggle-board-load-start",
+            items,
+            Some(start),
+            look,
+            move |next, _, cx| set(load(move |_, _, start| *start = next), cx),
+            window,
+            cx,
+        )
+        .aria_label(t!("board.load_press"));
+        let pressed = FieldRow::new(t!("board.load_press"))
+            .child(div().flex().child(starts))
+            .child(hint(t!("board.load_at_hint")));
+        vec![loads, at, pressed]
+    }
+
+    /// The page a button that opens one opens; none for another action.
+    fn page_rows(&self, own: BoardAction, write: &Write, cx: &App) -> Vec<FieldRow> {
+        let BoardAction::OpenPage(target) = own else {
+            return Vec::new();
+        };
+        let Some(show) = self.store.read(cx).show.as_ref() else {
+            return Vec::new();
+        };
+        let pages = show.pages().iter().enumerate();
+        let mut choices: Vec<_> = pages.map(|(i, page)| Choice::new(page.id, page_name(page, i))).collect();
+        let exists = show.view.show.page(target).is_some();
+        if !exists {
+            choices.insert(0, Choice::new(target, t!("board.page_deleted")));
+        }
+        let set = write.clone();
+        let page = select(
+            "board-open-page",
+            choices,
+            &target,
+            self.locked,
+            t!("board.opens"),
+            move |next: PageId, _, cx| set(opens(move |page| *page = next), cx),
+        );
+        let row = FieldRow::new(t!("board.opens"))
+            .child(page)
+            .children((!exists).then(|| warning(t!("board.open_deleted_hint"))));
+        vec![row]
     }
 
     /// What can go into an empty cell: the add buttons, a cue of the list to start, and an action.
@@ -461,7 +537,8 @@ impl BoardBody {
             t!("board.start_listed"),
             move |cue: CueId, _, cx| store.update(cx, |store, cx| board::add_link(store, at, cue, cx)),
         );
-        let actions = self.store.read(cx).show.as_ref().map(action_choices).unwrap_or_default();
+        let actions =
+            self.store.read(cx).show.as_ref().map(|show| action_choices(show, at.page)).unwrap_or_default();
         let store = self.store.clone();
         let does = select_or(
             "board-cell-action",
@@ -546,29 +623,22 @@ impl BoardBody {
         ]
     }
 
-    /// The head of a page, as a cue's: its colour and name, and below them that it is a page.
-    fn page_header(&self, own: &BoardPage, write: &Write, window: &mut Window, cx: &mut App) -> AnyElement {
-        let index = {
-            let show = self.store.read(cx).show.as_ref();
-            show.and_then(|show| show.pages().iter().position(|each| each.id == own.id)).unwrap_or_default()
-        };
-        let set = write.clone();
-        let name = self.text_field(
-            "board-page-name",
-            t!("board.page_name"),
-            &own.name,
-            t!("board.page_number", number = index + 1),
-            move |text_, cx| set(page(move |page| page.name = text_.trim().to_owned()), cx),
-            window,
-            cx,
-        );
-        let (value, locked, set) = (own.color.clone(), self.locked, write.clone());
+    /// The head of a page or a button, as a cue's: its colour and name, and below them `kind` and `at` (where it is).
+    #[allow(clippy::too_many_arguments)]
+    fn named_head(
+        &self,
+        name: Entity<TextField>,
+        value: Option<String>,
+        set_color: impl Fn(Option<String>, &mut App) + 'static,
+        kind: AnyElement,
+        at: Option<String>,
+    ) -> AnyElement {
+        let (locked, set) = (self.locked, Rc::new(set_color));
         let swatch = color_swatch(value.as_deref().and_then(parse_hex), locked).popover(
             Anchor::TopLeft,
             move |window, cx| {
                 let (value, set) = (value.clone(), set.clone());
-                let pick = move |next, cx: &mut App| set(page(move |page| page.color = next), cx);
-                cx.new(|cx| ColorField::new(value, false, locked, pick, window, cx))
+                cx.new(|cx| ColorField::new(value, false, locked, move |next, cx| set(next, cx), window, cx))
             },
         );
         head()
@@ -586,44 +656,136 @@ impl BoardBody {
                 div()
                     .flex()
                     .items_center()
+                    .gap(space(2.0))
                     .h(space(7.0))
-                    .child(badge("board-type", t!("board.page"), color::MUTED_FOREGROUND).test_support()),
+                    .text(text::XS)
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .child(kind)
+                    .children(at.map(|at| div().min_w_0().truncate().child(at))),
             )
             .into_any_element()
     }
 
+    /// The head of a page.
+    fn page_header(&self, own: &BoardPage, write: &Write, window: &mut Window, cx: &mut App) -> AnyElement {
+        let index = {
+            let show = self.store.read(cx).show.as_ref();
+            show.and_then(|show| show.pages().iter().position(|each| each.id == own.id)).unwrap_or_default()
+        };
+        let set = write.clone();
+        let name = self.text_field(
+            "board-page-name",
+            t!("board.page_name"),
+            &own.name,
+            t!("board.page_number", number = index + 1),
+            move |text_, cx| set(page(move |page| page.name = text_.trim().to_owned()), cx),
+            window,
+            cx,
+        );
+        let set = write.clone();
+        let kind = badge("board-type", t!("board.page"), color::MUTED_FOREGROUND).test_support();
+        self.named_head(
+            name,
+            own.color.clone(),
+            move |next, cx| set(page(move |page| page.color = next), cx),
+            kind.into_any_element(),
+            None,
+        )
+    }
+
+    /// The head of a button that starts a cue of the list: its label (the cue's title when it has none) as its name.
+    fn link_header(
+        &self,
+        id: ButtonId,
+        own: &ButtonLink,
+        write: &Write,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (title, kind, at) = {
+            let show = self.store.read(cx).show.as_ref();
+            let cue = show.and_then(|show| show.cue(own.cue));
+            let kind = match cue {
+                Some(cue) => badge("board-type", type_title(&cue.kind), type_color(&cue.kind)),
+                None => badge("board-type", t!("board.cue_deleted"), color::MUTED_FOREGROUND),
+            };
+            (cue.map(|cue| cue.title.clone()).unwrap_or_default(), kind, self.place_of(id, cx))
+        };
+        let set = write.clone();
+        let label = self.text_field(
+            "board-link-label",
+            t!("board.label"),
+            own.label.as_deref().unwrap_or_default(),
+            title,
+            move |text_, cx| set(link(move |link| link.label = some_text(text_)), cx),
+            window,
+            cx,
+        );
+        let set = write.clone();
+        self.named_head(
+            label,
+            own.color.clone(),
+            move |next, cx| set(link(move |link| link.color = next), cx),
+            kind.test_support().into_any_element(),
+            at,
+        )
+    }
+
+    /// The head of a button that does an action: its label (the action's name when it has none) as its name.
+    fn action_header(
+        &self,
+        id: ButtonId,
+        own: &ButtonAction,
+        write: &Write,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let name = self.store.read(cx).show.as_ref().map(|show| board::action_name(own.action, show));
+        let set = write.clone();
+        let label = self.text_field(
+            "board-action-label",
+            t!("board.label"),
+            own.label.as_deref().unwrap_or_default(),
+            name.unwrap_or_default(),
+            move |text_, cx| set(action(move |action| action.label = some_text(text_)), cx),
+            window,
+            cx,
+        );
+        let set = write.clone();
+        let kind = badge("board-type", t!("board.action"), color::MUTED_FOREGROUND).test_support();
+        self.named_head(
+            label,
+            own.color.clone(),
+            move |next, cx| set(action(move |action| action.color = next), cx),
+            kind.into_any_element(),
+            self.place_of(id, cx),
+        )
+    }
+
+    /// Where a button is: its page.
+    fn place_of(&self, id: ButtonId, cx: &App) -> Option<String> {
+        let show = self.store.read(cx).show.as_ref()?;
+        let (page, _) = board::find_button(&show.view.show, id)?;
+        let index = show.pages().iter().position(|each| each.id == page.id)?;
+        Some(t!("board.page_of", page = page_name(page, index)))
+    }
+
     /// The head: what is selected, and where.
     fn header(&self, subject: &Subject, write: &Write, window: &mut Window, cx: &mut App) -> AnyElement {
-        let store = self.store.read(cx);
-        let show = store.show.as_ref();
-        let pages = show.map_or(&[][..], |show| show.pages());
-        let place =
-            |id| pages.iter().enumerate().find(|(_, page)| page.id == id).map(|(i, page)| page_name(page, i));
-        let (title, kind, at) = match subject {
+        let at = match subject {
             Subject::Page(page) => return self.page_header(page, write, window, cx),
-            Subject::Cell(at) => (
-                t!("board.empty_cell", column = at.cell.column + 1, row = at.cell.row + 1),
-                None,
-                at.page.and_then(place).map(|page| t!("board.page_of", page = page)),
-            ),
-            Subject::Link(id, link) => {
-                let cue = show.and_then(|show| show.cue(link.cue));
-                let on = show.and_then(|show| board::find_button(&show.view.show, *id));
-                (
-                    cue.map_or_else(|| t!("board.cue_deleted"), cue_name),
-                    cue.map(|cue| badge("board-type", type_title(&cue.kind), type_color(&cue.kind))),
-                    on.and_then(|(page, _)| place(page.id)).map(|page| t!("board.page_of", page = page)),
-                )
-            }
-            Subject::Action(id, own) => {
-                let on = show.and_then(|show| board::find_button(&show.view.show, *id));
-                (
-                    show.map(|show| board::action_name(own.action, show)).unwrap_or_default(),
-                    Some(badge("board-type", t!("board.action"), color::MUTED_FOREGROUND)),
-                    on.and_then(|(page, _)| place(page.id)).map(|page| t!("board.page_of", page = page)),
-                )
-            }
+            Subject::Link(id, link) => return self.link_header(*id, link, write, window, cx),
+            Subject::Action(id, own) => return self.action_header(*id, own, write, window, cx),
+            Subject::Cell(at) => at,
         };
+        let store = self.store.read(cx);
+        let pages = store.show.as_ref().map_or(&[][..], |show| show.pages());
+        let place = at.page.and_then(|id| {
+            let mut pages = pages.iter().enumerate();
+            pages
+                .find(|(_, page)| page.id == id)
+                .map(|(i, page)| t!("board.page_of", page = page_name(page, i)))
+        });
         head()
             .gap(space(1.5))
             .child(
@@ -632,18 +794,11 @@ impl BoardBody {
                     .truncate()
                     .text(text::SM)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title)
+                    .child(t!("board.empty_cell", column = at.cell.column + 1, row = at.cell.row + 1))
                     .test_support(),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space(2.0))
-                    .text(text::XS)
-                    .text_color(rgb(color::MUTED_FOREGROUND))
-                    .children(kind)
-                    .children(at),
+            .children(
+                place.map(|place| div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child(place)),
             )
             .into_any_element()
     }

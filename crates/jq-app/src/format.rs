@@ -1,6 +1,6 @@
 //! Display formatting; numbers follow the language (decimal comma in German, point in English, see [`number`]).
 
-use chrono::Timelike;
+use jiff::civil;
 use jq_audio::{DEFAULT_DEVICE, SILENT_DEVICE};
 use jq_i18n::Lang;
 use jq_show::{LevelLimits, MidiMessage, MidiTrigger, MscCommand};
@@ -169,42 +169,40 @@ pub fn midi_message(message: &MidiMessage) -> String {
 }
 
 /// `clock`: the time of day as `toLocaleTimeString(…, { hour12: false })` writes it in both languages, "20:02:42".
-pub fn time_of_day(now: &impl Timelike) -> String {
+pub fn time_of_day(now: civil::Time) -> String {
     format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
 }
 
 /// A moment (milliseconds since 1970) in local time as `Date.toLocaleString` writes it in the language:
 /// "12/7/2026, 2:03:22 PM", "7.12.2026, 14:03:22".
 pub fn date_time(millis: u64) -> String {
-    use chrono::TimeZone;
-    match chrono::Local.timestamp_millis_opt(millis as i64).single() {
-        Some(at) => date_time_in(crate::i18n::language(), &at.naive_local()),
-        None => String::new(),
-    }
+    local(millis).map_or_else(String::new, |at| date_time_in(crate::i18n::language(), at))
 }
 
 /// A moment (milliseconds since 1970) in local time as `toLocaleString(…, { dateStyle: 'medium', timeStyle: 'short' })`
 /// writes it in the language: "Dec 7, 2026, 2:03 PM", "07.12.2026, 14:03".
 pub fn date_time_short(millis: u64) -> String {
-    use chrono::TimeZone;
-    match chrono::Local.timestamp_millis_opt(millis as i64).single() {
-        Some(at) => date_time_short_in(crate::i18n::language(), &at.naive_local()),
-        None => String::new(),
+    local(millis).map_or_else(String::new, |at| date_time_short_in(crate::i18n::language(), at))
+}
+
+/// A moment (milliseconds since 1970) in local time; `None` if it is out of range.
+fn local(millis: u64) -> Option<civil::DateTime> {
+    let at = jiff::Timestamp::from_millisecond(i64::try_from(millis).ok()?).ok()?;
+    Some(at.to_zoned_datetime(jiff::tz::TimeZone::system()).datetime())
+}
+
+fn date_time_short_in(lang: Lang, at: civil::DateTime) -> String {
+    match lang {
+        Lang::De => at.strftime("%d.%m.%Y, %H:%M").to_string(),
+        // jiff writes English month names whatever the system's locale.
+        Lang::En => at.strftime("%b %-d, %Y, %-I:%M %p").to_string(),
     }
 }
 
-fn date_time_short_in(lang: Lang, at: &chrono::NaiveDateTime) -> String {
+fn date_time_in(lang: Lang, at: civil::DateTime) -> String {
     match lang {
-        Lang::De => at.format("%d.%m.%Y, %H:%M").to_string(),
-        // chrono writes English month names whatever the system's locale.
-        Lang::En => at.format("%b %-d, %Y, %-I:%M %p").to_string(),
-    }
-}
-
-fn date_time_in(lang: Lang, at: &chrono::NaiveDateTime) -> String {
-    match lang {
-        Lang::De => at.format("%-d.%-m.%Y, %H:%M:%S").to_string(),
-        Lang::En => at.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string(),
+        Lang::De => at.strftime("%-d.%-m.%Y, %H:%M:%S").to_string(),
+        Lang::En => at.strftime("%-m/%-d/%Y, %-I:%M:%S %p").to_string(),
     }
 }
 
@@ -276,11 +274,12 @@ mod tests {
 
     #[test]
     fn numbers_follow_the_language() {
-        let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(14, 3, 22).unwrap();
-        assert_eq!(date_time_in(Lang::En, &at), "12/7/2026, 2:03:22 PM");
-        assert_eq!(date_time_in(Lang::De, &at), "7.12.2026, 14:03:22");
-        assert_eq!(date_time_short_in(Lang::En, &at), "Dec 7, 2026, 2:03 PM");
-        assert_eq!(date_time_short_in(Lang::De, &at), "07.12.2026, 14:03");
+        let at = civil::date(2026, 12, 7).at(14, 3, 22, 0);
+        assert_eq!(date_time_in(Lang::En, at), "12/7/2026, 2:03:22 PM");
+        assert_eq!(date_time_in(Lang::De, at), "7.12.2026, 14:03:22");
+        assert_eq!(date_time_short_in(Lang::En, at), "Dec 7, 2026, 2:03 PM");
+        assert_eq!(date_time_short_in(Lang::De, at), "07.12.2026, 14:03");
+        assert_eq!(date_time(u64::MAX), "");
         assert_eq!(number_in(Lang::En, 44.1, None), "44.1");
         assert_eq!(number_in(Lang::De, 44.1, None), "44,1");
         assert_eq!(number_in(Lang::De, 48.0, None), "48");
@@ -332,8 +331,8 @@ mod tests {
 
     #[test]
     fn time_of_day_has_two_digits_each() {
-        let time = chrono::NaiveTime::from_hms_opt(8, 5, 9).unwrap();
-        assert_eq!(time_of_day(&time), "08:05:09");
+        let time = civil::time(8, 5, 9, 0);
+        assert_eq!(time_of_day(time), "08:05:09");
     }
 
     #[test]

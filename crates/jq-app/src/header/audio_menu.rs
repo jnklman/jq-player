@@ -25,8 +25,8 @@ use crate::model::View;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    Tip, TipExt, field, ghost, hint, icon, outline, outline_content, popover_panel, scrolling_panel, select,
-    show_placeholder, text_input,
+    Tip, TipExt, digits_only, field, ghost, hint, icon, outline, outline_content, popover_panel,
+    scrolling_panel, select, show_placeholder, text_input,
 };
 
 pub struct AudioMenu {
@@ -77,7 +77,8 @@ fn channels_text(channels: Option<u16>) -> String {
 impl AudioMenu {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let draft = store.read(cx).show.as_ref().map(|show| show.view.settings.clone()).unwrap_or_default();
-        let channels = cx.new(|cx| InputState::new(window, cx).default_value(channels_text(draft.channels)));
+        let channels = cx
+            .new(|cx| digits_only(InputState::new(window, cx).default_value(channels_text(draft.channels))));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&channels, window, |this, input, event: &InputEvent, window, cx| match event {

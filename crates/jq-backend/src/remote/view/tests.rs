@@ -219,9 +219,9 @@ fn a_device_gets_these_fields_of_the_show_and_no_others() {
         view.show.cues[volume].type view.show.cues[volume].targets view.show.cues[volume].action
         view.show.cues[volume].volume_db view.show.cues[volume].duration
         view.show.cues[pan].type view.show.cues[pan].targets.output view.show.cues[pan].pan
-        view.show.cues[pan].duration
+        view.show.cues[pan].relative view.show.cues[pan].duration
         view.show.cues[rate].type view.show.cues[rate].targets view.show.cues[rate].rate
-        view.show.cues[rate].transpose view.show.cues[rate].duration
+        view.show.cues[rate].transpose view.show.cues[rate].relative view.show.cues[rate].duration
         view.show.cues[position].type view.show.cues[position].targets view.show.cues[position].to.to
         view.show.cues[position].to.index
         view.show.cues[exit_loop].type view.show.cues[exit_loop].targets view.show.cues[exit_loop].mode

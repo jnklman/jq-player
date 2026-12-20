@@ -1,7 +1,8 @@
 //! The big, zoomable waveform of one sound cue, with its time fields, for setting start, end, fades, vamps and marks by
 //! ear: the preview plays the file from any position. Edits stay in the dialog's draft until "Done" applies them as one
 //! undo step (`update_cue`); meanwhile undo and redo step through the draft ([`DraftHistory`]) and Space works the
-//! player instead of GO (where GO does not win: `crate::keys`). A cue deleted meanwhile closes it; closing it stops the
+//! player instead of GO (where GO does not win: `crate::keys`), I, O and M set the start, the end and a mark where it
+//! plays or the cursor is. A cue deleted meanwhile closes it; closing it stops the
 //! cue's preview. In show mode nothing can be changed, but the file can be played.
 
 use std::rc::Rc;
@@ -24,6 +25,7 @@ use crate::draft_history::DraftHistory;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::input::round_ms;
+use crate::keys::PlayerKey;
 use crate::layout::Mode;
 use crate::options::curve_choices;
 use crate::store::Store;
@@ -34,7 +36,7 @@ use crate::waveform::{Edge, Times, trim_times};
 use crate::widgets::{
     DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, checkbox, close_button,
     commit_typing, dialog_body, dialog_box, dialog_header_with, field, ghost, hint, icon, kbd, mark_list,
-    outline, outline_content, outline_icon, primary, select, step_run,
+    outline, outline_content, outline_icon, primary, select, step_run, with_mark,
 };
 
 /// "Before the end" plays from this many seconds before the end.
@@ -75,6 +77,16 @@ fn sound(cue: &Cue) -> Option<&SoundCue> {
 /// Where a sound with `times` ends: its end, at most the file's (of `duration` seconds).
 fn end_of(times: &Times, duration: f64) -> f64 {
     times.end.unwrap_or(duration).min(duration)
+}
+
+/// Puts the start at `at`, before the end (of a file of `duration` seconds).
+fn start_at(times: &mut Times, at: f64, duration: f64) {
+    times.start = at.min(end_of(times, duration) - 0.01);
+}
+
+/// Puts the end at `at`, after the start.
+fn end_at(times: &mut Times, at: f64) {
+    times.end = Some(at.max(times.start + 0.01));
 }
 
 /// Where the vamp drawn as the `i`th of `before` is in `times` now. What was typed in a vamp's field since may have
@@ -273,7 +285,9 @@ impl WaveformDialog {
                         let next = trim_times(&this.draft, edge, audible, duration);
                         this.commit(next, cx);
                     }
-                    Ok(None) => this.store.update(cx, |store, cx| store.warn("wave.trim_silent", cx)),
+                    Ok(None) => {
+                        this.store.update(cx, |store, cx| store.note("wave.trim_silent", Vec::new(), cx))
+                    }
                     Err(detail) => this.store.update(cx, |store, cx| store.fail(detail, cx)),
                 }
                 cx.notify();
@@ -474,7 +488,7 @@ impl WaveformDialog {
     fn at_here(
         &self,
         id: &str,
-        tip: String,
+        tip: Tip,
         label: String,
         here: Option<f64>,
         locked: bool,
@@ -486,7 +500,7 @@ impl WaveformDialog {
             .id(SharedString::from(format!("{id}-tip")))
             .flex()
             .flex_none()
-            .with_tip(Tip::new(tip))
+            .with_tip(tip)
             .child(
                 outline_icon(SharedString::from(id.to_owned()), Icon::Crosshair, enabled)
                     .accessibility_label(label)
@@ -502,13 +516,16 @@ impl WaveformDialog {
             .into_any_element()
     }
 
-    /// A number field in seconds (to the millisecond, in steps of 0.01, optional) bound to the draft by `set`.
+    /// A number field in seconds (to the millisecond, in steps of 0.01, optional, up to `max`) bound to the draft by
+    /// `set`; empty, a step starts at `max` (an end left at the file's end).
     #[allow(clippy::too_many_arguments)]
     fn seconds(
         &self,
         key: &str,
         name: String,
+        placeholder: String,
         value: Option<f64>,
+        max: Option<f64>,
         locked: bool,
         set: impl Fn(&mut Times, Option<f64>) + 'static,
         window: &mut Window,
@@ -524,8 +541,9 @@ impl WaveformDialog {
                 let set = &set;
                 let _ = this.update(cx, |this, cx| this.change(|times| set(times, secs), cx));
             });
-            let spec = NumberSpec { min: Some(0.0), max: None, step: 0.01, integer: false, optional: true };
-            field.configure(spec, None, SharedString::default(), window, cx);
+            let spec = NumberSpec { min: Some(0.0), max, step: 0.01, integer: false, optional: true };
+            field.configure(spec, None, placeholder.into(), window, cx);
+            field.step_from(max);
             field.set_name(name, cx);
             field.show(value.map(round_ms), locked, window, cx);
         });
@@ -542,13 +560,17 @@ impl WaveformDialog {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let times = self.shown(cx);
+        // Start and end lie within the file, once its length is known.
+        let length = (duration > 0.0).then_some(duration);
         let row = |field: Entity<NumberField>, button: gpui_kit::AnyElement| {
             div().flex().gap(space(1.5)).child(div().flex_1().min_w_0().child(field)).child(button)
         };
         let start_field = self.seconds(
             "wf-start",
             t!("wave.start_s"),
+            t!("overrides.file_start"),
             Some(times.start),
+            length,
             locked,
             |t, v| t.start = round_ms(v.unwrap_or(0.0)),
             window,
@@ -557,7 +579,9 @@ impl WaveformDialog {
         let end_field = self.seconds(
             "wf-end",
             t!("wave.end_s"),
+            t!("overrides.file_end"),
             times.end,
+            length,
             locked,
             |t, v| t.end = v.map(round_ms),
             window,
@@ -566,7 +590,9 @@ impl WaveformDialog {
         let fade_in_field = self.seconds(
             "wf-fade-in",
             t!("wave.fade_in_s"),
+            String::new(),
             Some(times.fade_in),
+            None,
             locked,
             |t, v| t.fade_in = round_ms(v.unwrap_or(0.0)),
             window,
@@ -575,7 +601,9 @@ impl WaveformDialog {
         let fade_out_field = self.seconds(
             "wf-fade-out",
             t!("wave.fade_out_s"),
+            String::new(),
             Some(times.fade_out),
+            None,
             locked,
             |t, v| t.fade_out = round_ms(v.unwrap_or(0.0)),
             window,
@@ -584,29 +612,29 @@ impl WaveformDialog {
         let start_here = self
             .at_here(
                 "wf-start-here",
-                t!("wave.set_start"),
+                Tip::new(t!("wave.set_start")).keys(PlayerKey::Start.name()),
                 t!("wave.start_to_pos"),
                 here,
                 locked,
-                move |t, at| t.start = at.min(end_of(t, duration) - 0.01),
+                move |t, at| start_at(t, at, duration),
                 cx,
             )
             .into_any_element();
         let end_here = self
             .at_here(
                 "wf-end-here",
-                t!("wave.set_end"),
+                Tip::new(t!("wave.set_end")).keys(PlayerKey::End.name()),
                 t!("wave.end_to_pos"),
                 here,
                 locked,
-                |t, at| t.end = Some(at.max(t.start + 0.01)),
+                end_at,
                 cx,
             )
             .into_any_element();
         let fade_in_here = self
             .at_here(
                 "wf-fade-in-here",
-                t!("wave.set_fade_in"),
+                Tip::new(t!("wave.set_fade_in")),
                 t!("wave.fade_in_to_pos"),
                 here,
                 locked,
@@ -617,7 +645,7 @@ impl WaveformDialog {
         let fade_out_here = self
             .at_here(
                 "wf-fade-out-here",
-                t!("wave.set_fade_out"),
+                Tip::new(t!("wave.set_fade_out")),
                 t!("wave.fade_out_from_pos"),
                 here,
                 locked,
@@ -685,7 +713,7 @@ impl WaveformDialog {
             "wf",
             &times.marks,
             here,
-            t!("wave.mark_tip"),
+            Tip::new(t!("wave.mark_tip")).keys(PlayerKey::Mark.name()),
             locked,
             move |marks, _, cx| {
                 let _ = this.update(cx, |this, cx| this.change(|times| times.marks = marks, cx));
@@ -748,7 +776,9 @@ impl WaveformDialog {
             let field = self.seconds(
                 &key,
                 name,
+                String::new(),
                 Some(value),
+                None,
                 locked,
                 move |times, secs| {
                     if let Some(secs) = secs {
@@ -764,7 +794,7 @@ impl WaveformDialog {
         let end_field = edge(false, window, cx);
         let start_here = self.at_here(
             &format!("wf-vamp-{i}-start-here"),
-            t!("wave.set_vamp_start"),
+            Tip::new(t!("wave.set_vamp_start")),
             t!("wave.vamp_start_to_pos", number = number),
             here,
             locked,
@@ -780,7 +810,7 @@ impl WaveformDialog {
         );
         let end_here = self.at_here(
             &format!("wf-vamp-{i}-end-here"),
-            t!("wave.set_vamp_end"),
+            Tip::new(t!("wave.set_vamp_end")),
             t!("wave.vamp_end_to_pos", number = number),
             here,
             locked,
@@ -876,14 +906,28 @@ impl DialogView for WaveformDialog {
         }
     }
 
-    fn takes_space(&self) -> bool {
+    fn has_player(&self) -> bool {
         true
     }
 
-    fn space(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.preview_set(cx) {
-            self.toggle_play(cx);
+    fn player(&mut self, key: PlayerKey, _: &mut Window, cx: &mut Context<Self>) {
+        if key == PlayerKey::Play {
+            if self.preview_set(cx) {
+                self.toggle_play(cx);
+            }
+            return;
         }
+        let Some(at) = self.here(cx) else { return };
+        let duration = self.timeline.read(cx).duration(cx);
+        self.change(
+            |times| match key {
+                PlayerKey::Play => {}
+                PlayerKey::Start => start_at(times, at, duration),
+                PlayerKey::End => end_at(times, at),
+                PlayerKey::Mark => times.marks = with_mark(&times.marks, at),
+            },
+            cx,
+        );
     }
 }
 
@@ -1113,7 +1157,7 @@ mod tests {
         assert!((cursor - 10.0).abs() < 0.1, "{cursor}");
         assert_eq!(start, cursor);
         rx.try_iter().for_each(drop);
-        window.update(cx, |dialog, window, cx| dialog.space(window, cx)).unwrap();
+        window.update(cx, |dialog, window, cx| dialog.player(PlayerKey::Play, window, cx)).unwrap();
         let played: Vec<_> = rx
             .try_iter()
             .filter_map(|request| match request {
@@ -1213,6 +1257,41 @@ mod tests {
         assert!((zoom(cx) - 1.0).abs() < 1e-6, "{}", zoom(cx));
         send(cx, wheel(3.0, Modifiers::control()));
         assert!(zoom(cx) > 1.0);
+    }
+
+    /// I, O and M set the start, the end and a mark at the cursor; nothing in show mode, nor without a cursor.
+    #[gpui_kit::test]
+    fn the_keys_set_times_at_the_cursor(cx: &mut TestAppContext) {
+        for show_mode in [false, true] {
+            let (window, _rx, _) = dialog(cx, show_mode);
+            let press = |key: PlayerKey, cx: &mut TestAppContext| {
+                window.update(cx, |dialog, window, cx| dialog.player(key, window, cx)).unwrap();
+                window.read_with(cx, |dialog, _| dialog.draft.clone()).unwrap()
+            };
+            let click = |secs: f32, cx: &mut TestAppContext| {
+                cx.update_window(window.into(), |_, window, cx| {
+                    let area = window.find("timeline").bounds();
+                    let at = point(x_of(area, secs) - area.origin.x, area.size.height / 2.0);
+                    window.click_at("timeline", at, cx);
+                    window.render_frame(cx);
+                })
+                .unwrap();
+            };
+            let before = press(PlayerKey::Mark, cx);
+            assert!(before.marks.is_empty(), "no cursor");
+            click(10.0, cx);
+            press(PlayerKey::Start, cx);
+            click(20.0, cx);
+            press(PlayerKey::Mark, cx);
+            let times = press(PlayerKey::End, cx);
+            if show_mode {
+                assert_eq!(times, before);
+                continue;
+            }
+            assert!((times.start - 10.0).abs() < 0.1, "{times:?}");
+            assert!(times.end.is_some_and(|end| (end - 20.0).abs() < 0.1), "{times:?}");
+            assert_eq!(times.marks, [times.end.unwrap()]);
+        }
     }
 
     /// Show mode: no handles, nothing changes, the file still plays.

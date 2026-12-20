@@ -23,6 +23,8 @@ impl CueName {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    /// News, nothing went wrong (a file or device is back, a device asks to be let in).
+    Info,
     /// Fades out by itself.
     Warning,
     /// Stays until dismissed.
@@ -40,7 +42,19 @@ pub enum DeviceRole {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadingIgnores {
     FadeToLevel,
+    FadeByStep,
     Reset,
+}
+
+/// Why a load or start at a time was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadRefusal {
+    /// The cue (or something in it) runs already, or one it would leave running (the notice names that one).
+    Running,
+    /// Only cues of the list can be loaded.
+    NotInList,
+    /// Its cues start each other without end in no time: the time is never reached.
+    Endless,
 }
 
 /// Something the operator should see, worded by the UI
@@ -62,6 +76,15 @@ pub enum Notice {
     TooManyVoices,
     AlreadyRunning {
         cue: CueName,
+    },
+    /// A cue started by hand (a GO on it, its hotkey, OSC, a start cue …) is disarmed: nothing happened.
+    Disarmed {
+        cue: CueName,
+    },
+    /// A load or start at a time (see [`crate::Control::LoadAt`]) was refused.
+    LoadRefused {
+        cue: CueName,
+        why: LoadRefusal,
     },
     Placeholder {
         cue: CueName,
@@ -318,6 +341,13 @@ impl Notice {
             | WriterPanicked
             | InternalError
             | RemoteStopped { .. } => Level::Error,
+            DeviceBack { .. }
+            | DeviceSwitched { .. }
+            | FileBack { .. }
+            | FileChanged { .. }
+            | LinkSynced { .. }
+            | NameTaken { .. }
+            | RemoteJoinRequest { .. } => Level::Info,
             _ => Level::Warning,
         }
     }

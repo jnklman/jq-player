@@ -15,18 +15,22 @@ use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
 use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use jq_show::{CueId, CueKind};
 
 use crate::board::Pick;
 use crate::bridge::Inbox;
+use crate::commands::FlagPress;
 use crate::dialogs::DialogKind;
 use crate::dialogs::clash::{Choices, Clash};
+use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::Ask;
 use crate::layout::{self, Layout, Mode};
 use crate::model::{ListRow, RunState, ShowModel};
-use crate::notices::{Shelf, WARNING_TIME};
-use crate::selection::{Move, Selection, selection_follows};
+use crate::notices::Shelf;
+use crate::panels::commands::Entry;
+use crate::selection::{Move, Selection, keys_move_playhead, numbered, selection_follows};
 use crate::shows::Leaving;
 
 /// Wait after the last resize before storing the layout.
@@ -90,7 +94,20 @@ pub struct Store {
     recent: Option<std::sync::Arc<RecentShows>>,
     /// The libraries as last listed, kept current by their changes.
     pub library_view: Option<LibrariesView>,
+    /// The run of quick steps the step keys last made on a cue in edit mode, the cue and when ([`Store::act_on_cue`]).
+    nudges: Option<(u64, CueId, Instant)>,
+    /// The last press of the flag key ([`crate::commands::press_flag`]).
+    pub flag_press: Option<FlagPress>,
+    /// The cues whose flags' note is to be asked for, taken by the dialog ([`DialogKind::FlagNote`]).
+    pub noting: Option<Noting>,
+    /// What was done from the command line, the newest last, until another show is opened.
+    pub commands: Vec<Entry>,
+    /// The command line is to take the focus, also once it is on screen ([`StoreEvent::FocusCommands`]).
+    pub focus_commands: bool,
 }
+
+/// Steps of the step keys on one cue less than this apart are one undo step.
+const NUDGE_RUN_GAP: Duration = Duration::from_secs(1);
 
 /// A question a region asks the operator, with where its answer goes; a dialog closed without an answer drops the
 /// sender, which reads as no answer.
@@ -118,6 +135,12 @@ pub enum StoreEvent {
     Reveal(CueId, Scroll),
     /// The "Go to" key: the cue list's field takes the focus.
     FocusGoto,
+    /// The command line takes the focus, if [`Store::focus_commands`] still says so.
+    FocusCommands,
+    /// Ctrl+F: the cue list opens the field that finds a cue.
+    Find,
+    /// Esc in that field, where the settings let it close things: it closes.
+    CloseFind,
     /// The Menu key: the cue list, or the soundboard where something of it is selected, opens its context menu there.
     CueMenu,
     /// Open this dialog (the main view does, on the window's dialog host).
@@ -161,6 +184,11 @@ impl Store {
             libraries: None,
             recent: None,
             library_view: None,
+            nudges: None,
+            flag_press: None,
+            noting: None,
+            commands: Vec::new(),
+            focus_commands: false,
         }
     }
 
@@ -358,6 +386,20 @@ impl Store {
         }
     }
 
+    /// Opens every group in the list, or closes them all; the selected row stays in view.
+    pub fn open_all(&mut self, open: bool, cx: &mut Context<Self>) {
+        let groups: Vec<CueId> = self.show.as_ref().map_or_else(Vec::new, |show| {
+            let groups = show.tree().into_iter().filter(|cue| matches!(cue.kind, CueKind::Group(_)));
+            groups.map(|cue| cue.id).collect()
+        });
+        for group in groups {
+            self.set_open(group, open, cx);
+        }
+        if let Some(shown) = self.selection.selected {
+            cx.emit(StoreEvent::Reveal(shown, Scroll::Instant));
+        }
+    }
+
     /// Opens every group around the cue `id`, so the list has a row for it.
     pub fn open_around(&mut self, id: CueId, cx: &mut Context<Self>) {
         let around = self.show.as_ref().map(|show| show.groups_around(id)).unwrap_or_default();
@@ -372,12 +414,14 @@ impl Store {
         self.act(Action::SetPlayhead(top));
     }
 
-    /// What selecting does to the playhead: nothing for a cue inside a group, where the playhead never stands (its
-    /// group would take the selection back, were it to follow the playhead).
+    /// What selecting does to the playhead: nothing for a cue inside a group or a disarmed one, where the playhead
+    /// never stands (its group, or the next cue, would take the selection back, were it to follow the playhead).
     fn playhead_at(&self, action: Option<Action>) -> Option<Action> {
         match action {
             Some(Action::SetPlayhead(id))
-                if self.show.as_ref().is_some_and(|show| show.position(id).is_none()) =>
+                if self.show.as_ref().is_some_and(|show| {
+                    show.position(id).is_none() || show.cue(id).is_some_and(|cue| cue.disarmed)
+                }) =>
             {
                 None
             }
@@ -444,7 +488,7 @@ impl Store {
     pub fn move_selection(&mut self, to: Move, extend: bool, cx: &mut Context<Self>) {
         self.board = None;
         let mode = self.selection_mode();
-        let following = !extend && selection_follows(mode);
+        let following = !extend && keys_move_playhead(mode);
         if following
             && let Move::By(by) = to
             && let Some((id, main)) = self.step_through_groups(by)
@@ -478,7 +522,7 @@ impl Store {
         cx.notify();
     }
 
-    /// Up and Down while the selection follows the playhead and a group shows its cues: the step through the rows as
+    /// Up and Down while selection and playhead are linked and a group shows its cues: the step through the rows as
     /// shown (over scene markers), from the selected cue, and whether it lands in the main list. `None` with no group
     /// open, or nothing selected among the rows: the keys then move the playhead through the main list.
     fn step_through_groups(&self, by: i32) -> Option<(CueId, bool)> {
@@ -491,7 +535,8 @@ impl Store {
             usize::try_from(i)
                 .ok()
                 .and_then(|i| rows.get(i).copied())
-                .filter(|cue| !matches!(cue.kind, CueKind::Scene(_)))
+                // In the main list the playhead goes along, which passes over disarmed cues.
+                .filter(|cue| cue.is_playable() || (!cue.is_scene() && show.position(cue.id).is_none()))
         };
         let mut i = (at as i64 + i64::from(by)).clamp(0, rows.len() as i64 - 1);
         while (0..rows.len() as i64).contains(&i) && playable(i).is_none() {
@@ -502,49 +547,42 @@ impl Store {
         Some((cue.id, show.position(cue.id).is_some()))
     }
 
-    /// The "Go to" field: whether there is a cue with the number (of the main list or a group).
+    /// The "Go to" field: moves the playhead to the cue with the number, whatever the selection mode (for a cue inside a
+    /// group to the group, from a scene marker or a disarmed cue on to the next cue). The selection goes along only
+    /// where it follows the playhead. Whether there is such a cue.
     pub fn goto_cue(&mut self, number: &str, cx: &mut Context<Self>) -> bool {
-        let mode = self.selection_mode();
         let Some(show) = self.show.as_ref() else {
             return false;
         };
-        // Also a cue inside a group: the groups around it open.
-        let tree = show.tree();
-        let mut selection = self.selection.clone();
-        let Some((action, id)) = selection.goto(number, &tree, mode, self.state.playhead) else {
+        let Some(id) = numbered(number, &show.tree()) else {
             return false;
         };
-        self.selection = selection;
-        self.board = None;
-        // Following the selection, the playhead goes to the group that holds the cue.
-        let action = match action {
-            Some(Action::SetPlayhead(id)) => Some(Action::SetPlayhead(show.top_of(id).unwrap_or(id))),
-            other => other,
-        };
-        self.send_action(action);
-        if !selection_follows(mode) {
-            self.open_around(id, cx);
+        let top = show.top_of(id).unwrap_or(id);
+        let list = show.cues();
+        let stands = show
+            .position(top)
+            .and_then(|at| list.iter().skip(at).find(|cue| cue.is_playable()))
+            .map(|cue| cue.id);
+        self.act(Action::SetPlayhead(top));
+        if selection_follows(self.selection_mode()) {
+            // Here too, as the playhead may be there already and only the selection elsewhere.
+            self.board = None;
+            self.selection.select(stands, SelectionMode::Separate, None);
         }
-        cx.emit(StoreEvent::Reveal(id, Scroll::Instant));
+        cx.emit(StoreEvent::Reveal(stands.unwrap_or(top), Scroll::Instant));
         cx.notify();
         true
     }
 
-    /// Shows a notice from the backend; a warning goes away by itself.
+    /// Shows a notice from the backend; a warning, and news that leads nowhere, goes away by itself.
     pub fn notify(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let id = self.notices.notify(notice);
         self.expire(id, cx);
         cx.notify();
     }
 
-    /// Shows a warning of the UI's own: the text of `key`, worded when drawn.
-    pub fn warn(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let id = self.notices.warn(key);
-        self.expire(id, cx);
-        cx.notify();
-    }
-
-    /// [`Store::warn`] with values filled into the text (`library.installed` with the name).
+    /// Shows a warning of the UI's own: the text of `key` with `args` (`media.drop_skipped` with the count), worded
+    /// when drawn.
     pub fn warn_with(
         &mut self,
         key: &'static str,
@@ -552,6 +590,14 @@ impl Store {
         cx: &mut Context<Self>,
     ) {
         let id = self.notices.warn_with(key, args);
+        self.expire(id, cx);
+        cx.notify();
+    }
+
+    /// Shows an info notice of the UI's own that goes away by itself (a library installed): the text of `key` with
+    /// `args`, worded when drawn.
+    pub fn note(&mut self, key: &'static str, args: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+        let id = self.notices.note(key, args);
         self.expire(id, cx);
         cx.notify();
     }
@@ -590,17 +636,37 @@ impl Store {
         cx.notify();
     }
 
-    /// Takes a warning away after [`WARNING_TIME`]; errors stay until dismissed.
-    fn expire(&self, id: u64, cx: &mut Context<Self>) {
-        use crate::notices::Level;
-        if !self.notices.shown().iter().any(|notice| notice.id == id && notice.level == Level::Warning) {
-            return;
+    /// Takes a notice that fades away after [`crate::notices::WARNING_TIME`]; errors and notices with a link stay until dismissed.
+    fn expire(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if let Some(left) = self.notices.start(id, now) {
+            Self::take_away(id, left, cx);
         }
+    }
+
+    /// Takes the notice away after `left` if its time is up then (it may have been paused since, and a later timer
+    /// is then left to do it).
+    fn take_away(id: u64, left: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WARNING_TIME).await;
-            let _ = this.update(cx, |store, cx| store.dismiss(id, cx));
+            cx.background_executor().timer(left).await;
+            let _ = this.update(cx, |store, cx| {
+                if store.notices.due(id, cx.background_executor().now()) {
+                    store.dismiss(id, cx);
+                }
+            });
         })
         .detach();
+    }
+
+    /// The pointer came over a notice (its time stops) or left it (its time runs on).
+    pub fn hover_notice(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if hovered {
+            self.notices.pause(id, now);
+        } else if let Some(left) = self.notices.resume(id, now) {
+            Self::take_away(id, left, cx);
+        }
+        cx.notify();
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -809,6 +875,7 @@ impl Store {
     /// and go unanswered.
     pub fn show_replaced(&mut self, cx: &mut Context<Self>) {
         self.asked.retain(|asked| matches!(asked, Asked::Leave(_)));
+        self.commands.clear();
         cx.emit(StoreEvent::ShowReplaced);
     }
 
@@ -840,6 +907,44 @@ impl Store {
     /// Fire and forget: the show thread never answers an action.
     pub fn act(&self, action: Action) {
         let _ = self.backend.send(Request::Action(action));
+    }
+
+    /// A control with values (a cue loaded at a time …), fire-and-forget as [`Self::act`].
+    pub fn control(&self, control: jq_core::Control) {
+        let _ = self.backend.send(Request::Control(control));
+    }
+
+    /// An action of the keys or of MIDI on the selected cue. In edit mode the step actions change the cue itself (its
+    /// level, pan or rate by the steps of the settings, saved with the show): quick steps on one cue are one undo
+    /// step. In show mode, and any other action, it is sent to be done (the playhead goes to the group a cue is in).
+    pub fn act_on_cue(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::SetPlayhead(id) = action {
+            return self.set_playhead(id);
+        }
+        let Some(show) = self.show.as_ref().filter(|show| show.mode() == Mode::Edit) else {
+            return self.act(action);
+        };
+        let settings = &show.view.settings;
+        let (volume, pan, rate) =
+            (settings.volume_step.abs(), settings.pan_step.abs(), settings.rate_step.abs());
+        let (cue, volume_db, pan, rate) = match action {
+            Action::VolumeUp(cue) => (cue, volume, 0.0, 0.0),
+            Action::VolumeDown(cue) => (cue, -volume, 0.0, 0.0),
+            Action::PanRight(cue) => (cue, 0.0, pan, 0.0),
+            Action::PanLeft(cue) => (cue, 0.0, -pan, 0.0),
+            Action::RateUp(cue) => (cue, 0.0, 0.0, rate),
+            Action::RateDown(cue) => (cue, 0.0, 0.0, -rate),
+            _ => return self.act(action),
+        };
+        let now = Instant::now();
+        let run = match self.nudges {
+            Some((run, on, last)) if on == cue && now.saturating_duration_since(last) <= NUDGE_RUN_GAP => run,
+            _ => crate::widgets::new_step_run(cx),
+        };
+        self.nudges = Some((run, cue, now));
+        let before = crate::widgets::set_step_run(Some(run), cx);
+        self.edit(EditOp::Nudge { cue, volume_db, pan, rate }, |_, _| {}, cx);
+        crate::widgets::set_step_run(before, cx);
     }
 
     /// A request that has no answer (a stopwatch's action), fire and forget.
@@ -904,6 +1009,16 @@ impl Store {
             // If the start screen has not asked yet.
             self.startup_offer.get_or_insert(offer);
         }
+        // A MIDI control's action on the selected cue, after the state above has moved a following selection.
+        for control in inbox.controls {
+            if let Some(action) = control.action(self.target_cue()) {
+                self.act_on_cue(action, cx);
+            }
+        }
+        // An OSC message about the selected cues goes back with them.
+        for message in inbox.osc {
+            self.post(Request::OscOnSelected(message, self.target_cues()));
+        }
         for notice in inbox.notices {
             self.notify(notice, cx);
         }
@@ -912,5 +1027,63 @@ impl Store {
             cx.refresh_windows();
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext, TestAppContext};
+    use jq_core::keys::ControlAction;
+    use jq_show::{Cue, Show};
+
+    use super::*;
+    use crate::model::View;
+
+    /// A MIDI control bound to an action on the selected cue acts on the selection, as its key does; the UI's own
+    /// actions take no MIDI.
+    #[gpui_kit::test]
+    fn midi_controls_act_on_the_selected_cue(cx: &mut TestAppContext) {
+        let cue = Cue::new(CueKind::Scene(Default::default()));
+        let id = cue.id;
+        let model =
+            ShowModel::new(View { show: Show { cues: vec![cue], ..Show::default() }, ..View::default() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let controls =
+            || Inbox { controls: vec![ControlAction::FadeCue, ControlAction::FocusGoto], ..Inbox::default() };
+        store.update(cx, |store, cx| {
+            store.receive(controls(), cx);
+            store.selection.select(Some(id), SelectionMode::Separate, None);
+            store.receive(controls(), cx);
+        });
+        let acted: Vec<Action> = rx
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::Action(action) => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(acted, [Action::FadeCue(id)], "nothing without a selected cue");
+    }
+
+    /// An OSC message about the selected cues goes back to the show thread with all of them.
+    #[gpui_kit::test]
+    fn osc_on_the_selected_cues_goes_back_with_them(cx: &mut TestAppContext) {
+        let cues: Vec<Cue> = (0..3).map(|_| Cue::new(CueKind::Scene(Default::default()))).collect();
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let model = ShowModel::new(View { show: Show { cues, ..Show::default() }, ..View::default() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        let message = ("/cue/selected/stop".to_owned(), Vec::new());
+        store.update(cx, |store, cx| {
+            store.selection.select(Some(ids[0]), SelectionMode::Separate, None);
+            store.selection.toggle(ids[2]);
+            store.receive(Inbox { osc: vec![message.clone()], ..Inbox::default() }, cx);
+        });
+        let sent = rx.try_iter().find_map(|request| match request {
+            Request::OscOnSelected(message, cues) => Some((message, cues)),
+            _ => None,
+        });
+        assert_eq!(sent, Some((message, vec![ids[0], ids[2]])));
     }
 }

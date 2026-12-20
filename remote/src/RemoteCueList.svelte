@@ -22,8 +22,8 @@
   import PreviewPlayer from './PreviewPlayer.svelte';
 
   // The cue list for a touch screen: two lines a cue, the playhead marked, following it unless the operator
-  // scrolls. Tapping a cue only picks it here (never on the host); the bar below can put the playhead on it, only for
-  // a device that operates, so a stray tap starts nothing (starting is GO's job). A device the host lets preview plays a sound cue on itself
+  // scrolls. Tapping a cue only picks it here (never on the host); the bar below can put the playhead on it or GO from
+  // it, only for a device that operates, so a stray tap starts nothing (it takes the bar's button). A device the host lets preview plays a sound cue on itself
   // (rendered by the host, see `api.localPreview`), in a player under the bar.
 
   const list = $derived(cues());
@@ -105,6 +105,14 @@
     void api.action({ action: 'set_playhead', cue: picked }).catch(() => {});
     picked = null;
   }
+
+  /** Puts the playhead on the picked cue and GOes, as one GO (the GO lockout refuses it as a whole); the pick is let
+   * go. */
+  function goFrom() {
+    if (!picked) return;
+    void api.action({ action: 'go_cue', cue: picked }).catch(() => {});
+    picked = null;
+  }
 </script>
 
 <PanelFrame title={t('cuelist.title')}>
@@ -135,8 +143,8 @@
           {cue.title || t('group.untitled')}
         </div>
       {:else}
-        {@const status = cueStatus(cue, isRunning(cue))}
-        {@const arrow = chainArrow(cue, list[index + 1])}
+        {const status = $derived(cueStatus(cue, isRunning(cue)))}
+        {const arrow = $derived(chainArrow(cue, list[index + 1]))}
         <button
           type="button"
           class={rowClass(cue, index)}
@@ -228,11 +236,14 @@
       {/if}
       {#if operates}
         <Button size="sm" disabled={!canControl()} onclick={setNext}>{t('remote.set_next')}</Button>
+        <Button size="sm" variant="go" class="font-bold" disabled={!canControl()} onclick={goFrom}>
+          {t('remote.go_from')}
+        </Button>
       {/if}
     </div>
   {/if}
   {#if listening}
-    {@const name = listened ? `${listened.number} ${listened.title || t('group.untitled')}`.trim() : ''}
+    {const name = $derived(listened ? `${listened.number} ${listened.title || t('group.untitled')}`.trim() : '')}
     <!-- A new preview (also of the same cue) starts with a player of its own. -->
     {#key listening.url}
       <PreviewPlayer
