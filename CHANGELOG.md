@@ -12,6 +12,10 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Fixed
+
+- The progress bar of a running cue lines up with the volume and pan bars under it, also on the web remote.
+
 ## 0.9.1 – 2026-12-20
 
 ### Changed

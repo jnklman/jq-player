@@ -80,8 +80,9 @@
     {/if}
     {#if running.paused}<Badge variant="outline" class="text-pause-soft">{t('status.paused')}</Badge>{/if}
   </div>
-  <div class="flex items-center gap-3">
-    <span class="min-w-13 font-mono text-[13px]">{times[0]}</span>
+  <!-- The same columns and gap as the level and pan below, so that the bars line up; 14 fits "−59.9 s". -->
+  <div class="flex items-center gap-2.5">
+    <span class="min-w-13 shrink-0 font-mono text-[13px]">{times[0]}</span>
     <span class="{bar} relative grow">
       <span
         class={[
@@ -109,7 +110,10 @@
       {/each}
     </span>
     <span
-      class={['min-w-13 text-right font-mono text-[13px]', warn ? 'font-semibold text-fade' : 'text-muted-foreground']}
+      class={[
+        'min-w-14 shrink-0 text-right font-mono text-[13px]',
+        warn ? 'font-semibold text-fade' : 'text-muted-foreground',
+      ]}
     >
       −{times[1]}
     </span>
@@ -123,7 +127,7 @@
       ></span>
     </span>
     <PanMeter {pan} label={t('active.pan_label', { number: name ?? '' })} />
-    <span class="w-13 shrink-0 text-right text-[11px] text-muted-foreground">{panLabel(pan)}</span>
+    <span class="w-14 shrink-0 text-right text-[11px] text-muted-foreground">{panLabel(pan)}</span>
   </div>
   <div class="flex flex-wrap items-center gap-1.5">
     <span class="flex" role="group" aria-label={t('active.jump_group')}>

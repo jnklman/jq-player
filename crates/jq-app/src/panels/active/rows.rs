@@ -5,8 +5,8 @@
 use crate::widgets::{Button, layered};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, Role, SharedString, Stateful,
-    TestSupportExt, Window, div, px, relative, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, Pixels, Role, SharedString,
+    Stateful, TestSupportExt, Window, div, px, relative, rgb,
 };
 use jq_core::Action;
 use jq_show::{Cue, CueId};
@@ -24,6 +24,13 @@ use crate::widgets::{
     Part, Tip, TipExt, clear_outline, clear_outline_content, fill_bar, grouped, icon, number_badge,
     timed_badge,
 };
+
+/// The columns beside a running cue's bars and the gap to them, the same for the progress and for the level and pan under
+/// it, so that the bars line up. The columns fit the widest usual times ("59.9 s", "−" and "59.9 s"), which else push
+/// the progress in.
+const BAR_LEFT: Pixels = px(52.0);
+const BAR_RIGHT: Pixels = px(56.0);
+const BAR_GAP: Pixels = px(10.0);
 
 /// What the rows read: the show (cues, settings), the state they are of and the store to send actions to.
 pub struct Rows<'a> {
@@ -316,8 +323,8 @@ impl Rows<'_> {
         let times = div()
             .flex()
             .items_center()
-            .gap(space(3.0))
-            .child(div().flex_none().min_w(space(13.0)).mono().text(time).child(elapsed))
+            .gap(BAR_GAP)
+            .child(div().flex_none().min_w(BAR_LEFT).mono().text(time).child(elapsed))
             .child(
                 fill_bar(
                     px(6.0),
@@ -331,7 +338,7 @@ impl Rows<'_> {
                 div()
                     .id("remaining")
                     .flex_none()
-                    .min_w(space(13.0))
+                    .min_w(BAR_RIGHT)
                     .flex()
                     .justify_end()
                     .mono()
@@ -346,11 +353,11 @@ impl Rows<'_> {
         let meters = div()
             .flex()
             .items_center()
-            .gap(space(2.5))
+            .gap(BAR_GAP)
             .child(
                 div()
                     .flex_none()
-                    .w(space(13.0))
+                    .w(BAR_LEFT)
                     .text(small)
                     .text_color(rgb(color::MUTED_FOREGROUND))
                     .child(format::db(Some(level_db))),
@@ -368,7 +375,7 @@ impl Rows<'_> {
             .child(
                 div()
                     .flex_none()
-                    .w(space(13.0))
+                    .w(BAR_RIGHT)
                     .flex()
                     .justify_end()
                     .text(small)
