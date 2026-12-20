@@ -3,11 +3,11 @@
 # Runs on every pull request and every push to main, and within the Release and
 # Build workflows if the content has not passed before.
 # A successful run leaves a small artifact named after the git tree it tested
-# ("tests-passed-<tree hash>"). Both look for it and skip the tests when
-# the same content has passed before: merging a pull request whose base has
-# not moved gives main exactly the tree the pull request tested (merge, squash
-# or rebase alike), and the Release workflow's version commit changes nothing
-# but the version, which Build accounts for.
+# ("tests-passed-<tree hash>"). A push to main, Release and Build look for it
+# and skip the tests when the same content has passed before: merging a pull
+# request whose base has not moved gives main exactly the tree the pull request
+# tested (merge, squash or rebase alike), and the Release workflow's version
+# commit changes nothing but the version, which Build accounts for.
 name: Tests
 
 on:
@@ -32,7 +32,38 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # On a push to main: whether a pull request already passed with exactly this
+  # tree. Markers from pull requests out of forks do not count. Pull requests
+  # and manual runs always test; Release and Build check before calling this.
+  check:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+    outputs:
+      tested: ${{ steps.tested.outputs.tested }}
+    steps:
+      - name: Tested before?
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tests-passed-$TREE" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+          if [ -n "$TREE" ] && [ "$count" -gt 0 ]; then
+            echo "Tests passed before for tree $TREE, skipping them."
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No earlier test run for this content, running the tests."
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Run unless the check found a passed run (it is skipped off main pushes;
+  # if it fails, the tests run anyway).
   tests:
+    needs: check
+    if: ${{ !cancelled() && needs.check.outputs.tested != 'true' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -71,6 +102,8 @@ jobs:
   # The UI (crates/jq-app) is built on Windows too: GPUI uses DirectX and
   # DirectWrite there.
   native-windows:
+    needs: check
+    if: ${{ !cancelled() && needs.check.outputs.tested != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

@@ -76,6 +76,11 @@ jobs:
   tests:
     needs: check
     if: needs.check.outputs.tested != 'true'
+    # tests.yml's own check (pushes to main only) asks for `actions: read`,
+    # which a called workflow may only have if the caller grants it.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/tests.yml
 
   release:
