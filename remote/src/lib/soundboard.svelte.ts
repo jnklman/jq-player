@@ -99,6 +99,8 @@ export function act(action: BoardAction) {
       const ms = Math.round(Math.max(0, secs) * 1000);
       void api.action({ action: start ? 'start_at' : 'load_at', cue: [cue, ms] }).catch(() => {});
     } else if (soundboard()?.pages.some((page) => page.id === action.open_page)) turnTo(action.open_page);
+    // Deleted: the program says so.
+    else void api.action({ action: 'open_page', cue: action.open_page }).catch(() => {});
   } else if (action === 'page_next') step(1);
   else if (action === 'page_prev') step(-1);
   else void api.action({ action }).catch(() => {});
@@ -208,7 +210,7 @@ function actionLook(button: SoundboardButton, action: BoardAction): ButtonLook {
     // What the press would do now.
     name = t(action === 'toggle_pause_all' && pauseResumes() ? 'action.resume_all' : ACTION_LABELS[action]);
   }
-  const base = { cue: null, action: bad ? null : action, mark: 'action', lit: false, progress: null } as const;
+  const base = { cue: null, action, mark: 'action', lit: false, progress: null } as const;
   return { ...base, title: button.label || name, status: button.label ? name : '', color, bad, warning: false };
 }
 
@@ -223,7 +225,9 @@ export function lookOf(button: SoundboardButton): ButtonLook {
   const mark = 'link' in button ? 'link' : null;
   const cue = cueById('link' in button ? button.link : button.cue);
   if (!cue) {
-    const gone = { cue: null, action: null, color: null, lit: false, progress: null, bad: true, warning: false };
+    // A press still goes to the program, which says that the cue is gone.
+    const id = 'link' in button ? button.link : button.cue;
+    const gone = { cue: id, action: null, color: null, lit: false, progress: null, bad: true, warning: false };
     return { ...gone, title: button.label ?? '', status: t('board.cue_deleted'), mark };
   }
   const live = isRunning(cue);

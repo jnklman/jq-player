@@ -17,8 +17,8 @@ use gpui_kit::Focusable;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, MouseButton, Pixels, Role, ScrollHandle, Subscription, TestSupportExt,
-    TextAlign, Window, canvas, div, point, px, rgb,
+    AnyElement, App, Context, Entity, Pixels, Role, ScrollHandle, Subscription, TestSupportExt, TextAlign,
+    Window, canvas, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
@@ -38,8 +38,8 @@ use crate::model::CueInfo;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
 use crate::widgets::{
-    Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur, show_placeholder,
-    smooth_wheel,
+    Glider, HoverBar, HoverBarExt, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur,
+    show_placeholder, smooth_wheel,
 };
 
 /// The panel's padding on both sides together, which the rows' width query leaves out.
@@ -567,10 +567,7 @@ impl Render for InspectorBody {
             .child(smooth_wheel("inspector-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         div()
             .flex()
             .flex_col()

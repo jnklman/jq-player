@@ -24,7 +24,7 @@ use jq_show::CueId;
 
 use super::PanelId;
 use super::frame::PanelFrame;
-use crate::control::{control_target, is_control, type_color, type_label};
+use crate::control::{control_target, type_color, type_label};
 use crate::i18n::t;
 use crate::keys::bound_keys;
 use crate::model::ShowModel;
@@ -93,7 +93,10 @@ impl Next {
         };
         match playhead.and_then(|id| show.cue(id)) {
             Some(cue) => {
-                let controls = is_control(cue)
+                let controls = cue
+                    .kind
+                    .control_kind()
+                    .is_some()
                     .then(|| control_target(show, cue))
                     .flatten()
                     .map(|target| (format!("{} {target}", type_label(cue)), type_color(&cue.kind)));

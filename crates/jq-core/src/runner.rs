@@ -12,10 +12,10 @@ use jq_engine::{
 };
 use jq_i18n::Detail;
 use jq_show::{
-    AdvanceAt, BoardAction, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve, GoToCue, GroupMode,
-    LoopLevel, LoopMode, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo, RATE_MAX,
-    RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch,
-    StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
+    AdvanceAt, BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
+    GoToCue, GroupMode, LoopLevel, LoopMode, OthersAction, OthersScope, PageId, PanCurve, PauseAction,
+    PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed,
+    StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -284,6 +284,7 @@ pub enum Action {
     ScenePrev,
     /// The playhead to the first cue of the list that runs, is paused or waits to start; nothing if none does.
     PlayheadToRunning,
+    /// The playhead to a cue of the list; for one inside a group to the group around it in the list.
     SetPlayhead(CueId),
     /// Moves the playhead to a cue of the list and GOes, as one GO: refused as a whole by the GO lockout.
     GoCue(CueId),
@@ -304,7 +305,7 @@ pub enum Action {
     /// a playlist also with its next items. What its chain would have
     /// started stays broken off.
     KeepCue(CueId),
-    /// Rehearsal jumps in a running cue by the jump times from the settings.
+    /// Rehearsal jumps in a running cue (a group: in those inside it) by the jump times from the settings.
     JumpBack(CueId),
     JumpForward(CueId),
     /// To the "jump to end" lead time before the end.
@@ -333,8 +334,8 @@ pub enum Action {
     RestartCue(CueId),
     /// Leaves the innermost loop or vamp of one cue at its end.
     ExitLoopCue(CueId),
-    /// The hotkey or MIDI control of a cue was released: fires its second
-    /// trigger if it has [`jq_show::Cue::release_trigger`].
+    /// What started a cue with [`Action::StartCue`] (a hotkey, MIDI control, soundboard button) was let go: fires its
+    /// second trigger if it had [`jq_show::Cue::release_trigger`] at that start, whatever was changed meanwhile.
     ReleaseCue(CueId),
     /// Breaks off what one running cue (a group: anything in it) would
     /// still start by its advance: post-waits, auto-follows, cues at its
@@ -1081,6 +1082,8 @@ pub struct Runner {
     /// The cues the last oops faded out (with what is inside them): a GO that comes to one of them while it still
     /// fades starts it again from the top, as a GO on it does, also by its chain.
     oops_faded: Vec<CueId>,
+    /// The cues whose last start by hand ([`Action::StartCue`]) ends with a release ([`Action::ReleaseCue`]).
+    releases: HashSet<CueId>,
     /// GOs taken on the playhead cue (Repeat); any playhead move resets it.
     repeat_done: u32,
     /// The cue each recent GO started first, and whether it was a direct
@@ -1171,6 +1174,7 @@ impl Runner {
             last_list_go: None,
             oops_until: None,
             oops_faded: Vec::new(),
+            releases: HashSet::new(),
             repeat_done: 0,
             roots: Vec::new(),
             goto_depth: 0,
@@ -1441,6 +1445,12 @@ impl Runner {
         self.is_running_tree(cue)
     }
 
+    /// Whether toggling the pause of `cues` together pauses them: if any of them still plays; else it resumes them all.
+    pub fn toggling_pauses(&self, cues: &[CueId]) -> bool {
+        let ids: Vec<CueId> = cues.iter().flat_map(|cue| self.with_descendants(*cue)).collect();
+        self.is_playing(Some(&ids))
+    }
+
     /// GOs dropped by the GO lockout so far ([`State::go_rejected`]).
     pub fn go_rejected(&self) -> u32 {
         self.go_rejected
@@ -1547,7 +1557,7 @@ impl Runner {
                 }
             }
             Action::SetPlayhead(id) => {
-                if let Some(i) = self.show.index_of(id) {
+                if let Some(i) = self.show.index_of(self.show.root_of(id)) {
                     self.set_playhead(i);
                 }
             }
@@ -1563,8 +1573,12 @@ impl Runner {
                     }
                 }
             }
-            Action::LoadAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, false, now),
-            Action::StartAt(id, ms) => self.load_at(id, ms as f64 / 1000.0, true, now),
+            Action::LoadAt(id, ms) => {
+                self.control(Control::LoadAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
+            }
+            Action::StartAt(id, ms) => {
+                self.control(Control::StartAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
+            }
             Action::FadeCue(id) => self.fade_cue(id, None, now),
             Action::FadeBoard => {
                 let running = |cue: &&Cue| {
@@ -1581,11 +1595,10 @@ impl Runner {
                 let ids = self.show.board_cues().map(|cue| cue.id).collect();
                 self.stop_hit(&self.cues_hit(ids), None);
             }
-            Action::OpenPage(page) => {
-                if self.show.page(page).is_some() {
-                    self.turn_page(page, now);
-                }
-            }
+            Action::OpenPage(page) => match self.show.page(page) {
+                Some(_) => self.turn_page(page, now),
+                None => self.notices.push(Notice::PageGone),
+            },
             Action::PageNext => self.step_page(1, now),
             Action::PagePrev => self.step_page(-1, now),
             Action::KeepCue(id) => self.keep(&self.with_descendants(id)),
@@ -1601,6 +1614,12 @@ impl Runner {
             }
             Action::NextItem(id) => self.skip_item(id, now),
             Action::StartCue(id) => {
+                let Some(cue) = self.show.cue(id) else { return self.notices.push(Notice::CueGone) };
+                if cue.release_trigger {
+                    self.releases.insert(id);
+                } else {
+                    self.releases.remove(&id);
+                }
                 if self.show.button_of(id).is_some() {
                     self.played.retain(|played| *played != id);
                     self.played.insert(0, id);
@@ -1637,7 +1656,7 @@ impl Runner {
                 self.exit_loops(&self.with_descendants(id), ExitLoop::default());
             }
             Action::ReleaseCue(id) => {
-                if self.show.cue(id).is_some_and(|c| c.release_trigger) && self.is_running_tree(id) {
+                if self.releases.contains(&id) && self.is_running_tree(id) {
                     let go = self.new_go(id, true);
                     self.second_trigger(id, now, go);
                 }
@@ -1680,7 +1699,7 @@ impl Runner {
     /// [`crate::forward`]), with what runs set aside meanwhile; then starts what plays now where it is, paused for a
     /// load (`start` false) or playing. OSC and MIDI cues on the way send nothing.
     fn load_at(&mut self, id: CueId, secs_ago: f64, start: bool, now: Instant) {
-        let Some(cue) = self.show.cue(id) else { return };
+        let Some(cue) = self.show.cue(id) else { return self.notices.push(Notice::CueGone) };
         let name = CueName::of(cue);
         let refuse = |r: &mut Self, why| r.notices.push(Notice::LoadRefused { cue: name.clone(), why });
         let Some(index) = self.show.index_of(id) else { return refuse(self, LoadRefusal::NotInList) };
@@ -2260,10 +2279,7 @@ impl Runner {
             }
         }
         let ids = self.with_descendants(id);
-        let paused = self.active.iter().any(|a| ids.contains(&a.cue) && a.paused_at.is_some())
-            || self.timers.iter().any(|t| ids.contains(&t.owner) && t.paused.is_some())
-            || self.fading.iter().any(|f| ids.contains(&f.cue) && f.paused_at.is_some());
-        if !paused || self.is_playing(Some(&ids)) {
+        if !self.is_paused(&ids) || self.is_playing(Some(&ids)) {
             return false;
         }
         let mut gos: Vec<u64> = (self.active.iter().filter(|a| ids.contains(&a.cue)).map(|a| a.go))
@@ -3480,11 +3496,7 @@ impl Runner {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
                 self.timers.retain(|t| {
-                    let output = match show.cue(t.cue).map(|c| &c.kind) {
-                        Some(CueKind::Playlist(p)) => &p.output,
-                        _ => return true,
-                    };
-                    let stops = matches!(t.kind, TimerKind::Item { .. }) && hit(output, t.go, t.cue);
+                    let stops = gap_output(show, t).is_some_and(|output| hit(output, t.go, t.cue));
                     if stops {
                         cues.push(t.cue);
                     }
@@ -4007,13 +4019,7 @@ impl Runner {
             _ => {
                 // Playlists waiting in a gap stop as well.
                 let show = &self.show;
-                self.timers.retain(|t| {
-                    let output = match show.cue(t.cue).map(|c| &c.kind) {
-                        Some(CueKind::Playlist(p)) => &p.output,
-                        _ => return true,
-                    };
-                    !matches!(t.kind, TimerKind::Item { .. }) || !hit.hits(t.cue, output)
-                });
+                self.timers.retain(|t| gap_output(show, t).is_none_or(|output| !hit.hits(t.cue, output)));
             }
         }
     }
@@ -4032,12 +4038,8 @@ impl Runner {
             let waits = |id: CueId| self.timers.iter().any(|t| t.cue == id || t.owner == id);
             return ids.iter().copied().filter(|id| self.is_running(*id) || waits(*id)).collect();
         }
-        let gaps = self.timers.iter().filter(|t| match self.show.cue(t.cue).map(|c| &c.kind) {
-            Some(CueKind::Playlist(p)) => {
-                matches!(t.kind, TimerKind::Item { .. }) && hit.hits(t.cue, &p.output)
-            }
-            _ => false,
-        });
+        let in_gap = |t: &&Timer| gap_output(&self.show, t).is_some_and(|output| hit.hits(t.cue, output));
+        let gaps = self.timers.iter().filter(in_gap);
         self.hit_cues(hit).into_iter().chain(gaps.map(|t| t.cue)).collect()
     }
 
@@ -4436,8 +4438,9 @@ impl Runner {
     fn jump(&mut self, id: CueId, now: Instant, by: f64, to: impl Fn(&Active, usize) -> usize) {
         let rate = self.engine.config().sample_rate as f64;
         let step = (by.clamp(0.0, MAX_SECS) * rate).round() as usize;
-        let seeks: Vec<(VoiceId, usize)> =
-            self.active.iter().filter(|a| a.cue == id).map(|a| (a.voice, to(a, step))).collect();
+        let ids = self.with_descendants(id);
+        let hit = self.active.iter().filter(|a| ids.contains(&a.cue));
+        let seeks: Vec<(VoiceId, usize)> = hit.map(|a| (a.voice, to(a, step))).collect();
         let crossfade = self.engine.frames(JUMP_CROSSFADE);
         self.seek_voices(&seeks, now, crossfade);
     }
@@ -5222,48 +5225,28 @@ fn ahead(show: &Show, id: Option<CueId>, list: bool) -> Vec<CueId> {
     out
 }
 
-/// What `advance.at` means for the cue's type: a point it does not have is
-/// read as the nearest one it has, so a show edited by hand breaks no chain.
+/// [`Cue::effective_advance`] as playback times it: before the fade-out is as long before the end as that takes.
 fn effective_at(cue: &Cue) -> AdvanceAt {
-    let at = cue.advance.at;
-    let instant = matches!(
-        cue.kind,
-        CueKind::Osc(_)
-            | CueKind::Midi(_)
-            | CueKind::ExitLoop(_)
-            | CueKind::GoTo(_)
-            | CueKind::StartStop(_)
-            | CueKind::Pause(_)
-            | CueKind::Position(_)
-            | CueKind::Stopwatch(_)
-    );
-    match (at, &cue.kind) {
-        (AdvanceAt::Start | AdvanceAt::After { .. }, _) => at,
-        (AdvanceAt::AfterFadeIn, CueKind::Sound(SoundCue { fade_in, .. }))
-        | (AdvanceAt::AfterFadeIn, CueKind::Playlist(jq_show::PlaylistCue { fade_in, .. }))
-            if *fade_in > 0.0 =>
-        {
-            at
-        }
-        (AdvanceAt::AfterFadeIn, _) => AdvanceAt::Start,
-        (AdvanceAt::LoopExit { .. }, CueKind::ExitLoop(_)) => at,
-        (AdvanceAt::AfterEnd { secs }, _) if instant => AdvanceAt::After { secs },
-        (AdvanceAt::AfterEnd { .. }, _) => at,
-        _ if instant => AdvanceAt::Start,
-        (AdvanceAt::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => {
-            AdvanceAt::BeforeEnd { secs: s.fade_out }
-        }
-        (
-            AdvanceAt::BeforeEnd { .. },
-            CueKind::Sound(_)
-            | CueKind::Playlist(_)
-            | CueKind::Wait(_)
-            | CueKind::Volume(_)
-            | CueKind::Pan(_)
-            | CueKind::Rate(_)
-            | CueKind::Reset(_),
-        ) => at,
-        _ => AdvanceAt::End,
+    match (cue.effective_advance(), &cue.kind) {
+        (AdvanceAt::BeforeFadeOut, CueKind::Sound(sound)) => AdvanceAt::BeforeEnd { secs: sound.fade_out },
+        (at, _) => at,
+    }
+}
+
+/// The output of the playlist that waits in the gap `timer` times; `None` for any other timer.
+fn gap_output<'a>(show: &'a Show, timer: &Timer) -> Option<&'a String> {
+    match show.cue(timer.cue).map(|cue| &cue.kind) {
+        Some(CueKind::Playlist(p)) if matches!(timer.kind, TimerKind::Item { .. }) => Some(&p.output),
+        _ => None,
+    }
+}
+
+/// What a press on a soundboard button does. What it is for may be gone: then the runner says so.
+pub fn press_of(button: &BoardButton) -> Action {
+    match &button.content {
+        ButtonContent::Cue(cue) => Action::StartCue(cue.id),
+        ButtonContent::Link(link) => Action::StartCue(link.cue),
+        ButtonContent::Action(button) => button.action.into(),
     }
 }
 

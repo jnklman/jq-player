@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px, rgb};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, TestSupportExt, Window, div, px};
 use jq_backend::backend::Request;
 use jq_backend::session::LearnTarget;
 use jq_show::{
@@ -22,10 +22,10 @@ use crate::cue::{cue_label, second_trigger_label};
 use crate::i18n::t;
 use crate::panels::board::page_name;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::theme::{StyleExt, radius, space, text};
 use crate::widgets::{
     Choice, KeyCapture, Tip, TipExt, ghost, hint, icon, learning_note, midi_label, outline_content,
-    select_or, tracked,
+    select_or, table_caption,
 };
 
 /// The second triggers in the order the select offers them, an exit with its defaults.
@@ -160,6 +160,7 @@ pub fn shared_with(
     let mut names: Vec<String> = triggers
         .map(|other| match other.does {
             Triggered::Cue(cue) => cue_label(cue),
+            Triggered::Gone(_) => t!("board.cue_deleted"),
             Triggered::Action(button) => {
                 button.label.clone().unwrap_or_else(|| action_name(button.action, show))
             }
@@ -180,19 +181,6 @@ fn release_hint(cue: &Cue) -> String {
         SecondTrigger::Ignore => t!("trigger.release_ignore"),
         _ => t!("trigger.release_like"),
     }
-}
-
-/// A caption of the table: 11 px, upper case and spaced, in `muted_foreground`.
-fn caption(text_: &str, window: &Window) -> Div {
-    let size = 11.0;
-    div().flex().min_w_0().text_color(rgb(color::MUTED_FOREGROUND)).child(tracked(
-        &text_.to_uppercase(),
-        gpui_kit::font(font::SANS),
-        px(size),
-        px(16.0),
-        px(size * 0.06),
-        window,
-    ))
 }
 
 /// Two cells of the table's grid, sharing the row equally.
@@ -241,7 +229,7 @@ pub fn keys_row(keys: Keys, store: &Entity<Store>, window: &mut Window, cx: &mut
         .flex_col()
         .gap_y(space(1.0))
         .text(text::arbitrary(13.0))
-        .child(cells(caption(&label, window), caption("MIDI", window)))
+        .child(cells(table_caption(&label, window), table_caption("MIDI", window)))
         .child(cells(capture, midi))
         .child(hint(t!("trigger.hint", del = t!("key.delete"))))
         .children(shared)

@@ -38,7 +38,6 @@ mod no_focus;
 mod not_answering;
 mod notices;
 mod options;
-mod osc;
 mod panel_windows;
 mod panels;
 mod panes;
@@ -351,6 +350,7 @@ fn main() {
         panel_windows::find_overlays(cx);
         keys::bind_overlay_keys(cx);
         key_labels::init(cx);
+        jq_core::keys::set_layout(key_labels::label);
         theme::load_fonts(cx);
         theme::style_components(cx);
         let place = started.config.as_ref().map(|dir| dir.join(main_window::FILE));

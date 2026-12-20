@@ -240,7 +240,8 @@ impl WindowBase {
             _ => {}
         }
         store.update(cx, |store, cx| match key {
-            Key::Act(action) | Key::Step(action) => store.act_on_cue(action, cx),
+            Key::Act(action) | Key::Step(action) => store.act(action),
+            Key::Selected(action) => store.act_on_selected(action, cx),
             Key::Move(to, extend) => store.move_selection(to, extend, cx),
             Key::OnBoard(columns, rows) => board::step(store, columns, rows, cx),
             Key::Delete => commands::remove(store, false, cx),

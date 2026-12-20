@@ -4,6 +4,8 @@
 //! (it has the selection and must stop the browser's default at once); the
 //! bindings and their checks live here.
 
+use std::sync::OnceLock;
+
 use jq_show::{Chord, CueId};
 use serde::{Deserialize, Serialize};
 
@@ -109,10 +111,18 @@ impl ControlAction {
         )
     }
 
-    /// Works on the selected cue, which only the UI knows: from MIDI the UI
+    /// Works on the selected cues, which only the UI knows: from MIDI the UI
     /// carries it out.
     pub fn on_selected_cue(self) -> bool {
         !self.keys_only() && self.action(None).is_none()
+    }
+
+    /// What the runner does for this action on the cues `selected`: it to each of them, or to the first what can only be
+    /// done with one cue (the playhead, a preview).
+    pub fn on_cues(self, selected: &[CueId]) -> Vec<Action> {
+        let one = !self.on_selected_cue() || matches!(self, Self::PlayheadToSelected | Self::Preview);
+        let cues = &selected[..if one { selected.len().min(1) } else { selected.len() }];
+        cues.iter().filter_map(|cue| self.action(Some(*cue))).collect()
     }
 
     /// The runner's action; `None` if it needs a cue and `selected` is none,
@@ -273,12 +283,34 @@ pub fn fixed_keys() -> Vec<Chord> {
     ctrl.chain(ctrl_codes).chain(plain).chain(shifted).collect()
 }
 
-/// True if the app keeps `chord` for itself (see [`fixed_keys`]).
+/// What a key (by its code) types on the keyboard layout in use, see [`set_layout`].
+static LAYOUT: OnceLock<fn(&str) -> Option<String>> = OnceLock::new();
+
+/// Tells this layer how to ask for what a key types on the keyboard layout in use (`None`: not known); the first one
+/// given stays. Asked on any thread.
+pub fn set_layout(label: fn(&str) -> Option<String>) {
+    let _ = LAYOUT.set(label);
+}
+
+/// True if the app keeps `chord` for itself (see [`fixed_keys`]), by the layout it was recorded on: for checks that
+/// refuse an edit, which must not depend on the layout of the moment.
 pub fn is_fixed(chord: &Chord) -> bool {
+    is_fixed_as(chord, &chord.label)
+}
+
+/// True if the app keeps `chord` for itself on the keyboard layout in use, which is what counts when it is pressed; by
+/// the one it was recorded on where that is not known.
+pub fn is_fixed_here(chord: &Chord) -> bool {
+    let label = LAYOUT.get().and_then(|label| label(&chord.code));
+    is_fixed_as(chord, label.as_deref().unwrap_or(&chord.label))
+}
+
+/// [`is_fixed`] if the key types `label`.
+fn is_fixed_as(chord: &Chord, label: &str) -> bool {
     if chord.ctrl && !chord.alt {
-        // The letter as recorded on this machine's layout; the code if there is none.
-        let letter = if chord.label.chars().count() == 1 {
-            chord.label.to_lowercase()
+        // The letter it types; the code if there is none.
+        let letter = if label.chars().count() == 1 {
+            label.to_lowercase()
         } else if chord.code == "Comma" {
             ",".to_owned()
         } else {
@@ -399,6 +431,10 @@ mod tests {
         assert!(ControlAction::FocusGoto.keys_only(), "the UI's own");
         assert!(!ControlAction::FocusGoto.on_selected_cue());
         assert_eq!(ControlAction::FocusGoto.action(Some(CueId::new())), None);
+        let two = [CueId::new(), CueId::new()];
+        assert_eq!(ControlAction::FadeCue.on_cues(&two), two.map(Action::FadeCue), "each of them");
+        assert_eq!(ControlAction::Preview.on_cues(&two), [Action::Preview(two[0])], "one at a time");
+        assert_eq!(ControlAction::FadeCue.on_cues(&[]), []);
         assert_eq!(ControlAction::Preview.action(None), None);
         let id = CueId::new();
         assert_eq!(ControlAction::RateUp.action(Some(id)), Some(Action::RateUp(id)));
@@ -515,12 +551,17 @@ mod tests {
         // A Ctrl key whose recorded label is no single letter goes by its code.
         assert!(is_fixed(&Chord::new("KeyV", "").ctrl()));
         assert!(!is_fixed(&Chord::new("Digit1", "").ctrl()));
+        // A show from an AZERTY keyboard on a QWERTY one, where the key types another letter, and the other way round.
+        let recorded = Chord::new("KeyQ", "a").ctrl();
+        assert!(is_fixed(&recorded) && !is_fixed_as(&recorded, "q"));
+        assert!(is_fixed_as(&Chord::new("KeyQ", "q").ctrl(), "a"));
         // Ctrl+F finds a cue, or a setting.
         assert!(is_fixed(&Chord::new("KeyF", "f").ctrl()));
         // The context menu's keys: the Menu key, and F10 only with Shift.
         assert!(is_fixed(&Chord::new("ContextMenu", "")));
         assert!(is_fixed(&Chord::new("F10", "").shift()));
         assert!(!is_fixed(&Chord::new("F10", "")), "plain F10 is free");
+        assert!(!is_fixed(&Chord { alt: true, ..Chord::new("Escape", "") }));
     }
 
     #[test]

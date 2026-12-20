@@ -10,7 +10,7 @@ use super::rows::{
     FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
 };
 use crate::control::previous_of;
-use crate::cue::{AdvanceKind, advance_at, advance_points, effective_at, loop_cues, shown_point};
+use crate::cue::{AdvanceKind, advance_at, advance_points, loop_cues, shown_point};
 use crate::i18n::t;
 use crate::model::{CueInfo, ShowModel};
 use crate::options::repeat_options;
@@ -197,7 +197,7 @@ fn then_group(
     let explain = explain.flatten().map(hint);
     // A point the cue type reads otherwise (after the fade-in without one).
     let read_as = edit.single().filter(|cue| cue.advance.start_next).and_then(|cue| {
-        let effective = AdvanceKind::of(effective_at(cue));
+        let effective = AdvanceKind::of(cue.effective_advance());
         (effective != AdvanceKind::of(shown_point(cue)))
             .then(|| hint(t!("flow.read_as", point = effective.label())))
     });

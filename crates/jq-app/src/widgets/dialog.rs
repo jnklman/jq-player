@@ -57,7 +57,7 @@ use gpui_kit::{
 };
 
 use super::menu::shadow_2xl;
-use super::{HoverBar, ghost, icon, reveal, smooth_wheel};
+use super::{HoverBar, HoverBarExt, ghost, icon, reveal, smooth_wheel};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::keys::PlayerKey;
@@ -668,10 +668,7 @@ pub fn dialog_body<V: 'static>(
                 .child(content),
         ))
         .children(shown.scrollbar(scroll, Instant::now()))
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| bar(this).hover(*hovered, cx)))
-        .capture_any_mouse_down(cx.listener(move |this, _, _, cx| bar(this).press(true, cx)))
-        .capture_any_mouse_up(cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
+        .hover_bar(bar, cx)
 }
 
 #[cfg(test)]

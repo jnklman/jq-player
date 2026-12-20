@@ -9,20 +9,17 @@ use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, TestSupportExt, Window, div, px,
-    relative, rgb,
+    Context, Entity, FontWeight, ScrollHandle, SharedString, TestSupportExt, Window, div, px, relative, rgb,
 };
-use jq_show::StopwatchAction;
 
 use super::PanelId;
 use super::frame::PanelFrame;
-use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
-use crate::stopwatches::{Watch, act, watches};
+use crate::stopwatches::{Watch, watch_buttons, watches};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{HoverBar, button, ghost, icon, outline, outline_content, smooth_wheel};
+use crate::widgets::{HoverBar, HoverBarExt, button, smooth_wheel};
 
 /// The time's size: 36 px on 45 px.
 const TIME: text::Size = text::Size { size: px(36.0), line: px(45.0) };
@@ -39,7 +36,7 @@ impl StopwatchesPanel {
         Self { store, scroll: ScrollHandle::new(), bar: HoverBar::default() }
     }
 
-    fn watch(&self, i: usize, watch: Watch, cx: &mut Context<Self>) -> impl IntoElement {
+    fn watch(&self, i: usize, watch: Watch) -> impl IntoElement {
         let muted = rgb(color::MUTED_FOREGROUND);
         let time_color = if watch.overtime {
             color::STOP_SOFT
@@ -75,44 +72,12 @@ impl StopwatchesPanel {
             .text_color(rgb(time_color))
             .child(watch.time.clone())
             .test_support();
-        let (action, glyph, label) = if watch.running {
-            (StopwatchAction::Stop, Icon::PauseFill, t!("stopwatch_action.stop"))
-        } else {
-            (StopwatchAction::Start, Icon::PlayFill, t!("stopwatch_action.start"))
-        };
-        let send = |action: StopwatchAction, id: String| {
-            move |this: &mut Self, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                act(this.store.read(cx), &id, action);
-            }
-        };
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap(space(1.5))
-            .child(
-                outline(("watch-toggle", i), true)
-                    .accessibility_label(label.clone())
-                    .on_click(cx.listener(send(action, watch.id.clone())))
-                    .child(outline_content().child(icon(glyph, px(14.0))).child(label)),
-            )
-            .child(
-                outline(("watch-restart", i), true)
-                    .accessibility_label(t!("stopwatches.restart"))
-                    .on_click(cx.listener(send(StopwatchAction::Restart, watch.id.clone())))
-                    .child(outline_content().child(t!("stopwatches.restart"))),
-            )
-            .child(
-                ghost(("watch-reset", i), true)
-                    .accessibility_label(t!("common.reset"))
-                    .min_h(space(8.0))
-                    .px(space(3.0))
-                    .on_click(cx.listener(send(StopwatchAction::Reset, watch.id.clone())))
-                    .child(
-                        outline_content()
-                            .child(icon(Icon::ArrowCounterClockwise, px(14.0)))
-                            .child(t!("common.reset")),
-                    ),
-            );
+        let buttons = div().flex().flex_wrap().gap(space(1.5)).children(watch_buttons(
+            i,
+            &watch.id,
+            watch.running,
+            &self.store,
+        ));
         div()
             .id(("watch-row", i))
             .flex()
@@ -169,7 +134,7 @@ impl Render for StopwatchesPanel {
             let rows: Vec<_> = shown
                 .into_iter()
                 .enumerate()
-                .map(|(i, watch)| self.watch(i, watch, cx).into_any_element())
+                .map(|(i, watch)| self.watch(i, watch).into_any_element())
                 .collect();
             div()
                 .flex()
@@ -199,10 +164,7 @@ impl Render for StopwatchesPanel {
             .child(smooth_wheel("watches-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         PanelFrame::new(PanelId::Stopwatches.title()).panel(PanelId::Stopwatches).child(area)
     }
 }

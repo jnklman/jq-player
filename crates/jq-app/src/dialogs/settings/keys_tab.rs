@@ -29,10 +29,10 @@ use crate::i18n::{t, translate};
 use crate::keys::key_text;
 use crate::problems::action_name;
 use crate::store::Store;
-use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
     KeyCapture, NumberEvent, NumberField, NumberSpec, Tip, TipExt, Toggle, ToggleLook, ghost, icon, kbd,
-    learning_note, midi_label, outline_content, primary, toggle_group_with, tracked,
+    learning_note, midi_label, outline_content, primary, table_caption, toggle_group_with,
 };
 
 /// Which actions the table shows (not while searching, which shows all).
@@ -213,10 +213,8 @@ impl SettingsDialog {
         chord: Option<Chord>,
         cx: &mut Context<Self>,
     ) {
-        let fixed =
-            self.store.read(cx).show.as_ref().map(|show| show.view.fixed_keys.clone()).unwrap_or_default();
         let index = if keys_of(&self.draft.keys, action).is_empty() { 0 } else { index };
-        let bound = bind_key(&self.draft.keys, action, index, chord, &fixed);
+        let bound = bind_key(&self.draft.keys, action, index, chord);
         if bound.fixed.is_none() {
             self.draft.keys = bound.keys;
         }
@@ -316,24 +314,6 @@ fn columns(cells: [AnyElement; 5]) -> Div {
         .child(column(1.0, px(0.0)).child(second))
         .child(column(1.0, space(38.0)).child(midi))
         .child(div().flex().flex_none().w(space(7.0)).child(reset))
-}
-
-/// A caption of the table head (11 px capitals in `muted_foreground`, tracked 0.06 em).
-fn caption(text_: &str, window: &Window) -> AnyElement {
-    let size = 11.0;
-    div()
-        .flex()
-        .min_w_0()
-        .text_color(rgb(color::MUTED_FOREGROUND))
-        .child(tracked(
-            &text_.to_uppercase(),
-            gpui_kit::font(font::SANS),
-            px(size),
-            px(16.0),
-            px(size * 0.06),
-            window,
-        ))
-        .into_any_element()
 }
 
 /// The small ghost button with a text (`space(7)` high, `text::XS`).
@@ -562,10 +542,10 @@ pub fn keys_tab(
 /// The table head on `card`, a `line` under it: the captions over the columns.
 fn table_head(window: &Window) -> Div {
     columns([
-        caption(&t!("field.action"), window),
-        caption(&t!("shortcuts.key"), window),
-        caption(&t!("shortcuts.key2"), window),
-        caption("MIDI", window),
+        table_caption(&t!("field.action"), window).into_any_element(),
+        table_caption(&t!("shortcuts.key"), window).into_any_element(),
+        table_caption(&t!("shortcuts.key2"), window).into_any_element(),
+        table_caption("MIDI", window).into_any_element(),
         div().into_any_element(),
     ])
     .border_b_1()

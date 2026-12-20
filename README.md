@@ -11,8 +11,9 @@ in English and German.
 - **GO, STOP ALL, FADE ALL, PAUSE ALL** from the transport bar, keyboard, MIDI or OSC. GO reacts
   immediately and never waits for the UI; a GO lockout drops a second GO that comes too soon.
 - **Panic (Esc):** fades everything out, a second Esc stops at once.
-- **Take back GO (oops)** fades out what the last GO started and puts the playhead back on its cue. **Reset show**
-  stops everything, goes back to the first cue and undoes the unsaved changes.
+- **Take back GO (oops)** fades out what the last GO started and puts the playhead back on its cue. **Discard
+  changes** in the app menu stops everything, goes back to the first cue and undoes the unsaved changes; "Reset" on
+  a key, MIDI, OSC or a button leaves the show's changes alone.
 - **Edit and show mode:** show mode locks editing and can itself be locked in the show.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
@@ -27,7 +28,7 @@ in English and German.
   exit loop, next item).
 - **Other running cues** on start: leave alone, fade out (exclusive) or duck; set per show and per cue.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
-  selected cue, jumps, level/pan/rate steps); keys also for panels and views.
+  selected cues, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
   back, forward and to just before the end.
 - **Command line** panel (Ctrl+K) that plays cues and edits the show by typing, with suggestions and a preview
@@ -199,7 +200,8 @@ cues.
 
 - **MIDI in:** learnable commands per action and triggers per cue, plus MSC (GO, STOP, RESUME,
   ALL_OFF, RESET; LOAD puts the playhead on a cue, STANDBY+/- moves it by a cue, SEQUENCE+/- by a
-  scene). Handled in the backend, so it works even if the UI hangs.
+  scene). GO takes cues of the main list, the others also those inside groups; an unknown number is reported.
+  Handled in the backend, so it works even if the UI hangs.
 - **OSC in** (UDP, port adjustable):
 
   | Address | Effect |
@@ -208,12 +210,13 @@ cues.
   | `/fade/{s}`, `/cue/{no}/fade/{s}` | FADE ALL, or fade out one cue, over that many seconds |
   | `/oops` | Take back the last GO: fade out what it started, playhead back to its cue (again: stop at once) |
   | `/reset`, `/reset/edits` | Stop everything, playhead to the first cue, stopwatches reset; `edits` also undoes the changes since the show was last saved (one undo step) |
-  | `/go/{no}`, `/cue/{no}/go` (or `/go` with the number as a string) | Playhead to the cue, then GO |
-  | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead |
+  | `/go/{no}`, `/cue/{no}/go` (or `/go` with `{no}` as a string) | Playhead to the cue, then GO |
+  | `/playhead/next`, `/playhead/previous`, `/playhead/{no}` (also `/select/…`, `/playbackPosition/…`) | Move or set the playhead; for a cue inside a group to the group |
   | `/playhead/nextscene`, `/playhead/previousscene` | Playhead to the next scene, or to the start of this one |
   | `/playhead/running` | Playhead to the first cue that runs or is paused |
-  | `/cue/{no}/start`, `restart`, `playhead` | Start a cue of the main list or put the playhead on it |
-  | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group |
+  | `/cue/{no}/start`, `restart` | Start a cue of the main list; with `selected` also cues inside groups and the one of a selected soundboard button |
+  | `/cue/{no}/playhead` | Put the playhead on the cue, for one inside a group on the group |
+  | `/cue/{no}/stop`, `fade`, `pause`, `resume`, `pausetoggle`, `exitloop`, `keep`, `cancelfollow`, `hardStop`, `togglePause` | Act on one cue, also inside a group; `pausetoggle` with several cues pauses them if any of them plays, otherwise resumes them all |
   | `/cue/{no}/preview` | Preview a sound cue, or stop its preview |
   | `/cue/{no}/armed 1` or `0`, `/cue/{no}/armed/toggle` | Arm or disarm a cue, also inside a group (not in show mode, as it edits the show); `toggle` with several cues disarms them if all are armed, otherwise arms them all, as the D key does |
   | `/cue/{no}/volume dB [s]`, `pan -1…1 [s]`, `rate percent [s]`, `transpose semitones [s]` (also `pitch`), `reset [s]` | Change a running cue, also inside a group; `-inf` as the volume is silence |
@@ -228,7 +231,8 @@ cues.
   A page is given by its number (from 1) or its name. A 0 argument (button release) is ignored for
   addresses without a value, except that it releases a soundboard button.
 
-  Instead of a cue's number, `{no}` can be
+  A number means the cue of the main list with it, or else one inside a group; scenes have no numbers. Instead of a
+  number, `{no}` can be
   - `selected`, `playhead` or `running`: the selected cues, the cue at the playhead, all running cues
     (`/cue/running/fade`);
   - a pattern: `*` stands for any characters, `?` for one, `[1-3]` for one of these (`/cue/2*/stop`).
@@ -245,7 +249,8 @@ cues.
 
   Tools that send only text can do so to a second port (off by default; QLab's is 53535): one message a line, the
   address and then the arguments with spaces between them (`/cue/12/volume -6 2`). A text with spaces, or a
-  number meant as text, goes in double quotes (`/go "12"`).
+  number meant as text, goes in double quotes (`/go "12"`), where `\"` is a quote and `\\` a backslash. Numbers may
+  have a comma or an exponent (`0,5`, `1e3`). The arguments of OSC cues are typed the same way.
 
   By default OSC is taken from any device on the network. Settings › OSC can limit both ports to a list of IPv4
   addresses and ranges (`10.0.0.0/24`); this computer itself (127.0.0.1) may always send. OSC has no passwords and a
@@ -273,8 +278,8 @@ cues.
 
 ### Default keys
 
-Space GO · Esc panic (fixed) · F FADE ALL · Pause toggle pause all · K pause selected cue · P preview ·
-↑/↓/Home/End selection (Ctrl+↑/↓ by scene) · Del delete (edit) / stop (show) ·
+Space GO · Esc panic (fixed) · F FADE ALL · Pause toggle pause all · K pause selected cues · P preview ·
+↑/↓/Home/End selection (Ctrl+↑/↓ by scene, Shift selects several) · Del delete (edit) / stop (show) ·
 Ctrl+F find cue · Ctrl+G go to cue · Ctrl+K command line · Ctrl+J jump to the cue's target · Ctrl+→/← expand/collapse all groups ·
 Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E edit/show mode · F11 full screen ·
 Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·

@@ -139,6 +139,8 @@ pub enum Request {
     /// and whether cues run.
     RemotePreview(CueId, Reply<(jq_core::PreviewSound, bool)>),
     Action(Action),
+    /// An action on several cues at once ([`Session::act_all`]), no reply.
+    Actions(Vec<Action>),
     /// A control with values (a load at a time), as OSC sends them (no reply).
     Control(jq_core::Control),
     /// Starts, stops or resets a stopwatch of the show (no reply).
@@ -382,6 +384,7 @@ fn from_operator(request: &Request) -> bool {
     matches!(
         request,
         Request::Action(_)
+            | Request::Actions(_)
             | Request::Control(_)
             | Request::Stopwatch(..)
             | Request::Edit(..)
@@ -497,6 +500,11 @@ fn handle<S: EventSink>(
                 s.act(action, Instant::now());
             }
         }
+        Request::Actions(actions) => {
+            if let Some(s) = session.as_mut() {
+                s.act_all(actions, Instant::now());
+            }
+        }
         Request::Control(control) => {
             if let Some(s) = session.as_mut() {
                 s.control(control, Instant::now());
@@ -508,18 +516,10 @@ fn handle<S: EventSink>(
             }
         }
         Request::Edit(op, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.edit(*op, notices).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.edit(*op, notices));
         }
         Request::EditInRun(op, run, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.edit_in_run(*op, run, notices).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.edit_in_run(*op, run, notices));
         }
         Request::LiveCue(cue) => {
             if let Some(s) = session.as_mut() {
@@ -532,11 +532,7 @@ fn handle<S: EventSink>(
             }
         }
         Request::SetKeepAwake(enabled, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.set_keep_awake(enabled, notices).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.set_keep_awake(enabled, notices));
         }
         Request::Midi(message) => {
             let mut for_ui = Vec::new();
@@ -584,21 +580,13 @@ fn handle<S: EventSink>(
             let _ = reply.send(result);
         }
         Request::MidiLearn(action, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.midi_learn(action).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.midi_learn(action));
         }
         Request::Recover(apply, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => {
-                    s.recover(apply, notices);
-                    Ok(publish(out, session))
-                }
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| {
+                s.recover(apply, notices);
+                Ok(())
+            });
         }
         Request::DiscardAutosave(reply) => match session.as_ref() {
             Some(s) => s.discard_autosave(Some(reply)),
@@ -617,11 +605,7 @@ fn handle<S: EventSink>(
             });
         }
         Request::Rename(name, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.rename(&name).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.rename(&name));
         }
         Request::RemotePreview(id, reply) => {
             let _ = reply.send(
@@ -644,11 +628,7 @@ fn handle<S: EventSink>(
             }
         },
         Request::SetShowMode(enabled, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.set_show_mode(enabled, notices).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.set_show_mode(enabled, notices));
         }
         Request::CloseCheck(reply) => {
             let _ = reply.send(session.as_ref().map(|s| s.close_check(Instant::now())));
@@ -679,31 +659,19 @@ fn handle<S: EventSink>(
             let _ = reply.send(result);
         }
         Request::SetAudioDir(dir, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => {
-                    s.set_audio_dir(dir);
-                    Ok(publish(out, session))
-                }
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| {
+                s.set_audio_dir(dir);
+                Ok(())
+            });
         }
         Request::SetMediaDir(dir, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => s.set_media_dir(dir).map(|()| publish(out, session)),
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| s.set_media_dir(dir));
         }
         Request::SetLayout(layout, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => {
-                    s.set_layout(layout);
-                    Ok(publish(out, session))
-                }
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| {
+                s.set_layout(layout);
+                Ok(())
+            });
         }
         Request::CheckLevelLimits(limits, reply) => {
             let result = match session.as_ref() {
@@ -713,26 +681,29 @@ fn handle<S: EventSink>(
             let _ = reply.send(result);
         }
         Request::SetSelectionMode(mode, reply) => {
-            let result = match session.as_mut() {
-                Some(s) => {
-                    s.set_selection_mode(mode);
-                    Ok(publish(out, session))
-                }
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| {
+                s.set_selection_mode(mode);
+                Ok(())
+            });
         }
         Request::RescanMedia(reply) => {
-            let result = match session.as_mut() {
-                Some(s) => {
-                    s.rescan_media();
-                    Ok(publish(out, session))
-                }
-                None => no_show(),
-            };
-            let _ = reply.send(result);
+            answer(out, session, reply, |s| {
+                s.rescan_media();
+                Ok(())
+            });
         }
     }
+}
+
+/// Has the open show do `change`, shows what came of it and answers with its revision.
+fn answer<S: EventSink>(
+    out: &Out<S>,
+    session: &mut Option<Session>,
+    reply: Reply,
+    change: impl FnOnce(&mut Session) -> Result<(), Error>,
+) {
+    let done = session.as_mut().ok_or_else(|| Error::from(AppError::NoShow)).and_then(change);
+    let _ = reply.send(done.map(|()| publish(out, session)));
 }
 
 /// Shows what the saves done meanwhile changed and answers them.

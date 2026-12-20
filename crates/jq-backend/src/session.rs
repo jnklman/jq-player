@@ -272,12 +272,12 @@ pub enum EditOp {
     /// show-mode lock stays as it is. Allowed in show mode while it is not locked.
     RevertToSaved,
     /// Moves the level (dB), pan and rate (percentage points) of a sound or playlist cue (a group: of those inside it)
-    /// by so much: the step keys on the selected cue in edit mode. The level stays within the show's limits (at the
+    /// by so much: the step keys on the selected cues in edit mode. The level stays within the show's limits (at the
     /// minimum it is silence, and from silence it starts at the minimum), pan within −1…1, rate within 50…150 %.
     /// What is heard changes: the pan and rate of a playlist's item that plays now and has its own go to that item;
     /// its level is the playlist's, below which each item keeps its own gain.
     Nudge {
-        cue: CueId,
+        cues: Vec<CueId>,
         volume_db: f64,
         pan: f64,
         rate: f64,
@@ -781,6 +781,14 @@ struct LastRun {
     revision: u64,
 }
 
+/// What is held down and may have started cues that sound only meanwhile ([`jq_show::Cue::release_trigger`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Held {
+    Midi(midi::MidiTrigger),
+    /// A soundboard button, as its address names it ([`osc::Incoming::Press`]).
+    Osc(String),
+}
+
 pub struct Session {
     file: ShowFile,
     editor: Editor,
@@ -840,6 +848,8 @@ pub struct Session {
     /// done (the show thread).
     midi_tx: Sender<Request>,
     midi_decoder: MidiDecoder,
+    /// The cues a MIDI control or an OSC button held down at the moment started: letting go of it releases them.
+    held: HashMap<Held, Vec<CueId>>,
     learning: Option<LearnTarget>,
     osc_in: OscPort,
     /// For OSC written as plain text.
@@ -960,6 +970,7 @@ impl Session {
             midi_error: None,
             midi_tx,
             midi_decoder: MidiDecoder::default(),
+            held: HashMap::new(),
             learning: None,
             osc_in: OscPort::default(),
             osc_text_in: OscPort::default(),
@@ -2275,8 +2286,7 @@ impl Session {
     /// An action for the runner; a load at a time (a soundboard button's) gets the lengths of the show's files first.
     pub fn act(&mut self, action: jq_core::Action, now: Instant) {
         if matches!(action, jq_core::Action::LoadAt(..) | jq_core::Action::StartAt(..)) {
-            let lengths = self.file_lengths();
-            self.runner.set_file_lengths(lengths);
+            self.runner.set_file_lengths(self.file_lengths());
         }
         self.runner.handle(action, now);
     }
@@ -2284,8 +2294,7 @@ impl Session {
     /// A control for the runner; a load at a time gets the lengths of the show's files first.
     pub fn control(&mut self, control: jq_core::Control, now: Instant) {
         if matches!(control, jq_core::Control::LoadAt { .. } | jq_core::Control::StartAt { .. }) {
-            let lengths = self.file_lengths();
-            self.runner.set_file_lengths(lengths);
+            self.runner.set_file_lengths(self.file_lengths());
         }
         self.runner.control(control, now);
     }
@@ -2338,8 +2347,45 @@ impl Session {
             for_ui.push(message);
             return false;
         }
+        for one in &incoming {
+            match one {
+                osc::Incoming::Press(button, cue) => {
+                    self.held.insert(Held::Osc(button.clone()), vec![*cue]);
+                }
+                osc::Incoming::LetGo(button) => self.let_go(&Held::Osc(button.clone())),
+                _ => {}
+            }
+        }
         // Arming is refused in show mode, where the show is not edited.
         self.run_incoming(incoming, notices).unwrap_or(false)
+    }
+
+    /// Releases the cues that what `held` names started when it was pressed, whatever it is for by now.
+    fn let_go(&mut self, held: &Held) {
+        let now = Instant::now();
+        for cue in self.held.remove(held).unwrap_or_default() {
+            self.act(jq_core::Action::ReleaseCue(cue), now);
+        }
+    }
+
+    /// Does an action to several cues at once. Toggling their pause makes them alike: paused if any of them plays, else
+    /// all resumed.
+    pub fn act_all(&mut self, actions: Vec<jq_core::Action>, now: Instant) {
+        use jq_core::Action;
+        let toggled = actions.iter().filter_map(|action| match action {
+            Action::TogglePauseCue(cue) => Some(*cue),
+            _ => None,
+        });
+        let toggled: Vec<CueId> = toggled.collect();
+        let pauses = self.runner.toggling_pauses(&toggled);
+        for action in actions {
+            let action = match action {
+                Action::TogglePauseCue(cue) if pauses => Action::PauseCue(cue),
+                Action::TogglePauseCue(cue) => Action::ResumeCue(cue),
+                other => other,
+            };
+            self.act(action, now);
+        }
     }
 
     /// Does what OSC messages or a command ask for. Whether the show changed; an error if arming was refused.
@@ -2352,23 +2398,25 @@ impl Session {
         let mut armed = Vec::new();
         // Toggling makes several cues alike: armed, unless all are. A scene marker is never disarmed.
         let toggled = incoming.iter().filter_map(|one| match one {
-            osc::Incoming::Arm(cue, None) => self.editor.show().cue(*cue).filter(|cue| !cue.is_scene()),
+            osc::Incoming::Arm(cue, None) => self.editor.show().cue(*cue),
             _ => None,
         });
-        let arm = toggled.into_iter().any(|cue| cue.disarmed);
+        let arm = jq_show::all_armed(toggled) == Some(false);
+        let mut actions = Vec::new();
         for incoming in incoming {
             let now = Instant::now();
             match incoming {
-                osc::Incoming::Action(action) => self.act(action, now),
+                // Together, after the loop: each message or command asks for actions or for something else.
+                osc::Incoming::Action(action) => actions.push(action),
+                osc::Incoming::Press(_, cue) => self.act(jq_core::Action::StartCue(cue), now),
+                // Done by [`Self::osc_message`], which knows what was pressed.
+                osc::Incoming::LetGo(_) => {}
                 osc::Incoming::Control(control) => self.control(control, now),
                 // Asked of the UI before ([`Self::osc_message`]).
                 osc::Incoming::OnSelected => {}
                 osc::Incoming::Arm(cue, to) => {
                     let disarmed = !to.unwrap_or(arm);
-                    let cue = self.editor.show().cue(cue);
-                    if let Some(cue) = cue.filter(|cue| !cue.is_scene() && cue.disarmed != disarmed) {
-                        armed.push(Cue { disarmed, ..cue.clone() });
-                    }
+                    armed.extend(self.editor.show().cue(cue).and_then(|cue| cue.with_disarmed(disarmed)));
                 }
                 osc::Incoming::ResetEdits => {
                     let before = self.editor.revision();
@@ -2379,6 +2427,7 @@ impl Session {
                 }
             }
         }
+        self.act_all(actions, Instant::now());
         if !armed.is_empty() {
             self.edit(EditOp::UpdateCues { cues: armed }, notices)?;
             changed = true;
@@ -2615,7 +2664,18 @@ impl Session {
             return true;
         }
         for_ui.extend(midi::on_selected_cue(&self.settings.midi, event));
-        for action in midi::actions(self.editor.show(), &self.settings.midi, event) {
+        let held = Held::Midi(event.trigger);
+        if !event.pressed {
+            self.let_go(&held);
+            return false;
+        }
+        let actions = midi::actions(self.editor.show(), &self.settings.midi, event);
+        let started = actions.iter().filter_map(|action| match action {
+            jq_core::Action::StartCue(cue) => Some(*cue),
+            _ => None,
+        });
+        self.held.insert(held, started.collect());
+        for action in actions {
             self.act(action, now);
         }
         false
@@ -2765,6 +2825,11 @@ impl Session {
             }
             EditOp::AddControl { kind, index, targets, group } => {
                 let show = self.editor.show();
+                // Scenes are no targets; without any other it acts on the cue before it.
+                let can = |id: &CueId| show.cue(*id).is_some_and(|cue| !cue.is_scene());
+                let targets = targets
+                    .map(|targets| targets.into_iter().filter(can).collect::<Vec<_>>())
+                    .filter(|targets| !targets.is_empty());
                 // One chosen target names the cue, e.g. "Fade-Out Musik".
                 let named = match targets.as_deref() {
                     Some([one]) => show.cue(*one).map(|c| c.title.clone()).filter(|t| !t.is_empty()),
@@ -3091,15 +3156,21 @@ impl Session {
                     self.editor.change(|s| *s = Show { show_mode_locked: s.show_mode_locked, ..saved });
                 }
             }
-            EditOp::Nudge { cue, volume_db, pan, rate } => {
+            EditOp::Nudge { cues, volume_db, pan, rate } => {
                 let show = self.editor.show();
-                let Some(before) = show.cue(cue) else { return Err(ShowError::CueNotFound.into()) };
-                let mut after = before.clone();
                 let playing = |playlist| self.runner.playing_item(playlist);
-                nudge(&mut after, show.level_limits, Nudge { volume_db, pan, rate }, &playing);
-                // Nothing to move (another kind of cue, or at a limit already): no undo step.
-                if after != *before {
-                    self.editor.update(after);
+                let mut moved = Vec::new();
+                for cue in cues {
+                    let Some(before) = show.cue(cue) else { return Err(ShowError::CueNotFound.into()) };
+                    let mut after = before.clone();
+                    nudge(&mut after, show.level_limits, Nudge { volume_db, pan, rate }, &playing);
+                    if after != *before {
+                        moved.push(after);
+                    }
+                }
+                // Nothing to move (other kinds of cues, or at a limit already): no undo step.
+                if !moved.is_empty() {
+                    self.editor.update_all(moved);
                 }
             }
             EditOp::Delete { ids } => self.editor.delete(&ids),
@@ -4366,7 +4437,7 @@ fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue) -> Vec<Cue
             problems.push(CueProblem::HotkeyNoKey);
         } else if !main {
             problems.push(CueProblem::HotkeyOutsideMain { key: key.clone() });
-        } else if keys::is_fixed(key) {
+        } else if keys::is_fixed_here(key) {
             problems.push(CueProblem::HotkeyReserved { key: key.clone() });
         } else if let Some(action) = keys::bound(&settings.keys, key) {
             problems.push(CueProblem::HotkeyTakenGlobally { key: key.clone(), action });
@@ -5324,6 +5395,61 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// What a MIDI control or an OSC button started is released when it is let go of, whatever it is for by then.
+    #[test]
+    fn letting_go_releases_what_the_press_started() {
+        let dir = tempdir("held");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let id = add_wait(&mut session);
+        let note = jq_core::midi::MidiTrigger::Note { channel: 0, note: 60 };
+        let mut cue = session.editor.show().cue(id).unwrap().clone();
+        (cue.release_trigger, cue.second_trigger, cue.midi_trigger) = (true, SecondTrigger::Stop, Some(note));
+        edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue.clone()) }).unwrap();
+        let links = BoardOp::AddLinks { page: None, cell: Cell::new(0, 0), cues: vec![id] };
+        edit(&mut session, EditOp::Board(links)).unwrap();
+        let midi = |session: &mut Session, message: [u8; 3]| {
+            session.handle_midi(&message, &mut Vec::new(), &mut Vec::new());
+            session.runner.running_roots()
+        };
+        assert_eq!(midi(&mut session, [0x90, 60, 100]), [id]);
+        cue.midi_trigger = None;
+        edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue) }).unwrap();
+        assert!(midi(&mut session, [0x80, 60, 0]).is_empty(), "though the note is no trigger any more");
+        let press = |session: &mut Session, down: i32| {
+            let messages = osc::decode_text(format!("/board/press/1/1 {down}").as_bytes());
+            session.handle_osc(messages, &mut Vec::new(), &mut Vec::new());
+            session.runner.running_roots()
+        };
+        assert_eq!(press(&mut session, 1), [id]);
+        assert!(press(&mut session, 0).is_empty());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Toggling the pause of several cues makes them alike, instead of swapping which of them is paused.
+    #[test]
+    fn toggling_the_pause_of_several_cues_makes_them_alike() {
+        use jq_core::Action;
+        let dir = tempdir("pause-alike");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let cues: Vec<CueId> = (0..2).map(|_| add_wait(&mut session)).collect();
+        let now = Instant::now();
+        cues.iter().for_each(|cue| session.act(Action::StartCue(*cue), now));
+        session.act(Action::PauseCue(cues[0]), now);
+        let toggle = |session: &mut Session| {
+            session.act_all(cues.iter().map(|cue| Action::TogglePauseCue(*cue)).collect(), now);
+            cues.iter().map(|cue| session.runner.toggling_pauses(&[*cue])).collect::<Vec<_>>()
+        };
+        assert_eq!(toggle(&mut session), [false, false], "one still ran: both paused");
+        assert_eq!(toggle(&mut session), [true, true], "both resumed");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn osc_on_the_selected_cues_goes_to_the_ui_and_comes_back() {
         let dir = tempdir("osc-selected");
@@ -6144,7 +6270,7 @@ mod tests {
             _ => unreachable!(),
         };
         let nudge = |session: &mut Session, volume_db, pan, rate| {
-            edit(session, EditOp::Nudge { cue: id, volume_db, pan, rate }).unwrap();
+            edit(session, EditOp::Nudge { cues: vec![id], volume_db, pan, rate }).unwrap();
         };
         let (db, ..) = sound(&session);
         nudge(&mut session, 1.0, 0.1, 1.0);
@@ -6160,13 +6286,16 @@ mod tests {
         edit(&mut session, EditOp::Undo).unwrap();
         assert_eq!(sound(&session).0, jq_show::SILENCE_DB, "each nudge is an undo step");
         assert!(
-            edit(&mut session, EditOp::Nudge { cue: CueId::new(), volume_db: 1.0, pan: 0.0, rate: 0.0 })
-                .is_err()
+            edit(
+                &mut session,
+                EditOp::Nudge { cues: vec![CueId::new()], volume_db: 1.0, pan: 0.0, rate: 0.0 }
+            )
+            .is_err()
         );
         // Quick steps (one run, as the program sends them) are one undo step.
         let before = sound(&session);
         let step = |session: &mut Session, volume_db: f64, pan: f64| {
-            let op = EditOp::Nudge { cue: id, volume_db, pan, rate: 0.0 };
+            let op = EditOp::Nudge { cues: vec![id], volume_db, pan, rate: 0.0 };
             session.edit_in_run(op, 7, &mut Vec::new()).unwrap();
         };
         step(&mut session, 1.0, 0.0);
@@ -6180,7 +6309,10 @@ mod tests {
         nudge(&mut session, 0.0, 0.0, 1.0);
         assert_eq!(session.editor.revision(), revision, "at the limit already: no step");
         session.settings.show_mode = true;
-        assert!(edit(&mut session, EditOp::Nudge { cue: id, volume_db: 1.0, pan: 0.0, rate: 0.0 }).is_err());
+        assert!(
+            edit(&mut session, EditOp::Nudge { cues: vec![id], volume_db: 1.0, pan: 0.0, rate: 0.0 })
+                .is_err()
+        );
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

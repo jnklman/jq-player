@@ -473,7 +473,7 @@ export interface Chord {
 }
 
 /**
- * Global actions for keys and MIDI. The ones from `preview` on work on the selected cue: keys only (the UI sends the
+ * Global actions for keys and MIDI. The ones from `preview` on work on the selected cues: keys only (the UI sends the
  * matching `Action` with the selection). `focus_goto` and `load_at_cue` are the UI's own (keys only, too): they
  * focus the "Go to" field or ask for a time, and send nothing.
  */
@@ -939,6 +939,8 @@ export type Action =
   | { action: 'go_cue'; cue: CueId }
   /** What a soundboard button's `load_at` does: the cue at a time in whole milliseconds after its GO. */
   | { action: 'load_at'; cue: [CueId, number] }
+  /** A button's page that was deleted (the program says so); a device turns to the others itself. */
+  | { action: 'open_page'; cue: PageId }
   | { action: 'start_at'; cue: [CueId, number] }
   /** Starts a cue (with its pre-wait) without moving the playhead, e.g. by hotkey. */
   | { action: 'start_cue'; cue: CueId }

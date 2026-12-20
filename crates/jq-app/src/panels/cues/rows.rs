@@ -35,7 +35,7 @@ use super::status::{
 };
 use crate::assets::Icon;
 use crate::control::{type_color, type_label};
-use crate::cue::{cue_label, is_placeholder, linked_cues, second_trigger_label, vamp_spans};
+use crate::cue::{cue_label, linked_cues, second_trigger_label, vamp_spans};
 use crate::format::midi_trigger;
 use crate::i18n::t;
 use crate::keys::key_text;
@@ -65,10 +65,6 @@ pub struct Rows {
     index: HashMap<CueId, usize>,
 }
 
-pub fn is_scene(cue: &Cue) -> bool {
-    matches!(cue.kind, CueKind::Scene(_))
-}
-
 impl Rows {
     pub fn of(show: &ShowModel, open: &HashSet<CueId>) -> Self {
         let rows = show.rows(open);
@@ -86,7 +82,7 @@ impl Rows {
         let mut last: HashMap<Option<CueId>, usize> = HashMap::new();
         for (i, cue) in cues.iter().enumerate() {
             before[i] = last.get(&parent[i]).copied();
-            if !is_scene(cue) {
+            if !cue.is_scene() {
                 last.insert(parent[i], i);
             }
         }
@@ -94,7 +90,7 @@ impl Rows {
         for (i, cue) in cues.iter().enumerate().rev() {
             after[i] = last.get(&parent[i]).copied();
             next_scene[i] = scene;
-            if is_scene(cue) {
+            if cue.is_scene() {
                 scene = Some(i);
             } else {
                 last.insert(parent[i], i);
@@ -303,7 +299,7 @@ pub fn arrow_past(i: usize, now: &Context) -> Option<Arrow> {
 /// The arrow row `i` draws into whatever cue row is shown below it while rows are dragged: its chain (to the next cue
 /// in its list, past its group's cues and scene markers, which may have been dragged away).
 pub fn arrow_shown(i: usize, now: &Context) -> Option<Arrow> {
-    if is_scene(&now.cues()[i]) {
+    if now.cues()[i].is_scene() {
         return None;
     }
     now.chain_to(i, now.rows.after[i])
@@ -318,7 +314,7 @@ fn next_in_list(i: usize, rows: &Rows) -> Option<usize> {
 fn arrow_between(from: usize, to: usize, now: &Context) -> Option<Arrow> {
     let cues = now.cues();
     let (source, target) = (cues.get(from)?, cues.get(to)?);
-    if is_scene(source) || is_scene(target) || !now.rows.same_list(from, to) {
+    if source.is_scene() || target.is_scene() || !now.rows.same_list(from, to) {
         return None;
     }
     chain_arrow(source, Some(target))
@@ -443,18 +439,18 @@ impl CueLook {
         } else {
             Background::None
         };
-        let before_scene = cues.get(i + 1).is_some_and(is_scene) && now.rows.same_list(i, i + 1);
+        let before_scene = cues.get(i + 1).is_some_and(Cue::is_scene) && now.rows.same_list(i, i + 1);
         let incoming = i.checked_sub(1).and_then(|above| arrow_below(above, now));
         let through = i
             .checked_sub(1)
-            .filter(|&above| is_scene(&cues[above]))
+            .filter(|&above| cues[above].is_scene())
             .and_then(|above| now.chain_through(above));
         let mut badges = Vec::new();
         badges.extend(flag_badge(cue));
         if cue.disarmed {
             badges.push(Badge::Icon(Icon::Prohibit, t!("cuerow.disarmed_tip")));
         }
-        if is_placeholder(cue) {
+        if cue.is_placeholder() {
             badges.push(Badge::Icon(Icon::FileDashed, t!("cuerow.placeholder_tip")));
         }
         if now.editing && cue.link.is_some() {
@@ -530,7 +526,7 @@ impl CueLook {
             return;
         };
         let next = next_in_list(i, now.rows).filter(|&j| now.rows.same_list(i, j));
-        if next.is_some_and(|j| is_scene(&now.cues()[j])) {
+        if next.is_some_and(|j| now.cues()[j].is_scene()) {
             self.outgoing_to_scene = Some(arrow);
         }
     }
@@ -591,13 +587,12 @@ impl SceneLook {
     }
 }
 
-/// A click on a row: in edit mode Ctrl adds or removes the cue, Shift selects the range; a double click
-/// moves the playhead there (a cue) or selects the scene with its cues (a marker, in edit mode).
+/// A click on a row: Ctrl adds or removes the cue, Shift selects the range; a double click moves the playhead there (a
+/// cue) or selects the scene with its cues (a marker).
 fn on_click(
     store: &Entity<Store>,
     id: CueId,
     scene: bool,
-    editing: bool,
     suppress: Rc<Cell<bool>>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
     let store = store.clone();
@@ -609,17 +604,17 @@ fn on_click(
         }
         let modifiers = e.modifiers();
         store.update(cx, |store, cx| {
-            if editing && (modifiers.control || modifiers.platform) {
+            if modifiers.control || modifiers.platform {
                 store.toggle_selected(id, cx);
-            } else if editing && modifiers.shift {
+            } else if modifiers.shift {
                 store.extend_selection(id, cx);
             } else {
                 store.select(Some(id), cx);
             }
             if e.click_count() == 2 {
                 if !scene {
-                    store.set_playhead(id);
-                } else if editing {
+                    store.act(jq_core::Action::SetPlayhead(id));
+                } else {
                     store.select_scene(id, cx);
                 }
             }
@@ -1186,7 +1181,7 @@ pub fn cue_row(
     let row = match phase {
         Phase::Float(label) => float_frame(row, label.is_some()),
         Phase::Gap(_) | Phase::Normal => row
-            .on_click(on_click(store, look.id, false, editing, hooks.suppress_click.clone()))
+            .on_click(on_click(store, look.id, false, hooks.suppress_click.clone()))
             .on_mouse_down(MouseButton::Right, aim_menu(hooks, look.id, editing)),
     };
     row.test_support()
@@ -1373,7 +1368,7 @@ pub fn scene_row(
     let row = match phase {
         Phase::Float(label) => float_frame(row, label.is_some()),
         Phase::Gap(_) | Phase::Normal => row
-            .on_click(on_click(store, look.id, true, editing, hooks.suppress_click.clone()))
+            .on_click(on_click(store, look.id, true, hooks.suppress_click.clone()))
             .on_mouse_down(MouseButton::Right, aim_menu(hooks, look.id, editing)),
     };
     row.test_support()

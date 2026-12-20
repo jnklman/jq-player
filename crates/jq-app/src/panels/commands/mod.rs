@@ -31,7 +31,7 @@ use crate::layout::Mode;
 use crate::model::{RunState, ShowModel};
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, color, radius, space, text as size};
-use crate::widgets::{HoverBar, scroll_scope, smooth_wheel, text_input};
+use crate::widgets::{HoverBar, HoverBarExt, scroll_scope, smooth_wheel, text_input};
 use jq_backend::backend::Request;
 
 mod own;
@@ -617,10 +617,7 @@ impl Render for CommandLine {
             .child(smooth_wheel("command-wheel", scroll))
             .child(scroll_scope(scroll, list))
             .children(self.bar.scrollbar(scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         let status = div()
             .id("command-status")
             .role(Role::Status)

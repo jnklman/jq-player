@@ -81,6 +81,10 @@ pub enum Notice {
     Disarmed {
         cue: CueName,
     },
+    /// The cue a soundboard button starts or loads was deleted: the press did nothing.
+    CueGone,
+    /// The same for the page a button opens.
+    PageGone,
     /// A load or start at a time (see [`crate::Control::LoadAt`]) was refused.
     LoadRefused {
         cue: CueName,

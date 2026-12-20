@@ -71,6 +71,17 @@ pub(crate) enum Adds {
     Library,
 }
 
+impl Adds {
+    /// Does it at `place`, in the list or on the soundboard.
+    pub(crate) fn add_at(self, store: &Entity<Store>, place: Place, window: &Window, cx: &mut App) {
+        match self {
+            Self::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, place, cx)),
+            Self::Files(files) => commands::add_files_at(store, files, place, window, cx),
+            Self::Library => store.update(cx, |store, cx| commands::open_library_at(store, place, cx)),
+        }
+    }
+}
+
 /// An entry of the add menu: its name, icon and what it does.
 pub(crate) type AddEntry = (String, Icon, Adds);
 

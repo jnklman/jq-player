@@ -643,6 +643,18 @@ fn what_is_not_there_is_refused() {
     let wrong = |line: &str| now.check(&show, line).unwrap_err();
     assert_eq!(wrong("cue 12 start"), Problem::NoCue { name: "12".into() });
     assert_eq!(wrong("cue 3.1 start"), Problem::NotListed { name: "3.1".into() });
+    let inner = show.cue(show.cues[2].descendants()[0]).unwrap().id;
+    let on_inner = |line: &str| match parse(line).unwrap() {
+        Ok(command) => now.with(&show, |scene| command.check(&Scene { selected: &[inner], ..*scene })),
+        Err((problem, _)) => Err(problem),
+    };
+    assert_eq!(
+        on_inner("selected start").unwrap().cues,
+        [inner],
+        "the selected ones start wherever they are"
+    );
+    assert_eq!(on_inner("selected restart").unwrap().cues, [inner]);
+    assert_eq!(on_inner("selected start at 5"), Err(Problem::NotListed { name: "selected".into() }));
     assert_eq!(wrong("cue 1* go"), Problem::OneCue { count: 2 });
     assert_eq!(wrong("cue 1* start at 5"), Problem::OneCue { count: 2 });
     assert!(now.check(&show, "cue 1* start").is_ok());
@@ -920,9 +932,14 @@ fn all_types() -> Show {
     show
 }
 
+/// Edit mode with the first cue selected: the scene of [`all_types`], which no number stands for.
+fn with_scene() -> Now {
+    Now { selected: vec![0], ..editing() }
+}
+
 /// Does `line` to `show` as the show thread does.
 fn done(show: &mut Show, line: &str) -> Result<Plan, Problem> {
-    let plan = editing().check(show, line)?;
+    let plan = with_scene().check(show, line)?;
     assert!(plan.edits && plan.incoming.is_empty(), "{line}");
     let cues = match &plan.edit {
         Some(Edit::Set(settings)) => changed(settings, &plan.cues, show),
@@ -1107,7 +1124,7 @@ fn properties_are_set_and_read_back() {
         ("group", "set number 99", F::GroupMode, word("sequence")),
     ];
     for (cue, rest, field, is) in lines {
-        let line = format!("cue {cue} {rest}");
+        let line = if cue == "scene" { format!("selected {rest}") } else { format!("cue {cue} {rest}") };
         done(&mut show, &line).unwrap_or_else(|problem| panic!("{line}: {problem:?}"));
         let cue = if rest == "set number 99" { "99" } else { cue };
         assert_eq!(now(field, numbered(&show, cue), &show), Some(is), "{line}");
@@ -1128,10 +1145,10 @@ fn properties_are_set_and_read_back() {
 #[test]
 fn properties_that_do_not_fit_are_refused() {
     let show = all_types();
-    let wrong = |line: &str| editing().check(&show, line).unwrap_err();
+    let wrong = |line: &str| with_scene().check(&show, line).unwrap_err();
     for (line, field) in [
-        ("cue scene set follow end", Field::Follow),
-        ("cue scene set number 5", Field::Number),
+        ("selected set follow end", Field::Follow),
+        ("selected set number 5", Field::Number),
         ("cue wait set second-trigger stop", Field::SecondTrigger),
         ("cue sound set exit now", Field::Exit),
         ("cue list set end-point 1", Field::EndPoint),
@@ -1170,7 +1187,7 @@ fn properties_that_do_not_fit_are_refused() {
         "cue exit set targets cue list",
         "cue fade set targets cue fade",
         "cue goto set targets cue sound + list",
-        "cue goto set targets cue scene",
+        "cue goto set targets selected",
     ] {
         assert_eq!(wrong(line), Problem::NoTarget, "{line}");
     }
@@ -1291,7 +1308,7 @@ fn suggestions_fit_what_is_typed() {
     assert_eq!(next("cue "), ["10", "2", "3", "3.1", "1", "*"]);
     assert_eq!(next("cue 1"), ["1", "10"]);
     assert_eq!(next("cue rain"), ["1", "10"], "by title");
-    assert_eq!(next("goto cue 3"), ["3"], "only what can be started");
+    assert_eq!(next("goto cue 3"), ["3", "3.1"], "also one in a group");
     assert_eq!(next("insert wait af"), ["after"]);
     assert_eq!(next("insert wait after "), ["cue", "selected", "playhead", "running"]);
     // What fits the cue.

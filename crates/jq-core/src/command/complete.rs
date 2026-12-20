@@ -147,8 +147,9 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
         let (form, typed) = (walk.form, &walk.typed);
         let mut of_line = Vec::new();
         if let Some(pick) = &typed.cues {
-            let (cues, kinds) = picked[usize::from(form.listed)].get_or_insert_with(|| {
-                let cues = pick.cues(scene, form.listed).unwrap_or_default();
+            let listed = form.only_listed(typed);
+            let (cues, kinds) = picked[usize::from(listed)].get_or_insert_with(|| {
+                let cues = pick.cues(scene, listed).unwrap_or_default();
                 let kinds = kinds(&cues, scene.show);
                 (cues, kinds)
             });

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarMotion};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, DispatchPhase, HitboxBehavior, Pixels, ScrollDelta, ScrollEvent,
-    ScrollHandle, Task, canvas, point, px,
+    AnyElement, App, Axis, Bounds, Context, DispatchPhase, HitboxBehavior, MouseButton, Pixels, ScrollDelta,
+    ScrollEvent, ScrollHandle, Task, canvas, point, px,
 };
 
 use crate::theme::{alpha, color};
@@ -126,6 +126,20 @@ impl StickToBottom {
 fn at_bottom(scrolled: Pixels, max: Pixels) -> bool {
     max - scrolled <= SLACK
 }
+
+/// Feeds a scroll area's [`HoverBar`].
+pub trait HoverBarExt: StatefulInteractiveElement {
+    /// Tells the view's bar (`bar` picks it) when the pointer is over the area and while a button pressed in it is down.
+    /// In the capture phase: what is in the area and the scrollbar take their own presses.
+    fn hover_bar<V: 'static>(self, bar: fn(&mut V) -> &mut HoverBar, cx: &Context<V>) -> Self {
+        self.on_hover(cx.listener(move |this, hovered: &bool, _, cx| bar(this).hover(*hovered, cx)))
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| bar(this).press(true, cx)))
+            .capture_any_mouse_up(cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
+    }
+}
+
+impl<E: StatefulInteractiveElement> HoverBarExt for E {}
 
 /// A scroll area's pointer state, for [`HoverBar::scrollbar`].
 #[derive(Default)]

@@ -17,10 +17,7 @@ use super::edit::{CueEdit, patch};
 use super::effect::effect_rows;
 use super::rows::{FieldGroup, FieldRow, Rows, warning};
 use crate::assets::Icon;
-use crate::control::{
-    TargetMode, control_kind, previous_of, target_mode, target_mode_label, target_modes, targetable,
-    targets_for, targets_mut, targets_of,
-};
+use crate::control::{TargetMode, previous_of, target_mode, target_mode_label, target_modes, targets_for};
 use crate::cue::cue_label;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
@@ -41,7 +38,7 @@ pub fn matches_filter(cue: &Cue, filter: &str) -> bool {
 
 /// The cues a control cue `cue` of `kind` can act on: every cue of the show but itself, by type.
 pub fn candidates<'a>(show: &'a ShowModel, cue: &Cue, kind: ControlKind) -> Vec<&'a Cue> {
-    show.all_cues().into_iter().filter(|other| other.id != cue.id && targetable(kind, other)).collect()
+    show.all_cues().into_iter().filter(|other| other.id != cue.id && kind.can_act_on(other)).collect()
 }
 
 /// `targets` with `id` added (`on`) or taken out.
@@ -70,7 +67,7 @@ pub fn control_main(
             vec![stopwatch_group(rows, store, stopwatch.watch.clone(), stopwatch.action, target_missing, cx)]
         }
         _ => {
-            let Some(kind) = control_kind(&cue.kind) else {
+            let Some(kind) = cue.kind.control_kind() else {
                 return Vec::new();
             };
             let target = target_group(&cue, kind, rows, store, window, cx);
@@ -161,7 +158,7 @@ fn target_group(
     cx: &mut App,
 ) -> FieldGroup {
     let group = FieldGroup::new(t!("control_main.target"));
-    let Some(targets) = targets_of(&cue.kind).cloned() else {
+    let Some(targets) = cue.kind.targets().cloned() else {
         return group;
     };
     let show_store = store.read(cx);
@@ -194,7 +191,7 @@ fn target_group(
             let next = targets_for(mode, first_output.as_deref());
             setter.set(
                 patch(move |cue| {
-                    if let Some(targets) = targets_mut(&mut cue.kind) {
+                    if let Some(targets) = cue.kind.targets_mut() {
                         *targets = next.clone();
                     }
                 }),
@@ -220,7 +217,7 @@ fn target_group(
                 rows.locked,
                 label.clone(),
                 rows.setter.write(|cue, output: &String| {
-                    if let Some(targets) = targets_mut(&mut cue.kind) {
+                    if let Some(targets) = cue.kind.targets_mut() {
                         *targets = Targets::Output { output: output.clone() };
                     }
                 }),
@@ -278,7 +275,7 @@ fn chosen_row(
                     let next = toggled(&chosen, id, next);
                     setter.set(
                         patch(move |cue| {
-                            if let Some(targets) = targets_mut(&mut cue.kind) {
+                            if let Some(targets) = cue.kind.targets_mut() {
                                 *targets = Targets::Cues(next.clone());
                             }
                         }),
@@ -419,11 +416,12 @@ mod tests {
         );
         let wait = cue("2", "Wait", CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
         let mut view = View::default();
-        view.show.cues = vec![sound("1", "Rain"), wait, fade.clone()];
+        let marker = cue("", "Act 2", CueKind::Scene(jq_show::SceneCue {}));
+        view.show.cues = vec![sound("1", "Rain"), wait, marker, fade.clone()];
         let show = ShowModel::new(view);
         let numbers =
             |kind| candidates(&show, &fade, kind).iter().map(|cue| cue.number.clone()).collect::<Vec<_>>();
-        // A fade acts on sound cues, not on a wait or itself; start/stop on any cue.
+        // A fade acts on sound cues, not on a wait or itself; start/stop on any cue but a scene marker.
         assert_eq!(numbers(ControlKind::Volume), ["1"]);
         assert_eq!(numbers(ControlKind::StartStop), ["1", "2"]);
     }

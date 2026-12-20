@@ -445,10 +445,7 @@ impl SettingsFile {
         let mut json = self.raw.clone();
         write_over(&mut json, &self.read_as, &self.to_value());
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        jq_show::write_atomic(path, &text).map_err(|e| format!("{}: {e}", path.display()))
+        jq_show::write_with_folder(path, &text)
     }
 }
 

@@ -403,6 +403,8 @@ pub struct Trigger<'a> {
 #[derive(Clone, Copy, Debug)]
 pub enum Triggered<'a> {
     Cue(&'a Cue),
+    /// A button whose cue was deleted.
+    Gone(CueId),
     /// Presses the soundboard button with this action.
     Action(&'a ButtonAction),
 }
@@ -412,7 +414,7 @@ impl<'a> Trigger<'a> {
     pub fn cue(&self) -> Option<&'a Cue> {
         match self.does {
             Triggered::Cue(cue) => Some(cue),
-            Triggered::Action(_) => None,
+            Triggered::Gone(_) | Triggered::Action(_) => None,
         }
     }
 }
@@ -430,6 +432,14 @@ impl Show {
 
     pub fn button(&self, id: ButtonId) -> Option<&BoardButton> {
         self.buttons().find(|button| button.id == id)
+    }
+
+    /// The button `id` with its page.
+    pub fn button_on_page(&self, id: ButtonId) -> Option<(&BoardPage, &BoardButton)> {
+        self.soundboard.iter().find_map(|page| {
+            let button = page.buttons.iter().find(|button| button.id == id)?;
+            Some((page, button))
+        })
     }
 
     pub fn button_mut(&mut self, id: ButtonId) -> Option<&mut BoardButton> {
@@ -476,16 +486,38 @@ impl Show {
             button: None,
             does: Triggered::Cue(cue),
         });
-        let buttons = self.buttons().filter_map(|button| {
+        let buttons = self.buttons().map(|button| {
             let does = match &button.content {
                 ButtonContent::Cue(cue) => Triggered::Cue(cue),
-                ButtonContent::Link(link) => Triggered::Cue(self.cue(link.cue)?),
+                ButtonContent::Link(link) => {
+                    self.cue(link.cue).map_or(Triggered::Gone(link.cue), Triggered::Cue)
+                }
                 ButtonContent::Action(action) => Triggered::Action(action),
             };
-            let button_id = Some(button.id);
-            Some(Trigger { hotkey: button.hotkey(), midi: button.midi_trigger(), button: button_id, does })
+            Trigger { hotkey: button.hotkey(), midi: button.midi_trigger(), button: Some(button.id), does }
         });
         cues.chain(buttons).filter(|trigger| trigger.hotkey.is_some() || trigger.midi.is_some())
+    }
+
+    /// What one press starts, of the [`Show::triggers`] that `is_pressed` finds: the actions of buttons, which come
+    /// before the cues (a key that fades everything out and starts a cue leaves that cue playing), and the cues, one
+    /// with the trigger and a button that starts it only once (also one a button had that was deleted, which is an error).
+    pub fn triggered(&self, is_pressed: impl Fn(&Trigger) -> bool) -> (Vec<&ButtonAction>, Vec<CueId>) {
+        let (mut actions, mut cues) = (Vec::new(), Vec::new());
+        for trigger in self.triggers().filter(is_pressed) {
+            let cue = match trigger.does {
+                Triggered::Cue(cue) => cue.id,
+                Triggered::Gone(cue) => cue,
+                Triggered::Action(button) => {
+                    actions.push(button);
+                    continue;
+                }
+            };
+            if !cues.contains(&cue) {
+                cues.push(cue);
+            }
+        }
+        (actions, cues)
     }
 
     /// Gives the control cues on buttons targets they can have ([`without_previous`]); those in a button's group can
@@ -704,6 +736,31 @@ mod tests {
         assert_eq!(cells[..2], [Cell::new(1, 1), Cell::new(3, 1)]);
         assert_eq!(cells.last(), Some(&Cell::new(0, 1)));
         assert_eq!(cells.len(), 17);
+    }
+
+    #[test]
+    fn a_press_starts_each_cue_once_after_the_actions() {
+        let mut show = show();
+        let key = Chord::new("KeyR", "r");
+        // Cue 1 and the button that starts it have the same key, and so has an action further down.
+        show.cues[0].hotkey = Some(key.clone());
+        let (first, page) = (show.cues[0].id, &mut show.soundboard[0]);
+        let ButtonContent::Link(link) = &mut page.buttons[1].content else { panic!("a link") };
+        link.hotkey = Some(key.clone());
+        page.buttons.push(BoardButton::action(Cell::new(3, 0), BoardAction::FadeAll));
+        let ButtonContent::Action(fade) = &mut page.buttons[3].content else { panic!("an action") };
+        fade.hotkey = Some(key.clone());
+        let (actions, cues) = show.triggered(|trigger| trigger.hotkey == Some(&key));
+        assert_eq!(actions.iter().map(|button| button.action).collect::<Vec<_>>(), [BoardAction::FadeAll]);
+        assert_eq!(cues, [first]);
+        show.cues.remove(0);
+        assert_eq!(
+            show.triggered(|trigger| trigger.hotkey == Some(&key)).1,
+            [first],
+            "deleted: the press says so"
+        );
+        let (actions, cues) = show.triggered(|trigger| trigger.midi.is_some());
+        assert!(actions.is_empty() && cues.is_empty());
     }
 
     #[test]

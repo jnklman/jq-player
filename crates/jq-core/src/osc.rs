@@ -11,10 +11,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use jq_i18n::Detail;
-use jq_show::{BoardPage, ButtonContent, Cell, CueId, OscArg, OscMessage, PositionTo, Show, StopwatchAction};
+use jq_show::{BoardPage, Cell, Cue, CueId, OscArg, OscMessage, PositionTo, Show, StopwatchAction};
 use rosc::{OscPacket, OscType};
 
-use crate::runner::{Action, Control, stopwatch_named};
+use crate::runner::{Action, Control, press_of, stopwatch_named};
 use crate::settings::LocalSettings;
 
 /// How often the listener checks whether it should stop.
@@ -120,19 +120,20 @@ fn resolve(target: &str) -> Result<SocketAddr, Detail> {
         .ok_or_else(|| Detail::OscAddressNotFound { target: target.to_owned() })
 }
 
+/// An argument as it is sent.
+fn osc_type(arg: OscArg) -> OscType {
+    match arg {
+        OscArg::Int(int) => OscType::Int(int),
+        OscArg::Float(float) => OscType::Float(float),
+        OscArg::String(text) => OscType::String(text),
+    }
+}
+
 pub fn encode(message: &OscMessage) -> Result<Vec<u8>, Detail> {
     if !message.address.starts_with('/') {
         return Err(Detail::OscAddressSlash { address: message.address.clone() });
     }
-    let args = message
-        .args
-        .iter()
-        .map(|a| match a {
-            OscArg::Int(i) => OscType::Int(*i),
-            OscArg::Float(f) => OscType::Float(*f),
-            OscArg::String(s) => OscType::String(s.clone()),
-        })
-        .collect();
+    let args = message.args.iter().cloned().map(osc_type).collect();
     let packet = OscPacket::Message(rosc::OscMessage { addr: message.address.clone(), args });
     rosc::encoder::encode(&packet).map_err(|e| Detail::OscEncodeFailed { error: e.to_string() })
 }
@@ -191,9 +192,8 @@ pub fn decode(packet: &[u8]) -> Vec<Message> {
 /// An incoming message: its address and arguments.
 pub type Message = (String, Vec<OscType>);
 
-/// The messages of a packet of plain text, one a line: the address, then the arguments with spaces between them. A
-/// number is one (a whole one an integer), anything else a string, as is all in double quotes, where `\"` is a quote
-/// and `\\` a backslash. Lines that do not begin with an address are left out.
+/// The messages of a packet of plain text, one a line: the address, then the arguments as [`typed_args`]
+/// reads them. Lines that do not begin with an address are left out.
 pub fn decode_text(packet: &[u8]) -> Vec<Message> {
     let Ok(text) = std::str::from_utf8(packet) else { return Vec::new() };
     // Some tools end their text with a NUL.
@@ -201,15 +201,32 @@ pub fn decode_text(packet: &[u8]) -> Vec<Message> {
     lines
         .map(|line| {
             let (address, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            (address.to_owned(), text_args(args))
+            (address.to_owned(), typed_args(args).into_iter().map(osc_type).collect())
         })
         .collect()
 }
 
-/// The arguments of a line of plain text, see [`decode_text`].
-fn text_args(line: &str) -> Vec<OscType> {
+/// The number a word is: a whole one an integer, any other a float, with a point or a comma (`0,5`) and perhaps an
+/// exponent (`1e3`). One beyond what its type holds is the largest float: infinity could not be saved.
+fn typed_number(word: &str) -> Option<OscArg> {
+    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
+    // Not the words "inf" and "nan", which parse as numbers too.
+    if !digits.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',')) {
+        return None;
+    }
+    if let Ok(int) = word.parse() {
+        return Some(OscArg::Int(int));
+    }
+    let number = word.replacen(',', ".", 1).parse::<f64>().ok()?;
+    Some(OscArg::Float((number as f32).clamp(f32::MIN, f32::MAX)))
+}
+
+/// OSC arguments as they are typed, in the inspector and in a message of plain text ([`decode_text`]), with spaces
+/// between them: numbers (also `0,5` and `1e3`), anything else text, as is all in double quotes, where `\"` is a quote
+/// and `\\` a backslash. Quotes left open reach to the end.
+pub fn typed_args(text: &str) -> Vec<OscArg> {
     let mut args = Vec::new();
-    let mut rest = line.trim_start();
+    let mut rest = text.trim_start();
     while !rest.is_empty() {
         if let Some(quoted) = rest.strip_prefix('"') {
             let (mut text, mut chars) = (String::new(), quoted.chars());
@@ -220,17 +237,38 @@ fn text_args(line: &str) -> Vec<OscType> {
                     c => text.push(c),
                 }
             }
-            args.push(OscType::String(text));
+            args.push(OscArg::String(text));
             rest = chars.as_str().trim_start();
         } else {
             let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-            let float = || word.parse::<f32>().ok().filter(|number| number.is_finite()).map(OscType::Float);
-            let number = word.parse::<i32>().ok().map(OscType::Int).or_else(float);
-            args.push(number.unwrap_or_else(|| OscType::String(word.to_owned())));
+            args.push(typed_number(word).unwrap_or_else(|| OscArg::String(word.to_owned())));
             rest = after.trim_start();
         }
     }
     args
+}
+
+/// The arguments as they are typed, so that [`typed_args`] reads them back.
+pub fn args_text(args: &[OscArg]) -> String {
+    let text = |arg: &OscArg| match arg {
+        OscArg::Int(int) => int.to_string(),
+        // Always with a decimal point.
+        OscArg::Float(float) => {
+            let text = float.to_string();
+            if text.contains('.') { text } else { format!("{text}.0") }
+        }
+        OscArg::String(text) => {
+            let plain = !text.is_empty()
+                && !text.contains(|c: char| c.is_whitespace() || c == '"')
+                && typed_number(text).is_none();
+            if plain {
+                text.clone()
+            } else {
+                format!("\"{}\"", text.replace('\\', r"\\").replace('"', "\\\""))
+            }
+        }
+    };
+    args.iter().map(text).collect::<Vec<_>>().join(" ")
 }
 
 /// What an incoming message asks for.
@@ -242,6 +280,11 @@ pub enum Incoming {
     ResetEdits,
     /// Arms or disarms a cue; `None`: the other way round. Changes the show.
     Arm(CueId, Option<bool>),
+    /// A soundboard button that starts a cue is pressed, named as in the address: [`Action::StartCue`], and what is held
+    /// until [`Incoming::LetGo`] of it.
+    Press(String, CueId),
+    /// A soundboard button is let go of, whatever it was for.
+    LetGo(String),
     /// The message names the selected cues, which only the UI knows: it is read again with [`Named::selected`].
     OnSelected,
 }
@@ -304,16 +347,22 @@ fn seconds(text: &str) -> Option<f64> {
 /// without a value a first argument of 0 is a button release and is ignored, so a desk button does not fire twice; a
 /// soundboard button takes it as its release. QLab's `/workspace/{id}` before an address is skipped.
 ///
-/// `{Q#}` is a cue's number in upper or lower case, `selected`, `playhead` (also `playbackPosition`) or `running`, or a pattern with `*`, `?`
-/// and `[…]` (see `is_like`). What starts a cue or puts the playhead on it (start, go, restart, playhead, select,
-/// loadAt, startAt) finds it in the main list; what acts on a cue that runs (stops, fades, pauses, loops, levels,
-/// position …) finds it inside groups too. What can only be done with one cue (go, playhead, select, loadAt,
-/// startAt, preview) takes the first.
+/// `{Q#}` is a cue's number in upper or lower case, `selected`, `playhead` (also `playbackPosition`) or `running`, or
+/// a pattern with `*`, `?` and `[…]` (see `is_like`). What starts a cue (start, go, restart, loadAt, startAt) finds
+/// it in the main list, but `selected` starts and restarts wherever it is; what acts on a cue that runs (stops,
+/// fades, pauses, loops, levels, position …) finds it inside groups too, and so does what puts the playhead on it
+/// (playhead, select), which then stands on the group in the list. What can only be done with one cue (go, playhead,
+/// select, loadAt, startAt, preview) takes the first.
 pub fn incoming(show: &Show, named: &Named, address: &str, args: &[OscType]) -> Vec<Incoming> {
     let mut parts: Vec<&str> = address.trim_matches('/').split('/').collect();
     if parts.len() > 2 && parts[0] == "workspace" {
         parts.drain(..2);
     }
+    // `/go "Q#"`: QLab's form of `/go/{Q#}`, the number as a string (a number argument is a button's press or release).
+    let (parts, args) = match (&parts[..], args) {
+        (["go"], [OscType::String(number), rest @ ..]) => (vec!["go", number.trim()], rest),
+        _ => (parts, args),
+    };
     let names_selected = matches!(
         parts[..],
         ["cue", "selected", _, ..] | ["go" | "playhead" | "select" | "playbackPosition", "selected"]
@@ -328,7 +377,11 @@ pub fn incoming(show: &Show, named: &Named, address: &str, args: &[OscType]) -> 
     };
     let verb: Vec<String> = verb.iter().map(|part| part.to_lowercase()).collect();
     let verb: Vec<&str> = verb.iter().map(String::as_str).collect();
-    let listed = matches!(verb[0], "start" | "go" | "restart" | "playhead" | "select" | "loadat" | "startat");
+    let listed = match verb[0] {
+        // As the keys do with the selected cues.
+        "start" | "restart" => by_id || name != "selected",
+        verb => matches!(verb, "go" | "loadat" | "startat"),
+    };
     let mut cues = if by_id { cue_by_id(show, name, listed) } else { cues_named(show, named, name, listed) };
     if matches!(verb[0], "go" | "playhead" | "select" | "loadat" | "startat" | "preview") {
         cues.truncate(1);
@@ -362,14 +415,33 @@ pub fn same_number(one: &str, other: &str) -> bool {
     one == other || one.to_lowercase() == other.to_lowercase()
 }
 
-/// The first cue with that number (written just so, if there is one), or else those whose number fits it as a pattern.
+/// The first of `cues` with that number: written just so, or else in upper or lower case. Scene markers have none: what
+/// an older show or an edited file holds there does not count.
+pub(crate) fn numbered<'a>(cues: impl Iterator<Item = &'a Cue> + Clone, number: &str) -> Option<&'a Cue> {
+    let number = number.trim();
+    if number.is_empty() {
+        return None;
+    }
+    let cues = cues.filter(|cue| !cue.is_scene());
+    let exact = cues.clone().find(|cue| cue.number.trim() == number);
+    exact.or_else(|| cues.into_iter().find(|cue| same_number(cue.number.trim(), number)))
+}
+
+/// The cue with that number, wherever a number is given ("Go to", OSC, MSC, commands): in the main list, or else inside
+/// its groups.
+pub fn cue_numbered<'a>(show: &'a Show, number: &str) -> Option<&'a Cue> {
+    numbered(show.cues.iter(), number).or_else(|| numbered(show.all().into_iter(), number))
+}
+
+/// The cue with that number ([`cue_numbered`]), or else those whose number fits it as a pattern. `listed`: only of the
+/// main list.
 pub(crate) fn cues_numbered(show: &Show, number: &str, listed: bool) -> Vec<CueId> {
-    let all = if listed { show.cues.iter().collect() } else { show.all() };
     // A number may hold the signs of a pattern itself.
-    let exact = all.iter().find(|cue| cue.number == number);
-    if let Some(cue) = exact.or_else(|| all.iter().find(|cue| same_number(&cue.number, number))) {
+    let one = if listed { numbered(show.cues.iter(), number) } else { cue_numbered(show, number) };
+    if let Some(cue) = one {
         return vec![cue.id];
     }
+    let all = if listed { show.cues.iter().collect() } else { show.all() };
     if !number.contains(['*', '?', '[']) {
         return Vec::new();
     }
@@ -609,30 +681,21 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
         }
         _ => {}
     }
-    // `/go "Q#"`: QLab's form, the number as a string (a number argument is a button's press or release).
-    if let (["go"], Some(OscType::String(number))) = (parts, args.first()) {
-        let number = number.trim();
-        let exact = show.cues.iter().find(|cue| cue.number == number);
-        let cue = exact.or_else(|| show.cues.iter().find(|cue| same_number(&cue.number, number)))?;
-        return Some(Incoming::Action(Action::GoCue(cue.id)));
-    }
     let released = is_release(args);
     if let ["board", "press", page, cell] = parts {
+        // The same button while it is held, whatever is there by now.
+        let held = format!("{page}/{cell}").to_lowercase();
+        if released {
+            return Some(Incoming::LetGo(held));
+        }
         let page = page_named(show, page)?;
         let index = cell.parse::<usize>().ok().filter(|index| *index >= 1)? - 1;
         let columns = usize::from(page.columns.max(1));
         let cell = Cell::new(u8::try_from(index % columns).ok()?, u8::try_from(index / columns).ok()?);
-        let button = page.at(cell)?;
-        let action = match (&button.content, released) {
-            (ButtonContent::Action(button), false) => button.action.into(),
-            (ButtonContent::Action(_), true) => return None,
-            (_, false) => Action::StartCue(show.cue(button.cue_id()?)?.id),
-            (_, true) => {
-                let cue = show.cue(button.cue_id()?)?;
-                cue.release_trigger.then_some(Action::ReleaseCue(cue.id))?
-            }
-        };
-        return Some(Incoming::Action(action));
+        return Some(match press_of(page.at(cell)?) {
+            Action::StartCue(cue) => Incoming::Press(held, cue),
+            action => Incoming::Action(action),
+        });
     }
     if released {
         return None;
@@ -665,10 +728,10 @@ pub(crate) fn on_show(show: &Show, named: &Named, parts: &[&str], args: &[OscTyp
             "nextscene" | "nextSequence" => Action::SceneNext,
             "previousscene" | "prevscene" | "previousSequence" => Action::ScenePrev,
             "running" => Action::PlayheadToRunning,
-            cue => Action::SetPlayhead(listed(cue)?),
+            cue => Action::SetPlayhead(cues_named(show, named, cue, false).first().copied()?),
         },
         ["playheadID" | "select_id" | "playbackPositionID", id] => {
-            Action::SetPlayhead(cue_by_id(show, id, true).first().copied()?)
+            Action::SetPlayhead(cue_by_id(show, id, false).first().copied()?)
         }
         ["stopwatch", name, verb] => {
             let action = match *verb {
@@ -949,6 +1012,9 @@ mod tests {
         assert_eq!(action("/cue/12.5/go", &[OscType::Int(0)]), None, "button release");
         assert_eq!(action("/go", &[OscType::String("12.5".into())]), Some(Action::GoCue(id)), "QLab's form");
         assert_eq!(action("/go", &[OscType::String("99".into())]), None, "unknown cue");
+        assert_eq!(action("/go", &[OscType::String("12*".into())]), Some(Action::GoCue(id)), "a pattern");
+        let selected = incoming(&show, "/go", &[OscType::String("selected".into())]);
+        assert_eq!(selected, Some(Incoming::OnSelected), "as /go/selected");
         assert_eq!(action("/go/99", &[]), None);
     }
 
@@ -969,15 +1035,36 @@ mod tests {
         assert_eq!(action("/cue/1.1/fade"), Some(Action::FadeCue(id)));
         assert_eq!(action("/cue/1.1/pausetoggle"), Some(Action::TogglePauseCue(id)));
         assert_eq!(action("/cue/1.1/exitloop"), Some(Action::ExitLoopCue(id)));
-        for list_only in ["start", "go", "restart", "playhead", "select"] {
+        for list_only in ["start", "go", "restart"] {
             assert_eq!(action(&format!("/cue/1.1/{list_only}")), None, "{list_only}: main list only");
         }
-        assert_eq!(action("/select/1.1"), None);
+        // The runner takes the group for it.
+        for address in ["/select/1.1", "/playhead/1.1", "/cue/1.1/playhead"] {
+            assert_eq!(action(address), Some(Action::SetPlayhead(id)), "{address}");
+        }
         assert_eq!(action("/go/1.1"), None);
         assert_eq!(
             incoming(&show, "/cue/1.1/volume", &[OscType::Float(-3.0)]),
             Some(Incoming::Control(Control::Volume { cue: id, db: -3.0, fade: 0.0, relative: false }))
         );
+    }
+
+    #[test]
+    fn a_number_means_a_cue_of_the_main_list_first_and_never_a_scene() {
+        let mut show = show_with(&["2", "a3", "4"]);
+        show.cues[0].kind = CueKind::Scene(jq_show::SceneCue {});
+        let mut inner = show_with(&["5", "4", "2"]).cues;
+        let ids: Vec<CueId> = inner.iter().map(|cue| cue.id).collect();
+        inner[0].number = " 5 ".into();
+        let group = jq_show::GroupCue { cues: inner, ..Default::default() };
+        show.cues.insert(0, Cue::new(CueKind::Group(group)));
+        let find = |number: &str| cue_numbered(&show, number).map(|cue| cue.id);
+        assert_eq!(find("2"), Some(ids[2]), "not the marker");
+        assert_eq!(find(" A3 "), Some(show.cues[2].id));
+        assert_eq!(find("4"), Some(show.cues[3].id), "the main list's, though the group comes first");
+        assert_eq!(find("5"), Some(ids[0]));
+        assert_eq!((find("9"), find(" ")), (None, None));
+        assert_eq!(incoming(&show, "/go/2", &[]), None);
     }
 
     #[test]
@@ -1108,11 +1195,18 @@ mod tests {
         let action = |action| [Incoming::Action(action)];
         assert_eq!(
             all("/cue/selected/start"),
-            [Incoming::Action(Action::StartCue(ids[2])), Incoming::Action(Action::StartCue(ids[0]))],
-            "only cues of the main list start"
+            selected.map(|cue| Incoming::Action(Action::StartCue(cue))),
+            "also inside a group"
         );
-        assert_eq!(all("/cue/selected/playhead"), action(Action::SetPlayhead(ids[2])), "one playhead");
-        assert_eq!(all("/playhead/selected"), action(Action::SetPlayhead(ids[2])));
+        assert_eq!(
+            all("/cue/selected/restart"),
+            selected.map(|cue| Incoming::Action(Action::RestartCue(cue))),
+            "as the key"
+        );
+        assert_eq!(all("/cue/4.1/start"), [], "by its number only in the main list");
+        // The runner puts it on the group.
+        assert_eq!(all("/cue/selected/playhead"), action(Action::SetPlayhead(inside)), "one playhead");
+        assert_eq!(all("/playhead/selected"), action(Action::SetPlayhead(inside)));
         assert_eq!(all("/go/selected"), action(Action::GoCue(ids[2])));
         assert_eq!(all("/cue/selected/go"), action(Action::GoCue(ids[2])), "one GO");
         assert_eq!(all("/cue/running/preview"), action(Action::Preview(ids[1])), "one preview");
@@ -1308,6 +1402,48 @@ mod tests {
     }
 
     #[test]
+    fn typed_arguments_are_read_by_their_look() {
+        let text = |text: &str| OscArg::String(text.into());
+        assert_eq!(
+            typed_args(r#" 1 -2 1.0 0,5 .5 1e3 1.5e-2 go "two words" "3" "a \"b\" \\" inf 1.2.3 "open end"#),
+            [
+                OscArg::Int(1),
+                OscArg::Int(-2),
+                OscArg::Float(1.0),
+                OscArg::Float(0.5),
+                OscArg::Float(0.5),
+                OscArg::Float(1000.0),
+                OscArg::Float(0.015),
+                text("go"),
+                text("two words"),
+                text("3"),
+                text("a \"b\" \\"),
+                text("inf"),
+                text("1.2.3"),
+                text("open end"),
+            ]
+        );
+        let huge = "9".repeat(50);
+        assert_eq!(
+            typed_args(&format!("{huge} -{huge}.0")),
+            [OscArg::Float(f32::MAX), OscArg::Float(f32::MIN)]
+        );
+        assert_eq!(typed_args(""), []);
+    }
+
+    #[test]
+    fn typed_arguments_read_back_as_they_were() {
+        let strings = ["go", "two words", "12", "1e3", "0,5", "", "a \"b\"", r"C:\x", r"C:\x y\"];
+        let args: Vec<OscArg> =
+            [OscArg::Int(7), OscArg::Float(1.0), OscArg::Float(0.25), OscArg::Float(f32::MAX)]
+                .into_iter()
+                .chain(strings.map(|text| OscArg::String(text.into())))
+                .collect();
+        assert!(args_text(&args).starts_with("7 1.0 0.25 "));
+        assert_eq!(typed_args(&args_text(&args)), args);
+    }
+
+    #[test]
     fn packets_nested_too_deep_are_dropped() {
         let go = encode(&OscMessage { address: "/go".into(), args: vec![] }).unwrap();
         let bundled = |levels: usize| {
@@ -1344,18 +1480,20 @@ mod tests {
         show.soundboard = vec![stings, beds];
         let action = |address: &str, args: &[OscType]| match incoming(&show, address, args) {
             Some(Incoming::Action(a)) => Some(a),
+            Some(Incoming::Press(_, cue)) => Some(Action::StartCue(cue)),
             None => None,
             other => panic!("{other:?}"),
         };
+        let let_go = |address: &str| incoming(&show, address, &[OscType::Int(0)]);
         let (on, off) = ([OscType::Int(1)], [OscType::Int(0)]);
         assert_eq!(action("/board/press/1/1", &[]), Some(Action::StartCue(held_id)));
         assert_eq!(action("/board/press/stings/1", &on), Some(Action::StartCue(held_id)));
-        assert_eq!(action("/board/press/1/1", &off), Some(Action::ReleaseCue(held_id)));
+        // Who sends the press and the end of it knows what the press started.
+        let Some(Incoming::Press(held, _)) = incoming(&show, "/board/press/Stings/1", &on) else { panic!() };
+        assert_eq!(let_go("/board/press/stings/1"), Some(Incoming::LetGo(held)));
         assert_eq!(action("/board/press/1/7", &on), Some(Action::StartCue(listed)), "row by row, 5 columns");
-        assert_eq!(action("/board/press/1/7", &off), None, "the cue has no release trigger");
         assert_eq!(action("/board/press/1/2", &on), None, "an empty cell");
         assert_eq!(action("/board/press/1/3", &on), Some(Action::Go), "an action button");
-        assert_eq!(action("/board/press/1/3", &off), None);
         assert_eq!(action("/board/press/1/0", &on), None, "cells count from 1");
         assert_eq!(action("/board/press/3/1", &on), None, "no such page");
         assert_eq!(action("/board/fade", &[]), Some(Action::FadeBoard));

@@ -147,7 +147,13 @@ describe('Soundboard', () => {
     const gone = screen.getAllByRole('button', { name: /^Cue deleted/ });
     expect(gone, 'the link, the load and the start').toHaveLength(3);
     await down(gone[1], 2);
-    expect(backend.actions, 'a load of a deleted cue sends nothing').toHaveLength(2);
+    expect(backend.actions.at(-1), 'the program says that it is gone').toEqual({
+      action: 'load_at',
+      cue: ['listed', 90500],
+    });
+    await up(2);
+    await down(gone[0], 3);
+    expect(held(), 'the link too').toEqual(['+listed']);
   });
 
   it('is held with Enter, and started by a click no pointer made', async () => {

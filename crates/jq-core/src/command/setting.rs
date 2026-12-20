@@ -887,15 +887,6 @@ fn trigger(slot: &mut Option<MidiTrigger>, to: Option<&Given>) -> Option<Given> 
     Some(Given::Text(format!("{word} {} {number}", u16::from(channel) + 1)))
 }
 
-/// Whether a control cue of type `kind` can act on `cue`.
-fn can_act_on(kind: ControlKind, cue: &Cue) -> bool {
-    match kind {
-        ControlKind::StartStop | ControlKind::Pause => !cue.is_scene(),
-        ControlKind::ExitLoop => matches!(cue.kind, CueKind::Sound(_) | CueKind::Group(_)),
-        _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
-    }
-}
-
 /// What a control cue acts on. `on_board`: the cue is a soundboard button's own, where none comes before it.
 fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Option<Given> {
     let itself = cue.id;
@@ -917,7 +908,7 @@ fn target(cue: &mut Cue, on_board: bool, show: &Show, to: Option<&Given>) -> Opt
     // It cannot start whatever runs.
     let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
     let targets = cue.kind.targets_mut()?;
-    let acts_on = |id: &CueId| *id != itself && show.cue(*id).is_some_and(|other| can_act_on(kind, other));
+    let acts_on = |id: &CueId| *id != itself && show.cue(*id).is_some_and(|other| kind.can_act_on(other));
     match to {
         None => {}
         Some(Given::Word("none")) => *targets = Targets::Cues(Vec::new()),

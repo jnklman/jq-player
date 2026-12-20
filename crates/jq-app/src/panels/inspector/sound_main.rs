@@ -17,7 +17,6 @@ use super::rows::{
 };
 use crate::assets::Icon;
 use crate::commands::replace_sound_file;
-use crate::cue::is_placeholder;
 use crate::dialogs::DialogKind;
 use crate::format::time;
 use crate::i18n::t;
@@ -91,7 +90,7 @@ fn file_group(
         }
     };
     let row = FieldRow::bare().field("file");
-    if is_placeholder(cue) {
+    if cue.is_placeholder() {
         let label = t!("cuemenu.choose_file");
         let choose = outline("sound-choose-file", !rows.locked)
             .accessibility_label(label.clone())

@@ -450,10 +450,7 @@ pub fn load(path: &std::path::Path) -> Vec<StoredClient> {
 pub fn save(path: &std::path::Path, clients: &[StoredClient]) -> Result<(), String> {
     let text =
         serde_json::to_vec_pretty(&serde_json::json!({ "clients": clients })).map_err(|e| e.to_string())?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    jq_show::write_atomic(path, &text).map_err(|e| format!("{}: {e}", path.display()))
+    jq_show::write_with_folder(path, &text)
 }
 
 #[cfg(test)]

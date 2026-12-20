@@ -8,14 +8,13 @@ use gpui_kit::{
     Anchor, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Render,
     Subscription, TestSupportExt, Window, div, px, rgb,
 };
-use jq_show::StopwatchAction;
 
 use crate::assets::Icon;
 use crate::i18n::t;
-use crate::stopwatches::{Watch, act};
+use crate::stopwatches::{Watch, watch_buttons};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{PopoverExt, ghost, icon, outline, outline_content, pill, popover_panel};
+use crate::widgets::{PopoverExt, icon, pill, popover_panel};
 
 /// A stopwatch's button, a pill with its icon, name and time; a click opens its [`WatchPopover`].
 pub fn watch_button(i: usize, watch: Watch, store: &Entity<Store>) -> impl IntoElement {
@@ -75,10 +74,6 @@ impl WatchPopover {
     fn running(&self, cx: &App) -> bool {
         self.store.read(cx).state.stopwatches.iter().any(|watch| watch.id == self.id && watch.running)
     }
-
-    fn act(&self, action: StopwatchAction, cx: &App) {
-        act(self.store.read(cx), &self.id, action);
-    }
 }
 
 impl EventEmitter<DismissEvent> for WatchPopover {}
@@ -91,41 +86,12 @@ impl Focusable for WatchPopover {
 
 impl Render for WatchPopover {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let running = self.running(cx);
-        let (action, glyph, label) = if running {
-            (StopwatchAction::Stop, Icon::PauseFill, t!("stopwatch_action.stop"))
-        } else {
-            (StopwatchAction::Start, Icon::PlayFill, t!("stopwatch_action.start"))
-        };
-        let label_ = t!("stopwatches.watch_named", name = self.name.as_str());
-        popover_panel("watch-popover", label_, &self.focus, cx)
+        let label = t!("stopwatches.watch_named", name = self.name.as_str());
+        popover_panel("watch-popover", label, &self.focus, cx)
             .w_auto()
             .gap(space(1.5))
             .p(space(2.0))
-            .child(
-                outline("watch-start", true)
-                    .accessibility_label(label.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| this.act(action, cx)))
-                    .child(outline_content().child(icon(glyph, px(14.0))).child(label)),
-            )
-            .child(
-                outline("watch-restart", true)
-                    .accessibility_label(t!("stopwatches.restart"))
-                    .on_click(cx.listener(|this, _, _, cx| this.act(StopwatchAction::Restart, cx)))
-                    .child(outline_content().child(t!("stopwatches.restart"))),
-            )
-            .child(
-                ghost("watch-reset", true)
-                    .accessibility_label(t!("common.reset"))
-                    .min_h(space(8.0))
-                    .px(space(3.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.act(StopwatchAction::Reset, cx)))
-                    .child(
-                        outline_content()
-                            .child(icon(Icon::ArrowCounterClockwise, px(14.0)))
-                            .child(t!("common.reset")),
-                    ),
-            )
+            .children(watch_buttons(0, &self.id, self.running(cx), &self.store))
             .test_support()
     }
 }

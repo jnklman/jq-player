@@ -1,10 +1,10 @@
 //! The rules of the keys tab: which actions it lists, which keys are fixed, and binding, resetting and displacing keys.
 
-use jq_core::keys::{ControlAction, KeyBinding};
+use jq_core::keys::{ControlAction, KeyBinding, is_fixed_here};
 use jq_show::Chord;
 
 use crate::i18n::t;
-use crate::keys::{key_label, key_text};
+use crate::keys::key_text;
 use crate::problems::action_name;
 
 /// A group of the shortcut table, by what its actions act on.
@@ -135,21 +135,6 @@ pub fn keys_of(keys: &[KeyBinding], action: ControlAction) -> Vec<Chord> {
     keys.iter().filter(|binding| binding.action == action).map(|binding| binding.chord.clone()).collect()
 }
 
-/// Whether the app keeps `chord` for itself. A fixed key with Ctrl is a letter (as on the key, whatever its place) or,
-/// without a label, a place on the keyboard; one without Ctrl is a place on the keyboard, with or without Shift unless
-/// it is fixed only with Shift.
-pub fn is_fixed(chord: &Chord, fixed: &[Chord]) -> bool {
-    fixed.iter().any(|key| {
-        if key.ctrl && key.label.is_empty() {
-            chord.ctrl && !chord.alt && chord.code == key.code
-        } else if key.ctrl {
-            chord.ctrl && !chord.alt && key_label(chord).to_lowercase() == key.label
-        } else {
-            !chord.ctrl && !chord.alt && chord.code == key.code && (!key.shift || chord.shift)
-        }
-    })
-}
-
 /// What [`bind_key`] comes to.
 #[derive(Debug, PartialEq)]
 pub struct Bound {
@@ -162,14 +147,8 @@ pub struct Bound {
 
 /// Sets (or with `None` removes) key `index` of `action`; a key another action had moves here, and its former binding
 /// is returned as displaced. A fixed key is not bound.
-pub fn bind_key(
-    keys: &[KeyBinding],
-    action: ControlAction,
-    index: usize,
-    chord: Option<Chord>,
-    fixed: &[Chord],
-) -> Bound {
-    if let Some(chord) = chord.as_ref().filter(|chord| is_fixed(chord, fixed)) {
+pub fn bind_key(keys: &[KeyBinding], action: ControlAction, index: usize, chord: Option<Chord>) -> Bound {
+    if let Some(chord) = chord.as_ref().filter(|chord| is_fixed_here(chord)) {
         return Bound { keys: keys.to_vec(), fixed: Some(chord.clone()), displaced: Vec::new() };
     }
     let takes = |binding: &KeyBinding| chord.as_ref().is_some_and(|chord| binding.chord.same(chord));
@@ -251,7 +230,7 @@ pub fn displaced_text(
 
 #[cfg(test)]
 mod tests {
-    use jq_core::keys::{default_keys, fixed_keys};
+    use jq_core::keys::default_keys;
 
     use super::*;
 
@@ -275,15 +254,15 @@ mod tests {
     #[test]
     fn a_key_moves_from_the_action_that_had_it() {
         let keys = vec![bind("Space", A::Go), bind("F1", A::StopAll), bind("F2", A::StopAll)];
-        let bound = bind_key(&keys, A::Go, 1, Some(key("F1")), &[]);
+        let bound = bind_key(&keys, A::Go, 1, Some(key("F1")));
         assert_eq!(keys_of(&bound.keys, A::Go), [key("Space"), key("F1")]);
         assert_eq!(keys_of(&bound.keys, A::StopAll), [key("F2")]);
         assert_eq!(bound.displaced, [bind("F1", A::StopAll)]);
         // Its own other key again: no duplicate.
-        let again = bind_key(&bound.keys, A::Go, 0, Some(key("F1")), &[]);
+        let again = bind_key(&bound.keys, A::Go, 0, Some(key("F1")));
         assert_eq!(keys_of(&again.keys, A::Go), [key("F1")]);
         // Removing the first key moves the second up.
-        let removed = bind_key(&bound.keys, A::Go, 0, None, &[]);
+        let removed = bind_key(&bound.keys, A::Go, 0, None);
         assert_eq!(keys_of(&removed.keys, A::Go), [key("F1")]);
     }
 
@@ -291,17 +270,8 @@ mod tests {
     fn a_fixed_key_is_refused() {
         let keys = vec![bind("Space", A::Go)];
         let ctrl_s = Chord { ctrl: true, ..Chord::new("KeyS", "s") };
-        let bound = bind_key(&keys, A::Go, 0, Some(ctrl_s.clone()), &fixed_keys());
+        let bound = bind_key(&keys, A::Go, 0, Some(ctrl_s.clone()));
         assert_eq!((bound.keys, bound.fixed), (keys.clone(), Some(ctrl_s)));
-        assert!(is_fixed(&key("Escape"), &fixed_keys()));
-        assert!(!is_fixed(&Chord { alt: true, ..key("Escape") }, &fixed_keys()));
-        assert!(is_fixed(&key("ContextMenu"), &fixed_keys()));
-        assert!(is_fixed(&Chord { shift: true, ..key("F10") }, &fixed_keys()));
-        assert!(!is_fixed(&key("F10"), &fixed_keys()), "plain F10 is free");
-        assert!(is_fixed(&key("ArrowUp").ctrl(), &fixed_keys()), "Ctrl+Up moves by scenes");
-        assert!(is_fixed(&key("ArrowDown").ctrl().shift(), &fixed_keys()));
-        assert!(is_fixed(&key("ArrowRight").ctrl(), &fixed_keys()), "Ctrl+Right opens all groups");
-        assert!(is_fixed(&Chord::new("Comma", ",").ctrl(), &fixed_keys()));
     }
 
     #[test]

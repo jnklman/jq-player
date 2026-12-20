@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, MouseButton, Pixels, ScrollHandle,
-    SharedString, Subscription, TestSupportExt, Window, canvas, div, px, rgb,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Pixels, ScrollHandle, SharedString,
+    Subscription, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_backend::session::{BoardOp, EditOp, LearnTarget};
 use jq_show::{BoardAction, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId, PageId};
@@ -32,9 +32,9 @@ use crate::panels::board::{menu, page_name};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Choice, ColorField, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, Toggle, ToggleLook, badge,
-    hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or, smooth_wheel,
-    toggle_group_with, with_missing,
+    Choice, ColorField, HoverBar, HoverBarExt, MenuExt, NumberSpec, PopoverExt, TextField, Toggle,
+    ToggleLook, badge, hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or,
+    smooth_wheel, toggle_group_with, with_missing,
 };
 
 /// The panel's padding on both sides together.
@@ -352,7 +352,7 @@ impl BoardBody {
             let Some(show) = store.show.as_ref() else {
                 return Vec::new();
             };
-            let on = board::find_button(&show.view.show, id).map(|(page, _)| page.id);
+            let on = show.view.show.button_on_page(id).map(|(page, _)| page.id);
             let mut choices = action_choices(show, on);
             // A load at a time and a page opening are one choice each, whatever they load or open.
             if let Some(same) = choices.iter_mut().find(|choice| board::same_choice(choice.value, own.action))
@@ -765,7 +765,7 @@ impl BoardBody {
     /// Where a button is: its page.
     fn place_of(&self, id: ButtonId, cx: &App) -> Option<String> {
         let show = self.store.read(cx).show.as_ref()?;
-        let (page, _) = board::find_button(&show.view.show, id)?;
+        let (page, _) = show.view.show.button_on_page(id)?;
         let index = show.pages().iter().position(|each| each.id == page.id)?;
         Some(t!("board.page_of", page = page_name(page, index)))
     }
@@ -861,10 +861,7 @@ impl Render for BoardBody {
             .child(smooth_wheel("board-inspector-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         div().flex().flex_col().flex_1().min_h_0().child(header).child(area).into_any_element()
     }
 }

@@ -3,7 +3,7 @@
 //! view are built. The toolbar sits in the panel's title row ([`toolbar`]); the rows
 //! are [`rows`], their columns [`grid`].
 //!
-//! - A click selects (Ctrl and Shift add in edit mode), a double click moves the playhead; a click beside the rows
+//! - A click selects (Ctrl and Shift add), a double click moves the playhead; a click beside the rows
 //!   clears the selection unless it is linked to the playhead.
 //! - The list follows the playhead when it moves to a row that is not in view with the three rows after it, and
 //!   shows the row the selection reaches (keys, "Go to", what was added or pasted), clear of the scene marker stuck
@@ -51,7 +51,7 @@ use jq_show::{Cue, CueId, CueKind};
 use self::drag::{FileDrag, FileDrop, FilesLook, Spot, Target};
 use self::find::FindBar;
 use self::grid::{BOTTOM, CUE_ROW, HEADER, MIN_WIDTH, SCENE_ROW};
-use self::rows::{CueLook, Hooks, Nesting, Phase, Rows, SceneLook, is_scene};
+use self::rows::{CueLook, Hooks, Nesting, Phase, Rows, SceneLook};
 use self::toolbar::Toolbar;
 use super::PanelId;
 use super::frame::{PanelFrame, in_panel_window};
@@ -76,7 +76,7 @@ const REVEAL_AIR: f32 = 4.0;
 
 /// A row's height.
 fn row_height(cue: &Cue) -> f32 {
-    if is_scene(cue) { SCENE_ROW } else { CUE_ROW }
+    if cue.is_scene() { SCENE_ROW } else { CUE_ROW }
 }
 
 /// In [`Places::order`], the row that is no cue of the list: where audio files dragged over the list would go.
@@ -161,7 +161,7 @@ impl Places {
             scenes: order
                 .iter()
                 .enumerate()
-                .filter(|&(_, &i)| i != FILES && is_scene(&list[i]))
+                .filter(|&(_, &i)| i != FILES && list[i].is_scene())
                 .map(|(at, _)| at)
                 .collect(),
             shown,
@@ -195,7 +195,7 @@ impl Places {
                 deeper if deeper > depth => None,
                 shallower if shallower < depth => Some(None),
                 _ if i == FILES => Some(None),
-                _ if is_scene(&self.rows.cues[i]) => None,
+                _ if self.rows.cues[i].is_scene() => None,
                 _ => Some(Some(i)),
             }
         };
@@ -209,7 +209,7 @@ impl Places {
 
     /// Whether place `at` shows a scene marker.
     fn is_scene_at(&self, at: usize) -> bool {
-        self.order.get(at).is_some_and(|&i| i != FILES && is_scene(&self.rows.cues[i]))
+        self.order.get(at).is_some_and(|&i| i != FILES && self.rows.cues[i].is_scene())
     }
 
     /// What covers the top of the list where row `i` ends up there: the nearest scene marker above a cue's row, stuck.
@@ -1096,7 +1096,7 @@ impl CueList {
         let id = ElementId::named_usize("cue", i);
         let phase = self.phase(list[i].id);
         let shown_above = at.checked_sub(1).map(|before| places.nesting[before]);
-        let row = if is_scene(&list[i]) {
+        let row = if list[i].is_scene() {
             let mut look = SceneLook::of(i, &context);
             // Out of a portal only right under the cues of the open group, as shown.
             if places.reordered {
@@ -1187,7 +1187,7 @@ impl CueList {
         let list = &places.rows.cues;
         let now = self.context(store, places, true, cx)?;
         let phase = Phase::Float(drag.label());
-        let (row, chains) = if is_scene(&list[i]) {
+        let (row, chains) = if list[i].is_scene() {
             let look = SceneLook::of(i, &now);
             let row = rows::scene_row("floating".into(), &look, true, 0.0, &phase, &self.hooks, window);
             (row.into_any_element(), None)
@@ -2038,6 +2038,51 @@ mod tests {
         })
         .unwrap();
         assert_eq!(copied(cx), Some(ids[0].0.to_string()), "the Menu key: the selected cue");
+    }
+
+    /// Show mode: Ctrl and Shift add to the selection without moving the playhead, also where they are linked; the menu
+    /// of a cue among several selected ones flags them all, that of another one only it.
+    #[gpui_kit::test]
+    fn several_cues_are_selected_in_show_mode_too(cx: &mut TestAppContext) {
+        let cues: Vec<Cue> = ["1", "2", "3", "4"].map(|number| cue(number, "Cue")).into();
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, window, rx) = editing(cues, cx);
+        store.update(cx, |store, cx| store.select(Some(ids[0]), cx));
+        to_show_mode(&store, cx);
+        rx.try_iter().for_each(drop);
+        let click = |row: usize, modifiers, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click_with_modifiers(("cue", row), modifiers, cx);
+            })
+            .unwrap();
+            store.read_with(cx, |store, _| store.selected())
+        };
+        assert_eq!(click(2, gpui_kit::Modifiers::shift(), cx), ids[..3]);
+        assert_eq!(click(1, gpui_kit::Modifiers::control(), cx), [ids[0], ids[2]]);
+        assert_eq!(rx.try_iter().count(), 0, "the playhead stays");
+        for (row, flagged) in [(2usize, vec![ids[0], ids[2]]), (3, vec![ids[3]])] {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.right_click(("cue", row), cx);
+                window.render_frame(cx);
+                let is_flag = |i: &usize| {
+                    let item = window.try_find(("menu-item", *i));
+                    item.is_some_and(|item| item.label().is_some_and(|label| *label == *t!("cuemenu.flag")))
+                };
+                let flag = (0usize..40).find(is_flag).unwrap();
+                window.click(("menu-item", flag), cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let sent = rx.try_iter().find_map(|request| match request {
+                jq_backend::backend::Request::Edit(op, _)
+                | jq_backend::backend::Request::EditInRun(op, ..) => Some(*op),
+                _ => None,
+            });
+            let Some(jq_backend::session::EditOp::SetFlags { flags }) = sent else { panic!("flags") };
+            assert_eq!(flags.into_iter().map(|(id, _)| id).collect::<Vec<_>>(), flagged);
+        }
     }
 
     /// A right click on the scene marker stuck over the top is for the scene, not for the row beneath it.

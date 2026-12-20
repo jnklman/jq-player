@@ -55,7 +55,6 @@ pub use tabs::InspectorTab;
 use super::PanelId;
 use super::frame::PanelFrame;
 use crate::assets::Icon;
-use crate::cue::is_placeholder;
 use crate::i18n::t;
 use crate::keys::bound_keys;
 use crate::layout::Mode;
@@ -180,7 +179,7 @@ impl Inspector {
         let store = self.store.read(cx);
         let cues = self.cues(store);
         match cues.as_slice() {
-            [cue] if matches!(cue.kind, CueKind::Sound(_)) && !is_placeholder(cue) => Some(cue.clone()),
+            [cue] if matches!(cue.kind, CueKind::Sound(_)) && !cue.is_placeholder() => Some(cue.clone()),
             _ => None,
         }
     }

@@ -227,6 +227,14 @@ struct Header {
     version: u32,
 }
 
+/// [`write_atomic`] into a folder made if it is missing; the error names what could not be written.
+pub fn write_with_folder(path: &Path, data: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    write_atomic(path, data).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Writes a temporary file next to `path`, then renames it over `path`.
 /// The temporary name keeps the whole file name and adds the process id and a
 /// counter (`Show.jqshow.1234.0.tmp`), so neither files differing only in

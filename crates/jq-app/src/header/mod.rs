@@ -735,7 +735,7 @@ mod render_tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("watch-popover").is_some(), "the popover is open");
-            window.click("watch-start", cx);
+            window.click(("watch-toggle", 0usize), cx);
             window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
         })
         .unwrap();

@@ -6697,7 +6697,7 @@ fn midi_presses_buttons_and_opens_pages() {
         [Action::FadeAll, Action::StartCue(listed), Action::StartCue(first[0]), Action::OpenPage(page)],
         "what fades out first, a cue and the button that starts it once"
     );
-    assert_eq!(actions(false), [Action::ReleaseCue(first[0])]);
+    assert_eq!(actions(false), [], "who pressed lets go of it");
     rig.runner.set_show(show);
 }
 
@@ -7105,4 +7105,57 @@ fn a_load_far_into_a_repeating_playlist_jumps_its_passes() {
     load_at(&mut rig, "P", 86_400.0, false);
     assert!(took.elapsed() < Duration::from_millis(500), "{:?}", took.elapsed());
     assert!(rig.runner.take_notices().is_empty());
+}
+
+#[test]
+fn a_release_goes_by_the_cue_as_it_was_pressed() {
+    let mut cue = with_second(sound("1", "len2000.wav"), SecondTrigger::Stop);
+    cue.release_trigger = true;
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue.clone()]);
+    rig.act(Action::StartCue(id));
+    rig.run(50);
+    // Edited while it is held: it still ends with the release.
+    cue.release_trigger = false;
+    rig.runner.set_show(Show { cues: vec![cue.clone()], ..Show::default() });
+    rig.act(Action::ReleaseCue(id));
+    rig.run(50);
+    assert!(rig.active().is_empty());
+    // Pressed without it, one it gets meanwhile does not count.
+    rig.act(Action::StartCue(id));
+    rig.run(50);
+    cue.release_trigger = true;
+    rig.runner.set_show(Show { cues: vec![cue], ..Show::default() });
+    rig.act(Action::ReleaseCue(id));
+    rig.run(50);
+    assert_eq!(rig.active(), ["1"]);
+}
+
+#[test]
+fn what_is_gone_is_reported() {
+    let mut rig = Rig::new(vec![sound("1", "len2000.wav")]);
+    rig.act(Action::StartCue(CueId::new()));
+    rig.act(Action::LoadAt(CueId::new(), 0));
+    rig.act(Action::OpenPage(jq_show::PageId::new()));
+    let notices = rig.runner.take_notices();
+    assert_eq!(notices, [Notice::CueGone, Notice::CueGone, Notice::PageGone]);
+}
+
+#[test]
+fn the_playhead_and_jumps_take_the_group_of_a_cue() {
+    let group = group_of("2", GroupMode::All, vec![sound("2.1", "len2000.wav"), sound("2.2", "len2000.wav")]);
+    let (id, inner) = (group.id, group_cues(&group)[1].id);
+    let mut rig = Rig::new(vec![sound("1", "len100.wav"), group]);
+    rig.act(Action::SetPlayhead(inner));
+    assert_eq!(rig.runner.playhead_cue(), Some(id), "the group it is in");
+    rig.act(Action::Go);
+    rig.run(1000);
+    let mut settings = rig.runner.settings().clone();
+    settings.jump_back = 0.5;
+    rig.runner.set_settings(settings);
+    let before = elapsed(&rig, "2.1");
+    rig.act(Action::JumpBack(id));
+    for cue in ["2.1", "2.2"] {
+        assert!((before - elapsed(&rig, cue) - 0.5).abs() < 0.05, "{cue}");
+    }
 }

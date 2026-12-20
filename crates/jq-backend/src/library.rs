@@ -276,21 +276,17 @@ impl Libraries {
         let dir = self.dir.as_ref().ok_or(AppError::NoLibraryFolder)?;
         let bytes = read_bytes(path).map_err(|error| file_error(path, error))?;
         let library = jq_library::parse(&bytes).map_err(|error| file_error(path, error))?;
-        let io =
-            |e: std::io::Error| AppError::LibraryIo { path: dir.display().to_string(), error: e.to_string() };
-        std::fs::create_dir_all(dir).map_err(io)?;
-        let target = dir.join(format!("{}.{}", library.id, jq_library::EXTENSION));
+        let target = library_file(dir, library.id);
         // Other files with this id (copied in by hand) would compete with it.
         for entry in self.read().entries.iter() {
             if entry.source == Source::Installed
                 && entry.path != target
                 && entry.library.as_ref().is_ok_and(|other| other.id == library.id)
             {
-                std::fs::remove_file(&entry.path).map_err(io)?;
+                std::fs::remove_file(&entry.path).map_err(|e| folder_error(dir, &e))?;
             }
         }
-        jq_show::write_atomic(&target, &bytes).map_err(io)?;
-        self.reread();
+        self.write_file(library.id, &bytes)?;
         self.change_prefs(|prefs| prefs.disabled.retain(|id| *id != library.id));
         Ok(())
     }
@@ -396,16 +392,20 @@ impl Libraries {
         Ok(library)
     }
 
+    /// Writes the library `id` into the folder, which is made if it is missing, and reads the folder again.
+    fn write_file(&self, id: Uuid, bytes: &[u8]) -> Result<(), Error> {
+        let dir = self.dir.as_ref().ok_or(AppError::NoLibraryFolder)?;
+        std::fs::create_dir_all(dir)
+            .and_then(|()| jq_show::write_atomic(&library_file(dir, id), bytes))
+            .map_err(|e| folder_error(dir, &e))?;
+        self.reread();
+        Ok(())
+    }
+
     /// Writes one of the operator's own libraries into the folder as
     /// `<id>.jqlibrary` and reads the folder again.
     fn write_own(&self, library: &Library) -> Result<(), Error> {
-        let dir = self.dir.as_ref().ok_or(AppError::NoLibraryFolder)?;
-        let io =
-            |e: std::io::Error| AppError::LibraryIo { path: dir.display().to_string(), error: e.to_string() };
-        std::fs::create_dir_all(dir).map_err(io)?;
-        let target = dir.join(format!("{}.{}", library.id, jq_library::EXTENSION));
-        jq_show::write_atomic(&target, &library_json(library)).map_err(io)?;
-        self.reread();
+        self.write_file(library.id, &library_json(library))?;
         self.change_prefs(|prefs| {
             if !prefs.own.contains(&library.id) {
                 prefs.own.push(library.id);
@@ -557,6 +557,16 @@ fn read_prefs(path: &Path) -> Option<Prefs> {
         jq_show::keep_backup(path);
     }
     prefs
+}
+
+/// Where the library `id` is in the folder `dir`.
+fn library_file(dir: &Path, id: Uuid) -> PathBuf {
+    dir.join(format!("{id}.{}", jq_library::EXTENSION))
+}
+
+/// The folder `dir` of the libraries could not be written.
+fn folder_error(dir: &Path, error: &std::io::Error) -> AppError {
+    AppError::LibraryIo { path: dir.display().to_string(), error: error.to_string() }
 }
 
 fn file_error(path: &Path, error: LibraryError) -> Error {

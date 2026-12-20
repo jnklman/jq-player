@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 
 use jq_core::Action;
 use jq_core::SelectionMode;
-use jq_show::{Cue, CueId, CueKind, scene_start};
+use jq_show::{Cue, CueId, scene_start};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -46,10 +46,6 @@ pub fn selection_follows(mode: SelectionMode) -> bool {
 /// they move the selection alone, until the playhead moves again.
 pub fn keys_move_playhead(mode: SelectionMode) -> bool {
     mode == SelectionMode::Linked
-}
-
-fn is_scene(cue: &Cue) -> bool {
-    matches!(cue.kind, CueKind::Scene(_))
 }
 
 impl Selection {
@@ -203,33 +199,16 @@ impl Selection {
         let end = list
             .iter()
             .skip(at + 1)
-            .position(|cue| is_scene(cue.borrow()))
+            .position(|cue| cue.borrow().is_scene())
             .map_or(list.len(), |next| at + 1 + next);
         let ids: Vec<CueId> = list[at..end].iter().map(|cue| cue.borrow().id).collect();
         self.select_all(&ids);
     }
 }
 
-/// The cue with this number, for "Go to": written just so, else in upper or lower case; a scene marker only where no
-/// cue has it.
-pub fn numbered<C: Borrow<Cue>>(number: &str, list: &[C]) -> Option<CueId> {
-    let wanted = number.trim();
-    if wanted.is_empty() {
-        return None;
-    }
-    let find = |scene: bool, is: &dyn Fn(&str) -> bool| {
-        list.iter().map(Borrow::borrow).find(|cue| is_scene(cue) == scene && is(&cue.number))
-    };
-    let find = |scene: bool| {
-        find(scene, &|number| number == wanted)
-            .or_else(|| find(scene, &|number| jq_core::osc::same_number(number, wanted)))
-    };
-    find(false).or_else(|| find(true)).map(|cue| cue.id)
-}
-
 #[cfg(test)]
 mod tests {
-    use jq_show::{SceneCue, WaitCue};
+    use jq_show::{CueKind, SceneCue, WaitCue};
 
     use super::*;
 
@@ -324,15 +303,8 @@ mod tests {
     }
 
     #[test]
-    fn numbers_and_scenes() {
-        let mut list = vec![cue("1"), scene(), cue("2"), cue("a3"), scene()];
-        list[1].number = "2".into();
-        list[4].number = "4".into();
-        assert_eq!(numbered(" 2 ", &list), Some(list[2].id), "the cue, not the marker");
-        assert_eq!(numbered("A3", &list), Some(list[3].id));
-        assert_eq!(numbered("4", &list), Some(list[4].id));
-        assert_eq!(numbered("9", &list), None);
-        assert_eq!(numbered("", &list), None);
+    fn a_scene_is_selected_with_its_cues() {
+        let list = vec![cue("1"), scene(), cue("2"), cue("a3"), scene()];
         let mut selection = Selection::default();
         selection.select_scene(list[1].id, &list);
         assert_eq!(selection.ids(&list), [list[1].id, list[2].id, list[3].id]);

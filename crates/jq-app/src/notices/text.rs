@@ -25,6 +25,8 @@ pub fn notice_text(notice: &Notice) -> String {
         N::TooManyVoices => t!("notice.too_many_voices"),
         N::AlreadyRunning { cue } => t!("notice.already_running", cue = cue_name(cue)),
         N::Disarmed { cue } => t!("notice.disarmed", cue = cue_name(cue)),
+        N::CueGone => t!("notice.cue_gone"),
+        N::PageGone => t!("notice.page_gone"),
         N::LoadRefused { cue, why } => match why {
             jq_core::LoadRefusal::Running => t!("notice.load_refused_running", cue = cue_name(cue)),
             jq_core::LoadRefusal::NotInList => t!("notice.load_refused_not_in_list", cue = cue_name(cue)),

@@ -9,11 +9,6 @@ use crate::format::number;
 use crate::i18n::t;
 use crate::model::{CueInfo, Pass};
 
-/// A sound cue without a file yet.
-pub fn is_placeholder(cue: &Cue) -> bool {
-    matches!(&cue.kind, CueKind::Sound(sound) if sound.file.is_empty())
-}
-
 /// How a cue is named in texts: its number, else its title in quotes.
 pub fn cue_label(cue: &Cue) -> String {
     if !cue.number.is_empty() {
@@ -187,7 +182,7 @@ pub fn advance_points(cue: &Cue) -> Vec<AdvanceKind> {
 /// that (a new cue's "end", for one that is over as soon as it fires).
 pub fn shown_point(cue: &Cue) -> AdvanceAt {
     let at = cue.advance.at;
-    if advance_points(cue).contains(&AdvanceKind::of(at)) { at } else { effective_at(cue) }
+    if advance_points(cue).contains(&AdvanceKind::of(at)) { at } else { cue.effective_advance() }
 }
 
 /// A point of `kind`, keeping the seconds of `from` where both have some.
@@ -221,60 +216,6 @@ pub fn loop_cues(target: Option<&Cue>) -> Vec<&Cue> {
             vec![target]
         }
         _ => Vec::new(),
-    }
-}
-
-/// Cue types that are over as soon as they fire.
-fn instant(kind: &CueKind) -> bool {
-    matches!(
-        kind,
-        CueKind::Osc(_)
-            | CueKind::Midi(_)
-            | CueKind::ExitLoop(_)
-            | CueKind::GoTo(_)
-            | CueKind::StartStop(_)
-            | CueKind::Pause(_)
-            | CueKind::Position(_)
-            | CueKind::Stopwatch(_)
-    )
-}
-
-/// The advance point as the backend reads it for the cue's type (the runner's `effective_at`).
-pub fn effective_at(cue: &Cue) -> AdvanceAt {
-    let at = cue.advance.at;
-    let kind = &cue.kind;
-    match at {
-        AdvanceAt::Start | AdvanceAt::After { .. } => at,
-        AdvanceAt::AfterFadeIn => {
-            let fades = match kind {
-                CueKind::Sound(sound) => sound.fade_in > 0.0,
-                CueKind::Playlist(playlist) => playlist.fade_in > 0.0,
-                _ => false,
-            };
-            if fades { at } else { AdvanceAt::Start }
-        }
-        AdvanceAt::LoopExit { .. } => match kind {
-            CueKind::ExitLoop(_) => at,
-            _ if instant(kind) => AdvanceAt::Start,
-            _ => AdvanceAt::End,
-        },
-        AdvanceAt::AfterEnd { secs } if instant(kind) => AdvanceAt::After { secs },
-        _ if instant(kind) => AdvanceAt::Start,
-        AdvanceAt::BeforeFadeOut => match kind {
-            CueKind::Sound(sound) if sound.end_fade && sound.fade_out > 0.0 => at,
-            _ => AdvanceAt::End,
-        },
-        AdvanceAt::BeforeEnd { .. } => match kind {
-            CueKind::Sound(_)
-            | CueKind::Playlist(_)
-            | CueKind::Wait(_)
-            | CueKind::Volume(_)
-            | CueKind::Pan(_)
-            | CueKind::Rate(_)
-            | CueKind::Reset(_) => at,
-            _ => AdvanceAt::End,
-        },
-        AdvanceAt::End | AdvanceAt::AfterEnd { .. } => at,
     }
 }
 
@@ -353,21 +294,24 @@ mod tests {
     fn chain_labels_follow_the_type() {
         let mut wait = Cue::new(CueKind::Wait(WaitCue { duration: 1.0 }));
         wait.advance = Advance::new(AdvanceAt::After { secs: 2.54 });
-        assert_eq!(advance_badge(effective_at(&wait)).replace(',', "."), "+2.5 s");
+        assert_eq!(advance_badge(wait.effective_advance()).replace(',', "."), "+2.5 s");
         wait.advance = Advance::new(AdvanceAt::AfterFadeIn);
-        assert_eq!(effective_at(&wait), AdvanceAt::Start, "no fade-in");
+        assert_eq!(wait.effective_advance(), AdvanceAt::Start, "no fade-in");
         wait.advance = Advance::new(AdvanceAt::BeforeFadeOut);
-        assert_eq!(effective_at(&wait), AdvanceAt::End);
+        assert_eq!(wait.effective_advance(), AdvanceAt::End);
         let mut music = sound();
         music.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
-        assert_eq!(advance_badge(effective_at(&music)), format!("{}\n\u{2212}2 s", t!("advance.badge_end")));
+        assert_eq!(
+            advance_badge(music.effective_advance()),
+            format!("{}\n\u{2212}2 s", t!("advance.badge_end"))
+        );
         // The points at the fades, with the fades there and without.
         let badge = |at: AdvanceAt, fade_in: f64, end_fade: bool| {
             let mut faded = SoundCue::new("a.wav");
             (faded.fade_in, faded.fade_out, faded.end_fade) = (fade_in, 3.0, end_fade);
             let mut cue = Cue::new(CueKind::Sound(faded));
             cue.advance = Advance::new(at);
-            advance_badge(effective_at(&cue))
+            advance_badge(cue.effective_advance())
         };
         assert_eq!(badge(AdvanceAt::AfterFadeIn, 2.0, false), t!("advance.badge_fade_in"));
         assert_eq!(badge(AdvanceAt::AfterFadeIn, 0.0, false), t!("advance.badge_start"));
@@ -375,10 +319,10 @@ mod tests {
         assert_eq!(badge(AdvanceAt::BeforeFadeOut, 0.0, false), t!("advance.badge_end"));
         let after = AdvanceAt::AfterEnd { secs: 2.0 };
         music.advance = Advance::new(after);
-        assert!(advance_badge(effective_at(&music)).ends_with("\n+2 s"));
+        assert!(advance_badge(music.effective_advance()).ends_with("\n+2 s"));
         let mut midi = Cue::new(CueKind::Midi(jq_show::MidiCue { messages: Vec::new() }));
         midi.advance = Advance::new(after);
-        assert_eq!(effective_at(&midi), AdvanceAt::After { secs: 2.0 }, "over as it starts");
+        assert_eq!(midi.effective_advance(), AdvanceAt::After { secs: 2.0 }, "over as it starts");
     }
 
     /// Whatever is stored, the inspector's list has an entry for it.
@@ -411,7 +355,7 @@ mod tests {
         }
         let rate = &mut cues[3];
         rate.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.0 });
-        assert_eq!(effective_at(rate), rate.advance.at, "it takes its time, as a volume cue");
+        assert_eq!(rate.effective_advance(), rate.advance.at, "it takes its time, as a volume cue");
     }
 
     #[test]
@@ -476,7 +420,7 @@ mod tests {
         assert!(cue_label(&untitled).contains(&t!("cue.untitled")));
         untitled.number = "7".into();
         assert_eq!(cue_label(&untitled), "7");
-        assert!(!is_placeholder(&untitled));
-        assert!(is_placeholder(&Cue::new(CueKind::Sound(SoundCue::placeholder()))));
+        assert!(!untitled.is_placeholder());
+        assert!(Cue::new(CueKind::Sound(SoundCue::placeholder())).is_placeholder());
     }
 }

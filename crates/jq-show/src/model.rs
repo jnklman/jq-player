@@ -140,6 +140,29 @@ pub struct Show {
 /// Volume that is silence whatever the limits (the bottom of a fader).
 pub const SILENCE_DB: f64 = -120.0;
 
+/// `cues` with each group's cues after the group, depth first.
+pub fn with_inner<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Vec<&'a Cue> {
+    fn walk<'a>(cues: impl IntoIterator<Item = &'a Cue>, out: &mut Vec<&'a Cue>) {
+        for cue in cues {
+            out.push(cue);
+            if let CueKind::Group(group) = &cue.kind {
+                walk(&group.cues, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(cues, &mut out);
+    out
+}
+
+/// Whether all `cues` are armed, as toggling several makes them alike: disarmed if they are, otherwise armed. `None`
+/// without one that can be (scene markers cannot).
+pub fn all_armed<'a>(cues: impl IntoIterator<Item = &'a Cue>) -> Option<bool> {
+    let mut cues = cues.into_iter().filter(|cue| !cue.is_scene()).peekable();
+    cues.peek()?;
+    Some(cues.all(|cue| !cue.disarmed))
+}
+
 impl Cue {
     /// The volumes this cue and a group's cues set, by cue: a sound's or
     /// playlist's volume, a fade's target (without one it fades to silence).
@@ -367,17 +390,7 @@ impl Show {
 
     /// Every cue, the soundboard's (after the list's) and groups' cues included (each group before its cues).
     pub fn all(&self) -> Vec<&Cue> {
-        fn walk<'a>(cues: impl IntoIterator<Item = &'a Cue>, out: &mut Vec<&'a Cue>) {
-            for c in cues {
-                out.push(c);
-                if let CueKind::Group(g) = &c.kind {
-                    walk(&g.cues, out);
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(self.roots(), &mut out);
-        out
+        with_inner(self.roots())
     }
 
     /// Index in the top-level list (the playhead's list).
@@ -456,6 +469,19 @@ impl Show {
     pub fn fits_in<'a>(&self, group: Option<CueId>, cues: impl IntoIterator<Item = &'a Cue>) -> bool {
         let around = group.map_or(0, |group| self.groups_around(group) + 1);
         cues.into_iter().all(|cue| around + cue.group_levels() <= MAX_GROUP_DEPTH)
+    }
+
+    /// The cue in no group that `id` is or is in.
+    pub fn root_of(&self, id: CueId) -> CueId {
+        std::iter::successors(Some(id), |id| self.parent(*id).map(|group| group.id)).last().unwrap_or(id)
+    }
+
+    /// `ids` without the cues in a group among them, which go with it.
+    pub fn outermost(&self, mut ids: Vec<CueId>) -> Vec<CueId> {
+        let inside: HashSet<CueId> =
+            ids.iter().filter_map(|id| self.cue(*id)).flat_map(Cue::descendants).collect();
+        ids.retain(|id| !inside.contains(id));
+        ids
     }
 
     /// The group directly containing `id`.
@@ -901,6 +927,54 @@ impl Cue {
         matches!(self.kind, CueKind::Scene(_))
     }
 
+    /// It disarmed or armed; `None` where that changes nothing (a scene marker is never disarmed).
+    pub fn with_disarmed(&self, disarmed: bool) -> Option<Self> {
+        (!self.is_scene() && self.disarmed != disarmed).then(|| Self { disarmed, ..self.clone() })
+    }
+
+    /// A sound cue without a file yet ([`SoundCue::is_placeholder`]).
+    pub fn is_placeholder(&self) -> bool {
+        matches!(&self.kind, CueKind::Sound(sound) if sound.is_placeholder())
+    }
+
+    /// Whether it sounds itself or holds cues that can: a sound, playlist or group cue.
+    pub fn is_sounding(&self) -> bool {
+        matches!(self.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_))
+    }
+
+    /// What `advance.at` means for the cue's type: a point it does not have is read as the nearest one it has, so a
+    /// show edited by hand breaks no chain.
+    pub fn effective_advance(&self) -> AdvanceAt {
+        let at = self.advance.at;
+        let instant = self.kind.is_instant();
+        match (at, &self.kind) {
+            (AdvanceAt::Start | AdvanceAt::After { .. }, _) => at,
+            (AdvanceAt::AfterFadeIn, CueKind::Sound(SoundCue { fade_in, .. }))
+            | (AdvanceAt::AfterFadeIn, CueKind::Playlist(PlaylistCue { fade_in, .. }))
+                if *fade_in > 0.0 =>
+            {
+                at
+            }
+            (AdvanceAt::AfterFadeIn, _) => AdvanceAt::Start,
+            (AdvanceAt::LoopExit { .. }, CueKind::ExitLoop(_)) => at,
+            (AdvanceAt::AfterEnd { secs }, _) if instant => AdvanceAt::After { secs },
+            (AdvanceAt::AfterEnd { .. }, _) => at,
+            _ if instant => AdvanceAt::Start,
+            (AdvanceAt::BeforeFadeOut, CueKind::Sound(s)) if s.end_fade && s.fade_out > 0.0 => at,
+            (
+                AdvanceAt::BeforeEnd { .. },
+                CueKind::Sound(_)
+                | CueKind::Playlist(_)
+                | CueKind::Wait(_)
+                | CueKind::Volume(_)
+                | CueKind::Pan(_)
+                | CueKind::Rate(_)
+                | CueKind::Reset(_),
+            ) => at,
+            _ => AdvanceAt::End,
+        }
+    }
+
     /// Whether the playhead can stand on it: neither a scene marker nor disarmed.
     pub fn is_playable(&self) -> bool {
         !self.is_scene() && !self.disarmed
@@ -1192,6 +1266,26 @@ impl CueKind {
         }
     }
 
+    /// Whether it acts on other cues or goes to one.
+    pub fn has_targets(&self) -> bool {
+        matches!(self, CueKind::GoTo(_)) || self.targets().is_some()
+    }
+
+    /// Whether a cue of this type is over as soon as it fires.
+    fn is_instant(&self) -> bool {
+        matches!(
+            self,
+            CueKind::Osc(_)
+                | CueKind::Midi(_)
+                | CueKind::ExitLoop(_)
+                | CueKind::GoTo(_)
+                | CueKind::StartStop(_)
+                | CueKind::Pause(_)
+                | CueKind::Position(_)
+                | CueKind::Stopwatch(_)
+        )
+    }
+
     pub fn targets_mut(&mut self) -> Option<&mut Targets> {
         match self {
             CueKind::Volume(c) => Some(&mut c.targets),
@@ -1337,6 +1431,18 @@ pub enum ControlKind {
     ExitLoop,
     Reset,
     Stopwatch,
+}
+
+impl ControlKind {
+    /// Whether a control cue of this type can act on `cue`: start/stop and pause on any but a scene marker, loop exits
+    /// on sound cues and groups, the others on sound, playlist and group cues.
+    pub fn can_act_on(self, cue: &Cue) -> bool {
+        match self {
+            Self::StartStop | Self::Pause => !cue.is_scene(),
+            Self::ExitLoop => matches!(cue.kind, CueKind::Sound(_) | CueKind::Group(_)),
+            _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2418,6 +2524,49 @@ mod tests {
 
     fn group(mode: GroupMode, cues: Vec<Cue>) -> Cue {
         Cue::new(CueKind::Group(GroupCue { mode, cues }))
+    }
+
+    #[test]
+    fn cues_in_a_group_go_with_it() {
+        let inner = wait();
+        let deep = group(GroupMode::All, vec![inner.clone()]);
+        let outer = group(GroupMode::All, vec![deep.clone()]);
+        let other = wait();
+        let show = Show { cues: vec![outer.clone(), other.clone()], ..Show::default() };
+        assert_eq!(show.root_of(inner.id), outer.id);
+        assert_eq!(show.root_of(other.id), other.id);
+        assert_eq!(show.outermost(vec![other.id, inner.id, deep.id]), [other.id, deep.id]);
+        let all: Vec<CueId> = with_inner(&show.cues).iter().map(|cue| cue.id).collect();
+        assert_eq!(all, [outer.id, deep.id, inner.id, other.id]);
+    }
+
+    #[test]
+    fn arming_several_makes_them_alike() {
+        let (armed, marker) = (wait(), Cue::new(CueKind::Scene(SceneCue {})));
+        let disarmed = armed.with_disarmed(true).unwrap();
+        assert_eq!(all_armed([&armed, &marker]), Some(true));
+        assert_eq!(all_armed([&armed, &disarmed]), Some(false));
+        assert_eq!(all_armed([&marker]), None, "a scene marker is never disarmed");
+        assert!(marker.with_disarmed(true).is_none() && disarmed.with_disarmed(true).is_none());
+    }
+
+    #[test]
+    fn a_point_the_type_does_not_have_is_read_as_the_nearest() {
+        let at = |mut cue: Cue, at: AdvanceAt| {
+            cue.advance.at = at;
+            cue.effective_advance()
+        };
+        let fading = |fade_out: f64| {
+            let sound = SoundCue { fade_out, end_fade: true, ..SoundCue::new("a.wav") };
+            Cue::new(CueKind::Sound(sound))
+        };
+        assert_eq!(at(fading(2.0), AdvanceAt::BeforeFadeOut), AdvanceAt::BeforeFadeOut);
+        assert_eq!(at(fading(0.0), AdvanceAt::BeforeFadeOut), AdvanceAt::End);
+        assert_eq!(at(wait(), AdvanceAt::AfterFadeIn), AdvanceAt::Start);
+        assert_eq!(at(wait(), AdvanceAt::LoopExit { of: None }), AdvanceAt::End);
+        let pause = Cue::new(CueKind::control(ControlKind::Pause, Targets::Cues(Vec::new())));
+        assert_eq!(at(pause.clone(), AdvanceAt::End), AdvanceAt::Start);
+        assert_eq!(at(pause, AdvanceAt::AfterEnd { secs: 2.0 }), AdvanceAt::After { secs: 2.0 });
     }
 
     fn volume_of(show: &Show, id: CueId) -> f64 {

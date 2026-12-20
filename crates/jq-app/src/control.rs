@@ -14,22 +14,6 @@ use crate::model::ShowModel;
 use crate::theme::color;
 use crate::widgets::Choice;
 
-/// Whether the cue is a control cue: it acts on other cues or a stopwatch.
-pub fn is_control(cue: &Cue) -> bool {
-    matches!(
-        cue.kind,
-        CueKind::StartStop(_)
-            | CueKind::Pause(_)
-            | CueKind::Volume(_)
-            | CueKind::Pan(_)
-            | CueKind::Rate(_)
-            | CueKind::Position(_)
-            | CueKind::ExitLoop(_)
-            | CueKind::Reset(_)
-            | CueKind::Stopwatch(_)
-    )
-}
-
 /// The short type name of the list's type column.
 pub fn type_label(cue: &Cue) -> String {
     match &cue.kind {
@@ -81,62 +65,6 @@ pub fn control_label(kind: ControlKind) -> String {
         ControlKind::ExitLoop => t!("control.exit_loop"),
         ControlKind::Reset => t!("control.reset"),
         ControlKind::Stopwatch => t!("control.stopwatch"),
-    }
-}
-
-/// The control type of a control cue (its `type`), `None` for another cue.
-pub fn control_kind(kind: &CueKind) -> Option<ControlKind> {
-    Some(match kind {
-        CueKind::StartStop(_) => ControlKind::StartStop,
-        CueKind::Pause(_) => ControlKind::Pause,
-        CueKind::Volume(_) => ControlKind::Volume,
-        CueKind::Pan(_) => ControlKind::Pan,
-        CueKind::Rate(_) => ControlKind::Rate,
-        CueKind::Position(_) => ControlKind::Position,
-        CueKind::ExitLoop(_) => ControlKind::ExitLoop,
-        CueKind::Reset(_) => ControlKind::Reset,
-        CueKind::Stopwatch(_) => ControlKind::Stopwatch,
-        _ => return None,
-    })
-}
-
-/// What a control cue acts on (its `targets`); `None` for a stopwatch cue and other cues.
-pub fn targets_of(kind: &CueKind) -> Option<&Targets> {
-    match kind {
-        CueKind::StartStop(control) => Some(&control.targets),
-        CueKind::Pause(control) => Some(&control.targets),
-        CueKind::Volume(control) => Some(&control.targets),
-        CueKind::Pan(control) => Some(&control.targets),
-        CueKind::Rate(control) => Some(&control.targets),
-        CueKind::Position(control) => Some(&control.targets),
-        CueKind::ExitLoop(control) => Some(&control.targets),
-        CueKind::Reset(control) => Some(&control.targets),
-        _ => None,
-    }
-}
-
-/// [`targets_of`] to change.
-pub fn targets_mut(kind: &mut CueKind) -> Option<&mut Targets> {
-    match kind {
-        CueKind::StartStop(control) => Some(&mut control.targets),
-        CueKind::Pause(control) => Some(&mut control.targets),
-        CueKind::Volume(control) => Some(&mut control.targets),
-        CueKind::Pan(control) => Some(&mut control.targets),
-        CueKind::Rate(control) => Some(&mut control.targets),
-        CueKind::Position(control) => Some(&mut control.targets),
-        CueKind::ExitLoop(control) => Some(&mut control.targets),
-        CueKind::Reset(control) => Some(&mut control.targets),
-        _ => None,
-    }
-}
-
-/// Whether a control cue of `kind` can act on `cue`: start/stop and pause on any cue, loop exits on
-/// sound cues and groups, the others on sound, playlist and group cues.
-pub fn targetable(kind: ControlKind, cue: &Cue) -> bool {
-    match kind {
-        ControlKind::StartStop | ControlKind::Pause => true,
-        ControlKind::ExitLoop => matches!(cue.kind, CueKind::Sound(_) | CueKind::Group(_)),
-        _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
     }
 }
 
@@ -516,9 +444,9 @@ mod tests {
     #[test]
     fn names_and_colours() {
         let fade = fade(serde_json::json!("previous"));
-        assert!(is_control(&fade));
+        assert!(fade.kind.control_kind().is_some());
         assert_eq!(type_color(&fade.kind), color::FADE);
-        assert!(!is_control(&sound("1", "Music")));
+        assert!(sound("1", "Music").kind.control_kind().is_none());
         assert!(!type_label(&fade).contains('.'));
     }
 

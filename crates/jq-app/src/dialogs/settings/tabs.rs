@@ -17,7 +17,7 @@ use super::ports::PortFields;
 use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
-use crate::audio_setup::{AudioSetup, MIN_CHANNELS, typed_channels};
+use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, typed_channels};
 use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
@@ -480,7 +480,7 @@ fn device_tab(
             label,
             |this, host, cx| {
                 AudioSetup::set_host(&mut this.draft, &host);
-                this.load(cx);
+                this.load_devices(cx);
             },
             cx,
         )
@@ -506,7 +506,7 @@ fn device_tab(
             .flex_none()
             .rounded(radius::MD)
             .with_tip(Tip::new(t!("device.reload_tip")))
-            .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx)))
             .child(icon(crate::assets::Icon::ArrowClockwise, px(16.0)));
         div()
             .flex()

@@ -1,13 +1,18 @@
 //! The show's stopwatches as the header, the stopwatches panel and the stopwatches dialog show them, and how a new one
 //! is named. They run in the backend; the UI only shows their times and sends start, stop, restart and reset.
 
+use gpui_kit::prelude::*;
+use gpui_kit::{App, ClickEvent, Entity, Window, px};
 use jq_backend::backend::Request;
 use jq_show::StopwatchAction;
 
+use crate::assets::Icon;
 use crate::format::{countdown, watch_time};
 use crate::i18n::t;
 use crate::model::{RunState, View};
 use crate::store::Store;
+use crate::theme::space;
+use crate::widgets::{Button, ghost, icon, outline, outline_content};
 
 /// Longest countdown, as the backend allows (100 h).
 pub const MAX_COUNTDOWN: f64 = 360_000.0;
@@ -52,8 +57,42 @@ pub fn watches(view: &View, state: &RunState) -> Vec<Watch> {
 }
 
 /// Starts, stops, restarts or resets a stopwatch, fire and forget.
-pub fn act(store: &Store, id: &str, action: StopwatchAction) {
+fn act(store: &Store, id: &str, action: StopwatchAction) {
     store.post(Request::Stopwatch(id.to_owned(), action));
+}
+
+/// The buttons of the stopwatch `id`, as the panel and the header's popover show them: Start or Stop, Restart and Reset.
+/// `key` tells them from those of other stopwatches in the same view.
+pub fn watch_buttons(key: usize, id: &str, running: bool, store: &Entity<Store>) -> [Button; 3] {
+    let send = |action: StopwatchAction| {
+        let (store, id) = (store.clone(), id.to_owned());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| act(store.read(cx), &id, action)
+    };
+    let (action, glyph, label) = if running {
+        (StopwatchAction::Stop, Icon::PauseFill, t!("stopwatch_action.stop"))
+    } else {
+        (StopwatchAction::Start, Icon::PlayFill, t!("stopwatch_action.start"))
+    };
+    [
+        outline(("watch-toggle", key), true)
+            .accessibility_label(label.clone())
+            .on_click(send(action))
+            .child(outline_content().child(icon(glyph, px(14.0))).child(label)),
+        outline(("watch-restart", key), true)
+            .accessibility_label(t!("stopwatches.restart"))
+            .on_click(send(StopwatchAction::Restart))
+            .child(outline_content().child(t!("stopwatches.restart"))),
+        ghost(("watch-reset", key), true)
+            .accessibility_label(t!("common.reset"))
+            .min_h(space(8.0))
+            .px(space(3.0))
+            .on_click(send(StopwatchAction::Reset))
+            .child(
+                outline_content()
+                    .child(icon(Icon::ArrowCounterClockwise, px(14.0)))
+                    .child(t!("common.reset")),
+            ),
+    ]
 }
 
 /// The name of a stopwatch added to those named `taken`: "Show", "Break", "Act", the first not taken; else "Stopwatch

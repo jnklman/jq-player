@@ -12,6 +12,42 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Changed
+
+- Keys and MIDI controls for the selected cue act on all selected cues, as OSC and the command line did: pause, stop,
+  fade, jumps, volume, pan and rate steps and so on. Preview and "Playhead to selected cue" take the first one.
+- Several cues can be selected in show mode too: Ctrl- and Shift-click, Shift with the arrow keys, Ctrl+A. The context
+  menu then flags all of them.
+- `/cue/selected/start` and `restart` also start selected cues inside groups and that of a selected soundboard button, as
+  the key does; so do `selected start` and `selected restart` on the command line for cues inside groups.
+- Toggling the pause of several cues (key, MIDI, OSC, command line) pauses them all if any of them plays, otherwise it
+  resumes them all.
+- "Duplicate" copies all selected cues, not just one.
+- A group selected together with cues inside it counts as the group, e.g. when arming, flagging, grouping or pasting.
+- With selection and playhead linked, the Down key goes past the last cue to the end of the list, as "Playhead forward"
+  does.
+- "Reset show" in the app menu is now called "Discard changes", as only this reset undoes unsaved changes.
+- OSC, MSC LOAD and the command line can put the playhead on a cue inside a group: it goes to the group, as with "Go to".
+- MSC STOP, RESUME and RESET also find cues inside groups.
+- `/go "12"` (the number as a string) takes patterns, `selected`, `playhead` and `running`, as `/go/12` does.
+- Cue numbers in "Go to", OSC and MSC never mean a scene. If a cue of the main list and one inside a group have the same
+  number, the one of the main list is meant.
+- A soundboard button whose cue or page was deleted says so when it is pressed, whether by click, key, MIDI, OSC or on a
+  remote device.
+- OSC arguments are read alike in the inspector and on the text port: `0,5` and `1e3` are numbers, and `\"` in quotes is a
+  quote.
+- The warning that a hotkey is reserved goes by the keyboard layout in use.
+
+### Fixed
+
+- Jump back, forward and to the end did nothing on a group; they now jump in the cues inside it.
+- A MIDI control assigned to several soundboard pages opened the last of them; it now opens the first, as a hotkey does.
+- A cue that plays while held stops when the MIDI control or OSC button is released, even if its trigger or settings were
+  changed meanwhile.
+- The key for "Load at a time" opened the dialog for cues that can't be loaded (those inside groups or on the
+  soundboard); it now does nothing there, like the menu entry.
+- Start, stop and pause cues no longer offer scenes as targets.
+
 ## 0.9.0 – 2026-12-20
 
 ### Added

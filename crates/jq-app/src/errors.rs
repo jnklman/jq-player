@@ -375,13 +375,7 @@ fn param_problem_text(problem: &ParamProblem) -> String {
         ParamProblem::Pattern => t!("library_error.problem.pattern"),
         ParamProblem::Choices => t!("library_error.problem.choices"),
         ParamProblem::WrongType => t!("library_error.problem.wrong_type"),
-        ParamProblem::OutOfRange { min, max } => {
-            t!("library.param.range", min = number(*min, None), max = number(*max, None))
-        }
-        ParamProblem::Required => t!("library.param.required"),
-        ParamProblem::TooLong { max } => t!("library.param.too_long", max = max),
-        ParamProblem::NoMatch => t!("library.param.pattern"),
-        ParamProblem::NotAChoice => t!("library.param.choice"),
+        value => crate::library::problem_text(value),
     }
 }
 

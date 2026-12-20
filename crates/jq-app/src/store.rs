@@ -13,6 +13,8 @@ use jq_backend::recent::{RecentShow, RecentShows};
 use jq_backend::remote::{Registry, RemoteStatus};
 use jq_backend::session::EditOp;
 use jq_backend::writer::Writer;
+use jq_core::keys::ControlAction;
+use jq_core::osc::cue_numbered;
 use jq_core::{Action, NewShowOptions, Notice, SelectionMode};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -30,7 +32,7 @@ use crate::layout::{self, Layout, Mode};
 use crate::model::{ListRow, RunState, ShowModel};
 use crate::notices::Shelf;
 use crate::panels::commands::Entry;
-use crate::selection::{Move, Selection, keys_move_playhead, numbered, selection_follows};
+use crate::selection::{Move, Selection, keys_move_playhead, selection_follows};
 use crate::shows::Leaving;
 
 /// Wait after the last resize before storing the layout.
@@ -94,8 +96,8 @@ pub struct Store {
     recent: Option<std::sync::Arc<RecentShows>>,
     /// The libraries as last listed, kept current by their changes.
     pub library_view: Option<LibrariesView>,
-    /// The run of quick steps the step keys last made on a cue in edit mode, the cue and when ([`Store::act_on_cue`]).
-    nudges: Option<(u64, CueId, Instant)>,
+    /// The run of quick steps the step keys last made in edit mode, the cues and when ([`Store::act_on_selected`]).
+    nudges: Option<(u64, Vec<CueId>, Instant)>,
     /// The last press of the flag key ([`crate::commands::press_flag`]).
     pub flag_press: Option<FlagPress>,
     /// The cues whose flags' note is to be asked for, taken by the dialog ([`DialogKind::FlagNote`]).
@@ -302,16 +304,10 @@ impl Store {
     /// [`Store::selected`] without the cues inside a selected group, which go with it (copying, deleting).
     pub fn selected_outer(&self) -> Vec<CueId> {
         let selected = self.selected();
-        let Some(show) = self.show.as_ref() else {
-            return selected;
-        };
-        let inner: HashSet<CueId> = selected
-            .iter()
-            .filter_map(|&id| show.cue(id))
-            .filter(|cue| matches!(cue.kind, CueKind::Group(_)))
-            .flat_map(jq_show::Cue::descendants)
-            .collect();
-        selected.into_iter().filter(|id| !inner.contains(id)).collect()
+        match self.show.as_ref() {
+            Some(show) => show.view.show.outermost(selected),
+            None => selected,
+        }
     }
 
     /// The cue list's rows: the main list with the cues of the open groups under them.
@@ -408,12 +404,6 @@ impl Store {
         }
     }
 
-    /// Moves the playhead to the cue `id`, or for a cue inside a group to the cue of the main list that holds it.
-    pub fn set_playhead(&self, id: CueId) {
-        let top = self.show.as_ref().and_then(|show| show.top_of(id)).unwrap_or(id);
-        self.act(Action::SetPlayhead(top));
-    }
-
     /// What selecting does to the playhead: nothing for a cue inside a group or a disarmed one, where the playhead
     /// never stands (its group, or the next cue, would take the selection back, were it to follow the playhead).
     fn playhead_at(&self, action: Option<Action>) -> Option<Action> {
@@ -489,6 +479,12 @@ impl Store {
         self.board = None;
         let mode = self.selection_mode();
         let following = !extend && keys_move_playhead(mode);
+        let past_end = following && matches!(to, Move::By(by) if by > 0) && self.at_the_end();
+        if past_end {
+            // As "Playhead to next cue"; the selection follows it.
+            self.act(Action::PlayheadNext);
+            return;
+        }
         if following
             && let Move::By(by) = to
             && let Some((id, main)) = self.step_through_groups(by)
@@ -522,6 +518,26 @@ impl Store {
         cx.notify();
     }
 
+    /// Whether Down, moving the playhead, goes past the end of the list: the playhead stands there already, or on the
+    /// last cue it can stand on, and nothing it would go to comes after the selected cue.
+    fn at_the_end(&self) -> bool {
+        let Some(show) = self.show.as_ref() else {
+            return false;
+        };
+        let Some(playhead) = self.state.playhead else {
+            return self.selection.selected.is_none();
+        };
+        let last = show.cues().iter().rfind(|cue| cue.is_playable()).map(|cue| cue.id);
+        let from = self.selection.selected.unwrap_or(playhead);
+        if last != Some(playhead) || show.top_of(from) != last {
+            return false;
+        }
+        // Within an open group there may be more rows to go to.
+        let rows = self.shown_cues();
+        let after = rows.iter().skip_while(|cue| cue.id != from).skip(1);
+        !after.into_iter().any(|cue| show.position(cue.id).is_none())
+    }
+
     /// Up and Down while selection and playhead are linked and a group shows its cues: the step through the rows as
     /// shown (over scene markers), from the selected cue, and whether it lands in the main list. `None` with no group
     /// open, or nothing selected among the rows: the keys then move the playhead through the main list.
@@ -548,13 +564,13 @@ impl Store {
     }
 
     /// The "Go to" field: moves the playhead to the cue with the number, whatever the selection mode (for a cue inside a
-    /// group to the group, from a scene marker or a disarmed cue on to the next cue). The selection goes along only
+    /// group to the group, from a disarmed cue on to the next cue). The selection goes along only
     /// where it follows the playhead. Whether there is such a cue.
     pub fn goto_cue(&mut self, number: &str, cx: &mut Context<Self>) -> bool {
         let Some(show) = self.show.as_ref() else {
             return false;
         };
-        let Some(id) = numbered(number, &show.tree()) else {
+        let Some(id) = cue_numbered(&show.view.show, number).map(|cue| cue.id) else {
             return false;
         };
         let top = show.top_of(id).unwrap_or(id);
@@ -914,37 +930,50 @@ impl Store {
         let _ = self.backend.send(Request::Control(control));
     }
 
-    /// An action of the keys or of MIDI on the selected cue. In edit mode the step actions change the cue itself (its
-    /// level, pan or rate by the steps of the settings, saved with the show): quick steps on one cue are one undo
-    /// step. In show mode, and any other action, it is sent to be done (the playhead goes to the group a cue is in).
-    pub fn act_on_cue(&mut self, action: Action, cx: &mut Context<Self>) {
-        if let Action::SetPlayhead(id) = action {
-            return self.set_playhead(id);
-        }
-        let Some(show) = self.show.as_ref().filter(|show| show.mode() == Mode::Edit) else {
-            return self.act(action);
+    /// An action of the keys or of MIDI on the selected cues. In edit mode the step actions change the cues themselves
+    /// (their level, pan or rate by the steps of the settings, saved with the show): quick steps on the same cues are one
+    /// undo step. In show mode, and any other action, it is sent to be done.
+    pub fn act_on_selected(&mut self, action: ControlAction, cx: &mut Context<Self>) {
+        let cues = self.target_cues();
+        let Some(show) = self.show.as_ref().filter(|_| !cues.is_empty()) else {
+            return;
         };
         let settings = &show.view.settings;
         let (volume, pan, rate) =
             (settings.volume_step.abs(), settings.pan_step.abs(), settings.rate_step.abs());
-        let (cue, volume_db, pan, rate) = match action {
-            Action::VolumeUp(cue) => (cue, volume, 0.0, 0.0),
-            Action::VolumeDown(cue) => (cue, -volume, 0.0, 0.0),
-            Action::PanRight(cue) => (cue, 0.0, pan, 0.0),
-            Action::PanLeft(cue) => (cue, 0.0, -pan, 0.0),
-            Action::RateUp(cue) => (cue, 0.0, 0.0, rate),
-            Action::RateDown(cue) => (cue, 0.0, 0.0, -rate),
-            _ => return self.act(action),
+        let step = match action {
+            ControlAction::VolumeUp => (volume, 0.0, 0.0),
+            ControlAction::VolumeDown => (-volume, 0.0, 0.0),
+            ControlAction::PanRight => (0.0, pan, 0.0),
+            ControlAction::PanLeft => (0.0, -pan, 0.0),
+            ControlAction::RateUp => (0.0, 0.0, rate),
+            ControlAction::RateDown => (0.0, 0.0, -rate),
+            _ => return self.act_all(action.on_cues(&cues)),
         };
+        if show.mode() != Mode::Edit {
+            return self.act_all(action.on_cues(&cues));
+        }
+        let (volume_db, pan, rate) = step;
         let now = Instant::now();
-        let run = match self.nudges {
-            Some((run, on, last)) if on == cue && now.saturating_duration_since(last) <= NUDGE_RUN_GAP => run,
+        let run = match &self.nudges {
+            Some((run, on, last)) if *on == cues && now.saturating_duration_since(*last) <= NUDGE_RUN_GAP => {
+                *run
+            }
             _ => crate::widgets::new_step_run(cx),
         };
-        self.nudges = Some((run, cue, now));
+        self.nudges = Some((run, cues.clone(), now));
         let before = crate::widgets::set_step_run(Some(run), cx);
-        self.edit(EditOp::Nudge { cue, volume_db, pan, rate }, |_, _| {}, cx);
+        self.edit(EditOp::Nudge { cues, volume_db, pan, rate }, |_, _| {}, cx);
         crate::widgets::set_step_run(before, cx);
+    }
+
+    /// Several actions that belong together, fire and forget as [`Self::act`].
+    fn act_all(&self, actions: Vec<Action>) {
+        match actions[..] {
+            [] => {}
+            [one] => self.act(one),
+            _ => self.post(Request::Actions(actions)),
+        }
     }
 
     /// A request that has no answer (a stopwatch's action), fire and forget.
@@ -1009,11 +1038,9 @@ impl Store {
             // If the start screen has not asked yet.
             self.startup_offer.get_or_insert(offer);
         }
-        // A MIDI control's action on the selected cue, after the state above has moved a following selection.
+        // A MIDI control's action on the selected cues, after the state above has moved a following selection.
         for control in inbox.controls {
-            if let Some(action) = control.action(self.target_cue()) {
-                self.act_on_cue(action, cx);
-            }
+            self.act_on_selected(control, cx);
         }
         // An OSC message about the selected cues goes back with them.
         for message in inbox.osc {
@@ -1064,6 +1091,64 @@ mod tests {
             })
             .collect();
         assert_eq!(acted, [Action::FadeCue(id)], "nothing without a selected cue");
+    }
+
+    /// With several cues selected a key or MIDI control acts on them all, of a group and a cue in it on the group; the
+    /// steps of edit mode change them in one edit.
+    #[gpui_kit::test]
+    fn actions_take_every_selected_cue(cx: &mut TestAppContext) {
+        let wait = || Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+        let inner = wait();
+        let group = jq_show::GroupCue { cues: vec![inner.clone()], ..Default::default() };
+        let cues = vec![Cue::new(CueKind::Group(group)), wait(), wait()];
+        let [group, _, last] = [cues[0].id, cues[1].id, cues[2].id];
+        let model = ShowModel::new(View { show: Show { cues, ..Show::default() }, ..View::default() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(model)));
+        store.update(cx, |store, cx| {
+            store.select_all(&[last, inner.id, group], cx);
+            store.act_on_selected(ControlAction::FadeCue, cx);
+            store.act_on_selected(ControlAction::Preview, cx);
+            store.act_on_selected(ControlAction::VolumeUp, cx);
+        });
+        let sent: Vec<Request> = rx.try_iter().collect();
+        assert!(matches!(&sent[0], Request::Actions(all) if *all == [group, last].map(Action::FadeCue)));
+        assert!(matches!(sent[1], Request::Action(Action::Preview(id)) if id == group), "one at a time");
+        let Request::EditInRun(op, ..) = &sent[2] else { panic!("an edit") };
+        assert!(matches!(&**op, EditOp::Nudge { cues, .. } if *cues == [group, last]));
+    }
+
+    /// With selection and playhead linked, Down goes past the last cue, as "Playhead forward" does, and stays there.
+    #[gpui_kit::test]
+    fn down_goes_past_the_last_cue(cx: &mut TestAppContext) {
+        let wait = || Cue::new(CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+        let (first, inner) = (wait(), wait());
+        let group = jq_show::GroupCue { cues: vec![inner.clone()], ..Default::default() };
+        let last = Cue::new(CueKind::Group(group));
+        let off = Cue { disarmed: true, ..wait() };
+        let (a, b) = (first.id, last.id);
+        let mut view =
+            View { show: Show { cues: vec![first, last, off], ..Show::default() }, ..View::default() };
+        view.settings.selection_mode = SelectionMode::Linked;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        let mut down = |selected: Option<CueId>, playhead: Option<CueId>, open: bool| {
+            store.update(cx, |store, cx| {
+                store.set_open(b, open, cx);
+                store.state.playhead = playhead;
+                store.selection.select(selected, SelectionMode::Separate, None);
+                store.move_selection(Move::By(1), false, cx);
+            });
+            let actions = rx.try_iter().filter_map(|request| match request {
+                Request::Action(action) => Some(action),
+                _ => None,
+            });
+            actions.collect::<Vec<_>>()
+        };
+        assert_eq!(down(Some(a), Some(a), false), [Action::SetPlayhead(b)]);
+        assert_eq!(down(Some(b), Some(b), false), [Action::PlayheadNext], "only a disarmed cue after it");
+        assert_eq!(down(None, None, false), [Action::PlayheadNext], "there already: not back to the top");
+        assert_eq!(down(Some(b), Some(b), true), [], "into the open group");
     }
 
     /// An OSC message about the selected cues goes back to the show thread with all of them.

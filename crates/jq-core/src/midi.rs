@@ -4,14 +4,14 @@
 //! (`jq-midi`).
 
 use jq_i18n::{Detail, MidiValue};
-use jq_show::{MidiMessage, MscCommand, Show, Triggered};
+use jq_show::{Cue, MidiMessage, MscCommand, Show};
 use serde::{Deserialize, Serialize};
 
 pub use jq_show::MidiTrigger;
 
 use crate::keys::ControlAction;
 use crate::notice::CueName;
-use crate::osc::same_number;
+use crate::osc::{cue_numbered, numbered};
 use crate::runner::Action;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,42 +70,32 @@ pub fn bound(bindings: &[MidiBinding], trigger: MidiTrigger) -> Option<ControlAc
     bindings.iter().find(|b| b.trigger == trigger).map(|b| b.action)
 }
 
-/// The action on the selected cue `event` presses, which the UI carries out
+/// The action on the selected cues `event` presses, which the UI carries out
 /// (only it knows the selection); [`actions`] leaves it out.
 pub fn on_selected_cue(bindings: &[MidiBinding], event: MidiEvent) -> Option<ControlAction> {
     bound(bindings, event.trigger).filter(|action| event.pressed && action.on_selected_cue())
 }
 
 /// What a MIDI event does: a globally bound control only its action (when
-/// pressed; one on the selected cue is the UI's, see [`on_selected_cue`]), any other presses the buttons and starts the cues with that
-/// trigger and opens the soundboard page that has it; releasing it fires the
-/// release trigger of the cues that have one. The actions of buttons come
-/// first: a control that fades everything out and starts a cue leaves that
-/// cue playing.
+/// pressed; one on the selected cues is the UI's, see [`on_selected_cue`]), any other presses the buttons and starts the
+/// cues with that trigger and opens the first soundboard page that has it.
+/// Releasing it does nothing here: who sends the actions lets go of the cues
+/// they started ([`Action::ReleaseCue`]). The actions of buttons come first: a
+/// control that fades everything out and starts a cue leaves that cue playing.
 pub fn actions(show: &Show, bindings: &[MidiBinding], event: MidiEvent) -> Vec<Action> {
-    if let Some(action) = bound(bindings, event.trigger) {
-        return if event.pressed { action.action(None).into_iter().collect() } else { Vec::new() };
+    if !event.pressed {
+        return Vec::new();
     }
-    let triggers = || show.triggers().filter(|trigger| trigger.midi == Some(event.trigger));
-    let buttons = triggers().filter_map(|trigger| match trigger.does {
-        Triggered::Action(button) if event.pressed => Some(button.action.into()),
-        _ => None,
-    });
-    let mut started = std::collections::HashSet::new();
-    let cues = triggers()
-        .filter_map(|trigger| trigger.cue())
-        // A cue with the trigger and a button that starts it: once.
-        .filter(|cue| started.insert(cue.id))
-        .filter_map(|cue| match event.pressed {
-            true => Some(Action::StartCue(cue.id)),
-            false => cue.release_trigger.then_some(Action::ReleaseCue(cue.id)),
-        });
-    let pages = show
-        .soundboard
-        .iter()
-        .filter(|page| event.pressed && page.midi_trigger == Some(event.trigger))
-        .map(|page| Action::OpenPage(page.id));
-    buttons.chain(cues).chain(pages).collect()
+    if let Some(action) = bound(bindings, event.trigger) {
+        return action.action(None).into_iter().collect();
+    }
+    let (buttons, cues) = show.triggered(|trigger| trigger.midi == Some(event.trigger));
+    let buttons = buttons.into_iter().map(|button| button.action.into());
+    let page = show.soundboard.iter().find(|page| page.midi_trigger == Some(event.trigger));
+    buttons
+        .chain(cues.into_iter().map(Action::StartCue))
+        .chain(page.map(|page| Action::OpenPage(page.id)))
+        .collect()
 }
 
 /// Binds `trigger` to `action`, replacing the action's previous binding and
@@ -173,18 +163,17 @@ pub fn msc(message: &[u8], device: u8) -> Option<MscIn> {
 /// playhead: LOAD puts it on a cue (which the standard requires, so without one
 /// nothing happens), STANDBY_+ and _- move it by a cue, SEQUENCE_+ and _- by a
 /// scene. RESET is [`Action::ResetShow`]; with a number (not in the standard,
-/// but QLab's) it stops that cue. An unknown number is an error.
+/// but QLab's) it stops that cue. A GO finds the cue in the main list; LOAD
+/// finds it inside groups too and takes the group in the list, and so do STOP,
+/// RESUME and RESET, which take the cue itself. An unknown number is an error.
 pub fn msc_actions(show: &Show, command: &MscIn) -> Result<Vec<Action>, Detail> {
-    let find = |number: &str| {
-        let exact = show.cues.iter().find(|c| c.number.trim() == number);
-        exact
-            .or_else(|| show.cues.iter().find(|c| same_number(c.number.trim(), number)))
-            .map(|c| c.id)
-            .ok_or_else(|| Detail::MidiMscNoCue { number: number.to_owned() })
+    let known = |cue: Option<&Cue>, number: &str| {
+        cue.map(|cue| cue.id).ok_or_else(|| Detail::MidiMscNoCue { number: number.to_owned() })
     };
+    let find = |number: &str| known(cue_numbered(show, number), number);
     Ok(match command {
         MscIn::Go(None) => vec![Action::Go],
-        MscIn::Go(Some(n)) => vec![Action::GoCue(find(n)?)],
+        MscIn::Go(Some(n)) => vec![Action::GoCue(known(numbered(show.cues.iter(), n), n)?)],
         MscIn::Stop(None) => vec![Action::PauseAll],
         MscIn::Stop(Some(n)) => vec![Action::PauseCue(find(n)?)],
         MscIn::Resume(None) => vec![Action::ResumeAll],
@@ -315,7 +304,7 @@ mod tests {
 
     #[test]
     fn cue_triggers_start_and_release_cues() {
-        use jq_show::{Cue, CueKind, SoundCue};
+        use jq_show::{BoardPage, Cue, CueKind, SoundCue};
         let note = MidiTrigger::Note { channel: 0, note: 60 };
         let mut show = Show::default();
         let mut cue = |release| {
@@ -332,7 +321,13 @@ mod tests {
             [Action::StartCue(a), Action::StartCue(b)],
             "both start"
         );
-        assert_eq!(actions(&show, &[], event(false)), [Action::ReleaseCue(b)], "only the one with a release");
+        assert_eq!(actions(&show, &[], event(false)), [], "who pressed lets go");
+        // Of several pages with the control the first opens, as with a hotkey.
+        let mut paged =
+            Show { soundboard: vec![BoardPage::new("A".into()), BoardPage::new("B".into())], ..show.clone() };
+        paged.cues.clear();
+        paged.soundboard.iter_mut().for_each(|page| page.midi_trigger = Some(note));
+        assert_eq!(actions(&paged, &[], event(true)), [Action::OpenPage(paged.soundboard[0].id)]);
         // A global binding wins and starts no cue.
         let bindings = [MidiBinding { trigger: note, action: ControlAction::Go }];
         assert_eq!(actions(&show, &bindings, event(true)), [Action::Go]);
@@ -400,6 +395,13 @@ mod tests {
         show.cues[0].number = "A3".into();
         let go = msc_actions(&show, &MscIn::Go(Some("a3".into())));
         assert_eq!(go, Ok(vec![Action::GoCue(id)]), "in either case");
+        // Inside a group: what acts on a running cue and the playhead find it, a GO does not.
+        let group = jq_show::GroupCue { cues: std::mem::take(&mut show.cues), ..Default::default() };
+        show.cues.push(Cue::new(CueKind::Group(group)));
+        let number = || Some("A3".to_owned());
+        assert_eq!(msc_actions(&show, &MscIn::Stop(number())), Ok(vec![Action::PauseCue(id)]));
+        assert_eq!(msc_actions(&show, &MscIn::Load(number())), Ok(vec![Action::SetPlayhead(id)]));
+        assert!(msc_actions(&show, &MscIn::Go(number())).is_err());
     }
 
     #[test]

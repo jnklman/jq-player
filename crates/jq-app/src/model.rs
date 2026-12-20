@@ -70,17 +70,7 @@ impl ShowModel {
 
     /// The main list with each group's cues after the group, depth first: the order of the list's selection.
     pub fn tree(&self) -> Vec<&Cue> {
-        fn walk<'a>(cues: &'a [Cue], out: &mut Vec<&'a Cue>) {
-            for cue in cues {
-                out.push(cue);
-                if let CueKind::Group(group) = &cue.kind {
-                    walk(&group.cues, out);
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(self.cues(), &mut out);
-        out
+        jq_show::with_inner(self.cues())
     }
 
     /// The cue list's rows: the main list, the cues of each group in `open` under it (and so on inside).
@@ -111,7 +101,7 @@ impl ShowModel {
         if self.position(id).is_some() {
             return Some(id);
         }
-        self.cues().iter().find(|cue| cue.descendants().contains(&id)).map(|cue| cue.id)
+        Some(self.view.show.root_of(id)).filter(|top| self.position(*top).is_some())
     }
 
     /// The groups holding `id`, the outermost first; empty for a cue of the main list.

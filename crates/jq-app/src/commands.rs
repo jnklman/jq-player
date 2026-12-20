@@ -13,7 +13,6 @@ use jq_i18n::Lang;
 use jq_show::{ControlKind, Cue, CueId, CueKind, Targets};
 
 use crate::board::{self, BoardCell};
-use crate::cue::is_placeholder;
 use crate::dialogs::DialogKind;
 use crate::dialogs::flag_note::Noting;
 use crate::dialogs::question::{Answer, Ask};
@@ -121,7 +120,7 @@ pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     if store.board.is_some() {
         return board::paste(store, linked, cx);
     }
-    let after = store.selected().last().copied();
+    let after = store.selected_outer().last().copied();
     paste_and_select(store, EditOp::Paste { after, linked }, cx);
 }
 
@@ -138,8 +137,7 @@ fn paste_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
     store.edit(
         op,
         move |store, cx| {
-            let pasted = added_to_list(&before, store);
-            select_and_reveal(store, &pasted, cx);
+            select_added(store, &before, cx);
         },
         cx,
     );
@@ -156,27 +154,32 @@ fn cue_after(list: &[Cue], id: CueId) -> Option<CueId> {
     })
 }
 
-/// Duplicates the selected cue; `linked`: the copy is an instance of it. A copy in the list (or a group of it) is
-/// selected.
+/// Selects and shows the cues that are not in `before`, a group without those inside it.
+fn select_added(store: &mut Store, before: &HashSet<CueId>, cx: &mut Context<Store>) {
+    let added = added_to_list(before, store);
+    let added = store.show.as_ref().map(|show| show.view.show.outermost(added)).unwrap_or_default();
+    select_and_reveal(store, &added, cx);
+}
+
+/// Duplicates the selected cues and selects the copies: that of one cue goes right after it, those of several after the
+/// last of them. `linked`: the copies are instances of the originals.
 pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     if store.board.is_some() {
         return board::duplicate(store, cx);
     }
-    let Some(id) = store.selection.selected else {
-        return;
+    let ids = store.selected_outer();
+    let op = match ids[..] {
+        [] => return,
+        [id] => EditOp::Duplicate { id, linked },
+        [.., last] => {
+            let Some((group, at)) = store.show.as_ref().and_then(|show| place_of(show, last)) else {
+                return;
+            };
+            EditOp::DuplicateInto { ids, group, index: at + 1, linked }
+        }
     };
-    let in_main = store.show.as_ref().is_some_and(|show| show.top_of(id).is_some());
-    store.edit(
-        EditOp::Duplicate { id, linked },
-        move |store, cx| {
-            let copy = store.show.as_ref().and_then(|show| cue_after(show.cues(), id));
-            if let (Some(copy), true) = (copy, in_main) {
-                store.select(Some(copy), cx);
-                cx.emit(StoreEvent::Reveal(copy, Scroll::Smooth));
-            }
-        },
-        cx,
-    );
+    let before = list_ids(store);
+    store.edit(op, move |store, cx| select_added(store, &before, cx), cx);
 }
 
 /// Duplicates the cue `id` inside its list (a group's cue), leaving the selection as it is: the copy's id once the show
@@ -197,28 +200,25 @@ pub fn duplicate_cue(
     async move { copied.recv().await.ok().flatten() }
 }
 
-/// The selected cues of every list (groups' included), in show order.
+/// The cues `ids` that are in the show.
+fn cues_of(store: &Store, ids: Vec<CueId>) -> Vec<&Cue> {
+    let show = store.show.as_ref();
+    ids.into_iter().filter_map(|id| show?.cue(id)).collect()
+}
+
+/// The list's selected cues, in show order; of a group and cues inside it the group ([`Store::selected_outer`]).
 fn selected_cues(store: &Store) -> Vec<&Cue> {
-    let Some(show) = store.show.as_ref() else {
-        return Vec::new();
-    };
-    show.all_cues().into_iter().filter(|cue| store.selection.contains(cue.id)).collect()
+    cues_of(store, store.selected_outer())
 }
 
 /// The cues arming and flagging act on: the cue of the selected soundboard button, else the selected ones.
 fn marked_cues(store: &Store) -> Vec<&Cue> {
-    if store.board.is_some() {
-        let cue = store.target_cue().and_then(|id| store.show.as_ref()?.cue(id));
-        return cue.into_iter().collect();
-    }
-    selected_cues(store)
+    cues_of(store, store.target_cues())
 }
 
 /// Whether all the selected cues are armed; `None` without one that can be (scene markers cannot).
 pub fn armed(store: &Store) -> Option<bool> {
-    let mut cues = marked_cues(store).into_iter().filter(|cue| !cue.is_scene()).peekable();
-    cues.peek()?;
-    Some(cues.all(|cue| !cue.disarmed))
+    jq_show::all_armed(marked_cues(store))
 }
 
 /// Arms the selected cues, or disarms them if all are armed.
@@ -226,11 +226,7 @@ pub fn toggle_armed(store: &mut Store, cx: &mut Context<Store>) {
     let Some(disarm) = armed(store) else {
         return;
     };
-    let cues = marked_cues(store)
-        .into_iter()
-        .filter(|cue| !cue.is_scene() && cue.disarmed != disarm)
-        .map(|cue| Cue { disarmed: disarm, ..cue.clone() })
-        .collect();
+    let cues = marked_cues(store).into_iter().filter_map(|cue| cue.with_disarmed(disarm)).collect();
     update_cues(store, cues, |_, _| {}, cx);
 }
 
@@ -257,8 +253,13 @@ pub struct FlagPress {
 
 /// Whether all the selected cues are flagged; `None` without one.
 pub fn flagged(store: &Store) -> Option<bool> {
-    let cues = marked_cues(store);
-    (!cues.is_empty()).then(|| cues.iter().all(|cue| cue.flag.is_some()))
+    all_flagged_of(store, &store.target_cues())
+}
+
+/// [`flagged`] for the cues `ids`.
+pub fn all_flagged_of(store: &Store, ids: &[CueId]) -> Option<bool> {
+    let flags = flags_of(store, ids);
+    (!flags.is_empty()).then(|| flags.iter().all(|(_, flag)| flag.is_some()))
 }
 
 /// The flags of the cues `ids` that are in the show.
@@ -349,8 +350,8 @@ pub fn press_flag(store: &mut Store, cx: &mut Context<Store>) {
 }
 
 /// Asks for the note on the flag of the cue `id`, flagged or not.
-pub fn note_flag(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
-    let flags = flags_of(store, &[id]);
+pub fn note_flags(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
+    let flags = flags_of(store, ids);
     if !flags.is_empty() {
         ask_note(store, Noting { flags, run: None }, cx);
     }
@@ -359,11 +360,6 @@ pub fn note_flag(store: &mut Store, id: CueId, cx: &mut Context<Store>) {
 fn ask_note(store: &mut Store, noting: Noting, cx: &mut Context<Store>) {
     store.noting = Some(noting);
     store.open_dialog(DialogKind::FlagNote, cx);
-}
-
-/// Whether cues of this type act on other cues or go to one.
-pub fn has_targets(kind: &CueKind) -> bool {
-    matches!(kind, CueKind::GoTo(_)) || kind.targets().is_some()
 }
 
 /// The cues the cue `id` acts on or goes to, as far as it names any (not all of them, nor those of an output).
@@ -430,13 +426,13 @@ pub fn link(store: &mut Store, cx: &mut Context<Store>) {
     let Some(source) = link_source(store).map(|cue| cue.id) else {
         return;
     };
-    let ids = store.selected();
+    let ids = store.selected_outer();
     store.edit(EditOp::LinkCues { source, ids }, |_, _| {}, cx);
 }
 
 /// Unlinks the selected cues.
 pub fn unlink(store: &mut Store, cx: &mut Context<Store>) {
-    let ids = store.selected();
+    let ids = store.selected_outer();
     unlink_cues(store, ids, cx);
 }
 
@@ -498,7 +494,7 @@ pub fn toggle_group(store: &mut Store, cx: &mut Context<Store>) {
     if !enabled {
         return;
     }
-    let ids = store.selected();
+    let ids = store.selected_outer();
     if ungroup {
         let groups: Vec<&Cue> = store.show.as_ref().map_or_else(Vec::new, |show| {
             ids.iter()
@@ -571,7 +567,7 @@ fn main_place(store: &Store, what: Add, place: Place) -> Place {
 /// [`add`] at `place`: the cue menu's "Add above" and "Add below", a soundboard cell.
 pub fn add_at(store: &mut Store, what: Add, place: Place, cx: &mut Context<Store>) {
     let place = main_place(store, what, place);
-    let targets = Some(store.selected()).filter(|marked| marked.len() > 1);
+    let targets = Some(store.selected_outer()).filter(|marked| marked.len() > 1);
     if let Some(op) = add_op(what, place, targets) {
         add_and_select(store, op, place, cx);
     }
@@ -625,10 +621,8 @@ pub fn can_add(what: Add, place: Place) -> bool {
 /// Whether `what` added at `place` keeps groups within [`jq_show::MAX_GROUP_DEPTH`]: a group in a group needs room
 /// for one level more. The add menus disable what doesn't fit.
 pub fn fits(store: &Store, what: Add, place: Place) -> bool {
-    let (Add::Group, Some(group)) = (what, place.group) else {
-        return true;
-    };
-    store.show.as_ref().is_none_or(|show| show.view.show.groups_around(group) + 2 <= jq_show::MAX_GROUP_DEPTH)
+    let group = Cue::new(CueKind::Group(jq_show::GroupCue::default()));
+    what != Add::Group || store.show.as_ref().is_none_or(|show| show.view.show.fits_in(place.group, [&group]))
 }
 
 /// The edit that adds `what` at `place`; `None` where it can't be ([`can_add`]). `targets`: the cues a control cue acts
@@ -958,7 +952,7 @@ pub fn file_stem(path: &str) -> String {
 /// Whether a sound cue given the file `path` takes its name as title without asking: a placeholder with no title
 /// or its default one (in any language).
 fn retitles_by_itself(cue: &Cue) -> bool {
-    is_placeholder(cue)
+    cue.is_placeholder()
         && (cue.title.is_empty()
             || Lang::ALL.iter().any(|&lang| translate_in(lang, "cue.placeholder_title", &[]) == cue.title))
 }
@@ -1090,18 +1084,48 @@ mod tests {
         assert_eq!(run(&ids[2..], toggle_armed), [], "a scene marker");
     }
 
-    /// The playhead goes to the selected cue, or to the group of the main list that holds it.
+    /// A group selected with a cue inside it counts as the group: for arming, grouping and duplicating, which takes all
+    /// selected cues.
+    #[gpui_kit::test]
+    fn a_group_and_its_cues_are_the_group(cx: &mut gpui_kit::TestAppContext) {
+        let inner = wait();
+        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner.clone()], ..Default::default() }));
+        let single = wait();
+        let (store, rx) = store_of(vec![group.clone(), single.clone()], cx);
+        let ops: Vec<EditOp> = store.update(cx, |store, cx| {
+            store.select_all(&[group.id, inner.id, single.id], cx);
+            assert_eq!(grouping(store), Grouping { ungroup: false, enabled: true });
+            toggle_armed(store, cx);
+            toggle_group(store, cx);
+            duplicate(store, false, cx);
+            store.select_all(&[group.id, inner.id], cx);
+            assert!(grouping(store).ungroup);
+            let edits = rx.try_iter().filter_map(|request| match request {
+                jq_backend::backend::Request::Edit(op, _) => Some(*op),
+                _ => None,
+            });
+            edits.collect()
+        });
+        let both = [group.id, single.id];
+        assert!(matches!(&ops[0], EditOp::UpdateCues { cues } if cues.iter().map(|cue| cue.id).eq(both)));
+        assert!(matches!(&ops[1], EditOp::Group { ids } if *ids == both));
+        assert!(matches!(
+            &ops[2],
+            EditOp::DuplicateInto { ids, group: None, index: 2, linked: false } if *ids == both
+        ));
+    }
+
+    /// The playhead goes to the selected cue; for one in a group the runner takes the group of the main list.
     #[gpui_kit::test]
     fn the_playhead_goes_to_the_selected_cue(cx: &mut gpui_kit::TestAppContext) {
         let inner = wait();
         let group = Cue::new(CueKind::Group(GroupCue { cues: vec![inner.clone()], ..Default::default() }));
         let single = wait();
         let (store, rx) = store_of(vec![group.clone(), single.clone()], cx);
-        for (selected, head) in [(single.id, single.id), (inner.id, group.id)] {
+        for (selected, head) in [(single.id, single.id), (inner.id, inner.id)] {
             store.update(cx, |store, cx| {
                 store.select_all(&[selected], cx);
-                let action = ControlAction::PlayheadToSelected.action(store.target_cue());
-                store.act_on_cue(action.unwrap(), cx);
+                store.act_on_selected(ControlAction::PlayheadToSelected, cx);
             });
             let sent: Vec<_> = rx
                 .try_iter()

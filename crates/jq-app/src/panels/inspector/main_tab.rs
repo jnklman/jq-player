@@ -22,7 +22,6 @@ use super::playlist_main::playlist_main;
 use super::rows::{FieldGroup, FieldRow, Rows, select_row};
 use super::sound_main::sound_main;
 use super::tabs::{has_audio, plays_media};
-use crate::control::is_control;
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::options::output_choices;
@@ -77,7 +76,7 @@ pub fn main_tab(
             groups.push(FieldGroup::new(t!("playlist.fades")).rows(fade_rows(edit, rows, None, window, cx)));
         }
         (CueKind::Group(_), _) if same_type => groups.push(group_fields(edit, rows, store, window, cx)),
-        (_, Some(_)) if is_control(first) => {
+        (_, Some(_)) if first.kind.control_kind().is_some() => {
             groups.extend(control_main(edit, rows, store, target_missing, window, cx));
         }
         (_, Some(CueKind::Midi(midi))) => {

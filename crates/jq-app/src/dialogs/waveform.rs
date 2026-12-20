@@ -104,7 +104,7 @@ pub fn can_open(store: &Store, cue: CueId) -> bool {
     let Some(cue) = show.cue(cue) else {
         return false;
     };
-    if sound(cue).is_none() || crate::cue::is_placeholder(cue) {
+    if sound(cue).is_none() || cue.is_placeholder() {
         return false;
     }
     show.view.cue_info.get(&cue.id).is_none_or(|info| !info.missing && !info.importing)

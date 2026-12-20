@@ -22,8 +22,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Axis, BoxShadow, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, TestSupportExt,
-    WeakEntity, Window, div, point, px, rgb,
+    KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, TestSupportExt, WeakEntity,
+    Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_core::LocalSettings;
@@ -33,13 +33,13 @@ pub use self::search::SettingsTab;
 use self::search::{GROUPS, Panel, Search};
 use self::tabs::Fields;
 use super::edit::{Draft, edit_footer_status, leave};
-use crate::audio_setup::{AudioSetup, list_devices};
+use crate::audio_setup::{AudioSetup, ListsDevices};
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, close_button, dialog_box, dialog_header, icon, kbd, show_placeholder,
-    smooth_wheel, text_input,
+    DialogHost, DialogView, HoverBar, HoverBarExt, close_button, dialog_box, dialog_header, icon, kbd,
+    show_placeholder, smooth_wheel, text_input,
 };
 
 /// The dialog's width.
@@ -54,10 +54,6 @@ pub struct SettingsDialog {
     initial: LocalSettings,
     draft: LocalSettings,
     setup: AudioSetup,
-    /// Counts the device listings, so only the latest one's answer is kept.
-    loads: u64,
-    /// The host whose devices are listed (or being loaded).
-    listed: Option<Option<String>>,
     tab: SettingsTab,
     search: Entity<InputState>,
     fields: Fields,
@@ -75,6 +71,12 @@ pub struct SettingsDialog {
 }
 
 impl EventEmitter<DismissEvent> for SettingsDialog {}
+
+impl ListsDevices for SettingsDialog {
+    fn listing(&mut self) -> (&mut AudioSetup, &Option<String>, &Entity<Store>) {
+        (&mut self.setup, &self.draft.host, &self.store)
+    }
+}
 
 impl SettingsDialog {
     /// Opened at `tab` (the device tab from the audio menu), else at the first.
@@ -109,8 +111,6 @@ impl SettingsDialog {
             draft: initial.clone(),
             initial,
             setup: AudioSetup::default(),
-            loads: 0,
-            listed: None,
             tab: tab.unwrap_or_default(),
             search,
             fields,
@@ -124,47 +124,10 @@ impl SettingsDialog {
             reveal: search::Reveal { focus: cx.focus_handle(), bounds: std::rc::Rc::default() },
             _subscriptions: subscriptions,
         };
-        dialog.load(cx);
+        dialog.load_devices(cx);
         dialog.fields.load_peak_size(cx);
         ports::load_ports(cx);
         dialog
-    }
-
-    /// Lists the draft host's devices; only the latest listing's answer is kept. A failure is an
-    /// error notice.
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.loads += 1;
-        let mine = self.loads;
-        let host = self.draft.host.clone();
-        self.listed = Some(host.clone());
-        self.setup.loading = true;
-        cx.notify();
-        let listing = cx.background_executor().spawn(async move { list_devices(host) });
-        cx.spawn(async move |this, cx| {
-            let listed = listing.await;
-            let _ = this.update(cx, |this, cx| {
-                if mine != this.loads {
-                    return;
-                }
-                this.setup.loading = false;
-                match listed {
-                    Ok(devices) => this.setup.devices = Some(devices),
-                    Err(e) => {
-                        this.setup.devices = None;
-                        this.store.update(cx, |store, cx| store.fail(e, cx));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Lists the draft host's devices if another host's are listed (after the draft was set back).
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        if self.listed.as_ref() != Some(&self.draft.host) {
-            self.load(cx);
-        }
     }
 
     fn query(&self, cx: &App) -> String {
@@ -289,7 +252,7 @@ impl SettingsDialog {
                 self.draft = settings.clone();
             }
             self.initial = settings;
-            self.follow(cx);
+            self.follow_host(cx);
         }
         cx.notify();
     }
@@ -604,10 +567,7 @@ impl Render for SettingsDialog {
             .child(measure)
             .children(stuck)
             .children(self.bar.scrollbar(&self.scroll, std::time::Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         show_placeholder(&self.search, t!("common.search"), window, cx);
         let nav = self.nav(&hits, &search, cx);
         let draft = self.draft_state(cx);

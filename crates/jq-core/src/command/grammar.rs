@@ -2,6 +2,8 @@
 
 use jq_show::{ControlKind, Cue, CueKind, StopwatchAction};
 
+use super::parse::Typed;
+use super::pick::Pick;
 use super::setting::{Field, Verb};
 use super::{NewCue, Switch, Ui};
 use crate::keys::ControlAction;
@@ -114,7 +116,7 @@ impl Act {
             Self::Ungroup => matches!(kind, CueKind::Group(_)),
             Self::PresetReset | Self::PresetDetach => cue.preset.is_some(),
             Self::Ui(Ui::File | Ui::Waveform) => matches!(kind, CueKind::Sound(_)),
-            Self::Ui(Ui::SelectTargets) => kind.targets().is_some() || matches!(kind, CueKind::GoTo(_)),
+            Self::Ui(Ui::SelectTargets) => kind.has_targets(),
             Self::SetItems | Self::DeleteItems | Self::MoveItems | Self::ItemFile | Self::AddItems => {
                 matches!(kind, CueKind::Playlist(_))
             }
@@ -156,6 +158,8 @@ pub(super) struct Form {
     pub one_timed: bool,
     /// Only for cues of the main list.
     pub listed: bool,
+    /// [`Form::listed`], but the selected cues wherever they are, unless a time is given: as the keys do.
+    selected_anywhere: bool,
     /// Only for cues that sound.
     pub sounding: bool,
     /// Always names its cues, though it does not play them: alone it would be of no use.
@@ -176,6 +180,7 @@ impl Form {
             one: false,
             one_timed: false,
             listed: false,
+            selected_anywhere: false,
             sounding: false,
             named: false,
         }
@@ -222,12 +227,22 @@ impl Form {
         Self { listed: true, ..self }
     }
 
+    const fn listed_or_selected(self) -> Self {
+        Self { listed: true, selected_anywhere: true, ..self }
+    }
+
     const fn sounding(self) -> Self {
         Self { sounding: true, ..self }
     }
 
     const fn named(self) -> Self {
         Self { named: true, ..self }
+    }
+
+    /// Whether the cues `typed` means are only those of the main list.
+    pub(super) fn only_listed(&self, typed: &Typed) -> bool {
+        let selected = typed.cues.as_ref().is_some_and(Pick::is_selected);
+        self.listed && !(self.selected_anywhere && selected && typed.at.is_none())
     }
 
     /// Whether it begins with the cues it is done to.
@@ -270,7 +285,7 @@ impl Form {
 
     /// Whether it makes sense for `cue`; the properties are looked at one by one.
     pub fn fits(&self, cue: &Cue) -> bool {
-        let sounds = matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_));
+        let sounds = cue.is_sounding();
         (!self.sounding || sounds) && self.act.is_none_or(|act| act.fits(cue))
     }
 }
@@ -300,7 +315,7 @@ pub(super) const FORMS: &[Form] = &[
     Form::osc("cue.start", &[Cues, Word("start"), May(&[At])], "cue/{cue}/start")
         .timed("cue/{cue}/startat")
         .one_timed()
-        .listed(),
+        .listed_or_selected(),
     Form::osc("cue.stop", &[Cues, Word("stop")], "cue/{cue}/stop").running(),
     Form::osc("cue.fade", &[Cues, Word("fade"), May(&[Over])], "cue/{cue}/fade")
         .timed("cue/{cue}/fade/{secs}")
@@ -308,7 +323,7 @@ pub(super) const FORMS: &[Form] = &[
     Form::osc("cue.pause", &[Cues, Word("pause")], "cue/{cue}/pause").running(),
     Form::osc("cue.resume", &[Cues, Word("resume")], "cue/{cue}/resume").running(),
     Form::osc("cue.toggle_pause", &[Cues, Word("toggle-pause")], "cue/{cue}/pausetoggle").running(),
-    Form::osc("cue.restart", &[Cues, Word("restart")], "cue/{cue}/restart").listed(),
+    Form::osc("cue.restart", &[Cues, Word("restart")], "cue/{cue}/restart").listed_or_selected(),
     Form::osc("cue.load", &[Cues, Word("load"), Must(At)], "").timed("cue/{cue}/loadat").one().listed(),
     Form::plays("cue.jump", &[Cues, Word("jump"), Jump], Act::Jump).running().sounding(),
     Form::osc("cue.exit_loop", &[Cues, Word("exit-loop")], "cue/{cue}/exitloop").running().sounding(),
@@ -386,7 +401,7 @@ pub(super) const FORMS: &[Form] = &[
     Form::osc("goto.next_scene", &[GOTO, Word("next-scene")], "playhead/nextscene"),
     Form::osc("goto.previous_scene", &[GOTO, Word("previous-scene")], "playhead/previousscene"),
     Form::osc("goto.running", &[GOTO, Word("running")], "playhead/running"),
-    Form::osc("goto.cue", &[GOTO, Goal], "cue/{cue}/playhead").one().listed(),
+    Form::osc("goto.cue", &[GOTO, Goal], "cue/{cue}/playhead").one(),
     Form::edits("insert", &[Lead("insert", "in.insert"), Type, May(&[Place])], Act::Insert),
     Form::edits("paste", &[Word("paste"), May(&[Linked, Place])], Act::Paste),
     Form::program("undo", &[Word("undo"), Count], Act::Undo).not_in_show_mode(),

@@ -25,8 +25,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, MouseButton, Render, Role, ScrollHandle, SharedString, Subscription,
-    TestSupportExt, Window, div, px, rgb,
+    FontWeight, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Subscription, TestSupportExt, Window,
+    div, px, rgb,
 };
 use jq_backend::library::{Prefs, PresetKey};
 use jq_library::Library;
@@ -44,9 +44,9 @@ use crate::library::{
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, Tip, TipExt, button, close_button, dialog_box, dialog_header, focus_outline, ghost,
-    hint, icon, keyboard_input, link, outline_content, primary, scroll_scope, show_placeholder, smooth_wheel,
-    text_input,
+    DialogView, HoverBar, HoverBarExt, Tip, TipExt, button, close_button, dialog_box, dialog_header,
+    focus_outline, ghost, hint, icon, keyboard_input, link, outline_content, primary, scroll_scope,
+    show_placeholder, smooth_wheel, text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
 
@@ -827,10 +827,7 @@ fn area<V: 'static>(
                 .track_scroll(scroll),
         ))
         .children(shown.scrollbar(scroll, Instant::now()))
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| bar(this).hover(*hovered, cx)))
-        .capture_any_mouse_down(cx.listener(move |this, _, _, cx| bar(this).press(true, cx)))
-        .capture_any_mouse_up(cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| bar(this).press(false, cx)))
+        .hover_bar(bar, cx)
         .into_any_element()
 }
 

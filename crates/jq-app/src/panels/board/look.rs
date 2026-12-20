@@ -3,7 +3,6 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, FontWeight, Hsla, Pixels, Stateful, div, hsla, px, rgb};
-use jq_core::Action;
 use jq_show::{BoardAction, BoardButton, ButtonAction, ButtonContent, CueId};
 
 use crate::assets::Icon;
@@ -42,8 +41,6 @@ impl Doing {
 /// What a button shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ButtonLook {
-    /// What a press does; `None`: the cue it started or the page it opened was deleted.
-    pub press: Option<Action>,
     /// The cue it starts, if it does.
     pub cue: Option<CueId>,
     pub title: String,
@@ -57,7 +54,7 @@ pub struct ButtonLook {
     pub info: Option<String>,
     pub doing: Doing,
     pub progress: Option<Progress>,
-    /// It cannot play as set.
+    /// It cannot play as set, or what it is for was deleted.
     pub bad: bool,
     pub warnings: Vec<String>,
     /// Its cue is disarmed: a press does nothing.
@@ -111,7 +108,6 @@ impl ButtonLook {
         let text = if disarmed { t!("cuerow.disarmed") } else { text };
         let title = label.filter(|label| !label.is_empty()).unwrap_or_else(|| cue.title.clone());
         Self {
-            press: Some(Action::StartCue(cue.id)),
             cue: Some(cue.id),
             title: if title.is_empty() { type_title(&cue.kind) } else { title },
             color: own_color.or_else(|| cue.color.clone()),
@@ -153,7 +149,6 @@ impl ButtonLook {
         let inherited =
             page.and_then(|page| page.color.clone()).or_else(|| loaded.and_then(|cue| cue.color.clone()));
         Self {
-            press: (!bad).then(|| own.action.into()),
             title,
             color: own.color.clone().or(inherited),
             mark: Some(Icon::CursorClick),
@@ -350,7 +345,7 @@ mod tests {
         show.cues.clear();
         let shown = model(show);
         let look = ButtonLook::of(&shown.pages()[0].buttons[1], &shown, &state);
-        assert_eq!((look.press, look.bad), (None, true));
+        assert!(look.bad);
         assert_eq!(look.status, t!("board.cue_deleted"));
     }
 
@@ -367,7 +362,7 @@ mod tests {
         };
         let fade = ButtonAction::new(BoardAction::FadeAll);
         let plain = look(&show, fade.clone());
-        assert_eq!((plain.title, plain.press), (t!("action.fade_all"), Some(Action::FadeAll)));
+        assert_eq!(plain.title, t!("action.fade_all"));
         let named = look(&show, ButtonAction { label: Some("Out".into()), ..fade });
         assert_eq!((named.title.as_str(), named.status), ("Out", t!("action.fade_all")));
 
@@ -379,7 +374,7 @@ mod tests {
         );
         show.soundboard.pop();
         let gone = look(&show, open);
-        assert_eq!((gone.press, gone.bad, gone.title), (None, true, t!("board.page_deleted")));
+        assert_eq!((gone.bad, gone.title), (true, t!("board.page_deleted")));
     }
 
     #[test]
@@ -396,16 +391,12 @@ mod tests {
         };
         let loads = look(&show, false);
         assert_eq!(loads.title, t!("board.load_at", cue = "1", time = "1:30"));
-        assert_eq!(
-            (loads.press, loads.color.as_deref()),
-            (Some(Action::LoadAt(rain, 90_000)), Some("#228844"))
-        );
+        assert_eq!(loads.color.as_deref(), Some("#228844"));
         let starts = look(&show, true);
         assert_eq!(starts.title, t!("board.start_at", cue = "1", time = "1:30"));
-        assert_eq!(starts.press, Some(Action::StartAt(rain, 90_000)));
         show.cues.clear();
         let gone = look(&show, false);
-        assert_eq!((gone.press, gone.bad, gone.title), (None, true, t!("board.cue_deleted")));
+        assert_eq!((gone.bad, gone.title), (true, t!("board.cue_deleted")));
     }
 
     #[test]

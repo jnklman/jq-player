@@ -308,16 +308,11 @@ pub struct Spot {
 impl Spot {
     /// After `beside` or before it; `None` for a cue on the soundboard.
     fn new(beside: CueId, after: bool, show: &Show) -> Option<Self> {
-        show.index_of(top(beside, show))?;
+        show.index_of(show.root_of(beside))?;
         let at = show.siblings(beside)?.iter().position(|cue| cue.id == beside)?;
         let group = show.parent(beside).map(|group| group.id);
         Some(Self { beside, after, group, index: at + usize::from(after) })
     }
-}
-
-/// The cue in no group that `id` is or is in.
-fn top(id: CueId, show: &Show) -> CueId {
-    std::iter::successors(Some(id), |id| show.parent(*id).map(|group| group.id)).last().unwrap_or(id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -527,7 +522,11 @@ impl Command {
         let Typed { over, at, jump, .. } = **typed;
         let mut plan = Plan { key: Some(key), over, at, jump, ..Plan::default() };
         if let Some(pick) = &typed.cues {
-            plan.cues = pick.cues(scene, form.listed)?;
+            plan.cues = pick.cues(scene, form.only_listed(typed))?;
+            // What is done to a group as it plays is done to the cues in it already.
+            if matches!(form.act, None | Some(Act::Live | Act::Jump | Act::Preview)) {
+                plan.cues = show.outermost(std::mem::take(&mut plan.cues));
+            }
             if (form.one || form.one_timed && typed.at.is_some()) && plan.cues.len() > 1 {
                 return Err(Problem::OneCue { count: plan.cues.len() });
             }
@@ -577,7 +576,7 @@ impl Command {
         }
         // What is in a group goes with it, not once more by itself.
         if matches!(act, Act::Copy | Act::Cut | Act::Duplicate | Act::Replace(_) | Act::Group) {
-            outermost(&mut plan.cues, show);
+            plan.cues = show.outermost(std::mem::take(&mut plan.cues));
         }
         let edit = match of_items(act, typed, &mut plan, show)? {
             Some(edit) => edit,
@@ -593,13 +592,6 @@ impl Command {
 fn sounds(cue: &Cue, show: &Show) -> bool {
     let itself = |cue: &Cue| matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_));
     itself(cue) || cue.descendants().into_iter().filter_map(|id| show.cue(id)).any(itself)
-}
-
-/// Takes those out of `cues` that are in a group among them.
-fn outermost(cues: &mut Vec<CueId>, show: &Show) {
-    let cue = |id: &CueId| show.cue(*id);
-    let inside: Vec<CueId> = cues.iter().filter_map(cue).flat_map(Cue::descendants).collect();
-    cues.retain(|cue| !inside.contains(cue));
 }
 
 /// What the OSC message of `form` does, to each of `cues` if it is one of a cue.
@@ -623,10 +615,6 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
     let cues = &mut plan.cues;
     Ok(Some(match act {
         Act::Live => {
-            // A group takes a step with all cues in it already.
-            if typed.settings.iter().any(|setting| matches!(setting.to, Given::Step(_))) {
-                outermost(cues, show);
-            }
             let mut incoming = Vec::new();
             for setting in &typed.settings {
                 let name = setting.field.name();
@@ -787,7 +775,7 @@ fn edit(act: Act, typed: &Typed, cues: &[CueId], scene: &Scene) -> Result<Edit, 
             let new = typed.new.unwrap_or(NewCue::Placeholder);
             let at = match beside()? {
                 // Scenes are only in the main list: next to the group then.
-                Some((cue, after)) if new == NewCue::Scene => Some(spot(top(cue, show), after)?),
+                Some((cue, after)) if new == NewCue::Scene => Some(spot(show.root_of(cue), after)?),
                 Some((cue, after)) => Some(spot(cue, after)?),
                 None => None,
             };
@@ -891,7 +879,8 @@ pub fn present(line: &str, scene: &Scene) -> Option<Present> {
         Some((field, walk.form, walk.typed))
     };
     let (field, form, typed) = walks.filter_map(open).next()?;
-    let cues = typed.cues?.cues(scene, form.listed).ok()?;
+    let listed = form.only_listed(&typed);
+    let cues = typed.cues?.cues(scene, listed).ok()?;
     let mut present =
         Present { field, cues, items: Vec::new(), live: form.act == Some(Act::Live), now: None };
     let Some(items) = &typed.items else {

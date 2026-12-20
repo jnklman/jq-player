@@ -27,7 +27,7 @@ pub use preload::PreloadState;
 pub use runner::{
     Action, ActiveState, Control, FadeOut, FadingState, FollowState, GapState, ItemState, LoopGapState,
     NoPreview, PassState, PreviewSound, PreviewState, RepeatState, Runner, State, StopwatchState,
-    WaitingState,
+    WaitingState, press_of,
 };
 pub use settings::{
     DEFAULT_REMOTE_PORT, EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, NewShowOptions, OpenLast,

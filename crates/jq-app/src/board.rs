@@ -98,14 +98,6 @@ pub enum Pick {
     Page(PageId),
 }
 
-/// The button `id` with its page.
-pub fn find_button(show: &Show, id: ButtonId) -> Option<(&BoardPage, &BoardButton)> {
-    show.soundboard.iter().find_map(|page| {
-        let button = page.buttons.iter().find(|button| button.id == id)?;
-        Some((page, button))
-    })
-}
-
 /// What an action does, as its button says it; "PAUSE ALL" also where it would resume.
 pub fn action_name(action: BoardAction, show: &ShowModel) -> String {
     match action {
@@ -211,7 +203,7 @@ fn show_panel(store: &mut Store, cx: &mut Context<Store>) {
 fn page_of(show: &Show, pick: Pick) -> Option<PageId> {
     match pick {
         Pick::Cell(page, _) | Pick::Page(page) => Some(page),
-        Pick::Button(id) => find_button(show, id).map(|(page, _)| page.id),
+        Pick::Button(id) => show.button_on_page(id).map(|(page, _)| page.id),
     }
 }
 
@@ -222,7 +214,7 @@ fn settled(pick: Pick, old: Option<&Show>, new: &Show) -> Option<Pick> {
         Pick::Page(page) => return new.page(page).map(|page| Pick::Page(page.id)),
         Pick::Button(id) if new.button(id).is_some() => return Some(pick),
         Pick::Button(id) => {
-            let (page, button) = find_button(old?, id)?;
+            let (page, button) = old?.button_on_page(id)?;
             (page.id, button.cell)
         }
         Pick::Cell(page, cell) => (page, cell),
@@ -244,7 +236,7 @@ impl Store {
     /// The selected button with its page.
     pub fn picked_button(&self) -> Option<(&BoardPage, &BoardButton)> {
         match self.board? {
-            Pick::Button(id) => find_button(&self.show.as_ref()?.view.show, id),
+            Pick::Button(id) => self.show.as_ref()?.view.show.button_on_page(id),
             _ => None,
         }
     }

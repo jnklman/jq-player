@@ -4,7 +4,7 @@
 use jq_show::{Cue, CueId, CueKind, GroupMode, Repeat};
 
 use crate::control::control_status;
-use crate::cue::{advance_badge, effective_at, is_placeholder, loop_label, loops, pass_label, speed_summary};
+use crate::cue::{advance_badge, loop_label, loops, pass_label, speed_summary};
 use crate::format::{db, midi_message, near_end, running, secs, time};
 use crate::i18n::t;
 use crate::model::{FadeOut, Follow, Progress, RunState, ShowModel};
@@ -196,7 +196,7 @@ fn resting_status(show: &ShowModel, state: &RunState, cue: &Cue, live: bool) -> 
     let duration = info.and_then(|info| info.duration);
     match &cue.kind {
         CueKind::Sound(sound) => {
-            if is_placeholder(cue) {
+            if cue.is_placeholder() {
                 return Status::text(t!("status.no_file")).info(Some(t!("status.placeholder")));
             }
             if missing {
@@ -337,7 +337,7 @@ pub fn cue_warnings(show: &ShowModel, cue: &Cue) -> Vec<String> {
 
 /// The label of the chain arrow from `cue` to `next`, if it starts that one by itself.
 pub fn chain_arrow(cue: &Cue, next: Option<&Cue>) -> Option<String> {
-    (cue.advance.start_next && next.is_some()).then(|| advance_badge(effective_at(cue)))
+    (cue.advance.start_next && next.is_some()).then(|| advance_badge(cue.effective_advance()))
 }
 
 /// Whether `next` waits to be started by `cue`: the chain arrow between them is lit.

@@ -11,8 +11,8 @@ use std::time::Instant;
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Div, Entity, FontWeight, MouseButton, Point, ScrollHandle, SharedString, Stateful,
-    TestSupportExt, Window, div, font, px, rgb,
+    Context, Div, Entity, FontWeight, Point, ScrollHandle, SharedString, Stateful, TestSupportExt, Window,
+    div, font, px, rgb,
 };
 use jq_show::CueId;
 
@@ -23,7 +23,7 @@ use crate::model::ShowModel;
 use crate::rich_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, space, text};
-use crate::widgets::{HoverBar, baseline, smooth_wheel, tracked};
+use crate::widgets::{HoverBar, HoverBarExt, baseline, smooth_wheel, tracked};
 
 /// What the panel shows.
 #[derive(Debug, PartialEq)]
@@ -209,10 +209,7 @@ impl Render for PlayheadCue {
             .child(smooth_wheel("playhead-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         PanelFrame::new(PanelId::Playhead.title()).panel(PanelId::Playhead).child(area)
     }
 }

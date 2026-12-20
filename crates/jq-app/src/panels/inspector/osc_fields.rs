@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, SharedString, Window, div};
+use jq_core::osc::{args_text, typed_args};
 use jq_show::{CueKind, NetDevice, OscMessage};
 
 use super::edit::patch;
@@ -9,7 +10,6 @@ use super::midi_fields::remove_button;
 use super::rows::{FieldGroup, FieldRow, Rows, Setter, small_button, text_field};
 use crate::dialogs::DialogKind;
 use crate::i18n::t;
-use crate::osc::{format_osc_args, parse_osc_args};
 use crate::store::Store;
 use crate::theme::{space, text};
 use crate::widgets::{Choice, commit_typing, hint, link, select};
@@ -101,11 +101,11 @@ pub fn osc_fields(
             let setter = rows.setter.clone();
             args.update(cx, |args, cx| {
                 args.on_change(move |typed, _, cx| {
-                    let parsed = parse_osc_args(&typed);
+                    let parsed = typed_args(&typed);
                     set_message(&setter, i, move |message| message.args = parsed.clone(), cx)
                 });
                 args.configure(t!("osc_fields.no_args"), true, window, cx);
-                args.show(&format_osc_args(&message.args), rows.locked, window, cx);
+                args.show(&args_text(&message.args), rows.locked, window, cx);
             });
             let setter = rows.setter.clone();
             let remove =

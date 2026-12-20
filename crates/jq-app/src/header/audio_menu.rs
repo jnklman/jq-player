@@ -17,7 +17,7 @@ use jq_backend::backend::Request;
 use jq_core::LocalSettings;
 
 use crate::assets::Icon;
-use crate::audio_setup::{AudioSetup, MIN_CHANNELS, list_devices, positive_or_none, typed_channels};
+use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, positive_or_none, typed_channels};
 use crate::errors::detail_text;
 use crate::format::device_detail;
 use crate::i18n::t;
@@ -34,10 +34,6 @@ pub struct AudioMenu {
     focus: FocusHandle,
     draft: LocalSettings,
     setup: AudioSetup,
-    /// Counts the loads, so only the latest one's answer is kept.
-    loads: u64,
-    /// The host whose devices are listed (or being loaded).
-    listed: Option<Option<String>>,
     /// One reopen at a time: the controls wait meanwhile.
     applying: bool,
     channels: Entity<InputState>,
@@ -61,6 +57,12 @@ pub struct Locks {
     /// Also a locked show mode.
     pub fields_locked: bool,
     pub busy: bool,
+}
+
+impl ListsDevices for AudioMenu {
+    fn listing(&mut self) -> (&mut AudioSetup, &Option<String>, &Entity<Store>) {
+        (&mut self.setup, &self.draft.host, &self.store)
+    }
 }
 
 impl Locks {
@@ -102,50 +104,12 @@ impl AudioMenu {
             scroll: ScrollHandle::new(),
             draft,
             setup: AudioSetup::default(),
-            loads: 0,
-            listed: None,
             applying: false,
             channels,
             _subscriptions: subscriptions,
         };
-        menu.load(cx);
+        menu.load_devices(cx);
         menu
-    }
-
-    /// Lists the draft host's devices; only the latest load's answer is kept. A failure is an error notice.
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.loads += 1;
-        let mine = self.loads;
-        let host = self.draft.host.clone();
-        self.listed = Some(host.clone());
-        self.setup.loading = true;
-        cx.notify();
-        let listing = cx.background_executor().spawn(async move { list_devices(host) });
-        cx.spawn(async move |this, cx| {
-            let listed = listing.await;
-            let _ = this.update(cx, |this, cx| {
-                if mine != this.loads {
-                    return;
-                }
-                this.setup.loading = false;
-                match listed {
-                    Ok(devices) => this.setup.devices = Some(devices),
-                    Err(e) => {
-                        this.setup.devices = None;
-                        this.store.update(cx, |store, cx| store.fail(e, cx));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Lists the draft host's devices if another host's are listed (after the draft was set back).
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        if self.listed.as_ref() != Some(&self.draft.host) {
-            self.load(cx);
-        }
     }
 
     fn locks(&self, cx: &App) -> Option<Locks> {
@@ -209,7 +173,7 @@ impl AudioMenu {
         self.applying = false;
         if let Some(settings) = settings {
             self.draft = settings;
-            self.follow(cx);
+            self.follow_host(cx);
         }
         cx.notify();
     }
@@ -307,7 +271,7 @@ impl Render for AudioMenu {
             move |host, _, cx| {
                 let _ = menu.update(cx, |menu, cx| {
                     AudioSetup::set_host(&mut menu.draft, &host);
-                    menu.load(cx);
+                    menu.load_devices(cx);
                     menu.apply(cx);
                 });
             },
@@ -333,7 +297,7 @@ impl Render for AudioMenu {
             .flex_none()
             .rounded(radius::MD)
             .with_tip(Tip::new(t!("device.reload_tip")))
-            .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx)))
             .child(icon(Icon::ArrowClockwise, px(19.2)));
         let menu = cx.entity().downgrade();
         let buffer = select(

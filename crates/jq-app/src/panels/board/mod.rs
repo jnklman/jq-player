@@ -32,6 +32,7 @@ use gpui_kit::{
     canvas, div, point, px, rgb,
 };
 use jq_core::Action;
+use jq_core::press_of;
 use jq_show::{BoardButton, BoardPage, ButtonId, Cell, CueId, PageId};
 
 use self::look::{ButtonLook, Face, LEAST, Scale};
@@ -48,9 +49,9 @@ use crate::model::ShowModel;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
 use crate::widgets::{
-    HoverBar, LEDGE, MenuExt, Tip, TipExt, clear_outline, clear_outline_content, context_menu, focus_handle,
-    focus_outline, focus_visible, icon, ledge, outline, outline_content, outline_icon, parse_hex,
-    scroll_scope, smooth_wheel, sunk,
+    HoverBar, HoverBarExt, LEDGE, MenuExt, Tip, TipExt, clear_outline, clear_outline_content, context_menu,
+    focus_handle, focus_outline, focus_visible, icon, ledge, outline, outline_content, outline_icon,
+    parse_hex, scroll_scope, smooth_wheel, sunk,
 };
 
 /// Between the cells, and around the grid.
@@ -272,20 +273,18 @@ impl Soundboard {
         self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Edit)
     }
 
-    /// Show mode: a press starts the button's cue or does its action. One whose cue was deleted goes down like any
-    /// other. `release`: the cue to release when the press ends.
+    /// Show mode: a press starts the button's cue or does its action. One whose cue was deleted does too: the runner
+    /// says that it is gone, as for a key. `release`: the cue to release when the press ends.
     fn press(
         &mut self,
         finger: Option<TouchId>,
         button: ButtonId,
-        does: Option<Action>,
+        does: Action,
         release: Option<CueId>,
         cx: &mut Context<Self>,
     ) {
         self.let_go(finger, cx);
-        if let Some(action) = does {
-            self.store.read(cx).act(action);
-        }
+        self.store.read(cx).act(does);
         self.pressed.push(Pressed { finger, button, release });
         cx.notify();
     }
@@ -704,7 +703,7 @@ impl Soundboard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (id, cue, does) = (button.id, look.cue, look.press);
+        let (id, cue, does) = (button.id, look.cue, press_of(button));
         // Where it would go, as a dragged row of the cue list: tinted, what is in it faded.
         let dragged = self.dragging.is_some_and(|dragging| dragging.button == id);
         let selected = editing && !dragged && self.store.read(cx).board == Some(Pick::Button(id));
@@ -752,8 +751,8 @@ impl Soundboard {
                 }))
                 // The pointer's press already started it.
                 .on_click(move |e, _, cx| {
-                    if let (ClickEvent::Keyboard(_), Some(action)) = (e, does) {
-                        store.read(cx).act(action);
+                    if let ClickEvent::Keyboard(_) = e {
+                        store.read(cx).act(does);
                     }
                 });
             return wrap.child(element).children(focused).into_any_element();
@@ -1053,10 +1052,7 @@ impl Render for Soundboard {
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, now))
             .children(self.bar.sideways_scrollbar(&self.scroll, now))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         let area = if editing { FileDrop::watch(area, |this: &mut Self| &mut this.files, cx) } else { area };
         let listeners =
             editing.then(|| self.files.listeners(|this: &mut Self| &mut this.files, Self::files_dropped, cx));
@@ -1283,12 +1279,14 @@ mod tests {
         assert_eq!(actions(&requests), [Action::ReleaseCue(cue), Action::ReleaseCue(other)]);
     }
 
-    /// Show mode: a button whose cue was deleted goes down and up again like any other, and starts nothing.
+    /// Show mode: a button whose cue was deleted goes down and up again like any other; the show thread says
+    /// that its cue is gone.
     #[gpui_kit::test]
     fn a_button_without_its_cue_still_goes_down(cx: &mut TestAppContext) {
         let mut show = board();
         show.cues.clear();
         let link = show.soundboard[0].buttons[1].clone();
+        let gone = link.cue_id().unwrap();
         let index = usize::from(link.cell.row) * usize::from(show.soundboard[0].columns)
             + usize::from(link.cell.column);
         let (window, _store, requests) = panel(cx, show, true);
@@ -1320,7 +1318,7 @@ mod tests {
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         })
         .unwrap();
-        assert_eq!((pressed(cx), actions(&requests)), (None, vec![]));
+        assert_eq!((pressed(cx), actions(&requests)), (None, vec![Action::StartCue(gone)]));
     }
 
     /// "Fade board" and "Stop board" work while the board sounds.

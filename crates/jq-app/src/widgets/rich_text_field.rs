@@ -22,13 +22,15 @@ use gpui_kit::base::{A11yDisabledExt, SelectableText};
 use gpui_kit::component::input::{InputEvent, TextDecoration, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels, Role, ScrollHandle,
-    SharedString, Subscription, TestSupportExt, Window, div, px, rgb,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Role, ScrollHandle, SharedString,
+    Subscription, TestSupportExt, Window, div, px, rgb,
 };
 
 use super::controls::{field_focus_visible, focus_outline_bordered};
 use super::resize_grip::{Resizable, resize_grip};
-use super::{HoverBar, Tip, TipExt, grouped, icon, layered, outline, sends_on_blur, smooth_wheel};
+use super::{
+    HoverBar, HoverBarExt, Tip, TipExt, grouped, icon, layered, outline, sends_on_blur, smooth_wheel,
+};
 use super::{reveal_focus, text_menu};
 use crate::assets::Icon;
 use crate::i18n::t;
@@ -332,10 +334,7 @@ impl RichTextField {
             .child(smooth_wheel("rich-text-paragraph-wheel", &self.scroll))
             .child(text_)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
+            .hover_bar(|this: &mut Self| &mut this.bar, cx)
             .a11y_disabled(true)
             .test_support()
     }

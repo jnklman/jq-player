@@ -1,7 +1,7 @@
 //! The window's global keys: panic (Esc, fixed), the fixed keys of the cue list (arrows, Home, End and Ctrl+Up and Down
-//! move the selection, Shift extends it while editing; Delete deletes while editing and stops the selected cue in show
+//! move the selection, Shift extends it, Ctrl+A selects all; Delete deletes while editing and stops the selected cues in show
 //! mode), Ctrl+Left and Right, which close and open all groups, the fixed Ctrl shortcuts of edit mode (undo, redo,
-//! copy, cut, paste, duplicate, select all), the show's own (Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+N, Ctrl+O
+//! copy, cut, paste, duplicate), the show's own (Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+N, Ctrl+O
 //! and Ctrl+W create, open and close a show; also from a field, not N, O and W behind a dialog), Ctrl+F, which finds a
 //! cue (behind a dialog it is the dialog's), Ctrl+comma, which opens the settings, and the actions bound in the
 //! settings' key bindings (`settings.keys`: GO, FADE ALL, PAUSE ALL, STOP ALL, the actions on the selected cue, "Go
@@ -27,7 +27,7 @@
 use gpui_kit::{Keystroke, Modifiers, PhysicalKey, Window};
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
-use jq_show::{Chord, CueId, PageId, Show, Triggered};
+use jq_show::{Chord, CueId, PageId, Show};
 
 use crate::i18n::t;
 use crate::layout::Mode;
@@ -92,6 +92,8 @@ pub enum Key {
     Act(Action),
     /// Sent on every repeat of a held key too ([`repeating`]).
     Step(Action),
+    /// An action on the selected cues ([`Store::act_on_selected`]).
+    Selected(ControlAction),
     /// Moves the selection (or, following it, the playhead); `extend` moves the end of a range.
     Move(Move, bool),
     /// Moves the soundboard's selection by so many columns and rows.
@@ -143,7 +145,12 @@ pub enum Key {
 impl Key {
     /// Whether a held key does it again on every repeat.
     pub fn repeats(self) -> bool {
-        matches!(self, Key::Step(_) | Key::Move(..) | Key::OnBoard(..) | Key::Undo | Key::Redo)
+        match self {
+            Key::Selected(action) => repeating(action),
+            other => {
+                matches!(other, Key::Step(_) | Key::Move(..) | Key::OnBoard(..) | Key::Undo | Key::Redo)
+            }
+        }
     }
 }
 
@@ -319,7 +326,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     // redo go to a dialog that claims them.
     if editing && ctrl && !modifiers.alt {
         let shift = modifiers.shift;
-        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "a" | "v" | "d") {
+        if now.in_dialog && matches!(keystroke.key.as_str(), "z" | "y" | "c" | "x" | "v" | "d") {
             let undo = match keystroke.key.as_str() {
                 "z" => Some(if shift { Key::Redo } else { Key::Undo }),
                 "y" => Some(Key::Redo),
@@ -332,13 +339,16 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
             "y" => Some(Key::Redo),
             "c" | "x" if now.has_selection => Some(if keystroke.key == "c" { Key::Copy } else { Key::Cut }),
             "d" if !shift => now.has_selection.then_some(Key::Duplicate),
-            "a" => Some(Key::SelectAll),
             "v" => Some(Key::Paste(shift)),
             _ => None,
         };
         if key.is_some() {
             return key;
         }
+    }
+    // Selects in show mode too.
+    if ctrl && !modifiers.alt && !typing && !now.in_dialog && keystroke.key == "a" {
+        return Some(Key::SelectAll);
     }
     // In show mode GO and panic win even over a focused field, but for what is typed into the one that finds a cue or a
     // flag's note.
@@ -364,7 +374,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         return None;
     }
     let plain = !ctrl && !modifiers.alt;
-    let extend = modifiers.shift && editing;
+    let extend = modifiers.shift;
     let list_move = match keystroke.key.as_str() {
         "down" => Some(Move::By(1)),
         "up" => Some(Move::By(-1)),
@@ -401,7 +411,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         return if editing {
             now.has_selection.then_some(Key::Delete)
         } else {
-            now.selected.map(|cue| Key::Act(Action::StopCue(cue)))
+            now.selected.map(|_| Key::Selected(ControlAction::StopCue))
         };
     }
     // The context menu's fixed keys (`jq_core::keys::fixed_keys`): the Menu key, also with Shift, and Shift+F10.
@@ -423,7 +433,9 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         return (!now.in_dialog).then_some(Key::FocusGoto);
     }
     if bound == ControlAction::LoadAtCue {
-        return now.selected.filter(|_| !now.in_dialog).map(Key::LoadAt);
+        // As its menu entry: only a cue of the main list can be loaded.
+        let loadable = |cue: &CueId| !now.in_dialog && now.show.index_of(*cue).is_some();
+        return now.selected.filter(loadable).map(Key::LoadAt);
     }
     if bound.keys_only() {
         use ControlAction as C;
@@ -435,10 +447,9 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         };
         return ((possible && !now.in_dialog) || bound == C::FullScreen).then_some(Key::Ui(bound));
     }
-    let action = match bound.action(None) {
-        Some(action) => action,
-        // An action on the selected cue: nothing without one.
-        None => bound.action(Some(now.selected?))?,
+    let Some(action) = bound.action(None) else {
+        // An action on the selected cues: nothing without one.
+        return now.selected.map(|_| Key::Selected(bound));
     };
     Some(if repeating(bound) { Key::Step(action) } else { Key::Act(action) })
 }
@@ -464,16 +475,11 @@ impl Hotkeys {
 
 /// What `press` is the hotkey of; a key several cues have starts them all, one cue only once.
 pub fn hotkeys(show: &Show, press: &Press) -> Hotkeys {
-    let mut actions = Vec::new();
-    let mut cues: Vec<(CueId, bool)> = Vec::new();
     let pressed = |hotkey: Option<&Chord>| hotkey.is_some_and(|hotkey| matches(hotkey, press));
-    for trigger in show.triggers().filter(|trigger| pressed(trigger.hotkey)) {
-        match trigger.does {
-            Triggered::Cue(cue) if cues.iter().any(|(id, _)| *id == cue.id) => {}
-            Triggered::Cue(cue) => cues.push((cue.id, cue.release_trigger)),
-            Triggered::Action(button) => actions.push(button.action.into()),
-        }
-    }
+    let (buttons, cues) = show.triggered(|trigger| pressed(trigger.hotkey));
+    let actions = buttons.into_iter().map(|button| button.action.into()).collect();
+    let releases = |id| show.cue(id).is_some_and(|cue| cue.release_trigger);
+    let cues = cues.into_iter().map(|id| (id, releases(id))).collect();
     let page = show.soundboard.iter().find(|page| pressed(page.hotkey.as_ref())).map(|page| page.id);
     Hotkeys { actions, cues, page }
 }
@@ -801,7 +807,7 @@ mod tests {
         assert_eq!(action("shift-escape", Mode::Show, Focused::Control), Some(Action::Panic));
         assert_eq!(key("down", Mode::Show, Focused::Control), Some(Key::Move(Move::By(1), false)));
         assert_eq!(key("shift-up", Mode::Edit, Focused::Control), Some(Key::Move(Move::By(-1), true)));
-        assert_eq!(key("shift-up", Mode::Show, Focused::Control), Some(Key::Move(Move::By(-1), false)));
+        assert_eq!(key("shift-up", Mode::Show, Focused::Control), Some(Key::Move(Move::By(-1), true)));
         assert_eq!(key("home", Mode::Show, Focused::Control), Some(Key::Move(Move::Start, false)));
         assert_eq!(key("ctrl-down", Mode::Show, Focused::Control), Some(Key::Move(Move::NextScene, false)));
         assert_eq!(key("ctrl-space", Mode::Show, Focused::Control), None);
@@ -852,10 +858,20 @@ mod tests {
             global_key(&press(name), &now)
         };
         assert_eq!(take("k", None), None, "nothing to act on");
-        assert_eq!(take("k", Some(cue)), Some(Key::Act(Action::TogglePauseCue(cue))));
-        assert_eq!(take("v", Some(cue)), Some(Key::Step(Action::VolumeUp(cue))));
-        assert_eq!(take("delete", Some(cue)), Some(Key::Act(Action::StopCue(cue))));
+        assert_eq!(take("k", Some(cue)), Some(Key::Selected(ControlAction::TogglePauseCue)));
+        assert_eq!(take("v", Some(cue)), Some(Key::Selected(ControlAction::VolumeUp)));
+        assert_eq!(take("delete", Some(cue)), Some(Key::Selected(ControlAction::StopCue)));
         assert_eq!(take("ctrl-g", None), Some(Key::FocusGoto));
+        // A load at a time only for a cue of the main list, not for one that is elsewhere.
+        let listed = jq_show::Cue::new(jq_show::CueKind::Wait(jq_show::WaitCue { duration: 1.0 }));
+        let id = listed.id;
+        let show = Show { cues: vec![listed], ..Show::default() };
+        let keys = [bind(Chord::new("F5", ""), ControlAction::LoadAtCue)];
+        let load = |selected| {
+            let now = Situation { selected, show: &show, ..situation(Mode::Show, Focused::Control, &keys) };
+            global_key(&press("f5"), &now)
+        };
+        assert_eq!((load(Some(id)), load(Some(cue)), load(None)), (Some(Key::LoadAt(id)), None, None));
         assert_eq!(take("menu", Some(cue)), Some(Key::CueMenu));
     }
 
@@ -1018,6 +1034,8 @@ mod tests {
         assert_eq!(take("delete", true), Some(Key::Delete));
         let show = situation(Mode::Show, Focused::Control, &keys);
         assert_eq!(global_key(&press("ctrl-z"), &show), None, "not in show mode");
+        assert_eq!(global_key(&press("ctrl-a"), &show), Some(Key::SelectAll), "in both modes");
+        assert_eq!(key("ctrl-a", Mode::Show, Focused::TextField), None, "the field's own");
     }
 
     #[test]
@@ -1041,7 +1059,7 @@ mod tests {
             let now = Situation { in_dialog: true, has_selection: true, ..situation(mode, focused, &keys) };
             global_key(&press(name), &now)
         };
-        for name in ["down", "home", "ctrl-up", "delete", "ctrl-c", "ctrl-v", "ctrl-z", "ctrl-g"] {
+        for name in ["down", "home", "ctrl-up", "delete", "ctrl-a", "ctrl-c", "ctrl-v", "ctrl-z", "ctrl-g"] {
             assert_eq!(take(name, Mode::Edit, Focused::Control), None, "{name}");
         }
         assert_eq!(take("space", Mode::Edit, Focused::Control), Some(Key::Act(Action::Go)));

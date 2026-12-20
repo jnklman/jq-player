@@ -15,7 +15,6 @@ use gpui_kit::{
 };
 use jq_show::{Cue, CueKind};
 
-use crate::control::is_control;
 use crate::format::db;
 use crate::i18n::t;
 use crate::model::CueInfo;
@@ -86,7 +85,7 @@ fn type_main_label(cue: &Cue) -> Option<String> {
         CueKind::Wait(_) => t!("inspector.tab.wait"),
         CueKind::GoTo(_) => t!("inspector.tab.goto"),
         CueKind::Midi(_) | CueKind::Osc(_) => t!("inspector.tab.messages"),
-        _ if is_control(cue) => t!("inspector.tab.action"),
+        _ if cue.kind.control_kind().is_some() => t!("inspector.tab.action"),
         _ => return None,
     })
 }

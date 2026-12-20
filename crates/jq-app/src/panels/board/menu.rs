@@ -11,7 +11,7 @@ use crate::i18n::t;
 use crate::panels::cues::entries;
 use crate::panels::cues::entries::ctrl;
 use crate::panels::cues::menu::type_actions;
-use crate::panels::cues::toolbar::{Adds, add_groups_at};
+use crate::panels::cues::toolbar::add_groups_at;
 use crate::store::Store;
 use crate::widgets::{Menu, MenuItem, SubMenu};
 
@@ -59,10 +59,8 @@ pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell, cx: &App) -
     let fits = |add| commands::fits(store.read(cx), add, place);
     let menu = {
         let store = store.clone();
-        entries::add_entries(menu, add_groups_at(place), fits, move |adds, window, cx| match adds {
-            Adds::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, place, cx)),
-            Adds::Files(files) => commands::add_files_at(&store, files, place, window, cx),
-            Adds::Library => store.update(cx, |store, cx| commands::open_library_at(store, place, cx)),
+        entries::add_entries(menu, add_groups_at(place), fits, move |adds, window, cx| {
+            adds.add_at(&store, place, window, cx);
         })
     };
     let mut actions = SubMenu::default();

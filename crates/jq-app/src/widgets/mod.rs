@@ -61,7 +61,7 @@ pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 #[cfg(test)]
 pub use reveal::DURATION as MOTION;
 pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
-pub use scroll::{HoverBar, StickToBottom, native_scrollbar, style_scrollbars};
+pub use scroll::{HoverBar, HoverBarExt, StickToBottom, native_scrollbar, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, pan, smooth_wheel};
 pub use text_menu::text_menu;
@@ -134,6 +134,20 @@ fn badge_box(id: impl Into<ElementId>, label: SharedString, foreground: u32) -> 
         .text_size(px(11.0))
         .line_height(px(11.0 * 20.0 / 14.0))
         .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// A caption in the head of a table of keys and MIDI controls: 11 px, upper case and spaced 0.06 em, in
+/// `muted_foreground`.
+pub fn table_caption(text: &str, window: &Window) -> Div {
+    let size = 11.0;
+    div().flex().min_w_0().text_color(rgb(color::MUTED_FOREGROUND)).child(tracked(
+        &text.to_uppercase(),
+        gpui_kit::font(crate::theme::font::SANS),
+        px(size),
+        px(16.0),
+        px(size * 0.06),
+        window,
+    ))
 }
 
 /// Text with `spacing` after every character (letter spacing), which GPUI's text lacks: the text is shaped once

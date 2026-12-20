@@ -49,6 +49,11 @@ impl Pick {
         Self(vec![Term { from: Who::Selected, to: None, without: false }])
     }
 
+    /// Whether it is just `selected`.
+    pub(super) fn is_selected(&self) -> bool {
+        matches!(&self.0[..], [Term { from: Who::Selected, to: None, .. }])
+    }
+
     /// Whether it is `cue *`: every cue.
     pub(super) fn is_all(&self) -> bool {
         matches!(&self.0[..], [Term { from: Who::Number(number), to: None, .. }] if number == "*")

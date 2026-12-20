@@ -2,12 +2,14 @@
 //! choices for host, device and buffer, read from a draft of the settings (which host and device changes write) and the
 //! open device from the view; whether the draft's channels and channel pairs fit them.
 
+use gpui_kit::{Context, Entity};
 use jq_audio::DeviceInfo;
 use jq_core::LocalSettings;
 
 use crate::format::{device_name, number};
 use crate::i18n::t;
 use crate::model::View;
+use crate::store::Store;
 use crate::widgets::{Choice, with_missing};
 
 /// Buffer sizes the backend takes (powers of two).
@@ -22,7 +24,7 @@ pub struct AudioDevices {
 }
 
 /// Lists the devices of `host`; slow, so off the UI thread.
-pub fn list_devices(host: Option<String>) -> Result<AudioDevices, jq_backend::error::Error> {
+fn list_devices(host: Option<String>) -> Result<AudioDevices, jq_backend::error::Error> {
     let devices =
         jq_audio::list_devices(host.as_deref()).map_err(|e| jq_backend::error::Error::from(e.detail()))?;
     let host = host.unwrap_or_else(jq_audio::default_host_name);
@@ -41,6 +43,55 @@ fn is_host_id(device: &str) -> bool {
 pub struct AudioSetup {
     pub devices: Option<AudioDevices>,
     pub loading: bool,
+    /// Counts the listings, so only the latest one's answer is kept.
+    loads: u64,
+    /// The host whose devices are listed (or being loaded).
+    listed: Option<Option<String>>,
+}
+
+/// A view with a draft of the settings that lists the devices of its host.
+pub trait ListsDevices: Sized + 'static {
+    /// The view's listing, the host in its draft, and the store for errors.
+    fn listing(&mut self) -> (&mut AudioSetup, &Option<String>, &Entity<Store>);
+
+    /// Lists the draft host's devices; only the latest listing's answer is kept. A failure is an error notice.
+    fn load_devices(&mut self, cx: &mut Context<Self>) {
+        let (setup, host, _) = self.listing();
+        let host = host.clone();
+        setup.loads += 1;
+        setup.listed = Some(host.clone());
+        setup.loading = true;
+        let mine = setup.loads;
+        cx.notify();
+        let listing = cx.background_executor().spawn(async move { list_devices(host) });
+        cx.spawn(async move |this, cx| {
+            let listed = listing.await;
+            let _ = this.update(cx, |this, cx| {
+                let (setup, _, store) = this.listing();
+                if mine != setup.loads {
+                    return;
+                }
+                setup.loading = false;
+                match listed {
+                    Ok(devices) => setup.devices = Some(devices),
+                    Err(e) => {
+                        setup.devices = None;
+                        store.update(cx, |store, cx| store.fail(e, cx));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lists the draft host's devices if another host's are listed (after the draft was set back).
+    fn follow_host(&mut self, cx: &mut Context<Self>) {
+        let (setup, host, _) = self.listing();
+        if setup.listed.as_ref() != Some(host) {
+            self.load_devices(cx);
+        }
+    }
 }
 
 impl AudioSetup {
@@ -333,6 +384,7 @@ mod tests {
                 devices: vec![device("alsa:usb", Some(8), Some((64, 1024)))],
             }),
             loading: false,
+            ..AudioSetup::default()
         }
     }
 

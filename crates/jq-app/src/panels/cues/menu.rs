@@ -2,17 +2,16 @@
 //! cue, adding above or below the selection, the clipboard, grouping, links, arming and flagging, loading at a time,
 //! the cue's id, select all, renumber and delete. What changes the show goes through [`crate::commands`], as the
 //! toolbar's buttons and the keys do. In show mode ([`show_menu`]): the few entries that change nothing that plays,
-//! for one cue.
+//! for one cue or, the flags, for the selected ones.
 
 use gpui_kit::{App, ClipboardItem, Context, Entity, Window};
 use jq_core::CueName;
 use jq_show::{Cue, CueId, CueKind};
 
 use super::entries::{self, ctrl};
-use super::toolbar::{Adds, add_groups, link_entries};
+use super::toolbar::{add_groups, link_entries};
 use crate::assets::Icon;
 use crate::commands;
-use crate::cue::is_placeholder;
 use crate::dialogs::DialogKind;
 use crate::dialogs::waveform::can_open;
 use crate::i18n::t;
@@ -127,45 +126,48 @@ pub fn cue_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
 }
 
 /// The menu in show mode, for the cue `pointed` at, or else the selected one, named at its top: the waveform of a sound
-/// cue (its dialog only plays then), loading at a time, the cue's id, and its flag with
-/// the note.
+/// cue (its dialog only plays then), loading at a time, the cue's id, and its flag with the note. With several cues
+/// selected and none pointed at beside them it is for them all: their number at its top, and their flags.
 pub fn show_menu(menu: Menu, store: &Entity<Store>, pointed: Option<CueId>, cx: &App) -> Menu {
     let now = store.read(cx);
     let Some(show) = now.show.as_ref() else {
         return menu;
     };
-    let cue = pointed.or(now.selection.selected).and_then(|id| show.cue(id));
+    let selected = now.selected();
+    let several = selected.len() > 1 && pointed.is_none_or(|id| selected.contains(&id));
+    let cue = pointed.or(now.selection.selected).filter(|_| !several).and_then(|id| show.cue(id));
     let id = cue.map(|cue| cue.id);
+    let flagged = if several { now.selected_outer() } else { id.into_iter().collect() };
     let mut menu = menu.accessibility_label(t!("cuelist.title"));
+    if several {
+        menu = menu.label(t!("status.cues", count = selected.len()));
+    }
     if let Some(cue) = cue {
         menu = menu.label(cue_name(&CueName::of(cue)));
         if matches!(cue.kind, CueKind::Sound(_)) {
             menu = menu.item(waveform(t!("cuemenu.show_waveform"), store, cue.id, cx));
         }
-        if commands::has_targets(&cue.kind) {
+        if cue.kind.has_targets() {
             menu = menu.item(jump_to_target(store, cue.id, cx));
         }
     }
-    menu.item(load_at(store, id, cx)).item(copy_id(id)).separator().item(toggle_flag(store, id, cx)).item(
-        MenuItem::new(t!("cuemenu.flag_note")).inset().disabled(id.is_none()).on_click({
+    menu.item(load_at(store, id, cx))
+        .item(copy_id(id))
+        .separator()
+        .item(toggle_flag(store, flagged.clone(), cx))
+        .item(MenuItem::new(t!("cuemenu.flag_note")).inset().disabled(flagged.is_empty()).on_click({
             let store = store.clone();
-            move |_, cx| {
-                if let Some(id) = id {
-                    store.update(cx, |store, cx| commands::note_flag(store, id, cx));
-                }
-            }
-        }),
-    )
+            move |_, cx| store.update(cx, |store, cx| commands::note_flags(store, &flagged, cx))
+        }))
 }
 
-/// Flags the cue `id`, or takes its flag off.
-fn toggle_flag(store: &Entity<Store>, id: Option<CueId>, cx: &App) -> MenuItem {
+/// Flags the cues `ids`, or takes their flags off if all have one.
+fn toggle_flag(store: &Entity<Store>, ids: Vec<CueId>, cx: &App) -> MenuItem {
     let now = store.read(cx);
-    let cue = id.and_then(|id| now.show.as_ref()?.cue(id));
+    let flagged = commands::all_flagged_of(now, &ids);
     let store = store.clone();
-    entries::flag(cue.map(|cue| cue.flag.is_some()), now).on_click(move |_, cx| {
-        store.update(cx, |store, cx| commands::toggle_flag_of(store, id.as_slice(), cx))
-    })
+    entries::flag(flagged, now)
+        .on_click(move |_, cx| store.update(cx, |store, cx| commands::toggle_flag_of(store, &ids, cx)))
 }
 
 /// Opens the waveform of the sound cue `id`.
@@ -237,7 +239,7 @@ pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Me
             .separator(),
         CueKind::Sound(_) => {
             let label =
-                if is_placeholder(&cue) { t!("cuemenu.choose_file") } else { t!("cuemenu.replace_file") };
+                if cue.is_placeholder() { t!("cuemenu.choose_file") } else { t!("cuemenu.replace_file") };
             let waveform = waveform(t!("cuemenu.edit_waveform"), &store, id, cx);
             menu.item(waveform)
                 .item(
@@ -247,7 +249,7 @@ pub fn type_actions(menu: Menu, store: &Entity<Store>, cue: Cue, cx: &App) -> Me
                 )
                 .separator()
         }
-        kind if commands::has_targets(kind) => menu.item(jump_to_target(&store, id, cx)).separator(),
+        kind if kind.has_targets() => menu.item(jump_to_target(&store, id, cx)).separator(),
         _ => menu,
     }
 }
@@ -263,13 +265,8 @@ fn add_submenu(store: &Entity<Store>, side: Side, cx: &App) -> SubMenu {
     let fits = |add| here.is_none_or(|here| commands::fits(store.read(cx), add, here));
     let store = store.clone();
     entries::add_entries(SubMenu::default(), add_groups(), fits, move |adds, window, cx| {
-        let Some(place) = place(store.read(cx)) else {
-            return;
-        };
-        match adds {
-            Adds::Cue(add) => store.update(cx, |store, cx| commands::add_at(store, add, place, cx)),
-            Adds::Files(files) => commands::add_files_at(&store, files, place, window, cx),
-            Adds::Library => store.update(cx, |store, cx| commands::open_library_at(store, place, cx)),
+        if let Some(place) = place(store.read(cx)) {
+            adds.add_at(&store, place, window, cx);
         }
     })
 }

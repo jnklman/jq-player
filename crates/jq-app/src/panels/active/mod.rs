@@ -8,7 +8,7 @@ use crate::widgets::scroll_scope;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Entity, MouseButton, ScrollHandle, Stateful, TestSupportExt, Window, div, rgb};
+use gpui_kit::{Context, Div, Entity, ScrollHandle, Stateful, TestSupportExt, Window, div, rgb};
 
 use super::PanelId;
 use super::frame::PanelFrame;
@@ -16,7 +16,7 @@ use crate::i18n::t;
 use crate::running::{count_line, running_list};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{HoverBar, StickToBottom, smooth_wheel};
+use crate::widgets::{HoverBar, HoverBarExt, StickToBottom, smooth_wheel};
 use rows::Rows;
 
 pub struct ActiveCues {
@@ -98,11 +98,7 @@ impl Render for ActiveCues {
             .child(smooth_wheel("active-wheel", &self.scroll))
             .child(scroller)
             .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.bar.hover(*hovered, cx)))
-            // In the capture phase: the buttons and the scrollbar take their own presses.
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.bar.press(true, cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.bar.press(false, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.bar.press(false, cx)));
+            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         PanelFrame::new(PanelId::Active.title()).panel(PanelId::Active).actions(count).child(area)
     }
 }
