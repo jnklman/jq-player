@@ -16,7 +16,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, Pixels, Role, SharedString, Stateful, Task, TestSupportExt,
-    Window, canvas, div, font, px, rgb, transparent_black,
+    Window, div, font, px, rgb, transparent_black,
 };
 use jq_core::Action;
 use jq_core::keys::{ControlAction, KeyBinding};
@@ -24,13 +24,16 @@ use jq_show::CueId;
 
 use super::PanelId;
 use super::frame::PanelFrame;
-use crate::control::{control_target, type_color, type_label};
+use crate::control::control_target;
+use crate::cue::{type_color, type_label};
 use crate::i18n::t;
 use crate::keys::bound_keys;
 use crate::model::ShowModel;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, radius, space, text};
-use crate::widgets::{Look, Tip, TipExt, badge, baseline, tracked, transport_button, transport_hint};
+use crate::widgets::{
+    Look, Tip, TipExt, badge, baseline, measured_width, tracked, transport_button, transport_hint,
+};
 
 /// "loading" shows only once arming takes this long, so stepping through cues doesn't flash it.
 const LOADING_DELAY: Duration = Duration::from_millis(400);
@@ -476,28 +479,10 @@ impl Render for Transport {
                 .child(div().flex().gap(space(3.0)).child(fade).child(pause).child(stop)),
         };
 
-        let this = cx.entity().downgrade();
-        let measure = canvas(
-            move |bounds, window, cx| {
-                let width = bounds.size.width;
-                let _ = this.update(cx, |this, _| {
-                    if this.width != Some(width) {
-                        this.width = Some(width);
-                        // `notify` does nothing while drawing.
-                        window.request_animation_frame();
-                    }
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
         PanelFrame::new(PanelId::Transport.title())
             .panel(PanelId::Transport)
             .fit()
-            .child(div().relative().child(measure).child(grid))
+            .child(div().relative().child(measured_width(|this: &mut Self| &mut this.width, cx)).child(grid))
     }
 }
 

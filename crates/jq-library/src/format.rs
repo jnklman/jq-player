@@ -228,6 +228,15 @@ impl ParamKind {
         }
     }
 
+    /// Whether a number's default lies between its minimum and maximum; always for other kinds.
+    pub fn default_in_range(&self) -> bool {
+        match self {
+            ParamKind::Int { min, max, default, .. } => (min..=max).contains(&default),
+            ParamKind::Float { min, max, default, .. } => (min..=max).contains(&default),
+            ParamKind::Text { .. } | ParamKind::Choice { .. } => true,
+        }
+    }
+
     pub fn map(&self) -> &[[f64; 2]] {
         match self {
             ParamKind::Int { map, .. } | ParamKind::Float { map, .. } => map,

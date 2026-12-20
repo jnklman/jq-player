@@ -112,13 +112,10 @@ fn level_group(
     let label: SharedString = t!("control.volume").into();
     let slider = volume_slider(label.clone(), limits, window, cx);
     let setter = &rows.setter;
-    let (live, commit, typed) = (setter.clone(), setter.clone(), setter.clone());
     let level = move |db: f64| if db <= limits.min_db { SILENCE_DB } else { round_fader_db(db) };
     let write = |volume: f64| audio_patch(move |level, _, _| *level = volume);
     slider.update(cx, |slider, cx| {
-        slider.on_change(move |db, _, cx| live.set(write(level(db)), true, cx));
-        slider.on_commit(move |db, _, cx| commit.set(write(level(db)), false, cx));
-        slider.on_number(move |db, _, cx| typed.set(write(db), false, cx), cx);
+        setter.slide(slider, level, write, cx);
         let number =
             NumberSpec { min: None, max: Some(limits.max_db), step: 0.5, integer: false, optional: false };
         slider.number(number, Some("dB".into()), window, cx);
@@ -133,12 +130,9 @@ fn level_group(
 
     let label: SharedString = t!("control.pan").into();
     let slider = keyed_slider("sound-pan-slider", label.clone(), (-1.0, 1.0, 0.01, 0.0), window, cx);
-    let (live, commit, typed) = (setter.clone(), setter.clone(), setter.clone());
     let write = |pan: f64| audio_patch(move |_, own, _| *own = clamp(pan, Some(-1.0), Some(1.0)));
     slider.update(cx, |slider, cx| {
-        slider.on_change(move |pan, _, cx| live.set(write(pan), true, cx));
-        slider.on_commit(move |pan, _, cx| commit.set(write(pan), false, cx));
-        slider.on_number(move |pan, _, cx| typed.set(write(pan), false, cx), cx);
+        setter.slide(slider, |pan| pan, write, cx);
         slider.format(pan_label);
         slider.show(pan, pan, rows.locked, window, cx);
     });
@@ -159,12 +153,9 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
             let label: SharedString = t!("control.rate").into();
             let slider =
                 keyed_slider("rate-slider", label.clone(), (RATE_MIN, RATE_MAX, 1.0, 100.0), window, cx);
-            let (live, commit, typed) = (setter.clone(), setter.clone(), setter.clone());
-            let clamped = move |rate: f64| write_rate(rate.round().clamp(RATE_MIN, RATE_MAX));
+            let whole = |rate: f64| rate.round().clamp(RATE_MIN, RATE_MAX);
             slider.update(cx, |slider, cx| {
-                slider.on_change(move |rate, _, cx| live.set(clamped(rate), true, cx));
-                slider.on_commit(move |rate, _, cx| commit.set(clamped(rate), false, cx));
-                slider.on_number(move |rate, _, cx| typed.set(write_rate(rate), false, cx), cx);
+                setter.slide(slider, whole, write_rate, cx);
                 let number = NumberSpec {
                     min: Some(RATE_MIN),
                     max: Some(RATE_MAX),
@@ -207,13 +198,9 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
             let label: SharedString = t!("effect.transposition").into();
             let range = (-TRANSPOSE_MAX, TRANSPOSE_MAX, 0.5, 0.0);
             let slider = keyed_slider("transpose-slider", label.clone(), range, window, cx);
-            let (live, commit, typed) = (setter.clone(), setter.clone(), setter.clone());
-            let clamped =
-                move |semitones: f64| write_transpose(semitones.clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX));
+            let bounded = |semitones: f64| semitones.clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX);
             slider.update(cx, |slider, cx| {
-                slider.on_change(move |value, _, cx| live.set(clamped(value), true, cx));
-                slider.on_commit(move |value, _, cx| commit.set(clamped(value), false, cx));
-                slider.on_number(move |value, _, cx| typed.set(write_transpose(value), false, cx), cx);
+                setter.slide(slider, bounded, write_transpose, cx);
                 let number = NumberSpec {
                     min: Some(-TRANSPOSE_MAX),
                     max: Some(TRANSPOSE_MAX),

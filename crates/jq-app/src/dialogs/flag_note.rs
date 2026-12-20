@@ -15,8 +15,7 @@ use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
-    DialogView, close_button, dialog_box, dialog_footer, dialog_header, hint, outline_content, primary,
-    text_input,
+    DialogView, closing_header, dialog_box, dialog_footer, hint, outline_content, primary, text_input,
 };
 
 /// The key context around the field of a flag's note, by which the window's keys know it.
@@ -102,10 +101,6 @@ impl DialogView for FlagNoteDialog {
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.note.focus_handle(cx)
     }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
 }
 
 impl Render for FlagNoteDialog {
@@ -134,12 +129,7 @@ impl Render for FlagNoteDialog {
                 .child(outline_content().child(t!("common.save"))),
         );
         dialog_box("flag-note-dialog", px(WIDTH), window)
-            .child(
-                dialog_header(t!("header_cue.flag_note")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("header_cue.flag_note"), &self.close, cx))
             .child(content)
             .child(footer)
             .test_support()

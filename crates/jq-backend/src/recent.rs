@@ -26,7 +26,7 @@ pub struct RecentShow {
 impl RecentShow {
     /// A show of which only its file is known: named after it.
     fn of(path: &Path) -> Self {
-        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = jq_show::paths::title_of(path);
         Self { path: path.to_path_buf(), name }
     }
 }

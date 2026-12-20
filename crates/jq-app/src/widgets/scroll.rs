@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarMotion};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, DispatchPhase, HitboxBehavior, MouseButton, Pixels, ScrollDelta,
-    ScrollEvent, ScrollHandle, Task, canvas, point, px,
+    AnyElement, App, Axis, Bounds, Context, DispatchPhase, Div, HitboxBehavior, MouseButton, Pixels,
+    ScrollDelta, ScrollEvent, ScrollHandle, Stateful, Task, canvas, point, px,
 };
 
+use super::{scroll_scope, smooth_wheel};
 use crate::theme::{alpha, color};
 
 /// How long the scrollbar stays after the pointer left.
@@ -140,6 +141,27 @@ pub trait HoverBarExt: StatefulInteractiveElement {
 }
 
 impl<E: StatefulInteractiveElement> HoverBarExt for E {}
+
+/// `area` (with its id and its place in the layout) as a scroll area: a wheel notch glides, the scrollbar shows on hover
+/// (the view's `shown`, which `bar` picks) and `scroller`, which fills it, scrolls up and down. The scroller's children
+/// are the ones [`ScrollHandle::scroll_to_item`] reaches; what `area` holds already lies behind it.
+pub fn scroll_area<V: 'static>(
+    area: Stateful<Div>,
+    scroll: &ScrollHandle,
+    shown: &HoverBar,
+    bar: fn(&mut V) -> &mut HoverBar,
+    scroller: impl StatefulInteractiveElement + Styled + IntoElement,
+    cx: &Context<V>,
+) -> Stateful<Div> {
+    let scroller = scroller.size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(scroll);
+    area.relative()
+        .min_h_0()
+        .overflow_hidden()
+        .child(smooth_wheel("wheel", scroll))
+        .child(scroll_scope(scroll, scroller))
+        .children(shown.scrollbar(scroll, Instant::now()))
+        .hover_bar(bar, cx)
+}
 
 /// A scroll area's pointer state, for [`HoverBar::scrollbar`].
 #[derive(Default)]

@@ -1,0 +1,306 @@
+//! What is wrong with a cue of the open show, found whenever the show is shown: targets it cannot act on, triggers that
+//! never fire, positions its targets do not have.
+
+use std::collections::HashSet;
+
+use super::*;
+
+/// A further problem of a cue (the UI words it): values only a hand-edited
+/// show file has, a trigger that never fires, a target it cannot act on, a
+/// file that is no audio. `time`, `end` and `start` are seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    Value(ValueIssue),
+    Cue(CueProblem),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CueProblem {
+    StartFromSoundOnly {
+        cue: CueName,
+    },
+    StartFromAfterEnd {
+        time: f64,
+        cue: CueName,
+        end: f64,
+    },
+    StartFromBeforeStart {
+        time: f64,
+        cue: CueName,
+        start: f64,
+    },
+    NoStopwatch,
+    StopwatchDeleted,
+    TargetDeleted,
+    TargetsDeleted {
+        gone: usize,
+        total: usize,
+    },
+    NoPrevious,
+    StartNeedsChosen,
+    OutputMissing {
+        output: String,
+    },
+    StartsItself,
+    PositionPlaylist {
+        cue: CueName,
+    },
+    PositionAfterEnd {
+        time: f64,
+        cue: CueName,
+        end: f64,
+    },
+    PositionBeforeStart {
+        time: f64,
+        cue: CueName,
+        start: f64,
+    },
+    NoMarks {
+        cue: CueName,
+    },
+    /// Mark `index` (from 1) of `count`.
+    MarkMissing {
+        index: usize,
+        cue: CueName,
+        count: usize,
+    },
+    HotkeyNoKey,
+    HotkeyOutsideMain {
+        key: Chord,
+    },
+    HotkeyReserved {
+        key: Chord,
+    },
+    HotkeyTakenGlobally {
+        key: Chord,
+        action: ControlAction,
+    },
+    MidiOutsideMain,
+    MidiTakenGlobally {
+        action: ControlAction,
+    },
+    ReleaseIgnored,
+    /// The file (of playlist `item`, from 1) is no audio the program reads.
+    FileUnreadable {
+        item: Option<usize>,
+        reason: Detail,
+    },
+}
+
+/// The cues a control cue's targets name, as playback picks them; none for another cue.
+pub(super) fn chosen_targets(show: &Show, cue: &Cue) -> Vec<CueId> {
+    cue.kind.targets().map_or_else(Vec::new, |targets| show.chosen_targets(cue.id, targets))
+}
+
+/// A go-to cue's target was deleted or is no longer at the top level, a
+/// control cue has no target left (or a stopwatch cue's stopwatch is gone),
+/// or a loop exit cue waits for the exit of a cue no longer in its target.
+pub(super) fn target_missing(show: &Show, cue: &Cue) -> bool {
+    if let Some(Targets::Cues(ids)) = cue.kind.targets()
+        && (ids.is_empty() || ids.iter().any(|id| show.cue(*id).is_none()))
+    {
+        return true;
+    }
+    match (&cue.kind, cue.advance.at) {
+        (CueKind::GoTo(g), _) => g.target.is_some_and(|t| show.index_of(t).is_none()),
+        (CueKind::Stopwatch(w), _) => {
+            w.watch.as_ref().is_some_and(|id| !show.stopwatches.iter().any(|s| &s.id == id))
+        }
+        (CueKind::ExitLoop(d), AdvanceAt::LoopExit { of: Some(of) }) => {
+            // Any running cue may be the one.
+            if matches!(d.targets, Targets::All(_) | Targets::Output { .. }) {
+                return false;
+            }
+            let mut targets = chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t));
+            cue.advance.start_next && !targets.any(|t| t.id == of || t.descendants().contains(&of))
+        }
+        _ => false,
+    }
+}
+
+/// Targets a control cue cannot act on: none chosen, deleted ones, no entry
+/// before it, a stopwatch that is gone, "all" or an output for a start cue
+/// (which starts only chosen cues), or start cues starting themselves.
+pub(super) fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
+    let mut problems = Vec::new();
+    let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
+    match &cue.kind {
+        CueKind::Stopwatch(w) => match &w.watch {
+            None => problems.push(CueProblem::NoStopwatch),
+            Some(id) if !show.stopwatches.iter().any(|s| &s.id == id) => {
+                problems.push(CueProblem::StopwatchDeleted);
+            }
+            _ => {}
+        },
+        kind => match kind.targets() {
+            None => {}
+            Some(Targets::Cues(ids)) if !ids.is_empty() => {
+                let gone = ids.iter().filter(|id| show.cue(**id).is_none()).count();
+                if gone == ids.len() {
+                    problems.push(CueProblem::TargetDeleted);
+                } else if gone > 0 {
+                    problems.push(CueProblem::TargetsDeleted { gone, total: ids.len() });
+                }
+            }
+            Some(Targets::Previous(_)) if show.previous_control_target_before(cue.id).is_none() => {
+                problems.push(CueProblem::NoPrevious);
+            }
+            Some(Targets::All(_) | Targets::Output { .. }) if starts => {
+                problems.push(CueProblem::StartNeedsChosen);
+            }
+            Some(Targets::Output { output }) if !show.outputs.iter().any(|o| &o.id == output) => {
+                problems.push(CueProblem::OutputMissing { output: output.clone() });
+            }
+            _ => {}
+        },
+    }
+    if starts_itself(show, cue) {
+        problems.push(CueProblem::StartsItself);
+    }
+    problems
+}
+
+/// True if starting the start cue `cue` starts it again at once, directly
+/// or through other start cues (none of them with a pre-wait in between).
+pub(super) fn starts_itself(show: &Show, cue: &Cue) -> bool {
+    let is_start = |c: &Cue| matches!(&c.kind, CueKind::StartStop(s) if s.action == StartStopAction::Start);
+    if !is_start(cue) || cue.pre_wait > 0.0 {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    let mut stack = vec![cue.id];
+    while let Some(id) = stack.pop() {
+        let Some(current) = show.cue(id) else { continue };
+        for target in chosen_targets(show, current) {
+            if target == cue.id {
+                return true;
+            }
+            if show.cue(target).is_some_and(|t| is_start(t) && t.pre_wait <= 0.0) && seen.insert(target) {
+                stack.push(target);
+            }
+        }
+    }
+    false
+}
+
+/// Where a sound cue ends: its end position, else its file's end (`None`
+/// while the file's length is not known).
+pub(super) fn sound_end(s: &SoundCue, duration: impl Fn(&String) -> Option<f64>) -> Option<f64> {
+    match (s.end, duration(&s.file)) {
+        (Some(end), Some(file)) => Some(end.min(file)),
+        (end, file) => end.or(file),
+    }
+}
+
+/// A start cue's "start from" that its targets cannot play from: past a
+/// sound cue's end (it ends at once), before its start (it plays from
+/// there), or a target that is no sound cue (it starts from the top).
+pub(super) fn start_from_problems(
+    show: &Show,
+    cue: &Cue,
+    duration: impl Fn(&String) -> Option<f64>,
+) -> Vec<CueProblem> {
+    let CueKind::StartStop(c) = &cue.kind else { return Vec::new() };
+    let Some(from) = c.from.filter(|_| c.action == StartStopAction::Start) else { return Vec::new() };
+    let targets = chosen_targets(show, cue);
+    let mut problems = Vec::new();
+    for target in targets.iter().filter_map(|t| show.cue(*t)) {
+        let name = CueName::of(target);
+        let CueKind::Sound(s) = &target.kind else {
+            problems.push(CueProblem::StartFromSoundOnly { cue: name });
+            continue;
+        };
+        if let Some(end) = sound_end(s, &duration).filter(|end| from >= *end) {
+            problems.push(CueProblem::StartFromAfterEnd { time: from, cue: name, end });
+        } else if from < s.start {
+            problems.push(CueProblem::StartFromBeforeStart { time: from, cue: name, start: s.start });
+        }
+    }
+    problems
+}
+
+/// A position cue's jump its targets cannot make: past a sound cue's end
+/// (it ends at once), a mark it does not have, or anything but a relative
+/// jump on a playlist (which is ignored). A group as target: its cues.
+pub(super) fn position_problems(
+    show: &Show,
+    cue: &Cue,
+    duration: impl Fn(&String) -> Option<f64>,
+) -> Vec<CueProblem> {
+    let CueKind::Position(p) = &cue.kind else { return Vec::new() };
+    let mut targets: Vec<&Cue> = Vec::new();
+    for target in chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t)) {
+        match &target.kind {
+            CueKind::Group(_) => targets.extend(target.descendants().into_iter().filter_map(|d| show.cue(d))),
+            _ => targets.push(target),
+        }
+    }
+    let mut problems = Vec::new();
+    for target in targets {
+        let name = CueName::of(target);
+        match (&target.kind, p.to) {
+            (CueKind::Playlist(_), PositionTo::Relative { .. }) => {}
+            (CueKind::Playlist(_), _) => problems.push(CueProblem::PositionPlaylist { cue: name }),
+            (CueKind::Sound(s), PositionTo::Absolute { secs }) => {
+                if let Some(end) = sound_end(s, &duration).filter(|end| secs >= *end) {
+                    problems.push(CueProblem::PositionAfterEnd { time: secs, cue: name, end });
+                } else if secs < s.start {
+                    problems.push(CueProblem::PositionBeforeStart { time: secs, cue: name, start: s.start });
+                }
+            }
+            (
+                CueKind::Sound(s),
+                PositionTo::Mark { .. } | PositionTo::NextMark | PositionTo::PreviousMark,
+            ) if s.marks.is_empty() => {
+                problems.push(CueProblem::NoMarks { cue: name });
+            }
+            (CueKind::Sound(s), PositionTo::Mark { index }) if index == 0 || index > s.marks.len() => {
+                problems.push(CueProblem::MarkMissing { index, cue: name, count: s.marks.len() });
+            }
+            _ => {}
+        }
+    }
+    problems
+}
+
+/// Hotkeys and MIDI triggers that never fire, e.g. after this machine's
+/// global shortcuts changed or on a cue moved into a group.
+pub(super) fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue) -> Vec<CueProblem> {
+    let mut problems = Vec::new();
+    // Asked for every cue of the view: no list walk for the many without one.
+    if cue.hotkey.is_none() && cue.midi_trigger.is_none() {
+        return problems;
+    }
+    let main = show.is_root(cue.id);
+    if let Some(key) = &cue.hotkey {
+        if key.code.trim().is_empty() {
+            problems.push(CueProblem::HotkeyNoKey);
+        } else if !main {
+            problems.push(CueProblem::HotkeyOutsideMain { key: key.clone() });
+        } else if keys::is_fixed_here(key) {
+            problems.push(CueProblem::HotkeyReserved { key: key.clone() });
+        } else if let Some(action) = keys::bound(&settings.keys, key) {
+            problems.push(CueProblem::HotkeyTakenGlobally { key: key.clone(), action });
+        }
+    }
+    if let Some(trigger) = cue.midi_trigger {
+        if !main {
+            problems.push(CueProblem::MidiOutsideMain);
+        } else if let Some(action) = midi::bound(&settings.midi, trigger) {
+            problems.push(CueProblem::MidiTakenGlobally { action });
+        }
+    }
+    if cue.release_trigger
+        && cue.second_trigger == SecondTrigger::Ignore
+        && (cue.hotkey.is_some() || cue.midi_trigger.is_some())
+    {
+        problems.push(CueProblem::ReleaseIgnored);
+    }
+    problems
+}
+
+/// Repeat can never apply: a GO while the cue runs is ignored, and it never
+/// ends by itself.
+pub(super) fn repeat_blocked(cue: &Cue) -> bool {
+    cue.passes != Repeat::Off && cue.second_trigger == SecondTrigger::Ignore && !cue.ends_by_itself()
+}

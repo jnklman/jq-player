@@ -7,7 +7,7 @@ use jq_show::{BoardAction, BoardButton, ButtonAction, ButtonContent, CueId};
 
 use crate::assets::Icon;
 use crate::board::action_name;
-use crate::control::type_title;
+use crate::cue::type_title;
 use crate::format;
 use crate::i18n::t;
 use crate::keys::key_text;

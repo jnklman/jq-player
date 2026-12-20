@@ -16,15 +16,16 @@ pub mod outputs;
 pub mod question;
 pub mod recovery;
 pub mod relink;
+pub mod rows;
 pub mod settings;
 pub mod stopwatches;
 pub mod waveform;
 
-use gpui_kit::{App, AppContext, Entity, Window};
+use gpui_kit::{App, AppContext, Context, Entity, Window};
 use jq_show::CueId;
 
 use crate::store::{Asked, Store};
-use crate::widgets::DialogHost;
+use crate::widgets::{DialogHost, DialogView};
 use about::AboutDialog;
 use clash::ClashDialog;
 use devices::DevicesDialog;
@@ -168,12 +169,8 @@ pub fn ask_recovery(store: &Entity<Store>, host: &Entity<DialogHost>, window: &m
     let Some(saved_at) = recovery::pending(store.read(cx)) else {
         return;
     };
-    if host.read(cx).shows::<RecoveryDialog>() {
-        return;
-    }
     let store = store.clone();
-    let view = cx.new(|cx| RecoveryDialog::new(store, saved_at, cx));
-    host.update(cx, |host, cx| host.open(view, window, cx));
+    open_once(host, window, cx, |_, cx| RecoveryDialog::new(store, saved_at, cx));
 }
 
 /// Opens the dialog `kind` on `host`, unless it is open already or (but About, a new show and a library to
@@ -189,78 +186,30 @@ pub fn open(
     if !without_show && store.read(cx).show.is_none() {
         return;
     }
+    let (opening, locked) = (store.read(cx).opening, store.read(cx).locked());
+    let (own, weak) = (store.clone(), host.downgrade());
     match kind {
-        DialogKind::About => {
-            if host.read(cx).shows::<AboutDialog>() {
-                return;
-            }
-            let view = cx.new(|cx| AboutDialog::new(store.clone(), window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
-        }
-        DialogKind::NewShow => {
-            if host.read(cx).shows::<NewShowDialog>() || store.read(cx).opening {
-                return;
-            }
-            let view = cx.new(|cx| NewShowDialog::new(store.clone(), window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
-        }
-        DialogKind::SaveAs => {
-            let now = store.read(cx);
-            let locked = now.show.as_ref().is_some_and(|show| show.view.settings.show_mode);
-            if host.read(cx).shows::<SaveAsDialog>() || now.opening || locked {
-                return;
-            }
-            let view = cx.new(|cx| SaveAsDialog::new(store.clone(), window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
-        }
+        DialogKind::About => open_once(host, window, cx, |window, cx| AboutDialog::new(own, window, cx)),
+        DialogKind::NewShow if opening => {}
+        DialogKind::NewShow => open_once(host, window, cx, |window, cx| NewShowDialog::new(own, window, cx)),
+        DialogKind::SaveAs if opening || locked => {}
+        DialogKind::SaveAs => open_once(host, window, cx, |window, cx| SaveAsDialog::new(own, window, cx)),
         DialogKind::Settings(tab) => {
-            if host.read(cx).shows::<SettingsDialog>() {
-                return;
-            }
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| SettingsDialog::new(store, weak, tab, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| SettingsDialog::new(own, weak, tab, window, cx));
         }
         DialogKind::Outputs => {
-            if host.read(cx).shows::<OutputsDialog>() {
-                return;
-            }
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| OutputsDialog::new(store, weak, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| OutputsDialog::new(own, weak, window, cx));
         }
         DialogKind::Devices => {
-            if host.read(cx).shows::<DevicesDialog>() {
-                return;
-            }
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| DevicesDialog::new(store, weak, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| DevicesDialog::new(own, weak, window, cx));
         }
-        DialogKind::Relink => {
-            if host.read(cx).shows::<RelinkDialog>() {
-                return;
-            }
-            let store = store.clone();
-            let view = cx.new(|cx| RelinkDialog::new(store, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
-        }
+        DialogKind::Relink => open_once(host, window, cx, |_, cx| RelinkDialog::new(own, cx)),
         DialogKind::Stopwatches => {
-            if host.read(cx).shows::<StopwatchesDialog>() {
-                return;
-            }
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| StopwatchesDialog::new(store, weak, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| StopwatchesDialog::new(own, weak, window, cx));
         }
         DialogKind::Group(group) => {
-            let is_group = store
-                .read(cx)
-                .show
-                .as_ref()
-                .and_then(|show| show.cue(group))
-                .is_some_and(|cue| matches!(cue.kind, jq_show::CueKind::Group(_)));
-            if !is_group {
+            let cue = store.read(cx).show.as_ref().and_then(|show| show.cue(group));
+            if !cue.is_some_and(|cue| matches!(cue.kind, jq_show::CueKind::Group(_))) {
                 return;
             }
             // One group dialog: a group's "Edit group" inside it (a nested group) switches it.
@@ -268,17 +217,10 @@ pub fn open(
                 open.update(cx, |dialog, cx| dialog.show_group(group, cx));
                 return;
             }
-            let store = store.clone();
-            let view = cx.new(|cx| GroupDialog::new(store, group, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |_, cx| GroupDialog::new(own, group, cx));
         }
         DialogKind::Library(place) => {
-            if host.read(cx).shows::<LibraryDialog>() {
-                return;
-            }
-            let store = store.clone();
-            let view = cx.new(|cx| LibraryDialog::new(store, place, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| LibraryDialog::new(own, place, window, cx));
         }
         DialogKind::LibraryImport => {
             // One at a time, the newest file in place of the one shown.
@@ -289,62 +231,52 @@ pub fn open(
                 open.update(cx, |dialog, cx| dialog.show_file(path, cx));
                 return;
             }
-            let store = store.clone();
-            let view = cx.new(|cx| LibraryImportDialog::new(store, path, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |_, cx| LibraryImportDialog::new(own, path, cx));
         }
+        // Another library's "Edit" while one is open leaves the open one as it is.
         DialogKind::LibraryEditor(id) => {
-            // One at a time: another library's "Edit" while one is open leaves the open one as it is.
-            if host.read(cx).shows::<LibraryEditorDialog>() {
-                return;
-            }
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| LibraryEditorDialog::new(store, weak, id, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |_, cx| LibraryEditorDialog::new(own, weak, id, cx));
         }
+        // The open one keeps the cue it was opened for, here and below.
         DialogKind::SavePreset(cue) => {
-            // One at a time: the open one keeps the cue it was opened for.
-            if host.read(cx).shows::<SavePresetDialog>() {
-                return;
-            }
             let Some(cue) = store.read(cx).show.as_ref().and_then(|show| show.cue(cue)).cloned() else {
                 return;
             };
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| SavePresetDialog::new(store, weak, cue, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |_, cx| SavePresetDialog::new(own, weak, cue, cx));
         }
         DialogKind::LoadAt(cue) => {
-            // One at a time: the open one keeps the cue it was opened for.
-            if host.read(cx).shows::<LoadAtDialog>()
-                || store.read(cx).show.as_ref().and_then(|show| show.cue(cue)).is_none()
-            {
+            if store.read(cx).show.as_ref().and_then(|show| show.cue(cue)).is_none() {
                 return;
             }
-            let store = store.clone();
-            let view = cx.new(|cx| LoadAtDialog::new(store, cue, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| LoadAtDialog::new(own, cue, window, cx));
         }
         DialogKind::FlagNote => {
             let Some(noting) = store.update(cx, |store, _| store.noting.take()) else {
                 return;
             };
-            if host.read(cx).shows::<FlagNoteDialog>() {
-                return;
-            }
-            let store = store.clone();
-            let view = cx.new(|cx| FlagNoteDialog::new(store, noting, window, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |window, cx| FlagNoteDialog::new(own, noting, window, cx));
         }
         DialogKind::Waveform(cue) => {
-            if host.read(cx).shows::<WaveformDialog>() || !waveform::can_open(store.read(cx), cue) {
+            if !waveform::can_open(store.read(cx), cue) {
                 return;
             }
-            let (store, weak) = (store.clone(), host.downgrade());
-            let view = cx.new(|cx| WaveformDialog::new(store, weak, cue, cx));
-            host.update(cx, |host, cx| host.open(view, window, cx));
+            open_once(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, cx));
         }
     }
+}
+
+/// Opens the dialog that `make` builds on `host`, unless one of its type is open there.
+fn open_once<V: DialogView>(
+    host: &Entity<DialogHost>,
+    window: &mut Window,
+    cx: &mut App,
+    make: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+) {
+    if host.read(cx).shows::<V>() {
+        return;
+    }
+    let view = cx.new(|cx| make(window, cx));
+    host.update(cx, |host, cx| host.open(view, window, cx));
 }
 
 #[cfg(test)]

@@ -7,7 +7,14 @@ pub mod peaks;
 pub mod timeline;
 pub mod view;
 
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
+};
 use jq_show::{FadeCurve, SoundCue, Vamp};
+
+use crate::theme::space;
+use crate::widgets::{Tip, TipExt};
 
 /// Shortest start–end and vamp, so the edges never cross.
 const MIN_LENGTH: f64 = 0.01;
@@ -331,6 +338,34 @@ pub fn level_of(stretch: &Stretch, since: f64, until: f64) -> f64 {
     let above = (below + 1).min(peaks.len() - 1);
     let (low, high) = (peaks[below] as f64, peaks[above] as f64);
     low + (high - low) * (pos - below as f64)
+}
+
+/// `place` (as high as the waveform, its left edge at the position) as a handle to drag sideways, `space(3)` wide around
+/// the position; `grab` is called when it is pressed.
+fn grip(
+    place: Div,
+    id: ElementId,
+    tip: String,
+    label: String,
+    grab: impl Fn(&mut App) + 'static,
+) -> impl IntoElement + ParentElement + Styled {
+    place
+        .id(id)
+        .ml(-space(1.5))
+        .w(space(3.0))
+        .cursor(CursorStyle::ResizeLeftRight)
+        .touch_drag()
+        .role(Role::Button)
+        .aria_label(SharedString::from(label))
+        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+            // A double-click goes on to the waveform: on a mark it removes the mark.
+            if e.click_count < 2 {
+                cx.stop_propagation();
+                grab(cx);
+            }
+        })
+        .with_tip(Tip::new(tip))
+        .test_support()
 }
 
 #[cfg(test)]

@@ -18,8 +18,8 @@ use crate::input::parse_time;
 use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{
-    DialogView, close_button, dialog_box, dialog_footer, dialog_header, field, hint, outline,
-    outline_content, primary, text_input, time_only,
+    DialogView, closing_header, dialog_box, dialog_footer, field, hint, outline, outline_content, primary,
+    text_input, time_only,
 };
 
 /// The dialog's width.
@@ -79,10 +79,6 @@ impl DialogView for LoadAtDialog {
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.time.focus_handle(cx)
     }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
 }
 
 impl Render for LoadAtDialog {
@@ -114,12 +110,7 @@ impl Render for LoadAtDialog {
                     .child(outline_content().child(load)),
             );
         dialog_box("load-at-dialog", px(WIDTH), window)
-            .child(
-                dialog_header(t!("load_at.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("load_at.title"), &self.close, cx))
             .child(content)
             .child(footer)
             .test_support()

@@ -1,9 +1,8 @@
-//! How control cues and cue types are named: the short type name and its colour (the cue list's type column, the
-//! transport's next cue) and what a control cue acts on and does ("→ 3 Musik", "to −10,0 dB in 3,0 s").
+//! How control cues are named: what a control cue acts on and does ("→ 3 Musik", "to −10,0 dB in 3,0 s").
 
 use jq_show::{
-    AllKeyword, ControlKind, Cue, CueKind, DevampMode, LoopLevel, PanCurve, PauseAction, PositionTo,
-    PreviousKeyword, Show, StartStopAction, StopwatchAction, Targets, VolumeAction,
+    AllKeyword, ControlKind, Cue, CueKind, DevampMode, LoopLevel, PauseAction, PositionTo, PreviousKeyword,
+    Show, StartStopAction, StopwatchAction, Targets, VolumeAction,
 };
 
 use crate::cue::{rate_label, rate_step_label, transpose_label};
@@ -11,34 +10,7 @@ use crate::format::{db, secs, time};
 
 use crate::i18n::t;
 use crate::model::ShowModel;
-use crate::theme::color;
 use crate::widgets::Choice;
-
-/// The short type name of the list's type column.
-pub fn type_label(cue: &Cue) -> String {
-    match &cue.kind {
-        CueKind::StartStop(start_stop) => match start_stop.action {
-            StartStopAction::Start => t!("type.start"),
-            StartStopAction::Stop => t!("type.stop"),
-        },
-        CueKind::Volume(_) => t!("type.fade"),
-        CueKind::ExitLoop(_) => t!("type.exit_loop"),
-        CueKind::Reset(_) => t!("type.reset"),
-        CueKind::Stopwatch(_) => t!("type.stopwatch"),
-        CueKind::Sound(_) => t!("type.sound"),
-        CueKind::Playlist(_) => t!("type.playlist"),
-        CueKind::Wait(_) => t!("type.wait"),
-        CueKind::Osc(_) => t!("type.osc"),
-        CueKind::Midi(_) => t!("type.midi"),
-        CueKind::Group(_) => t!("type.group"),
-        CueKind::GoTo(_) => t!("type.goto"),
-        CueKind::Scene(_) => t!("type.scene"),
-        CueKind::Pause(_) => t!("type.pause"),
-        CueKind::Pan(_) => t!("type.pan"),
-        CueKind::Rate(_) => t!("type.rate"),
-        CueKind::Position(_) => t!("type.position"),
-    }
-}
 
 /// The control types in the order the inspector's type select offers them.
 pub const CONTROL_KINDS: [ControlKind; 9] = [
@@ -127,14 +99,6 @@ pub fn targets_for(mode: TargetMode, first_output: Option<&str>) -> Targets {
     }
 }
 
-/// The curves of a pan or rate change.
-pub fn pan_curve_choices() -> Vec<Choice<PanCurve>> {
-    vec![
-        Choice::new(PanCurve::SCurve, t!("pan_curve.s_curve")),
-        Choice::new(PanCurve::Linear, t!("pan_curve.linear")),
-    ]
-}
-
 /// Where a position cue jumps, by kind (the kinds of `PositionTo`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionKind {
@@ -182,58 +146,10 @@ pub fn position_of(kind: PositionKind, current: PositionTo) -> PositionTo {
     }
 }
 
-/// A cue type's full name, the inspector's type badge.
-pub fn type_title(kind: &CueKind) -> String {
-    match kind {
-        CueKind::Sound(_) => t!("type_title.sound"),
-        CueKind::Playlist(_) => t!("type_title.playlist"),
-        CueKind::Group(_) => t!("type_title.group"),
-        CueKind::Wait(_) => t!("type_title.wait"),
-        CueKind::Osc(_) => t!("type_title.osc"),
-        CueKind::Midi(_) => t!("type_title.midi"),
-        CueKind::GoTo(_) => t!("type_title.goto"),
-        CueKind::Scene(_) => t!("type_title.scene"),
-        CueKind::StartStop(_) => t!("type_title.start_stop"),
-        CueKind::Pause(_) => t!("type_title.pause"),
-        CueKind::Volume(_) => t!("type_title.volume"),
-        CueKind::Pan(_) => t!("type_title.pan"),
-        CueKind::Rate(_) => t!("type_title.rate"),
-        CueKind::Position(_) => t!("type_title.position"),
-        CueKind::ExitLoop(_) => t!("type_title.exit_loop"),
-        CueKind::Reset(_) => t!("type_title.reset"),
-        CueKind::Stopwatch(_) => t!("type_title.stopwatch"),
-    }
-}
-
-/// The colour of a cue type's name, `0xrrggbb`.
-pub fn type_color(kind: &CueKind) -> u32 {
-    match kind {
-        CueKind::Sound(_) | CueKind::Playlist(_) => color::PRIMARY,
-        CueKind::Wait(_) | CueKind::GoTo(_) | CueKind::Stopwatch(_) => color::FG_2,
-        CueKind::Osc(_) | CueKind::Midi(_) | CueKind::StartStop(_) => color::GO,
-        CueKind::Group(_) | CueKind::Scene(_) => color::FG,
-        CueKind::Pause(_) => color::PAUSE,
-        CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => color::FADE,
-        CueKind::Position(_) => color::PROGRESS,
-        CueKind::ExitLoop(_) => color::VAMP,
-    }
-}
-
-/// Whether a control cue can act on the cue: sound and playlist cues, groups with one of them inside.
-fn accepts_control_changes(cue: &Cue) -> bool {
-    match &cue.kind {
-        CueKind::Sound(_) | CueKind::Playlist(_) => true,
-        CueKind::Group(group) => group.cues.iter().any(accepts_control_changes),
-        _ => false,
-    }
-}
-
 /// The nearest previous cue in the same list that control cues can act on, which a control cue targeting "previous"
 /// acts on.
 pub fn previous_of<'a>(show: &'a ShowModel, cue: &Cue) -> Option<&'a Cue> {
-    let siblings = show.siblings_of(cue.id);
-    let at = siblings.iter().position(|other| other.id == cue.id)?;
-    siblings[..at].iter().rev().find(|other| accepts_control_changes(other))
+    show.view.show.previous_control_target_before(cue.id).and_then(|id| show.cue(id))
 }
 
 /// What a control cue acts on (`controlStatus(…).text`): "→ 3 Musik", "→ 3, 5", "→ all", "→ Main", the stopwatch's
@@ -413,7 +329,9 @@ mod tests {
     use jq_show::{AllKeyword, PreviousKeyword};
 
     use super::*;
+    use crate::cue::{type_color, type_label};
     use crate::model::View;
+    use crate::theme::color;
 
     fn cue(number: &str, title: &str, kind: CueKind) -> Cue {
         let mut cue = Cue::new(kind);

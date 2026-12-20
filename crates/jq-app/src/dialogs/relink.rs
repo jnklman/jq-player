@@ -13,12 +13,11 @@ use jq_backend::session::EditOp;
 
 use crate::assets::Icon;
 use crate::i18n::t;
-use crate::layout::Mode;
 use crate::media::{self, MissingFile, missing_files};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, close_button, dialog_body, dialog_box, dialog_footer, dialog_header, icon, outline,
+    DialogView, HoverBar, closing_header, dialog_body, dialog_box, dialog_footer, icon, outline,
     outline_content, primary,
 };
 
@@ -52,7 +51,7 @@ impl RelinkDialog {
 
     /// Whether a file can be chosen now: in edit mode, not while files are searched for.
     fn can_relink(store: &Store) -> bool {
-        store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit) && !store.state.searching
+        store.editing() && !store.state.searching
     }
 
     fn files(&self, cx: &App) -> Vec<MissingFile> {
@@ -159,10 +158,6 @@ impl DialogView for RelinkDialog {
     fn initial_focus(&self, _: &App) -> FocusHandle {
         self.close.clone()
     }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
 }
 
 impl Render for RelinkDialog {
@@ -192,12 +187,7 @@ impl Render for RelinkDialog {
         let body = dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx)
             .max_h(window.viewport_size().height * 0.6);
         dialog_box("relink-dialog", px(WIDTH), window)
-            .child(
-                dialog_header(t!("relink.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("relink.title"), &self.close, cx))
             .child(
                 div()
                     .id("relink-text")

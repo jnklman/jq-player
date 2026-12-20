@@ -34,8 +34,8 @@ use super::status::{
     row_running,
 };
 use crate::assets::Icon;
-use crate::control::{type_color, type_label};
 use crate::cue::{cue_label, linked_cues, second_trigger_label, vamp_spans};
+use crate::cue::{type_color, type_label};
 use crate::format::midi_trigger;
 use crate::i18n::t;
 use crate::keys::key_text;

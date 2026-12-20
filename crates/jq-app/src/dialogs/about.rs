@@ -28,8 +28,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, font, space, text};
 use crate::update::{UpdateState, Updater};
 use crate::widgets::{
-    DialogView, HoverBar, baseline, close_button, dialog_body, dialog_box, dialog_footer, dialog_header,
-    ghost, hint, icon, outline, outline_content, primary, tracked,
+    DialogView, HoverBar, baseline, closing_header, dialog_body, dialog_box, dialog_footer, ghost, hint,
+    icon, outline, outline_content, primary, tracked,
 };
 
 /// Where the source code is.
@@ -491,10 +491,6 @@ impl DialogView for AboutDialog {
     fn initial_focus(&self, _: &App) -> gpui_kit::FocusHandle {
         self.close.clone()
     }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
 }
 
 impl Render for AboutDialog {
@@ -551,12 +547,7 @@ impl Render for AboutDialog {
         let height: Pixels = px(HEIGHT).min(window.viewport_size().height - space(4.0) * 2.0);
         dialog_box("about-dialog", px(WIDTH), window)
             .h(height)
-            .child(
-                dialog_header(t!("about.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("about.title"), &self.close, cx))
             .children(self.update_line(cx))
             .child(head)
             .child(body)

@@ -4,9 +4,6 @@
 //! so and links to the stopwatches dialog. A row wraps the buttons under the time where both don't fit; the name never
 //! widens the row (it is cut off with "…").
 
-use crate::widgets::scroll_scope;
-use std::time::Instant;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Entity, FontWeight, ScrollHandle, SharedString, TestSupportExt, Window, div, px, relative, rgb,
@@ -19,7 +16,7 @@ use crate::i18n::t;
 use crate::stopwatches::{Watch, watch_buttons, watches};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
-use crate::widgets::{HoverBar, HoverBarExt, button, smooth_wheel};
+use crate::widgets::{HoverBar, button, scroll_area};
 
 /// The time's size: 36 px on 45 px.
 const TIME: text::Size = text::Size { size: px(36.0), line: px(45.0) };
@@ -145,26 +142,14 @@ impl Render for StopwatchesPanel {
                 .children(rows)
                 .into_any_element()
         };
-        let scroller = scroll_scope(
+        let area = scroll_area(
+            div().id("watches-area").flex_1(),
             &self.scroll,
-            div()
-                .id("watches-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .child(content),
+            &self.bar,
+            |this: &mut Self| &mut this.bar,
+            div().id("watches-scroll").child(content),
+            cx,
         );
-        let area = div()
-            .id("watches-area")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(smooth_wheel("watches-wheel", &self.scroll))
-            .child(scroller)
-            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         PanelFrame::new(PanelId::Stopwatches.title()).panel(PanelId::Stopwatches).child(area)
     }
 }

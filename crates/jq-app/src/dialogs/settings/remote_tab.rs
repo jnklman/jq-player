@@ -21,9 +21,8 @@ use super::tabs::{Status, live_input, show_live, small, status_bar, with_hints};
 use crate::assets::Icon;
 use crate::audio_setup::positive_or_none;
 use crate::i18n::t;
-use crate::keys::key_text;
+use crate::keys::{action_name, key_text};
 use crate::notices::notice_text;
-use crate::problems::action_name;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, Tip, TipExt, checkbox, checkbox_with, destructive, hint, icon_button, primary, select, stepping,

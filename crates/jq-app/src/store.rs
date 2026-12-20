@@ -156,6 +156,16 @@ pub enum StoreEvent {
 impl EventEmitter<StoreEvent> for Store {}
 
 impl Store {
+    /// Whether a show is open and can be edited (in edit mode).
+    pub fn editing(&self) -> bool {
+        self.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit)
+    }
+
+    /// Whether the show open is in show mode, where nothing can be edited.
+    pub fn locked(&self) -> bool {
+        self.show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
+    }
+
     pub fn new(backend: Backend, show: Option<ShowModel>) -> Self {
         let layout = Self::layout_of(show.as_ref());
         let layout_seen = Self::layout_key(show.as_ref());

@@ -5,39 +5,17 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{
-    AllKeyword, Chord, Cue, CueId, CueKind, MidiTrigger, Show, StartStopAction, Targets, omit_in_file,
+    AllKeyword, Chord, Cue, CueId, CueKind, MidiTrigger, Show, StartStopAction, Targets, new_id, omit_in_file,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PageId(pub Uuid);
-
-impl PageId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
+new_id! {
+    /// Identity of a [`BoardPage`].
+    PageId
 }
 
-impl Default for PageId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ButtonId(pub Uuid);
-
-impl ButtonId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-}
-
-impl Default for ButtonId {
-    fn default() -> Self {
-        Self::new()
-    }
+new_id! {
+    /// Identity of a [`BoardButton`].
+    ButtonId
 }
 
 /// A place on a page's grid, both counted from 0.

@@ -16,9 +16,9 @@ pub mod import;
 pub mod languages;
 pub mod params;
 pub mod save_preset;
+mod text_box;
 
 use std::collections::HashMap;
-use std::time::Instant;
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -36,7 +36,6 @@ use super::edit::after_typing;
 use crate::assets::Icon;
 use crate::commands::{self, Place};
 use crate::i18n::t;
-use crate::layout::Mode;
 use crate::library::{
     Entry, Values, entries_for, entries_of, loaded, localized, offered_ids, param_values, preset_title,
     problem_count, search,
@@ -44,9 +43,8 @@ use crate::library::{
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, HoverBarExt, Tip, TipExt, button, close_button, dialog_box, dialog_header,
-    focus_outline, ghost, hint, icon, keyboard_input, link, outline_content, primary, scroll_scope,
-    show_placeholder, smooth_wheel, text_input,
+    DialogView, HoverBar, Tip, TipExt, button, closing_header, dialog_box, focus_outline, ghost, hint, icon,
+    keyboard_input, link, outline_content, primary, scroll_area, show_placeholder, text_input,
 };
 pub use params::{ParamsEvent, PresetParams};
 
@@ -183,7 +181,7 @@ impl LibraryDialog {
     }
 
     fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_none_or(|show| show.mode() == Mode::Show)
+        !self.store.read(cx).editing()
     }
 
     /// The presets the list shows: the search's hits, else the scope's.
@@ -807,28 +805,8 @@ fn area<V: 'static>(
     scroller: impl StatefulInteractiveElement + Styled + IntoElement,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    div()
-        .id(id)
-        .relative()
-        .flex()
-        .flex_col()
-        .size_full()
-        .min_h_0()
-        .overflow_hidden()
-        .child(smooth_wheel((id, 0usize), scroll))
-        .child(scroll_scope(
-            scroll,
-            scroller
-                .flex()
-                .flex_col()
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(scroll),
-        ))
-        .children(shown.scrollbar(scroll, Instant::now()))
-        .hover_bar(bar, cx)
-        .into_any_element()
+    let area = div().id(id).flex().flex_col().size_full();
+    scroll_area(area, scroll, shown, bar, scroller.flex().flex_col(), cx).into_any_element()
 }
 
 impl DialogView for LibraryDialog {
@@ -839,10 +817,6 @@ impl DialogView for LibraryDialog {
     /// The search field.
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.query.read(cx).focus_handle(cx)
-    }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
     }
 }
 
@@ -929,12 +903,7 @@ impl Render for LibraryDialog {
         dialog_box("library-dialog", px(WIDTH), window)
             .h(height)
             .on_key_down(cx.listener(Self::on_key))
-            .child(
-                dialog_header(t!("library.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("library.title"), &self.close, cx))
             .child(
                 div()
                     .flex()

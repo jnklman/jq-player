@@ -26,7 +26,6 @@ use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::input::round_ms;
 use crate::keys::PlayerKey;
-use crate::layout::Mode;
 use crate::options::curve_choices;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
@@ -34,9 +33,9 @@ use crate::waveform::peaks::{Peaks, audible_range};
 use crate::waveform::timeline::{Shown, Timeline, TimelineEvent};
 use crate::waveform::{Edge, Times, trim_times};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, checkbox, close_button,
-    commit_typing, dialog_body, dialog_box, dialog_header_with, field, ghost, hint, icon, kbd, mark_list,
-    outline, outline_content, outline_icon, primary, select, step_run, with_mark,
+    DialogHost, DialogView, HoverBar, NumberField, NumberSpec, Tip, TipExt, checkbox, closer, commit_typing,
+    dialog_body, dialog_box, dialog_header_with, field, ghost, hint, icon, kbd, mark_list, outline,
+    outline_content, outline_icon, primary, select, step_run, with_mark,
 };
 
 /// "Before the end" plays from this many seconds before the end.
@@ -177,7 +176,7 @@ impl WaveformDialog {
     }
 
     fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
+        self.store.read(cx).locked()
     }
 
     fn draft_state(&self, cx: &App) -> Draft {
@@ -1006,12 +1005,7 @@ impl Render for WaveformDialog {
         dialog_box("waveform-dialog", px(WIDTH), window)
             .track_focus(&self.focus)
             .h(height)
-            .child(
-                dialog_header_with(header_title).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(dialog_header_with(header_title).child(closer(&self.close, cx)))
             .child(body)
             .child(edit_footer_with(draft, t!("common.done"), String::new(), Self::cancel, Self::apply, cx))
             .test_support()

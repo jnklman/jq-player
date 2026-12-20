@@ -4,7 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Entity, Window, px};
 use jq_backend::backend::Request;
-use jq_show::StopwatchAction;
+use jq_show::{MAX_COUNTDOWN, StopwatchAction};
 
 use crate::assets::Icon;
 use crate::format::{countdown, watch_time};
@@ -14,8 +14,6 @@ use crate::store::Store;
 use crate::theme::space;
 use crate::widgets::{Button, ghost, icon, outline, outline_content};
 
-/// Longest countdown, as the backend allows (100 h).
-pub const MAX_COUNTDOWN: f64 = 360_000.0;
 /// Start time of a new countdown: 15 minutes, an interval.
 pub const DEFAULT_COUNTDOWN: f64 = 900.0;
 

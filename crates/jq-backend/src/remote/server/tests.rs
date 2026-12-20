@@ -35,8 +35,7 @@ fn preview_file() -> std::path::PathBuf {
 
 /// Previews with their files in a folder of the test's own.
 fn test_previews() -> Arc<Previews> {
-    let dir =
-        std::env::temp_dir().join(format!("jq-remote-previews-{}", super::super::clients::random_hex(4)));
+    let dir = std::env::temp_dir().join(format!("jq-remote-previews-{}", crate::random::random_hex(4)));
     Arc::new(Previews::new(dir))
 }
 

@@ -17,7 +17,7 @@ use super::ports::PortFields;
 use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
-use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, typed_channels};
+use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, typed_channels};
 use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
@@ -161,10 +161,6 @@ pub(super) fn show_live(input: &Entity<InputState>, text_: String, window: &mut 
     if !input.focus_handle(cx).is_focused(window) && input.read(cx).value().as_ref() != text_ {
         input.update(cx, |input, cx| input.set_value(text_, window, cx));
     }
-}
-
-fn channels_text(channels: Option<u16>) -> String {
-    channels.map(|channels| channels.to_string()).unwrap_or_default()
 }
 
 impl Fields {

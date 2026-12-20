@@ -3,6 +3,7 @@ use std::sync::Arc;
 use jq_stretch::CHANNELS;
 
 use crate::buffer::AudioBuffer;
+use crate::loops::LoopState;
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
 use crate::resample::Resampler;
@@ -16,7 +17,7 @@ pub(crate) const MIN_RATE: f32 = 0.25;
 pub(crate) const MAX_RATE: f32 = 4.0;
 
 /// A linear gain the mixer can use: NaN is silence, the rest is clamped.
-fn sane_gain(gain: f32) -> f32 {
+pub fn sane_gain(gain: f32) -> f32 {
     if gain.is_nan() { 0.0 } else { gain.clamp(0.0, MAX_GAIN) }
 }
 
@@ -27,17 +28,18 @@ fn sane_sample(s: f32) -> f32 {
     if s.is_nan() { 0.0 } else { s.clamp(-1000.0, 1000.0) }
 }
 
-fn sane_pan(pan: f32) -> f32 {
+/// A balance the mixer can use: NaN is the middle, the rest is clamped.
+pub fn sane_pan(pan: f32) -> f32 {
     if pan.is_nan() { 0.0 } else { pan.clamp(-1.0, 1.0) }
 }
 
 /// A rate or pitch factor the engine can play: NaN and infinity are 1.
-fn sane_rate(rate: f32) -> f32 {
+pub fn sane_rate(rate: f32) -> f32 {
     if rate.is_finite() { rate.clamp(MIN_RATE, MAX_RATE) } else { 1.0 }
 }
 
 /// Only linear and S make sense for a balance or a rate (no dB curves).
-fn plain_curve(curve: Curve) -> Curve {
+pub fn plain_curve(curve: Curve) -> Curve {
     if curve == Curve::SCurve { curve } else { Curve::Linear }
 }
 
@@ -252,17 +254,8 @@ pub(crate) struct Context<'a> {
 #[derive(Clone, Copy)]
 struct Head {
     pos: usize,
-    /// Where playback ends (exclusive), never past the buffer's frames (see
-    /// [`Head::limit`]).
-    end: usize,
-    /// Index of the first loop not yet passed.
-    current: usize,
-    /// Loops with an index below this are released (devamped).
-    released: usize,
-    /// Repeats left in the current loop; `None` = until released.
-    loops_left: Option<u32>,
-    /// Pending devamp at a mark: jump to the current loop's end here.
-    jump_at: Option<(usize, u32)>,
+    /// Which loop it is in or comes to, and where playback ends (see [`Head::limit`]).
+    loops: LoopState,
     crossfade: u32,
     tail: Option<Tail>,
     /// The pass before under the current one, or a pass end fading into a gap.
@@ -273,157 +266,54 @@ struct Head {
     /// Waiting at the end of the current loop (a positive delay): silent
     /// frames left before the jump back.
     gap: Option<usize>,
-    /// Loops with an index below this were released by [`Head::exit_loop`]
-    /// (not by running out of repeats); leaving one is reported.
-    exit_released: usize,
-    /// End at the exit of a released loop instead of playing on.
-    stop_on_exit: bool,
-    /// Released loops left so far, and whether the latest was the last
-    /// released one (or the voice stops there).
-    exit_total: u64,
-    exit_last: bool,
-    /// A loop was left with `stop_on_exit`; the voice stops when it hears it.
-    stop_request: bool,
-    /// Pass through the loop at `current`, from 1.
-    pass: u32,
     /// Jumps made so far, of any kind.
     jumps: u32,
 }
 
 impl Head {
-    fn new(p: &VoiceParams, end: usize) -> Self {
-        // Loops that end before the start position are passed already.
-        let current = p.loops.iter().position(|l| l.end > p.start).unwrap_or(p.loops.len());
-        let mut head = Self {
+    fn new(p: &VoiceParams) -> Self {
+        Self {
             pos: p.start,
-            end,
-            current,
-            released: current,
-            loops_left: None,
-            jump_at: None,
+            loops: LoopState::new(p),
             crossfade: p.loop_crossfade_frames,
             tail: None,
             layer: None,
             rise: None,
             gap: None,
-            exit_released: 0,
-            stop_on_exit: false,
-            exit_total: 0,
-            exit_last: false,
-            stop_request: false,
-            pass: 1,
             jumps: 0,
-        };
-        head.enter_loop(&p.loops);
-        if p.loops.get(current).is_some_and(|l| l.start <= p.start) {
-            head.pass = p.pass.max(1);
         }
-        head
-    }
-
-    /// Sets up the counters for the loop at `current`.
-    fn enter_loop(&mut self, loops: &[LoopRegion]) {
-        let Some(l) = loops.get(self.current) else { return };
-        self.pass = 1;
-        self.loops_left = l.repeats;
-        if l.repeats == Some(0) {
-            self.released = self.released.max(self.current + 1);
-        }
-    }
-
-    /// The loop at `current`, up to where playback ends at the latest: one to
-    /// the end of a stream wraps where the file really ends.
-    fn current_loop(&self, loops: &[LoopRegion]) -> Option<LoopRegion> {
-        let mut l = loops.get(self.current).copied()?;
-        if self.end > l.start {
-            l.end = l.end.min(self.end);
-        }
-        Some(l)
     }
 
     /// A stream may turn out shorter than its header said: the end moves
     /// to its last frame.
     fn limit(&mut self, frames: usize) {
-        self.end = self.end.min(frames);
+        self.loops.end = self.loops.end.min(frames);
     }
 
     fn loop_pass(&self, loops: &[LoopRegion]) -> Option<LoopPass> {
-        // At `end` the jump back is still to come.
-        self.current_loop(loops)
-            .filter(|l| (l.start..=l.end).contains(&self.pos))
-            .map(|_| LoopPass { index: self.current, pass: self.pass })
+        self.loops.loop_pass(loops, self.pos as f64)
     }
 
     fn is_looping(&self, loops: &[LoopRegion]) -> bool {
-        // At `end` the jump back is still to come.
-        self.current_loop(loops)
-            .is_some_and(|l| self.released <= self.current && (l.start..=l.end).contains(&self.pos))
-    }
-
-    /// True while a loop that is not released lies ahead or around the position.
-    fn loop_ahead(&self, loops: &[LoopRegion]) -> bool {
-        self.released < loops.len()
+        self.loops.is_looping(loops, self.pos as f64)
     }
 
     fn exit_loop(&mut self, loops: &[LoopRegion], marks: &[usize], exit: LoopExit, all: bool, stop: bool) {
-        let target = self.released;
-        let Some(l) = loops.get(target).copied() else { return };
-        self.released = if all { loops.len() } else { target + 1 };
-        self.exit_released = self.released;
-        self.stop_on_exit = stop;
-        // Only a loop that playback is inside of can be left early.
-        if target != self.current || !(l.start..l.end).contains(&self.pos) {
-            return;
-        }
-        match exit {
-            LoopExit::AtLoopEnd => {}
-            LoopExit::Immediate { crossfade_frames } => self.jump(l.end, crossfade_frames),
-            LoopExit::AtNextMark { crossfade_frames } => {
-                let next = marks.partition_point(|&m| m <= self.pos);
-                if let Some(&mark) = marks.get(next).filter(|&&m| m < l.end) {
-                    self.jump_at = Some((mark, crossfade_frames));
-                }
-            }
+        if let Some((to, crossfade)) = self.loops.exit_loop(loops, marks, exit, all, stop, self.pos as f64) {
+            self.jump(to, crossfade);
         }
     }
 
-    /// Moves to `to`. Loops before it count as passed; with `rearm`, those
-    /// from it on hold again even if released before. A jump within the
-    /// counted loop it is in keeps the pass (as on any earlier pass), so a
-    /// counted loop that is on its last pass stays there, and one released
-    /// early holds again for the passes it had left. A jump back before the
-    /// loop counts it from the start again.
+    /// Moves to `to`, see [`LoopState::seek`].
     fn seek(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32, rearm: bool) {
         self.jump(to, crossfade);
-        self.jump_at = None;
-        let current = loops.iter().position(|l| l.end > to).unwrap_or(loops.len());
-        let within_counted = current == self.current
-            && loops.get(current).is_some_and(|l| l.repeats.is_some() && l.start <= to);
-        let before_current = current == self.current && loops.get(current).is_some_and(|l| to < l.start);
-        if rearm && within_counted && self.loops_left == Some(0) {
-            // Out of repeats: only the loops after it hold again.
-            self.released = current + 1;
-            self.exit_released = self.exit_released.min(current);
-        } else if rearm && self.released > current {
-            self.current = current;
-            self.released = current;
-            self.exit_released = self.exit_released.min(current);
-            if !within_counted {
-                self.enter_loop(loops);
-            }
-        } else if current != self.current {
-            self.current = current;
-            self.released = self.released.max(current);
-            self.enter_loop(loops);
-        } else if before_current {
-            self.enter_loop(loops);
-        }
+        self.loops.seek(loops, to, rearm);
     }
 
     /// The same for two places that playback simply runs between: no jump
     /// was made and no loop left since.
     fn section(&self) -> (u32, usize) {
-        (self.jumps, self.current)
+        (self.jumps, self.loops.current)
     }
 
     /// Back to the place `heard`, with loops and marks as they are now; false
@@ -470,18 +360,7 @@ impl Head {
         self.gap = None;
         self.rise = (self.crossfade > 0).then_some((0, self.crossfade));
         self.pos = l.start;
-        self.count_pass();
-    }
-
-    /// A jump back to the loop start was made: one pass more, one repeat less.
-    fn count_pass(&mut self) {
-        self.pass = self.pass.saturating_add(1);
-        if let Some(n) = self.loops_left.as_mut() {
-            *n -= 1;
-            if *n == 0 {
-                self.released = self.current + 1;
-            }
-        }
+        self.loops.count_pass();
     }
 
     /// The loop was released during its gap: playback goes on past its end,
@@ -489,7 +368,7 @@ impl Head {
     /// its level), or else from the end, fading in.
     fn leave_gap(&mut self, loops: &[LoopRegion]) {
         self.gap = None;
-        let next_start = loops.get(self.current + 1).map_or(usize::MAX, |n| n.start);
+        let next_start = loops.get(self.loops.current + 1).map_or(usize::MAX, |n| n.start);
         match self.layer {
             Some(layer) if layer.full == 0 && layer.pos <= next_start => {
                 self.layer = None;
@@ -503,18 +382,18 @@ impl Head {
     /// Takes jumps at a mark and at a loop end; false once the end is reached.
     #[inline]
     fn prepare(&mut self, loops: &[LoopRegion]) -> bool {
-        if let Some((at, crossfade)) = self.jump_at
+        if let Some((at, crossfade)) = self.loops.jump_at
             && self.pos == at
         {
-            self.jump_at = None;
-            if let Some(l) = self.current_loop(loops) {
+            self.loops.jump_at = None;
+            if let Some(l) = self.loops.current_loop(loops) {
                 self.jump(l.end, crossfade);
             }
         }
         // A negative delay: the next pass starts before this one ends, and
         // this one plays on under it.
-        if let Some(l) = self.current_loop(loops)
-            && self.released <= self.current
+        if let Some(l) = self.loops.current_loop(loops)
+            && self.loops.holds()
             && let overlap = l.overlap(self.crossfade)
             && overlap > 0
             && self.pos == l.end - overlap
@@ -524,21 +403,14 @@ impl Head {
             self.restart_pass(l, Some(layer));
         }
         // (Past it only if the end of a stream moved.)
-        if let Some(l) = self.current_loop(loops)
+        if let Some(l) = self.loops.current_loop(loops)
             && self.pos >= l.end
         {
-            if self.released > self.current {
+            if !self.loops.holds() {
                 if self.gap.is_some() {
                     self.leave_gap(loops);
                 }
-                if self.current < self.exit_released {
-                    self.exit_total += 1;
-                    self.exit_last = self.stop_on_exit || self.current + 1 >= self.exit_released;
-                    self.stop_request |= self.stop_on_exit;
-                }
-                // Passed: the next loop (if any) takes over.
-                self.current += 1;
-                self.enter_loop(loops);
+                self.loops.leave_loop(loops);
             } else if l.gap() > 0 {
                 match self.gap {
                     // The pass is over: silence, while its end fades out.
@@ -556,10 +428,10 @@ impl Head {
                 }
             } else {
                 self.jump(l.start, self.crossfade);
-                self.count_pass();
+                self.loops.count_pass();
             }
         }
-        self.gap.is_some() || self.pos < self.end
+        self.gap.is_some() || self.pos < self.loops.end
     }
 
     /// The frame at the position (blended with a jump's tail, silent in a
@@ -672,7 +544,8 @@ impl Feed {
     /// those frames count too, also across a jump back.
     fn left(&self, loops: &[LoopRegion]) -> Option<usize> {
         let ahead = if self.resampled { self.resampler.ahead() } else { 0 };
-        (!self.head.loop_ahead(loops)).then(|| ahead + self.head.end.saturating_sub(self.head.pos))
+        (!self.head.loops.loop_ahead(loops))
+            .then(|| ahead + self.head.loops.end.saturating_sub(self.head.pos))
     }
 }
 
@@ -830,7 +703,7 @@ impl Voice {
             id,
             slot,
             stretch: None,
-            feed: Feed { head: Head::new(&p, end), resampler: Resampler::new(), resampled: false },
+            feed: Feed { head: Head::new(&p), resampler: Resampler::new(), resampled: false },
             path: Path::Direct,
             switch: None,
             rate: Ramp::constant(rate),
@@ -918,7 +791,7 @@ impl Voice {
         unit.stretcher.set_pitch((self.pitch.value() as f64 / self.base_rate) as f32);
         unit.carry = 0.0;
         unit.used = BLOCK;
-        unit.clear(self.feed.head.exit_total);
+        unit.clear(self.feed.head.loops.exit_total);
         if history {
             // What was heard before, straight from the file.
             let at = self.feed.position();
@@ -1282,10 +1155,10 @@ impl Voice {
     /// Passes on exits the heard head made (direct and resampled playback
     /// hear them at once).
     fn collect_exits(&mut self, head: Head) {
-        if head.exit_total > self.delivered {
-            self.ready += (head.exit_total - self.delivered) as u32;
-            self.ready_last = head.exit_last;
-            self.delivered = head.exit_total;
+        if head.loops.exit_total > self.delivered {
+            self.ready += (head.loops.exit_total - self.delivered) as u32;
+            self.ready_last = head.loops.exit_last;
+            self.delivered = head.loops.exit_total;
         }
     }
 
@@ -1324,7 +1197,7 @@ impl Voice {
     /// even if released before. Going back before a started end fade undoes
     /// the fade.
     pub(crate) fn seek(&mut self, to: usize, crossfade: u32, rearm: bool) {
-        let to = to.min(self.feed.head.end);
+        let to = to.min(self.feed.head.loops.end);
         // A paused voice, or one not heard yet, has nothing to crossfade from.
         let unheard = self.waiting || self.starting();
         let crossfade = if unheard { 0 } else { self.now_if_paused(crossfade) };
@@ -1356,7 +1229,7 @@ impl Voice {
             _ => (self.end_fade as f64 * self.rate.value() as f64) as usize,
         };
         if let Some(level) = self.end_fade_from
-            && to + fade_span < self.feed.head.end
+            && to + fade_span < self.feed.head.loops.end
             && !self.stop_after_ramp
         {
             self.end_fade_from = None;
@@ -1436,15 +1309,15 @@ impl Voice {
         let heard_at = origin + produced + unit.latency(stretch_rate) as i64;
         unit.note(heard_at, from);
         let mut overflow = None;
-        if feed.head.exit_total > unit.queued || feed.head.stop_request {
+        if feed.head.loops.exit_total > unit.queued || feed.head.loops.stop_request {
             overflow = unit.queue(Pending {
                 at: heard_at,
-                total: feed.head.exit_total,
-                last: feed.head.exit_last,
-                stop: feed.head.stop_request,
+                total: feed.head.loops.exit_total,
+                last: feed.head.loops.exit_last,
+                stop: feed.head.loops.stop_request,
             });
-            unit.queued = feed.head.exit_total;
-            feed.head.stop_request = false;
+            unit.queued = feed.head.loops.exit_total;
+            feed.head.loops.stop_request = false;
         }
         if let Some(p) = overflow {
             // Better early than never.
@@ -1571,22 +1444,22 @@ impl Voice {
                 self.finished = true;
                 break;
             }
-            if std::mem::take(&mut self.feed.head.stop_request) {
+            if std::mem::take(&mut self.feed.head.loops.stop_request) {
                 self.stop();
             }
             if self.end_fade > 0
                 && self.end_fade_from.is_none()
                 && !self.stop_after_ramp
-                && self.feed.head.pos + self.end_fade as usize >= self.feed.head.end
-                && !self.feed.head.loop_ahead(&self.loops)
+                && self.feed.head.pos + self.end_fade as usize >= self.feed.head.loops.end
+                && !self.feed.head.loops.loop_ahead(&self.loops)
             {
                 self.end_fade_from = Some(self.gain.target());
-                self.gain.start(0.0, (self.feed.head.end - self.feed.head.pos) as u32, self.curve);
+                self.gain.start(0.0, (self.feed.head.loops.end - self.feed.head.pos) as u32, self.curve);
                 self.envelope_held = false;
                 self.end_fading = true;
             }
             let head = &self.feed.head;
-            let left = (!head.loop_ahead(&self.loops)).then(|| head.end.saturating_sub(head.pos));
+            let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.loops.end.saturating_sub(head.pos));
             let blend = self.end_blend(left);
             let pos = self.feed.head.pos;
             let (l, r) = self.feed.head.read(&self.buffer);
@@ -1631,7 +1504,7 @@ impl Voice {
                         self.finished = true;
                         break;
                     }
-                    if std::mem::take(&mut self.feed.head.stop_request) {
+                    if std::mem::take(&mut self.feed.head.loops.stop_request) {
                         self.stop();
                     }
                     let pos = self.feed.head.pos;
@@ -1643,7 +1516,7 @@ impl Voice {
                     let rate = self.rate.value() as f64;
                     match self.feed.pull(&self.buffer, &self.loops, ctx.table, rate) {
                         Some(frame) => {
-                            if std::mem::take(&mut self.feed.head.stop_request) {
+                            if std::mem::take(&mut self.feed.head.loops.stop_request) {
                                 self.stop();
                             }
                             frame

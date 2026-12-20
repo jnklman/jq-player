@@ -24,15 +24,15 @@ use gpui_kit::{
 
 use super::peaks::{Load, Peaks, Tiles};
 use super::{
-    FadeSegment, Handle, Stretch, Times, drag_handle, fade_segments, level_of, ruler_label, ruler_ticks,
-    settle_times, toggle_mark,
+    FadeSegment, Handle, Stretch, Times, drag_handle, fade_segments, grip, level_of, ruler_label,
+    ruler_ticks, settle_times, toggle_mark,
 };
 use crate::errors::detail_text;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::input::round_ms;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
-use crate::widgets::{Glider, Tip, TipExt, WHEEL_GLIDE};
+use crate::widgets::{Glider, WHEEL_GLIDE};
 
 /// Height of the time ruler above the waveform.
 const RULER: f32 = 20.0;
@@ -643,24 +643,8 @@ impl Render for Timeline {
         let handles = (!shown.locked).then(|| {
             let handle = |id: ElementId, secs: f64, which: Handle, tip: String, label: String| {
                 let grabbing = entity.clone();
-                below_ruler()
-                    .id(id)
-                    .left(at(secs))
-                    .ml(-space(1.5))
-                    .w(space(3.0))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .touch_drag()
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(label))
-                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                        // A double-click goes on to the waveform: on a mark it removes the mark.
-                        if e.click_count < 2 {
-                            cx.stop_propagation();
-                            grabbing.update(cx, |this, cx| this.grab(which, cx));
-                        }
-                    })
-                    .with_tip(Tip::new(tip))
-                    .test_support()
+                let grab = move |cx: &mut App| grabbing.update(cx, |this, cx| this.grab(which, cx));
+                grip(below_ruler().left(at(secs)), id, tip, label, grab)
             };
             let line = |colour: u32| div().mx_auto().h_full().w(space(0.5)).bg(rgb(colour));
             let tag = |label: String, background: u32, foreground: u32| {

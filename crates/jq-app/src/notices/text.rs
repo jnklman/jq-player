@@ -2,10 +2,11 @@
 
 use jq_core::{DeviceRole, FadingIgnores, Notice};
 
+use crate::cue::cue_name;
 use crate::errors::{detail_text, error_text};
 use crate::format::{device_name, number};
 use crate::i18n::t;
-use crate::problems::{cue_name, timing_text};
+use crate::problems::timing_text;
 
 /// Which of the two audio devices.
 fn device_role_name(device: DeviceRole) -> String {

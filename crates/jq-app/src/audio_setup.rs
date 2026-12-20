@@ -352,6 +352,11 @@ pub fn typed_channels(text: &str) -> Option<u16> {
     positive_or_none(text).map(|channels| channels.max(MIN_CHANNELS))
 }
 
+/// What a field for the device's channels shows: empty for the device's default.
+pub fn channels_text(channels: Option<u16>) -> String {
+    channels.map(|channels| channels.to_string()).unwrap_or_default()
+}
+
 /// A whole number above 0 typed into a field; anything else is none.
 pub fn positive_or_none(text: &str) -> Option<u16> {
     let text = text.trim();

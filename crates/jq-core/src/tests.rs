@@ -729,7 +729,7 @@ fn a_cue_started_before_it_is_loaded_is_not_decoded_first() {
 fn loop_times_reports_remaining_over_all_passes() {
     let mut c = sound("1", "len1000.wav");
     if let CueKind::Sound(s) = &mut c.kind {
-        s.loop_mode = LoopMode::Times(3);
+        s.loop_mode = Repeat::Times(3);
     }
     let mut rig = Rig::new(vec![c]);
     rig.act(Action::Go);
@@ -791,7 +791,7 @@ fn a_jump_back_on_the_last_pass_of_a_counted_loop_stays_on_it() {
     let mut c = sound("1", "len1000.wav");
     let id = c.id;
     if let CueKind::Sound(s) = &mut c.kind {
-        s.loop_mode = LoopMode::Times(3);
+        s.loop_mode = Repeat::Times(3);
     }
     let mut rig = Rig::new(vec![c]);
     let mut settings = rig.runner.settings().clone();
@@ -1339,7 +1339,7 @@ fn devamp_without_running_target_succeeds_and_follows() {
 fn endless_loop_can_be_devamped() {
     let mut song = sound("1", "len200.wav");
     if let CueKind::Sound(s) = &mut song.kind {
-        s.loop_mode = LoopMode::Forever;
+        s.loop_mode = Repeat::Forever;
     }
     let id = song.id;
     let mut rig = Rig::new(vec![song, devamp("2", id, DevampMode::LoopEnd)]);
@@ -1355,7 +1355,7 @@ fn endless_loop_can_be_devamped() {
 fn counted(number: &str, times: u32) -> Cue {
     let mut c = sound(number, "len1000.wav");
     if let CueKind::Sound(s) = &mut c.kind {
-        s.loop_mode = LoopMode::Times(times);
+        s.loop_mode = Repeat::Times(times);
     }
     c
 }
@@ -3316,7 +3316,7 @@ fn about(found: Option<(FadeOut, f64)>, what: FadeOut, secs: f64) -> bool {
 
 #[test]
 fn a_fade_out_to_a_stop_shows_when_it_ends_the_cue() {
-    let forever = || with_sound(sound("1", "len5000.wav"), |s| s.loop_mode = LoopMode::Forever);
+    let forever = || with_sound(sound("1", "len5000.wav"), |s| s.loop_mode = Repeat::Forever);
     // Whatever starts it.
     type Start = fn(&mut Rig);
     let started: [(&str, Start); 4] = [
@@ -6815,7 +6815,7 @@ fn a_load_lands_inside_an_endless_loop() {
     let looping = || {
         let mut song = sound("1", "len200.wav");
         if let CueKind::Sound(s) = &mut song.kind {
-            s.loop_mode = LoopMode::Forever;
+            s.loop_mode = Repeat::Forever;
         }
         song
     };

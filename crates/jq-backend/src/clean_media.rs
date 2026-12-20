@@ -10,7 +10,8 @@ use jq_show::paths;
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::error::{AppError, Error};
-use crate::session::{UsedMedia, real_path};
+use crate::session::UsedMedia;
+use jq_show::paths::real_path;
 
 /// A file in the media folder that no cue uses.
 #[derive(Clone, Debug, PartialEq, Eq)]

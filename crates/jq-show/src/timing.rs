@@ -198,13 +198,13 @@ mod tests {
 
     #[test]
     fn a_loop_overlap_beyond_half_the_range_is_reported() {
-        use crate::model::LoopMode;
-        let mut s = SoundCue { loop_mode: LoopMode::Times(3), loop_delay: -2.0, ..cue(0.0, Some(4.0)) };
+        use crate::model::Repeat;
+        let mut s = SoundCue { loop_mode: Repeat::Times(3), loop_delay: -2.0, ..cue(0.0, Some(4.0)) };
         assert!(check_timing(&s, 10.0).is_empty());
         s.loop_delay = -2.5;
         assert_eq!(check_timing(&s, 10.0), [TimingIssue::LoopOverlapCut]);
         // Without a loop, the delay does nothing.
-        s.loop_mode = LoopMode::Off;
+        s.loop_mode = Repeat::Off;
         assert!(check_timing(&s, 10.0).is_empty());
     }
 }

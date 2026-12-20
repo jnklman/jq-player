@@ -9,10 +9,10 @@ use jq_library::template::TemplateError;
 use jq_library::{CueProblem, LibraryError, ParamProblem};
 use jq_show::ShowError;
 
+use crate::cue::cue_name;
 use crate::format::{device_name, number};
 use crate::i18n::t;
-use crate::keys::key_text;
-use crate::problems::{action_name, cue_name};
+use crate::keys::{action_name, key_text};
 
 /// Why a command was refused, in the current language.
 pub fn error_text(error: &Error) -> String {

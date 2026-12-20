@@ -189,7 +189,7 @@ pub fn start(cli: Option<PathBuf>) -> Started {
                 hub,
                 registry,
                 assets: Arc::new(web_asset),
-                instance: remote::clients::random_hex(8),
+                instance: jq_backend::random::random_hex(8),
                 language: Arc::new(language::current),
                 previews,
                 limits: remote::connections::Limits::default(),

@@ -17,7 +17,9 @@ use jq_backend::backend::Request;
 use jq_core::LocalSettings;
 
 use crate::assets::Icon;
-use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, positive_or_none, typed_channels};
+use crate::audio_setup::{
+    AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, positive_or_none, typed_channels,
+};
 use crate::errors::detail_text;
 use crate::format::device_detail;
 use crate::i18n::t;
@@ -70,10 +72,6 @@ impl Locks {
         let locked = applying || running;
         Self { locked, fields_locked: locked || view.show.show_mode_locked, busy: running }
     }
-}
-
-fn channels_text(channels: Option<u16>) -> String {
-    channels.map(|channels| channels.to_string()).unwrap_or_default()
 }
 
 impl AudioMenu {

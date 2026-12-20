@@ -4,8 +4,7 @@ use jq_core::keys::{ControlAction, KeyBinding, is_fixed_here};
 use jq_show::Chord;
 
 use crate::i18n::t;
-use crate::keys::key_text;
-use crate::problems::action_name;
+use crate::keys::{action_name, key_text};
 
 /// A group of the shortcut table, by what its actions act on.
 pub struct ActionGroup {

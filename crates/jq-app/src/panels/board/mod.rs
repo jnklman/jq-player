@@ -44,7 +44,6 @@ use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Place};
 use crate::i18n::t;
-use crate::layout::Mode;
 use crate::model::ShowModel;
 use crate::store::{Store, StoreEvent};
 use crate::theme::{StyleExt, alpha, color, radius, shadow, space, text};
@@ -270,7 +269,7 @@ impl Soundboard {
     }
 
     fn editing(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Edit)
+        self.store.read(cx).editing()
     }
 
     /// Show mode: a press starts the button's cue or does its action. One whose cue was deleted does too: the runner

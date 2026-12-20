@@ -11,6 +11,7 @@ mod inline_icon;
 mod key_capture;
 mod layer;
 mod mark_list;
+mod measure;
 mod menu;
 mod midi;
 mod numbers;
@@ -37,8 +38,9 @@ pub use controls::{
     pill_button, pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
 };
 pub use dialog::{
-    DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, close_button, dialog_body,
-    dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with, fit_buttons,
+    DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, closer, closing_header,
+    dialog_body, dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with,
+    fit_buttons,
 };
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,
@@ -51,6 +53,7 @@ pub use key_capture::{CONTEXT as KEY_CAPTURE, KeyCapture, capturing, kbd};
 use layer::ring;
 pub use layer::{Layered, layered};
 pub use mark_list::{mark_list, with_mark};
+pub use measure::measured_width;
 pub use menu::{
     ContextMenu, Entries as MenuEntries, Menu, MenuExt, MenuItem, MenuTrigger, SubMenu, context_menu,
 };
@@ -61,7 +64,7 @@ pub use popover::{PopoverExt, panel as popover_panel, scrolling_panel};
 #[cfg(test)]
 pub use reveal::DURATION as MOTION;
 pub use rich_text_field::{RichTextField, bind_keys as rich_text_keys};
-pub use scroll::{HoverBar, HoverBarExt, StickToBottom, native_scrollbar, style_scrollbars};
+pub use scroll::{HoverBar, HoverBarExt, StickToBottom, native_scrollbar, scroll_area, style_scrollbars};
 pub use slider::{SliderField, SliderSpec};
 pub use smooth::{Glider, NOTCH, WHEEL_GLIDE, duration_for, pan, smooth_wheel};
 pub use text_menu::text_menu;

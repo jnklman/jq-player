@@ -65,10 +65,19 @@ pub fn midi_message_of(kind: MidiKind, from: Option<&MidiMessage>) -> MidiMessag
 /// The MSC commands a message can send, with their names (not translated).
 pub fn msc_commands() -> Vec<Choice<MscCommand>> {
     vec![
-        Choice::new(MscCommand::Go, "GO"),
-        Choice::new(MscCommand::Stop, "STOP"),
-        Choice::new(MscCommand::Resume, "RESUME"),
+        Choice::new(MscCommand::Go, msc_name(MscCommand::Go)),
+        Choice::new(MscCommand::Stop, msc_name(MscCommand::Stop)),
+        Choice::new(MscCommand::Resume, msc_name(MscCommand::Resume)),
     ]
+}
+
+/// An MSC command's name, the same in every language.
+pub fn msc_name(command: MscCommand) -> &'static str {
+    match command {
+        MscCommand::Go => "GO",
+        MscCommand::Stop => "STOP",
+        MscCommand::Resume => "RESUME",
+    }
 }
 
 #[cfg(test)]

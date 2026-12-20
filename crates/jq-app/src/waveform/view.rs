@@ -13,13 +13,13 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Subscription, TestSupportExt, Window, black,
-    canvas, div, fill, point, px, relative, rgb, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Subscription, TestSupportExt, Window, black, canvas, div, fill,
+    point, px, relative, rgb, size,
 };
 
 use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks};
 use super::timeline::{paint_diamond, paint_fade};
-use super::{Handle, Stretch, Times, drag_handle, fade_segments, level_of, settle_times, toggle_mark};
+use super::{Handle, Stretch, Times, drag_handle, fade_segments, grip, level_of, settle_times, toggle_mark};
 use crate::assets::Icon;
 use crate::errors::detail_text;
 use crate::format::position as fmt_position;
@@ -268,24 +268,8 @@ impl Render for Waveform {
         let handles = (!shown.locked).then(|| {
             let handle = |id: ElementId, secs: f64, which: Handle, tip: String, label: String| {
                 let grabbing = entity.clone();
-                full_height()
-                    .id(id)
-                    .left(at(secs))
-                    .ml(-space(1.5))
-                    .w(space(3.0))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .touch_drag()
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(label))
-                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                        // A double-click goes on to the area: on a mark it removes the mark.
-                        if e.click_count < 2 {
-                            cx.stop_propagation();
-                            grabbing.update(cx, |this, cx| this.grab(which, cx));
-                        }
-                    })
-                    .with_tip(Tip::new(tip))
-                    .test_support()
+                let grab = move |cx: &mut App| grabbing.update(cx, |this, cx| this.grab(which, cx));
+                grip(full_height().left(at(secs)), id, tip, label, grab)
             };
             let line = |colour: u32| div().mx_auto().h_full().w(space(0.5)).bg(rgb(colour));
             let mut list = vec![

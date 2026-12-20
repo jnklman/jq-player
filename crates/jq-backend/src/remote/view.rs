@@ -14,7 +14,7 @@ use jq_core::keys::KeyBinding;
 use jq_core::{EscapeMode, FollowState, LocalSettings, PassState, StopwatchState, WaitingState};
 use jq_show::{
     Advance, BoardAction, BoardButton, ButtonContent, ButtonId, Cell, CueId, CueKind, DevampMode, GroupMode,
-    LevelLimits, LoopLevel, LoopMode, MscCommand, Output, PageId, PauseAction, PositionTo, StartStopAction,
+    LevelLimits, LoopLevel, MscCommand, Output, PageId, PauseAction, PositionTo, Repeat, StartStopAction,
     Stopwatch, StopwatchAction, Targets, Vamp, VolumeAction,
 };
 use serde::Serialize;
@@ -153,7 +153,7 @@ enum Kind<'a> {
         start: f64,
         end: Option<f64>,
         #[serde(rename = "loop")]
-        loop_mode: LoopMode,
+        loop_mode: Repeat,
         vamps: &'a [Vamp],
         fade_in: f64,
         fade_out: f64,

@@ -28,7 +28,7 @@ use crate::shows;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, Toggle, close_button, commit_typing, dialog_body, dialog_box, dialog_header, field,
+    DialogView, HoverBar, Toggle, closing_header, commit_typing, dialog_body, dialog_box, field,
     folder_input, hint, icon, text_input, toggle_group,
 };
 
@@ -59,6 +59,27 @@ fn open_path(store: &Entity<Store>, cx: &App) -> Option<PathBuf> {
     store.read(cx).show.as_ref().map(|show| show.view.path.clone())
 }
 
+/// Two buttons for a setting that is on (the first of `labels`) or off; `set` writes it.
+fn either<V: 'static>(
+    id: &'static str,
+    labels: [String; 2],
+    on: bool,
+    set: fn(&mut V, bool),
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> impl IntoElement + use<V> {
+    let this = cx.entity().downgrade();
+    let [yes, no] = labels;
+    let choices = vec![Toggle { value: true, label: yes.into() }, Toggle { value: false, label: no.into() }];
+    let change = move |on, _: &mut Window, cx: &mut App| {
+        let _ = this.update(cx, |this, cx| {
+            set(this, on);
+            cx.notify();
+        });
+    };
+    toggle_group(id, choices, on, change, window, cx)
+}
+
 /// The name field, the folder field, "own folder" or not, and the file they make.
 fn place<V: 'static>(
     name: &Entity<InputState>,
@@ -74,21 +95,11 @@ fn place<V: 'static>(
         Some(file) => t!("shows.file", path = file.display().to_string()),
         None => t!("shows.file_open"),
     };
-    let this = cx.entity().downgrade();
-    let places = vec![
-        Toggle { value: true, label: t!("shows.own_folder").into() },
-        Toggle { value: false, label: t!("shows.chosen_folder").into() },
-    ];
-    let own = toggle_group(
+    let own = either(
         "show-place",
-        places,
+        [t!("shows.own_folder"), t!("shows.chosen_folder")],
         create_folder,
-        move |own, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                set_create_folder(this, own);
-                cx.notify();
-            });
-        },
+        set_create_folder,
         window,
         cx,
     );
@@ -247,21 +258,11 @@ impl NewShowDialog {
     /// A new media folder or an existing one, then with its field.
     fn media(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let create = self.options.create_media;
-        let this = cx.entity().downgrade();
-        let choices = vec![
-            Toggle { value: true, label: t!("shows.media_new").into() },
-            Toggle { value: false, label: t!("shows.media_existing").into() },
-        ];
-        let choice = toggle_group(
+        let choice = either(
             "show-media",
-            choices,
+            [t!("shows.media_new"), t!("shows.media_existing")],
             create,
-            move |create, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.options.create_media = create;
-                    cx.notify();
-                });
-            },
+            |this: &mut Self, create| this.options.create_media = create,
             window,
             cx,
         );
@@ -321,10 +322,6 @@ impl DialogView for NewShowDialog {
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.name.focus_handle(cx)
     }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
 }
 
 impl Render for NewShowDialog {
@@ -365,12 +362,7 @@ impl Render for NewShowDialog {
             cx,
         );
         dialog_box("new-show-dialog", px(WIDTH), window)
-            .child(
-                dialog_header(t!("shows.new_title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("shows.new_title"), &self.close, cx))
             .child(body)
             .child(footer)
             .test_support()
@@ -424,7 +416,7 @@ impl SaveAsDialog {
         Draft {
             valid: show_file(self.dir.as_deref(), &self.name.read(cx).value(), self.options.create_folder)
                 .is_some(),
-            locked: store.show.as_ref().is_some_and(|show| show.view.settings.show_mode),
+            locked: store.locked(),
             saving: store.opening || store.saving_as,
             ..Draft::default()
         }
@@ -446,21 +438,11 @@ impl SaveAsDialog {
     /// The media copied along or the folder linked.
     fn media(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let copy = self.options.copy_media;
-        let this = cx.entity().downgrade();
-        let choices = vec![
-            Toggle { value: true, label: t!("shows.media_copy").into() },
-            Toggle { value: false, label: t!("shows.media_link").into() },
-        ];
-        let choice = toggle_group(
+        let choice = either(
             "save-media",
-            choices,
+            [t!("shows.media_copy"), t!("shows.media_link")],
             copy,
-            move |copy, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.options.copy_media = copy;
-                    cx.notify();
-                });
-            },
+            |this: &mut Self, copy| this.options.copy_media = copy,
             window,
             cx,
         );
@@ -481,10 +463,6 @@ impl DialogView for SaveAsDialog {
 
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.name.focus_handle(cx)
-    }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
     }
 }
 
@@ -512,12 +490,7 @@ impl Render for SaveAsDialog {
             cx,
         );
         dialog_box("save-as-dialog", px(WIDTH), window)
-            .child(
-                dialog_header(t!("shows.save_as_title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("shows.save_as_title"), &self.close, cx))
             .child(body)
             .child(footer)
             .test_support()

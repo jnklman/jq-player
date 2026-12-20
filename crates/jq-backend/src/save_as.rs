@@ -13,7 +13,7 @@ use jq_show::paths;
 use crate::backend::Request;
 use crate::channel::{Backend, REPLY_TIMEOUT};
 use crate::error::{AppError, Error};
-use crate::session::real_path;
+use jq_show::paths::real_path;
 
 /// A place ready for the show to go on in
 /// ([`Session::save_as`](crate::session::Session::save_as)).

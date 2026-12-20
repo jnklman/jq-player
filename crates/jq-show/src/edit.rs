@@ -438,8 +438,7 @@ impl Editor {
         if picked().any(Cue::is_scene) {
             return Err(ShowError::GroupNotScenes);
         }
-        let around = parent.map_or(0, |group| self.show.groups_around(group) + 1);
-        if around + 1 + picked().map(Cue::group_levels).max().unwrap_or(0) > crate::MAX_GROUP_DEPTH {
+        if !self.show.can_group(ids) {
             return Err(ShowError::GroupNotNested);
         }
         let at = list.iter().take_while(|c| !ids.contains(&c.id)).count();
@@ -679,6 +678,21 @@ mod tests {
 
     fn titles(e: &Editor) -> Vec<&str> {
         e.show().cues.iter().map(|c| c.title.as_str()).collect()
+    }
+
+    #[test]
+    fn cues_are_grouped_inside_a_buttons_group_too() {
+        let wait = || Cue::new(CueKind::Wait(crate::WaitCue { duration: 1.0 }));
+        let (a, b) = (wait(), wait());
+        let (first, second) = (a.id, b.id);
+        let own = Cue::new(CueKind::Group(GroupCue { mode: GroupMode::All, cues: vec![a, b] }));
+        let button = own.id;
+        let mut page = crate::BoardPage::new("P".into());
+        page.buttons.push(crate::BoardButton::own(crate::Cell::new(0, 0), own));
+        let mut e = Editor::new(Show { soundboard: vec![page], ..Show::default() });
+        let made = e.group(&[first, second]).unwrap();
+        assert_eq!(e.show().groups_around(first), [button, made]);
+        assert_eq!(e.group(&[button]), Err(ShowError::GroupMainOnly), "the button's own cue");
     }
 
     #[test]
@@ -926,7 +940,7 @@ mod tests {
         let middle = e.insert(0, group(GroupMode::Sequence));
         assert_eq!(e.move_into(&[g], Some(middle), 0), Ok(true));
         assert_eq!(e.move_into(&[middle], Some(outer), 0), Ok(true));
-        assert_eq!(e.show().groups_around(g), 2);
+        assert_eq!(e.show().groups_around(g).len(), 2);
         let fourth = e.show().cue(g).unwrap().clone();
         assert!(!e.show().fits_in(Some(g), [&fourth]));
         let extra = e.insert(0, group(GroupMode::Sequence));
@@ -1077,7 +1091,7 @@ mod tests {
         let inner = e.group(&[b]).unwrap();
         assert_eq!(e.show().parent(inner).map(|c| c.id), Some(g));
         let innermost = e.group(&[b]).unwrap();
-        assert_eq!(e.show().groups_around(b), 3);
+        assert_eq!(e.show().groups_around(b).len(), 3);
         let revision = e.revision();
         assert_eq!(e.group(&[b]), Err(ShowError::GroupNotNested), "a fourth level");
         assert_eq!(e.group(&[a, g]), Err(ShowError::GroupNotNested), "a fourth level around");

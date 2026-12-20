@@ -22,7 +22,7 @@ use crate::format::time;
 use crate::i18n::t;
 use crate::input::round_ms;
 use crate::model::CueInfo;
-use crate::options::{CountKind, loop_count, loop_kind, loop_mode, loop_options};
+use crate::options::{CountKind, loop_kind, loop_options};
 use crate::problems::timing_text;
 use crate::sound_times::{next_mark_at, next_vamp, with_vamp_edge};
 use crate::store::Store;
@@ -282,10 +282,10 @@ fn loop_group(
         "×",
         vamps,
         (vamps && single.is_none()).then(|| t!("sound_main.vamps_no_loop_tip").into()),
-        |cue| sound(cue).map_or(jq_show::Repeat::Off, |sound| loop_count(sound.loop_mode)),
+        |cue| sound(cue).map_or(jq_show::Repeat::Off, |sound| sound.loop_mode),
         |cue, count| {
             if let CueKind::Sound(sound) = &mut cue.kind {
-                sound.loop_mode = loop_mode(count);
+                sound.loop_mode = count;
             }
         },
         window,

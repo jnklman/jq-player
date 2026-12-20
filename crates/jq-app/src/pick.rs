@@ -52,28 +52,13 @@ pub fn files(
     window: &Window,
     cx: &mut App,
 ) -> Task<Vec<PathBuf>> {
-    let picked = system::open(pick, false, multiple, window, cx);
-    let store = store.clone();
-    cx.spawn(async move |cx| match picked.await {
-        Ok(paths) => paths,
-        Err(text) => {
-            store.update(cx, |store, cx| store.fail(text, cx));
-            Vec::new()
-        }
-    })
+    reported(store, system::open(pick, false, multiple, window, cx), cx)
 }
 
 /// Lets the operator pick a folder; `None` when cancelled. A picker that cannot open is an error notice.
 pub fn folder(store: &Entity<Store>, pick: Pick, window: &Window, cx: &mut App) -> Task<Option<PathBuf>> {
-    let picked = system::open(pick, true, false, window, cx);
-    let store = store.clone();
-    cx.spawn(async move |cx| match picked.await {
-        Ok(paths) => paths.into_iter().next(),
-        Err(text) => {
-            store.update(cx, |store, cx| store.fail(text, cx));
-            None
-        }
-    })
+    let picked = reported(store, system::open(pick, true, false, window, cx), cx);
+    cx.spawn(async move |_| picked.await.into_iter().next())
 }
 
 /// Lets the operator choose where a new file or folder goes and its name, starting in `pick.start` with `name` filled
@@ -85,14 +70,21 @@ pub fn save(
     window: &Window,
     cx: &mut App,
 ) -> Task<Option<PathBuf>> {
-    let picked = system::save(pick, name, window, cx);
+    reported(store, system::save(pick, name, window, cx), cx)
+}
+
+/// What was picked; nothing when the picker could not open, which becomes an error notice.
+fn reported<T: Default + 'static>(
+    store: &Entity<Store>,
+    picked: Task<Result<T, String>>,
+    cx: &mut App,
+) -> Task<T> {
     let store = store.clone();
-    cx.spawn(async move |cx| match picked.await {
-        Ok(path) => path,
-        Err(text) => {
+    cx.spawn(async move |cx| {
+        picked.await.unwrap_or_else(|text| {
             store.update(cx, |store, cx| store.fail(text, cx));
-            None
-        }
+            T::default()
+        })
     })
 }
 

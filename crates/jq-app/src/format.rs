@@ -3,9 +3,10 @@
 use jiff::civil;
 use jq_audio::{DEFAULT_DEVICE, SILENT_DEVICE};
 use jq_i18n::Lang;
-use jq_show::{LevelLimits, MidiMessage, MidiTrigger, MscCommand};
+use jq_show::{LevelLimits, MidiMessage, MidiTrigger};
 
 use crate::i18n::t;
+use crate::midi::msc_name;
 
 /// `value` in the current language, with `digits` decimals (as many as needed if `None`), no grouping.
 pub fn number(value: f64, digits: Option<usize>) -> String {
@@ -157,11 +158,7 @@ pub fn midi_message(message: &MidiMessage) -> String {
             format!("{} · {}", t!("midi.note_off", note = note), channel(at))
         }
         MidiMessage::Msc { command, cue, .. } => {
-            let command = match command {
-                MscCommand::Go => "GO",
-                MscCommand::Stop => "STOP",
-                MscCommand::Resume => "RESUME",
-            };
+            let command = msc_name(*command);
             let cue = if cue.is_empty() { t!("midi.msc_next") } else { cue.clone() };
             format!("MSC {command} {cue}").trim().to_owned()
         }

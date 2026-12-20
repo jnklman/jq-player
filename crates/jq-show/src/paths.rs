@@ -25,6 +25,50 @@ pub fn resolve(base: &Path, stored: &str) -> PathBuf {
         .fold(base.to_path_buf(), |acc, s| acc.join(s))
 }
 
+/// `Path::canonicalize` without Windows' verbatim prefix (`\\?\C:\…`
+/// becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`), so
+/// paths stored in the show (a media folder or file outside it) stay
+/// readable and usable; std adds the prefix itself where a path needs it.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    if cfg!(windows)
+        && let Some(plain) = real.to_str().and_then(without_verbatim)
+    {
+        return Ok(PathBuf::from(plain));
+    }
+    Ok(real)
+}
+
+/// A verbatim Windows path as a plain one, where that names the same file:
+/// a drive or UNC path without components the plain form treats differently
+/// (`.`/`..`, trailing dots or spaces, device names like `CON`).
+fn without_verbatim(path: &str) -> Option<String> {
+    let (plain, rest) = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        (format!(r"\\{rest}"), rest)
+    } else {
+        let rest = path.strip_prefix(r"\\?\")?;
+        let drive = rest.as_bytes();
+        if !(drive.len() >= 3 && drive[0].is_ascii_alphabetic() && drive[1] == b':' && drive[2] == b'\\') {
+            return None;
+        }
+        (rest.to_owned(), &rest[3..])
+    };
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let plain_safe = |part: &str| {
+        let stem = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        let numbered = (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit();
+        part != "."
+            && part != ".."
+            && !part.ends_with(['.', ' '])
+            && !part.contains('/')
+            && !DEVICES.contains(&stem.as_str())
+            && !numbered
+    };
+    rest.split('\\').filter(|p| !p.is_empty()).all(plain_safe).then_some(plain)
+}
+
 /// Turns `file` into a stored path relative to `media_dir`. Returns `None`
 /// when the file lies outside, so the caller can offer to copy it in.
 pub fn relativize(media_dir: &Path, file: &Path) -> Option<String> {
@@ -39,11 +83,16 @@ pub fn relativize(media_dir: &Path, file: &Path) -> Option<String> {
     parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
 }
 
+/// The file name of `path` without its extension: the title of a cue made from it, the name of a show file's show.
+pub fn title_of(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// The first name from `name` on (`donner.wav`, `donner-2.wav`, …) that no
 /// file in `media_dir` has and `taken` does not claim (copies under way).
 pub fn free_name(media_dir: &Path, name: &str, taken: impl Fn(&str) -> bool) -> String {
     let path = Path::new(name);
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = title_of(path);
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let mut n = 1;
     loop {
@@ -576,6 +625,25 @@ pub(crate) mod tests {
         let p = resolve(Path::new("show/media"), "musik/ouvertuere.flac");
         assert_eq!(p, Path::new("show/media").join("musik").join("ouvertuere.flac"));
         assert_eq!(resolve(Path::new("m"), "a\\b.wav"), Path::new("m").join("a").join("b.wav"));
+    }
+
+    #[test]
+    fn a_file_is_titled_without_its_extension() {
+        assert_eq!(title_of(Path::new("/music/Rain.final.wav")), "Rain.final");
+        assert_eq!(title_of(Path::new("noext")), "noext");
+    }
+
+    #[test]
+    fn verbatim_windows_paths_become_plain_ones() {
+        assert_eq!(without_verbatim(r"\\?\C:\Shows\Media").as_deref(), Some(r"C:\Shows\Media"));
+        assert_eq!(without_verbatim(r"\\?\d:\").as_deref(), Some(r"d:\"));
+        assert_eq!(without_verbatim(r"\\?\UNC\server\share\a").as_deref(), Some(r"\\server\share\a"));
+        assert_eq!(without_verbatim(r"C:\Shows"), None, "plain already");
+        assert_eq!(without_verbatim(r"\\?\Volume{1234}\x"), None);
+        assert_eq!(without_verbatim(r"\\?\C:\Shows\con.wav"), None, "a device name");
+        assert_eq!(without_verbatim(r"\\?\C:\Shows\COM1"), None);
+        assert_eq!(without_verbatim(r"\\?\C:\Shows\Ende. "), None, "trailing space");
+        assert_eq!(without_verbatim(r"\\?\C:\Shows\Console.wav").as_deref(), Some(r"C:\Shows\Console.wav"));
     }
 
     #[test]

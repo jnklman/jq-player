@@ -1,7 +1,7 @@
 //! Selection lists used more than once.
 
 use jq_show::{
-    Cue, CueKind, DevampMode, FadeCurve, GroupMode, LoopLevel, LoopMode, OthersAction, PauseAction, Repeat,
+    Cue, CueKind, DevampMode, FadeCurve, GroupMode, LoopLevel, OthersAction, PanCurve, PauseAction, Repeat,
     Show, Shuffle, VolumeAction,
 };
 
@@ -101,28 +101,10 @@ pub fn count_of(kind: CountKind, current: Repeat) -> Repeat {
     }
 }
 
-/// A sound cue's loop count as a count (`LoopMode` and `Repeat` are stored alike).
-pub fn loop_count(mode: LoopMode) -> Repeat {
-    match mode {
-        LoopMode::Off => Repeat::Off,
-        LoopMode::Times(times) => Repeat::Times(times),
-        LoopMode::Forever => Repeat::Forever,
-    }
-}
-
-/// A count as a sound cue's loop.
-pub fn loop_mode(count: Repeat) -> LoopMode {
-    match count {
-        Repeat::Off => LoopMode::Off,
-        Repeat::Times(times) => LoopMode::Times(times),
-        Repeat::Forever => LoopMode::Forever,
-    }
-}
-
 /// The kind of a cue's loop; "off" for cues other than sound cues.
 pub fn loop_kind(cue: &Cue) -> CountKind {
     match &cue.kind {
-        CueKind::Sound(sound) => count_kind(loop_count(sound.loop_mode)),
+        CueKind::Sound(sound) => count_kind(sound.loop_mode),
         _ => CountKind::Off,
     }
 }
@@ -159,6 +141,14 @@ pub fn repeat_options() -> Vec<Toggle<CountKind>> {
         Toggle { value: CountKind::Off, label: t!("options.off").into() },
         Toggle { value: CountKind::Times, label: t!("options.repeat.times").into() },
         Toggle { value: CountKind::Forever, label: t!("options.repeat.forever").into() },
+    ]
+}
+
+/// The curves of a pan or rate change.
+pub fn pan_curve_choices() -> Vec<Choice<PanCurve>> {
+    vec![
+        Choice::new(PanCurve::SCurve, t!("pan_curve.s_curve")),
+        Choice::new(PanCurve::Linear, t!("pan_curve.linear")),
     ]
 }
 

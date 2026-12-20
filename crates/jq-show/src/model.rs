@@ -51,40 +51,39 @@ fn needed_version(show: &Show) -> u32 {
     }
 }
 
-/// Stable internal cue identity; references between cues use it, never the number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct CueId(pub Uuid);
+/// An id of its own type: random, stored as a UUID.
+macro_rules! new_id {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub Uuid);
 
-impl CueId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
+        impl $name {
+            pub fn new() -> Self {
+                Self(Uuid::new_v4())
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
+}
+pub(crate) use new_id;
+
+new_id! {
+    /// Stable internal cue identity; references between cues use it, never the number.
+    CueId
 }
 
-impl Default for CueId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Cues sharing one are instances of each other: the editor keeps
-/// everything but their identity, labels and list position identical (see
-/// [`Cue::copy_shared`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LinkId(pub Uuid);
-
-impl LinkId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-}
-
-impl Default for LinkId {
-    fn default() -> Self {
-        Self::new()
-    }
+new_id! {
+    /// Cues sharing one are instances of each other: the editor keeps
+    /// everything but their identity, labels and list position identical (see
+    /// [`Cue::copy_shared`]).
+    LinkId
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -409,6 +408,22 @@ impl Show {
             .or_else(|| self.board_cues().find_map(|cue| siblings(std::slice::from_ref(cue), id)))
     }
 
+    /// The cues of the list `group` holds (`None`: the main list); none if it is no group (any more).
+    pub fn list_of(&self, group: Option<CueId>) -> Option<&[Cue]> {
+        let Some(group) = group else { return Some(&self.cues) };
+        match &self.cue(group)?.kind {
+            CueKind::Group(inner) => Some(&inner.cues),
+            _ => None,
+        }
+    }
+
+    /// The group holding cue `id` (`None`: the main list) and where in it the cue is; none for a button's own cue.
+    pub fn place_of(&self, id: CueId) -> Option<(Option<CueId>, usize)> {
+        let group = self.parent(id).map(|group| group.id);
+        let at = self.list_of(group)?.iter().position(|cue| cue.id == id)?;
+        Some((group, at))
+    }
+
     /// The list holding cue `id`, to be changed; none for a button's own cue.
     pub(crate) fn siblings_mut(&mut self, id: CueId) -> Option<&mut Vec<Cue>> {
         if self.cues.iter().any(|c| c.id == id) {
@@ -442,38 +457,57 @@ impl Show {
 
     /// The nearest previous sibling that can receive control-cue changes.
     pub fn previous_control_target_before(&self, id: CueId) -> Option<CueId> {
-        fn accepts_changes(cue: &Cue) -> bool {
-            match &cue.kind {
-                CueKind::Sound(_) | CueKind::Playlist(_) => true,
-                CueKind::Group(group) => group.cues.iter().any(accepts_changes),
-                _ => false,
-            }
-        }
-
         let list = self.siblings(id)?;
         let i = list.iter().position(|c| c.id == id)?;
-        list[..i].iter().rev().find(|cue| accepts_changes(cue)).map(|cue| cue.id)
+        list[..i].iter().rev().find(|cue| cue.accepts_control_changes()).map(|cue| cue.id)
     }
 
-    /// How many groups are around cue `id`: none in the main list or as a button's own cue.
-    pub fn groups_around(&self, id: CueId) -> usize {
-        let (mut count, mut at) = (0, id);
-        while let Some(group) = self.parent(at) {
-            (count, at) = (count + 1, group.id);
+    /// The cues the targets of control cue `id` name: the chosen ones (also
+    /// deleted ones), or the nearest one before it that it can act on (a fade
+    /// cue in between is passed over); none for "all" or an output.
+    pub fn chosen_targets(&self, id: CueId, targets: &Targets) -> Vec<CueId> {
+        match targets {
+            Targets::Cues(ids) => ids.clone(),
+            Targets::Previous(_) => self.previous_control_target_before(id).into_iter().collect(),
+            Targets::All(_) | Targets::Output { .. } => Vec::new(),
         }
-        count
+    }
+
+    /// The groups holding cue `id`, the outermost first: none in the main list or as a button's own cue.
+    pub fn groups_around(&self, id: CueId) -> Vec<CueId> {
+        let mut around: Vec<CueId> = std::iter::successors(self.parent(id), |group| self.parent(group.id))
+            .map(|group| group.id)
+            .collect();
+        around.reverse();
+        around
+    }
+
+    /// Whether the cues `ids` can be put into a group of their own where they are: all of one list, the main list or a
+    /// group's, without a scene marker and without groups nesting deeper than [`MAX_GROUP_DEPTH`] then.
+    pub fn can_group(&self, ids: &[CueId]) -> bool {
+        // Not a button's own cue, which is in no list.
+        let place = ids.first().and_then(|&first| self.place_of(first));
+        let Some((group, list)) = place.and_then(|(group, _)| Some((group, self.list_of(group)?))) else {
+            return false;
+        };
+        let picked: Vec<&Cue> = list.iter().filter(|cue| ids.contains(&cue.id)).collect();
+        let levels = picked.iter().map(|cue| cue.group_levels()).max().unwrap_or(0);
+        let around = group.map_or(0, |group| self.groups_around(group).len() + 1);
+        ids.iter().all(|id| picked.iter().any(|cue| cue.id == *id))
+            && !picked.iter().any(|cue| cue.is_scene())
+            && around + 1 + levels <= MAX_GROUP_DEPTH
     }
 
     /// Whether `cues` fit into the group `group` (the main list for `None`) without groups nesting deeper than
     /// [`MAX_GROUP_DEPTH`].
     pub fn fits_in<'a>(&self, group: Option<CueId>, cues: impl IntoIterator<Item = &'a Cue>) -> bool {
-        let around = group.map_or(0, |group| self.groups_around(group) + 1);
+        let around = group.map_or(0, |group| self.groups_around(group).len() + 1);
         cues.into_iter().all(|cue| around + cue.group_levels() <= MAX_GROUP_DEPTH)
     }
 
     /// The cue in no group that `id` is or is in.
     pub fn root_of(&self, id: CueId) -> CueId {
-        std::iter::successors(Some(id), |id| self.parent(*id).map(|group| group.id)).last().unwrap_or(id)
+        self.groups_around(id).first().copied().unwrap_or(id)
     }
 
     /// `ids` without the cues in a group among them, which go with it.
@@ -909,7 +943,7 @@ impl Cue {
     /// repeating playlist, a group with such a cue inside.
     pub fn ends_by_itself(&self) -> bool {
         match &self.kind {
-            CueKind::Sound(s) => s.vamps.is_empty() && s.loop_mode != LoopMode::Forever,
+            CueKind::Sound(s) => s.vamps.is_empty() && s.loop_mode != Repeat::Forever,
             CueKind::Playlist(p) => !p.repeat,
             CueKind::Group(g) => g.cues.iter().all(Cue::ends_by_itself),
             _ => true,
@@ -935,6 +969,15 @@ impl Cue {
     /// A sound cue without a file yet ([`SoundCue::is_placeholder`]).
     pub fn is_placeholder(&self) -> bool {
         matches!(&self.kind, CueKind::Sound(sound) if sound.is_placeholder())
+    }
+
+    /// Whether a control cue can act on it: a sound or playlist cue, a group with one inside.
+    pub fn accepts_control_changes(&self) -> bool {
+        match &self.kind {
+            CueKind::Sound(_) | CueKind::Playlist(_) => true,
+            CueKind::Group(group) => group.cues.iter().any(Cue::accepts_control_changes),
+            _ => false,
+        }
     }
 
     /// Whether it sounds itself or holds cues that can: a sound, playlist or group cue.
@@ -1167,7 +1210,8 @@ pub enum AdvanceAt {
     },
 }
 
-/// Stored as the number of passes (0 and 1 = off) or the string `"forever"`.
+/// How often a cue repeats or a sound cue's range loops. Stored as the number of passes (0 and 1 = off) or the string
+/// `"forever"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Repeat {
     #[default]
@@ -1175,6 +1219,31 @@ pub enum Repeat {
     /// At least 2.
     Times(u32),
     Forever,
+}
+
+impl Repeat {
+    /// The number of passes, 0 for off; `None` = until stopped.
+    pub fn passes(self) -> Option<u32> {
+        match self {
+            Repeat::Off => Some(0),
+            Repeat::Times(n) => Some(n),
+            Repeat::Forever => None,
+        }
+    }
+
+    /// As many passes (0 and 1 = off); `None` = until stopped.
+    pub fn of_passes(passes: Option<u32>) -> Self {
+        match passes {
+            Some(0 | 1) => Repeat::Off,
+            Some(n) => Repeat::Times(n),
+            None => Repeat::Forever,
+        }
+    }
+
+    /// Jumps back to the start after the first pass; `None` = until stopped.
+    pub fn repeats(self) -> Option<u32> {
+        self.passes().map(|n| n.saturating_sub(1))
+    }
 }
 
 impl Serialize for Repeat {
@@ -1196,8 +1265,7 @@ impl<'de> Deserialize<'de> for Repeat {
             Word(String),
         }
         match Raw::deserialize(d)? {
-            Raw::Count(0 | 1) => Ok(Repeat::Off),
-            Raw::Count(n) => Ok(Repeat::Times(n)),
+            Raw::Count(n) => Ok(Repeat::of_passes(Some(n))),
             Raw::Word(w) if w == "forever" => Ok(Repeat::Forever),
             Raw::Word(w) => Err(serde::de::Error::custom(format!("unknown repeat \"{w}\""))),
         }
@@ -1487,7 +1555,7 @@ pub struct SoundCue {
     pub end: Option<f64>,
     /// Repeats of the start–end range; ignored while the cue has vamps.
     #[serde(default, rename = "loop", skip_serializing_if = "omit_in_file")]
-    pub loop_mode: LoopMode,
+    pub loop_mode: Repeat,
     /// Seconds (file time) between two passes of the loop: silence after
     /// each pass, or, negative, the next pass starts this long before the
     /// current one ends and both overlap (by at most half the range).
@@ -1542,7 +1610,7 @@ impl SoundCue {
             pan: 0.0,
             start: 0.0,
             end: None,
-            loop_mode: LoopMode::Off,
+            loop_mode: Repeat::Off,
             loop_delay: 0.0,
             vamps: Vec::new(),
             marks: Vec::new(),
@@ -1564,54 +1632,6 @@ pub struct Vamp {
 
 fn default_output() -> String {
     Output::MAIN.into()
-}
-
-/// Stored as the number of passes (0 and 1 = off) or the string `"forever"`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LoopMode {
-    #[default]
-    Off,
-    /// Passes through the range, at least 2.
-    Times(u32),
-    Forever,
-}
-
-impl LoopMode {
-    /// Jumps back to the start of the range; `None` = until stopped.
-    pub fn repeats(self) -> Option<u32> {
-        match self {
-            LoopMode::Off => Some(0),
-            LoopMode::Times(n) => Some(n.saturating_sub(1)),
-            LoopMode::Forever => None,
-        }
-    }
-}
-
-impl Serialize for LoopMode {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self {
-            LoopMode::Off => s.serialize_u32(0),
-            LoopMode::Times(n) => s.serialize_u32(*n),
-            LoopMode::Forever => s.serialize_str("forever"),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for LoopMode {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Raw {
-            Count(u32),
-            Word(String),
-        }
-        match Raw::deserialize(d)? {
-            Raw::Count(0 | 1) => Ok(LoopMode::Off),
-            Raw::Count(n) => Ok(LoopMode::Times(n)),
-            Raw::Word(w) if w == "forever" => Ok(LoopMode::Forever),
-            Raw::Word(w) => Err(serde::de::Error::custom(format!("unknown loop mode \"{w}\""))),
-        }
-    }
 }
 
 /// Fades its targets to a level, by a step, or out and stops them.
@@ -1834,6 +1854,9 @@ pub struct ResetCue {
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: f64,
 }
+
+/// Longest countdown of a stopwatch, seconds (100 hours).
+pub const MAX_COUNTDOWN: f64 = 360_000.0;
 
 /// A named stopwatch of the show; with `countdown` it counts down.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2541,6 +2564,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cue_has_its_place_in_the_list_that_holds_it() {
+        let (first, inner, own) = (wait(), wait(), wait());
+        let outer = group(GroupMode::All, vec![wait(), inner.clone()]);
+        let on_a_button = group(GroupMode::All, vec![own.clone()]);
+        let mut page = crate::BoardPage::new("Page".into());
+        page.buttons.push(crate::BoardButton::own(crate::Cell::new(0, 0), on_a_button.clone()));
+        let cues = vec![first.clone(), outer.clone()];
+        let show = Show { cues, soundboard: vec![page], ..Show::default() };
+        assert_eq!(show.place_of(outer.id), Some((None, 1)));
+        assert_eq!(show.place_of(inner.id), Some((Some(outer.id), 1)));
+        assert_eq!(show.place_of(own.id), Some((Some(on_a_button.id), 0)));
+        assert_eq!(show.place_of(on_a_button.id), None, "a button's own cue is in no list");
+        assert_eq!(show.list_of(None).map(<[Cue]>::len), Some(2));
+        assert_eq!(show.list_of(Some(outer.id)).map(<[Cue]>::len), Some(2));
+        assert_eq!(show.list_of(Some(first.id)), None, "no group");
+        assert!(show.can_group(&[own.id]), "inside a button's group as in the list");
+        assert!(!show.can_group(&[on_a_button.id]) && !show.can_group(&[first.id, inner.id]));
+    }
+
+    #[test]
     fn arming_several_makes_them_alike() {
         let (armed, marker) = (wait(), Cue::new(CueKind::Scene(SceneCue {})));
         let disarmed = armed.with_disarmed(true).unwrap();
@@ -2773,8 +2816,8 @@ mod tests {
             Cue::new(CueKind::Sound(s))
         };
         assert!(with(|_| {}).ends_by_itself());
-        assert!(with(|s| s.loop_mode = LoopMode::Times(3)).ends_by_itself());
-        assert!(!with(|s| s.loop_mode = LoopMode::Forever).ends_by_itself());
+        assert!(with(|s| s.loop_mode = Repeat::Times(3)).ends_by_itself());
+        assert!(!with(|s| s.loop_mode = Repeat::Forever).ends_by_itself());
         assert!(!with(|s| s.vamps = vec![Vamp { start: 1.0, end: 2.0 }]).ends_by_itself());
         let list = |repeat| Cue::new(CueKind::Playlist(PlaylistCue { repeat, ..PlaylistCue::new(vec![]) }));
         assert!(list(false).ends_by_itself());

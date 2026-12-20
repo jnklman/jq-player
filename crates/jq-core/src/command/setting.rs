@@ -4,7 +4,7 @@
 
 use jq_show::{
     Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    GroupMode, LevelLimits, LoopLevel, LoopMode, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
+    GroupMode, LevelLimits, LoopLevel, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
     OthersAction, OthersScope, PanCurve, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
     RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue,
     StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
@@ -1228,17 +1228,8 @@ fn access(field: Field, cue: &mut Cue, show: &Show, to: Option<&Given>) -> Optio
         F::PreWait => time(&mut cue.pre_wait, to),
         F::Follow => follow(&mut cue.advance, &cue.kind, to),
         F::Repeat => {
-            let now = match cue.passes {
-                Repeat::Off => Some(0),
-                Repeat::Times(times) => Some(times),
-                Repeat::Forever => None,
-            };
-            let (times, given) = times(now, to)?;
-            cue.passes = match times {
-                None => Repeat::Forever,
-                Some(0 | 1) => Repeat::Off,
-                Some(times) => Repeat::Times(times),
-            };
+            let (passes, given) = times(cue.passes.passes(), to)?;
+            cue.passes = Repeat::of_passes(passes);
             Some(given)
         }
         F::Hotkey => {
@@ -1294,17 +1285,8 @@ fn of_sound(field: Field, sound: &mut SoundCue, show: &Show, to: Option<&Given>)
         Field::StartPoint => time(&mut sound.start, zero_for_none(to)),
         Field::EndPoint => maybe_time(&mut sound.end, to),
         Field::Loop => {
-            let now = match sound.loop_mode {
-                LoopMode::Off => Some(0),
-                LoopMode::Times(times) => Some(times),
-                LoopMode::Forever => None,
-            };
-            let (times, given) = times(now, to)?;
-            sound.loop_mode = match times {
-                None => LoopMode::Forever,
-                Some(0 | 1) => LoopMode::Off,
-                Some(times) => LoopMode::Times(times),
-            };
+            let (passes, given) = times(sound.loop_mode.passes(), to)?;
+            sound.loop_mode = Repeat::of_passes(passes);
             Some(given)
         }
         Field::LoopGap => amount(&mut sound.loop_delay, (-MAX_SECS, MAX_SECS), 1.0, to),

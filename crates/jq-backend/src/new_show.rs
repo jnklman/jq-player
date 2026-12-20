@@ -4,7 +4,9 @@ use jq_core::NewShowOptions;
 use jq_show::{Show, ShowFile};
 
 use crate::error::{AppError, Error};
-use crate::session::{check_preset, real_path, stored_media_root};
+use jq_show::paths::real_path;
+
+use crate::session::{check_preset, stored_media_root};
 
 /// Creates the show `name`. On failure nothing is left behind.
 pub fn create(name: &str, options: &NewShowOptions) -> Result<ShowFile, Error> {

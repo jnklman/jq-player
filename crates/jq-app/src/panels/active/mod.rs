@@ -4,9 +4,6 @@
 
 mod rows;
 
-use crate::widgets::scroll_scope;
-use std::time::Instant;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, ScrollHandle, Stateful, TestSupportExt, Window, div, rgb};
 
@@ -16,7 +13,7 @@ use crate::i18n::t;
 use crate::running::{count_line, running_list};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{HoverBar, HoverBarExt, StickToBottom, smooth_wheel};
+use crate::widgets::{HoverBar, StickToBottom, scroll_area};
 use rows::Rows;
 
 pub struct ActiveCues {
@@ -74,31 +71,14 @@ impl Render for ActiveCues {
             .text(text::XS)
             .text_color(rgb(color::MUTED_FOREGROUND))
             .child(count_line(state));
-        let scroller = scroll_scope(
+        let area = scroll_area(
+            div().id("active-area").flex_1().child(self.stick.input(&self.scroll)),
             &self.scroll,
-            div()
-                .id("active-rows")
-                .size_full()
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .children(content)
-                .children(idle)
-                .children(alone),
+            &self.bar,
+            |this: &mut Self| &mut this.bar,
+            div().id("active-rows").flex().flex_col().children(content).children(idle).children(alone),
+            cx,
         );
-        let area = div()
-            .id("active-area")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(self.stick.input(&self.scroll))
-            .child(smooth_wheel("active-wheel", &self.scroll))
-            .child(scroller)
-            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         PanelFrame::new(PanelId::Active.title()).panel(PanelId::Active).actions(count).child(area)
     }
 }

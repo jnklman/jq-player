@@ -14,9 +14,9 @@ use gpui_kit::{
     div, px, rgb,
 };
 use jq_backend::session::EditOp;
-use jq_show::{CueId, CueKind, MAX_GROUP_DEPTH};
+use jq_show::{CueId, CueKind, MAX_GROUP_DEPTH, with_inner};
 
-use super::{CARET, GroupDialog, INDENT, PADDING, holds};
+use super::{CARET, GroupDialog, INDENT, PADDING};
 use crate::panels::cues::drag::{self, Spot, Target};
 use crate::theme::color;
 
@@ -50,10 +50,10 @@ impl GroupDialog {
         let rows = self.rows(cx);
         let cues: Vec<_> =
             rows.iter().filter(|row| moving.contains(&row.cue.id)).map(|row| row.cue.clone()).collect();
-        let hidden = rows.iter().map(|row| row.cue.id).filter(|&id| holds(&cues, id)).collect();
+        let hidden = with_inner(&cues).into_iter().map(|cue| cue.id).collect();
         let levels = cues.iter().map(|cue| cue.group_levels()).max().unwrap_or(0);
         let store = self.store.read(cx);
-        let around = store.show.as_ref().map_or(0, |show| show.view.show.groups_around(self.group)) + 1;
+        let around = store.show.as_ref().map_or(0, |show| show.view.show.groups_around(self.group).len()) + 1;
         let most = MAX_GROUP_DEPTH.checked_sub(around + levels);
         self.drag = Some(RowDrag { moving, hidden, most, from: at, at, started: false, target: None });
     }

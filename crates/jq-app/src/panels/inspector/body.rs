@@ -7,7 +7,6 @@
 //! tab's rows in a scroll area (hover scrollbar), all disabled in show mode. A notice with a place opens its tab,
 //! scrolls its row into the middle and highlights it.
 
-use crate::widgets::scroll_scope;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -18,7 +17,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Pixels, Role, ScrollHandle, Subscription, TestSupportExt, TextAlign,
-    Window, canvas, div, point, px, rgb,
+    Window, div, point, px, rgb,
 };
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
@@ -38,8 +37,8 @@ use crate::model::CueInfo;
 use crate::store::Store;
 use crate::theme::{color, radius, space};
 use crate::widgets::{
-    Glider, HoverBar, HoverBarExt, Part, Tip, TipExt, duration_for, fill_bar, sends_on_blur,
-    show_placeholder, smooth_wheel,
+    Glider, HoverBar, Part, Tip, TipExt, duration_for, fill_bar, measured_width, scroll_area, sends_on_blur,
+    show_placeholder,
 };
 
 /// The panel's padding on both sides together, which the rows' width query leaves out.
@@ -95,7 +94,7 @@ impl InspectorBody {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let locked = store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show);
+        let locked = store.read(cx).locked();
         let edit = CueEdit::new(cues, locked);
         let number = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
@@ -517,26 +516,6 @@ impl Render for InspectorBody {
             },
             crate::widgets::keyboard_input(cx),
         );
-        let measure = {
-            let this = cx.entity().downgrade();
-            canvas(
-                move |bounds, window, cx| {
-                    let width = bounds.size.width;
-                    let _ = this.update(cx, |this, _| {
-                        if this.width != Some(width) {
-                            this.width = Some(width);
-                            // `notify` does nothing while drawing.
-                            window.request_animation_frame();
-                        }
-                    });
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-        };
         let panel = div()
             .id("inspector-tabpanel")
             .role(Role::TabPanel)
@@ -547,27 +526,14 @@ impl Render for InspectorBody {
             .pb(space(4.0))
             .children(content)
             .test_support();
-        let scroller = scroll_scope(
+        let area = scroll_area(
+            div().id("inspector-area").flex_1().child(measured_width(|this: &mut Self| &mut this.width, cx)),
             &self.scroll,
-            div()
-                .id("inspector-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .child(panel),
+            &self.bar,
+            |this: &mut Self| &mut this.bar,
+            div().id("inspector-scroll").child(panel),
+            cx,
         );
-        let area = div()
-            .id("inspector-area")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(measure)
-            .child(smooth_wheel("inspector-wheel", &self.scroll))
-            .child(scroller)
-            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         div()
             .flex()
             .flex_col()

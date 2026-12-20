@@ -26,8 +26,7 @@ use super::search::Panel;
 use crate::assets::Icon;
 use crate::format::{midi_trigger, midi_trigger_short};
 use crate::i18n::{t, translate};
-use crate::keys::key_text;
-use crate::problems::action_name;
+use crate::keys::{action_name, key_text};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{

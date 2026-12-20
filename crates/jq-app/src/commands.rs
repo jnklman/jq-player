@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, Context, Entity, Task, Window};
 use jq_backend::session::{BoardOp, EditOp, Import};
 use jq_i18n::Lang;
-use jq_show::{ControlKind, Cue, CueId, CueKind, Targets};
+use jq_show::paths::title_of;
+use jq_show::{ControlKind, Cue, CueId, CueKind};
 
 use crate::board::{self, BoardCell};
 use crate::dialogs::DialogKind;
@@ -49,24 +50,6 @@ fn added_to_list(before: &HashSet<CueId>, store: &Store) -> Vec<CueId> {
     })
 }
 
-/// The cues of the list `group` holds (`None`: the main list).
-fn list_of(show: &ShowModel, group: Option<CueId>) -> &[Cue] {
-    match group {
-        None => show.cues(),
-        Some(group) => match show.cue(group).map(|cue| &cue.kind) {
-            Some(CueKind::Group(inner)) => &inner.cues,
-            _ => &[],
-        },
-    }
-}
-
-/// The group holding `id` (`None`: the main list) and where in it `id` is.
-fn place_of(show: &ShowModel, id: CueId) -> Option<(Option<CueId>, usize)> {
-    let parent = show.view.show.parent(id).map(|group| group.id);
-    let at = list_of(show, parent).iter().position(|cue| cue.id == id)?;
-    Some((parent, at))
-}
-
 /// Selects `ids` and shows the first.
 fn select_and_reveal(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
     store.select_all(ids, cx);
@@ -95,7 +78,7 @@ pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
     let Some(&first) = ids.first() else {
         return;
     };
-    let at = store.show.as_ref().and_then(|show| place_of(show, first));
+    let at = store.show.as_ref().and_then(|show| show.view.show.place_of(first));
     let op = if cut { EditOp::Cut { ids } } else { EditOp::Delete { ids } };
     store.edit(
         op,
@@ -105,7 +88,7 @@ pub fn remove(store: &mut Store, cut: bool, cx: &mut Context<Store>) {
             };
             // The cue now in its place in the same list; the group, if it has none left.
             let next = store.show.as_ref().and_then(|show| {
-                let cues = list_of(show, group);
+                let cues = show.view.show.list_of(group).unwrap_or_default();
                 cues.get(at.min(cues.len().saturating_sub(1))).map(|cue| cue.id).or(group)
             });
             store.select(next, cx);
@@ -143,17 +126,6 @@ fn paste_and_select(store: &mut Store, op: EditOp, cx: &mut Context<Store>) {
     );
 }
 
-/// The cue right after `id` in its list, also inside groups: where a duplicate puts its copy.
-fn cue_after(list: &[Cue], id: CueId) -> Option<CueId> {
-    if let Some(at) = list.iter().position(|cue| cue.id == id) {
-        return list.get(at + 1).map(|cue| cue.id);
-    }
-    list.iter().find_map(|cue| match &cue.kind {
-        CueKind::Group(group) => cue_after(&group.cues, id),
-        _ => None,
-    })
-}
-
 /// Selects and shows the cues that are not in `before`, a group without those inside it.
 fn select_added(store: &mut Store, before: &HashSet<CueId>, cx: &mut Context<Store>) {
     let added = added_to_list(before, store);
@@ -172,7 +144,7 @@ pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
         [] => return,
         [id] => EditOp::Duplicate { id, linked },
         [.., last] => {
-            let Some((group, at)) = store.show.as_ref().and_then(|show| place_of(show, last)) else {
+            let Some((group, at)) = store.show.as_ref().and_then(|show| show.view.show.place_of(last)) else {
                 return;
             };
             EditOp::DuplicateInto { ids, group, index: at + 1, linked }
@@ -193,7 +165,12 @@ pub fn duplicate_cue(
     store.edit(
         EditOp::Duplicate { id, linked: false },
         move |store, _| {
-            let _ = sender.try_send(store.show.as_ref().and_then(|show| cue_after(show.cues(), id)));
+            let copy = store.show.as_ref().and_then(|show| {
+                let show = &show.view.show;
+                let (group, at) = show.place_of(id)?;
+                show.list_of(group)?.get(at + 1).map(|cue| cue.id)
+            });
+            let _ = sender.try_send(copy);
         },
         cx,
     );
@@ -369,10 +346,7 @@ pub fn targets_of(show: &ShowModel, id: CueId) -> Vec<CueId> {
     };
     let targets = match (&cue.kind, cue.kind.targets()) {
         (CueKind::GoTo(goto), _) => goto.target.into_iter().collect(),
-        (_, Some(Targets::Cues(cues))) => cues.clone(),
-        (_, Some(Targets::Previous(_))) => {
-            show.view.show.previous_control_target_before(id).into_iter().collect()
-        }
+        (_, Some(targets)) => show.view.show.chosen_targets(id, targets),
         _ => Vec::new(),
     };
     targets.into_iter().filter(|&target| show.cue(target).is_some()).collect()
@@ -474,17 +448,8 @@ pub fn grouping(store: &Store) -> Grouping {
     {
         return Grouping { ungroup: true, enabled: true };
     }
-    let Some((show, first)) = store.show.as_ref().zip(picked.first()) else {
-        return Grouping { ungroup: false, enabled: false };
-    };
-    // All of one list of the cue list: the main list or one group's.
-    let parent = |cue: &Cue| show.view.show.parent(cue.id).map(|group| group.id);
-    let one_list = picked.iter().all(|cue| show.top_of(cue.id).is_some() && parent(cue) == parent(first));
-    let around = parent(first).map_or(0, |group| show.view.show.groups_around(group) + 1);
-    let deep = around + 1 + picked.iter().map(|cue| cue.group_levels()).max().unwrap_or(0);
-    let enabled = one_list
-        && deep <= jq_show::MAX_GROUP_DEPTH
-        && !picked.iter().any(|cue| matches!(cue.kind, CueKind::Scene(_)));
+    let ids: Vec<CueId> = picked.iter().map(|cue| cue.id).collect();
+    let enabled = store.show.as_ref().is_some_and(|show| show.view.show.can_group(&ids));
     Grouping { ungroup: false, enabled }
 }
 
@@ -654,7 +619,7 @@ fn ids_of(store: &Store, place: Place) -> Vec<CueId> {
     if place.board.is_some() {
         return show.view.show.board_cues().map(|cue| cue.id).collect();
     }
-    list_of(show, place.group).iter().map(|cue| cue.id).collect()
+    show.view.show.list_of(place.group).unwrap_or_default().iter().map(|cue| cue.id).collect()
 }
 
 /// What an add button or menu entry adds: a cue at once, or sound or playlist cues of files picked first.
@@ -787,7 +752,7 @@ fn add_into_then<F: FnOnce(&mut App) + 'static>(
 fn selected_place(store: &Store) -> Option<(Option<CueId>, usize)> {
     let show = store.show.as_ref()?;
     let id = store.selection.selected.filter(|&id| show.top_of(id).is_some())?;
-    place_of(show, id)
+    show.view.show.place_of(id)
 }
 
 /// `index` of the main list or of the group `group`.
@@ -940,15 +905,6 @@ pub fn add_to_playlist(
     .detach();
 }
 
-/// The file name of `path` without its extension, as the backend titles a cue (`name`).
-pub fn file_stem(path: &str) -> String {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
-    match name.rfind('.') {
-        Some(dot) => name[..dot].to_owned(),
-        None => name.to_owned(),
-    }
-}
-
 /// Whether a sound cue given the file `path` takes its name as title without asking: a placeholder with no title
 /// or its default one (in any language).
 fn retitles_by_itself(cue: &Cue) -> bool {
@@ -973,7 +929,7 @@ pub fn replace_sound_file(store: &Entity<Store>, cue: &Cue, window: &Window, cx:
         let Some(path) = picked.paths.into_iter().next() else {
             return;
         };
-        let name = file_stem(&path.to_string_lossy());
+        let name = title_of(&path);
         let mut retitle = by_itself;
         if !retitle && name != title {
             let question = Ask {
@@ -1248,13 +1204,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_names_its_cue_without_the_extension() {
-        assert_eq!(file_stem("/music/Rain.final.wav"), "Rain.final");
-        assert_eq!(file_stem("C:\\x\\Storm.mp3"), "Storm");
-        assert_eq!(file_stem("noext"), "noext");
-    }
-
-    #[test]
     fn a_placeholder_takes_the_file_name_without_asking() {
         let mut placeholder = Cue::new(CueKind::Sound(jq_show::SoundCue::placeholder()));
         assert!(retitles_by_itself(&placeholder));
@@ -1264,19 +1213,5 @@ mod tests {
         assert!(!retitles_by_itself(&placeholder));
         let sound = Cue::new(CueKind::Sound(jq_show::SoundCue::new("a.wav")));
         assert!(!retitles_by_itself(&sound));
-    }
-
-    #[test]
-    fn duplicates_land_after_their_original() {
-        let inner = wait();
-        let copy = wait();
-        let group = Cue::new(CueKind::Group(GroupCue {
-            cues: vec![inner.clone(), copy.clone()],
-            ..GroupCue::default()
-        }));
-        let list = vec![wait(), group];
-        assert_eq!(cue_after(&list, list[0].id), Some(list[1].id));
-        assert_eq!(cue_after(&list, inner.id), Some(copy.id));
-        assert_eq!(cue_after(&list, copy.id), None);
     }
 }

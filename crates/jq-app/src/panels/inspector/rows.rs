@@ -14,8 +14,8 @@ use crate::widgets::Button;
 use gpui_kit::base::Easing;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, MouseButton,
-    Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight,
+    MouseButton, Pixels, Role, SharedString, TestSupportExt, Window, canvas, div, px, rgb,
 };
 use jq_show::{Cue, Repeat};
 
@@ -25,7 +25,7 @@ use crate::i18n::t;
 use crate::options::{CountKind, count_kind, count_of};
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
-    Choice, NumberField, NumberSpec, TextField, Tip, TipExt, Toggle, ToggleLook, icon, outline,
+    Choice, NumberField, NumberSpec, SliderField, TextField, Tip, TipExt, Toggle, ToggleLook, icon, outline,
     outline_content, select_or, switch, toggle_group_with,
 };
 
@@ -58,6 +58,21 @@ impl Setter {
 
     pub fn set(&self, change: Patch, live: bool, cx: &mut App) {
         (self.0)(change, live, cx);
+    }
+
+    /// Makes `slider` write what `write` makes of its value: while it is dragged only into what plays, where the drag ends
+    /// into the show too. `round` gives the value a drag stands for; a typed number is taken as it is.
+    pub fn slide(
+        &self,
+        slider: &mut SliderField,
+        round: impl Fn(f64) -> f64 + Copy + 'static,
+        write: impl Fn(f64) -> Patch + Copy + 'static,
+        cx: &mut Context<SliderField>,
+    ) {
+        let (live, commit, typed) = (self.clone(), self.clone(), self.clone());
+        slider.on_change(move |value, _, cx| live.set(write(round(value)), true, cx));
+        slider.on_commit(move |value, _, cx| commit.set(write(round(value)), false, cx));
+        slider.on_number(move |value, _, cx| typed.set(write(value), false, cx), cx);
     }
 
     /// The one edited cue as the fields show it (its draft); `None` with several cues or once the body is gone.

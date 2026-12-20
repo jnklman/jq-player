@@ -6,15 +6,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Pixels, ScrollHandle, SharedString,
-    Subscription, TestSupportExt, Window, canvas, div, px, rgb,
+    Subscription, TestSupportExt, Window, div, px, rgb,
 };
 use jq_backend::session::{BoardOp, EditOp, LearnTarget};
-use jq_show::{BoardAction, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, CueId, PageId};
+use jq_show::{
+    BoardAction, BoardPage, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, CueId, MidiTrigger,
+    PageId,
+};
 
 use super::goto::cue_choices;
 use super::header::color_swatch;
@@ -23,18 +25,17 @@ use super::trigger_tab::{Keys, keys_row, learning, midi_learn, shared_with};
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
 use crate::commands::{self, Add, Place};
-use crate::control::{type_color, type_title};
+use crate::cue::{type_color, type_title};
 use crate::i18n::t;
 use crate::input::{parse_time, time_text};
-use crate::layout::Mode;
 use crate::model::ShowModel;
 use crate::panels::board::{menu, page_name};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
 use crate::widgets::{
-    Choice, ColorField, HoverBar, HoverBarExt, MenuExt, NumberSpec, PopoverExt, TextField, Toggle,
-    ToggleLook, badge, hint, icon, outline, outline_content, parse_hex, scroll_scope, select, select_or,
-    smooth_wheel, toggle_group_with, with_missing,
+    Choice, ColorField, HoverBar, MenuExt, NumberSpec, PopoverExt, TextField, Toggle, ToggleLook, badge,
+    hint, icon, measured_width, outline, outline_content, parse_hex, scroll_area, select, select_or,
+    toggle_group_with, with_missing,
 };
 
 /// The panel's padding on both sides together.
@@ -204,7 +205,7 @@ impl BoardBody {
     /// Follows the show; keeps the last when the subject is gone (the body about to go).
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        self.locked = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Show);
+        self.locked = store.locked();
         let now = Subject::of(store, self.pick);
         if now.is_some() && now != self.current {
             self.draft.clone_from(&now);
@@ -281,6 +282,33 @@ impl BoardBody {
         field
     }
 
+    /// The hotkey and MIDI table of what `target` learns for; `hotkey` and `forget` make the change that sets the hotkey
+    /// and that takes the MIDI trigger away.
+    #[allow(clippy::too_many_arguments)]
+    fn keys(
+        &self,
+        target: LearnTarget,
+        own: (Option<Chord>, Option<MidiTrigger>),
+        shared: Vec<String>,
+        write: &Write,
+        hotkey: fn(Option<Chord>) -> Change,
+        forget: fn() -> Change,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (set, clear) = (write.clone(), write.clone());
+        let keys = Keys {
+            target,
+            hotkey: own.0,
+            midi: own.1,
+            shared,
+            locked: self.locked,
+            set_hotkey: Rc::new(move |next, cx| set(hotkey(next), cx)),
+            forget_midi: Rc::new(move |cx| clear(forget(), cx)),
+        };
+        keys_row(keys, &self.store, window, cx)
+    }
+
     /// The fields of a button that starts a cue of the list.
     fn link_fields(
         &self,
@@ -320,17 +348,16 @@ impl BoardBody {
             .child(target)
             .children(cue.is_none().then(|| warning(t!("board.cue_deleted_hint"))))
             .child(div().flex().child(show_in_list));
-        let (hotkey, midi) = (write.clone(), write.clone());
-        let keys = Keys {
-            target: LearnTarget::Button { button: id },
-            hotkey: own.hotkey.clone(),
-            midi: own.midi_trigger,
+        let keys = self.keys(
+            LearnTarget::Button { button: id },
+            (own.hotkey.clone(), own.midi_trigger),
             shared,
-            locked: self.locked,
-            set_hotkey: Rc::new(move |next, cx| hotkey(link(move |link| link.hotkey = next), cx)),
-            forget_midi: Rc::new(move |cx| midi(link(|link| link.midi_trigger = None), cx)),
-        };
-        let keys = keys_row(keys, &self.store, window, cx);
+            write,
+            |next| link(move |link| link.hotkey = next),
+            || link(|link| link.midi_trigger = None),
+            window,
+            cx,
+        );
         vec![
             FieldGroup::new(t!("board.button")).row(starts),
             FieldGroup::new(t!("trigger.keys"))
@@ -372,17 +399,16 @@ impl BoardBody {
             t!("board.action"),
             move |next: BoardAction, _, cx| set(action(move |action| action.action = next), cx),
         ));
-        let (hotkey, midi) = (write.clone(), write.clone());
-        let keys = Keys {
-            target: LearnTarget::Button { button: id },
-            hotkey: own.hotkey.clone(),
-            midi: own.midi_trigger,
+        let keys = self.keys(
+            LearnTarget::Button { button: id },
+            (own.hotkey.clone(), own.midi_trigger),
             shared,
-            locked: self.locked,
-            set_hotkey: Rc::new(move |next, cx| hotkey(action(move |action| action.hotkey = next), cx)),
-            forget_midi: Rc::new(move |cx| midi(action(|action| action.midi_trigger = None), cx)),
-        };
-        let keys = keys_row(keys, &self.store, window, cx);
+            write,
+            |next| action(move |action| action.hotkey = next),
+            || action(|action| action.midi_trigger = None),
+            window,
+            cx,
+        );
         let mut more = self.load_rows(own.action, write, window, cx);
         more.extend(self.page_rows(own.action, write, cx));
         let button = more.into_iter().fold(FieldGroup::new(t!("board.action")).row(does), FieldGroup::row);
@@ -603,18 +629,17 @@ impl BoardBody {
             .child(columns)
             .child("×")
             .child(rows);
-        let (hotkey, midi) = (write.clone(), write.clone());
         let shared = shared_with(self.store.read(cx), own.hotkey.as_ref(), Some(own.id), |_| false);
-        let keys = Keys {
-            target: LearnTarget::Page { page: own.id },
-            hotkey: own.hotkey.clone(),
-            midi: own.midi_trigger,
+        let keys = self.keys(
+            LearnTarget::Page { page: own.id },
+            (own.hotkey.clone(), own.midi_trigger),
             shared,
-            locked: self.locked,
-            set_hotkey: Rc::new(move |next, cx| hotkey(page(move |page| page.hotkey = next), cx)),
-            forget_midi: Rc::new(move |cx| midi(page(|page| page.midi_trigger = None), cx)),
-        };
-        let keys = keys_row(keys, &self.store, window, cx);
+            write,
+            |next| page(move |page| page.hotkey = next),
+            || page(|page| page.midi_trigger = None),
+            window,
+            cx,
+        );
         vec![
             FieldGroup::new(t!("board.grid"))
                 .row(FieldRow::bare().child(grid).child(hint(t!("board.grid_hint")))),
@@ -826,42 +851,18 @@ impl Render for BoardBody {
             Subject::Page(page) => self.page_fields(page, &write, window, cx),
         };
         let header = self.header(&subject, &write, window, cx);
-        let this = cx.entity().downgrade();
-        let measure = canvas(
-            move |bounds, window, cx| {
-                let width = bounds.size.width;
-                let _ = this.update(cx, |this, _| {
-                    if this.width != Some(width) {
-                        this.width = Some(width);
-                        // `notify` does nothing while drawing.
-                        window.request_animation_frame();
-                    }
-                });
-            },
-            |_, _, _, _| {},
-        );
         let panel = div().flex().flex_col().px(space(4.0)).pb(space(4.0)).children(groups(found, &rows, cx));
-        let scroller = scroll_scope(
-            &self.scroll,
+        let area = scroll_area(
             div()
-                .id("board-inspector-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .child(panel),
+                .id("board-inspector-area")
+                .flex_1()
+                .child(measured_width(|this: &mut Self| &mut this.width, cx)),
+            &self.scroll,
+            &self.bar,
+            |this: &mut Self| &mut this.bar,
+            div().id("board-inspector-scroll").child(panel),
+            cx,
         );
-        let area = div()
-            .id("board-inspector-area")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(measure.absolute().top_0().left_0().size_full())
-            .child(smooth_wheel("board-inspector-wheel", &self.scroll))
-            .child(scroller)
-            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         div().flex().flex_col().flex_1().min_h_0().child(header).child(area).into_any_element()
     }
 }

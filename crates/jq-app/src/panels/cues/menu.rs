@@ -12,10 +12,10 @@ use super::entries::{self, ctrl};
 use super::toolbar::{add_groups, link_entries};
 use crate::assets::Icon;
 use crate::commands;
+use crate::cue::cue_name;
 use crate::dialogs::DialogKind;
 use crate::dialogs::waveform::can_open;
 use crate::i18n::t;
-use crate::problems::cue_name;
 use crate::store::Store;
 use crate::widgets::{Menu, MenuItem, SubMenu};
 

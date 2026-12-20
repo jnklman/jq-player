@@ -188,7 +188,7 @@ impl Inspector {
     /// is previewed).
     fn head_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
-        let locked = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Show);
+        let locked = store.locked();
         let lock = locked.then(|| {
             div()
                 .id("inspector-locked")

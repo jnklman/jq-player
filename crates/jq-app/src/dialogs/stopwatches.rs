@@ -1,29 +1,20 @@
-//! The show's stopwatches: edited as a whole in a draft and applied as one undo step (`set_stopwatches`). A row per
-//! stopwatch: its name, whether it counts up or down, a countdown's start (typed as minutes, `m:ss` or `h:mm:ss`;
-//! anything unreadable, 0 or longer than 100 h puts the old one back) and its remove button; "+ Stopwatch" adds one
-//! named "Show", "Break", "Act" or "Stopwatch n". Every stopwatch needs a name. In show mode everything is disabled.
+//! The show's stopwatches ([`RowsDialog`], `set_stopwatches`). A row per stopwatch: its name, whether it counts up or
+//! down, and a countdown's start (typed as minutes, `m:ss` or `h:mm:ss`; anything unreadable, 0 or longer than 100 h
+//! puts the old one back); "+ Stopwatch" adds one named "Show", "Break", "Act" or "Stopwatch n". Every stopwatch needs a
+//! name.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle, SharedString,
-    Subscription, TestSupportExt, WeakEntity, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div};
 use jq_backend::session::EditOp;
-use jq_show::Stopwatch;
+use jq_show::{Show, Stopwatch};
 
-use super::edit::{Draft, edit_footer, leave, send_edit};
-use crate::assets::Icon;
+use super::rows::{DraftRow, Look, RowsDialog, follow_typing};
 use crate::format::watch_time;
 use crate::i18n::t;
-use crate::layout::Mode;
 use crate::stopwatches::{DEFAULT_COUNTDOWN, new_name, typed_countdown};
-use crate::store::Store;
 use crate::theme::{StyleExt, space};
-use crate::widgets::{
-    Choice, DIALOG_WIDTH, DialogHost, DialogView, HoverBar, close_button, dialog_body, dialog_box,
-    dialog_header, field, ghost, hint, icon, outline, outline_content, select, text_input, time_only,
-};
+use crate::widgets::{Choice, DIALOG_WIDTH, field, select, text_input, time_only};
 
 /// Whether a stopwatch counts up or down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +23,10 @@ enum Kind {
     Down,
 }
 
+pub type StopwatchesDialog = RowsDialog<WatchRow>;
+
 /// A stopwatch of the draft.
-struct Row {
+pub struct WatchRow {
     id: String,
     name: Entity<InputState>,
     countdown: Option<f64>,
@@ -42,99 +35,16 @@ struct Row {
     _subscriptions: [Subscription; 2],
 }
 
-pub struct StopwatchesDialog {
-    store: Entity<Store>,
-    host: WeakEntity<DialogHost>,
-    /// The stopwatches it was opened with.
-    initial: Vec<Stopwatch>,
-    rows: Vec<Row>,
-    close: FocusHandle,
-    saving: bool,
-    scroll: ScrollHandle,
-    bar: HoverBar,
-    _observe: Subscription,
-}
-
-impl EventEmitter<DismissEvent> for StopwatchesDialog {}
-
-impl StopwatchesDialog {
-    pub fn new(
-        store: Entity<Store>,
-        host: WeakEntity<DialogHost>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let initial =
-            store.read(cx).show.as_ref().map(|show| show.view.show.stopwatches.clone()).unwrap_or_default();
-        let rows = initial.iter().map(|watch| Self::row(watch.clone(), window, cx)).collect();
-        let observe = cx.observe(&store, |_, _, cx| cx.notify());
-        Self {
-            store,
-            host,
-            initial,
-            rows,
-            close: cx.focus_handle(),
-            saving: false,
-            scroll: ScrollHandle::new(),
-            bar: HoverBar::default(),
-            _observe: observe,
-        }
-    }
-
-    fn row(watch: Stopwatch, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(watch.name));
-        let shown = watch_time(watch.countdown.unwrap_or(DEFAULT_COUNTDOWN));
-        let from = cx.new(|cx| time_only(InputState::new(window, cx).default_value(shown)));
-        let id = watch.id.clone();
-        let subscriptions = [
-            cx.subscribe(&name, |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&from, window, move |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => cx.notify(),
-                InputEvent::Blur | InputEvent::PressEnter { .. } => this.set_countdown(&id, window, cx),
-                _ => {}
-            }),
-        ];
-        Row { id: watch.id, name, countdown: watch.countdown, from, _subscriptions: subscriptions }
-    }
-
+impl WatchRow {
     /// A countdown's start as its field has it: what was typed, where that is readable and not the old one as shown.
-    fn countdown(row: &Row, cx: &App) -> Option<f64> {
-        let old = row.countdown?;
-        let typed = row.from.read(cx).value();
+    fn countdown(&self, cx: &App) -> Option<f64> {
+        let old = self.countdown?;
+        let typed = self.from.read(cx).value();
         if typed.as_ref() == watch_time(old) { Some(old) } else { typed_countdown(&typed).or(Some(old)) }
     }
+}
 
-    /// The draft as the show keeps it.
-    fn draft_watches(&self, cx: &App) -> Vec<Stopwatch> {
-        self.rows
-            .iter()
-            .map(|row| Stopwatch {
-                id: row.id.clone(),
-                name: row.name.read(cx).value().to_string(),
-                countdown: Self::countdown(row, cx),
-            })
-            .collect()
-    }
-
-    fn draft(&self, cx: &App) -> Draft {
-        let watches = self.draft_watches(cx);
-        Draft {
-            dirty: watches != self.initial,
-            valid: watches.iter().all(|watch| !watch.name.trim().is_empty()),
-            locked: self.locked(cx),
-            saving: self.saving,
-            stays: false,
-        }
-    }
-
-    fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
-    }
-
+impl StopwatchesDialog {
     fn set_kind(&mut self, id: &str, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
             return;
@@ -154,7 +64,7 @@ impl StopwatchesDialog {
         let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
             return;
         };
-        let Some(secs) = Self::countdown(row, cx) else {
+        let Some(secs) = row.countdown(cx) else {
             return;
         };
         row.countdown = Some(secs);
@@ -164,48 +74,89 @@ impl StopwatchesDialog {
         }
         cx.notify();
     }
+}
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let watches = self.draft_watches(cx);
-        let taken: Vec<&str> = watches.iter().map(|watch| watch.name.as_str()).collect();
-        let watch = Stopwatch {
-            id: jq_backend::remote::clients::random_hex(4),
-            name: new_name(&taken),
-            countdown: None,
-        };
-        let row = Self::row(watch, window, cx);
-        self.rows.push(row);
-        cx.notify();
-    }
+impl DraftRow for WatchRow {
+    type Item = Stopwatch;
 
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.rows.retain(|row| row.id != id);
-        cx.notify();
-    }
-
-    fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
-
-    /// Sends the draft; done, the dialog closes, refused, the refusal shows as a notice and the dialog stays.
-    fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.draft(cx).can_apply() {
-            return;
+    fn look() -> Look {
+        Look {
+            dialog: "stopwatches-dialog",
+            width: DIALOG_WIDTH,
+            title: t!("stopwatches.title"),
+            text: t!("stopwatches.text"),
+            empty: Some(("watches-empty", t!("stopwatches.empty"))),
+            row: "watch-row",
+            remove: "watch-remove",
+            add: "watch-add",
+            add_label: t!("stopwatches.add"),
+            invalid_tip: t!("stopwatches.invalid_tip"),
         }
-        self.saving = true;
-        let op = EditOp::SetStopwatches { stopwatches: self.draft_watches(cx) };
-        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
     }
 
-    fn row_view(&self, i: usize, row: &Row, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = row.name.read(cx).value().to_string();
-        let kind = if row.countdown.is_some() { Kind::Down } else { Kind::Up };
+    fn items(show: &Show) -> &[Stopwatch] {
+        &show.stopwatches
+    }
+
+    fn edit(stopwatches: Vec<Stopwatch>) -> EditOp {
+        EditOp::SetStopwatches { stopwatches }
+    }
+
+    fn new(watch: Stopwatch, window: &mut Window, cx: &mut Context<StopwatchesDialog>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(watch.name));
+        let shown = watch_time(watch.countdown.unwrap_or(DEFAULT_COUNTDOWN));
+        let from = cx.new(|cx| time_only(InputState::new(window, cx).default_value(shown)));
+        let id = watch.id.clone();
+        let subscriptions = [
+            follow_typing(&name, cx),
+            cx.subscribe_in(&from, window, move |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::Blur | InputEvent::PressEnter { .. } => this.set_countdown(&id, window, cx),
+                _ => {}
+            }),
+        ];
+        Self { id: watch.id, name, countdown: watch.countdown, from, _subscriptions: subscriptions }
+    }
+
+    fn added(rows: &[Self], cx: &App) -> Stopwatch {
+        let names: Vec<_> = rows.iter().map(|row| row.name.read(cx).value()).collect();
+        let taken: Vec<&str> = names.iter().map(|name| name.as_ref()).collect();
+        Stopwatch { id: jq_backend::random::random_hex(4), name: new_name(&taken), countdown: None }
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> &Entity<InputState> {
+        &self.name
+    }
+
+    fn item(&self, cx: &App) -> Option<Stopwatch> {
+        Some(Stopwatch {
+            id: self.id.clone(),
+            name: self.name.read(cx).value().to_string(),
+            countdown: self.countdown(cx),
+        })
+    }
+
+    fn is_valid(watch: &Stopwatch) -> bool {
+        !watch.name.trim().is_empty()
+    }
+
+    fn remove_label(name: &str) -> String {
+        t!("devices.remove", name = name)
+    }
+
+    fn fields(&self, i: usize, locked: bool, cx: &mut Context<StopwatchesDialog>) -> Vec<AnyElement> {
+        let name = self.name.read(cx).value().to_string();
+        let kind = if self.countdown.is_some() { Kind::Down } else { Kind::Up };
         let choices = vec![
             Choice::new(Kind::Up, t!("stopwatches.kind_up")),
             Choice::new(Kind::Down, t!("stopwatches.kind_down")),
         ];
         let this = cx.entity().downgrade();
-        let id = row.id.clone();
+        let id = self.id.clone();
         let kind_select = select(
             ("watch-kind", i),
             choices,
@@ -216,96 +167,20 @@ impl StopwatchesDialog {
                 let _ = this.update(cx, |this, cx| this.set_kind(&id, kind, window, cx));
             },
         );
-        let from = row.countdown.is_some().then(|| {
+        let from = self.countdown.is_some().then(|| {
             field(
                 t!("stopwatches.from"),
-                text_input(&row.from, locked)
+                text_input(&self.from, locked)
                     .mono()
                     .aria_label(SharedString::from(t!("stopwatches.countdown_from", name = name.as_str()))),
             )
         });
-        let id = row.id.clone();
-        div()
-            .id(("watch-row", i))
-            .flex()
-            .items_end()
-            .gap(space(2.0))
-            .child(
-                field(
-                    t!("devices.name"),
-                    text_input(&row.name, locked).aria_label(SharedString::from(t!("devices.name"))),
-                )
-                .flex_1()
-                .min_w_0(),
-            )
-            .child(field(t!("stopwatches.kind"), kind_select).w(space(32.0)).flex_none())
-            .child(div().w(space(24.0)).flex_none().children(from))
-            .child(
-                ghost(("watch-remove", i), !locked)
-                    .size(space(7.0))
-                    .flex_none()
-                    .rounded(crate::theme::radius::MD)
-                    .accessibility_label(t!("devices.remove", name = name.as_str()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx)))
-                    .child(div().flex().child(icon(Icon::X, px(19.2)))),
-            )
-            .test_support()
-    }
-}
-
-impl DialogView for StopwatchesDialog {
-    fn label(&self, _: &App) -> SharedString {
-        t!("stopwatches.title").into()
-    }
-
-    fn initial_focus(&self, _: &App) -> FocusHandle {
-        self.close.clone()
-    }
-
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(Self::draft, &self.host, Self::apply, window, cx);
-    }
-}
-
-impl Render for StopwatchesDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let draft = self.draft(cx);
-        let locked = draft.locked;
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| self.row_view(i, row, locked, cx).into_any_element())
-            .collect();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(space(3.0))
-            .p(space(4.0))
-            .child(hint(t!("stopwatches.text")))
-            .when(rows.is_empty(), |this| {
-                this.child(hint(t!("stopwatches.empty")).id("watches-empty").test_support())
-            })
-            .children(rows)
-            .child(
-                div().flex().child(
-                    outline("watch-add", !locked)
-                        .accessibility_label(t!("stopwatches.add"))
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
-                        .child(outline_content().child(t!("stopwatches.add"))),
-                ),
-            );
-        let body = dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx);
-        dialog_box("stopwatches-dialog", DIALOG_WIDTH, window)
-            .child(
-                dialog_header(t!("stopwatches.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
-            .child(body)
-            .child(edit_footer(draft, t!("stopwatches.invalid_tip"), Self::cancel, Self::apply, cx))
-            .test_support()
+        let name_input = text_input(&self.name, locked).aria_label(SharedString::from(t!("devices.name")));
+        vec![
+            field(t!("devices.name"), name_input).flex_1().min_w_0().into_any_element(),
+            field(t!("stopwatches.kind"), kind_select).w(space(32.0)).flex_none().into_any_element(),
+            div().w(space(24.0)).flex_none().children(from).into_any_element(),
+        ]
     }
 }
 
@@ -314,12 +189,13 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{TestAppContext, WindowHandle};
+    use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
 
     use super::*;
     use crate::model::{ShowModel, View};
+    use crate::store::Store;
 
     fn dialog(
         cx: &mut TestAppContext,

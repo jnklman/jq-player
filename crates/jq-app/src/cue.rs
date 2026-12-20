@@ -1,21 +1,109 @@
-//! Derived facts of a cue that several regions show, and how they are worded: the chain arrows' labels, rate and
-//! transposition.
+//! Derived facts of a cue that several regions show, and how they are worded: what a cue and its type are called and
+//! the type's colour, the chain arrows' labels, rate and transposition.
 
+use jq_core::CueName;
 use jq_show::{
-    AdvanceAt, Cue, CueKind, ItemOverrides, LoopMode, OthersAction, PlaylistItem, SecondTrigger, Speed,
+    AdvanceAt, Cue, CueKind, ItemOverrides, OthersAction, PlaylistItem, Repeat, SecondTrigger, Speed,
+    StartStopAction,
 };
 
 use crate::format::number;
 use crate::i18n::t;
 use crate::model::{CueInfo, Pass};
+use crate::theme::color;
 
 /// How a cue is named in texts: its number, else its title in quotes.
 pub fn cue_label(cue: &Cue) -> String {
     if !cue.number.is_empty() {
         return cue.number.clone();
     }
-    let title = if cue.title.is_empty() { t!("cue.untitled") } else { cue.title.clone() };
+    quoted(&cue.title)
+}
+
+/// How a cue is named: "12 „Title“", the number alone, or the title in quotes.
+pub fn cue_name(cue: &CueName) -> String {
+    let CueName { number, title } = cue;
+    if !number.is_empty() && !title.is_empty() {
+        return t!("notice.cue_both", number = number, title = title);
+    }
+    if !number.is_empty() {
+        return number.clone();
+    }
+    quoted(title)
+}
+
+/// A title in quotes, or that there is none.
+fn quoted(title: &str) -> String {
+    let title = if title.is_empty() { t!("cue.untitled") } else { title.to_owned() };
     t!("cue.quoted", title = title)
+}
+
+/// A cue as pickers name it: "number · title", without a number only the title.
+pub fn picker_name(cue: &Cue) -> String {
+    if cue.number.is_empty() { cue_label(cue) } else { format!("{} \u{b7} {}", cue.number, cue.title) }
+}
+
+/// The short type name of the list's type column.
+pub fn type_label(cue: &Cue) -> String {
+    match &cue.kind {
+        CueKind::StartStop(start_stop) => match start_stop.action {
+            StartStopAction::Start => t!("type.start"),
+            StartStopAction::Stop => t!("type.stop"),
+        },
+        CueKind::Volume(_) => t!("type.fade"),
+        CueKind::ExitLoop(_) => t!("type.exit_loop"),
+        CueKind::Reset(_) => t!("type.reset"),
+        CueKind::Stopwatch(_) => t!("type.stopwatch"),
+        CueKind::Sound(_) => t!("type.sound"),
+        CueKind::Playlist(_) => t!("type.playlist"),
+        CueKind::Wait(_) => t!("type.wait"),
+        CueKind::Osc(_) => t!("type.osc"),
+        CueKind::Midi(_) => t!("type.midi"),
+        CueKind::Group(_) => t!("type.group"),
+        CueKind::GoTo(_) => t!("type.goto"),
+        CueKind::Scene(_) => t!("type.scene"),
+        CueKind::Pause(_) => t!("type.pause"),
+        CueKind::Pan(_) => t!("type.pan"),
+        CueKind::Rate(_) => t!("type.rate"),
+        CueKind::Position(_) => t!("type.position"),
+    }
+}
+
+/// A cue type's full name, the inspector's type badge.
+pub fn type_title(kind: &CueKind) -> String {
+    match kind {
+        CueKind::Sound(_) => t!("type_title.sound"),
+        CueKind::Playlist(_) => t!("type_title.playlist"),
+        CueKind::Group(_) => t!("type_title.group"),
+        CueKind::Wait(_) => t!("type_title.wait"),
+        CueKind::Osc(_) => t!("type_title.osc"),
+        CueKind::Midi(_) => t!("type_title.midi"),
+        CueKind::GoTo(_) => t!("type_title.goto"),
+        CueKind::Scene(_) => t!("type_title.scene"),
+        CueKind::StartStop(_) => t!("type_title.start_stop"),
+        CueKind::Pause(_) => t!("type_title.pause"),
+        CueKind::Volume(_) => t!("type_title.volume"),
+        CueKind::Pan(_) => t!("type_title.pan"),
+        CueKind::Rate(_) => t!("type_title.rate"),
+        CueKind::Position(_) => t!("type_title.position"),
+        CueKind::ExitLoop(_) => t!("type_title.exit_loop"),
+        CueKind::Reset(_) => t!("type_title.reset"),
+        CueKind::Stopwatch(_) => t!("type_title.stopwatch"),
+    }
+}
+
+/// The colour of a cue type's name, `0xrrggbb`.
+pub fn type_color(kind: &CueKind) -> u32 {
+    match kind {
+        CueKind::Sound(_) | CueKind::Playlist(_) => color::PRIMARY,
+        CueKind::Wait(_) | CueKind::GoTo(_) | CueKind::Stopwatch(_) => color::FG_2,
+        CueKind::Osc(_) | CueKind::Midi(_) | CueKind::StartStop(_) => color::GO,
+        CueKind::Group(_) | CueKind::Scene(_) => color::FG,
+        CueKind::Pause(_) => color::PAUSE,
+        CueKind::Volume(_) | CueKind::Pan(_) | CueKind::Rate(_) | CueKind::Reset(_) => color::FADE,
+        CueKind::Position(_) => color::PROGRESS,
+        CueKind::ExitLoop(_) => color::VAMP,
+    }
 }
 
 /// How a cue's effect on the others is named.
@@ -118,7 +206,7 @@ pub fn loop_label(cue: &Cue) -> String {
 
 /// Whether a sound cue loops (vamps or a loop forever).
 pub fn loops(cue: &Cue) -> bool {
-    matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == LoopMode::Forever)
+    matches!(&cue.kind, CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == Repeat::Forever)
 }
 
 /// The kind of an advance point, without its seconds or loop exit.
@@ -212,7 +300,7 @@ pub fn loop_cues(target: Option<&Cue>) -> Vec<&Cue> {
     };
     match &target.kind {
         CueKind::Group(group) => group.cues.iter().flat_map(|cue| loop_cues(Some(cue))).collect(),
-        CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == LoopMode::Forever => {
+        CueKind::Sound(sound) if !sound.vamps.is_empty() || sound.loop_mode == Repeat::Forever => {
             vec![target]
         }
         _ => Vec::new(),
@@ -388,7 +476,7 @@ mod tests {
         let mut music = sound();
         assert!(loop_cues(Some(&music)).is_empty());
         if let CueKind::Sound(sound) = &mut music.kind {
-            sound.loop_mode = LoopMode::Forever;
+            sound.loop_mode = Repeat::Forever;
         }
         assert_eq!(loop_cues(Some(&music)).len(), 1);
     }
@@ -422,5 +510,13 @@ mod tests {
         assert_eq!(cue_label(&untitled), "7");
         assert!(!untitled.is_placeholder());
         assert!(Cue::new(CueKind::Sound(SoundCue::placeholder())).is_placeholder());
+    }
+
+    #[test]
+    fn cues_are_named_like_notices() {
+        let both = CueName { number: "3".into(), title: "Rain".into() };
+        assert!(cue_name(&both).contains("Rain") && cue_name(&both).contains('3'));
+        assert_eq!(cue_name(&CueName { number: "3".into(), title: String::new() }), "3");
+        assert!(cue_name(&CueName::default()).contains(&t!("cue.untitled")));
     }
 }

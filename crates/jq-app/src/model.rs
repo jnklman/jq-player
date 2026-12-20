@@ -106,14 +106,7 @@ impl ShowModel {
 
     /// The groups holding `id`, the outermost first; empty for a cue of the main list.
     pub fn groups_around(&self, id: CueId) -> Vec<CueId> {
-        let mut around = Vec::new();
-        let mut at = id;
-        while let Some(parent) = self.view.show.parent(at) {
-            around.push(parent.id);
-            at = parent.id;
-        }
-        around.reverse();
-        around
+        self.view.show.groups_around(id)
     }
 
     /// The soundboard's pages.
@@ -131,12 +124,6 @@ impl ShowModel {
 
     pub fn info(&self, id: CueId) -> Option<&CueInfo> {
         self.view.cue_info.get(&id)
-    }
-
-    /// The list holding the cue `id`: the main list or a group's, for a button's own cue only itself; empty if there is
-    /// no such cue.
-    pub fn siblings_of(&self, id: CueId) -> &[Cue] {
-        self.view.show.siblings(id).unwrap_or(&[])
     }
 }
 

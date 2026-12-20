@@ -1062,7 +1062,7 @@ impl CueList {
         let Some(places) = self.places.as_ref() else {
             return div().into_any_element();
         };
-        let editing = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit);
+        let editing = store.editing();
         let Some(context) = self.context(store, places, editing, cx) else {
             return div().into_any_element();
         };
@@ -1384,7 +1384,7 @@ impl Render for CueList {
         let now = Instant::now();
         self.drag_frame(now, window, cx);
         let store = self.store.read(cx);
-        let editing = store.show.as_ref().is_some_and(|show| show.mode() == Mode::Edit);
+        let editing = store.editing();
         let linked = store.selection_mode() == SelectionMode::Linked;
         let empty = store.show.as_ref().is_none_or(|show| show.cues().is_empty());
         let frame = PanelFrame::new(PanelId::Cues.title()).panel(PanelId::Cues).actions(self.toolbar.clone());

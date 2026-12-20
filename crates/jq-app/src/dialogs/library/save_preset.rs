@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, Role, ScrollHandle,
@@ -25,9 +24,9 @@ use uuid::Uuid;
 
 use super::super::edit::{Draft, edit_footer_with, leave};
 use super::languages::{Languages, language_tabs, library_languages, set_text};
+use super::text_box::TextBox;
 use crate::cue::cue_label;
 use crate::i18n::t;
-use crate::layout::Mode;
 use crate::library::{lang, localized, preset_title_in};
 use crate::preset_draft::{
     Candidate, candidates, draft_params, has_text, is_param_id, keyword_text, param_id, parse_keywords,
@@ -36,8 +35,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, button, checkbox,
-    checkbox_with, close_button, dialog_body, dialog_box, dialog_header, field, hint, select,
-    show_placeholder, text_area, text_area_state, text_input,
+    checkbox_with, closing_header, dialog_body, dialog_box, field, hint, select, show_placeholder, text_area,
+    text_input,
 };
 
 /// The dialog's width.
@@ -81,11 +80,6 @@ enum Bound {
     Max(String),
 }
 
-enum Field {
-    Line(Entity<InputState>),
-    Area(Entity<TextareaState>),
-}
-
 pub struct SavePresetDialog {
     store: Entity<Store>,
     host: WeakEntity<DialogHost>,
@@ -106,7 +100,7 @@ pub struct SavePresetDialog {
     link: bool,
     /// The parameters by their candidate's key.
     chosen: HashMap<String, Param>,
-    fields: HashMap<Slot, (Field, Subscription)>,
+    fields: HashMap<Slot, (TextBox, Subscription)>,
     numbers: HashMap<Bound, Entity<NumberField>>,
     saving: bool,
     close: FocusHandle,
@@ -212,12 +206,7 @@ impl SavePresetDialog {
             if !has_text(&param.label) {
                 return Some(t!("save_preset.need_label", id = id));
             }
-            let in_range = match &param.kind {
-                ParamKind::Int { min, max, default, .. } => min <= default && default <= max,
-                ParamKind::Float { min, max, default, .. } => min <= default && default <= max,
-                _ => true,
-            };
-            if !in_range {
+            if !param.kind.default_in_range() {
                 return Some(t!("save_preset.bad_range", id = id));
             }
         }
@@ -225,7 +214,7 @@ impl SavePresetDialog {
     }
 
     fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
+        self.store.read(cx).locked()
     }
 
     /// Always changed: closing asks.
@@ -336,20 +325,7 @@ impl SavePresetDialog {
         let slots: Vec<Slot> = self.fields.keys().cloned().collect();
         for slot in slots {
             let (value, placeholder) = self.text_of(&slot);
-            match &self.fields[&slot].0 {
-                Field::Line(line) => line.update(cx, |line, cx| {
-                    if line.value().as_ref() != value {
-                        line.set_value(value, window, cx);
-                    }
-                    line.set_placeholder(placeholder, window, cx);
-                }),
-                Field::Area(area) => area.update(cx, |area, cx| {
-                    if area.value().as_ref() != value {
-                        area.set_value(value, window, cx);
-                    }
-                    area.set_placeholder(placeholder, window, cx);
-                }),
-            }
+            self.fields[&slot].0.fill(value, placeholder, window, cx);
         }
         cx.notify();
     }
@@ -365,43 +341,20 @@ impl SavePresetDialog {
         if !self.fields.contains_key(&slot) {
             let (value, placeholder) = self.text_of(&slot);
             let key = slot.clone();
-            let made = if slot == Slot::Description {
-                let area = cx.new(|cx| {
-                    let mut state = text_area_state(window, cx);
-                    state.set_value(value, window, cx);
-                    state.set_placeholder(placeholder, window, cx);
-                    state
-                });
-                let subscription = cx.subscribe(&area, move |this, area, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let typed = area.read(cx).value().to_string();
-                        this.write(&key, typed, cx);
-                    }
-                });
-                (Field::Area(area), subscription)
-            } else {
-                let line =
-                    cx.new(|cx| InputState::new(window, cx).default_value(value).placeholder(placeholder));
-                let subscription = cx.subscribe(&line, move |this, line, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let typed = line.read(cx).value().to_string();
-                        this.write(&key, typed, cx);
-                    }
-                });
-                (Field::Line(line), subscription)
-            };
+            let typed = move |this: &mut Self, typed, cx: &mut Context<Self>| this.write(&key, typed, cx);
+            let made = TextBox::new(slot == Slot::Description, value, placeholder, typed, window, cx);
             self.fields.insert(slot.clone(), made);
         }
         let invalid = matches!(&slot, Slot::Id(key) if !self.chosen.get(key).is_some_and(|param| is_param_id(&param.id)));
         match &self.fields[&slot].0 {
-            Field::Line(line) => {
+            TextBox::Line(line) => {
                 show_placeholder(line, self.text_of(&slot).1, window, cx);
                 let input = text_input(line, false).aria_label(SharedString::from(label));
                 let input = if matches!(slot, Slot::Id(_)) { input.font_family(font::MONO) } else { input };
                 // An invalid entry is bordered in `destructive`.
                 input.when(invalid, |this| this.border_color(rgb(color::DESTRUCTIVE))).into_any_element()
             }
-            Field::Area(area) => text_area(area, label.into(), window, cx).into_any_element(),
+            TextBox::Area(area) => text_area(area, label.into(), window, cx).into_any_element(),
         }
     }
 
@@ -864,12 +817,7 @@ impl Render for SavePresetDialog {
         let title = self.label(cx);
         dialog_box("save-preset-dialog", px(WIDTH), window)
             .h(height)
-            .child(
-                dialog_header(title).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(title, &self.close, cx))
             .child(body)
             .child(edit_footer_with(draft, t!("save_preset.save"), problem, Self::cancel, Self::apply, cx))
             .test_support()

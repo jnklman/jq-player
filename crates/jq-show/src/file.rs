@@ -424,7 +424,7 @@ mod tests {
         let show: Show = serde_json::from_str(json).unwrap();
         assert_eq!(show.cues[0].advance, Advance::default(), "the old continue field is dropped");
         let CueKind::Sound(s) = &show.cues[0].kind else { panic!() };
-        assert_eq!((s.volume_db, s.fade_out, s.loop_mode), (-6.0, 5.0, LoopMode::Off));
+        assert_eq!((s.volume_db, s.fade_out, s.loop_mode), (-6.0, 5.0, Repeat::Off));
         assert_eq!(s.normalize_db, None);
         assert_eq!((show.level_limits, show.loudness_target), (LevelLimits::default(), -20.0));
         let CueKind::Volume(f) = &show.cues[1].kind else { panic!() };
@@ -436,7 +436,7 @@ mod tests {
     fn every_kind() -> Show {
         let mut show = Show::default();
         let mut sound = SoundCue::new("atmo/wind.wav");
-        sound.loop_mode = LoopMode::Forever;
+        sound.loop_mode = Repeat::Forever;
         sound.end = Some(108.5);
         sound.curve = FadeCurve::DecibelS;
         let mut cue = Cue::new(CueKind::Sound(sound));
@@ -466,7 +466,7 @@ mod tests {
             })));
         }
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
-            loop_mode: LoopMode::Times(3),
+            loop_mode: Repeat::Times(3),
             loop_delay: -0.75,
             vamps: vec![Vamp { start: 12.0, end: 24.5 }],
             marks: vec![12.0, 18.25],

@@ -12,7 +12,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use gpui_kit::base::Button as BaseButton;
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, FontWeight, MouseButton,
@@ -24,6 +23,7 @@ use uuid::Uuid;
 
 use super::super::edit::{Draft, edit_footer_status, leave};
 use super::languages::{Languages, language_tabs, library_languages, set_text};
+use super::text_box::TextBox;
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::library::{export_library, lang, localized, preset_title_in};
@@ -32,8 +32,8 @@ use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
     Choice, DialogHost, DialogView, HoverBar, NumberEvent, NumberField, NumberSpec, Tip, TipExt,
-    close_button, dialog_body, dialog_box, dialog_header, field, ghost, hint, icon, outline_content, select,
-    show_placeholder, text_area, text_area_state, text_input,
+    closing_header, dialog_body, dialog_box, field, ghost, hint, icon, outline_content, select,
+    show_placeholder, text_area, text_input,
 };
 
 /// The dialog's width.
@@ -74,11 +74,6 @@ enum Number {
     Default(String, String),
 }
 
-enum Field {
-    Line(Entity<InputState>),
-    Area(Entity<TextareaState>),
-}
-
 pub struct LibraryEditorDialog {
     store: Entity<Store>,
     host: WeakEntity<DialogHost>,
@@ -91,7 +86,7 @@ pub struct LibraryEditorDialog {
     lang: String,
     /// The preset shown unfolded.
     open: Option<String>,
-    fields: HashMap<Target, (Field, Subscription)>,
+    fields: HashMap<Target, (TextBox, Subscription)>,
     numbers: HashMap<Number, Entity<NumberField>>,
     close: FocusHandle,
     scroll: ScrollHandle,
@@ -121,12 +116,7 @@ fn problem(library: &Library) -> Option<String> {
             if param.label.is_empty() {
                 return Some(t!("save_preset.need_label", id = param.id.as_str()));
             }
-            let in_range = match &param.kind {
-                ParamKind::Int { min, max, default, .. } => min <= default && default <= max,
-                ParamKind::Float { min, max, default, .. } => min <= default && default <= max,
-                _ => true,
-            };
-            if !in_range {
+            if !param.kind.default_in_range() {
                 return Some(t!("save_preset.bad_range", id = param.id.as_str()));
             }
         }
@@ -367,44 +357,20 @@ impl LibraryEditorDialog {
     fn field(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.fields.contains_key(&target) {
             let (value, placeholder) = self.text_of(&target);
-            let made = if target.multiline() {
-                let area = cx.new(|cx| {
-                    let mut state = text_area_state(window, cx);
-                    state.set_value(value, window, cx);
-                    state.set_placeholder(placeholder, window, cx);
-                    state
-                });
-                let key = target.clone();
-                let subscription = cx.subscribe(&area, move |this, area, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let typed = area.read(cx).value().to_string();
-                        this.write(&key, typed, cx);
-                    }
-                });
-                (Field::Area(area), subscription)
-            } else {
-                let line =
-                    cx.new(|cx| InputState::new(window, cx).default_value(value).placeholder(placeholder));
-                let key = target.clone();
-                let subscription = cx.subscribe(&line, move |this, line, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let typed = line.read(cx).value().to_string();
-                        this.write(&key, typed, cx);
-                    }
-                });
-                (Field::Line(line), subscription)
-            };
+            let key = target.clone();
+            let typed = move |this: &mut Self, typed, cx: &mut Context<Self>| this.write(&key, typed, cx);
+            let made = TextBox::new(target.multiline(), value, placeholder, typed, window, cx);
             self.fields.insert(target.clone(), made);
         }
         let label = self.field_label(&target);
         let mono = target == Target::Homepage;
         match &self.fields[&target].0 {
-            Field::Line(line) => {
+            TextBox::Line(line) => {
                 show_placeholder(line, self.text_of(&target).1, window, cx);
                 let input = text_input(line, false).aria_label(SharedString::from(label));
                 if mono { input.font_family(font::MONO).into_any_element() } else { input.into_any_element() }
             }
-            Field::Area(area) => text_area(area, label.into(), window, cx).into_any_element(),
+            TextBox::Area(area) => text_area(area, label.into(), window, cx).into_any_element(),
         }
     }
 
@@ -439,16 +405,7 @@ impl LibraryEditorDialog {
         let targets: Vec<Target> = self.fields.keys().cloned().collect();
         for target in targets {
             let (value, placeholder) = self.text_of(&target);
-            match &self.fields[&target].0 {
-                Field::Line(line) => line.update(cx, |line, cx| {
-                    line.set_value(value, window, cx);
-                    line.set_placeholder(placeholder, window, cx);
-                }),
-                Field::Area(area) => area.update(cx, |area, cx| {
-                    area.set_value(value, window, cx);
-                    area.set_placeholder(placeholder, window, cx);
-                }),
-            }
+            self.fields[&target].0.fill(value, placeholder, window, cx);
         }
         cx.notify();
     }
@@ -1052,12 +1009,7 @@ impl Render for LibraryEditorDialog {
         let title = self.label(cx);
         dialog_box("library-editor-dialog", px(WIDTH), window)
             .h(height)
-            .child(
-                dialog_header(title).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(title, &self.close, cx))
             .child(body)
             .child(edit_footer_status(
                 draft,
@@ -1176,7 +1128,7 @@ mod tests {
                 let name = &dialog.draft.as_ref().unwrap().name;
                 assert_eq!(name.0.get("fr").map(String::as_str), Some("La mienne"));
                 assert_eq!(name.0.get("en").map(String::as_str), Some("Mine"));
-                let Field::Line(line) = &dialog.fields[&Target::Name].0 else { panic!("a line") };
+                let TextBox::Line(line) = &dialog.fields[&Target::Name].0 else { panic!("a line") };
                 assert_eq!(line.read(cx).value().as_ref(), "Mine");
             })
             .unwrap();

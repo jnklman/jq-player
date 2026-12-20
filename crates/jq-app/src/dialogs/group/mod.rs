@@ -42,9 +42,8 @@ use jq_show::{ControlKind, Cue, CueId, CueKind, GroupMode};
 
 use crate::assets::Icon;
 use crate::commands::{self, Add, Adding, Place};
-use crate::control::type_label;
+use crate::cue::type_label;
 use crate::i18n::t;
-use crate::layout::Mode;
 use crate::panels::cues::drag::{self, FileDrag, FileDrop, FilesLook};
 use crate::panels::cues::entries::{add_buttons, group_caret};
 use crate::panels::cues::rows::{CARET, drag_count, rail_colour};
@@ -53,9 +52,8 @@ use crate::selection::Selection;
 use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, KEY_CAPTURE, button, close_button, commit_typing, context_menu, destructive,
-    dialog_body, dialog_box, dialog_footer, dialog_header_with, hint, icon, outline, outline_content,
-    primary,
+    DialogView, HoverBar, KEY_CAPTURE, button, closer, commit_typing, context_menu, destructive, dialog_body,
+    dialog_box, dialog_footer, dialog_header_with, hint, icon, outline, outline_content, primary,
 };
 
 /// The dialog's width.
@@ -101,38 +99,6 @@ pub struct GroupDialog {
 
 impl EventEmitter<DismissEvent> for GroupDialog {}
 
-/// Whether `id` is one of `cues`, or inside one of their groups.
-fn holds(cues: &[Cue], id: CueId) -> bool {
-    cues.iter()
-        .any(|cue| cue.id == id || matches!(&cue.kind, CueKind::Group(group) if holds(&group.cues, id)))
-}
-
-/// The groups among `cues` (or inside them) that hold `id`, the outermost first.
-fn groups_around(cues: &[Cue], id: CueId) -> Vec<CueId> {
-    for cue in cues {
-        if let CueKind::Group(group) = &cue.kind
-            && holds(&group.cues, id)
-        {
-            let mut around = vec![cue.id];
-            around.extend(groups_around(&group.cues, id));
-            return around;
-        }
-    }
-    Vec::new()
-}
-
-/// Where cue `id` is among `cues` of the group `group` or deeper: the group that holds it, its index there and how
-/// many cues that group holds.
-fn place_in(cues: &[Cue], group: CueId, id: CueId) -> Option<Picked> {
-    if let Some(at) = cues.iter().position(|cue| cue.id == id) {
-        return Some(Picked { id, parent: group, at, len: cues.len() });
-    }
-    cues.iter().find_map(|cue| match &cue.kind {
-        CueKind::Group(inner) => place_in(&inner.cues, cue.id, id),
-        _ => None,
-    })
-}
-
 /// The picked cue and where it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Picked {
@@ -177,25 +143,7 @@ fn group_name(cue: Option<&Cue>) -> String {
 
 /// The group `id`'s cues, `None` if it is no group (any more).
 fn cues_of(store: &Store, id: CueId) -> Option<&[Cue]> {
-    match &store.show.as_ref()?.cue(id)?.kind {
-        CueKind::Group(group) => Some(&group.cues),
-        _ => None,
-    }
-}
-
-/// The ids of the cues inside group `group`, at any depth, each group before its cues.
-fn tree_of(store: &Store, group: CueId) -> Vec<CueId> {
-    fn walk(cues: &[Cue], ids: &mut Vec<CueId>) {
-        for cue in cues {
-            ids.push(cue.id);
-            if let CueKind::Group(inner) = &cue.kind {
-                walk(&inner.cues, ids);
-            }
-        }
-    }
-    let mut ids = Vec::new();
-    walk(cues_of(store, group).unwrap_or_default(), &mut ids);
-    ids
+    store.show.as_ref()?.view.show.list_of(Some(id))
 }
 
 impl GroupDialog {
@@ -236,9 +184,10 @@ impl GroupDialog {
         if group == self.group {
             return;
         }
-        let cues = self.cues(cx);
-        if holds(&cues, group) {
-            self.open.extend(groups_around(&cues, group));
+        let store = self.store.read(cx);
+        let around = store.show.as_ref().map(|show| show.view.show.groups_around(group)).unwrap_or_default();
+        if let Some(at) = around.iter().position(|&outer| outer == self.group) {
+            self.open.extend(&around[at + 1..]);
             self.open.insert(group);
             self.selection = Selection { selected: Some(group), ..Selection::default() };
         } else {
@@ -259,8 +208,9 @@ impl GroupDialog {
             self.open.insert(id);
         } else {
             self.open.remove(&id);
-            let inside = cues_of(self.store.read(cx), id).map(<[Cue]>::to_vec).unwrap_or_default();
-            let hidden = |picked: &CueId| holds(&inside, *picked);
+            let show = self.store.read(cx).show.as_ref();
+            let inside = show.and_then(|show| show.cue(id)).map(Cue::descendants).unwrap_or_default();
+            let hidden = |picked: &CueId| inside.contains(picked);
             let selection = &mut self.selection;
             let had = selection.selected.as_ref().is_some_and(hidden) || selection.marked.iter().any(hidden);
             selection.marked.retain(|picked| !hidden(picked));
@@ -318,9 +268,13 @@ impl GroupDialog {
     /// grouped), as an edit's answer.
     fn pick_new(&self, cx: &Context<Self>) -> impl FnOnce(&mut Store, &mut Context<Store>) + 'static {
         let (this, group) = (cx.entity().downgrade(), self.group);
-        let before = tree_of(self.store.read(cx), group);
+        let inside = move |store: &Store| {
+            let group = store.show.as_ref().and_then(|show| show.cue(group));
+            group.map(Cue::descendants).unwrap_or_default()
+        };
+        let before = inside(self.store.read(cx));
         move |store: &mut Store, cx: &mut Context<Store>| {
-            let new = tree_of(store, group).into_iter().find(|id| !before.contains(id));
+            let new = inside(store).into_iter().find(|id| !before.contains(id));
             if let Some(new) = new {
                 let _ = this.update(cx, |this, cx| this.select(Some(new), cx));
             }
@@ -342,12 +296,15 @@ impl GroupDialog {
     }
 
     fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_none_or(|show| show.mode() == Mode::Show)
+        !self.store.read(cx).editing()
     }
 
     /// The picked cue and where it is, while it is inside the group: an undo can take it out.
     fn picked(&self, cx: &App) -> Option<Picked> {
-        place_in(cues_of(self.store.read(cx), self.group)?, self.group, self.selection.selected?)
+        let show = &self.store.read(cx).show.as_ref()?.view.show;
+        let id = self.selection.selected.filter(|&id| show.groups_around(id).contains(&self.group))?;
+        let (parent, at) = show.place_of(id)?;
+        Some(Picked { id, parent: parent?, at, len: show.list_of(parent)?.len() })
     }
 
     /// Where new cues go: after the picked one, in its list; else at the end of the group.
@@ -483,11 +440,7 @@ impl GroupDialog {
         {
             return Some(true);
         }
-        let parent = show.parent(*ids.first()?).map(|group| group.id)?;
-        let one_list = ids.iter().all(|&id| show.parent(id).map(|group| group.id) == Some(parent));
-        let deep =
-            show.groups_around(parent) + 2 + cues.iter().map(|cue| cue.group_levels()).max().unwrap_or(0);
-        (one_list && deep <= jq_show::MAX_GROUP_DEPTH).then_some(false)
+        show.can_group(&ids).then_some(false)
     }
 
     /// Groups the picked cues, or dissolves the one picked group; what comes out is picked.
@@ -915,10 +868,6 @@ impl DialogView for GroupDialog {
         Some(self.focus.clone())
     }
 
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
-
     /// Undo and redo are the show's, also while the dialog is open.
     fn claims_undo(&self) -> bool {
         true
@@ -1069,12 +1018,7 @@ impl Render for GroupDialog {
             })
             .h(height)
             .on_key_down(cx.listener(Self::on_key))
-            .child(
-                dialog_header_with(title).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(dialog_header_with(title).child(closer(&self.close, cx)))
             .child(div().flex().flex_1().min_h_0().gap(space(4.0)).p(space(4.0)).child(left).child(right))
             .child(
                 dialog_footer().child(
@@ -1255,6 +1199,49 @@ mod tests {
         .unwrap();
         assert!(matches!(&edits(&requests)[..], [EditOp::Delete { ids: gone }] if gone == &ids[2..]));
         cx.run_until_parked();
+    }
+
+    /// In the group of a soundboard button, too, the copy is picked once the show has it.
+    #[gpui_kit::test]
+    fn a_copy_in_a_buttons_group_is_picked(cx: &mut TestAppContext) {
+        let (window, store, requests, group, ids) = dialog(cx, 2, false);
+        store.update(cx, |store, _| {
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            let own = view.show.cues.remove(0);
+            let mut page = jq_show::BoardPage::new("Page".into());
+            page.buttons.push(jq_show::BoardButton::own(jq_show::Cell::new(0, 0), own));
+            view.show.soundboard.push(page);
+            store.show = Some(ShowModel::new(view));
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("group-duplicate", cx);
+        })
+        .unwrap();
+        window
+            .update(cx, |dialog, _, cx| assert_eq!(dialog.grouping(cx), Some(false), "can be grouped"))
+            .unwrap();
+        let reply = requests.try_iter().find_map(|request| match request {
+            Request::Edit(op, reply) if matches!(*op, EditOp::Duplicate { id, .. } if id == ids[0]) => {
+                Some(reply)
+            }
+            _ => None,
+        });
+        let copy = wait("");
+        let picked = copy.id;
+        store.update(cx, |store, _| {
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            let Some(CueKind::Group(inner)) = view.show.cue_mut(group).map(|cue| &mut cue.kind) else {
+                panic!("a group");
+            };
+            inner.cues.insert(1, copy);
+            store.show = Some(ShowModel::new(view));
+        });
+        reply.expect("the edit was sent").send(Ok(0)).unwrap();
+        // The answer comes from another thread.
+        cx.executor().allow_parking();
+        cx.run_until_parked();
+        window.update(cx, |dialog, _, _| assert_eq!(dialog.selection.selected, Some(picked))).unwrap();
     }
 
     /// New cues go into the group after the picked one; the add menu leaves out scene markers (groups nest).

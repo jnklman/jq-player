@@ -38,8 +38,8 @@ use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, HoverBarExt, close_button, dialog_box, dialog_header, icon, kbd,
-    show_placeholder, smooth_wheel, text_input,
+    DialogHost, DialogView, HoverBar, HoverBarExt, closing_header, dialog_box, icon, kbd, show_placeholder,
+    smooth_wheel, text_input,
 };
 
 /// The dialog's width.
@@ -591,12 +591,7 @@ impl Render for SettingsDialog {
         dialog_box("settings-dialog", WIDTH, window)
             .h(height)
             .on_key_down(cx.listener(Self::on_key))
-            .child(
-                dialog_header(t!("header.settings")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("header.settings"), &self.close, cx))
             .child(div().flex().flex_1().min_h_0().child(nav).child(content))
             .child(edit_footer_status(
                 draft,

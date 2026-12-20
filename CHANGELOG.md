@@ -47,6 +47,7 @@ different in the app, not how the code changed). The Release workflow turns
 - The key for "Load at a time" opened the dialog for cues that can't be loaded (those inside groups or on the
   soundboard); it now does nothing there, like the menu entry.
 - Start, stop and pause cues no longer offer scenes as targets.
+- "Duplicate" in the dialog of a soundboard button's group now selects the copy, as everywhere else.
 
 ## 0.9.0 – 2026-12-20
 

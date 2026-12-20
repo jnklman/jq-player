@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    Controller, Curve, EngineError, Event, Held, LoopExit, LoopRegion, PARAM_SMOOTHING, Ramp, VoiceId,
-    VoiceParams,
+    Controller, Curve, EngineError, Event, Held, LoopExit, LoopRegion, LoopState, PARAM_SMOOTHING, Ramp,
+    VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
 
 /// What the runner tells a playing voice, on the live engine or on the virtual one of a fast-forward.
@@ -462,7 +462,7 @@ impl VirtualVoice {
         let mut gain = Ramp::constant(if params.fade_in_frames > 0 { 0.0 } else { level });
         gain.start(level, params.fade_in_frames, params.fade_curve);
         let head = Head::new(&params);
-        let at_end = params.start >= head.end;
+        let at_end = params.start >= head.loops.end;
         let mut voice = Self {
             id,
             file,
@@ -539,7 +539,7 @@ impl VirtualVoice {
         // Back before the end fade: the level it began at again.
         let span = f64::from(self.params.end_fade_frames) * self.rate_now();
         if let Some(level) = self.end_fade_from
-            && frame as f64 + span < self.head.end as f64
+            && frame as f64 + span < self.head.loops.end as f64
             && !self.stop_after_ramp
         {
             (self.end_fade_from, self.end_fading, self.gain) = (None, false, Ramp::constant(level));
@@ -624,8 +624,8 @@ impl VirtualVoice {
     fn skip_passes(&mut self, frames: u64, rate: f64) -> bool {
         let loops = &self.params.loops;
         let h = &mut self.head;
-        let Some(l) = h.current_loop(loops) else { return false };
-        if h.released > h.current || h.loops_left.is_some() || h.jump_at.is_some() || l.end <= l.start {
+        let Some(l) = h.loops.current_loop(loops) else { return false };
+        if !h.loops.holds() || h.loops.loops_left.is_some() || h.loops.jump_at.is_some() || l.end <= l.start {
             return false;
         }
         let len = (l.end - l.start) as f64;
@@ -644,7 +644,7 @@ impl VirtualVoice {
         }
         let passes = (to / period).floor();
         let into = to - passes * period;
-        h.pass = h.pass.saturating_add(passes.min(f64::from(u32::MAX)) as u32);
+        h.loops.pass = h.loops.pass.saturating_add(passes.min(f64::from(u32::MAX)) as u32);
         (h.pos, h.gap) = match into < len - overlap || gap == 0.0 {
             true => (l.start as f64 + into, None),
             false => (l.end as f64, Some(len + gap - into)),
@@ -659,23 +659,23 @@ impl VirtualVoice {
             return Some(gap.max(0.0));
         }
         let loops = &self.params.loops;
-        let mut points: Vec<f64> = vec![h.end as f64];
-        if let Some((at, _)) = h.jump_at {
+        let mut points: Vec<f64> = vec![h.loops.end as f64];
+        if let Some((at, _)) = h.loops.jump_at {
             points.push(at as f64);
         }
-        if let Some(l) = h.current_loop(loops) {
+        if let Some(l) = h.loops.current_loop(loops) {
             points.push(l.end as f64);
             let overlap = l.overlap(self.params.loop_crossfade_frames);
-            if h.released <= h.current && overlap > 0 {
+            if h.loops.holds() && overlap > 0 {
                 points.push((l.end - overlap) as f64);
             }
         }
-        if !h.loop_ahead(loops) {
+        if !h.loops.loop_ahead(loops) {
             if self.params.end_fade_frames > 0 && self.end_fade_from.is_none() {
-                points.push(h.end as f64 - f64::from(self.params.end_fade_frames) * rate);
+                points.push(h.loops.end as f64 - f64::from(self.params.end_fade_frames) * rate);
             }
             if let Some(lead) = self.params.notify_before_end.filter(|_| !self.near_end_sent) {
-                points.push(h.end as f64 - lead as f64 * rate);
+                points.push(h.loops.end as f64 - lead as f64 * rate);
             }
         }
         points.into_iter().map(|p| p - h.pos).filter(|d| *d > 1e-9).reduce(f64::min)
@@ -688,21 +688,21 @@ impl VirtualVoice {
         }
         let loops = self.params.loops.clone();
         self.head.prepare(&loops, self.params.loop_crossfade_frames);
-        if self.head.exit_total > self.delivered {
-            for i in self.delivered..self.head.exit_total {
-                let last = self.head.exit_last && i + 1 == self.head.exit_total;
+        if self.head.loops.exit_total > self.delivered {
+            for i in self.delivered..self.head.loops.exit_total {
+                let last = self.head.loops.exit_last && i + 1 == self.head.loops.exit_total;
                 self.events.push(Event::LoopExited { id: self.id, last });
             }
-            self.delivered = self.head.exit_total;
+            self.delivered = self.head.loops.exit_total;
         }
-        if std::mem::take(&mut self.head.stop_request) {
+        if std::mem::take(&mut self.head.loops.stop_request) {
             self.stop();
             return;
         }
         let h = &self.head;
-        let ahead = h.loop_ahead(&loops);
+        let ahead = h.loops.loop_ahead(&loops);
         // Output frames to the end, at the rate of now (the end fade counts in them, as the near end does).
-        let left = (h.end as f64 - h.pos).max(0.0) / self.rate_now();
+        let left = (h.loops.end as f64 - h.pos).max(0.0) / self.rate_now();
         let end_fade = self.params.end_fade_frames;
         if end_fade > 0
             && self.end_fade_from.is_none()
@@ -715,7 +715,7 @@ impl VirtualVoice {
             self.gain.start(0.0, left.round() as u32, self.params.fade_curve);
             (self.end_fading, self.envelope_held) = (true, false);
         }
-        if h.gap.is_none() && h.pos >= h.end as f64 - 1e-9 {
+        if h.gap.is_none() && h.pos >= h.loops.end as f64 - 1e-9 {
             self.finish();
             return;
         }
@@ -734,14 +734,12 @@ impl VirtualVoice {
     /// Where it is, as the engine reports it ([`Event::Position`]).
     fn position(&self) -> Event {
         let (h, loops) = (&self.head, &self.params.loops);
-        let looping = h.released <= h.current
-            && h.current_loop(loops).is_some_and(|l| (l.start as f64..=l.end as f64).contains(&h.pos));
         Event::Position {
             id: self.id,
-            frame: (h.pos.round().max(0.0) as usize).min(h.end),
+            frame: (h.pos.round().max(0.0) as usize).min(h.loops.end),
             gain: self.gain.value() * self.trim.value() * self.duck.value(),
-            looping,
-            pass: h.loop_pass(loops),
+            looping: h.loops.is_looping(loops, h.pos),
+            pass: h.loops.loop_pass(loops, h.pos),
             gap: h.gap.map(|left| left.max(0.0).round() as usize),
             pan: self.pan.value(),
             rate: self.rate.value(),
@@ -754,31 +752,34 @@ impl VirtualVoice {
         let loops = self.params.loops.clone();
         // In the silence between two passes: the next pass begins.
         if self.head.gap.is_some()
-            && let Some(l) = self.head.current_loop(&loops)
+            && let Some(l) = self.head.loops.current_loop(&loops)
         {
             self.head.gap = None;
             self.head.pos = l.start as f64;
-            self.head.count_pass();
+            self.head.loops.count_pass();
         }
         let h = self.head;
         let mut regions: Vec<LoopRegion> = loops.to_vec();
-        let repeats =
-            if h.released > h.current && h.current >= h.exit_released { Some(0) } else { h.loops_left };
-        if let Some(l) = regions.get_mut(h.current) {
+        let repeats = if !h.loops.holds() && h.loops.current >= h.loops.exit_released {
+            Some(0)
+        } else {
+            h.loops.loops_left
+        };
+        if let Some(l) = regions.get_mut(h.loops.current) {
             l.repeats = repeats;
         }
         // Loops a devamp released and the voice has not left yet: released again on the real one, from the first it
         // holds (the one it is in, unless that has no repeats left: that one is released by itself).
-        let held_from = h.current + usize::from(repeats == Some(0) && h.current < loops.len());
-        let exits = h.exit_released.saturating_sub(held_from);
-        let first_exit = match h.jump_at {
+        let held_from = h.loops.current + usize::from(repeats == Some(0) && h.loops.current < loops.len());
+        let exits = h.loops.exit_released.saturating_sub(held_from);
+        let first_exit = match h.loops.jump_at {
             Some((_, crossfade_frames)) => LoopExit::AtNextMark { crossfade_frames },
             None => LoopExit::AtLoopEnd,
         };
         let mut params = self.params.clone();
-        params.start = (h.pos.round() as usize).min(h.end);
+        params.start = (h.pos.round() as usize).min(h.loops.end);
         params.loops = regions.into();
-        params.pass = h.pass;
+        params.pass = h.loops.pass;
         params.gain = self.gain.value();
         params.fade_in_frames = 0;
         params.pan = self.pan.value();
@@ -800,8 +801,8 @@ impl VirtualVoice {
             speed: moving(&self.rate).map(|(rate, left)| (rate, self.pitch.target(), left, self.speed_curve)),
             speed_held: self.speed_held,
             exits: (0..exits).map(|i| if i == 0 { first_exit } else { LoopExit::AtLoopEnd }).collect(),
-            stop_on_exit: h.stop_on_exit,
-            pass: h.loop_pass(&loops),
+            stop_on_exit: h.loops.stop_on_exit,
+            pass: h.loops.loop_pass(&loops, h.pos),
         }
     }
 }
@@ -841,134 +842,30 @@ pub(crate) struct Handover {
 #[derive(Clone, Copy, Debug)]
 struct Head {
     pos: f64,
-    end: usize,
-    current: usize,
-    released: usize,
-    loops_left: Option<u32>,
-    jump_at: Option<(usize, u32)>,
+    loops: LoopState,
     /// In the silence after a pass: file frames left of it.
     gap: Option<f64>,
-    exit_released: usize,
-    stop_on_exit: bool,
-    exit_total: u64,
-    exit_last: bool,
-    stop_request: bool,
-    pass: u32,
 }
 
 impl Head {
     fn new(p: &VoiceParams) -> Self {
-        let end = p.end.unwrap_or(p.buffer.frames()).min(p.buffer.frames());
-        let current = p.loops.iter().position(|l| l.end > p.start).unwrap_or(p.loops.len());
-        let mut head = Self {
-            pos: p.start as f64,
-            end,
-            current,
-            released: current,
-            loops_left: None,
-            jump_at: None,
-            gap: None,
-            exit_released: 0,
-            stop_on_exit: false,
-            exit_total: 0,
-            exit_last: false,
-            stop_request: false,
-            pass: 1,
-        };
-        head.enter_loop(&p.loops);
-        if p.loops.get(current).is_some_and(|l| l.start <= p.start) {
-            head.pass = p.pass.max(1);
-        }
-        head
-    }
-
-    fn enter_loop(&mut self, loops: &[LoopRegion]) {
-        let Some(l) = loops.get(self.current) else { return };
-        self.pass = 1;
-        self.loops_left = l.repeats;
-        if l.repeats == Some(0) {
-            self.released = self.released.max(self.current + 1);
-        }
-    }
-
-    fn current_loop(&self, loops: &[LoopRegion]) -> Option<LoopRegion> {
-        let mut l = loops.get(self.current).copied()?;
-        if self.end > l.start {
-            l.end = l.end.min(self.end);
-        }
-        Some(l)
-    }
-
-    fn loop_pass(&self, loops: &[LoopRegion]) -> Option<jq_engine::LoopPass> {
-        self.current_loop(loops)
-            .filter(|l| (l.start as f64..=l.end as f64).contains(&self.pos))
-            .map(|_| jq_engine::LoopPass { index: self.current, pass: self.pass })
-    }
-
-    fn loop_ahead(&self, loops: &[LoopRegion]) -> bool {
-        self.released < loops.len()
+        Self { pos: p.start as f64, loops: LoopState::new(p), gap: None }
     }
 
     fn exit_loop(&mut self, loops: &[LoopRegion], marks: &[usize], exit: LoopExit, all: bool, stop: bool) {
-        let target = self.released;
-        let Some(l) = loops.get(target).copied() else { return };
-        self.released = if all { loops.len() } else { target + 1 };
-        self.exit_released = self.released;
-        self.stop_on_exit = stop;
-        if target != self.current || !(l.start as f64..l.end as f64).contains(&self.pos) {
-            return;
-        }
-        match exit {
-            LoopExit::AtLoopEnd => {}
-            LoopExit::Immediate { .. } => self.jump(l.end as f64),
-            LoopExit::AtNextMark { crossfade_frames } => {
-                let next = marks.partition_point(|&m| (m as f64) <= self.pos);
-                if let Some(&mark) = marks.get(next).filter(|&&m| m < l.end) {
-                    self.jump_at = Some((mark, crossfade_frames));
-                }
-            }
+        if let Some((to, _)) = self.loops.exit_loop(loops, marks, exit, all, stop, self.pos) {
+            self.jump(to);
         }
     }
 
     fn seek(&mut self, loops: &[LoopRegion], to: usize, rearm: bool) {
-        self.jump(to as f64);
-        self.jump_at = None;
-        let current = loops.iter().position(|l| l.end > to).unwrap_or(loops.len());
-        let within_counted = current == self.current
-            && loops.get(current).is_some_and(|l| l.repeats.is_some() && l.start <= to);
-        let before_current = current == self.current && loops.get(current).is_some_and(|l| to < l.start);
-        if rearm && within_counted && self.loops_left == Some(0) {
-            self.released = current + 1;
-            self.exit_released = self.exit_released.min(current);
-        } else if rearm && self.released > current {
-            self.current = current;
-            self.released = current;
-            self.exit_released = self.exit_released.min(current);
-            if !within_counted {
-                self.enter_loop(loops);
-            }
-        } else if current != self.current {
-            self.current = current;
-            self.released = self.released.max(current);
-            self.enter_loop(loops);
-        } else if before_current {
-            self.enter_loop(loops);
-        }
+        self.jump(to);
+        self.loops.seek(loops, to, rearm);
     }
 
-    fn jump(&mut self, to: f64) {
+    fn jump(&mut self, to: usize) {
         self.gap = None;
-        self.pos = to;
-    }
-
-    fn count_pass(&mut self) {
-        self.pass = self.pass.saturating_add(1);
-        if let Some(n) = self.loops_left.as_mut() {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                self.released = self.current + 1;
-            }
-        }
+        self.pos = to as f64;
     }
 
     /// Moves on by `file` frames: through the silence after a pass first.
@@ -984,40 +881,34 @@ impl Head {
     fn prepare(&mut self, loops: &[LoopRegion], crossfade: u32) {
         for _ in 0..64 {
             let mut moved = false;
-            if let Some((at, _)) = self.jump_at
+            if let Some((at, _)) = self.loops.jump_at
                 && self.pos >= at as f64
             {
-                self.jump_at = None;
-                if let Some(l) = self.current_loop(loops) {
+                self.loops.jump_at = None;
+                if let Some(l) = self.loops.current_loop(loops) {
                     self.pos = l.end as f64 + (self.pos - at as f64);
                     moved = true;
                 }
             }
-            if let Some(l) = self.current_loop(loops)
-                && self.released <= self.current
+            if let Some(l) = self.loops.current_loop(loops)
+                && self.loops.holds()
                 && self.gap.is_none()
                 && let overlap = l.overlap(crossfade)
                 && overlap > 0
                 && self.pos >= (l.end - overlap) as f64
             {
                 self.pos = l.start as f64 + (self.pos - (l.end - overlap) as f64);
-                self.count_pass();
+                self.loops.count_pass();
                 moved = true;
             }
-            if let Some(l) = self.current_loop(loops)
+            if let Some(l) = self.loops.current_loop(loops)
                 && (self.pos >= l.end as f64 || self.gap.is_some())
             {
-                if self.released > self.current {
+                if !self.loops.holds() {
                     if self.gap.take().is_some() {
                         self.pos = l.end as f64;
                     }
-                    if self.current < self.exit_released {
-                        self.exit_total += 1;
-                        self.exit_last = self.stop_on_exit || self.current + 1 >= self.exit_released;
-                        self.stop_request |= self.stop_on_exit;
-                    }
-                    self.current += 1;
-                    self.enter_loop(loops);
+                    self.loops.leave_loop(loops);
                     moved = true;
                 } else if l.gap() > 0 {
                     match self.gap {
@@ -1029,38 +920,22 @@ impl Head {
                         Some(gap) if gap <= 1e-9 => {
                             self.gap = None;
                             self.pos = l.start as f64 - gap;
-                            self.count_pass();
+                            self.loops.count_pass();
                             moved = true;
                         }
                         Some(_) => {}
                     }
                 } else {
                     self.pos = l.start as f64 + (self.pos - l.end as f64);
-                    self.count_pass();
+                    self.loops.count_pass();
                     moved = true;
                 }
             }
-            if !moved || self.stop_request {
+            if !moved || self.loops.stop_request {
                 return;
             }
         }
     }
-}
-
-fn sane_gain(gain: f32) -> f32 {
-    if gain.is_nan() { 0.0 } else { gain.clamp(0.0, 16.0) }
-}
-
-fn sane_pan(pan: f32) -> f32 {
-    if pan.is_nan() { 0.0 } else { pan.clamp(-1.0, 1.0) }
-}
-
-fn sane_rate(rate: f32) -> f32 {
-    if rate.is_finite() { rate.clamp(0.25, 4.0) } else { 1.0 }
-}
-
-fn plain_curve(curve: Curve) -> Curve {
-    if curve == Curve::SCurve { curve } else { Curve::Linear }
 }
 
 #[cfg(test)]

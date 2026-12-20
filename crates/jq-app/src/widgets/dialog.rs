@@ -75,8 +75,10 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
     fn initial_focus(&self, cx: &App) -> FocusHandle;
 
     /// The × button, Esc (where the settings say so) or a click on the overlay ask the dialog to close: it emits
-    /// `DismissEvent` when it does (after asking, say).
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// `DismissEvent` when it does, at once unless the dialog asks first, say.
+    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
+    }
 
     /// Whether Esc closes it (with `close_first`); a question only with an answer for Esc.
     fn closes_on_escape(&self, _: &App) -> bool {
@@ -617,6 +619,20 @@ pub fn close_button(focus: &FocusHandle) -> Button {
         .rounded(radius::MD)
         .accessibility_label(t!("common.close"))
         .child(div().flex().child(icon(Icon::X, px(19.2))))
+}
+
+/// The [`close_button`] of the dialog `V`: it asks the dialog to close.
+pub fn closer<V: DialogView>(focus: &FocusHandle, cx: &mut Context<V>) -> Button {
+    close_button(focus).on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx)))
+}
+
+/// The [`dialog_header`] with the [`closer`].
+pub fn closing_header<V: DialogView>(
+    title: impl Into<SharedString>,
+    focus: &FocusHandle,
+    cx: &mut Context<V>,
+) -> Div {
+    dialog_header(title).child(closer(focus, cx))
 }
 
 /// A question's text: 13 px in `fg_2`, `space(4)` around it, its line breaks kept.

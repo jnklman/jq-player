@@ -31,11 +31,7 @@ pub struct AppMenuState {
 
 impl AppMenuState {
     pub fn of(store: &Store) -> Self {
-        Self {
-            opening: store.opening,
-            saving_as: store.saving_as,
-            show_mode: store.show.as_ref().is_some_and(|show| show.view.settings.show_mode),
-        }
+        Self { opening: store.opening, saving_as: store.saving_as, show_mode: store.locked() }
     }
 
     pub fn save_as_enabled(&self) -> bool {

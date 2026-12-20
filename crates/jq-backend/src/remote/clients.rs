@@ -20,6 +20,7 @@ use tokio::sync::watch;
 use super::boards::{self, BoardChange, OwnBoard};
 use super::protocol::{Role, check_remote_keys};
 use crate::error::{AppError, Error};
+use crate::random::{hex, random_hex};
 
 /// At most this many join requests in [`JOIN_WINDOW`], and this many waiting
 /// for an answer: a stray script on the network must not flood the host.
@@ -409,19 +410,6 @@ fn clean_name(name: &str) -> Result<String, Error> {
 
 fn hash(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
-}
-
-/// `bytes` random bytes as hex.
-pub fn random_hex(bytes: usize) -> String {
-    let mut buf = vec![0u8; bytes];
-    // Without the system's randomness there is no safe token; the server is
-    // the only thing that would fail, and it runs on a thread of its own.
-    getrandom::fill(&mut buf).expect("system randomness");
-    hex(&buf)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn now_ms() -> u64 {

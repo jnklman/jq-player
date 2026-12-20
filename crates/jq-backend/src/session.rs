@@ -19,14 +19,14 @@ use jq_engine::Controller;
 use jq_i18n::{Detail, t};
 use jq_media::loudness::Loudness;
 use jq_midi::MidiIn;
-use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck};
+use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck, real_path};
 use jq_show::{
     Advance, AdvanceAt, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId,
-    CueKind, DeviceTemplateRef, Editor, GoToCue, GroupCue, LevelChanges, LevelLimits, LoopMode, MidiCue,
+    CueKind, DeviceTemplateRef, Editor, GoToCue, GroupCue, LevelChanges, LevelLimits, MAX_COUNTDOWN, MidiCue,
     MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, Output, PageId, ParamValue,
     PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SceneCue, SecondTrigger, Show, ShowError,
     ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets, TimingIssue, ValueIssue, WaitCue,
-    check_timing, check_values, new_numbers, number_inside,
+    check_timing, check_values, new_numbers, number_inside, with_inner,
 };
 
 use crate::backend::{CloseCheck, Reply, Request};
@@ -38,8 +38,14 @@ use crate::save_as::Prepared;
 use crate::writer::{Key, Writer};
 
 mod board;
+mod checks;
+mod problems;
 
 pub use board::BoardOp;
+pub(crate) use checks::check_preset;
+use checks::*;
+use problems::*;
+pub use problems::{CueProblem, Problem};
 
 const MAX_VOICES: usize = 64;
 /// One preview at a time, plus room for one that is still stopping.
@@ -63,11 +69,6 @@ const MEASURED_INTERVAL: Duration = Duration::from_secs(1);
 const NORMALIZE_CEILING: f64 = -1.0;
 /// A stored offset this far (dB) from the current suggestion is stale.
 const STALE_OFFSET: f64 = 0.5;
-/// Range of the loudness target, LUFS.
-const LOUDNESS_TARGETS: std::ops::RangeInclusive<f64> = -40.0..=-6.0;
-/// Longest fade a cue's effect on others takes, s.
-const MAX_FADE: f64 = 600.0;
-
 /// Edits sent by the UI; each one is a single undo step.
 #[derive(Debug)]
 pub enum EditOp {
@@ -622,88 +623,6 @@ pub struct FileLoudness {
     pub suggested_db: Option<f64>,
 }
 
-/// A further problem of a cue (the UI words it): values only a hand-edited
-/// show file has, a trigger that never fires, a target it cannot act on, a
-/// file that is no audio. `time`, `end` and `start` are seconds.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Problem {
-    Value(ValueIssue),
-    Cue(CueProblem),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum CueProblem {
-    StartFromSoundOnly {
-        cue: CueName,
-    },
-    StartFromAfterEnd {
-        time: f64,
-        cue: CueName,
-        end: f64,
-    },
-    StartFromBeforeStart {
-        time: f64,
-        cue: CueName,
-        start: f64,
-    },
-    NoStopwatch,
-    StopwatchDeleted,
-    TargetDeleted,
-    TargetsDeleted {
-        gone: usize,
-        total: usize,
-    },
-    NoPrevious,
-    StartNeedsChosen,
-    OutputMissing {
-        output: String,
-    },
-    StartsItself,
-    PositionPlaylist {
-        cue: CueName,
-    },
-    PositionAfterEnd {
-        time: f64,
-        cue: CueName,
-        end: f64,
-    },
-    PositionBeforeStart {
-        time: f64,
-        cue: CueName,
-        start: f64,
-    },
-    NoMarks {
-        cue: CueName,
-    },
-    /// Mark `index` (from 1) of `count`.
-    MarkMissing {
-        index: usize,
-        cue: CueName,
-        count: usize,
-    },
-    HotkeyNoKey,
-    HotkeyOutsideMain {
-        key: Chord,
-    },
-    HotkeyReserved {
-        key: Chord,
-    },
-    HotkeyTakenGlobally {
-        key: Chord,
-        action: ControlAction,
-    },
-    MidiOutsideMain,
-    MidiTakenGlobally {
-        action: ControlAction,
-    },
-    ReleaseIgnored,
-    /// The file (of playlist `item`, from 1) is no audio the program reads.
-    FileUnreadable {
-        item: Option<usize>,
-        reason: Detail,
-    },
-}
-
 /// A media file as last read from disk; reading happens in the background.
 struct MediaFile {
     /// What the file looked like when last seen (`Some(None)`: it was
@@ -1097,18 +1016,7 @@ impl Session {
     /// Makes an existing folder the show's media folder, one undo step.
     /// Refused in show mode, and while anything still uses the old one.
     pub fn set_media_dir(&mut self, dir: PathBuf) -> Result<(), Error> {
-        if self.settings.show_mode {
-            return Err(AppError::ShowModeLocked.into());
-        }
-        if !self.runner.is_idle() {
-            return Err(AppError::MediaDirBusyCue.into());
-        }
-        if !self.copies.is_empty() || self.search.is_some() {
-            return Err(AppError::MediaDirBusyFiles.into());
-        }
-        if self.recovery.is_some() {
-            return Err(AppError::DecideRecovery.into());
-        }
+        self.check_media_at_rest(AppError::MediaDirBusyCue, AppError::MediaDirBusyFiles)?;
         let show_dir = real_path(self.file.dir())
             .map_err(|e| Error::from(AppError::ShowDirUnreachable { error: e.to_string() }))?;
         let media_root = stored_media_root(&show_dir, &dir)?;
@@ -1996,14 +1904,20 @@ impl Session {
     }
 
     fn check_save_as(&self) -> Result<(), Error> {
+        self.check_media_at_rest(AppError::SaveAsBusyCue, AppError::SaveAsBusyFiles)
+    }
+
+    /// Refuses what moves the show or its media folder: in show mode, while a cue runs (`cue`), while files are copied
+    /// or searched (`files`), and before it is decided what becomes of a recovered version.
+    fn check_media_at_rest(&self, cue: AppError, files: AppError) -> Result<(), Error> {
         if self.settings.show_mode {
             return Err(AppError::ShowModeLocked.into());
         }
         if !self.runner.is_idle() {
-            return Err(AppError::SaveAsBusyCue.into());
+            return Err(cue.into());
         }
         if !self.copies.is_empty() || self.search.is_some() {
-            return Err(AppError::SaveAsBusyFiles.into());
+            return Err(files.into());
         }
         if self.recovery.is_some() {
             return Err(AppError::DecideRecovery.into());
@@ -2027,7 +1941,7 @@ impl Session {
             return;
         }
         let path = prepared.path.clone();
-        let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
+        let name = paths::title_of(&path);
         let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
         let file = ShowFile { path, show: Show { id, name, media_root, ..self.editor.show().clone() } };
         self.write_show(file, reply, Some((prepared, options)));
@@ -2813,7 +2727,7 @@ impl Session {
                 for path in paths {
                     let Some(stored) = self.store_media(&path, &import, notices)? else { continue };
                     let mut cue = Cue::new(CueKind::Sound(SoundCue::new(stored)));
-                    cue.title = file_stem(&path);
+                    cue.title = paths::title_of(&path);
                     new.push(cue);
                 }
                 // All files of one pick are one undo step.
@@ -3051,7 +2965,7 @@ impl Session {
                     return Err(AppError::SoundNotFound.into());
                 };
                 let Some(stored) = self.store_media(&path, &import, notices)? else { return Ok(()) };
-                let new_title = file_stem(&path);
+                let new_title = paths::title_of(&path);
                 // The old file's offset does not fit; with automatic
                 // normalization the new one gets its own.
                 let auto = self.editor.show().normalize_on_import;
@@ -3069,10 +2983,7 @@ impl Session {
                 self.normalize_when_measured([id]);
             }
             EditOp::RelinkFile { old_path, path, import } => {
-                let mut ids = Vec::new();
-                for cue in self.editor.show().roots() {
-                    collect_media_users(cue, &old_path, &mut ids);
-                }
+                let ids = media_users(self.editor.show().roots(), &old_path);
                 if ids.is_empty() {
                     return Err(AppError::FileUnused.into());
                 }
@@ -3086,36 +2997,29 @@ impl Session {
                 self.normalize_when_measured(ids);
             }
             EditOp::AddGroup { index, group } => {
-                let mut cue = Cue::new(CueKind::Group(GroupCue::default()));
-                cue.title = t!("session.title.group");
+                let cue = titled(CueKind::Group(GroupCue::default()), t!("session.title.group"));
                 self.place(group, index, vec![cue])?;
             }
             EditOp::AddMidi { index, group } => {
-                let mut cue = Cue::new(CueKind::Midi(MidiCue {
-                    messages: vec![MidiMessage::ProgramChange { channel: 0, program: 0 }],
-                }));
-                cue.title = "MIDI".into();
+                let messages = vec![MidiMessage::ProgramChange { channel: 0, program: 0 }];
+                let cue = titled(CueKind::Midi(MidiCue { messages }), "MIDI");
                 self.place(group, index, vec![cue])?;
             }
             EditOp::AddWait { index, group } => {
-                let mut cue = Cue::new(CueKind::Wait(WaitCue { duration: 5.0 }));
-                cue.title = t!("session.title.wait");
+                let mut cue = titled(CueKind::Wait(WaitCue { duration: 5.0 }), t!("session.title.wait"));
                 cue.advance = Advance::new(AdvanceAt::End);
                 self.place(group, index, vec![cue])?;
             }
             EditOp::AddScene { index } => {
-                let mut cue = Cue::new(CueKind::Scene(SceneCue {}));
-                cue.title = t!("session.title.scene");
+                let cue = titled(CueKind::Scene(SceneCue {}), t!("session.title.scene"));
                 self.place(None, index, vec![cue])?;
             }
             EditOp::AddPlaceholder { index, group } => {
-                let mut cue = Cue::new(CueKind::Sound(SoundCue::placeholder()));
-                cue.title = t!("session.title.placeholder");
+                let cue = titled(CueKind::Sound(SoundCue::placeholder()), t!("session.title.placeholder"));
                 self.place(group, index, vec![cue])?;
             }
             EditOp::AddGoto { index, group } => {
-                let mut cue = Cue::new(CueKind::GoTo(GoToCue::default()));
-                cue.title = t!("session.title.goto");
+                let cue = titled(CueKind::GoTo(GoToCue::default()), t!("session.title.goto"));
                 self.place(group, index, vec![cue])?;
             }
             EditOp::SetOthers { others } => {
@@ -3467,11 +3371,11 @@ impl Session {
             match s.loop_mode {
                 // Vamps last until devamped.
                 _ if !s.vamps.is_empty() => None,
-                LoopMode::Off => Some(range),
-                LoopMode::Times(n) => {
+                Repeat::Off => Some(range),
+                Repeat::Times(n) => {
                     Some(range + (file_range + s.pass_delay(file_range)) / rate * (n.max(1) - 1) as f64)
                 }
-                LoopMode::Forever => None,
+                Repeat::Forever => None,
             }
         });
         let timing = self.timing(s);
@@ -3807,9 +3711,7 @@ impl Session {
 
 /// The numbers of the cues inside group `cue` (none for any other cue).
 fn numbers_inside(cue: &Cue) -> Vec<String> {
-    let CueKind::Group(group) = &cue.kind else { return Vec::new() };
-    let own = |c: &Cue| Some(c.number.clone()).filter(|n| !n.is_empty());
-    group.cues.iter().flat_map(|c| own(c).into_iter().chain(numbers_inside(c))).collect()
+    with_inner([cue]).into_iter().skip(1).map(|c| c.number.clone()).filter(|n| !n.is_empty()).collect()
 }
 
 /// The stored paths the cues of `shows` and `clipboard` use, each once and
@@ -3832,244 +3734,12 @@ pub(crate) fn stored_media_root(show_dir: &Path, dir: &Path) -> Result<String, E
         .ok_or_else(|| AppError::MediaDirNotStorable { path: dir.display().to_string() }.into())
 }
 
-/// `Path::canonicalize` without Windows' verbatim prefix (`\\?\C:\…`
-/// becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`), so
-/// paths stored in the show (a media folder or file outside it) stay
-/// readable and usable; std adds the prefix itself where a path needs it.
-pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
-    let real = path.canonicalize()?;
-    if cfg!(windows)
-        && let Some(plain) = real.to_str().and_then(without_verbatim)
-    {
-        return Ok(PathBuf::from(plain));
-    }
-    Ok(real)
-}
-
-/// A verbatim Windows path as a plain one, where that names the same file:
-/// a drive or UNC path without components the plain form treats differently
-/// (`.`/`..`, trailing dots or spaces, device names like `CON`).
-fn without_verbatim(path: &str) -> Option<String> {
-    let (plain, rest) = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        (format!(r"\\{rest}"), rest)
-    } else {
-        let rest = path.strip_prefix(r"\\?\")?;
-        let drive = rest.as_bytes();
-        if !(drive.len() >= 3 && drive[0].is_ascii_alphabetic() && drive[1] == b':' && drive[2] == b'\\') {
-            return None;
-        }
-        (rest.to_owned(), &rest[3..])
+/// The sound and playlist cues among `cues` and inside them that play the file stored as `path`.
+fn media_users<'a>(cues: impl IntoIterator<Item = &'a Cue>, path: &str) -> Vec<CueId> {
+    let plays = |cue: &&Cue| {
+        !matches!(cue.kind, CueKind::Group(_)) && cue.media_files().iter().any(|file| *file == path)
     };
-    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-    let plain_safe = |part: &str| {
-        let stem = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-        let numbered = (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit();
-        part != "."
-            && part != ".."
-            && !part.ends_with(['.', ' '])
-            && !part.contains('/')
-            && !DEVICES.contains(&stem.as_str())
-            && !numbered
-    };
-    rest.split('\\').filter(|p| !p.is_empty()).all(plain_safe).then_some(plain)
-}
-
-/// Output ids must be unique and not empty, names given. The main output
-/// (the default of new cues) stays, and an output still used by a cue
-/// cannot go.
-fn check_outputs(show: &Show, outputs: &[Output]) -> Result<(), Error> {
-    let mut ids = std::collections::HashSet::new();
-    for o in outputs {
-        if o.id.trim().is_empty() || !ids.insert(o.id.as_str()) {
-            return Err(AppError::OutputId { id: o.id.to_string() }.into());
-        }
-        if o.name.trim().is_empty() {
-            return Err(AppError::OutputName.into());
-        }
-    }
-    if !ids.contains(Output::MAIN) {
-        return Err(AppError::MainOutput.into());
-    }
-    for cue in show.all() {
-        let used = match &cue.kind {
-            CueKind::Sound(s) => Some(&s.output),
-            CueKind::Playlist(p) => Some(&p.output),
-            kind => match kind.targets() {
-                Some(Targets::Output { output }) => Some(output),
-                _ => None,
-            },
-        };
-        if let Some(id) = used.filter(|id| !ids.contains(id.as_str())) {
-            let name = show.outputs.iter().find(|o| &o.id == id).map_or(id.as_str(), |o| o.name.as_str());
-            return Err(AppError::OutputInUse { output: name.to_string(), cue: CueName::of(cue) }.into());
-        }
-    }
-    Ok(())
-}
-
-/// A start cue's "start from" that its targets cannot play from: past a
-/// sound cue's end (it ends at once), before its start (it plays from
-/// there), or a target that is no sound cue (it starts from the top).
-fn start_from_problems(show: &Show, cue: &Cue, duration: impl Fn(&String) -> Option<f64>) -> Vec<CueProblem> {
-    let CueKind::StartStop(c) = &cue.kind else { return Vec::new() };
-    let Some(from) = c.from.filter(|_| c.action == StartStopAction::Start) else { return Vec::new() };
-    let targets = chosen_targets(show, cue);
-    let mut problems = Vec::new();
-    for target in targets.iter().filter_map(|t| show.cue(*t)) {
-        let name = CueName::of(target);
-        let CueKind::Sound(s) = &target.kind else {
-            problems.push(CueProblem::StartFromSoundOnly { cue: name });
-            continue;
-        };
-        if let Some(end) = sound_end(s, &duration).filter(|end| from >= *end) {
-            problems.push(CueProblem::StartFromAfterEnd { time: from, cue: name, end });
-        } else if from < s.start {
-            problems.push(CueProblem::StartFromBeforeStart { time: from, cue: name, start: s.start });
-        }
-    }
-    problems
-}
-
-/// The cues a control cue's targets name: the chosen ones (also deleted
-/// ones), or the nearest one before it that it can act on, as playback
-/// picks it (a fade cue in between is passed over).
-fn chosen_targets(show: &Show, cue: &Cue) -> Vec<CueId> {
-    match cue.kind.targets() {
-        Some(Targets::Cues(ids)) => ids.clone(),
-        Some(Targets::Previous(_)) => show.previous_control_target_before(cue.id).into_iter().collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Targets a control cue cannot act on: none chosen, deleted ones, no entry
-/// before it, a stopwatch that is gone, "all" or an output for a start cue
-/// (which starts only chosen cues), or start cues starting themselves.
-fn target_problems(show: &Show, cue: &Cue) -> Vec<CueProblem> {
-    let mut problems = Vec::new();
-    let starts = matches!(&cue.kind, CueKind::StartStop(c) if c.action == StartStopAction::Start);
-    match &cue.kind {
-        CueKind::Stopwatch(w) => match &w.watch {
-            None => problems.push(CueProblem::NoStopwatch),
-            Some(id) if !show.stopwatches.iter().any(|s| &s.id == id) => {
-                problems.push(CueProblem::StopwatchDeleted);
-            }
-            _ => {}
-        },
-        kind => match kind.targets() {
-            None => {}
-            Some(Targets::Cues(ids)) if !ids.is_empty() => {
-                let gone = ids.iter().filter(|id| show.cue(**id).is_none()).count();
-                if gone == ids.len() {
-                    problems.push(CueProblem::TargetDeleted);
-                } else if gone > 0 {
-                    problems.push(CueProblem::TargetsDeleted { gone, total: ids.len() });
-                }
-            }
-            Some(Targets::Previous(_)) if show.previous_control_target_before(cue.id).is_none() => {
-                problems.push(CueProblem::NoPrevious);
-            }
-            Some(Targets::All(_) | Targets::Output { .. }) if starts => {
-                problems.push(CueProblem::StartNeedsChosen);
-            }
-            Some(Targets::Output { output }) if !show.outputs.iter().any(|o| &o.id == output) => {
-                problems.push(CueProblem::OutputMissing { output: output.clone() });
-            }
-            _ => {}
-        },
-    }
-    if starts_itself(show, cue) {
-        problems.push(CueProblem::StartsItself);
-    }
-    problems
-}
-
-/// True if starting the start cue `cue` starts it again at once, directly
-/// or through other start cues (none of them with a pre-wait in between).
-fn starts_itself(show: &Show, cue: &Cue) -> bool {
-    let is_start = |c: &Cue| matches!(&c.kind, CueKind::StartStop(s) if s.action == StartStopAction::Start);
-    if !is_start(cue) || cue.pre_wait > 0.0 {
-        return false;
-    }
-    let mut seen = HashSet::new();
-    let mut stack = vec![cue.id];
-    while let Some(id) = stack.pop() {
-        let Some(current) = show.cue(id) else { continue };
-        for target in chosen_targets(show, current) {
-            if target == cue.id {
-                return true;
-            }
-            if show.cue(target).is_some_and(|t| is_start(t) && t.pre_wait <= 0.0) && seen.insert(target) {
-                stack.push(target);
-            }
-        }
-    }
-    false
-}
-
-/// Where a sound cue ends: its end position, else its file's end (`None`
-/// while the file's length is not known).
-fn sound_end(s: &SoundCue, duration: impl Fn(&String) -> Option<f64>) -> Option<f64> {
-    match (s.end, duration(&s.file)) {
-        (Some(end), Some(file)) => Some(end.min(file)),
-        (end, file) => end.or(file),
-    }
-}
-
-/// A position cue's jump its targets cannot make: past a sound cue's end
-/// (it ends at once), a mark it does not have, or anything but a relative
-/// jump on a playlist (which is ignored). A group as target: its cues.
-fn position_problems(show: &Show, cue: &Cue, duration: impl Fn(&String) -> Option<f64>) -> Vec<CueProblem> {
-    let CueKind::Position(p) = &cue.kind else { return Vec::new() };
-    let mut targets: Vec<&Cue> = Vec::new();
-    for target in chosen_targets(show, cue).into_iter().filter_map(|t| show.cue(t)) {
-        match &target.kind {
-            CueKind::Group(_) => targets.extend(target.descendants().into_iter().filter_map(|d| show.cue(d))),
-            _ => targets.push(target),
-        }
-    }
-    let mut problems = Vec::new();
-    for target in targets {
-        let name = CueName::of(target);
-        match (&target.kind, p.to) {
-            (CueKind::Playlist(_), PositionTo::Relative { .. }) => {}
-            (CueKind::Playlist(_), _) => problems.push(CueProblem::PositionPlaylist { cue: name }),
-            (CueKind::Sound(s), PositionTo::Absolute { secs }) => {
-                if let Some(end) = sound_end(s, &duration).filter(|end| secs >= *end) {
-                    problems.push(CueProblem::PositionAfterEnd { time: secs, cue: name, end });
-                } else if secs < s.start {
-                    problems.push(CueProblem::PositionBeforeStart { time: secs, cue: name, start: s.start });
-                }
-            }
-            (
-                CueKind::Sound(s),
-                PositionTo::Mark { .. } | PositionTo::NextMark | PositionTo::PreviousMark,
-            ) if s.marks.is_empty() => {
-                problems.push(CueProblem::NoMarks { cue: name });
-            }
-            (CueKind::Sound(s), PositionTo::Mark { index }) if index == 0 || index > s.marks.len() => {
-                problems.push(CueProblem::MarkMissing { index, cue: name, count: s.marks.len() });
-            }
-            _ => {}
-        }
-    }
-    problems
-}
-
-/// File name without extension, the title of a new sound cue.
-fn file_stem(path: &Path) -> String {
-    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-fn collect_media_users(cue: &Cue, path: &str, ids: &mut Vec<CueId>) {
-    if let CueKind::Group(group) = &cue.kind {
-        for child in &group.cues {
-            collect_media_users(child, path, ids);
-        }
-    } else if cue.media_files().iter().any(|file| file.as_str() == path) {
-        ids.push(cue.id);
-    }
+    with_inner(cues).into_iter().filter(plays).map(|cue| cue.id).collect()
 }
 
 fn replace_media_path(cue: &mut Cue, old: &str, new: &str, auto_normalize: bool) {
@@ -4230,21 +3900,6 @@ fn probe_of(output: &AudioOutput) -> DeviceProbe {
     DeviceProbe { name: output.info().device.clone(), max_channels: output.info().max_channels }
 }
 
-/// Whether a new show can have these settings.
-pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
-    check_others(&preset.others)?;
-    check_limits(preset.level_limits)?;
-    check_loudness_target(preset.loudness_target)
-}
-
-fn check_loudness_target(target: f64) -> Result<(), Error> {
-    if LOUDNESS_TARGETS.contains(&target) {
-        return Ok(());
-    }
-    let (min, max) = LOUDNESS_TARGETS.into_inner();
-    Err(AppError::LoudnessRange { min, max }.into())
-}
-
 /// How far [`EditOp::Nudge`] moves.
 #[derive(Clone, Copy)]
 struct Nudge {
@@ -4286,28 +3941,6 @@ fn nudge(cue: &mut Cue, limits: LevelLimits, by: Nudge, playing: &dyn Fn(CueId) 
         }
         CueKind::Group(g) => g.cues.iter_mut().for_each(|c| nudge(c, limits, by, playing)),
         _ => {}
-    }
-}
-
-/// Level limits must lie in the range offered and leave room between them.
-fn check_limits(LevelLimits { max_db, min_db }: LevelLimits) -> Result<(), Error> {
-    let (min, max) = LevelLimits::RANGE.into_inner();
-    if !(max_db.is_finite() && min_db.is_finite()) || max_db > max || min_db < min {
-        return Err(AppError::LevelLimits { min, max }.into());
-    }
-    if min_db > max_db - LevelLimits::MIN_GAP {
-        return Err(AppError::LevelGap.into());
-    }
-    Ok(())
-}
-
-/// Brings level limits only a show file edited by hand can have into the
-/// range offered; says so if they were outside.
-fn limits_in_range(show: &mut Show, notices: &mut Vec<Notice>) {
-    let limits = show.level_limits.in_range();
-    if limits != show.level_limits {
-        show.level_limits = limits;
-        notices.push(Notice::LevelLimitsCorrected { min_db: limits.min_db, max_db: limits.max_db });
     }
 }
 
@@ -4379,86 +4012,6 @@ fn set_offsets(show: &mut Show, changes: &[(CueId, String, f64)], only_new: bool
     }
 }
 
-/// Each `(label, zero-based first channel)` pair must fit the set channel
-/// count, or else what the device takes.
-fn check_pairs(
-    device: &DeviceProbe,
-    channels: Option<u16>,
-    mut pairs: impl Iterator<Item = (Option<String>, usize)>,
-) -> Result<(), Error> {
-    let name = device.name.clone();
-    if let (Some(channels), Some(max)) = (channels, device.max_channels)
-        && channels > max
-    {
-        return Err(AppError::DeviceTooFewChannels { name, max, channels }.into());
-    }
-    let Some(limit) = channels.or(device.max_channels) else { return Ok(()) };
-    match pairs.find(|&(_, first)| first + 2 > limit as usize) {
-        Some((output, first)) => Err(AppError::PairMissing {
-            output,
-            first: first + 1,
-            second: first + 2,
-            name,
-            limit,
-            set: channels.is_some(),
-        }
-        .into()),
-        None => Ok(()),
-    }
-}
-
-/// Refuses a hotkey or MIDI trigger on a cue inside a group or on what the
-/// app or a global shortcut uses; an empty hotkey becomes none.
-fn check_triggers(show: &Show, settings: &LocalSettings, cue: &mut Cue) -> Result<(), Error> {
-    if cue.second_trigger == SecondTrigger::NextItem && !matches!(cue.kind, CueKind::Playlist(_)) {
-        return Err(AppError::NextItemPlaylistOnly.into());
-    }
-    let root = show.is_root(cue.id);
-    if cue.hotkey.as_ref().is_some_and(|k| !k.code.trim().is_empty()) && !root {
-        return Err(AppError::HotkeyMainOnly.into());
-    }
-    if cue.midi_trigger.is_some() && !root {
-        return Err(AppError::MidiMainOnly.into());
-    }
-    board::check_trigger(settings, &mut cue.hotkey, cue.midi_trigger)
-}
-
-/// Hotkeys and MIDI triggers that never fire, e.g. after this machine's
-/// global shortcuts changed or on a cue moved into a group.
-fn trigger_problems(show: &Show, settings: &LocalSettings, cue: &Cue) -> Vec<CueProblem> {
-    let mut problems = Vec::new();
-    // Asked for every cue of the view: no list walk for the many without one.
-    if cue.hotkey.is_none() && cue.midi_trigger.is_none() {
-        return problems;
-    }
-    let main = show.is_root(cue.id);
-    if let Some(key) = &cue.hotkey {
-        if key.code.trim().is_empty() {
-            problems.push(CueProblem::HotkeyNoKey);
-        } else if !main {
-            problems.push(CueProblem::HotkeyOutsideMain { key: key.clone() });
-        } else if keys::is_fixed_here(key) {
-            problems.push(CueProblem::HotkeyReserved { key: key.clone() });
-        } else if let Some(action) = keys::bound(&settings.keys, key) {
-            problems.push(CueProblem::HotkeyTakenGlobally { key: key.clone(), action });
-        }
-    }
-    if let Some(trigger) = cue.midi_trigger {
-        if !main {
-            problems.push(CueProblem::MidiOutsideMain);
-        } else if let Some(action) = midi::bound(&settings.midi, trigger) {
-            problems.push(CueProblem::MidiTakenGlobally { action });
-        }
-    }
-    if cue.release_trigger
-        && cue.second_trigger == SecondTrigger::Ignore
-        && (cue.hotkey.is_some() || cue.midi_trigger.is_some())
-    {
-        problems.push(CueProblem::ReleaseIgnored);
-    }
-    problems
-}
-
 /// Points the OSC cues in `cue` (made from a preset of `lib`, their devices
 /// still the library's template ids) at the show's devices made from those
 /// templates. With `add`, a device is made for each template the show has
@@ -4508,35 +4061,9 @@ fn replace_keeping_link(show: &mut Show, cue: Cue) {
     }
 }
 
-/// A go-to cue's target was deleted or is no longer at the top level, a
-/// control cue has no target left (or a stopwatch cue's stopwatch is gone),
-/// or a loop exit cue waits for the exit of a cue no longer in its target.
-fn target_missing(show: &Show, cue: &Cue) -> bool {
-    if let Some(Targets::Cues(ids)) = cue.kind.targets()
-        && (ids.is_empty() || ids.iter().any(|id| show.cue(*id).is_none()))
-    {
-        return true;
-    }
-    match (&cue.kind, cue.advance.at) {
-        (CueKind::GoTo(g), _) => g.target.is_some_and(|t| show.index_of(t).is_none()),
-        (CueKind::Stopwatch(w), _) => {
-            w.watch.as_ref().is_some_and(|id| !show.stopwatches.iter().any(|s| &s.id == id))
-        }
-        (CueKind::ExitLoop(d), AdvanceAt::LoopExit { of: Some(of) }) => {
-            let targets: Vec<&Cue> = match &d.targets {
-                Targets::Cues(ids) => ids.iter().filter_map(|t| show.cue(*t)).collect(),
-                Targets::Previous(_) => show
-                    .previous_control_target_before(cue.id)
-                    .and_then(|p| show.cue(p))
-                    .into_iter()
-                    .collect(),
-                // Any running cue may be the one.
-                _ => return false,
-            };
-            cue.advance.start_next && !targets.iter().any(|t| t.id == of || t.descendants().contains(&of))
-        }
-        _ => false,
-    }
+/// A new cue with a title.
+fn titled(kind: CueKind, title: impl Into<String>) -> Cue {
+    Cue { title: title.into(), ..Cue::new(kind) }
 }
 
 /// Title of a new control cue.
@@ -4552,61 +4079,6 @@ fn control_title(kind: ControlKind) -> String {
         ControlKind::Reset => t!("session.control.reset"),
         ControlKind::Stopwatch => t!("session.control.stopwatch"),
     }
-}
-
-/// Repeat can never apply: a GO while the cue runs is ignored, and it never
-/// ends by itself.
-fn repeat_blocked(cue: &Cue) -> bool {
-    cue.passes != Repeat::Off && cue.second_trigger == SecondTrigger::Ignore && !cue.ends_by_itself()
-}
-
-/// Longest countdown, seconds (100 hours).
-const MAX_COUNTDOWN: f64 = 360_000.0;
-
-/// A scene marker stays in the main list and has nothing that plays: what
-/// a cue does when started or what starts it is dropped (it never runs).
-fn check_scene(show: &Show, cue: &mut Cue) -> Result<(), Error> {
-    if !cue.is_scene() {
-        return Ok(());
-    }
-    if show.parent(cue.id).is_some() {
-        return Err(AppError::SceneMainOnly.into());
-    }
-    let blank = Cue::new(CueKind::Scene(SceneCue {}));
-    cue.advance = blank.advance;
-    cue.passes = blank.passes;
-    cue.pre_wait = blank.pre_wait;
-    cue.hotkey = None;
-    cue.midi_trigger = None;
-    cue.second_trigger = blank.second_trigger;
-    cue.release_trigger = false;
-    cue.keep_loaded = false;
-    cue.disarmed = false;
-    cue.others = None;
-    cue.link = None;
-    Ok(())
-}
-
-/// A go-to cue's target is a top-level cue; one deleted meanwhile is left
-/// as it is (it counts as missing).
-fn check_go_to(show: &Show, cue: &Cue) -> Result<(), Error> {
-    if let CueKind::GoTo(GoToCue { target: Some(t), .. }) = &cue.kind
-        && show.cue(*t).is_some()
-        && show.index_of(*t).is_none()
-    {
-        return Err(AppError::GotoTopLevel.into());
-    }
-    Ok(())
-}
-
-fn check_others(others: &OthersEffect) -> Result<(), Error> {
-    if !others.fade.is_finite() || !(0.0..=MAX_FADE).contains(&others.fade) {
-        return Err(AppError::OthersFade { max: MAX_FADE }.into());
-    }
-    if !others.duck_db.is_finite() || !(-60.0..=0.0).contains(&others.duck_db) {
-        return Err(AppError::OthersDuck.into());
-    }
-    Ok(())
 }
 
 /// A file being copied into the media folder.
@@ -5598,9 +5070,7 @@ mod tests {
             ..GroupCue::default()
         }));
 
-        let mut users = Vec::new();
-        collect_media_users(&group, "missing.wav", &mut users);
-        assert_eq!(users, [sound.id, playlist.id]);
+        assert_eq!(media_users([&group], "missing.wav"), [sound.id, playlist.id]);
 
         replace_media_path(&mut group, "missing.wav", "replacement.wav", true);
         let CueKind::Group(group) = group.kind else { panic!("expected group") };
@@ -5908,7 +5378,7 @@ mod tests {
     #[test]
     fn repeat_is_blocked_for_endless_cues_that_ignore_a_go() {
         let mut cue =
-            Cue::new(CueKind::Sound(SoundCue { loop_mode: LoopMode::Forever, ..SoundCue::new("a.wav") }));
+            Cue::new(CueKind::Sound(SoundCue { loop_mode: Repeat::Forever, ..SoundCue::new("a.wav") }));
         cue.passes = Repeat::Times(2);
         assert!(repeat_blocked(&cue));
         cue.second_trigger = SecondTrigger::Restart;
@@ -6921,19 +6391,6 @@ mod tests {
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn verbatim_windows_paths_become_plain_ones() {
-        assert_eq!(without_verbatim(r"\\?\C:\Shows\Media").as_deref(), Some(r"C:\Shows\Media"));
-        assert_eq!(without_verbatim(r"\\?\d:\").as_deref(), Some(r"d:\"));
-        assert_eq!(without_verbatim(r"\\?\UNC\server\share\a").as_deref(), Some(r"\\server\share\a"));
-        assert_eq!(without_verbatim(r"C:\Shows"), None, "plain already");
-        assert_eq!(without_verbatim(r"\\?\Volume{1234}\x"), None);
-        assert_eq!(without_verbatim(r"\\?\C:\Shows\con.wav"), None, "a device name");
-        assert_eq!(without_verbatim(r"\\?\C:\Shows\COM1"), None);
-        assert_eq!(without_verbatim(r"\\?\C:\Shows\Ende. "), None, "trailing space");
-        assert_eq!(without_verbatim(r"\\?\C:\Shows\Console.wav").as_deref(), Some(r"C:\Shows\Console.wav"));
     }
 
     const X32: &str = "ddad2594-fb4e-4094-9c37-e7f283ecf29f";

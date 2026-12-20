@@ -7,6 +7,7 @@
 //! only through lock-free queues.
 
 mod buffer;
+mod loops;
 mod mixer;
 mod pool;
 mod ramp;
@@ -15,12 +16,15 @@ pub mod stream;
 mod voice;
 
 pub use buffer::AudioBuffer;
+pub use loops::LoopState;
 pub use mixer::{
     Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING,
     PAUSE_FADE, SWITCH_FADE, engine,
 };
 pub use ramp::{Curve, Ramp, Shape, db_to_gain, gain_to_db};
-pub use voice::{LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams};
+pub use voice::{
+    LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
+};
 
 #[cfg(test)]
 mod tests;

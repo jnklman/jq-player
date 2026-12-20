@@ -2,14 +2,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
-use jq_show::{AdvanceAt, Cue, CueId, CueKind, Repeat, SecondTrigger, Targets};
+use jq_show::{AdvanceAt, Cue, CueId, CueKind, Repeat, SecondTrigger};
 
 use super::edit::{CueEdit, Patch, Shared, patch};
-use super::goto::cue_name;
 use super::rows::{
     FieldGroup, FieldRow, NumberRow, Rows, count_row, number_field, number_row, switch_row, warning,
 };
-use crate::control::previous_of;
+use crate::cue::picker_name;
 use crate::cue::{AdvanceKind, advance_at, advance_points, loop_cues, shown_point};
 use crate::i18n::t;
 use crate::model::{CueInfo, ShowModel};
@@ -92,12 +91,9 @@ fn exit_choices(show: &ShowModel, single: Option<&Cue>) -> Vec<(CueId, String)> 
     let CueKind::ExitLoop(exit) = &cue.kind else {
         return Vec::new();
     };
-    let found: Vec<&Cue> = match &exit.targets {
-        Targets::Cues(ids) => ids.iter().flat_map(|&id| loop_cues(show.cue(id))).collect(),
-        Targets::Previous(_) => loop_cues(previous_of(show, cue)),
-        _ => Vec::new(),
-    };
-    found.into_iter().map(|exit| (exit.id, cue_name(exit))).collect()
+    let targets = show.view.show.chosen_targets(cue.id, &exit.targets);
+    let found = targets.into_iter().flat_map(|id| loop_cues(show.cue(id)));
+    found.map(|exit| (exit.id, picker_name(exit))).collect()
 }
 
 /// "Then": whether the next cue starts by itself, at which point (with its seconds), and for a loop exit cue which

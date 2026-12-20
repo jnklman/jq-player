@@ -1,31 +1,18 @@
-//! The show's network devices, the targets of OSC cues: edited as a whole in a draft and applied as one undo step
-//! (`set_devices`). A row per device: its name, address (mono), port and remove button; "+ Device" adds a lighting desk
-//! at 192.168.1.20:8000. Every device needs an address and a whole port from 1 to
-//! 65535. In show mode everything is disabled.
+//! The show's network devices, the targets of OSC cues ([`RowsDialog`], `set_devices`). A row per device: its name,
+//! address (mono) and port; "+ Device" adds a lighting desk at 192.168.1.20:8000. Every device needs an address and a
+//! whole port from 1 to 65535.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle, SharedString,
-    Subscription, TestSupportExt, WeakEntity, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 use jq_backend::session::EditOp;
-use jq_show::{DeviceTemplateRef, NetDevice};
+use jq_show::{DeviceTemplateRef, NetDevice, Show};
 
-use super::edit::{Draft, edit_footer, leave, send_edit};
-use crate::assets::Icon;
+use super::rows::{DraftRow, Look, RowsDialog, follow_typing};
 use crate::i18n::t;
 use crate::input::parse_number;
-use crate::layout::Mode;
-use crate::store::Store;
-use crate::theme::{StyleExt, space};
-use crate::widgets::{
-    DialogHost, DialogView, HoverBar, close_button, dialog_body, dialog_box, dialog_header, digits_only,
-    field, ghost, hint, icon, outline, outline_content, text_input,
-};
-
-/// The dialog's width.
-const WIDTH: gpui_kit::Pixels = px(560.0);
+use crate::theme::StyleExt;
+use crate::widgets::{digits_only, field, text_input};
 
 /// A new device's address and port.
 const NEW_HOST: &str = "192.168.1.20";
@@ -38,8 +25,10 @@ fn typed_port(text: &str) -> Option<u16> {
         .map(|port| port as u16)
 }
 
+pub type DevicesDialog = RowsDialog<DeviceRow>;
+
 /// A device of the draft.
-struct Row {
+pub struct DeviceRow {
     id: String,
     name: Entity<InputState>,
     host: Entity<InputState>,
@@ -49,233 +38,91 @@ struct Row {
     _subscriptions: [Subscription; 3],
 }
 
-pub struct DevicesDialog {
-    store: Entity<Store>,
-    host: WeakEntity<DialogHost>,
-    /// The devices it was opened with.
-    initial: Vec<NetDevice>,
-    rows: Vec<Row>,
-    close: FocusHandle,
-    saving: bool,
-    scroll: ScrollHandle,
-    bar: HoverBar,
-    _observe: Subscription,
-}
+impl DraftRow for DeviceRow {
+    type Item = NetDevice;
 
-impl EventEmitter<DismissEvent> for DevicesDialog {}
-
-impl DevicesDialog {
-    pub fn new(
-        store: Entity<Store>,
-        host: WeakEntity<DialogHost>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let initial =
-            store.read(cx).show.as_ref().map(|show| show.view.show.devices.clone()).unwrap_or_default();
-        let rows = initial.iter().map(|device| Self::row(device.clone(), window, cx)).collect();
-        let observe = cx.observe(&store, |_, _, cx| cx.notify());
-        Self {
-            store,
-            host,
-            initial,
-            rows,
-            close: cx.focus_handle(),
-            saving: false,
-            scroll: ScrollHandle::new(),
-            bar: HoverBar::default(),
-            _observe: observe,
+    fn look() -> Look {
+        Look {
+            dialog: "devices-dialog",
+            width: px(560.0),
+            title: t!("devices.title"),
+            text: t!("devices.text"),
+            empty: Some(("devices-none", t!("devices.none"))),
+            row: "device-row",
+            remove: "device-remove",
+            add: "device-add",
+            add_label: t!("devices.add"),
+            invalid_tip: t!("devices.invalid_tip"),
         }
     }
 
-    fn row(device: NetDevice, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let input = |value: String, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).default_value(value))
-        };
-        let name = input(device.name, window, cx);
-        let host = input(device.host, window, cx);
+    fn items(show: &Show) -> &[NetDevice] {
+        &show.devices
+    }
+
+    fn edit(devices: Vec<NetDevice>) -> EditOp {
+        EditOp::SetDevices { devices }
+    }
+
+    fn new(device: NetDevice, window: &mut Window, cx: &mut Context<DevicesDialog>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(device.name));
+        let host = cx.new(|cx| InputState::new(window, cx).default_value(device.host));
         let port =
             cx.new(|cx| digits_only(InputState::new(window, cx).default_value(device.port.to_string())));
-        let changed = |input: &Entity<InputState>, cx: &mut Context<Self>| {
-            cx.subscribe(input, |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-        };
-        let subscriptions = [changed(&name, cx), changed(&host, cx), changed(&port, cx)];
-        Row { id: device.id, name, host, port, template: device.template, _subscriptions: subscriptions }
+        let subscriptions = [&name, &host, &port].map(|input| follow_typing(input, cx));
+        Self { id: device.id, name, host, port, template: device.template, _subscriptions: subscriptions }
     }
 
-    /// The draft as the show keeps it; `None` while a port is not one.
-    fn draft_devices(&self, cx: &App) -> Option<Vec<NetDevice>> {
-        self.rows
-            .iter()
-            .map(|row| {
-                Some(NetDevice {
-                    id: row.id.clone(),
-                    name: row.name.read(cx).value().to_string(),
-                    host: row.host.read(cx).value().to_string(),
-                    port: typed_port(row.port.read(cx).value().as_ref())?,
-                    template: row.template.clone(),
-                })
-            })
-            .collect()
-    }
-
-    fn draft(&self, cx: &App) -> Draft {
-        let devices = self.draft_devices(cx);
-        Draft {
-            dirty: devices.as_ref() != Some(&self.initial),
-            valid: devices.is_some_and(|devices| devices.iter().all(|device| !device.host.trim().is_empty())),
-            locked: self.locked(cx),
-            saving: self.saving,
-            stays: false,
-        }
-    }
-
-    fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
-    }
-
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let device = NetDevice {
-            id: jq_backend::remote::clients::random_hex(4),
+    fn added(_: &[Self], _: &App) -> NetDevice {
+        NetDevice {
+            id: jq_backend::random::random_hex(4),
             name: t!("devices.default_name"),
             host: NEW_HOST.into(),
             port: NEW_PORT,
             template: None,
-        };
-        let row = Self::row(device, window, cx);
-        self.rows.push(row);
-        cx.notify();
-    }
-
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.rows.retain(|row| row.id != id);
-        cx.notify();
-    }
-
-    fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
-
-    /// Sends the draft; done, the dialog closes, refused, the refusal shows as a notice and the dialog stays.
-    fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.draft(cx).can_apply() {
-            return;
         }
-        let Some(devices) = self.draft_devices(cx) else {
-            return;
-        };
-        self.saving = true;
-        let op = EditOp::SetDevices { devices };
-        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
     }
 
-    fn row_view(&self, i: usize, row: &Row, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = row.name.read(cx).value().to_string();
-        let id = row.id.clone();
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> &Entity<InputState> {
+        &self.name
+    }
+
+    /// `None` while the port is not one.
+    fn item(&self, cx: &App) -> Option<NetDevice> {
+        Some(NetDevice {
+            id: self.id.clone(),
+            name: self.name.read(cx).value().to_string(),
+            host: self.host.read(cx).value().to_string(),
+            port: typed_port(self.port.read(cx).value().as_ref())?,
+            template: self.template.clone(),
+        })
+    }
+
+    fn is_valid(device: &NetDevice) -> bool {
+        !device.host.trim().is_empty()
+    }
+
+    fn remove_label(name: &str) -> String {
+        t!("devices.remove", name = name)
+    }
+
+    fn fields(&self, _: usize, locked: bool, _: &mut Context<DevicesDialog>) -> Vec<AnyElement> {
         // The fields share the row 2 : 2 : 1, the button after them.
-        let column = |element: gpui_kit::Div, grow: f32| {
-            let mut element = element.min_w_0().flex_basis(px(0.0));
-            element.style().flex_grow = Some(grow);
-            element
+        let column = |label: String, input: &Entity<InputState>, mono: bool, grow: f32| {
+            let input = text_input(input, locked).when(mono, |this| this.mono());
+            let mut column = div().min_w_0().flex_basis(px(0.0));
+            column.style().flex_grow = Some(grow);
+            column.child(field(label.clone(), input.aria_label(SharedString::from(label)))).into_any_element()
         };
-        div()
-            .id(("device-row", i))
-            .flex()
-            .items_end()
-            .gap(space(2.0))
-            .child(column(
-                field(
-                    t!("devices.name"),
-                    text_input(&row.name, locked).aria_label(SharedString::from(t!("devices.name"))),
-                ),
-                2.0,
-            ))
-            .child(column(
-                field(
-                    t!("devices.address"),
-                    text_input(&row.host, locked)
-                        .mono()
-                        .aria_label(SharedString::from(t!("devices.address"))),
-                ),
-                2.0,
-            ))
-            .child(column(
-                field(
-                    t!("devices.port"),
-                    text_input(&row.port, locked).aria_label(SharedString::from(t!("devices.port"))),
-                ),
-                1.0,
-            ))
-            .child(
-                ghost(("device-remove", i), !locked)
-                    .size(space(7.0))
-                    .flex_none()
-                    .rounded(crate::theme::radius::MD)
-                    .accessibility_label(t!("devices.remove", name = name.as_str()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx)))
-                    .child(div().flex().child(icon(Icon::X, px(19.2)))),
-            )
-            .test_support()
-    }
-}
-
-impl DialogView for DevicesDialog {
-    fn label(&self, _: &App) -> SharedString {
-        t!("devices.title").into()
-    }
-
-    fn initial_focus(&self, _: &App) -> FocusHandle {
-        self.close.clone()
-    }
-
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(Self::draft, &self.host, Self::apply, window, cx);
-    }
-}
-
-impl Render for DevicesDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let draft = self.draft(cx);
-        let locked = draft.locked;
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| self.row_view(i, row, locked, cx).into_any_element())
-            .collect();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(space(3.0))
-            .p(space(4.0))
-            .child(hint(t!("devices.text")))
-            .when(rows.is_empty(), |this| {
-                this.child(hint(t!("devices.none")).id("devices-none").test_support())
-            })
-            .children(rows)
-            .child(
-                div().flex().child(
-                    outline("device-add", !locked)
-                        .accessibility_label(t!("devices.add"))
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
-                        .child(outline_content().child(t!("devices.add"))),
-                ),
-            );
-        let body = dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx);
-        dialog_box("devices-dialog", WIDTH, window)
-            .child(
-                dialog_header(t!("devices.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
-            .child(body)
-            .child(edit_footer(draft, t!("devices.invalid_tip"), Self::cancel, Self::apply, cx))
-            .test_support()
+        vec![
+            column(t!("devices.name"), &self.name, false, 2.0),
+            column(t!("devices.address"), &self.host, true, 2.0),
+            column(t!("devices.port"), &self.port, false, 1.0),
+        ]
     }
 }
 
@@ -284,12 +131,13 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{TestAppContext, WindowHandle};
+    use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
 
     use super::*;
     use crate::model::{ShowModel, View};
+    use crate::store::Store;
 
     fn desk() -> NetDevice {
         NetDevice {

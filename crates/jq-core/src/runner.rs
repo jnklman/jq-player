@@ -13,9 +13,9 @@ use jq_engine::{
 use jq_i18n::Detail;
 use jq_show::{
     AdvanceAt, BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    GoToCue, GroupMode, LoopLevel, LoopMode, OthersAction, OthersScope, PageId, PanCurve, PauseAction,
-    PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed,
-    StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
+    GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo,
+    RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch,
+    StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -755,7 +755,7 @@ struct Active {
     fade_out: f64,
     start_frame: usize,
     end_frame: usize,
-    loop_mode: LoopMode,
+    loop_mode: Repeat,
     loops: Vec<LoopRegion>,
     /// Loops that repeat until devamped (vamps, or an endless loop). A
     /// counted loop is not one: it can be left early only while it has
@@ -897,15 +897,13 @@ impl Active {
         !self.vamps
             && !self.cut_short
             && !self.loops.is_empty()
-            && matches!(self.loop_mode, LoopMode::Times(n) if self.range_pass() < n)
+            && matches!(self.loop_mode, Repeat::Times(n) if self.range_pass() < n)
     }
 
     /// Passes through the loop over the range still to come after this one.
     fn passes_left(&self) -> u32 {
         match self.loop_mode {
-            LoopMode::Times(n) if !self.vamps && !self.cut_short => {
-                n.max(1).saturating_sub(self.range_pass())
-            }
+            Repeat::Times(n) if !self.vamps && !self.cut_short => n.max(1).saturating_sub(self.range_pass()),
             _ => 0,
         }
     }
@@ -2675,7 +2673,7 @@ impl Runner {
             Some(left / rate / speed - since)
         } else {
             match a.loop_mode {
-                LoopMode::Times(n) => Some(range + period * (n.max(1) - 1) as f64 - self.elapsed(a, now)),
+                Repeat::Times(n) => Some(range + period * (n.max(1) - 1) as f64 - self.elapsed(a, now)),
                 _ => Some(range - self.elapsed(a, now)),
             }
         };
@@ -3879,13 +3877,11 @@ impl Runner {
 
     /// What the targets of control cue `id` resolve to.
     fn hit(&self, id: CueId, targets: &Targets) -> Hit {
-        let chosen = match targets {
-            Targets::Previous(_) => self.show.previous_control_target_before(id).into_iter().collect(),
-            Targets::Cues(ids) => ids.clone(),
-            Targets::All(_) => return Hit::All,
-            Targets::Output { output } => return Hit::Output(output.clone()),
-        };
-        self.cues_hit(chosen)
+        match targets {
+            Targets::All(_) => Hit::All,
+            Targets::Output { output } => Hit::Output(output.clone()),
+            chosen => self.cues_hit(self.show.chosen_targets(id, chosen)),
+        }
     }
 
     /// One cue and everything inside it.
@@ -4982,13 +4978,7 @@ impl Runner {
             .iter()
             .filter_map(|id| match &show.cue(*id)?.kind {
                 CueKind::StartStop(c) if c.action == StartStopAction::Start => {
-                    let chosen: Vec<CueId> = match &c.targets {
-                        Targets::Cues(ids) => ids.clone(),
-                        Targets::Previous(_) => {
-                            show.previous_control_target_before(*id).into_iter().collect()
-                        }
-                        _ => Vec::new(),
-                    };
+                    let chosen = show.chosen_targets(*id, &c.targets);
                     let armed = |t: &CueId| show.cue(*t).is_some_and(|cue| !cue.disarmed);
                     Some(chosen.into_iter().filter(armed).map(move |t| (t, c.from)).collect::<Vec<_>>())
                 }

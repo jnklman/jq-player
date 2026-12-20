@@ -249,7 +249,7 @@ pub fn save_show_as(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if store.read(cx).show.as_ref().is_none_or(|show| show.view.settings.show_mode) {
+    if !store.read(cx).editing() {
         return;
     }
     exclusive(store, window, cx, |_, cx| {

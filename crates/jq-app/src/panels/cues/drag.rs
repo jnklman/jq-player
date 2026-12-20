@@ -39,9 +39,9 @@ use gpui_kit::{
     HitboxBehavior, MouseButton, MouseUpEvent, Pixels, Point, Stateful, TestSupportExt, WeakEntity, Window,
     canvas, div, px, rgb,
 };
+use jq_show::paths::title_of;
 use jq_show::{Cue, CueId};
 
-use crate::commands::file_stem;
 use crate::i18n::t;
 use crate::media::is_audio_file;
 use crate::selection::Selection;
@@ -257,7 +257,7 @@ impl FileDrag {
     pub fn look(&self) -> FilesLook {
         let audio: Vec<&PathBuf> = self.paths.iter().filter(|path| is_audio_file(path)).collect();
         match audio[..] {
-            [one] => FilesLook { title: file_stem(&one.to_string_lossy()), ..FilesLook::default() },
+            [one] => FilesLook { title: title_of(one), ..FilesLook::default() },
             _ => FilesLook { count: Some(t!("status.cues", count = audio.len())), ..FilesLook::default() },
         }
     }

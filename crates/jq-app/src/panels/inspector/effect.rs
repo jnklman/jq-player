@@ -12,11 +12,10 @@ use jq_show::{
 
 use super::edit::{CueEdit, patch};
 use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line, toggle_row};
-use crate::control::{
-    PositionKind, pan_curve_choices, pan_label, position_choices, position_kind, position_of,
-};
+use crate::control::{PositionKind, pan_label, position_choices, position_kind, position_of};
 use crate::i18n::t;
 use crate::input::clamp;
+use crate::options::pan_curve_choices;
 use crate::options::{
     curve_choices, devamp_mode_choices, exit_level_choices, group_mode_choices, pause_action_choices,
     relative_choices, volume_action_choices,

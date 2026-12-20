@@ -5,9 +5,6 @@
 //!
 //! [`rich_text`]: crate::rich_text
 
-use crate::widgets::scroll_scope;
-use std::time::Instant;
-
 use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -23,7 +20,7 @@ use crate::model::ShowModel;
 use crate::rich_text;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font as fonts, space, text};
-use crate::widgets::{HoverBar, HoverBarExt, baseline, smooth_wheel, tracked};
+use crate::widgets::{HoverBar, baseline, scroll_area, tracked};
 
 /// What the panel shows.
 #[derive(Debug, PartialEq)]
@@ -190,26 +187,14 @@ impl Render for PlayheadCue {
                     .into_any_element()
             }
         };
-        let scroller = scroll_scope(
+        let area = scroll_area(
+            div().id("playhead-area").flex_1(),
             &self.scroll,
-            div()
-                .id("playhead-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .child(content),
+            &self.bar,
+            |this: &mut Self| &mut this.bar,
+            div().id("playhead-scroll").child(content),
+            cx,
         );
-        let area = div()
-            .id("playhead-area")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(smooth_wheel("playhead-wheel", &self.scroll))
-            .child(scroller)
-            .children(self.bar.scrollbar(&self.scroll, Instant::now()))
-            .hover_bar(|this: &mut Self| &mut this.bar, cx);
         PanelFrame::new(PanelId::Playhead.title()).panel(PanelId::Playhead).child(area)
     }
 }

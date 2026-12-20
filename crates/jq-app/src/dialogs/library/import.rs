@@ -25,8 +25,8 @@ use crate::library::{Values, localized, param_values, preset_title};
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
 use crate::widgets::{
-    DialogView, HoverBar, close_button, dialog_body, dialog_box, dialog_footer, dialog_header, hint, icon,
-    outline, outline_content, primary,
+    DialogView, HoverBar, closing_header, dialog_body, dialog_box, dialog_footer, hint, icon, outline,
+    outline_content, primary,
 };
 
 /// The dialog's width.
@@ -404,10 +404,6 @@ impl DialogView for LibraryImportDialog {
     fn initial_focus(&self, _: &App) -> FocusHandle {
         self.close.clone()
     }
-
-    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
-    }
 }
 
 impl Render for LibraryImportDialog {
@@ -435,12 +431,7 @@ impl Render for LibraryImportDialog {
         let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         dialog_box("library-import-dialog", px(WIDTH), window)
             .h(height)
-            .child(
-                dialog_header(t!("library.import_title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
+            .child(closing_header(t!("library.import_title"), &self.close, cx))
             .child(body)
             .child(
                 dialog_footer()

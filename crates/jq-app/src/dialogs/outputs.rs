@@ -1,224 +1,92 @@
-//! The show's logical outputs: edited as a whole in a draft and applied as one undo step (`set_outputs`). A row per
-//! output: its name and its remove button (the main output stays: its button is disabled, with a tooltip saying so); "+
-//! Output" adds "Output n". Every output needs a name; an output still used by cues is refused by the backend (a
-//! notice) and the dialog stays. In show mode everything is disabled.
+//! The show's logical outputs ([`RowsDialog`], `set_outputs`). A row per output with its name; the main output stays
+//! (its remove button is disabled, with a tooltip saying so); "+ Output" adds "Output n". Every output needs a name; an
+//! output still used by cues is refused by the backend (a notice) and the dialog stays.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Render, ScrollHandle, SharedString,
-    Subscription, TestSupportExt, WeakEntity, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use jq_backend::session::EditOp;
-use jq_show::Output;
+use jq_show::{Output, Show};
 
-use super::edit::{Draft, edit_footer, leave, send_edit};
-use crate::assets::Icon;
+use super::rows::{DraftRow, Look, RowsDialog, follow_typing};
 use crate::i18n::t;
-use crate::layout::Mode;
-use crate::store::Store;
-use crate::theme::space;
-use crate::widgets::{
-    DIALOG_WIDTH, DialogHost, DialogView, HoverBar, Tip, TipExt, close_button, dialog_body, dialog_box,
-    dialog_header, field, ghost, hint, icon, outline, outline_content, text_input,
-};
+use crate::widgets::{DIALOG_WIDTH, field, text_input};
+
+pub type OutputsDialog = RowsDialog<OutputRow>;
 
 /// An output of the draft.
-struct Row {
+pub struct OutputRow {
     id: String,
     name: Entity<InputState>,
     _subscription: Subscription,
 }
 
-pub struct OutputsDialog {
-    store: Entity<Store>,
-    host: WeakEntity<DialogHost>,
-    /// The outputs it was opened with.
-    initial: Vec<Output>,
-    rows: Vec<Row>,
-    close: FocusHandle,
-    saving: bool,
-    scroll: ScrollHandle,
-    bar: HoverBar,
-    _observe: Subscription,
-}
+impl DraftRow for OutputRow {
+    type Item = Output;
 
-impl EventEmitter<DismissEvent> for OutputsDialog {}
-
-impl OutputsDialog {
-    pub fn new(
-        store: Entity<Store>,
-        host: WeakEntity<DialogHost>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let initial =
-            store.read(cx).show.as_ref().map(|show| show.view.show.outputs.clone()).unwrap_or_default();
-        let rows = initial.iter().map(|output| Self::row(output.clone(), window, cx)).collect();
-        let observe = cx.observe(&store, |_, _, cx| cx.notify());
-        Self {
-            store,
-            host,
-            initial,
-            rows,
-            close: cx.focus_handle(),
-            saving: false,
-            scroll: ScrollHandle::new(),
-            bar: HoverBar::default(),
-            _observe: observe,
+    fn look() -> Look {
+        Look {
+            dialog: "outputs-dialog",
+            width: DIALOG_WIDTH,
+            title: t!("outputs.title"),
+            text: t!("outputs.text"),
+            empty: None,
+            row: "output-row",
+            remove: "output-remove",
+            add: "output-add",
+            add_label: t!("outputs.add"),
+            invalid_tip: t!("outputs.invalid_tip"),
         }
     }
 
-    fn row(output: Output, window: &mut Window, cx: &mut Context<Self>) -> Row {
+    fn items(show: &Show) -> &[Output] {
+        &show.outputs
+    }
+
+    fn edit(outputs: Vec<Output>) -> EditOp {
+        EditOp::SetOutputs { outputs }
+    }
+
+    fn new(output: Output, window: &mut Window, cx: &mut Context<OutputsDialog>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(output.name));
-        let subscription = cx.subscribe(&name, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        Row { id: output.id, name, _subscription: subscription }
+        let subscription = follow_typing(&name, cx);
+        Self { id: output.id, name, _subscription: subscription }
     }
 
-    /// The draft as the show keeps it.
-    fn draft_outputs(&self, cx: &App) -> Vec<Output> {
-        self.rows
-            .iter()
-            .map(|row| Output { id: row.id.clone(), name: row.name.read(cx).value().to_string() })
-            .collect()
-    }
-
-    fn draft(&self, cx: &App) -> Draft {
-        let outputs = self.draft_outputs(cx);
-        Draft {
-            dirty: outputs != self.initial,
-            valid: outputs.iter().all(|output| !output.name.trim().is_empty()),
-            locked: self.locked(cx),
-            saving: self.saving,
-            stays: false,
+    fn added(rows: &[Self], _: &App) -> Output {
+        Output {
+            id: jq_backend::random::random_hex(4),
+            name: t!("outputs.name_numbered", number = rows.len() + 1),
         }
     }
 
-    fn locked(&self, cx: &App) -> bool {
-        self.store.read(cx).show.as_ref().is_some_and(|show| show.mode() == Mode::Show)
+    fn id(&self) -> &str {
+        &self.id
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let output = Output {
-            id: jq_backend::remote::clients::random_hex(4),
-            name: t!("outputs.name_numbered", number = self.rows.len() + 1),
-        };
-        let row = Self::row(output, window, cx);
-        self.rows.push(row);
-        cx.notify();
+    fn name(&self) -> &Entity<InputState> {
+        &self.name
     }
 
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        if id != Output::MAIN {
-            self.rows.retain(|row| row.id != id);
-            cx.notify();
-        }
+    fn item(&self, cx: &App) -> Option<Output> {
+        Some(Output { id: self.id.clone(), name: self.name.read(cx).value().to_string() })
     }
 
-    fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
+    fn is_valid(output: &Output) -> bool {
+        !output.name.trim().is_empty()
     }
 
-    /// Sends the draft; done, the dialog closes, refused, the refusal shows as a notice and the dialog stays.
-    fn apply(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.draft(cx).can_apply() {
-            return;
-        }
-        self.saving = true;
-        let op = EditOp::SetOutputs { outputs: self.draft_outputs(cx) };
-        send_edit(&self.store, op, |this: &mut Self| this.saving = false, cx);
+    fn stays(&self) -> Option<String> {
+        (self.id == Output::MAIN).then(|| t!("outputs.main_stays"))
     }
 
-    fn row_view(&self, i: usize, row: &Row, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = row.name.read(cx).value().to_string();
-        let main = row.id == Output::MAIN;
-        let id = row.id.clone();
-        let remove = ghost(("output-remove", i), !locked && !main)
-            .size(space(7.0))
-            .flex_none()
-            .rounded(crate::theme::radius::MD)
-            .accessibility_label(t!("outputs.remove", name = name.as_str()))
-            .on_click(cx.listener(move |this, _, _, cx| this.remove(&id, cx)))
-            .child(div().flex().child(icon(Icon::X, px(19.2))));
-        // The tooltip explains the disabled button, so it sits on a wrapper.
-        let remove = div()
-            .id(("output-remove-wrap", i))
-            .flex()
-            .flex_none()
-            .when(main, |this| this.with_tip(Tip::new(t!("outputs.main_stays"))))
-            .child(remove);
-        div()
-            .id(("output-row", i))
-            .flex()
-            .items_end()
-            .gap(space(2.0))
-            .child(
-                field(
-                    t!("outputs.name"),
-                    text_input(&row.name, locked).aria_label(SharedString::from(t!("outputs.name"))),
-                )
-                .flex_1()
-                .min_w_0(),
-            )
-            .child(remove)
-            .test_support()
-    }
-}
-
-impl DialogView for OutputsDialog {
-    fn label(&self, _: &App) -> SharedString {
-        t!("outputs.title").into()
+    fn remove_label(name: &str) -> String {
+        t!("outputs.remove", name = name)
     }
 
-    fn initial_focus(&self, _: &App) -> FocusHandle {
-        self.close.clone()
-    }
-
-    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        leave(Self::draft, &self.host, Self::apply, window, cx);
-    }
-}
-
-impl Render for OutputsDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let draft = self.draft(cx);
-        let locked = draft.locked;
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| self.row_view(i, row, locked, cx).into_any_element())
-            .collect();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(space(3.0))
-            .p(space(4.0))
-            .child(hint(t!("outputs.text")))
-            .children(rows)
-            .child(
-                div().flex().child(
-                    outline("output-add", !locked)
-                        .accessibility_label(t!("outputs.add"))
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
-                        .child(outline_content().child(t!("outputs.add"))),
-                ),
-            );
-        let body = dialog_body(&self.scroll, |this: &mut Self| &mut this.bar, &self.bar, content, cx);
-        dialog_box("outputs-dialog", DIALOG_WIDTH, window)
-            .child(
-                dialog_header(t!("outputs.title")).child(
-                    close_button(&self.close)
-                        .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                ),
-            )
-            .child(body)
-            .child(edit_footer(draft, t!("outputs.invalid_tip"), Self::cancel, Self::apply, cx))
-            .test_support()
+    fn fields(&self, _: usize, locked: bool, _: &mut Context<OutputsDialog>) -> Vec<AnyElement> {
+        let name = text_input(&self.name, locked).aria_label(SharedString::from(t!("outputs.name")));
+        vec![field(t!("outputs.name"), name).flex_1().min_w_0().into_any_element()]
     }
 }
 
@@ -227,12 +95,13 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{TestAppContext, WindowHandle};
+    use gpui_kit::{TestAppContext, WeakEntity, WindowHandle};
     use jq_backend::backend::Request;
     use jq_backend::channel::Backend;
 
     use super::*;
     use crate::model::{ShowModel, View};
+    use crate::store::Store;
 
     fn main_output() -> Output {
         Output { id: Output::MAIN.into(), name: "Main".into() }
