@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.9.1 – 2026-12-20
+
 ### Changed
 
 - Keys and MIDI controls for the selected cue act on all selected cues, as OSC and the command line did: pause, stop,
