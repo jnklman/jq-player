@@ -14,182 +14,96 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
-- A command line, as light desks have one: type `cue 12 go`, `cue 1 set volume -6`, `running fade over 3` and so on. It
-  says what Enter would do before you press it, shows what a property is now as soon as it is typed, suggests what can
-  come next (cues also by title; Tab takes a suggestion) and lists what was done. For a wrong line it offers what you
-  probably meant; Enter takes that into the field and never does it at once. It is a panel ("Command line" in the
-  layout menu), and Ctrl+K opens it ready to type; in show mode Space in the empty line still GOes.
-- In the command line `set` changes the show, e.g. `cue 1 set title "Heavy rain"`, `cue 1 set volume by -3` or
-  `cue 4 set targets cue 5 + 6`, for every setting of a cue, and `live` only how a cue plays now:
-  `cue 1 live volume -6 over 3`. `and` joins several, as one step to undo: `cue 1 set volume -6 and pan left`.
-  `add` and `remove` change marks, vamps, targets and messages. `flag` flags a cue, also with a note
-  (`cue 1 flag "check level"`) and in show mode; `armed` and
-  `armed off` arm and disarm cues.
-- The command line takes several cues at once (`cue 1 thru 5 + 8 - 3 set volume -6`), and `selected`, `running` and
-  `playhead`. Without cues, commands that edit are for the selected ones: `duplicate`, `set color #336699`.
-- The command line does most of what the menus and keys do: insert cues (`insert wait after cue 5`), delete, move, copy,
-  group and link them, change the items of a playlist (`cue 8 item 3 set volume -3`, also `move`, `delete` and
-  `insert item`), jump, also to the next mark, undo, select and find cues, open and close panels, and save or open
-  shows. `help` shows what there is help for.
-- A notice that goes away by itself shows a thin bar on its bottom edge for the time it has left, and stays while
-  the pointer is over it; once the pointer leaves, its time runs on from where it stood.
-- Load or start a cue at a time: the cue and everything it would have started play on from where they would be had
-  its GO been that long ago (fades, loops, follow cues and level changes included; MIDI and OSC cues on the way send
-  nothing). A loaded cue waits paused in the running cues until its next GO, and stopwatch cues on its way start
-  with that GO. A start also does to the cues already running what the cues on its way would have done (fading
-  them out, ducking, stopping, pausing). From "Load at a time…" in the cue list's menu, a key bound to it, or OSC
-  (`/cue/{no}/loadAt s`, `/cue/{no}/startAt s`).
-- OSC: `/go/{no}` moves the playhead to a cue and GOes in one step (QLab's `/go "no"` works too), `/playhead/nextscene`
-  and `/playhead/previousscene` move the playhead by scenes, `/playhead/running` puts it on the first cue that runs,
-  and `/cue/{no}/keep` and `/cue/{no}/cancelfollow` keep a fading cue playing or halt its follow cues.
-- OSC: `/fade/{s}` fades everything out, and `/cue/{no}/fade/{s}` one cue, over the seconds given instead of the
-  FADE ALL time or the cue's own fade-out. `/hardStop` (QLab's name) stops everything at once, as `/stop` does.
-- OSC: a message can address the selected cues, the cue at the playhead or all running cues (`/cue/selected/…`,
-  `/cue/playhead/…`, `/cue/running/…`), several cues by a pattern (`/cue/2*/stop`, also `?` and `[1-3]`), and a cue by
-  an ID that stays when it is renumbered (`/cue_id/{id}/…`; "Copy OSC ID" in the cue list's menu).
-- OSC: volume, pan, rate, transposition and position take steps (`/cue/{no}/volume/+ 3`, `…/- 3`, or `…/+/3` for a
-  button), and `/cue/{no}/preview` previews a cue.
-- OSC: more of QLab's addresses work: `/playbackPosition/…`, `togglePause`, `level` and `sliderLevel` (main level),
-  `/live` at the end, and `/workspace/{id}/` before an address.
-- OSC written as plain text (`/cue/12/volume -6`) can be received on a port of its own, for tools that send only text.
-  Set it in Settings › OSC; it is off by default.
-- OSC can be limited to certain senders with an IP whitelist: with "Take OSC only from certain IP addresses" in
-  Settings › OSC, messages from addresses not on your list (single ones or ranges such as `10.0.0.0/24`) are ignored.
-  It is off by default.
-- MSC: LOAD (playhead to a cue), STANDBY+ and - (playhead by a cue), SEQUENCE+ and - (by a scene) and RESET are
-  understood.
-- "Take back GO (oops)": fades out what the last GO started, its follow cues too, over the panic time and puts the
-  playhead back on its cue, so it can be fired again; pressed again during that fade, it stops at once. On a key, a
-  MIDI control or OSC (`/oops`).
-- "Reset show" in the app menu stops everything, puts the playhead on the first cue, resets the stopwatches and
-  undoes the changes since the show was last saved, as one step that Undo brings back. "Reset (stop, playhead to the
-  top)" does the same without touching the show's changes, on a key, a MIDI control or OSC (`/reset`;
-  `/reset/edits` also undoes the changes).
-- In edit mode, the volume, pan and rate keys on the selected cue change the cue itself, saved with the show, so you
-  can set a level by ear while it plays. Quick steps in a row are one undo step. In show mode they still change only
-  what is playing. On a playlist, pan and rate steps change the playing item's own pan or rate if it has one, so you
-  always hear what you change.
-- "Playhead to next scene", "Playhead to previous scene", "Playhead to running cue", "Keep cue" and "Halt follow
-  cues" can be put on a key or a MIDI control.
-- Soundboard buttons can take back a GO (oops), reset the show (stop, playhead to the top) and move the playhead to the
-  next or previous scene or to the running cue.
-- Start points for rehearsals: a soundboard button can load a cue of the list at a time, as "Load at a time" does,
-  either held paused until the next GO or playing from there at once. Choose "Load a cue at a time" as a button's action and set the cue and the time in the
-  inspector. It works from the web remote too.
-- Volume, pan and rate cues can change by a step: 3 dB louder, 10 % to the left, 5 % slower, two semitones up, always
-  from where each target is at that moment. Choose "Change level by a step" or "Change by a step" as the cue's action.
-  On a soundboard button such a cue makes a "louder" or "quieter" button that can be pressed again and again, also from
-  the web remote. In the command line: `cue 5 set action fade-by and volume by 3`.
-- A show with one of these new soundboard buttons, with a disarmed or flagged cue, or with a cue that changes by a step
-  needs this version of jQ Player to open.
-- Web remote: "GO from here" on a picked cue puts the playhead on it and GOes. A device's keys can also take back a GO,
-  reset, and move the playhead by scenes or to the running cue.
-- The cue list has a context menu in show mode too (right click, Menu key or Shift+F10), with "Show waveform …", "Load
-  at a time…" and "Copy OSC ID" for the cue under the pointer. Opening it moves neither the selection nor the playhead.
-
-- Cues can be disarmed: a disarmed cue stays in the list but is skipped. The playhead passes over it, a chain runs on
-  past it, and starting it directly does nothing. Disarm and arm cues from the cue's context menu, its inspector,
-  the D key or OSC (`/cue/{no}/armed 0` or `1`, `/cue/{no}/armed/toggle`). Only in edit mode. With several
-  cues, the D key and `toggle` disarm them if all are armed, otherwise they arm them all.
-- Cues can be flagged to come back to, with a note on why. Set the flag in the inspector, from the context menu or with
-  Ctrl+M, also in show mode (even a locked one); it shows in the cue list. Press Ctrl+M twice to write the note at once.
-- Ctrl+F in the cue list opens a search over numbers, titles, notes, script references and flag notes, also inside
-  groups. Typing shows the first match, Enter selects it and then the next ones, Shift+Enter goes back.
-- More shortcuts that can be changed in the settings: edit or show mode (Ctrl+E), full screen (F11, also in the layout
-  menu), jump to the cue's target (Ctrl+J, also in the context menu), and showing or hiding the inspector (Ctrl+I), the
-  running cues (Ctrl+L) and the soundboard (Ctrl+B). The other panels can be given a key too. Where you already use one
-  of these keys for another action, or D or Ctrl+M, it keeps that action. A cue's or button's hotkey on one of them no
+- Command line, as on light desks: type `cue 12 go`, `cue 1 thru 5 set volume -6` or `running fade over 3`. Open it with
+  Ctrl+K or from the layout menu.
+  - It shows what Enter would do, suggests what can come next (Tab accepts), offers corrections for a wrong line and
+    lists what was done. `help` explains the commands.
+  - `set` changes any setting of a cue in the show, `live` only how it plays now (`cue 1 live volume -6 over 3`). `and`
+    joins several changes; each line is one undo step.
+  - Cues can be given as ranges and lists (`cue 1 thru 5 + 8 - 3`) or as `selected`, `running` and `playhead`.
+  - It also inserts, deletes, moves, copies, groups and links cues, edits playlists, marks, vamps, targets and messages,
+    moves the playhead, finds cues, opens panels, and opens and saves shows.
+- "Take back GO (oops)" fades out what the last GO started, including its follow cues, and puts the playhead back on its
+  cue. Pressed again during the fade, it stops at once.
+- "Load at a time…" in the cue list's menu loads or starts a cue as if its GO had been that long ago, with fades, loops,
+  follow cues and level changes where they would be. MIDI and OSC cues on the way send nothing. A loaded cue waits
+  paused until its next GO. It can be given a key in the settings.
+- "Reset show" in the app menu stops everything, puts the playhead on the first cue, resets the stopwatches and undoes
+  all unsaved changes; Undo brings them back. "Reset (stop, playhead to the top)" leaves the show's changes alone.
+- Volume, pan and rate cues can change by a step from the target's current value, e.g. 3 dB louder or 5 % slower. On a
+  soundboard button this makes a "louder" or "quieter" button.
+- Cues can be disarmed in edit mode (context menu, inspector or D): they stay in the list but are skipped.
+- Cues can be flagged with a note, also in show mode (context menu, inspector or Ctrl+M; press it twice to write the note
+  at once).
+- Ctrl+F searches the cue list: numbers, titles, notes, script references and flag notes, also inside groups.
+- Groups can hold groups, up to three levels deep.
+- The cue list has a context menu in show mode too.
+- In edit mode, the volume, pan and rate keys change the selected cue itself, so you can set levels by ear while it
+  plays. In show mode they still change only what is playing.
+- More actions for keys and MIDI controls: take back GO, reset, playhead to the next or previous scene, the running
+  cue or the selected cue, "Keep cue" and "Halt follow cues". The shortcuts on the selected cue (preview,
+  pause, stop, fade, jumps, level steps …) can now be put on MIDI controls too.
+- More shortcuts, which can be changed in the settings: edit or show mode (Ctrl+E), full screen (F11), jump to the cue's
+  target (Ctrl+J), inspector (Ctrl+I), running cues (Ctrl+L) and soundboard (Ctrl+B). The other panels can be given a key
+  too. Shortcuts you already use on these keys, D or Ctrl+M are kept, but a cue's or button's hotkey on one of them no
   longer works, and the cue says so.
-- The playhead can be put on the selected cue with a key or a MIDI control, to be set in the settings. For a cue inside
-  a group it goes to the group.
-- New reserved keys: Ctrl+W closes the show (asking first in show mode, while cues run or with unsaved changes), Ctrl+D
-  duplicates, Ctrl+Right and Ctrl+Left open and close all groups, and Ctrl+, opens the settings. A shortcut
-  you had put on one of them is removed.
-- A panel that is switched off and on again comes back where it was and at its size, or in the window it was in.
-- In the waveform dialog, I and O set the start and the end to the playback or cursor position, and M sets a mark there.
-- The taskbar button blinks while jQ Player needs you but another program has the keyboard: for a few seconds when
-  the keys stop reaching it (with the warning for that on), and until you come back when a question waits for an answer
-  (such as whether to quit), an error came up or a device asks for web remote access. On Linux this depends on the
-  desktop; under Wayland it does not work.
+- New fixed keys: Ctrl+W closes the show, Ctrl+D duplicates, Ctrl+Right and Ctrl+Left open and close all groups, Ctrl+,
+  opens the settings.
+- In the waveform dialog, I and O set the start and end, and M sets a mark.
+- Soundboard buttons can take back a GO, reset the show, load or start a cue at a time, and move the playhead by scenes or
+  to the running cue.
+- Web remote: "GO from here" on a picked cue. A device's keys can also take back a GO, reset, and move the playhead by
+  scenes or to the running cue.
+- OSC:
+  - New actions: `/oops`, `/reset`, `/reset/edits`, `/go/{no}`, `/playhead/nextscene`, `/playhead/previousscene`,
+    `/playhead/running`, and for a cue `loadAt`, `startAt`, `armed`, `keep`, `cancelfollow` and `preview`.
+  - `/fade/{s}` and `/cue/{no}/fade/{s}` fade out over the given seconds.
+  - Volume, pan, rate, transposition and position take steps (`/cue/{no}/volume/+ 3`).
+  - Messages can address `selected`, `playhead` or `running` cues, several by a pattern (`/cue/2*/stop`), or one by an ID
+    that stays when it is renumbered (`/cue_id/{id}/…`; "Copy OSC ID" in the cue list's menu).
+  - More of QLab's addresses work, such as `/hardStop`, `/playbackPosition/…`, `togglePause` and `sliderLevel`.
+  - Settings › OSC can limit the senders to certain IP addresses and receive plain-text OSC on a port of its own. Both are
+    off by default.
+- MSC: LOAD, STANDBY+, STANDBY-, SEQUENCE+, SEQUENCE- and RESET are understood.
+- The taskbar button blinks while jQ Player needs you but another program has the keyboard (on Linux depending on the
+  desktop, not under Wayland).
 
 ### Changed
 
-- The "Go to" field always moves the playhead, whatever the selection mode. The selection goes along only with
-  "Selection follows playhead" and "Selection and playhead linked".
-- OSC: `/cue/{no}/go` now puts the playhead on the cue and GOes, as `/go/{no}` and QLab do; before, it started the cue
-  and left the playhead where it was. `/cue/{no}/start` still does that.
-- A device asking for web remote access is now shown as a neutral notice with a link that opens the web remote
-  settings, and it stays until you go there or dismiss it. Good news and plain information (a file or audio device
-  is back, a file changed on disk, a library installed, a preset saved) now appear as neutral notices, not warnings.
-- A GO (or hotkey, MIDI or OSC start) on a paused cue now resumes it, together with the cues its GO started, whatever
-  its second trigger. Before, the second trigger applied, and the default ("ignore") left the cue paused. While part
-  of the cue still plays, the second trigger applies as before.
-- Groups open in the cue list itself instead of a dialog: the arrow before a group's title shows its cues under it,
-  where they are edited like any other cue and dragged in and out. Right and Left open and close the selected group;
-  like Up and Down they are now reserved keys (shortcuts on them are removed).
-- Ctrl+Up and Ctrl+Down, which move the selection by scenes, are reserved keys now too: a shortcut put on them never
-  worked and is removed.
-- Groups can hold groups, up to three levels deep.
-- The group dialog of a soundboard button behaves more like the cue list: groups open in place, cues can be
-  multi-selected, dragged, copied and pasted, and have a context menu and the arrow keys. Its inspector no longer
-  follows the main one.
-- The shortcuts on the selected cue (preview, pause, stop, fade, restart, exit loop, next item, jumps and level
-  steps) can now be learned on a MIDI control too, not only on keys.
-- OSC commands that act on a running cue (stop, fade, pause, levels, position …) now also find cues inside groups.
-- Upper and lower case no longer matter in cue numbers for OSC, MSC and "Go to cue": `/cue/a1/stop` finds cue A1. If
-  two cues differ only in that, the one written exactly so is meant.
-- MSC GO with a cue number is refused as a whole by the GO lockout, so the playhead no longer moves on a refused GO.
-- The actions a soundboard button can do are listed in groups with headings (cue list, playhead, everything that
-  plays, soundboard). Opening a page is one action, "Open a page", whose page is chosen in the button's inspector.
-- The inspector of a soundboard button that starts a cue of the list or does an action has its colour and label on
-  top, as a cue's has, and what it starts or does below.
-- Fields say what they stand for when empty or 0: the GO lockout and the warning time show "off", the panic fade
-  "at once" and the end in the waveform dialog "end of file", instead of explaining it in the text beside them.
-  Fields no longer show examples or prompts while empty, which looked like a value.
-- Explanations beside fields, tooltips and many messages are shorter, and those that only repeated the field's name are
-  gone.
-- Holding a key down now keeps moving the playhead (by cues or scenes), turning soundboard pages, and undoing or redoing
-  steps, as it already did for the selection and the level steps. On the web remote it does so for the playhead.
-  Holding Delete in show mode now stops the selected cue only once.
-- Text fields show the focus ring only when reached with Tab, no longer when a shortcut or a dialog puts the cursor there.
-- The settings explain only what is particular to jQ Player, no longer general things such as what the buffer size does,
-  fixed IP addresses or firewalls.
-- "Keep device awake" in the settings is now "Keep audio output awake", and the memory for preloaded sounds says that it
-  is RAM.
-- The buffer size is given in samples instead of frames, also in the list it is chosen from.
+- OSC: `/cue/{no}/go` now puts the playhead on the cue and GOes, as in QLab. To start a cue without moving the playhead,
+  use `/cue/{no}/start`.
+- Starting a paused cue again (GO, hotkey, MIDI or OSC) now resumes it and the cues its GO started, whatever its second
+  trigger. Before, the default ("ignore") left it paused.
+- Groups open in the cue list itself instead of a dialog, and their cues are edited and dragged like any other. Right and
+  Left open and close the selected group. The group dialog of a soundboard button works the same way.
+- The "Go to" field always moves the playhead; the selection goes along only if it follows or is linked.
+- Shortcuts you had put on a key that is now fixed are removed: Right, Left, Ctrl+Up, Ctrl+Down and the new ones above.
+- Holding a key down also repeats moving the playhead, turning soundboard pages, undo and redo.
+- OSC commands for running cues also find cues inside groups, and upper and lower case no longer matter in cue numbers for
+  OSC, MSC and "Go to".
+- A panel switched off and on again comes back where it was and at its size.
+- Notices show how long they will stay, and wait while the pointer is over them. Plain information is no longer shown as a
+  warning, and a request for web remote access stays until you deal with it.
+- The actions of a soundboard button are listed in groups.
+- Shorter explanations in the settings, tooltips and messages. Empty fields say what they stand for, such as "off" or "end
+  of file".
+- The buffer size is given in samples instead of frames, and "Keep device awake" is now "Keep audio output awake".
 
 ### Fixed
 
-- The text under the title of Settings › MIDI sits as close to the title as in the other tabs.
-- Settings › OSC lists all OSC commands again; many newer ones were missing, and `/cue/active/…` was shown where
-  `/cue/running/…` is right. The note on MSC in Settings › MIDI names all commands that are understood.
-- Settings saved by a newer version no longer reset all settings to their defaults. A setting this version cannot
-  read keeps its default here, and a shortcut or MIDI binding it cannot read is left out. Both stay in the settings
-  file as they are until you change that setting, and settings this version does not know stay in the file too.
-- With "Selection follows playhead", the arrow keys, Home and End (and the mouse wheel, where it moves the selection)
-  move the selection and leave the playhead where it is. They move the playhead only with "Playhead follows selection"
-  and "Selection and playhead linked".
-- Holding Up or Down in the cue list while selection and playhead are linked now moves one cue per key repeat,
-  instead of stalling and then jumping several cues. What you do (a key, a click, MIDI, OSC, the web remote) shows
-  in the program and on remote devices at once instead of up to 50 ms later.
-- Number fields take only what makes a number: digits, a minus where the value can go below zero and a decimal
-  point or comma where it can have one. Letters are no longer typed and thrown away when the field is left. The
-  port of a network device and the channel count in the audio menu take only digits.
-- Time fields ("Load at a time", a soundboard button that loads a cue at a time, a countdown's start) take only what
-  makes a time: digits, colons and a decimal point or comma.
-- An empty number field that shows a value as its placeholder (such as a playlist item's pan or rate) now steps from
-  that value with the arrow keys or its arrows, not from 0. An empty end field ("file end"), of a sound cue or a
-  playlist item, steps from the file's length.
-- Start and end (of a sound cue, a playlist item and in the waveform editor) no longer take a time past the end of
-  the file: a longer one is set to the file's length.
-- Playlists: a pan or rate step (keys, MIDI or OSC `…/relative`) no longer overrides the next items' own pan and rate:
-  they start that many steps from their own values. A pan or rate cue, or a value sent by OSC, still sets the value
-  for the items to come.
+- Settings saved by a newer version no longer reset all settings to their defaults: only what this version cannot read is
+  left out, and it stays in the settings file.
+- What you do by key, click, MIDI, OSC or web remote shows at once instead of up to 50 ms later, and holding Up or Down
+  with linked selection and playhead no longer stalls and then jumps several cues.
+- With "Selection follows playhead", the arrow keys, Home, End and the mouse wheel no longer move the playhead.
+- An MSC GO refused by the GO lockout no longer moves the playhead.
+- A pan or rate step on a playlist no longer overrides the next items' own pan and rate.
+- Holding Delete in show mode stops only one cue.
+- Number and time fields take only valid characters, and empty ones step from the value they show instead of 0.
+- A start or end time past the end of the file is set to the file's length.
+- Follow arrows are drawn correctly while a scene marker is dragged.
+- The edge of an overlay stays visible at any opacity, and on Windows the red keyboard warning fits its corners.
 - Linux: an open dialog no longer darkens the desktop around the window.
-- An overlay now has an edge that stays visible at any opacity, so you can see where it ends over other windows.
-- Windows: the red edge that warns that keys don't reach the program now fits an overlay's square corners.
-- While a scene marker is dragged, follow arrows are drawn where it would go: across the marker between two chained
-  cues, and as a whole arrow between the cues it left, instead of staying on the marker or disappearing.
 
 ## 0.8.0 – 2026-12-15
 

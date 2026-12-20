@@ -58,6 +58,10 @@
   `crates/jq-app/licenses.json` (About dialog) and `THIRD_PARTY_LICENSES.md`; CI checks with `--check`. New
   dependencies must be GPLv3-compatible (no GPL-2.0-only, no proprietary or "non-commercial" licences).
 
+- **Patched crates:** `vendor/` holds copies of GPUI crates with our fixes (`[patch.crates-io]`). Mark a change there with
+  `jq-player patch`, describe it in `vendor/README.md` and record it with `node scripts/vendor-patches.mjs` (CI checks
+  with `--check`); the same script upgrades a crate.
+
 - **Version:** The source is `[workspace.package] version` in `Cargo.toml` (all crates inherit it).
   Never change it by hand, use `node scripts/version.mjs <x.y.z|patch|minor|major>`: it updates
   `remote/package.json`, `remote/package-lock.json` and `Cargo.lock` (`--check` verifies, CI
@@ -127,7 +131,7 @@
   built by `fonts/build.py` from pinned upstream releases); texts come from the UI catalogs (`t!` in `src/i18n.rs`,
   never a hard-coded text; a key must exist in the English catalog); the data it reads are the backend's own types,
   named for the UI in `model.rs`; panels are `panels::PanelId`, each a view on `panels::frame::PanelFrame`,
-  placed by the stored layout (`layout.rs`; `LocalSettings.layout`, only via `setLayout`); shared state is the
+  placed by the stored layout (`layout.rs`; `LocalSettings.layout`, only via `Request::SetLayout`); shared state is the
   `store::Store` entity, which views observe; GO and other actions are fire-and-forget (`Store::act`). One module
   per region, tests for its logic (GPUI's headless test platform checks structure, not text widths).
   UI building blocks: gpui-component's (`gpui_kit::component`: button, toggle, switch, tooltip, kbd, icon, menu,
@@ -146,6 +150,12 @@
   a cue with `cue_label`. Edits are `EditOp::Board` (an add command goes into a cell inside `BoardOp::Fill`); the open
   page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
   and `panels/inspector/board.rs` the fields of links, empty cells and pages.
+
+- **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
+  `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`).
+
+- **Default keys** (`crates/jq-core/src/keys.rs`): one added after a release goes into `added_default_keys` in a new round
+  (`KEYS_ROUND`), so machines with settings get it only where the key is free. The README lists them.
 
 - **Command line** (`crates/jq-core/src/command/`; the panel is jq-app's `panels/commands/`): a line is who, verb,
   property, value, options (`cue 1 thru 5 live volume by -3 and pan -10 over 2`; README, "Command line"). The commands are

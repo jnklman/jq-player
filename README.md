@@ -11,18 +11,23 @@ in English and German.
 - **GO, STOP ALL, FADE ALL, PAUSE ALL** from the transport bar, keyboard, MIDI or OSC. GO reacts
   immediately and never waits for the UI; a GO lockout drops a second GO that comes too soon.
 - **Panic (Esc):** fades everything out, a second Esc stops at once.
+- **Take back GO (oops)** fades out what the last GO started and puts the playhead back on its cue. **Reset show**
+  stops everything, goes back to the first cue and undoes the unsaved changes.
 - **Edit and show mode:** show mode locks editing and can itself be locked in the show.
 - **Playhead** with a next-cue display; selection and playhead separate or coupled.
 - **Flow:** pre-wait and a follow cue that starts the next cue at a chosen point (with the start,
   after a time, after the fade-in, before the fade-out or end, with the end or a time after it, on the vamp exit).
+- **Load at a time:** load or start a cue as if its GO had been some time ago, with its fades, loops and follow
+  cues where they would be.
 - **Soundboard:** pages of buttons that start sounds at once, beside the cue list, with hotkeys
-  and MIDI triggers of their own
+  and MIDI triggers of their own. A button can also start a cue of the list or do something else (GO, oops, load a
+  cue at a time, open a page …).
 - **Triggers per cue:** hotkey (optionally re-triggering on release, e.g. "play while held"),
   MIDI trigger, and a second-trigger action while the cue runs (pause, stop, fade out, restart,
   exit loop, next item).
 - **Other running cues** on start: leave alone, fade out (exclusive) or duck; set per show and per cue.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
-  selected cue, jumps, level/pan/rate steps).
+  selected cue, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps
   back, forward and to just before the end.
 - **Command line** panel (Ctrl+K) that plays cues and edits the show by typing, with suggestions and a preview
@@ -39,7 +44,9 @@ in English and German.
 ### Editing
 
 - Drag and drop, multi-selection, copy/cut/paste, duplicate, undo/redo, renumber; new cues get
-  fitting numbers. Scene markers structure the list.
+  fitting numbers. Scene markers structure the list; groups open in it and nest up to three levels deep.
+- **Disarm** cues to skip them, **flag** them with a note to come back to (also in show mode), and **find** them
+  by number, title, notes, script reference or flag note.
 - **Inspector** for one or several cues (common properties are edited together).
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
@@ -65,7 +72,7 @@ in English and German.
 |---|---|
 | **Sound** | One file: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
-| **Group** | Nested cues, all at once or one after another. |
+| **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. |
 | **Position** | Jump within running cues: to a time, by a time, or to a mark. |
@@ -79,7 +86,7 @@ in English and German.
 
 ### Audio
 
-- Linux: PipeWire, JACK, ALSA; Windows: WASAPI and optionally ASIO. Host, device, channel count
+- Linux: PipeWire (or PulseAudio where there is none), JACK, ALSA; Windows: WASAPI and optionally ASIO. Host, device, channel count
   and buffer size can be changed from the header; on Windows "Default device" follows the system
   default.
 - Files: WAV (also RF64/BW64 and Wave64 above 4 GB, and WAV holding MP3/MP2), AIFF, CAF, FLAC,
@@ -100,7 +107,7 @@ A show is a folder (`<name>.jqshow` plus `media/`) with relative paths and can b
 computer. Imported files are copied into the media folder (or linked). Missing files and changes
 on disk are detected; "Relink", "Save as" (copy or link media) and "Clean up media folder" help keep
 it tidy. Machine-specific settings (audio device, channel mapping, keys, MIDI/OSC, language) live
-in the app's config folder (`~/.config/de.jqplayer.app/`, `%APPDATA%\de.jqplayer.app\`), not in
+in the app's config folder (`~/.config/jq-player/`, `%APPDATA%\jq-player\`), not in
 the show.
 
 ### Command line
@@ -246,10 +253,11 @@ cues.
 
 - **Web remote** (Settings › Web remote, off by default): tablets, phones and other computers on
   the show network open `http://<address>:<port>/` in a browser (shown with a QR code) and see
-  the next cue, the running cues, the cue list, the notes and the stopwatches. Nothing to install,
+  the next cue, the running cues, the cue list, the notes and the stopwatches; devices that operate
+  also get the soundboard. Nothing to install,
   and nothing can be edited remotely.
   - A new device asks to join by name. On the jQ Player computer it is let in to **watch** or to
-    **operate** (GO, stops, playhead, stopping cues, stopwatches); the role can be changed or the
+    **operate** (GO, stops, playhead, stopping cues, stopwatches, soundboard); the role can be changed or the
     device removed at any time, also in a locked show mode.
   - The page says clearly when the connection is lost and freezes its controls. It has a lock
     against operating by accident, and takes the global keys of a connected keyboard (or keys
@@ -265,9 +273,9 @@ cues.
 
 ### Default keys
 
-Space GO · Esc panic · F FADE ALL · Pause toggle pause all · K pause selected cue · P preview ·
+Space GO · Esc panic (fixed) · F FADE ALL · Pause toggle pause all · K pause selected cue · P preview ·
 ↑/↓/Home/End selection (Ctrl+↑/↓ by scene) · Del delete (edit) / stop (show) ·
-Ctrl+F find cue · Ctrl+J jump to the cue's target · Ctrl+→/← expand/collapse all groups ·
+Ctrl+F find cue · Ctrl+G go to cue · Ctrl+K command line · Ctrl+J jump to the cue's target · Ctrl+→/← expand/collapse all groups ·
 Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E edit/show mode · F11 full screen ·
 Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
 Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
@@ -291,6 +299,7 @@ a mark.
 | `crates/jq-app` | The program (GPUI): runs the show thread in its own process and draws the windows; its self-update (`src/update`) and the installers' sources (`packaging/`). |
 | `xtask` | The packaging (`cargo xtask bundle`): installers, the portable program file, signed updater files. |
 | `remote/` | The web remote's page (Svelte 5), which the remote server serves to browsers on other devices. What it exchanges with the server is [remote/src/lib/api.ts](remote/src/lib/api.ts). |
+| `vendor/` | Patched copies of GPUI crates ([vendor/README.md](vendor/README.md)). |
 
 ## Building
 
@@ -305,7 +314,7 @@ libopus); for ASIO also the [ASIO SDK](https://www.steinberg.net/asiosdk) in `CP
 (`cargo build --release -p jq-app --features asio`).
 
 ```sh
-cargo test                     # Rust tests
+cargo test --workspace         # Rust tests
 cargo run -p jq-app -- <show file>   # the program
 cd remote && npm install
 npm run build                  # the web remote's page (served from remote/dist)
