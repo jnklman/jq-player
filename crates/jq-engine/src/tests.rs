@@ -3046,12 +3046,11 @@ fn a_jump_crossfades_before_around_or_after_the_split() {
 fn fades_are_clamped_to_half_a_piece_and_to_the_file() {
     let source = ramp_buffer(20);
     let fades_of = |pieces: &[Piece]| fades(&arranged(&source, pieces));
-    // Half the previous piece, the file's start before (2 frames), half this piece after.
-    assert_eq!(fades_of(&[Piece::file(0, 10), Piece::file(2, 10).with_fade(50, 50)]), [(0, 0), (2, 5)]);
-    // From the file's start after its end: nothing to read on either side.
-    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::file(0, 10).with_fade(50, 50)]), [(0, 0), (0, 0)]);
-    // Silence has no limit of material; the file's end does.
-    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::silence(10).with_fade(8, 8)]), [(0, 0), (5, 0)]);
+    // Half the previous piece before, half this piece after; the file's
+    // start and end don't shrink a fade (it reads silence there).
+    assert_eq!(fades_of(&[Piece::file(0, 10), Piece::file(2, 10).with_fade(50, 50)]), [(0, 0), (5, 5)]);
+    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::file(0, 10).with_fade(50, 50)]), [(0, 0), (5, 5)]);
+    assert_eq!(fades_of(&[Piece::file(10, 10), Piece::silence(10).with_fade(8, 8)]), [(0, 0), (5, 5)]);
     assert_eq!(fades_of(&[Piece::silence(4), Piece::file(5, 10).with_fade(8, 8)]), [(0, 0), (2, 5)]);
     // A level fade reads nothing extra.
     let level = Piece::file(10, 10).with_gain(0.5).with_fade(8, 8);
@@ -3128,6 +3127,50 @@ fn an_arrangement_plays_at_another_speed_and_pitch() {
         let f = frequency_of(&left[5000..(want as usize - 5000)]);
         assert!((f - 440.0 * pitch).abs() < 4.0 * pitch, "rate {rate}: {f} Hz");
     }
+}
+
+/// A crossfade at the file's start or end keeps its length: the side that
+/// lacks material reads silence there, so the outgoing piece fades out into
+/// it or the incoming one fades in from it, never a hard cut.
+#[test]
+fn a_join_at_the_files_edge_fades_against_silence() {
+    let source = ramp_buffer(20);
+    // The incoming piece starts at the file's start, the fade before the
+    // split: the outgoing one fades out, the incoming one reads silence.
+    let buffer = arranged(&source, &[Piece::file(10, 10), Piece::file(0, 10).with_fade(4, 0)]);
+    assert_eq!(fades(&buffer), [(0, 0), (4, 0)]);
+    let (mut ctl, mut mix) = setup(2);
+    ctl.play(VoiceParams::new(buffer.clone())).unwrap();
+    let left = left_milli(&mut mix, 20);
+    for (n, &got) in left.iter().enumerate() {
+        let want = match n {
+            ..6 => 10.0 + n as f32,
+            6..10 => (10 + n) as f32 * (1.0 - (n - 6) as f32 / 4.0),
+            _ => (n - 10) as f32,
+        };
+        assert!((got - want).abs() < 1e-3, "at {n}: {got} != {want}");
+    }
+    // The route reads nothing before the file's start.
+    let route = buffer.arrangement().unwrap().route().clone();
+    assert_eq!(route.file_ranges(0..20).collect::<Vec<_>>(), [10..20, 0..10]);
+
+    // The outgoing piece ends at the file's end, the fade after the split:
+    // it reads silence on, and the incoming one fades in.
+    let buffer = arranged(&source, &[Piece::file(10, 10), Piece::file(4, 10).with_fade(0, 4)]);
+    assert_eq!(fades(&buffer), [(0, 0), (0, 4)]);
+    let (mut ctl, mut mix) = setup(2);
+    ctl.play(VoiceParams::new(buffer.clone())).unwrap();
+    let left = left_milli(&mut mix, 20);
+    for (n, &got) in left.iter().enumerate() {
+        let want = match n {
+            ..10 => 10.0 + n as f32,
+            10..14 => (n - 6) as f32 * (n - 10) as f32 / 4.0,
+            _ => (n - 6) as f32,
+        };
+        assert!((got - want).abs() < 1e-3, "at {n}: {got} != {want}");
+    }
+    let route = buffer.arrangement().unwrap().route().clone();
+    assert_eq!(route.file_ranges(0..20).collect::<Vec<_>>(), [10..20, 4..14]);
 }
 
 /// Reads past the file or the arrangement are silence, never a panic of the

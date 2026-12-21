@@ -147,16 +147,19 @@ impl Slot {
 
 /// The legs of the file pieces among `slots`: each from where the fade
 /// into it begins reading (before its start) to where the fade out of it
-/// ends (past its end).
-fn route(slots: &[Slot]) -> Route {
+/// ends (past its end), but never before the start of the file (`file`
+/// frames long) or past its end, where the fade reads silence.
+fn route(slots: &[Slot], file: usize) -> Route {
     let legs = slots.iter().enumerate().filter_map(|(i, slot)| {
         let from = slot.piece.from?;
-        let before = slot.piece.before as usize;
+        let before = (slot.piece.before as usize).min(from);
+        let end = from.saturating_add(slot.piece.len);
         let after = slots.get(i + 1).map_or(0, |next| next.piece.after as usize);
+        let after = after.min(file.saturating_sub(end));
         Some(Leg {
             at: slot.at - before,
             end: slot.at.saturating_add(slot.piece.len).saturating_add(after),
-            file: from.saturating_sub(before),
+            file: from - before,
         })
     });
     Route::new(legs)
@@ -178,11 +181,12 @@ impl Arrangement {
     /// - the first piece has no fade, and a [`Join::Same`] none at all;
     /// - the part before the split is at most half the previous piece, the
     ///   part after at most half this one, so two fades never meet;
-    /// - a crossfade never reads before the file's start (shrinks `before`)
-    ///   or past its end (shrinks `after`); silence has no such limit;
+    /// - a crossfade keeps its length at the file's start or end: the side
+    ///   that would read before the start or past the end reads silence
+    ///   there (the incoming piece fades in from silence, the outgoing one
+    ///   out into it), so a join there never becomes a hard cut;
     /// - a gain that is not finite or below zero is silence.
     pub fn new(source: Arc<AudioBuffer>, pieces: &[Piece]) -> Self {
-        let file = source.frames();
         let mut slots: Vec<Slot> = Vec::with_capacity(pieces.len());
         let mut at = 0usize;
         for p in pieces.iter().filter(|p| p.len > 0) {
@@ -196,16 +200,8 @@ impl Arrangement {
                     Fade::None
                 }
                 Some((prev, kind)) => {
-                    let mut before = (piece.before as usize).min(prev.len / 2);
-                    let mut after = (piece.after as usize).min(piece.len / 2);
-                    if kind == Join::Jump {
-                        if let Some(from) = piece.from {
-                            before = before.min(from);
-                        }
-                        if let Some(from) = prev.from {
-                            after = after.min(file.saturating_sub(from.saturating_add(prev.len)));
-                        }
-                    }
+                    let before = (piece.before as usize).min(prev.len / 2);
+                    let after = (piece.after as usize).min(piece.len / 2);
                     (piece.before, piece.after) = (before as u32, after as u32);
                     match kind {
                         _ if before + after == 0 => Fade::None,
@@ -220,7 +216,7 @@ impl Arrangement {
             slots.push(Slot { at, piece, fade });
             at = at.saturating_add(piece.len);
         }
-        let route = Arc::new(route(&slots));
+        let route = Arc::new(route(&slots, source.frames()));
         Self { source, slots: slots.into_boxed_slice(), frames: at, route }
     }
 
