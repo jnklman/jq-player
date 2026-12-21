@@ -15,7 +15,7 @@ use jq_core::keys::ControlAction;
 use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
-use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, StopwatchAction};
+use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction};
 
 use crate::channel::Backend;
 use crate::error::{AppError, Error};
@@ -151,8 +151,12 @@ pub enum Request {
     EditInRun(Box<EditOp>, u64, Reply),
     /// A cue still being edited; running cues follow it (no reply).
     LiveCue(Box<Cue>),
-    /// Preview of a cue's file from a position to an end (seconds, default: the file's end; no reply).
+    /// Preview of a sound cue from a position to an end (seconds in cue time, default: the cue's end; no reply).
     PreviewAt(CueId, f64, Option<f64>),
+    /// Like [`Request::PreviewAt`], but plays a draft of the sound cue (as the waveform dialog has it before "Done":
+    /// its parts, start, end, level, …) in place of the show's; the times count in the draft's cue time (no
+    /// reply; see [`jq_core::Runner::preview_draft`]).
+    PreviewDraft(CueId, Box<SoundCue>, f64, Option<f64>),
     SetKeepAwake(bool, Reply),
     SetShowMode(bool, Reply),
     Rename(String, Reply),
@@ -391,6 +395,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::EditInRun(..)
             | Request::LiveCue(_)
             | Request::PreviewAt(..)
+            | Request::PreviewDraft(..)
             | Request::Midi(_)
             | Request::Osc(_)
             | Request::OscOnSelected(..)
@@ -529,6 +534,11 @@ fn handle<S: EventSink>(
         Request::PreviewAt(cue, at, until) => {
             if let Some(s) = session.as_mut() {
                 s.runner.preview_at(cue, at, until);
+            }
+        }
+        Request::PreviewDraft(cue, draft, at, until) => {
+            if let Some(s) = session.as_mut() {
+                s.runner.preview_draft(cue, *draft, at, until);
             }
         }
         Request::SetKeepAwake(enabled, reply) => {

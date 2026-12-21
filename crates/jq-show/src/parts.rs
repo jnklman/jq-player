@@ -268,6 +268,19 @@ impl SoundCue {
         if self.has_parts() { self.parts.iter().map(|s| s.len(file_secs)).sum() } else { file_secs }
     }
 
+    /// The level of its loudest part, dB; 0 without parts (or with
+    /// silence only). Playback counts it into the show's maximum level: the
+    /// cue plays at its level plus this one, each part this much below
+    /// its own level.
+    pub fn loudest_part_db(&self) -> f64 {
+        self.parts
+            .iter()
+            .filter(|s| !s.is_silence() && !s.is_empty())
+            .map(Part::gain_db)
+            .reduce(f64::max)
+            .unwrap_or(0.0)
+    }
+
     /// Where cue time `t` lies in the parts; `None` without parts or
     /// outside them (the cue's end belongs to its last pass).
     pub fn locate(&self, t: f64, file_secs: f64) -> Option<Place> {

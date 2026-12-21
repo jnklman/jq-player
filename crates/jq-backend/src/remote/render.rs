@@ -272,7 +272,8 @@ impl Previews {
     /// most `PACE` times real time. Reads the disk: call it off the async
     /// runtime.
     pub fn start(&self, client: &str, sound: PreviewSound, paced: bool) -> Result<Arc<Render>, Error> {
-        let buffer = Arc::new(jq_media::load(&sound.path, RATE).map_err(|e| e.detail())?);
+        // With parts, the cue's arrangement of the file (all below in cue frames).
+        let buffer = sound.buffer(Arc::new(jq_media::load(&sound.path, RATE).map_err(|e| e.detail())?));
         let part = part(&sound, buffer.frames());
         let reports = self.reports_of(client);
         let render =
@@ -448,7 +449,7 @@ pub(crate) mod tests {
     use super::*;
 
     fn sound(path: std::path::PathBuf, rate: f32) -> PreviewSound {
-        PreviewSound { path, start: 0.0, end: None, gain: 1.0, pan: 0.0, rate, pitch: rate }
+        PreviewSound { path, arranged: None, start: 0.0, end: None, gain: 1.0, pan: 0.0, rate, pitch: rate }
     }
 
     /// A WAV file of `secs` seconds in `dir`: a ramp on the left channel.

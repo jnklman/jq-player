@@ -168,7 +168,7 @@ pub fn vamp_spans(cue: &Cue, info: Option<&CueInfo>) -> Vec<Span> {
     if sound.vamps.is_empty() {
         return Vec::new();
     }
-    let Some(end) = sound.end.or_else(|| info.and_then(|info| info.file_duration)) else {
+    let Some(end) = sound.end.or_else(|| info.and_then(|info| info.cue_length)) else {
         return Vec::new();
     };
     if end <= sound.start {

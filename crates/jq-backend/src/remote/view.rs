@@ -120,6 +120,8 @@ struct Settings<'a> {
 
 #[derive(Serialize)]
 struct CueInfo {
+    /// The length of a sound cue's time line (its parts end to end, else
+    /// its file), which its start, end and vamps count in.
     file_duration: Option<f64>,
     duration: Option<f64>,
     missing: bool,
@@ -336,7 +338,7 @@ impl<'a> Settings<'a> {
 impl CueInfo {
     fn of(info: &session::CueInfo) -> Self {
         Self {
-            file_duration: info.file_duration,
+            file_duration: info.cue_length.or(info.file_duration),
             duration: info.duration,
             missing: info.missing,
             probing: info.probing,

@@ -2,7 +2,7 @@
 //! Keyboard, MIDI, OSC and buttons all end up as an [`Action`].
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ use crate::midi::{self, MidiSink};
 use crate::notice::{CueName, FadingIgnores, LoadRefusal, Notice};
 use crate::order::{Order, step_file};
 use crate::osc::{self, OscOut};
+use crate::parts;
 use crate::preload::{self, Length, PreloadState, Standby};
 use crate::settings::LocalSettings;
 use crate::watch::Stamps;
@@ -53,7 +54,7 @@ const POSITION_SLACK: f64 = 0.1;
 const READ_LATE: f64 = 0.04;
 /// Longest time a show value is taken as (about 115 days): anything longer
 /// is a typo, and must neither panic nor overflow `Instant`.
-const MAX_SECS: f64 = 1e7;
+pub(crate) const MAX_SECS: f64 = 1e7;
 /// Go-to cues that start their target, one inside the other, before a
 /// chain counts as an endless loop and is broken off.
 const GOTO_DEPTH: u32 = 16;
@@ -547,18 +548,23 @@ pub struct PreviewState {
     /// `false` while the file is still being loaded.
     pub playing: bool,
     pub elapsed: f64,
-    /// 0…1 within start–end (from the position played from to the file's
+    /// 0…1 within start–end (from the position played from to the cue's
     /// end for [`Runner::preview_at`]).
     pub progress: f32,
     /// What `progress` grows by per second; 0 while the file loads.
     pub progress_per_sec: f32,
-    /// Seconds in the file.
+    /// Seconds in cue time (the file's time without parts; the draft's
+    /// for [`Runner::preview_draft`]).
     pub position: f64,
 }
 
 struct Preview {
     cue: CueId,
+    /// Plays this version of the cue instead of the show's ([`Runner::preview_draft`]).
+    draft: Option<Box<SoundCue>>,
     path: PathBuf,
+    /// The frames of the file it reads first (see [`Runner::sound_places`]), held loaded and waited for.
+    places: Vec<usize>,
     /// Set once the buffer is loaded and the voice started.
     voice: Option<VoiceId>,
     /// Plays from here to `until` or the file's end ([`Runner::preview_at`])
@@ -828,8 +834,12 @@ struct Active {
     /// What was ended where it was and not moved since; the engine tells the
     /// values ([`Event::Frozen`]).
     frozen: Vec<Held>,
-    /// Normalization offset of the file played.
+    /// Normalization offset of the file played (with the loudest part's
+    /// level, see [`normalize_of`]).
     normalize_db: f64,
+    /// The loudest part's level when the voice started: its arrangement
+    /// keeps it until the cue starts again, also through live edits.
+    part_db: f64,
     /// Level the voice was started with (see [`Runner::level_db`]); live
     /// edits become a trim relative to it.
     base_db: f64,
@@ -1304,7 +1314,7 @@ impl Runner {
             // Volume, normalization offset and pan of sound and playlist
             // cues (an item's: with its own gain and pan).
             let (volume_db, normalize_db, pan) = match self.show.cue(a.cue).map(|c| &c.kind) {
-                Some(CueKind::Sound(s)) => (s.volume_db, s.normalize_db.unwrap_or(0.0), s.pan),
+                Some(CueKind::Sound(s)) => (s.volume_db, s.normalize_db.unwrap_or(0.0) + a.part_db, s.pan),
                 Some(CueKind::Playlist(p)) => {
                     let (offset_db, pan) = item_offset_pan(p, item_file(a));
                     (p.volume_db, offset_db, pan)
@@ -1455,14 +1465,19 @@ impl Runner {
     }
 
     /// True if the playhead cue's file is decoded and GO starts without disk access.
-    /// A streamed file counts once the chunk at the start position is loaded.
+    /// A streamed file counts once the chunks at the start position are loaded (with parts, at every place of the
+    /// file its first seconds read).
     pub fn is_armed(&self, id: CueId) -> bool {
-        let ready = |file: &str, start: f64| {
+        let ready = |file: &str, start: f64, sound: Option<&SoundCue>| {
             let path = jq_show::paths::resolve(&self.media_dir, file);
-            self.cache.buffer(&path).is_some_and(|b| b.is_ready_at(self.frame_at(start)))
+            let start = self.frame_at(start);
+            self.cache.buffer(&path).is_some_and(|b| match sound {
+                Some(s) => self.sound_places(s, &path, start).into_iter().all(|f| b.is_ready_at(f)),
+                None => b.is_ready_at(start),
+            })
         };
         match self.show.cue(id).map(|c| &c.kind) {
-            Some(CueKind::Sound(s)) => s.is_placeholder() || ready(&s.file, s.start),
+            Some(CueKind::Sound(s)) => s.is_placeholder() || ready(&s.file, s.start, Some(s)),
             Some(CueKind::Playlist(p)) => {
                 // Shuffled: the file the order drawn for its next start begins with.
                 let order = self.drawn.get(&id).filter(|order| order.fits(p));
@@ -1471,7 +1486,7 @@ impl Runner {
                 }
                 step_file(order, 0, p.items.len())
                     .and_then(|file| p.items.get(file))
-                    .is_none_or(|item| ready(&item.file, item.overrides.start))
+                    .is_none_or(|item| ready(&item.file, item.overrides.start, None))
             }
             Some(CueKind::Group(g)) => g.cues.iter().all(|c| self.is_armed(c.id)),
             _ => true,
@@ -1482,15 +1497,30 @@ impl Runner {
         (secs.max(0.0) * self.engine.config().sample_rate as f64).round() as usize
     }
 
+    /// The frames of file `path` that sound cue `s` reads first when it starts at cue frame `start` (see
+    /// [`parts::file_places`]): `start` itself without parts.
+    fn sound_places(&self, s: &SoundCue, path: &Path, start: usize) -> Vec<usize> {
+        let frames = self.cache.buffer(path).map(|b| b.frames()).or_else(|| self.cache.frames(path));
+        parts::file_places(s, start, frames, self.engine.config().sample_rate as f64)
+    }
+
+    /// Like [`Runner::sound_places`] for cue `id` (another kind of cue reads its file at `start`).
+    fn cue_places(&self, id: CueId, path: &Path, start: usize) -> Vec<usize> {
+        match self.show.cue(id).map(|c| &c.kind) {
+            Some(CueKind::Sound(s)) => self.sound_places(s, path, start),
+            _ => vec![start],
+        }
+    }
+
     /// Streamed files keep loaded where the next cues start in them (and
     /// where position cues to come jump to); a file no longer wanted there
     /// (still playing, say) lets those parts go.
     fn hint_streams(&self) {
-        let preview = self.preview.as_ref().map(|p| (p.path.as_path(), p.start_frame));
+        let preview = self.preview.as_ref().map(|p| (p.path.as_path(), &p.places));
         for (path, buffer) in self.cache.buffers() {
             let Some(stream) = buffer.stream() else { continue };
             let mut hints = self.starts.get(path).cloned().unwrap_or_default();
-            hints.extend(preview.filter(|(p, _)| *p == path).map(|(_, start)| start));
+            hints.extend(preview.filter(|(p, _)| *p == path).into_iter().flat_map(|(_, places)| places));
             if stream.hints() != hints {
                 stream.set_hints(hints);
             }
@@ -1630,7 +1660,7 @@ impl Runner {
                 let same = self.preview.as_ref().is_some_and(|p| p.cue == id && p.from.is_none());
                 self.stop_preview();
                 if !same {
-                    self.start_preview(id, None, None);
+                    self.start_preview(id, None, None, None);
                 }
             }
             Action::StopPreview => self.stop_preview(),
@@ -1822,9 +1852,10 @@ impl Runner {
     fn hand_over(&mut self, virtual_engine: VirtualEngine, mut played: Aside, start: bool) {
         let mut voices = HashMap::new();
         for h in virtual_engine.hand_over() {
-            let Ok((buffer, _)) = self.cache.get_now(&h.file) else { continue };
+            let Ok((file, _)) = self.cache.get_now(&h.file) else { continue };
             let mut p = h.params;
-            p.buffer = buffer;
+            // The file in place of its stand-in, arranged the same way.
+            p.buffer = parts::rearranged(&p.buffer, file);
             p.paused |= !start;
             p.wait_frames = self.engine.frames(START_WAIT) as usize;
             let loading = !ready_at(&p.buffer, p.start);
@@ -3546,7 +3577,7 @@ impl Runner {
 
     /// Plays a sound cue (or playlist item) as part of GO `go`, at `volume`
     /// and with `speed_set` (a rate cue's, for the next playlist item)
-    /// instead of its own if given, from `from` (seconds in the file, within
+    /// instead of its own if given, from `from` (seconds in cue time, within
     /// start–end) instead of its start; the engine reports when `near_end`
     /// seconds (real time) are left.
     #[allow(clippy::too_many_arguments)]
@@ -3566,8 +3597,10 @@ impl Runner {
         if self.importing.contains(&path) {
             return Err(Detail::RunnerStillCopying);
         }
-        let (buffer, loaded_now) =
+        let (file, loaded_now) =
             self.cache.get_now(&path).map_err(|e| Detail::RunnerFileNotLoadable { error: Box::new(e) })?;
+        // With parts the voice plays the file arranged: all below in cue frames.
+        let buffer = parts::cue_buffer(s, file);
         // Cues started directly cannot all be armed (no trigger to tell by,
         // or no memory left), so for them this is only reported along with disk underruns.
         if loaded_now && (!self.is_direct_go(go) || self.settings.underrun_warning) {
@@ -3592,7 +3625,7 @@ impl Runner {
         p.end = Some(end);
         p.loops = loops.into();
         p.marks = marks.into();
-        let normalize_db = s.normalize_db.unwrap_or(0.0);
+        let normalize_db = normalize_of(s);
         let base_db = self.level_db(s.volume_db, normalize_db);
         p.gain = db_to_gain(volume.map_or(base_db, |v| self.level_db(v, normalize_db)) as f32);
         p.fade_in_frames = self.engine.frames(secs(s.fade_in));
@@ -3671,6 +3704,7 @@ impl Runner {
             fade_left: None,
             frozen: Vec::new(),
             normalize_db,
+            part_db: s.loudest_part_db(),
             base_db,
             trim_db: 0.0,
             pan: s.pan,
@@ -4515,28 +4549,56 @@ impl Runner {
         bad.map_or(Ok(()), Err)
     }
 
-    /// Plays a sound cue's file on the preview output from `at` seconds to
-    /// `until` (default: the file's end), at the cue's level, to find
+    /// Plays a sound cue on the preview output from `at` seconds (cue time)
+    /// to `until` (default: the cue's end), at the cue's level, to find
     /// positions in it (waveform editor). A preview of the same cue already
     /// playing this way to the same end moves there instead. Never touches
     /// the show.
     pub fn preview_at(&mut self, id: CueId, at: f64, until: Option<f64>) {
+        self.preview_from(id, None, at, until);
+    }
+
+    /// Like [`Runner::preview_at`], but plays `draft` (the cue as an editor
+    /// has it before applying it: its parts, start, end, level, …) in
+    /// place of the show's version of sound cue `id`; `at` and `until` count
+    /// in the draft's cue time.
+    pub fn preview_draft(&mut self, id: CueId, draft: SoundCue, at: f64, until: Option<f64>) {
+        self.preview_from(id, Some(Box::new(draft)), at, until);
+    }
+
+    fn preview_from(&mut self, id: CueId, draft: Option<Box<SoundCue>>, at: f64, until: Option<f64>) {
         let frame = self.frame_at(at);
         let until = until.map(|secs| self.frame_at(secs));
-        if let Some(p) = self.preview.as_mut().filter(|p| p.cue == id && p.from.is_some() && p.until == until)
-            && let Some(voice) = p.voice
-            && self.cache.buffer(&p.path).is_some_and(|b| ready_at(b, frame))
+        if let Some(p) = self.preview.as_ref().filter(|p| {
+            p.cue == id && p.from.is_some() && p.until == until && p.draft == draft && p.voice.is_some()
+        }) && let Some(sound) = self.previewed(p.cue, p.draft.as_deref())
+            && let Some(buffer) = self.cache.buffer(&p.path)
+            && self.sound_places(sound, &p.path, frame).into_iter().all(|f| ready_at(buffer, f))
         {
-            (p.from, p.start_frame, p.frame) = (Some(frame), frame, frame);
+            let voice = p.voice;
+            if let Some(p) = self.preview.as_mut() {
+                (p.from, p.start_frame, p.frame) = (Some(frame), frame, frame);
+            }
             let crossfade = self.engine.frames(JUMP_CROSSFADE);
             let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
-            if let Err(e) = engine.seek(voice, frame, crossfade) {
+            if let Some(voice) = voice
+                && let Err(e) = engine.seek(voice, frame, crossfade)
+            {
                 self.notices.push(Notice::PreviewFailed { error: e.detail() });
             }
             return;
         }
         self.stop_preview();
-        self.start_preview(id, Some(frame), until);
+        self.start_preview(id, draft, Some(frame), until);
+    }
+
+    /// The sound cue a preview of cue `id` plays: `draft`, or the show's.
+    fn previewed<'a>(&'a self, id: CueId, draft: Option<&'a SoundCue>) -> Option<&'a SoundCue> {
+        match (draft, self.show.cue(id).map(|c| &c.kind)) {
+            (Some(draft), _) => Some(draft),
+            (None, Some(CueKind::Sound(s))) => Some(s),
+            _ => None,
+        }
     }
 
     /// How sound cue `id` is heard in a preview (see [`PreviewSound`]);
@@ -4545,26 +4607,37 @@ impl Runner {
         let Some(CueKind::Sound(s)) = self.show.cue(id).map(|c| &c.kind) else {
             return Err(NoPreview::NotSound);
         };
+        self.sound_preview(s)
+    }
+
+    fn sound_preview(&self, s: &SoundCue) -> Result<PreviewSound, NoPreview> {
         if s.is_placeholder() {
             return Err(NoPreview::Placeholder);
         }
         let (rate, pitch) = s.speed.factors();
         Ok(PreviewSound {
             path: jq_show::paths::resolve(&self.media_dir, &s.file),
+            arranged: s.has_parts().then(|| Arc::new(s.clone())),
             start: s.start,
             end: s.end,
-            gain: db_to_gain(self.level_db(s.volume_db, s.normalize_db.unwrap_or(0.0)) as f32),
+            gain: db_to_gain(self.level_db(s.volume_db, normalize_of(s)) as f32),
             pan: s.pan.clamp(-1.0, 1.0) as f32,
             rate: rate as f32,
             pitch: pitch as f32,
         })
     }
 
-    /// Queues a sound cue for preview (from frame `from` to `until` or the
-    /// file's end, or else its start–end); it starts once its file is loaded,
-    /// so the show thread never waits for the disk.
-    fn start_preview(&mut self, id: CueId, from: Option<usize>, until: Option<usize>) {
-        let Some(CueKind::Sound(s)) = self.show.cue(id).map(|c| &c.kind) else { return };
+    /// Queues a sound cue (or `draft` of it) for preview (from cue frame
+    /// `from` to `until` or the cue's end, or else its start–end); it starts
+    /// once its file is loaded, so the show thread never waits for the disk.
+    fn start_preview(
+        &mut self,
+        id: CueId,
+        draft: Option<Box<SoundCue>>,
+        from: Option<usize>,
+        until: Option<usize>,
+    ) {
+        let Some(s) = self.previewed(id, draft.as_deref()) else { return };
         if s.is_placeholder() {
             self.notices.push(Notice::PreviewPlaceholder);
             return;
@@ -4575,12 +4648,15 @@ impl Runner {
         }
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
         let start = from.unwrap_or_else(|| self.frame_at(s.start));
+        let places = self.sound_places(s, &path, start);
         if self.cache.buffer(&path).is_none() {
             self.cache.request(&path, Hold::Whole, 0);
         }
         self.preview = Some(Preview {
             cue: id,
+            draft,
             path,
+            places,
             voice: None,
             from,
             until,
@@ -4602,18 +4678,22 @@ impl Runner {
             self.preview = None;
             return;
         }
-        // A streamed file also needs the part played first, or it would
+        // A streamed file also needs the parts played first, or it would
         // start with silence.
-        if !self.cache.buffer(&p.path).is_some_and(|b| ready_at(b, p.start_frame)) {
+        if !self.cache.buffer(&p.path).is_some_and(|b| p.places.iter().all(|&f| ready_at(b, f))) {
             return;
         }
-        let (Ok(sound), Ok((buffer, _))) = (self.preview_sound(p.cue), self.cache.get_now(&p.path.clone()))
-        else {
+        let sound = match p.draft.as_deref() {
+            Some(draft) => self.sound_preview(draft),
+            None => self.preview_sound(p.cue),
+        };
+        let (Ok(sound), Ok((file, _))) = (sound, self.cache.get_now(&p.path.clone())) else {
             self.preview = None;
             return;
         };
+        let buffer = sound.buffer(file);
         let rate = self.engine.config().sample_rate as f64;
-        let frames = |secs: f64| (secs.max(0.0) * rate).round() as usize;
+        let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
         let start = p.start_frame.min(buffer.frames());
         let end = match p.from {
             Some(_) => p.until.map_or(buffer.frames(), |until| until.min(buffer.frames())).max(start),
@@ -4804,13 +4884,13 @@ impl Runner {
             let count = show.cue(id).map_or(0, |c| c.media_files().len());
             let mut out = Vec::new();
             for step in from..from + count {
-                let Some(item) =
+                let Some((path, places)) =
                     step_file(orders.get(&id), step, count).and_then(|index| self.file_of(id, index))
                 else {
                     break;
                 };
-                let failed = cache.error(&item.0).is_some();
-                out.push(item);
+                let failed = cache.error(&path).is_some();
+                out.extend(places.into_iter().map(|place| (path.clone(), place)));
                 if !failed {
                     break;
                 }
@@ -4856,7 +4936,8 @@ impl Runner {
                 if let Some(Some(target)) = position_target(&self.show, a, c.to, rate)
                     && let Some((path, _)) = self.file_of(a.cue, 0)
                 {
-                    wanted.push((path, target));
+                    let places = self.cue_places(a.cue, &path, target);
+                    wanted.extend(places.into_iter().map(|place| (path.clone(), place)));
                 }
             }
         }
@@ -4917,20 +4998,24 @@ impl Runner {
         self.hint_streams();
     }
 
-    /// File `index` of a cue (a sound cue has one, a playlist several), with the frame it starts at.
-    fn file_of(&self, id: CueId, index: usize) -> Option<(PathBuf, usize)> {
+    /// File `index` of a cue (a sound cue has one, a playlist several), with the frames it starts reading at (more
+    /// than one where a sound cue's parts jump within its first seconds).
+    fn file_of(&self, id: CueId, index: usize) -> Option<(PathBuf, Vec<usize>)> {
         let cue = self.show.cue(id)?;
         let files = cue.media_files();
         let path =
             files.get(index % files.len().max(1)).map(|f| jq_show::paths::resolve(&self.media_dir, f))?;
-        let start = match &cue.kind {
-            CueKind::Sound(s) => s.start,
-            CueKind::Playlist(p) => {
-                p.items.get(index % p.items.len().max(1)).map_or(0.0, |i| i.overrides.start)
-            }
-            _ => 0.0,
-        };
-        Some((path, self.frame_at(start)))
+        let places =
+            match &cue.kind {
+                CueKind::Sound(s) => self.sound_places(s, &path, self.frame_at(s.start)),
+                CueKind::Playlist(p) => {
+                    vec![self.frame_at(
+                        p.items.get(index % p.items.len().max(1)).map_or(0.0, |i| i.overrides.start),
+                    )]
+                }
+                _ => vec![0],
+            };
+        Some((path, places))
     }
 
     /// The cues that can be started at any time, whatever the playhead, each with what it starts in turn. The first are
@@ -4992,7 +5077,9 @@ impl Runner {
                 && !s.is_placeholder()
             {
                 let path = jq_show::paths::resolve(media_dir, &s.file);
-                wanted.push((path, (from.max(s.start).clamp(0.0, MAX_SECS) * rate).round() as usize));
+                let start = (from.max(s.start).clamp(0.0, MAX_SECS) * rate).round() as usize;
+                let places = self.sound_places(s, &path, start);
+                wanted.extend(places.into_iter().map(|place| (path.clone(), place)));
                 cues.extend(started.into_iter().skip(1));
             } else {
                 cues.extend(started);
@@ -5019,9 +5106,9 @@ impl Runner {
                         },
                     };
                     let first = step_file(order, 0, p.items.len());
-                    files.extend(first.and_then(|index| self.file_of(id, index)));
+                    files.extend(each_place(first.and_then(|index| self.file_of(id, index))));
                 }
-                _ => files.extend(self.file_of(id, 0)),
+                _ => files.extend(each_place(self.file_of(id, 0))),
             }
         }
         files
@@ -5061,7 +5148,9 @@ pub enum NoPreview {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewSound {
     pub path: PathBuf,
-    /// Part of the file in seconds; `end` `None` = to its end.
+    /// The cue, if it has parts: they arrange the file ([`PreviewSound::buffer`]).
+    pub arranged: Option<Arc<SoundCue>>,
+    /// Part of the cue in seconds, cue time; `end` `None` = to its end.
     pub start: f64,
     pub end: Option<f64>,
     /// Linear gain.
@@ -5073,6 +5162,14 @@ pub struct PreviewSound {
 }
 
 impl PreviewSound {
+    /// What the preview plays of `file`: the file, or the cue's arrangement of it.
+    pub fn buffer(&self, file: Arc<AudioBuffer>) -> Arc<AudioBuffer> {
+        match &self.arranged {
+            Some(s) => parts::cue_buffer(s, file),
+            None => file,
+        }
+    }
+
     /// The voice playing frames `start`–`end` of `buffer` into the stereo
     /// pair at `output_channel`, blending out over `end_blend_frames`.
     pub fn voice(
@@ -5091,6 +5188,18 @@ impl PreviewSound {
         (params.rate, params.pitch) = (self.rate, self.pitch);
         params
     }
+}
+
+/// A file with the places it is read at, as one entry per place.
+fn each_place(file: Option<(PathBuf, Vec<usize>)>) -> impl Iterator<Item = (PathBuf, usize)> {
+    file.into_iter().flat_map(|(path, places)| places.into_iter().map(move |place| (path.clone(), place)))
+}
+
+/// The offset a sound cue plays at above its volume: its normalization,
+/// plus its loudest part's level (its parts play that much below their
+/// own, see [`parts::pieces`]), so the show's maximum counts that part.
+fn normalize_of(s: &SoundCue) -> f64 {
+    s.normalize_db.unwrap_or(0.0) + s.loudest_part_db()
 }
 
 /// Seconds a position reported at `at` is carried on to be right at `now`

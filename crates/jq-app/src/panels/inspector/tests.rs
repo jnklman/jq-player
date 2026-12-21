@@ -661,6 +661,7 @@ fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
     let id = cue.id;
     let info = CueInfo {
         file_duration: Some(30.0),
+        cue_length: Some(30.0),
         missing: true,
         timing: vec![jq_show::TimingIssue::EndPastFile],
         ..CueInfo::default()
