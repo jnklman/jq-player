@@ -9,9 +9,14 @@
 //! The reader follows positions only while a voice holds a slot; otherwise
 //! nothing it must load can change without the control thread saying so
 //! ([`StreamData::wait_for_change`]), so an idle stream costs nothing.
+//!
+//! A voice on an arrangement of the file reports *cue* frames; the control
+//! thread gives its slot a [`Route`] (the arrangement's pieces as file
+//! ranges in cue order), along which the reader looks ahead.
 
 use std::ops::Range;
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -31,6 +36,8 @@ type Chunk = Vec<f32>;
 pub struct StreamData {
     /// Total frames; an estimate from the file header until the reader finds the end.
     frames: AtomicUsize,
+    /// Frames per chunk as a power of two ([`CHUNK_FRAMES`] but in tests).
+    chunk_shift: u32,
     chunks: Box<[AtomicPtr<Chunk>]>,
     /// Positions of the voices playing this buffer, by slot.
     positions: [AtomicUsize; POSITION_SLOTS],
@@ -40,6 +47,9 @@ pub struct StreamData {
     /// Frame ranges that must stay loaded (loop and vamp regions), by slot.
     /// Only the control and reader threads touch this.
     pins: Mutex<[Vec<Range<usize>>; POSITION_SLOTS]>,
+    /// The route of a slot whose voice plays an arrangement (its positions
+    /// are then cue frames). Only the control and reader threads touch this.
+    routes: Mutex<[Option<Arc<Route>>; POSITION_SLOTS]>,
     /// Frames to keep ready while nothing plays there (the start points of
     /// the cues that may come next), so GO starts at once.
     /// Only the control and reader threads touch this.
@@ -56,14 +66,23 @@ pub struct StreamData {
 
 impl StreamData {
     pub fn new(frames: usize) -> Self {
+        Self::with_chunk_frames(frames, CHUNK_FRAMES)
+    }
+
+    /// A stream in chunks of `chunk_frames` (rounded up to a power of two),
+    /// so tests can run short files over many chunks.
+    pub fn with_chunk_frames(frames: usize, chunk_frames: usize) -> Self {
+        let chunk_shift = chunk_frames.max(1).next_power_of_two().trailing_zeros();
         // Room for header estimates that are a little short.
-        let count = frames.div_ceil(CHUNK_FRAMES) + 2;
+        let count = (frames >> chunk_shift) + 3;
         Self {
             frames: AtomicUsize::new(frames),
+            chunk_shift,
             chunks: (0..count).map(|_| AtomicPtr::new(ptr::null_mut())).collect(),
             positions: std::array::from_fn(|_| AtomicUsize::new(NO_POSITION)),
             owners: std::array::from_fn(|_| AtomicU64::new(0)),
             pins: Mutex::new(std::array::from_fn(|_| Vec::new())),
+            routes: Mutex::new(std::array::from_fn(|_| None)),
             hints: Mutex::new(vec![0]),
             underruns: AtomicU64::new(0),
             stop: AtomicBool::new(false),
@@ -78,24 +97,41 @@ impl StreamData {
 
     /// Called by the reader when it reaches the real end of the file.
     pub fn set_frames(&self, frames: usize) {
-        self.frames.store(frames.min(self.chunks.len() * CHUNK_FRAMES), Ordering::Relaxed);
+        self.frames.store(frames.min(self.chunks.len() << self.chunk_shift), Ordering::Relaxed);
     }
 
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }
 
+    /// Frames per chunk.
+    pub fn chunk_frames(&self) -> usize {
+        1 << self.chunk_shift
+    }
+
+    /// The chunk that holds `frame`.
+    #[inline]
+    pub fn chunk_of(&self, frame: usize) -> usize {
+        frame >> self.chunk_shift
+    }
+
+    /// True if the chunk that holds `frame` is loaded.
+    #[inline]
+    pub fn is_ready_at(&self, frame: usize) -> bool {
+        self.is_loaded(self.chunk_of(frame))
+    }
+
     /// Audio thread: the (left, right) pair of `frame`, or silence if its
     /// chunk is not loaded (counted as an underrun).
     #[inline]
     pub fn frame(&self, frame: usize) -> (f32, f32) {
-        let Some(slot) = self.chunks.get(frame / CHUNK_FRAMES) else { return (0.0, 0.0) };
+        let Some(slot) = self.chunks.get(self.chunk_of(frame)) else { return (0.0, 0.0) };
         let chunk = slot.load(Ordering::Acquire);
         // SAFETY: a non-null pointer came from `Box::into_raw` in `store` and
         // is freed only `GRACE` after it was swapped out (see `evict`).
         match unsafe { chunk.as_ref() } {
             Some(c) => {
-                let i = (frame % CHUNK_FRAMES) * 2;
+                let i = (frame & (self.chunk_frames() - 1)) * 2;
                 match (c.get(i), c.get(i + 1)) {
                     (Some(&l), Some(&r)) => (l, r),
                     _ => (0.0, 0.0),
@@ -140,10 +176,11 @@ impl StreamData {
     }
 
     /// Control thread: frees the slot of voice `owner` along with its
-    /// position and pins.
+    /// position, pins and route.
     pub fn release_slot(&self, owner: u64) {
         let Some(slot) = self.owners.iter().position(|o| o.load(Ordering::Acquire) == owner) else { return };
         self.set_pins(slot, Vec::new());
+        self.set_route(slot, None);
         self.report_position(slot, NO_POSITION);
         self.owners[slot].store(0, Ordering::Release);
         self.notify();
@@ -173,7 +210,34 @@ impl StreamData {
             .filter(|&p| p != NO_POSITION)
     }
 
-    /// Control thread: frame ranges the voice in `slot` loops through.
+    /// Where the voices holding a slot play, each with its route if it has
+    /// one (then the position is a cue frame). Reader thread (allocates).
+    pub fn followed(&self) -> Vec<(usize, Option<Arc<Route>>)> {
+        let routes = self.routes.lock().map(|r| r.clone()).unwrap_or_else(|_| std::array::from_fn(|_| None));
+        let owned = self.owners.iter().map(|o| o.load(Ordering::Acquire) != 0);
+        owned
+            .zip(&self.positions)
+            .zip(routes)
+            .filter(|((owned, _), _)| *owned)
+            .map(|((_, p), route)| (p.load(Ordering::Relaxed), route))
+            .filter(|(p, _)| *p != NO_POSITION)
+            .collect()
+    }
+
+    /// Control thread: the route the voice in `slot` plays the file along
+    /// (`None`: it plays the file itself, reporting file frames). Set it
+    /// before the first position.
+    pub fn set_route(&self, slot: usize, route: Option<Arc<Route>>) {
+        if let Ok(mut routes) = self.routes.lock()
+            && let Some(r) = routes.get_mut(slot)
+        {
+            *r = route;
+        }
+        self.notify();
+    }
+
+    /// Control thread: frame ranges the voice in `slot` loops through, in
+    /// the file (a voice on a route has its loops translated through it).
     pub fn set_pins(&self, slot: usize, ranges: Vec<Range<usize>>) {
         if let Ok(mut pins) = self.pins.lock()
             && let Some(p) = pins.get_mut(slot)
@@ -264,5 +328,112 @@ impl Drop for Retired {
     fn drop(&mut self) {
         // SAFETY: the pointer came from `Box::into_raw` and is owned only here.
         drop(unsafe { Box::from_raw(self.0) });
+    }
+}
+
+/// A stretch of a [`Route`]: cue frames `at..end` read the file from `file`
+/// on (cue frame `at` is file frame `file`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leg {
+    pub at: usize,
+    pub end: usize,
+    pub file: usize,
+}
+
+impl Leg {
+    /// The file frames this leg reads of the cue frames `cue`, if any.
+    fn file_range(&self, cue: &Range<usize>) -> Option<Range<usize>> {
+        let (from, to) = (cue.start.max(self.at), cue.end.min(self.end));
+        (from < to).then(|| self.file.saturating_add(from - self.at)..self.file.saturating_add(to - self.at))
+    }
+}
+
+/// Where in the file a voice on an arrangement reads, by cue frame: the
+/// arrangement's pieces of the file (silence has none), each widened by the
+/// frames the fades at its two ends read before and past it. Legs overlap in
+/// cue time where a crossfade reads both sides. Built on the control thread
+/// (`Arrangement::route`), read by the stream's reader to load ahead along
+/// it and to translate loop regions into the file.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Route {
+    /// In cue order: starts and ends both ascending.
+    legs: Box<[Leg]>,
+}
+
+impl Route {
+    /// `legs` in cue order, both their starts and their ends ascending (as
+    /// an arrangement's are: a fade never reaches past half a piece); empty
+    /// ones are dropped.
+    pub fn new(legs: impl IntoIterator<Item = Leg>) -> Self {
+        let legs: Box<[Leg]> = legs.into_iter().filter(|l| l.at < l.end).collect();
+        debug_assert!(legs.windows(2).all(|w| w[0].at <= w[1].at && w[0].end <= w[1].end), "{legs:?}");
+        Self { legs }
+    }
+
+    pub fn legs(&self) -> &[Leg] {
+        &self.legs
+    }
+
+    /// The file ranges that the cue frames `cue` read, in cue order (at a
+    /// crossfade, both sides).
+    pub fn file_ranges(&self, cue: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+        let first = self.legs.partition_point(|l| l.end <= cue.start);
+        self.legs[first..].iter().take_while(move |l| l.at < cue.end).filter_map(move |l| l.file_range(&cue))
+    }
+
+    /// The file frame that cue frame `n` reads (the earlier side in a
+    /// crossfade); `None` in silence or past the end.
+    pub fn file_at(&self, n: usize) -> Option<usize> {
+        self.file_ranges(n..n.saturating_add(1)).next().map(|r| r.start)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn route() -> Route {
+        // Cue 0..100 reads file 1000..1100 (and on to 1110 for the fade);
+        // cue 90..200 reads file 490..600 (from 10 before its start);
+        // silence at cue 200..300; cue 300..400 reads file 1000..1100 again.
+        Route::new([
+            Leg { at: 0, end: 110, file: 1000 },
+            Leg { at: 90, end: 200, file: 490 },
+            Leg { at: 300, end: 400, file: 1000 },
+        ])
+    }
+
+    #[test]
+    fn a_route_maps_cue_frames_to_the_file_in_cue_order() {
+        let r = route();
+        assert_eq!(r.file_ranges(0..50).collect::<Vec<_>>(), vec![(1000..1050)]);
+        assert_eq!(
+            r.file_ranges(80..120).collect::<Vec<_>>(),
+            [1080..1110, 490..520],
+            "both sides of the fade"
+        );
+        assert_eq!(
+            r.file_ranges(150..350).collect::<Vec<_>>(),
+            [550..600, 1000..1050],
+            "silence reads nothing"
+        );
+        assert_eq!(r.file_ranges(400..500).count(), 0, "past the end");
+        assert_eq!(r.file_ranges(0..0).count(), 0);
+        assert_eq!(
+            [r.file_at(5), r.file_at(95), r.file_at(150), r.file_at(250)],
+            [Some(1005), Some(1095), Some(550), None]
+        );
+        assert_eq!(Route::new([Leg { at: 5, end: 5, file: 0 }]).legs().len(), 0, "empty legs dropped");
+    }
+
+    #[test]
+    fn a_short_chunk_size_is_a_power_of_two() {
+        let data = StreamData::with_chunk_frames(10_000, 1000);
+        assert_eq!(data.chunk_frames(), 1024);
+        assert_eq!((data.chunk_of(1023), data.chunk_of(1024)), (0, 1));
+        assert!(data.chunk_count() >= 10);
+        data.store(1, (0..2048).map(|i| i as f32).collect());
+        assert_eq!(data.frame(1025), (2.0, 3.0));
+        assert!(data.is_ready_at(1024) && !data.is_ready_at(1023));
     }
 }

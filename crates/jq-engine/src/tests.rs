@@ -3201,3 +3201,39 @@ fn an_arrangement_never_allocates_on_the_audio_thread() {
         });
     assert_eq!(total, 0);
 }
+
+/// A voice on an arrangement of a stream holds a slot in it: it reports cue
+/// frames, gives the reader the arrangement's route and pins its loops where
+/// they read the file; all of it goes with the voice.
+#[test]
+fn an_arrangement_of_a_stream_leads_its_reader() {
+    let chunk = stream::CHUNK_FRAMES;
+    let (source, data) = stream_buffer(4, &[0, 1, 2, 3]);
+    let buffer = arranged(&source, &[Piece::file(2 * chunk, 1000), Piece::file(100, 1000)]);
+    assert!(Arc::ptr_eq(buffer.stream().unwrap(), &data));
+    let route = buffer.arrangement().unwrap().route().clone();
+    assert_eq!(route.legs().len(), 2);
+
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(buffer.clone());
+    p.start = 200;
+    // Cue 500..1500 across the join; pinned with the margin (500 frames) up
+    // to cue 2000, the end of the arrangement.
+    p.loops = [LoopRegion { start: 500, end: 1500, repeats: Some(1), delay: 0 }].into();
+    ctl.play(p).unwrap();
+    assert_eq!(data.pins(), vec![2 * chunk + 500..2 * chunk + 1000, 100..1100], "loop pinned in the file");
+    let followed = data.followed();
+    assert_eq!(followed.len(), 1);
+    assert_eq!(followed[0].0, 200, "the start, in cue frames");
+    assert!(followed[0].1.as_ref().is_some_and(|r| Arc::ptr_eq(r, &route)), "with the route");
+
+    played_frames(&mut mix, 1000);
+    assert_eq!(data.positions().collect::<Vec<_>>(), [1200], "cue frames, past the join");
+    assert_eq!(data.underruns(), 0);
+    played_frames(&mut mix, 3000);
+    assert_eq!(finished(&mut ctl).len(), 1);
+    assert!(data.pins().is_empty() && data.followed().is_empty(), "released with the voice");
+    let slot = data.claim_slot(99).unwrap();
+    data.report_position(slot, 0);
+    assert!(data.followed()[0].1.is_none(), "the route went with the slot");
+}

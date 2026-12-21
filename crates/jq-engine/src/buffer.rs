@@ -53,13 +53,15 @@ impl AudioBuffer {
         Self { sample_rate: source.sample_rate, data: Data::Arranged(Arrangement::new(source, pieces)) }
     }
 
-    /// The stream a reader fills; `None` in memory and for an arrangement
-    /// (even of a stream: until its reader follows the arrangement, a voice
-    /// on it neither holds a position slot nor pins its loops).
+    /// The stream a reader fills: this buffer's own, or for an arrangement
+    /// that of its source (a voice on it then holds a position slot there,
+    /// reports cue frames and gives the slot the arrangement's route);
+    /// `None` in memory.
     pub fn stream(&self) -> Option<&Arc<StreamData>> {
         match &self.data {
             Data::Stream(s) => Some(s),
-            Data::Memory(_) | Data::Arranged(_) => None,
+            Data::Arranged(a) => a.source().stream(),
+            Data::Memory(_) => None,
         }
     }
 
@@ -110,12 +112,15 @@ impl AudioBuffer {
         }
     }
 
-    /// Lets a stream's reader follow the voice in `slot`; no-op in memory
-    /// and for an arrangement (which has no slots, see [`Self::stream`]).
+    /// Lets a stream's reader follow the voice in `slot` (an arrangement
+    /// reports the cue frame to its source's stream, whose reader follows
+    /// the slot's route); no-op in memory.
     #[inline]
     pub fn report_position(&self, slot: usize, frame: usize) {
-        if let Data::Stream(s) = &self.data {
-            s.report_position(slot, frame);
+        match &self.data {
+            Data::Stream(s) => s.report_position(slot, frame),
+            Data::Arranged(a) => a.source().report_position(slot, frame),
+            Data::Memory(_) => {}
         }
     }
 
@@ -123,7 +128,7 @@ impl AudioBuffer {
     pub fn is_ready_at(&self, frame: usize) -> bool {
         match &self.data {
             Data::Memory(_) => true,
-            Data::Stream(s) => s.is_loaded(frame / crate::stream::CHUNK_FRAMES),
+            Data::Stream(s) => s.is_ready_at(frame),
             Data::Arranged(a) => a.is_ready_at(frame),
         }
     }

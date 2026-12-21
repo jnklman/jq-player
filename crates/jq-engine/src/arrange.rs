@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use crate::AudioBuffer;
+use crate::stream::{Leg, Route};
 
 /// Below this gain a level fade treats a piece as silent (−120 dB), so the
 /// fade stays even in dB instead of running from minus infinity.
@@ -144,12 +145,30 @@ impl Slot {
     }
 }
 
+/// The legs of the file pieces among `slots`: each from where the fade
+/// into it begins reading (before its start) to where the fade out of it
+/// ends (past its end).
+fn route(slots: &[Slot]) -> Route {
+    let legs = slots.iter().enumerate().filter_map(|(i, slot)| {
+        let from = slot.piece.from?;
+        let before = slot.piece.before as usize;
+        let after = slots.get(i + 1).map_or(0, |next| next.piece.after as usize);
+        Some(Leg {
+            at: slot.at - before,
+            end: slot.at.saturating_add(slot.piece.len).saturating_add(after),
+            file: from.saturating_sub(before),
+        })
+    });
+    Route::new(legs)
+}
+
 /// A file played as a sequence of [`Piece`]s; the data of an arranged
 /// [`AudioBuffer`].
 pub struct Arrangement {
     source: Arc<AudioBuffer>,
     slots: Box<[Slot]>,
     frames: usize,
+    route: Arc<Route>,
 }
 
 impl Arrangement {
@@ -201,7 +220,14 @@ impl Arrangement {
             slots.push(Slot { at, piece, fade });
             at = at.saturating_add(piece.len);
         }
-        Self { source, slots: slots.into_boxed_slice(), frames: at }
+        let route = Arc::new(route(&slots));
+        Self { source, slots: slots.into_boxed_slice(), frames: at, route }
+    }
+
+    /// Where in the file each cue frame reads, for a stream's reader to load
+    /// ahead along (see [`crate::stream::StreamData::set_route`]).
+    pub fn route(&self) -> &Arc<Route> {
+        &self.route
     }
 
     /// The file this arrangement plays.
