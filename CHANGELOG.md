@@ -14,6 +14,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Fixed
 
+- A long MP3 file could click once, about 1.4 s in, when its beginning had to be read from disk again while it was
+  open.
 - The progress bar of a running cue lines up with the volume and pan bars under it, also on the web remote.
 
 ## 0.9.1 – 2026-12-20
