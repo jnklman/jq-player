@@ -1,12 +1,14 @@
 //! Previews for remote devices: a sound cue rendered offline by the app's
 //! own engine, as the host's preview plays it ([`PreviewSound`]: part,
-//! level, balance, speed and pitch), into a 16-bit stereo WAV the device's
+//! parts, level, balance, speed and pitch), into a 16-bit stereo WAV the device's
 //! browser plays with a plain `<audio>` element.
 //!
-//! The length is known before the first sample (the part of the file at
-//! the cue's rate), so the WAV is served while it is rendered; a request
+//! The length is known before the first sample (the part of the cue, in
+//! cue time, at the cue's rate), so the WAV is served while it is rendered; a request
 //! for a part not rendered yet waits for it; the device hears how far it got
-//! ([`Report`]). Rendering runs on a thread of its own, one preview at a
+//! ([`Report`]). A cue with parts plays its file arranged by them
+//! ([`PreviewSound::buffer`]): everything here counts in cue frames, and a
+//! streamed file's reader follows the arrangement. Rendering runs on a thread of its own, one preview at a
 //! time, as fast as it goes while no cue runs and else at most `PACE`
 //! times faster than real time, and reads the file itself: the show's
 //! buffers, its streams and its audio thread are never touched. A rendering
@@ -212,7 +214,7 @@ struct Job {
     render: Arc<Render>,
     sound: PreviewSound,
     buffer: Arc<AudioBuffer>,
-    /// Frames of the file.
+    /// Frames of the cue (with parts, of its arrangement of the file).
     part: Range<usize>,
     /// At most [`PACE`] times real time (cues run).
     paced: bool,
@@ -340,8 +342,8 @@ fn spawn_worker() -> Sender<Job> {
     jobs
 }
 
-/// Frames of the file the preview plays: the cue's part, cut at
-/// [`MAX_SECS`] of output.
+/// Frames of the cue (of `frames`) the preview plays: its start–end, cut
+/// at [`MAX_SECS`] of output.
 fn part(sound: &PreviewSound, frames: usize) -> Range<usize> {
     let at = |secs: f64| ((secs.max(0.0) * RATE as f64).round() as usize).min(frames);
     let start = at(sound.start);
@@ -350,7 +352,7 @@ fn part(sound: &PreviewSound, frames: usize) -> Range<usize> {
     start..end.min(start.saturating_add(longest))
 }
 
-/// Output frames of `part` played at `rate` file frames per output frame.
+/// Output frames of `part` played at `rate` cue frames per output frame.
 fn output_frames(part: &Range<usize>, rate: f32) -> usize {
     (part.len() as f64 / rate.max(0.01) as f64).ceil() as usize
 }
@@ -382,7 +384,8 @@ fn render(job: &Job) -> Result<(), Error> {
         let out = &mut block[..n * 2];
         out.fill(0.0);
         if !finished {
-            // The file frames this block reads, loaded first (a streamed file).
+            // The cue frames this block reads, loaded first (a streamed file;
+            // an arrangement waits for the places of the file they read).
             let last = part.end.saturating_sub(1);
             let ahead = part.start + (((done + n) as f64 + READ_AHEAD * RATE as f64) * rate).ceil() as usize;
             wait_loaded(render, buffer, (part.start + (done as f64 * rate) as usize).min(last))?;
@@ -575,6 +578,133 @@ pub(crate) mod tests {
             reading.join().unwrap();
             let missed = data.underruns();
             assert_eq!(missed, 0, "frames played before they were loaded, rate {rate}, pitch {pitch}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The left channel of a rendered WAV.
+    fn left(wav: &[u8]) -> Vec<i16> {
+        wav[HEADER..].chunks(FRAME_BYTES).map(|f| i16::from_le_bytes([f[0], f[1]])).collect()
+    }
+
+    /// With parts the preview plays the cue's arrangement: its length is
+    /// the cue's, each part reads its place in the file, a silence is silent.
+    #[test]
+    fn a_cue_with_parts_is_rendered_as_arranged() {
+        use jq_show::{Part, SoundCue};
+
+        let dir = std::env::temp_dir().join(format!("jq-render-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_wav(&dir, 0.5);
+        let previews = Previews::new(dir.join("previews"));
+        let mut cue = SoundCue::new("ramp.wav");
+        cue.parts = vec![Part::file(0.1, 0.2), Part::silence(0.05), Part::file(0.3, 0.35).times(2)];
+        let arranged = PreviewSound { arranged: Some(Arc::new(cue)), ..sound(path, 1.0) };
+        let render = previews.start("tablet", arranged, false).unwrap();
+        let at = |secs: f64| (secs * RATE as f64).round() as usize;
+        // 0.1 + 0.05 + 2 × 0.05 s, not the file's 0.5 s.
+        assert_eq!(render.len, HEADER + at(0.25) * FRAME_BYTES);
+        let out = left(&wait_done(&render));
+
+        let file = |i: usize| f64::from(((i % 1000) as i16 - 500) * 20);
+        // Each pass (cue frames heard, where it starts in the cue, where in
+        // the file), away from the crossfades before each join (5 ms) and the
+        // end blend.
+        let passes = [
+            (at(0.0)..at(0.094), at(0.0), at(0.1)),
+            (at(0.151)..at(0.194), at(0.15), at(0.3)),
+            (at(0.201)..at(0.23), at(0.2), at(0.3)),
+        ];
+        for (heard, start, from) in passes {
+            for n in heard {
+                let want = file(from + n - start);
+                assert!((f64::from(out[n]) - want).abs() < 2.0, "cue frame {n}: {} for {want}", out[n]);
+            }
+        }
+        assert!(out[at(0.101)..at(0.144)].iter().all(|&s| s == 0), "the silence");
+        drop(render);
+        previews.clear();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A long file of `format` in `dir`, streamed when loaded: a WAV ramp,
+    /// or a fixture of jq-media's (a compressed format whose decoder needs
+    /// preroll after a seek) over and over.
+    fn long_file(dir: &Path, format: &str) -> PathBuf {
+        if format == "wav" {
+            return write_wav(dir, 40.0);
+        }
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../jq-media/tests/fixtures/formats");
+        let one = std::fs::read(fixtures.join(format)).unwrap();
+        let path = dir.join(format!("long-{format}"));
+        // Half a second or less each: at least 40 s.
+        std::fs::write(&path, one.repeat(160)).unwrap();
+        path
+    }
+
+    /// Parts scattered over a long, streamed file, backwards and forwards,
+    /// are rendered without a frame played before it was loaded, for
+    /// uncompressed and compressed files alike: the render thread waits for
+    /// the places of the file the arrangement reads, and the reader follows
+    /// its route.
+    #[test]
+    fn parts_of_a_streamed_file_are_rendered_without_gaps() {
+        use jq_show::{Part, SoundCue};
+
+        let dir = std::env::temp_dir().join(format!("jq-render-stream-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cue = SoundCue::new("long");
+        cue.parts = vec![
+            Part::file(35.0, 36.0),
+            Part::file(2.0, 3.0),
+            Part::file(20.0, 20.5).times(2),
+            Part::silence(0.5),
+            Part::file(38.0, 39.0),
+            Part::file(12.0, 13.0),
+        ];
+        let cue = Arc::new(cue);
+        for format in ["wav", "vbr.mp3", "adts.aac"] {
+            let path = long_file(&dir, format);
+            let file = Arc::new(jq_media::load(&path, RATE).unwrap());
+            assert!(file.stream().is_some(), "{format} is streamed");
+            assert!(file.frames() > 39 * RATE as usize, "{format}: {} s", file.frames() / RATE as usize);
+            for (rate, pitch) in [(1.0, 1.0), (1.3, 1.0)] {
+                let sound = PreviewSound { arranged: Some(cue.clone()), pitch, ..sound(path.clone(), rate) };
+                let buffer = sound.buffer(file.clone());
+                let part = part(&sound, buffer.frames());
+                assert_eq!(part.len(), 5 * RATE as usize + RATE as usize / 2, "{format}: the cue's length");
+                let output = Arc::new(
+                    Render::new("tablet", output_frames(&part, rate), &dir, Reports::default()).unwrap(),
+                );
+                let before = file.stream().unwrap().underruns();
+                let job = Job { render: output.clone(), sound, buffer, part, paced: false };
+                render(&job).unwrap();
+                let missed = file.stream().unwrap().underruns() - before;
+                assert_eq!(
+                    missed, 0,
+                    "{format}, rate {rate}, pitch {pitch}: frames played before they were loaded"
+                );
+                let out = left(&std::fs::read(&output.path).unwrap());
+                let loud = |secs: std::ops::Range<f64>| {
+                    let at = |s: f64| ((s / f64::from(rate)) * RATE as f64) as usize;
+                    out[at(secs.start)..at(secs.end)].iter().filter(|s| s.abs() > 1000).count()
+                };
+                // Every part plays (the middle of each), the silence does not.
+                for part in [0.2..0.8, 1.2..1.8, 2.1..2.4, 2.6..2.9, 3.7..4.3, 4.7..5.3] {
+                    assert!(loud(part.clone()) > 1000, "{format}, rate {rate}: part at {part:?} plays");
+                }
+                assert!(loud(3.1..3.4) == 0, "{format}, rate {rate}: the silence");
+                if (format, rate) == ("wav", 1.0) {
+                    // The second part reads its own place in the file (the ramp of `write_wav`).
+                    let at = |secs: f64| (secs * RATE as f64) as usize;
+                    for (n, &sample) in out.iter().enumerate().take(at(1.9)).skip(at(1.1)) {
+                        let i = at(2.0) + n - at(1.0);
+                        assert_eq!(i32::from(sample), ((i % 1000) as i32 - 500) * 20, "cue frame {n}");
+                    }
+                }
+            }
+            drop(file);
+            let _ = std::fs::remove_file(path);
         }
         let _ = std::fs::remove_dir_all(dir);
     }

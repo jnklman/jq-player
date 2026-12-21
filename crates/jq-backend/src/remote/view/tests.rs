@@ -16,7 +16,9 @@ fn cues() -> Vec<jq_show::Cue> {
     let kinds = json!([
         { "type": "sound", "file": "secret/rain.wav", "output": "main", "normalize_db": 1.0, "start": 1.0, "end": 9.0,
           "loop": "forever", "loop_delay": 1.0, "vamps": [{ "start": 2.0, "end": 3.0 }], "marks": [4.0],
-          "rate": 80.0, "transpose": 2.0, "preserve_pitch": false },
+          "rate": 80.0, "transpose": 2.0, "preserve_pitch": false,
+          "parts": [{ "from": 0.0, "to": 4.0, "times": 2, "gain_db": -3.0, "fade": 1.0, "fade_before": 0.5 },
+                       { "silence": 1.0 }] },
         { "type": "playlist", "items": [{ "file": "secret/a.wav", "normalize_db": 1.0 }, { "file": "secret/b.wav" }] },
         { "type": "group", "cues": [] },
         { "type": "wait", "duration": 2.0 },
@@ -294,6 +296,17 @@ fn a_cue_that_cannot_play_as_set_carries_a_warning() {
     ] {
         assert!(warning(info.clone()), "{info:?}");
     }
+}
+
+/// A sound cue with parts: its length is theirs, which its start, end
+/// and vamps count in; the file's own and the parts stay with the program.
+#[test]
+fn a_cue_with_parts_is_as_long_as_they_are() {
+    let info =
+        session::CueInfo { file_duration: Some(30.0), cue_length: Some(9.0), ..session::CueInfo::default() };
+    assert_eq!(CueInfo::of(&info).file_duration, Some(9.0));
+    let without = session::CueInfo { file_duration: Some(30.0), ..session::CueInfo::default() };
+    assert_eq!(CueInfo::of(&without).file_duration, Some(30.0));
 }
 
 #[test]
