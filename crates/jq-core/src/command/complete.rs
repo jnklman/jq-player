@@ -8,6 +8,7 @@ use super::grammar::{FORMS, Form, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
 use super::setting::{Field, Given, Kind, Setting, Verb, names, now};
+use super::value::parts_typed;
 use super::{Expect, Problem, Scene, parse, unavailable};
 use crate::keys::ControlAction;
 
@@ -348,6 +349,9 @@ impl Completion {
             (Kind::Texts, Some(Given::Texts(now))) if begun.text.is_empty() => {
                 let all: Vec<String> = now.iter().map(|text| quoted(text)).collect();
                 self.add(all.join(" + "), Meaning::Current);
+            }
+            (Kind::Parts, Some(Given::Parts(now))) if begun.text.is_empty() => {
+                self.add(parts_typed(&now), Meaning::Current);
             }
             _ => {}
         }

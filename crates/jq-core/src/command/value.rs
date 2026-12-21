@@ -1,8 +1,13 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
+use jq_show::Material;
+
 use super::parse::{Read, Reader, Typed, Want};
 use super::setting::{Field, Given, ITEM_GAINS, Kind, Leap, Setting, Verb, midi_trigger};
 use super::{Expect, MAX_SECS, Problem, switched};
+
+/// How often a part can play at most, as typed.
+pub(super) const MAX_TIMES: u32 = 999;
 
 /// The words for a pan.
 const PANS: &[(&str, f64)] = &[("left", -100.0), ("center", 0.0), ("right", 100.0)];
@@ -233,6 +238,7 @@ impl Reader<'_> {
             },
             Kind::Times => self.several(|reader| reader.time(false, Expect::Value(field))).map(Given::Times),
             Kind::Ranges => self.several(|reader| reader.range(field)).map(Given::Ranges),
+            Kind::Parts => self.several(|reader| reader.one_part(field)).map(Given::Parts),
             Kind::Targets => self.targets(field),
             Kind::Jump => self.jump(true).map(Given::Jump),
             Kind::Follow => self.follow(field),
@@ -294,6 +300,50 @@ impl Reader<'_> {
             return self.fail();
         }
         Ok((from.min(to), from.max(to)))
+    }
+
+    /// `10 thru 20`, then `x2` if it plays more than once, or `silence 1.5`.
+    fn one_part(&mut self, field: Field) -> Read<Material> {
+        if self.choice(field, "silence") {
+            let start = self.at;
+            let secs = self.time(false, Expect::Value(field))?;
+            if secs <= 0.0 {
+                self.at = start;
+                return self.fail();
+            }
+            return Ok(Material::Silence { silence: secs });
+        }
+        let (from, to) = self.range(field)?;
+        let times = self.times(field)?;
+        Ok(Material::File { from, to, times, gain_db: 0.0 })
+    }
+
+    /// How often a part plays: `x2`, or `x 2`; once if nothing is said.
+    fn times(&mut self, field: Field) -> Read<u32> {
+        let count = |digits: &str| {
+            let fits = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+            digits.parse::<u32>().ok().filter(|times| fits && (1..=MAX_TIMES).contains(times))
+        };
+        if let Some(digits) =
+            self.plain().and_then(|word| word.strip_prefix(['x', 'X'])).filter(|d| !d.is_empty())
+        {
+            self.want(Want::Choice(field, "x"));
+            self.want(Want::Value(Expect::Value(field)));
+            let Some(times) = count(digits) else { return self.fail() };
+            self.at += 1;
+            return Ok(times);
+        }
+        if !self.choice(field, "x") {
+            return Ok(1);
+        }
+        self.want(Want::Value(Expect::Value(field)));
+        match self.plain().and_then(count) {
+            Some(times) => {
+                self.at += 1;
+                Ok(times)
+            }
+            None => self.fail(),
+        }
     }
 
     fn targets(&mut self, field: Field) -> Read<Given> {
@@ -358,6 +408,20 @@ impl Reader<'_> {
         }
         self.time(false, Expect::Time).map(Leap::To)
     }
+}
+
+/// Parts as they are typed: `0 thru 16 + 24 thru 40 x2 + silence 1.5`.
+pub(super) fn parts_typed(parts: &[Material]) -> String {
+    let secs = |secs: f64| {
+        let text = format!("{:.3}", (secs * 1000.0).round() / 1000.0);
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    let part = |part: &Material| match *part {
+        Material::Silence { silence } => format!("silence {}", secs(silence)),
+        Material::File { from, to, times: 1, .. } => format!("{} thru {}", secs(from), secs(to)),
+        Material::File { from, to, times, .. } => format!("{} thru {} x{times}", secs(from), secs(to)),
+    };
+    parts.iter().map(part).collect::<Vec<_>>().join(" + ")
 }
 
 /// Nothing in quotes is nothing.

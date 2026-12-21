@@ -4,10 +4,10 @@
 
 use jq_show::{
     Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    GroupMode, LevelLimits, LoopLevel, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
-    OthersAction, OthersScope, PanCurve, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
-    RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue,
-    StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    GroupMode, LevelLimits, LoopLevel, Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
+    OthersAction, OthersScope, PanCurve, Part, PauseAction, PlaylistCue, PlaylistItem, PositionTo,
+    PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle,
+    SoundCue, StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
 };
 use rosc::OscType;
 
@@ -54,6 +54,8 @@ pub enum Field {
     LoopGap,
     Vamps,
     Marks,
+    /// The parts of its file a sound cue plays, in order.
+    Parts,
     Gap,
     Shuffle,
     SecondTrigger,
@@ -108,6 +110,8 @@ pub enum Kind {
     Color,
     Times,
     Ranges,
+    /// Ranges of the file, each played so many times, or silence: a sound cue's parts.
+    Parts,
     Targets,
     Jump,
     Follow,
@@ -160,6 +164,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::LoopGap, "loop-gap", Kind::SignedTime),
         (F::Vamps, "vamps", Kind::Ranges),
         (F::Marks, "marks", Kind::Times),
+        (F::Parts, "parts", Kind::Parts),
         (F::Gap, "gap", Kind::Time),
         (F::Shuffle, "shuffle", Kind::Words(&["off", "start", "pass"])),
         (
@@ -240,6 +245,7 @@ impl Field {
                 | F::EndPoint
                 | F::Vamps
                 | F::Marks
+                | F::Parts
                 | F::Duration
                 | F::Targets
                 | F::Stopwatch
@@ -349,6 +355,8 @@ pub enum Given {
     Toggle,
     Times(Vec<f64>),
     Ranges(Vec<(f64, f64)>),
+    /// A sound cue's parts as typed: ranges of the file with how often each plays (at full level), and silences.
+    Parts(Vec<Material>),
     Text(String),
     Texts(Vec<String>),
     Jump(Leap),
@@ -1330,11 +1338,37 @@ fn of_sound(field: Field, sound: &mut SoundCue, show: &Show, to: Option<&Given>)
             let marks = sound.marks.clone();
             Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
         }
+        Field::Parts => {
+            match to {
+                None => {}
+                Some(Given::Word("none")) => sound.parts.clear(),
+                // Plain parts: levels and fades are the waveform's.
+                Some(Given::Parts(parts)) => {
+                    sound.parts = parts
+                        .iter()
+                        .map(|material| Part { material: *material, fade: None, fade_before: None })
+                        .collect();
+                }
+                Some(_) => return None,
+            }
+            Some(match &sound.parts[..] {
+                [] => Given::Word("none"),
+                parts => Given::Parts(parts.iter().map(|part| plain(part.material)).collect()),
+            })
+        }
         Field::EndFade => choice(&mut sound.end_fade, ON_OFF, to),
         Field::Curve => choice(&mut sound.curve, CURVES, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
         _ => None,
+    }
+}
+
+/// A part as a command has it: without its level.
+fn plain(part: Material) -> Material {
+    match part {
+        Material::File { from, to, times, .. } => Material::File { from, to, times, gain_db: 0.0 },
+        silence => silence,
     }
 }
 
