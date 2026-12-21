@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::board::BoardPage;
+use crate::parts::Part;
 
 pub const FORMAT: &str = "jqshow";
 /// Version of the show file, raised when a minor or major release adds
@@ -12,7 +13,7 @@ pub const FORMAT: &str = "jqshow";
 /// with a higher version is refused as too new. A show is written with the
 /// lowest version that holds all of it (`needed_version`), so older programs
 /// still open what they know completely.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// How deep groups nest: a group in a group in a group, no deeper.
 pub const MAX_GROUP_DEPTH: usize = 3;
@@ -25,6 +26,7 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 /// - 3: cues kept loaded, the soundboard.
 /// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue; disarmed
 ///   and flagged cues; volume, pan and rate cues that change by a step.
+/// - 5: sound cues that play parts of their file.
 fn needed_version(show: &Show) -> u32 {
     let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
     let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
@@ -33,7 +35,9 @@ fn needed_version(show: &Show) -> u32 {
         _ => false,
     };
     let newer_cue = |cue: &Cue| cue.disarmed || cue.flag.is_some() || cue.kind.is_step();
-    if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
+    if show.all().into_iter().any(|cue| matches!(&cue.kind, CueKind::Sound(sound) if sound.has_parts())) {
+        5
+    } else if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
         4
     } else if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
         3
@@ -1547,27 +1551,32 @@ pub struct SoundCue {
     /// -1 (left) … +1 (right).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub pan: f64,
-    /// Start position in the file, seconds.
+    /// Start position, seconds in cue time (the file's time without
+    /// [`SoundCue::parts`]).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub start: f64,
-    /// End position in the file, seconds; `None` = end of file.
+    /// End position, seconds in cue time; `None` = the end of the parts (of the file).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub end: Option<f64>,
     /// Repeats of the start–end range; ignored while the cue has vamps.
     #[serde(default, rename = "loop", skip_serializing_if = "omit_in_file")]
     pub loop_mode: Repeat,
-    /// Seconds (file time) between two passes of the loop: silence after
+    /// Seconds (cue time) between two passes of the loop: silence after
     /// each pass, or, negative, the next pass starts this long before the
     /// current one ends and both overlap (by at most half the range).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub loop_delay: f64,
-    /// Regions repeated until a devamp cue releases them, in file order.
+    /// Regions repeated until a devamp cue releases them, in cue time, in order.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub vamps: Vec<Vamp>,
-    /// Points in the file (seconds) where a devamp "at next mark" may leave
+    /// Points in cue time (seconds) where a devamp "at next mark" may leave
     /// a vamp, e.g. bar starts.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub marks: Vec<f64>,
+    /// The parts of the file the cue plays, in order (show file version 5);
+    /// none: the whole file. See [`crate::parts`].
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub parts: Vec<Part>,
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub fade_in: f64,
     /// Fade time used when this cue is faded without an explicit time, and
@@ -1614,6 +1623,7 @@ impl SoundCue {
             loop_delay: 0.0,
             vamps: Vec::new(),
             marks: Vec::new(),
+            parts: Vec::new(),
             fade_in: 0.0,
             fade_out: 0.0,
             end_fade: false,
@@ -1623,7 +1633,7 @@ impl SoundCue {
     }
 }
 
-/// A vamp region in the file, seconds.
+/// A vamp region, seconds in cue time.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Vamp {
     pub start: f64,
@@ -1717,7 +1727,7 @@ pub struct ExitLoopCue {
 pub struct StartStopCue {
     pub targets: Targets,
     pub action: StartStopAction,
-    /// Start sound cues from here (seconds in the file) instead of their
+    /// Start sound cues from here (seconds in cue time) instead of their
     /// start position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<f64>,
@@ -1830,7 +1840,7 @@ fn default_crossfade_ms() -> f64 {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "to", rename_all = "snake_case")]
 pub enum PositionTo {
-    /// Seconds in the file, like marks.
+    /// Seconds in cue time (the file's without parts), like marks.
     Absolute {
         secs: f64,
     },
@@ -2143,6 +2153,11 @@ pub(crate) fn show_file_json(show: &Show) -> Vec<u8> {
 /// missing field gives, or a saved show would load changed.
 pub(crate) fn omit_in_file<T: Default + PartialEq>(value: &T) -> bool {
     WRITING_FILE.get() && *value == T::default()
+}
+
+/// For a count that is 1 when missing.
+pub(crate) fn omit_one(value: &u32) -> bool {
+    WRITING_FILE.get() && *value == 1
 }
 
 fn omit_default_media_root(value: &String) -> bool {

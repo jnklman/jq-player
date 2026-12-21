@@ -7,6 +7,7 @@ mod error;
 mod file;
 mod model;
 mod number;
+pub mod parts;
 pub mod paths;
 mod timing;
 
@@ -17,4 +18,5 @@ pub use error::ShowError;
 pub use file::{SHOW_FILE_EXTENSION, ShowFile, ShowFileError, keep_backup, write_atomic, write_with_folder};
 pub use model::*;
 pub use number::{new_numbers, number_inside};
+pub use parts::{Material, Part, Pass, Remap};
 pub use timing::{TimingIssue, check_timing};

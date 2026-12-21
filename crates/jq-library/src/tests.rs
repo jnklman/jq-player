@@ -228,6 +228,9 @@ fn a_library_needs_the_lowest_version_that_holds_it() {
     let louder = json!({ "type": "volume", "targets": "all", "action": "fade_by", "volume_db": 3 });
     assert_eq!(needed(louder), 4);
     assert_eq!(needed(json!({ "type": "pan", "targets": "all", "pan": 0.1, "relative": true })), 4);
+    let cut = json!({ "type": "sound", "parts": [{ "from": 0, "to": 1 }] });
+    assert_eq!(needed(json!({ "type": "group", "cues": [cut] })), 5);
+    assert_eq!(needed(json!({ "type": "sound", "parts": [] })), 1);
 }
 
 #[test]

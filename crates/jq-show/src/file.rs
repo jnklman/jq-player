@@ -277,6 +277,7 @@ mod tests {
     use crate::board::*;
     use crate::model::show_file_json;
     use crate::model::*;
+    use crate::parts::Part;
     use crate::paths::tests::tempdir;
 
     /// A new show `name` with a media folder of its own.
@@ -471,6 +472,11 @@ mod tests {
             vamps: vec![Vamp { start: 12.0, end: 24.5 }],
             marks: vec![12.0, 18.25],
             normalize_db: Some(-4.5),
+            parts: vec![
+                Part::file(0.0, 16.0),
+                Part::file(24.0, 32.0).times(2).gain(-8.0).fade(Some(1.5), Some(1.0)),
+                Part::silence(1.5).fade(Some(0.25), None),
+            ],
             ..SoundCue::new("x.wav")
         })));
         show.others = OthersEffect { effect: OthersAction::FadeStop, fade: 2.5, ..Default::default() };
@@ -866,6 +872,16 @@ mod tests {
         assert_eq!(with(&|show| show.cues[0].keep_loaded = true), 3);
         assert_eq!(with(&|show| show.cues[0].disarmed = true), 4);
         assert_eq!(with(&|show| show.cues[0].flag = Some(String::new())), 4, "also without a note");
+        let cut = sound(SoundCue { parts: vec![Part::file(1.0, 2.0)], ..SoundCue::new("c.wav") });
+        assert_eq!(with(&|show| show.cues.push(cut.clone())), 5);
+        let in_group = Cue::new(CueKind::Group(GroupCue { cues: vec![cut.clone()], ..GroupCue::default() }));
+        assert_eq!(with(&|show| show.cues.push(in_group.clone())), 5, "inside groups too");
+        let own = |show: &mut Show| {
+            let mut page = BoardPage::new("Page".into());
+            page.buttons.push(BoardButton::own(Cell::new(0, 0), cut.clone()));
+            show.soundboard.push(page);
+        };
+        assert_eq!(with(&own), 5, "a button's own cue too");
         let control = |kind| CueKind::control(kind, Targets::All(AllKeyword::All));
         use crate::model::ControlKind as K;
         for kind in [K::Volume, K::Pan, K::Rate] {
@@ -919,6 +935,7 @@ osc: device messages
 others: duck_db effect fade scope
 outputs: id name
 pan: curve duration pan relative targets
+parts: fade fade_before from gain_db silence times to
 pause: action targets
 playlist: curve fade_in fade_out gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
 position: crossfade_ms targets to
@@ -927,7 +944,7 @@ reset: duration targets
 scene: advance color disarmed flag hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
 second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
-sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan start vamps volume_db
+sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action from targets
 stopwatch: action watch

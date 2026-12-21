@@ -1,0 +1,856 @@
+//! The parts of a sound cue: which ranges of its file play, in which
+//! order, how often and how loud, without touching the file.
+//!
+//! The parts laid end to end are the cue's own time line, *cue time*;
+//! every other position of the cue (start, end, vamps, marks, position cues)
+//! counts in it. Without parts cue time is file time.
+//!
+//! Here are the model ([`Part`]), the mapping between cue and file time,
+//! the resolution of the joins for playback ([`SoundCue::resolve`]) and the
+//! edits the editor makes ([`SoundCue::split_part_at`] and the others),
+//! each of which carries marks and vamps along with their material and
+//! returns a [`Remap`] of the cue's old positions to its new ones.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{CueId, CueKind, PositionTo, Show, SoundCue, Targets, Vamp, omit_in_file, omit_one};
+
+/// The shortest fade at a join (the loop crossfade's length): a fade of 0
+/// still takes this long, so a join never clicks.
+pub const MIN_FADE: f64 = 0.005;
+/// Length of a level fade between continuous parts when none is given.
+pub const DEFAULT_LEVEL_FADE: f64 = 0.3;
+/// Crossfades longer than this are equal power, shorter ones linear.
+pub const POWER_ABOVE: f64 = 0.010;
+/// The range of a part's level, dB.
+pub const PART_GAIN_MIN: f64 = -60.0;
+pub const PART_GAIN_MAX: f64 = 12.0;
+
+/// Two positions this close are the same (seconds).
+const EPS: f64 = 1e-9;
+
+/// A part of the file (or silence) the cue plays, with the fade into it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    #[serde(flatten)]
+    pub material: Material,
+    /// Seconds the fade into this part takes; `None` is the default
+    /// (a crossfade of [`MIN_FADE`], a level fade of [`DEFAULT_LEVEL_FADE`]).
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub fade: Option<f64>,
+    /// Seconds of that fade before the split (0…fade); `None` places it
+    /// automatically.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub fade_before: Option<f64>,
+}
+
+/// What a part plays: a range of the file, or silence.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Material {
+    /// So many seconds of silence.
+    Silence { silence: f64 },
+    /// From `from` to `to` (seconds in the file), `times` times in a row, at
+    /// `gain_db` (−60…+12).
+    File {
+        from: f64,
+        to: f64,
+        #[serde(default = "one", skip_serializing_if = "omit_one")]
+        times: u32,
+        #[serde(default, skip_serializing_if = "omit_in_file")]
+        gain_db: f64,
+    },
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Part {
+    /// `from`–`to` of the file, once, at full level.
+    pub fn file(from: f64, to: f64) -> Self {
+        Self { material: Material::File { from, to, times: 1, gain_db: 0.0 }, fade: None, fade_before: None }
+    }
+
+    /// `secs` of silence.
+    pub fn silence(secs: f64) -> Self {
+        Self { material: Material::Silence { silence: secs }, fade: None, fade_before: None }
+    }
+
+    /// The same part played `times` times (a silence has no passes).
+    pub fn times(mut self, n: u32) -> Self {
+        if let Material::File { times, .. } = &mut self.material {
+            *times = n;
+        }
+        self
+    }
+
+    /// The same part at `db` (a silence has no level).
+    pub fn gain(mut self, db: f64) -> Self {
+        if let Material::File { gain_db, .. } = &mut self.material {
+            *gain_db = db;
+        }
+        self
+    }
+
+    /// The same part with a fade of `fade` into it, `before` of it before the split.
+    pub fn fade(self, fade: Option<f64>, before: Option<f64>) -> Self {
+        Self { fade, fade_before: before, ..self }
+    }
+
+    pub fn is_silence(&self) -> bool {
+        matches!(self.material, Material::Silence { .. })
+    }
+
+    /// How often it plays in a row (a silence once).
+    pub fn passes(&self) -> u32 {
+        match self.material {
+            Material::Silence { .. } => 1,
+            Material::File { times, .. } => times,
+        }
+    }
+
+    /// Its level, dB (a silence 0), within the part range.
+    pub fn gain_db(&self) -> f64 {
+        match self.material {
+            Material::Silence { .. } => 0.0,
+            Material::File { gain_db, .. } if gain_db.is_finite() => {
+                gain_db.clamp(PART_GAIN_MIN, PART_GAIN_MAX)
+            }
+            Material::File { .. } => 0.0,
+        }
+    }
+
+    /// Its place in a file of `file_secs` seconds (`from`, `to`), clamped to
+    /// the file; `None` for silence.
+    pub fn range(&self, file_secs: f64) -> Option<(f64, f64)> {
+        match self.material {
+            Material::Silence { .. } => None,
+            Material::File { from, to, .. } => {
+                let from = from.max(0.0).min(file_secs);
+                Some((from, to.min(file_secs).max(from)))
+            }
+        }
+    }
+
+    /// Seconds one pass lasts in a file of `file_secs` seconds.
+    pub fn pass_len(&self, file_secs: f64) -> f64 {
+        match self.material {
+            Material::Silence { silence } => silence.max(0.0),
+            Material::File { .. } => self.range(file_secs).map_or(0.0, |(from, to)| to - from),
+        }
+    }
+
+    /// Seconds all its passes last.
+    pub fn len(&self, file_secs: f64) -> f64 {
+        self.pass_len(file_secs) * f64::from(self.passes())
+    }
+
+    /// Plays nothing, whatever the file: no passes, or its end not behind its start.
+    pub fn is_empty(&self) -> bool {
+        match self.material {
+            Material::Silence { silence } => silence.is_nan() || silence <= 0.0,
+            Material::File { from, to, times, .. } => {
+                times == 0 || from.is_nan() || to.is_nan() || to <= from
+            }
+        }
+    }
+}
+
+/// One pass of a part placed in the cue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub part: usize,
+    /// Which pass of the part, from 0.
+    pub pass: u32,
+    /// Where it starts, cue seconds.
+    pub at: f64,
+    pub len: f64,
+    /// Where it starts in the file; `None` is silence.
+    pub from: Option<f64>,
+}
+
+impl Span {
+    pub fn end(&self) -> f64 {
+        self.at + self.len
+    }
+}
+
+/// Every pass of `parts` in a file of `file_secs` seconds, laid end to end.
+pub fn spans(parts: &[Part], file_secs: f64) -> Vec<Span> {
+    let mut at = 0.0;
+    let mut spans = Vec::new();
+    for (part, s) in parts.iter().enumerate() {
+        let len = s.pass_len(file_secs);
+        let from = s.range(file_secs).map(|(from, _)| from);
+        for pass in 0..s.passes() {
+            spans.push(Span { part, pass, at, len, from });
+            at += len;
+        }
+    }
+    spans
+}
+
+/// Where a cue time lies in the parts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub part: usize,
+    pub pass: u32,
+    /// Seconds into the pass.
+    pub offset: f64,
+    /// The file time it plays; `None` in silence.
+    pub file: Option<f64>,
+}
+
+/// One pass as playback plays it: where it lies, how loud, and the fade
+/// into it, all decided (the engine only clamps).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pass {
+    pub part: usize,
+    pub pass: u32,
+    /// Cue seconds it starts at.
+    pub at: f64,
+    /// File seconds it starts at; `None` is silence.
+    pub from: Option<f64>,
+    /// Seconds it lasts.
+    pub len: f64,
+    /// Its level, dB (silence 0).
+    pub gain_db: f64,
+    /// Seconds of the fade into it before the split (in the previous pass).
+    pub before: f64,
+    /// Seconds of the fade into it after the split.
+    pub after: f64,
+    /// An equal-power crossfade instead of a linear one.
+    pub power: bool,
+}
+
+impl Pass {
+    /// Its level as a factor.
+    pub fn gain(&self) -> f64 {
+        10f64.powf(self.gain_db / 20.0)
+    }
+}
+
+/// How a pass follows the one before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Join {
+    /// The file goes on at the same level (or silence follows silence).
+    Same,
+    /// The file goes on at another level.
+    Level,
+    /// Anything else.
+    Jump,
+}
+
+fn join(prev: &Pass, next: &Pass) -> Join {
+    let continuous = match (prev.from, next.from) {
+        (Some(p), Some(n)) => (p + prev.len - n).abs() < EPS,
+        (None, None) => true,
+        _ => false,
+    };
+    if !continuous {
+        Join::Jump
+    } else if prev.from.is_none() || prev.gain_db == next.gain_db {
+        Join::Same
+    } else {
+        Join::Level
+    }
+}
+
+impl SoundCue {
+    pub fn has_parts(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// Seconds the cue's time line lasts with a file of `file_secs` seconds:
+    /// the parts end to end, or the file.
+    pub fn cue_length(&self, file_secs: f64) -> f64 {
+        if self.has_parts() { self.parts.iter().map(|s| s.len(file_secs)).sum() } else { file_secs }
+    }
+
+    /// Where cue time `t` lies in the parts; `None` without parts or
+    /// outside them (the cue's end belongs to its last pass).
+    pub fn locate(&self, t: f64, file_secs: f64) -> Option<Place> {
+        let spans = spans(&self.parts, file_secs);
+        let (i, offset) = locate(&spans, t, true).or_else(|| locate(&spans, t, false))?;
+        let span = spans[i];
+        Some(Place { part: span.part, pass: span.pass, offset, file: span.from.map(|from| from + offset) })
+    }
+
+    /// The file time cue time `t` plays: itself without parts, `None` in
+    /// silence or outside the parts.
+    pub fn file_time(&self, t: f64, file_secs: f64) -> Option<f64> {
+        if self.has_parts() { self.locate(t, file_secs)?.file } else { Some(t) }
+    }
+
+    /// Every cue time at which file time `t` plays, in order.
+    pub fn cue_times(&self, t: f64, file_secs: f64) -> Vec<f64> {
+        if !self.has_parts() {
+            return vec![t];
+        }
+        let mut times: Vec<f64> = spans(&self.parts, file_secs)
+            .into_iter()
+            .filter_map(|span| {
+                let from = span.from?;
+                (from - EPS <= t && t < from + span.len - EPS).then_some(span.at + (t - from))
+            })
+            .collect();
+        times.dedup_by(|a, b| (*a - *b).abs() < EPS);
+        times
+    }
+
+    /// The passes playback plays, with their fades decided; empty without
+    /// parts (the file plays as it is). Passes of no length are left out.
+    pub fn resolve(&self, file_secs: f64) -> Vec<Pass> {
+        let mut passes: Vec<Pass> = Vec::new();
+        for span in spans(&self.parts, file_secs) {
+            if span.len <= EPS {
+                continue;
+            }
+            let part = &self.parts[span.part];
+            let mut pass = Pass {
+                part: span.part,
+                pass: span.pass,
+                at: span.at,
+                from: span.from,
+                len: span.len,
+                gain_db: if span.from.is_some() { part.gain_db() } else { 0.0 },
+                before: 0.0,
+                after: 0.0,
+                power: false,
+            };
+            if let Some(prev) = passes.last() {
+                let first = span.pass == 0;
+                let (fade, fade_before) = if first { (part.fade, part.fade_before) } else { (None, None) };
+                let kind = join(prev, &pass);
+                let len = match kind {
+                    Join::Same => 0.0,
+                    Join::Level if first => fade.unwrap_or(DEFAULT_LEVEL_FADE).max(MIN_FADE),
+                    Join::Jump if first => fade.unwrap_or(MIN_FADE).max(MIN_FADE),
+                    _ => MIN_FADE,
+                };
+                if len > 0.0 {
+                    let down = pass.gain_db < prev.gain_db;
+                    let (before, after) = match fade_before {
+                        Some(before) => {
+                            let before = before.max(0.0).min(len);
+                            (before, len - before)
+                        }
+                        None => {
+                            let at_end = self.vamps.iter().any(|v| (v.end - span.at).abs() < EPS);
+                            let at_start = self.vamps.iter().any(|v| (v.start - span.at).abs() < EPS);
+                            match (at_end, at_start) {
+                                (true, true) => (MIN_FADE / 2.0, MIN_FADE / 2.0),
+                                (true, false) => (0.0, len),
+                                (false, true) => (len, 0.0),
+                                _ if kind == Join::Level && !down => (0.0, len),
+                                _ => (len, 0.0),
+                            }
+                        }
+                    };
+                    pass.before = before;
+                    pass.after = after;
+                    pass.power = kind == Join::Jump && before + after > POWER_ABOVE + EPS;
+                }
+            }
+            passes.push(pass);
+        }
+        passes
+    }
+}
+
+/// The pass of `spans` that cue time `t` lies in and how far into it: the
+/// one it starts (`right`) or ends (else).
+fn locate(spans: &[Span], t: f64, right: bool) -> Option<(usize, f64)> {
+    spans
+        .iter()
+        .position(|s| {
+            if right { s.at - EPS <= t && t < s.end() - EPS } else { s.at + EPS < t && t <= s.end() + EPS }
+        })
+        .map(|i| (i, (t - spans[i].at).clamp(0.0, spans[i].len)))
+}
+
+/// Where a pass of an edited cue came from: pass `pass` of the cue before
+/// the edit, from `offset` seconds into it; a copy unless `primary`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Origin {
+    pass: usize,
+    offset: f64,
+    primary: bool,
+}
+
+/// One edit: the passes before it and after it, each new one with where it came from.
+#[derive(Clone, Debug, PartialEq)]
+struct Step {
+    old: Vec<Span>,
+    new: Vec<(Span, Option<Origin>)>,
+}
+
+/// A piece of the material in an old range and where it is now.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    old_from: f64,
+    old_to: f64,
+    new_from: f64,
+    new_to: f64,
+}
+
+impl Step {
+    /// Where old cue time `t` is now: the pass it starts or (at the cue's
+    /// end, or with `right` false) ends; the original first, then copies.
+    fn images(&self, t: f64, right: bool, copies: bool) -> Vec<f64> {
+        let Some(((p, o), right)) = locate(&self.old, t, right)
+            .map(|l| (l, right))
+            .or_else(|| locate(&self.old, t, !right).map(|l| (l, !right)))
+        else {
+            return Vec::new();
+        };
+        // Inside a new pass, or else at its other edge (the end of what is left of a pass).
+        // (a copy, the new time)
+        let mut inside: Vec<(bool, f64)> = Vec::new();
+        let mut edge: Vec<(bool, f64)> = Vec::new();
+        for (span, origin) in &self.new {
+            let Some(origin) = origin.filter(|origin| origin.pass == p && (copies || origin.primary)) else {
+                continue;
+            };
+            let (lo, hi) = (origin.offset, origin.offset + span.len);
+            if lo - EPS <= o && o <= hi + EPS {
+                let side = if right { o < hi - EPS } else { o > lo + EPS };
+                let found = (!origin.primary, span.at + (o - origin.offset));
+                if side { inside.push(found) } else { edge.push(found) }
+            }
+        }
+        let mut found = if inside.is_empty() { edge } else { inside };
+        found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        found.into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// The material of old range `from`–`to` that is still there, as the originals, by old time.
+    fn pieces(&self, from: f64, to: f64) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        for (p, old) in self.old.iter().enumerate() {
+            let (o1, o2) = (from.max(old.at) - old.at, to.min(old.end()) - old.at);
+            if o2 <= o1 + EPS {
+                continue;
+            }
+            for (span, origin) in &self.new {
+                let Some(origin) = origin.filter(|origin| origin.pass == p && origin.primary) else {
+                    continue;
+                };
+                let (lo, hi) = (o1.max(origin.offset), o2.min(origin.offset + span.len));
+                if hi > lo + EPS {
+                    pieces.push(Piece {
+                        old_from: old.at + lo,
+                        old_to: old.at + hi,
+                        new_from: span.at + lo - origin.offset,
+                        new_to: span.at + hi - origin.offset,
+                    });
+                }
+            }
+        }
+        pieces.sort_by(|a, b| a.old_from.total_cmp(&b.old_from));
+        pieces
+    }
+
+    /// The vamp now: from where its start is, as far as its material stays
+    /// together; gone with its start.
+    fn vamp(&self, v: Vamp) -> Option<Vamp> {
+        if v.end <= v.start {
+            let start = *self.images(v.start, true, false).first()?;
+            let end = *self.images(v.end, false, false).first()?;
+            return Some(Vamp { start, end });
+        }
+        let pieces = self.pieces(v.start, v.end);
+        let first = pieces.first().filter(|first| (first.old_from - v.start).abs() < EPS)?;
+        let mut end = first.new_to;
+        let mut old_end = first.old_to;
+        for piece in &pieces[1..] {
+            if (piece.old_from - old_end).abs() >= EPS || (piece.new_from - end).abs() >= EPS {
+                break;
+            }
+            (end, old_end) = (piece.new_to, piece.old_to);
+        }
+        (end > first.new_from + EPS).then_some(Vamp { start: first.new_from, end })
+    }
+
+    /// Where a start at old time `t` is now: with its material, or where the
+    /// material after it that is left begins.
+    fn start(&self, t: f64) -> Option<f64> {
+        self.images(t, true, false).first().copied().or_else(|| {
+            let total = self.old.last().map_or(t, Span::end);
+            self.pieces(t, total).first().map(|piece| piece.new_from)
+        })
+    }
+
+    /// Where an end at old time `t` is now: with its material, or where the
+    /// material before it that is left ends.
+    fn end(&self, t: f64) -> Option<f64> {
+        self.images(t, false, false).first().copied().or_else(|| {
+            self.pieces(0.0, t).iter().max_by(|a, b| a.old_to.total_cmp(&b.old_to)).map(|piece| piece.new_to)
+        })
+    }
+}
+
+/// How the positions of a cue moved by one or more edits of its parts;
+/// the edits' results, in order. No steps: nothing moved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Remap {
+    steps: Vec<Step>,
+}
+
+impl Remap {
+    /// Nothing moved.
+    pub fn identity() -> Self {
+        Self::default()
+    }
+
+    /// These moves, then `next`.
+    pub fn then(mut self, next: Remap) -> Self {
+        self.steps.extend(next.steps);
+        self
+    }
+
+    /// Where the material at old cue time `t` is now (not its copies); `None`
+    /// if it is gone. A time at a join belongs to the pass it starts.
+    pub fn place(&self, t: f64) -> Option<f64> {
+        self.steps.iter().try_fold(t, |t, step| step.images(t, true, false).first().copied())
+    }
+
+    /// Where the material at old cue time `t` is now, and its copies.
+    pub fn copies(&self, t: f64) -> Vec<f64> {
+        self.steps
+            .iter()
+            .fold(vec![t], |times, step| times.into_iter().flat_map(|t| step.images(t, true, true)).collect())
+    }
+
+    fn vamp(&self, v: Vamp) -> Option<Vamp> {
+        self.steps.iter().try_fold(v, |v, step| step.vamp(v))
+    }
+
+    fn start(&self, t: f64) -> Option<f64> {
+        self.steps.iter().try_fold(t, |t, step| step.start(t))
+    }
+
+    fn end(&self, t: f64) -> Option<f64> {
+        self.steps.iter().try_fold(t, |t, step| step.end(t))
+    }
+}
+
+impl SoundCue {
+    /// Moves marks, vamps, start and end with their material: marks are
+    /// copied with it, vamps not; a vamp keeps what stays together of its
+    /// material from its start.
+    fn carry(&mut self, remap: &Remap) {
+        let mut marks: Vec<f64> = self.marks.iter().flat_map(|&mark| remap.copies(mark)).collect();
+        marks.sort_by(f64::total_cmp);
+        marks.dedup_by(|a, b| (*a - *b).abs() < EPS);
+        self.marks = marks;
+        self.vamps = self.vamps.iter().filter_map(|&v| remap.vamp(v)).collect();
+        if self.start != 0.0 {
+            self.start = remap.start(self.start).unwrap_or(0.0);
+        }
+        self.end = self.end.and_then(|end| remap.end(end));
+    }
+
+    /// The passes of part `index`, as indexes into `spans`.
+    fn passes_of(spans: &[Span], index: usize) -> Vec<usize> {
+        (0..spans.len()).filter(|&i| spans[i].part == index).collect()
+    }
+
+    /// Puts `new` in place of the parts, each with where its passes came
+    /// from (one entry per pass, `None` for new material), and moves the
+    /// positions along.
+    fn rebuild(&mut self, file_secs: f64, old: Vec<Span>, new: Vec<(Part, Vec<Option<Origin>>)>) -> Remap {
+        let (parts, origins): (Vec<Part>, Vec<Vec<Option<Origin>>>) = new.into_iter().unzip();
+        self.parts = parts;
+        let new = spans(&self.parts, file_secs)
+            .into_iter()
+            .map(|span| {
+                let origin = origins[span.part].get(span.pass as usize).copied().flatten();
+                (span, origin)
+            })
+            .collect();
+        let remap = Remap { steps: vec![Step { old, new }] };
+        self.carry(&remap);
+        remap
+    }
+
+    /// The parts as they are, each pass from itself.
+    fn unchanged(&self, spans: &[Span]) -> Vec<(Part, Vec<Option<Origin>>)> {
+        self.parts
+            .iter()
+            .enumerate()
+            .map(|(index, &part)| {
+                let origins = Self::passes_of(spans, index)
+                    .into_iter()
+                    .map(|pass| Some(Origin { pass, offset: 0.0, primary: true }))
+                    .collect();
+                (part, origins)
+            })
+            .collect()
+    }
+
+    /// The first cut of a cue without parts: its start–end becomes its
+    /// part, start and end go back to the whole, marks and vamps shift by
+    /// the start (those outside start–end go). Nothing for a cue with parts
+    /// (or one whose end is unknown).
+    pub fn first_cut(&mut self, file_secs: f64) -> Remap {
+        let end = self.end.map_or(file_secs, |end| end.min(file_secs));
+        if self.has_parts() || !end.is_finite() {
+            return Remap::identity();
+        }
+        let start = self.start.max(0.0);
+        let old = vec![Span { part: 0, pass: 0, at: 0.0, len: file_secs, from: Some(0.0) }];
+        let origin = Origin { pass: 0, offset: start, primary: true };
+        let remap =
+            self.rebuild(file_secs, old, vec![(Part::file(start, end.max(start)), vec![Some(origin)])]);
+        (self.start, self.end) = (0.0, None);
+        remap
+    }
+
+    /// Splits the part (or the pass of a repeated one) at cue time `t` in
+    /// two; the passes before and after a pass stay parts of their own. At
+    /// a join between passes it only separates them. Nothing is heard
+    /// differently. Makes the first cut if there are no parts yet.
+    pub fn split_part_at(&mut self, t: f64, file_secs: f64) -> Remap {
+        let first = self.first_cut(file_secs);
+        let old = spans(&self.parts, file_secs);
+        let Some((i, o)) = locate(&old, t, true) else { return first };
+        let span = old[i];
+        let (k, j) = (span.part, span.pass);
+        let part = self.parts[k];
+        let n = part.passes();
+        let ids = Self::passes_of(&old, k);
+        let origin = |pass: usize, offset: f64| Some(Origin { pass, offset, primary: true });
+        let mut replacement: Vec<(Part, Vec<Option<Origin>>)> = Vec::new();
+        let at_join = o <= EPS || o >= span.len - EPS;
+        if at_join && j == 0 {
+            return first;
+        }
+        if j > 0 {
+            replacement.push((part.times(j), ids[..j as usize].iter().map(|&p| origin(p, 0.0)).collect()));
+        }
+        // The passes after the split one join it as before: with the default.
+        let rest = if at_join {
+            j
+        } else {
+            let (a, b) = match part.material {
+                Material::Silence { .. } => (Part::silence(o), Part::silence(span.len - o)),
+                Material::File { from, to, gain_db, .. } => {
+                    let cut = span.from.unwrap_or(from) + o;
+                    (Part::file(from, cut).gain(gain_db), Part::file(cut, to).gain(gain_db))
+                }
+            };
+            let a = if j == 0 { a.fade(part.fade, part.fade_before) } else { a };
+            replacement.push((a, vec![origin(ids[j as usize], 0.0)]));
+            replacement.push((b, vec![origin(ids[j as usize], o)]));
+            j + 1
+        };
+        if rest < n {
+            let tail = part.times(n - rest).fade(None, None);
+            replacement.push((tail, ids[rest as usize..].iter().map(|&p| origin(p, 0.0)).collect()));
+        }
+        let mut new = self.unchanged(&old);
+        new.splice(k..=k, replacement);
+        first.then(self.rebuild(file_secs, old, new))
+    }
+
+    /// Splits the parts at every mark (see [`SoundCue::split_part_at`]).
+    pub fn split_at_marks(&mut self, file_secs: f64) -> Remap {
+        let mut remap = self.first_cut(file_secs);
+        for mark in self.marks.clone() {
+            remap = remap.then(self.split_part_at(mark, file_secs));
+        }
+        remap
+    }
+
+    /// Removes part `index`; what follows closes up.
+    pub fn remove_part(&mut self, index: usize, file_secs: f64) -> Remap {
+        if index >= self.parts.len() {
+            return Remap::identity();
+        }
+        let old = spans(&self.parts, file_secs);
+        let mut new = self.unchanged(&old);
+        new.remove(index);
+        self.rebuild(file_secs, old, new)
+    }
+
+    /// Puts as much silence in place of part `index` (all its passes); its
+    /// marks go, the timing stays.
+    pub fn silence_part(&mut self, index: usize, file_secs: f64) -> Remap {
+        let Some(&part) = self.parts.get(index).filter(|s| !s.is_silence()) else {
+            return Remap::identity();
+        };
+        let old = spans(&self.parts, file_secs);
+        let mut new = self.unchanged(&old);
+        let silence = Part::silence(part.len(file_secs)).fade(part.fade, part.fade_before);
+        new[index] = (silence, vec![None]);
+        self.rebuild(file_secs, old, new)
+    }
+
+    /// Moves part `from` to place `to` (counted after taking it out).
+    pub fn move_part(&mut self, from: usize, to: usize, file_secs: f64) -> Remap {
+        let count = self.parts.len();
+        if from >= count || to >= count || from == to {
+            return Remap::identity();
+        }
+        let old = spans(&self.parts, file_secs);
+        let mut new = self.unchanged(&old);
+        let moved = new.remove(from);
+        new.insert(to, moved);
+        self.rebuild(file_secs, old, new)
+    }
+
+    /// Puts a copy of part `index` right after it (with copies of its marks).
+    pub fn duplicate_part(&mut self, index: usize, file_secs: f64) -> Remap {
+        if index >= self.parts.len() {
+            return Remap::identity();
+        }
+        let old = spans(&self.parts, file_secs);
+        let mut new = self.unchanged(&old);
+        let (part, origins) = new[index].clone();
+        let copies = origins.into_iter().map(|o| o.map(|o| Origin { primary: false, ..o })).collect();
+        new.insert(index + 1, (part, copies));
+        self.rebuild(file_secs, old, new)
+    }
+
+    /// Lets part `index` play `times` times (at least once; a silence
+    /// stays once). New passes bring copies of the marks of its last pass;
+    /// those of passes taken away go.
+    pub fn set_part_times(&mut self, index: usize, times: u32, file_secs: f64) -> Remap {
+        let times = times.max(1);
+        let Some(&part) = self.parts.get(index).filter(|s| !s.is_silence() && s.passes() != times) else {
+            return Remap::identity();
+        };
+        let old = spans(&self.parts, file_secs);
+        let ids = Self::passes_of(&old, index);
+        let mut new = self.unchanged(&old);
+        let origins = (0..times as usize)
+            .map(|j| match ids.get(j) {
+                Some(&pass) => Some(Origin { pass, offset: 0.0, primary: true }),
+                None => ids.last().map(|&pass| Origin { pass, offset: 0.0, primary: false }),
+            })
+            .collect();
+        new[index] = (part.times(times), origins);
+        self.rebuild(file_secs, old, new)
+    }
+
+    /// Sets the edges of part `index` in the file (`from` < `to`); for a
+    /// silence, its length becomes `to` − `from`. Marks in what is cut off go.
+    pub fn trim_part(&mut self, index: usize, from: f64, to: f64, file_secs: f64) -> Remap {
+        let Some(&part) = self.parts.get(index) else { return Remap::identity() };
+        if !(from.is_finite() && to.is_finite() && to > from) {
+            return Remap::identity();
+        }
+        let old = spans(&self.parts, file_secs);
+        let ids = Self::passes_of(&old, index);
+        let mut new = self.unchanged(&old);
+        let trimmed = match part.material {
+            Material::Silence { .. } => Part { material: Material::Silence { silence: to - from }, ..part },
+            Material::File { times, gain_db, .. } => {
+                Part { material: Material::File { from, to, times, gain_db }, ..part }
+            }
+        };
+        let shift = match (trimmed.range(file_secs), part.range(file_secs)) {
+            (Some((new_from, _)), Some((old_from, _))) => new_from - old_from,
+            _ => 0.0,
+        };
+        let origins = ids.iter().map(|&pass| Some(Origin { pass, offset: shift, primary: true })).collect();
+        new[index] = (trimmed, origins);
+        self.rebuild(file_secs, old, new)
+    }
+
+    /// Sets the level of part `index`, dB (limited to −60…+12).
+    pub fn set_part_gain(&mut self, index: usize, db: f64) {
+        if let Some(part) = self.parts.get_mut(index)
+            && db.is_finite()
+        {
+            *part = part.gain(db.clamp(PART_GAIN_MIN, PART_GAIN_MAX));
+        }
+    }
+
+    /// Sets the fade into part `index` and how much of it lies before the
+    /// split (`None`: the defaults); `before` is kept within 0…`fade`.
+    pub fn set_part_fade(&mut self, index: usize, fade: Option<f64>, before: Option<f64>) {
+        let valid = |secs: Option<f64>| secs.filter(|s| s.is_finite()).map(|s| s.max(0.0));
+        let fade = valid(fade);
+        let before = valid(before).map(|before| fade.map_or(before, |fade| before.min(fade)));
+        if let Some(part) = self.parts.get_mut(index) {
+            (part.fade, part.fade_before) = (fade, before);
+        }
+    }
+
+    /// Inserts `from`–`to` of the file at cue time `t` (splitting a part
+    /// there); what follows moves on. Makes the first cut if there are no
+    /// parts yet.
+    pub fn insert_part(&mut self, t: f64, from: f64, to: f64, file_secs: f64) -> Remap {
+        if !(from.is_finite() && to.is_finite() && to > from) {
+            return Remap::identity();
+        }
+        let split = self.split_part_at(t, file_secs);
+        let old = spans(&self.parts, file_secs);
+        let index = old
+            .iter()
+            .find(|span| span.pass == 0 && span.at >= t - EPS)
+            .map_or(self.parts.len(), |span| span.part);
+        let mut new = self.unchanged(&old);
+        new.insert(index, (Part::file(from, to), vec![None]));
+        split.then(self.rebuild(file_secs, old, new))
+    }
+}
+
+/// The position cues of `show` that jump to an absolute time in cue `id` or
+/// to one of its marks by number (also through a group around it, or all
+/// cues). Edits of the cue's parts do not change them.
+pub fn position_cues_into(show: &Show, id: CueId) -> Vec<CueId> {
+    let around = show.groups_around(id);
+    show.all()
+        .into_iter()
+        .filter(|cue| match &cue.kind {
+            CueKind::Position(position) => {
+                matches!(position.to, PositionTo::Absolute { .. } | PositionTo::Mark { .. })
+                    && (matches!(position.targets, Targets::All(_))
+                        || show
+                            .chosen_targets(cue.id, &position.targets)
+                            .iter()
+                            .any(|target| *target == id || around.contains(target)))
+            }
+            _ => false,
+        })
+        .map(|cue| cue.id)
+        .collect()
+}
+
+/// Of [`position_cues_into`] cue `id`, those that now land elsewhere in its
+/// material: `before` became `after` by `remap`; an absolute time whose
+/// material moved or went, or a mark number that names another mark.
+pub fn moved_position_cues(
+    show: &Show,
+    id: CueId,
+    before: &SoundCue,
+    after: &SoundCue,
+    remap: &Remap,
+) -> Vec<CueId> {
+    let same = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() < EPS,
+        (None, None) => true,
+        _ => false,
+    };
+    position_cues_into(show, id)
+        .into_iter()
+        .filter(|&cue| {
+            let Some(CueKind::Position(position)) = show.cue(cue).map(|cue| &cue.kind) else { return false };
+            match position.to {
+                PositionTo::Absolute { secs } => !same(remap.place(secs), Some(secs)),
+                PositionTo::Mark { index } => {
+                    let mark = |s: &SoundCue| index.checked_sub(1).and_then(|i| s.marks.get(i).copied());
+                    !same(mark(before).and_then(|m| remap.place(m)), mark(after))
+                }
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;
