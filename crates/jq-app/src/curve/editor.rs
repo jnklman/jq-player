@@ -478,10 +478,6 @@ impl CurveEditor {
         let mut shapes = vec![FadeShape::Linear, FadeShape::SCurve, FadeShape::EaseIn, FadeShape::EaseOut];
         if way == Way::Level {
             shapes.push(FadeShape::SlowTop);
-            // Offered only where it is in use, so an old show keeps it.
-            if self.curve.shape == FadeShape::SlowBottom {
-                shapes.push(FadeShape::SlowBottom);
-            }
         }
         shapes.push(FadeShape::Custom(drawn));
         let tiles = shapes.into_iter().enumerate().map(|(i, shape)| {

@@ -119,6 +119,10 @@ it tidy. Machine-specific settings (audio device, channel mapping, keys, MIDI/OS
 in the app's config folder (`~/.config/jq-player/`, `%APPDATA%\jq-player\`), not in
 the show.
 
+Shows from version 0.10 and older are converted when they are opened. Their file stays as it is until you save; the
+first save keeps a copy of it beside the show (`Show.format-5.jqshow.bak`), as older versions cannot open the new
+format. Remove the `.bak` to open the copy in an older version.
+
 ### Command line
 
 A line in the "Command line" panel says who, what is done, which property, the value and how:

@@ -206,39 +206,76 @@ fn groups_get_ids_and_keep_their_inner_references() {
     ));
 }
 
+/// A case of `needed_version` (none yet) goes here with a library that needs it and one that does not.
 #[test]
 fn a_library_needs_the_lowest_version_that_holds_it() {
-    let wait = |at: serde_json::Value| json!({ "type": "wait", "duration": 1.0, "advance": { "start_next": true, "at": at } });
-    let needed = |cue: serde_json::Value| {
-        let preset = json!({ "id": "p", "revision": 1, "title": { "en": "P" }, "cue": cue });
-        needed_version(&parse_json(library(json!([preset]))).unwrap())
-    };
-    assert_eq!(needed(wait(json!({ "at": "before_end", "secs": 2 }))), 1);
-    let after = wait(json!({ "at": "after_end", "secs": 2 }));
-    assert_eq!(needed(after.clone()), 2);
-    assert_eq!(needed(json!({ "type": "group", "cues": [after.clone()] })), 2, "inside groups too");
-    let board =
-        json!({ "type": "wait", "duration": 1.0, "others": { "effect": "fade_stop", "scope": "board" } });
-    assert_eq!(needed(board.clone()), 3);
-    assert_eq!(needed(json!({ "type": "group", "cues": [after, board] })), 3);
-    assert_eq!(
-        needed(json!({ "type": "volume", "targets": "all", "action": "fade_to", "volume_db": -3 })),
-        1
-    );
-    let louder = json!({ "type": "volume", "targets": "all", "action": "fade_by", "volume_db": 3 });
-    assert_eq!(needed(louder), 4);
-    assert_eq!(needed(json!({ "type": "pan", "targets": "all", "pan": 0.1, "relative": true })), 4);
     let cut = json!({ "type": "sound", "parts": [{ "from": 0, "to": 1 }] });
-    assert_eq!(needed(json!({ "type": "group", "cues": [cut] })), 5);
-    assert_eq!(needed(json!({ "type": "sound", "parts": [] })), 1);
-    assert_eq!(needed(json!({ "type": "sound", "curve": "decibel_s" })), 1);
-    let ease = json!({ "domain": "fader", "shape": "ease_in" });
-    assert_eq!(needed(json!({ "type": "sound", "fade_in_curve": ease, "fade_out_curve": "linear" })), 6);
-    let fade = json!({ "type": "volume", "targets": "all", "action": "fade_stop", "curve": ease });
-    assert_eq!(needed(json!({ "type": "group", "cues": [fade] })), 6);
-    let mut curves = library(json!([]));
-    curves["curves"] = json!([{ "id": "c", "revision": 1, "name": { "en": "C" }, "curve": "linear" }]);
-    assert_eq!(needed_version(&parse_json(curves).unwrap()), 6, "a curve of its own");
+    let preset = json!({ "id": "p", "revision": 1, "title": { "en": "P" }, "cue": cut });
+    let mut lib = library(json!([preset]));
+    assert_eq!(needed_version(&parse_json(lib.clone()).unwrap()), BASE_VERSION);
+    lib["version"] = (VERSION + 1).into();
+    assert_eq!(parse_json(lib), Err(LibraryError::TooNew { found: VERSION + 1, current: VERSION }));
+}
+
+/// `format-5` is a library saved in 0.10.0, `format-6` one of a development build after it.
+#[test]
+fn libraries_of_older_programs_are_converted() {
+    use jq_show::{FadeCurve, FadeCurves, FadeDomain, FadeShape};
+    let old = parse(include_bytes!("fixtures/format-5.jqlibrary")).unwrap();
+    assert_eq!(old.version, VERSION);
+    let make = |lib: &Library, id: &str| {
+        instantiate(lib, lib.preset(id).unwrap(), &BTreeMap::new(), "en").unwrap().kind
+    };
+    let fades = |kind: &CueKind| {
+        let CueKind::Sound(sound) = kind else { panic!("{kind:?}") };
+        sound.curves.clone()
+    };
+    let volume = |kind: &CueKind| {
+        let CueKind::Volume(volume) = kind else { panic!("{kind:?}") };
+        volume.clone()
+    };
+    let ease = |shape| FadeCurve::new(FadeDomain::Decibel, shape);
+    assert_eq!(fades(&make(&old, "sound-linear")), FadeCurves::both(FadeCurve::LINEAR));
+    assert_eq!(fades(&make(&old, "sound-missing")), FadeCurves::default());
+    let CueKind::Group(group) = make(&old, "group") else { panic!() };
+    let bottom = FadeCurves { fade_in: ease(FadeShape::EaseIn), fade_out: ease(FadeShape::EaseOut) };
+    assert_eq!(fades(&group.cues[0].kind), bottom);
+    assert_eq!(volume(&group.cues[1].kind).curve, FadeCurve::DECIBEL);
+    // A level stays a parameter.
+    let fade = volume(&make(&old, "fade"));
+    assert_eq!((fade.volume_db, fade.curve), (Some(-10.0), ease(FadeShape::EaseOut)));
+    let louder = params(&[("level", ParamValue::Number(-3.0))]);
+    let louder = instantiate(&old, old.preset("fade").unwrap(), &louder, "en").unwrap();
+    assert_eq!(volume(&louder.kind).volume_db, Some(-3.0));
+    // Converted once: what it is now reads back the same.
+    assert_eq!(parse(&serde_json::to_vec(&old).unwrap()).unwrap(), old);
+
+    let new = parse(include_bytes!("fixtures/format-6.jqlibrary")).unwrap();
+    let curves: Vec<_> = new.curves.iter().map(|preset| preset.curve.clone()).collect();
+    let fader = FadeCurve::new(FadeDomain::Fader, FadeShape::EaseOut);
+    assert_eq!(curves, [FadeCurve::LINEAR, fader, FadeCurve::SLOW_TOP]);
+}
+
+/// A preset made by hand may have a parameter for its curve; it cannot choose one any more, but the library stays.
+#[test]
+fn a_parameter_for_a_curve_becomes_its_default() {
+    let label = json!({ "en": "Curve" });
+    let choice = |value: &str| json!({ "value": value, "label": { "en": value } });
+    let preset = json!({
+        "id": "p", "revision": 1, "title": { "en": "P" },
+        "params": [{ "id": "curve", "label": label, "type": "choice", "default": "decibel",
+                     "values": [choice("linear"), choice("decibel")] }],
+        "cue": { "type": "volume", "targets": "all", "action": "fade_stop", "curve": "{curve}" },
+    });
+    let lib = parse_json(library(json!([preset]))).unwrap();
+    let CueKind::Volume(fade) =
+        instantiate(&lib, &lib.presets[0], &params(&[("curve", ParamValue::Text("linear".into()))]), "en")
+            .unwrap()
+            .kind
+    else {
+        panic!()
+    };
+    assert_eq!(fade.curve, jq_show::FadeCurve::DECIBEL);
 }
 
 #[test]

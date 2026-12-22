@@ -10,73 +10,24 @@ use crate::parts::Part;
 pub const FORMAT: &str = "jqshow";
 /// Version of the show file, raised when a minor or major release adds
 /// something that programs before it would lose on saving; what a patch
-/// release writes never changes. Older shows open in every later program; one
-/// with a higher version is refused as too new. A show is written with the
-/// lowest version that holds all of it (`needed_version`), so older programs
-/// still open what they know completely.
-pub const VERSION: u32 = 6;
+/// release writes never changes. A show with a higher version is refused as
+/// too new; one below [`BASE_VERSION`] is converted on opening. A show is
+/// written with the lowest version that holds all of it (`needed_version`),
+/// so older programs still open what they know completely.
+pub const VERSION: u32 = 7;
+/// The lowest version read as it is and the lowest written. Files of the
+/// versions before are converted by [`crate::migrate`], the only place that
+/// knows them.
+pub const BASE_VERSION: u32 = 7;
 
 /// How deep groups nest: a group in a group in a group, no deeper.
 pub const MAX_GROUP_DEPTH: usize = 3;
 
 /// The lowest file version that knows everything `show` uses. Whatever is
-/// added to the show file is added here, under the version raised for it:
-/// - 2: delay between loop passes, links to library presets and device
-///   templates, the reading of cue numbers (these came while the version was
-///   still 1, in 0.4 to 0.6), a next cue some time after the end.
-/// - 3: cues kept loaded, the soundboard.
-/// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue; disarmed
-///   and flagged cues; volume, pan and rate cues that change by a step.
-/// - 5: sound cues and playlist items that play parts of their file; start cues that start their targets later in the
-///   file with the fade-in they have there, or with a fade-in time of their own.
-/// - 6: fade curves in a domain and shape of their own, drawn ones and ones from a library; different curves for the
-///   fade-in and the fade-out; curves of the effect on the others.
-fn needed_version(show: &Show) -> u32 {
-    let on_board = |cue: &Cue| cue.others.as_ref().is_some_and(|others| others.scope == OthersScope::Board);
-    let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
-    let newer_action = |button: &crate::BoardButton| match &button.content {
-        crate::ButtonContent::Action(own) => own.action.since_version_4(),
-        _ => false,
-    };
-    let newer_cue = |cue: &Cue| cue.disarmed || cue.flag.is_some() || cue.kind.is_step();
-    let has_parts = |cue: &Cue| match &cue.kind {
-        CueKind::Sound(sound) => sound.has_parts(),
-        CueKind::Playlist(playlist) => playlist.items.iter().any(|item| !item.parts.is_empty()),
-        _ => false,
-    };
-    let start_fade = |cue: &Cue| matches!(&cue.kind, CueKind::StartStop(c) if c.start_fade != StartFade::Here || c.fade_in.is_some());
-    let newer_curve = |cue: &Cue| {
-        cue.others.as_ref().is_some_and(|others| others.curve.is_some())
-            || match &cue.kind {
-                CueKind::Sound(sound) => !sound.curves.is_old(),
-                CueKind::Playlist(playlist) => !playlist.curves.is_old(),
-                CueKind::Volume(volume) => !volume.curve.is_old(),
-                CueKind::Pan(PanCue { curve, .. }) | CueKind::Rate(RateCue { curve, .. }) => {
-                    ![FadeCurve::LINEAR, FadeCurve::S_CURVE].contains(curve)
-                }
-                _ => false,
-            }
-    };
-    if show.others.curve.is_some() || show.all().into_iter().any(newer_curve) {
-        6
-    } else if show.all().into_iter().any(|cue| has_parts(cue) || start_fade(cue)) {
-        5
-    } else if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
-        4
-    } else if !show.soundboard.is_empty() || show.all().iter().any(|cue| cue.keep_loaded || on_board(cue)) {
-        3
-    } else if show.numbering != Numbering::default()
-        || show.devices.iter().any(|device| device.template.is_some())
-        || show.all().iter().any(|cue| {
-            cue.preset.is_some()
-                || matches!(cue.advance.at, AdvanceAt::AfterEnd { .. })
-                || matches!(&cue.kind, CueKind::Sound(sound) if sound.loop_delay != 0.0)
-        })
-    {
-        2
-    } else {
-        1
-    }
+/// added to the show file after the release of [`BASE_VERSION`] is a case
+/// here, under the version raised for it, with a line saying what it was.
+fn needed_version(_show: &Show) -> u32 {
+    BASE_VERSION
 }
 
 /// An id of its own type: random, stored as a UUID.
@@ -1515,9 +1466,7 @@ impl CueKind {
                 *d = duration.unwrap_or(0.0);
                 *c = match curve {
                     // Slow at a level says nothing here.
-                    Some(curve) if !matches!(curve.shape, FadeShape::SlowTop | FadeShape::SlowBottom) => {
-                        curve.plain()
-                    }
+                    Some(curve) if curve.shape != FadeShape::SlowTop => curve.plain(),
                     _ => default_plain_curve(),
                 };
             }
@@ -1599,7 +1548,7 @@ pub struct SoundCue {
     /// a vamp, e.g. bar starts.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub marks: Vec<f64>,
-    /// The parts of the file the cue plays, in order (show file version 5);
+    /// The parts of the file the cue plays, in order;
     /// none: the whole file. See [`crate::parts`].
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub parts: Vec<Part>,
@@ -1733,7 +1682,7 @@ pub enum AllKeyword {
 #[serde(rename_all = "snake_case")]
 pub enum VolumeAction {
     FadeTo,
-    /// By so many dB from the level each target has, within the show's limits (show file version 4).
+    /// By so many dB from the level each target has, within the show's limits.
     FadeBy,
     FadeStop,
 }
@@ -1817,7 +1766,7 @@ pub struct PanCue {
     /// -1 (left) … +1 (right).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub pan: f64,
-    /// `pan` is a step from where each target is (show file version 4).
+    /// `pan` is a step from where each target is.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub relative: bool,
     /// Seconds; 0 = at once (with a short smoothing).
@@ -1847,7 +1796,7 @@ pub struct RateCue {
     /// Semitones; `None` leaves the transposition as it is.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub transpose: Option<f64>,
-    /// `rate` (then in points) and `transpose` are steps from where each target is (show file version 4).
+    /// `rate` (then in points) and `transpose` are steps from where each target is.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub relative: bool,
     /// Seconds; 0 = at once (with a short smoothing).
@@ -2285,7 +2234,7 @@ pub struct PlaylistItem {
     /// normalized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalize_db: Option<f64>,
-    /// The parts of the file the item plays, in order (show file version 5),
+    /// The parts of the file the item plays, in order,
     /// as a sound cue's ([`SoundCue::parts`]); none: the whole file. They
     /// make the item's own cue time, in which its start and end count.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

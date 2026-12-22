@@ -7,16 +7,33 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::model::{FORMAT, Show, VERSION};
+use crate::model::{BASE_VERSION, FORMAT, Show, VERSION};
 
 pub const SHOW_FILE_EXTENSION: &str = "jqshow";
 
 #[derive(Debug)]
 pub enum ShowFileError {
-    Io { path: PathBuf, source: std::io::Error },
-    Parse { path: PathBuf, source: serde_json::Error },
-    WrongFormat { path: PathBuf, found: String },
-    TooNew { path: PathBuf, found: u32 },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    WrongFormat {
+        path: PathBuf,
+        found: String,
+    },
+    TooNew {
+        path: PathBuf,
+        found: u32,
+    },
+    /// The copy `path` of a show file in an older format could not be made; the file was not written over.
+    OriginalNotKept {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     InvalidName(String),
     Exists(PathBuf),
 }
@@ -25,7 +42,9 @@ pub enum ShowFileError {
 impl std::fmt::Display for ShowFileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Io { path, source } | Self::OriginalNotKept { path, source } => {
+                write!(f, "{}: {source}", path.display())
+            }
             Self::Parse { path, source } => write!(f, "{}: {source}", path.display()),
             other => write!(f, "{other:?}"),
         }
@@ -35,7 +54,7 @@ impl std::fmt::Display for ShowFileError {
 impl std::error::Error for ShowFileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io { source, .. } => Some(source),
+            Self::Io { source, .. } | Self::OriginalNotKept { source, .. } => Some(source),
             Self::Parse { source, .. } => Some(source),
             _ => None,
         }
@@ -47,11 +66,21 @@ impl std::error::Error for ShowFileError {
 pub struct ShowFile {
     pub path: PathBuf,
     pub show: Show,
+    /// The version the file has on disk if it is below [`BASE_VERSION`]: `show` was converted from it. [`ShowFile::save`]
+    /// keeps a copy of such a file.
+    pub converted: Option<u32>,
 }
 
 impl ShowFile {
+    /// `show` to be written to `path`.
+    pub fn new(path: PathBuf, show: Show) -> Self {
+        Self { path, show, converted: None }
+    }
+
+    /// Reads the show in `path`; one in an older format is converted, and the file stays as it is.
     pub fn load(path: &Path) -> Result<Self, ShowFileError> {
-        Ok(Self { path: path.to_owned(), show: read_show(path)? })
+        let (show, converted) = read_show(path)?;
+        Ok(Self { path: path.to_owned(), show, converted })
     }
 
     /// Unsaved changes, written next to the show file while editing.
@@ -75,7 +104,7 @@ impl ShowFile {
         if modified(&self.path).is_ok_and(|show_time| show_time >= saved_at) {
             return Ok(None);
         }
-        let show = read_show(&path)?;
+        let (show, _) = read_show(&path)?;
         Ok((show != self.show).then_some((show, saved_at)))
     }
 
@@ -90,9 +119,36 @@ impl ShowFile {
 
     /// Saves atomically: write a temporary file next to the target, then
     /// rename it over the target, so a crash never leaves a half-written show.
+    /// A file in an older format is copied first (see `original_copy`); if that
+    /// fails, it stays as it is and nothing is saved.
     pub fn save(&self) -> Result<(), ShowFileError> {
+        self.keep_original()?;
         write_atomic(&self.path, &crate::model::show_file_json(&self.show))
             .map_err(|source| ShowFileError::Io { path: self.path.clone(), source })
+    }
+
+    /// Keeps a copy of the file about to be written over if it is in an older
+    /// format. What counts is the file as it is now, not as it was opened: of
+    /// saves queued one after the other only the first replaces it.
+    fn keep_original(&self) -> Result<(), ShowFileError> {
+        let failed = |path: &Path, source| ShowFileError::OriginalNotKept { path: path.to_owned(), source };
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if self.converted.is_some() && e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(failed(&self.path, e));
+            }
+            // Nothing there, or writing it says what is wrong.
+            Err(_) => return Ok(()),
+        };
+        let header = std::str::from_utf8(&bytes).ok().and_then(|text| Header::read(text).ok());
+        let found = header.filter(|header| header.format == FORMAT).map(|header| header.version);
+        // A file that has become unreadable since it was opened is kept as well.
+        match found.or(self.converted) {
+            Some(version) if version < BASE_VERSION => {
+                copy_original(&self.path, version, &bytes).map_err(|(path, e)| failed(&path, e))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Folder holding the show file.
@@ -121,7 +177,7 @@ impl ShowFile {
         } else {
             Self::path_in(dir, &show.name)?
         };
-        let file = Self { path, show };
+        let file = Self::new(path, show);
         if let Err(error) = file.write_new(create_media) {
             if create_folder {
                 let _ = fs::remove_dir(file.dir());
@@ -199,32 +255,93 @@ fn valid_folder_name(name: &str) -> bool {
         && !name.chars().any(|c| FORBIDDEN.contains(&c) || c.is_control())
 }
 
-fn read_show(path: &Path) -> Result<Show, ShowFileError> {
+/// Where the copy of the show file `path` in format `version` goes that is kept before the show is saved in the current
+/// format: `Show.format-5.jqshow.bak`, or with a number (`Show.format-5-2.jqshow.bak`) for the `n`th one. Not a show
+/// file by its extension, so it is not mistaken for the show; without the `.bak` it is one again.
+fn original_copy(path: &Path, version: u32, n: u32) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_owned();
+    name.push(format!(".format-{version}"));
+    if n > 1 {
+        name.push(format!("-{n}"));
+    }
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    name.push(".bak");
+    path.with_file_name(name)
+}
+
+/// Writes `bytes`, the show file `path` in format `version`, to the first [`original_copy`] that is free, never over
+/// an existing file. One that holds the same already (of a save that failed after it) will do. The error names the copy
+/// that could not be made; nothing is left of it.
+fn copy_original(path: &Path, version: u32, bytes: &[u8]) -> Result<(), (PathBuf, std::io::Error)> {
+    let mut n = 1;
+    loop {
+        let copy = original_copy(path, version, n);
+        match fs::OpenOptions::new().write(true).create_new(true).open(&copy) {
+            Ok(mut file) => {
+                let written = file.write_all(bytes).and_then(|()| file.sync_all());
+                drop(file);
+                return written.map_err(|e| {
+                    let _ = fs::remove_file(&copy);
+                    (copy, e)
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::read(&copy).is_ok_and(|kept| kept == bytes) {
+                    return Ok(());
+                }
+                n += 1;
+            }
+            Err(e) => return Err((copy, e)),
+        }
+    }
+}
+
+/// The show in `path`, and the version of the file if it had to be converted.
+fn read_show(path: &Path) -> Result<(Show, Option<u32>), ShowFileError> {
     let io = |source| ShowFileError::Io { path: path.to_owned(), source };
     let text = fs::read_to_string(path).map_err(io)?;
-    // Some editors put a byte order mark at the start, which is no JSON.
-    let text = text.trim_start_matches('\u{feff}');
     let parse = |source| ShowFileError::Parse { path: path.to_owned(), source };
     // Checked before the rest, which a foreign or newer file may not match.
-    let header: Header = serde_json::from_str(text).map_err(parse)?;
+    let header = Header::read(&text).map_err(parse)?;
     if header.format != FORMAT {
         return Err(ShowFileError::WrongFormat { path: path.to_owned(), found: header.format });
     }
     if header.version > VERSION {
         return Err(ShowFileError::TooNew { path: path.to_owned(), found: header.version });
     }
-    let mut show: Show = serde_json::from_str(text).map_err(parse)?;
+    let converted = (header.version < BASE_VERSION).then_some(header.version);
+    let mut show: Show = if converted.is_some() {
+        let mut json = serde_json::from_str(without_mark(&text)).map_err(parse)?;
+        crate::migrate::show(&mut json);
+        serde_json::from_value(json).map_err(parse)?
+    } else {
+        serde_json::from_str(without_mark(&text)).map_err(parse)?
+    };
     show.version = VERSION;
     show.separate_ids();
     show.mend_board();
     show.settle_targets();
-    Ok(show)
+    Ok((show, converted))
+}
+
+/// Some editors put a byte order mark at the start, which is no JSON.
+fn without_mark(text: &str) -> &str {
+    text.trim_start_matches('\u{feff}')
 }
 
 #[derive(serde::Deserialize)]
 struct Header {
     format: String,
     version: u32,
+}
+
+impl Header {
+    fn read(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(without_mark(text))
+    }
 }
 
 /// [`write_atomic`] into a folder made if it is missing; the error names what could not be written.
@@ -654,7 +771,6 @@ mod tests {
         let show = every_kind();
         let json = serde_json::to_string_pretty(&show).unwrap();
         assert!(json.contains(r#""loop": "forever""#), "{json}");
-        assert!(json.contains(r#""curve": "decibel_s""#), "{json}");
         assert!(json.contains(r#""targets": "all""#), "{json}");
         assert!(json.contains(r#""mode": "next_mark""#), "{json}");
         assert!(json.contains(r#""type": "goto""#), "{json}");
@@ -662,6 +778,7 @@ mod tests {
         assert!(json.contains(r#""countdown": 900.0"#), "{json}");
         assert!(json.contains(r#""passes": "forever""#), "{json}");
         let compact = json.replace([' ', '\n'], "");
+        assert!(compact.contains(r#""fade_in_curve":{"domain":"decibel","shape":"s_curve"}"#), "{json}");
         assert!(
             compact.contains(r#""advance":{"start_next":true,"at":{"at":"before_end","secs":2.5}}"#),
             "{json}"
@@ -847,118 +964,120 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A case of `needed_version` (none yet) goes here with a show that needs it, one that does not, and one that has it
+    /// inside a group or on the soundboard.
     #[test]
     fn a_show_is_written_with_the_lowest_version_that_holds_it() {
         let dir = tempdir("version");
-        let sound = |sound: SoundCue| Cue::new(CueKind::Sound(sound));
-        let plain =
-            Show { name: "Show".into(), cues: vec![sound(SoundCue::new("a.wav"))], ..Show::default() };
-        let written = |show: &Show| {
-            let file = ShowFile { path: dir.join("Show.jqshow"), show: show.clone() };
+        let written = |show: Show| {
+            let file = ShowFile::new(dir.join("Show.jqshow"), show);
             file.save().unwrap();
+            let read = ShowFile::load(&file.path).unwrap();
             assert_eq!(
-                ShowFile::load(&file.path).unwrap().show,
-                *show,
+                (read.converted, &read.show),
+                (None, &file.show),
                 "the same in memory, whatever version"
             );
             let json: serde_json::Value = serde_json::from_slice(&fs::read(&file.path).unwrap()).unwrap();
             json["version"].as_u64().unwrap()
         };
-        assert_eq!(written(&plain), 1);
-        let with = |change: &dyn Fn(&mut Show)| {
-            let mut show = plain.clone();
-            change(&mut show);
-            written(&show)
-        };
-        assert_eq!(with(&|show| show.numbering = Numbering::Parts), 2);
-        assert_eq!(with(&|show| show.show_mode_locked = true), 1);
-        // Inside groups too.
-        let delayed = sound(SoundCue { loop_delay: 1.0, ..SoundCue::new("b.wav") });
-        let group = Cue::new(CueKind::Group(GroupCue { cues: vec![delayed], ..GroupCue::default() }));
-        assert_eq!(with(&|show| show.cues.push(group.clone())), 2);
-        let after_end = Advance::new(AdvanceAt::AfterEnd { secs: 2.0 });
-        assert_eq!(with(&|show| show.cues[0].advance = after_end), 2);
-        let library = uuid::Uuid::new_v4();
-        let preset = PresetRef { library, preset: "p".into(), revision: 1, params: Default::default() };
-        assert_eq!(with(&|show| show.cues[0].preset = Some(preset.clone())), 2);
-        let device = NetDevice {
-            id: "lx".into(),
-            name: "Desk".into(),
-            host: "10.0.0.5".into(),
-            port: 8000,
-            template: Some(DeviceTemplateRef { library, device: "d".into() }),
-        };
-        assert_eq!(with(&|show| show.devices = vec![device.clone()]), 2);
-        assert_eq!(with(&|show| show.cues[0].keep_loaded = true), 3);
-        assert_eq!(with(&|show| show.cues[0].disarmed = true), 4);
-        assert_eq!(with(&|show| show.cues[0].flag = Some(String::new())), 4, "also without a note");
-        let cut = sound(SoundCue { parts: vec![Part::file(1.0, 2.0)], ..SoundCue::new("c.wav") });
-        assert_eq!(with(&|show| show.cues.push(cut.clone())), 5);
-        let in_group = Cue::new(CueKind::Group(GroupCue { cues: vec![cut.clone()], ..GroupCue::default() }));
-        assert_eq!(with(&|show| show.cues.push(in_group.clone())), 5, "inside groups too");
-        let ease = FadeCurve::new(FadeDomain::Decibel, FadeShape::EaseIn);
-        let sounds = |curves| sound(SoundCue { curves, ..SoundCue::new("d.wav") });
-        for (curve, version) in
-            [(FadeCurve::DECIBEL, 1), (FadeCurve::SLOW_TOP, 1), (FadeCurve::SLOW_BOTTOM, 1), (ease, 6)]
-        {
-            assert_eq!(
-                with(&|show| show.cues.push(sounds(FadeCurves::both(curve.clone())))),
-                version,
-                "{curve:?}"
-            );
-        }
-        let apart = FadeCurves { fade_in: FadeCurve::LINEAR, ..FadeCurves::default() };
-        assert_eq!(with(&|show| show.cues.push(sounds(apart.clone()))), 6, "a curve for each fade");
-        let others = OthersEffect { curve: Some(FadeCurve::LINEAR), ..OthersEffect::default() };
-        assert_eq!(with(&|show| show.others = others.clone()), 6);
-        assert_eq!(with(&|show| show.cues[0].others = Some(others.clone())), 6);
-        for (curve, version) in [(FadeCurve::LINEAR, 1), (FadeCurve::S_CURVE, 1), (FadeCurve::DECIBEL, 6)] {
-            let CueKind::Pan(pan) = CueKind::control(ControlKind::Pan, Targets::All(AllKeyword::All)) else {
-                unreachable!()
-            };
-            let pan = Cue::new(CueKind::Pan(PanCue { curve: curve.clone(), ..pan }));
-            assert_eq!(with(&|show| show.cues.push(pan.clone())), version, "pan {curve:?}");
-        }
-        let own = |show: &mut Show| {
-            let mut page = BoardPage::new("Page".into());
-            page.buttons.push(BoardButton::own(Cell::new(0, 0), cut.clone()));
-            show.soundboard.push(page);
-        };
-        assert_eq!(with(&own), 5, "a button's own cue too");
-        let mut list = PlaylistCue::new(vec!["a.wav".into()]);
-        assert_eq!(with(&|show| show.cues.push(Cue::new(CueKind::Playlist(list.clone())))), 1);
-        list.items[0].parts = vec![Part::file(1.0, 2.0)];
-        assert_eq!(
-            with(&|show| show.cues.push(Cue::new(CueKind::Playlist(list.clone())))),
-            5,
-            "a playlist's items too"
+        assert_eq!(written(Show { name: "Show".into(), ..Show::default() }), u64::from(BASE_VERSION));
+        assert_eq!(written(every_kind()), u64::from(BASE_VERSION));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    const OLD: &[u8] = include_bytes!("migrate/fixtures/format-5.jqshow");
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_older_show_is_converted_and_the_original_kept_on_saving() {
+        let dir = tempdir("converted");
+        let path = dir.join("Show.jqshow");
+        // A byte order mark is kept as well: the copy is the file as it was.
+        let old = [b"\xEF\xBB\xBF", OLD].concat();
+        fs::write(&path, &old).unwrap();
+        let file = ShowFile::load(&path).unwrap();
+        assert_eq!((file.converted, file.show.version), (Some(5), VERSION));
+        assert_eq!(fs::read(&path).unwrap(), old, "opening changes nothing");
+        assert_eq!(names(&dir), ["Show.jqshow"]);
+
+        // Not told by the caller that it was converted: the file counts.
+        ShowFile::new(path.clone(), file.show.clone()).save().unwrap();
+        let copy = dir.join("Show.format-5.jqshow.bak");
+        assert_eq!(fs::read(&copy).unwrap(), old);
+        let saved = ShowFile::load(&path).unwrap();
+        assert_eq!((saved.converted, &saved.show), (None, &file.show));
+
+        // Saves after that, also one queued before the first was done, keep nothing more.
+        file.save().unwrap();
+        saved.save().unwrap();
+        assert_eq!(names(&dir), ["Show.format-5.jqshow.bak", "Show.jqshow"]);
+
+        // An older program's show in its place again: a copy already there is never written over.
+        let other = String::from_utf8(OLD.to_vec()).unwrap().replace("Every kind", "Other");
+        fs::write(&path, &other).unwrap();
+        file.save().unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), old);
+        assert_eq!(fs::read_to_string(dir.join("Show.format-5-2.jqshow.bak")).unwrap(), other);
+        // One with the same content does.
+        fs::write(&path, &old).unwrap();
+        file.save().unwrap();
+        assert_eq!(names(&dir).len(), 3);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn without_a_copy_of_the_original_nothing_is_saved() {
+        let dir = tempdir("not-kept");
+        // As long as names can be; that of the copy is too long.
+        let path = dir.join(format!("{}.jqshow", "x".repeat(245)));
+        fs::write(&path, OLD).unwrap();
+        let file = ShowFile::load(&path).unwrap();
+        let error = file.save().unwrap_err();
+        assert!(
+            matches!(&error, ShowFileError::OriginalNotKept { path: copy, .. } if *copy != path),
+            "{error}"
         );
-        let control = |kind| CueKind::control(kind, Targets::All(AllKeyword::All));
-        use crate::model::ControlKind as K;
-        for kind in [K::Volume, K::Pan, K::Rate] {
-            assert_eq!(with(&|show| show.cues.push(Cue::new(control(kind)))), 1);
-            let mut step = control(kind);
-            match &mut step {
-                CueKind::Volume(c) => c.set_action(VolumeAction::FadeBy),
-                CueKind::Pan(c) => c.set_relative(true),
-                CueKind::Rate(c) => c.set_relative(true),
-                _ => unreachable!(),
-            }
-            assert_eq!(with(&|show| show.cues.push(Cue::new(step.clone()))), 4, "{kind:?} by a step");
-        }
-        let board_only = OthersEffect { scope: OthersScope::Board, ..OthersEffect::default() };
-        assert_eq!(with(&|show| show.cues[0].others = Some(board_only.clone())), 3);
-        assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
-        let on_page = |action: BoardAction| {
-            let mut page = BoardPage::new("Page".into());
-            page.buttons.push(BoardButton::action(Cell::new(0, 0), action));
-            page
-        };
-        assert_eq!(with(&|show| show.soundboard.push(on_page(BoardAction::PlayheadNext))), 3);
-        let load = BoardAction::load_at(plain.cues[0].id, 12.0, false);
-        for newer in BoardAction::ALL.into_iter().filter(|action| action.since_version_4()).chain([load]) {
-            assert_eq!(with(&|show| show.soundboard.push(on_page(newer))), 4, "{newer:?}");
-        }
+        assert_eq!(fs::read(&path).unwrap(), OLD, "as it was");
+        assert_eq!(names(&dir).len(), 1);
+
+        // Nor if it cannot be read any more.
+        let gone = dir.join("Folder.jqshow");
+        fs::create_dir(&gone).unwrap();
+        let converted = ShowFile { path: gone.clone(), ..file.clone() };
+        assert!(matches!(converted.save(), Err(ShowFileError::OriginalNotKept { path, .. }) if path == gone));
+        // Damaged meanwhile it is kept, and one that was deleted leaves nothing to keep.
+        let damaged = ShowFile { path: dir.join("Damaged.jqshow"), ..file.clone() };
+        fs::write(&damaged.path, "{ damaged").unwrap();
+        damaged.save().unwrap();
+        assert_eq!(fs::read(dir.join("Damaged.format-5.jqshow.bak")).unwrap(), b"{ damaged");
+        ShowFile { path: dir.join("New.jqshow"), ..file }.save().unwrap();
+        assert!(!dir.join("New.format-5.jqshow.bak").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_autosave_of_an_older_program_is_converted() {
+        let dir = tempdir("old-autosave");
+        let path = dir.join("Show.jqshow");
+        fs::write(&path, OLD).unwrap();
+        // File times can be coarse; make the autosave clearly newer.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let file = ShowFile::load(&path).unwrap();
+        fs::write(file.autosave_path(), OLD).unwrap();
+        assert!(file.load_autosave().unwrap().is_none(), "same as the show");
+        let other = String::from_utf8(OLD.to_vec()).unwrap().replace("Every kind", "Other");
+        fs::write(file.autosave_path(), other).unwrap();
+        let (found, _) = file.load_autosave().unwrap().unwrap();
+        assert_eq!(found, Show { name: "Other".into(), ..file.show.clone() });
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -974,6 +1093,7 @@ devices: host id name port template
 exit: level mode stop
 exit_loop: level mode stop targets
 fade_in_curve: domain points preset shape
+fade_out_curve: domain shape
 goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
@@ -990,7 +1110,7 @@ outputs: id name
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets
-playlist: curve fade_in fade_in_curve fade_out fade_out_curve gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
+playlist: fade_in fade_in_curve fade_out fade_out_curve gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
 points: after before corner x y
 position: crossfade_ms targets to
 preset: library name preset
@@ -999,7 +1119,7 @@ reset: duration targets
 scene: advance color disarmed flag hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
 second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
-sound: curve end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_delay marks normalize_db output pan parts start vamps volume_db
+sound: end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_delay marks normalize_db output pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 stopwatch: action watch

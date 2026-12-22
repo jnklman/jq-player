@@ -1018,7 +1018,7 @@ fn curves_of_libraries_are_taken_by_name() {
     let fade = ["fader", "db", "amplitude", "linear", "s-curve", "ease-in", "ease-out"];
     assert_eq!(next("cue sound set fade-in-curve "), [&fade[..], &names].concat());
     assert_eq!(next("cue pan set curve "), [&fade[3..], &names].concat());
-    assert_eq!(next("cue sound set curve db s"), ["s-curve", "slow-top", "slow-bottom"]);
+    assert_eq!(next("cue sound set curve db s"), ["s-curve", "slow-top"]);
 }
 
 /// Every property is read back as it was written.
@@ -1158,7 +1158,7 @@ fn properties_are_set_and_read_back() {
         ("list", "set fade-out-curve ease-out", F::FadeOutCurve, curve(DB, S::EaseOut)),
         ("group", "set fade-out-curve fader", F::FadeOutCurve, curve(FADER, S::Linear)),
         ("sound", "set others-curve amplitude s-curve", F::OthersCurve, curve(AMPLITUDE, S::SCurve)),
-        ("fade", "set curve db slow-bottom", F::Curve, curve(DB, S::SlowBottom)),
+        ("fade", "set curve db slow-top", F::Curve, curve(DB, S::SlowTop)),
         ("pan", "set curve linear", F::Curve, curve(None, S::Linear)),
         ("rate", "set curve ease-in", F::Curve, curve(None, S::EaseIn)),
         ("list", "set preserve-pitch off", F::PreservePitch, word("off")),

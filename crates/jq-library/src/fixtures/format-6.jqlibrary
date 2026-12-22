@@ -1,0 +1,39 @@
+{
+  "curves": [
+    {
+      "curve": "linear",
+      "id": "even",
+      "name": {
+        "en": "Even"
+      },
+      "revision": 1
+    },
+    {
+      "curve": {
+        "domain": "fader",
+        "shape": "slow_bottom"
+      },
+      "id": "bottom",
+      "name": {
+        "en": "Bottom"
+      },
+      "revision": 1
+    },
+    {
+      "curve": "decibel_slow_top",
+      "id": "top",
+      "name": {
+        "en": "Top"
+      },
+      "revision": 1
+    }
+  ],
+  "format": "jqlibrary",
+  "id": "79e79663-2946-4f1c-a78c-b100e69136c0",
+  "name": {
+    "en": "Development build"
+  },
+  "presets": [],
+  "revision": 4,
+  "version": 6
+}

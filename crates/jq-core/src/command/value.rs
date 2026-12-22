@@ -280,9 +280,7 @@ impl Reader<'_> {
         }
         let domain = DOMAINS.iter().find(|(word, _)| self.choice(field, word)).map(|(_, domain)| *domain);
         let both = both_ways(field);
-        let mut shapes = SHAPES
-            .iter()
-            .filter(|(_, shape)| both || !matches!(shape, FadeShape::SlowTop | FadeShape::SlowBottom));
+        let mut shapes = SHAPES.iter().filter(|(_, shape)| both || *shape != FadeShape::SlowTop);
         match (domain, shapes.find(|(word, _)| self.choice(field, word))) {
             (None, None) => self.quoted(Expect::Value(field)).map(Given::Name),
             (domain, shape) => {

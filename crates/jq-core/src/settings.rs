@@ -400,16 +400,7 @@ impl SettingsFile {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(error(&e)),
         };
-        let mut raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
-        if let Some(map) = raw.as_object_mut() {
-            // One jump time for all three jumps (before they were separate).
-            if let Some(jump) = map.get("jump").and_then(Value::as_f64) {
-                map.remove("jump");
-                for key in ["jump_back", "jump_forward", "jump_end"] {
-                    map.insert(key.into(), jump.into());
-                }
-            }
-        }
+        let raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
         let mut readable = raw.clone();
         readable_part(&mut readable, &|value| Stored::deserialize(value).is_ok());
         let Stored { mut general, shows, startup_pending } =
@@ -808,20 +799,6 @@ mod tests {
         assert_eq!(s.osc_senders(), Ok(Some(vec!["10.0.0.5".parse().unwrap()])));
         s.osc_allowed.push("desk".into());
         assert_eq!(s.osc_senders(), Err("desk"));
-    }
-
-    #[test]
-    fn one_old_jump_time_sets_all_three() {
-        let path = tempdir("jump").join("settings.json");
-        std::fs::write(&path, r#"{ "jump": 4.0, "fade_all": 2.0 }"#).unwrap();
-        let s = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!((s.jump_back, s.jump_forward, s.jump_end, s.fade_all), (4.0, 4.0, 4.0, 2.0));
-
-        LocalSettings { jump_end: 1.0, ..s }.save(&path, "a").unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("\"jump\""), "only the new fields are written");
-        let s = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!((s.jump_back, s.jump_end), (4.0, 1.0));
     }
 
     #[test]

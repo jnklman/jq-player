@@ -18,21 +18,35 @@ pub struct Editor {
     redo: Vec<Show>,
     /// The show as last saved (or loaded); undoing back to it is not dirty.
     saved: Show,
+    /// `saved` is not what the show file holds, so the show is unsaved whatever it is (see [`Editor::mark_converted`]).
+    converted: bool,
     revision: u64,
 }
 
 impl Editor {
     pub fn new(show: Show) -> Self {
-        Self { saved: show.clone(), show, undo: Vec::new(), redo: Vec::new(), revision: 0 }
+        Self { saved: show.clone(), show, undo: Vec::new(), redo: Vec::new(), converted: false, revision: 0 }
     }
 
     pub fn show(&self) -> &Show {
         &self.show
     }
 
-    /// True if the show differs from the last [`Editor::mark_saved`].
+    /// True if the show is not in its file as it is now: edited since the last [`Editor::mark_saved`], or converted
+    /// on opening and not saved yet.
     pub fn is_dirty(&self) -> bool {
+        self.converted || self.is_edited()
+    }
+
+    /// True if the show differs from [`Editor::saved`].
+    pub fn is_edited(&self) -> bool {
         self.show != self.saved
+    }
+
+    /// The show was converted from an older file format on opening: it stays unsaved until it is saved, also when every
+    /// edit is undone.
+    pub fn mark_converted(&mut self) {
+        self.converted = true;
     }
 
     /// Counts every change, undo and redo; tells whether an autosave is current.
@@ -82,6 +96,7 @@ impl Editor {
     /// it was taken from here).
     pub fn mark_saved(&mut self, saved: Show) {
         self.saved = saved;
+        self.converted = false;
     }
 
     /// Applies an arbitrary change as one undo step. Linked cues follow
@@ -813,6 +828,21 @@ mod tests {
         assert!(!e.is_dirty(), "back to the saved show");
         e.undo();
         assert!(e.is_dirty(), "before the save");
+    }
+
+    #[test]
+    fn a_converted_show_is_dirty_until_it_is_saved() {
+        let mut e = Editor::new(Show::default());
+        e.mark_converted();
+        assert!(e.is_dirty() && !e.is_edited());
+        e.insert(0, sound("a"));
+        e.undo();
+        assert!(e.is_dirty() && !e.is_edited(), "back to the opened show, which is not in the file");
+        e.mark_saved(e.show().clone());
+        assert!(!e.is_dirty());
+        e.redo();
+        e.undo();
+        assert!(!e.is_dirty(), "now it is");
     }
 
     #[test]

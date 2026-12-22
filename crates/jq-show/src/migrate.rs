@@ -1,0 +1,144 @@
+//! Brings shows and presets of the file versions before [`BASE_VERSION`](crate::BASE_VERSION) into its form, on the
+//! JSON of the file, before it is read into the model. This is the only place that knows what those files looked like;
+//! nothing here depends on the model, so it stays as it is when the model changes.
+//!
+//! What came with versions 2 to 6 were additions, so one conversion does for all of them: it changes what it finds in
+//! an old form, whatever version the file has, and leaves the rest alone, also what no version allowed (reading the
+//! result then fails as it would have). `show` changes what the show itself has and goes over all its cues, wherever
+//! they are; [`cue`] changes one cue and those in it. A new conversion is a function on a cue's fields called in
+//! [`cue`], and one on the show's called in `show`.
+//!
+//! The old forms:
+//! - A curve was one of six names (`"decibel_slow_top"`), from version 6 on also an object where no name fitted. Now it
+//!   is always the object.
+//! - A sound or playlist cue had one `curve` for its fade-in and fade-out, slow at the same level, from version 6 on
+//!   also `fade_in_curve` and `fade_out_curve`. Now it has only those two.
+//! - The shape `slow_bottom` was slow near the quieter level, whichever way the fade went. Now it is the ease that is
+//!   the same for the way the fade goes. Where that is not known (a volume cue to a level) it is the one of a fade
+//!   down: the only thing a conversion changes, for such a cue that fades up.
+
+use serde_json::{Map, Value, json};
+
+/// Converts the show in the JSON of its file.
+pub(crate) fn show(show: &mut Value) {
+    let Some(fields) = show.as_object_mut() else { return };
+    others(fields, &as_it_is);
+    every_cue(fields, &mut |found| cue(found, &as_it_is));
+}
+
+/// Converts a cue and, if it is a group, the cues in it. `filled` gives a string of the cue as it reads with the
+/// defaults of its parameters: a preset's cue may hold placeholders. One that stands for a whole curve is replaced by
+/// the curve it is by default, as a curve is no string any more.
+pub fn cue(cue: &mut Value, filled: &dyn Fn(&str) -> String) {
+    let Some(fields) = cue.as_object_mut() else { return };
+    others(fields, filled);
+    curves(fields, filled);
+    if let Some(Value::Array(inner)) = fields.get_mut("cues") {
+        inner.iter_mut().for_each(|inner| self::cue(inner, filled));
+    }
+}
+
+/// Converts a curve that belongs to no cue, a library's.
+pub fn curve(curve: &mut Value) {
+    convert_curve(curve, Way::Level { up: false }, &as_it_is);
+}
+
+/// A string outside a preset has no placeholders.
+fn as_it_is(text: &str) -> String {
+    text.to_owned()
+}
+
+/// Calls `change` for the cues of the list and the soundboard buttons' own, not for those in groups.
+fn every_cue(show: &mut Map<String, Value>, change: &mut dyn FnMut(&mut Value)) {
+    if let Some(Value::Array(cues)) = show.get_mut("cues") {
+        cues.iter_mut().for_each(&mut *change);
+    }
+    let Some(Value::Array(pages)) = show.get_mut("soundboard") else { return };
+    for page in pages {
+        let Some(Value::Array(buttons)) = page.get_mut("buttons") else { continue };
+        buttons.iter_mut().filter_map(|button| button.get_mut("cue")).for_each(&mut *change);
+    }
+}
+
+/// The effect on the other cues, of a cue or the show.
+fn others(fields: &mut Map<String, Value>, filled: &dyn Fn(&str) -> String) {
+    if let Some(curve) = fields.get_mut("others").and_then(|others| others.get_mut("curve")) {
+        // The others go down; the way back from a duck is the same backwards.
+        convert_curve(curve, Way::Level { up: false }, filled);
+    }
+}
+
+/// The curves of a cue's own fades.
+fn curves(fields: &mut Map<String, Value>, filled: &dyn Fn(&str) -> String) {
+    let way = match fields.get("type").and_then(Value::as_str) {
+        Some("sound" | "playlist") => {
+            let present = |curve: Option<Value>| curve.filter(|curve| !curve.is_null());
+            let both = present(fields.remove("curve"));
+            for (key, way) in [("fade_in_curve", Way::In), ("fade_out_curve", Way::Out)] {
+                // Without any of them the curves were slow at the top, which is what a missing one means now.
+                if let Some(mut curve) = present(fields.remove(key)).or_else(|| both.clone()) {
+                    convert_curve(&mut curve, way, filled);
+                    fields.insert(key.into(), curve);
+                }
+            }
+            return;
+        }
+        Some("volume") => {
+            let by_step = fields.get("action").is_some_and(|action| action == "fade_by");
+            let step = fields.get("volume_db").and_then(Value::as_f64);
+            Way::Level { up: by_step && step.is_some_and(|step| step > 0.0) }
+        }
+        Some("pan" | "rate") => Way::Value,
+        _ => return,
+    };
+    if let Some(curve) = fields.get_mut("curve") {
+        convert_curve(curve, way, filled);
+    }
+}
+
+/// Which way a fade goes that has a curve.
+#[derive(Clone, Copy)]
+enum Way {
+    In,
+    Out,
+    /// To a level or by a step, `up` as far as that is known.
+    Level {
+        up: bool,
+    },
+    /// Of a value that is no level (pan, rate).
+    Value,
+}
+
+fn convert_curve(curve: &mut Value, way: Way, filled: &dyn Fn(&str) -> String) {
+    if let Value::String(name) = curve
+        && let Some(named) = named(&filled(name))
+    {
+        *curve = named;
+    }
+    let Some(shape) = curve.get_mut("shape") else { return };
+    let now = match (shape.as_str(), way) {
+        (Some("slow_top"), Way::In) => "ease_out",
+        (Some("slow_top"), Way::Out) => "ease_in",
+        (Some("slow_bottom"), Way::In | Way::Level { up: true } | Way::Value) => "ease_in",
+        (Some("slow_bottom"), Way::Out | Way::Level { up: false }) => "ease_out",
+        _ => return,
+    };
+    *shape = now.into();
+}
+
+/// The curve an old name stood for.
+fn named(name: &str) -> Option<Value> {
+    let (domain, shape) = match name {
+        "linear" => ("amplitude", "linear"),
+        "s_curve" => ("amplitude", "s_curve"),
+        "decibel" => ("decibel", "linear"),
+        "decibel_s" => ("decibel", "s_curve"),
+        "decibel_slow_top" => ("decibel", "slow_top"),
+        "decibel_slow_bottom" => ("decibel", "slow_bottom"),
+        _ => return None,
+    };
+    Some(json!({ "domain": domain, "shape": shape }))
+}
+
+#[cfg(test)]
+mod tests;

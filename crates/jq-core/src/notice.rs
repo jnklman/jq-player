@@ -208,6 +208,9 @@ pub enum Notice {
     SettingsIgnored {
         error: Detail,
     },
+    /// The show was opened from a file in an older format: it counts as unsaved, and the first save keeps a copy of
+    /// that file.
+    ShowConverted,
     LinkSynced {
         cue: CueName,
     },

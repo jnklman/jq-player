@@ -1,0 +1,237 @@
+{
+  "author": "Op",
+  "format": "jqlibrary",
+  "id": "9ad2a528-3f7d-482d-a204-2e1b9a62adfb",
+  "name": {
+    "en": "Released"
+  },
+  "presets": [
+    {
+      "cue": {
+        "advance": {
+          "at": {
+            "at": "end"
+          },
+          "start_next": false
+        },
+        "color": null,
+        "curve": "linear",
+        "end": null,
+        "end_fade": false,
+        "fade_in": 1.0,
+        "fade_out": 2.0,
+        "file": "",
+        "loop": 0,
+        "loop_delay": 0.0,
+        "marks": [],
+        "notes": "",
+        "others": null,
+        "output": "main",
+        "pan": 0.0,
+        "parts": [],
+        "passes": 0,
+        "pre_wait": 0.0,
+        "release_trigger": false,
+        "script_ref": "",
+        "second_trigger": {
+          "action": "ignore"
+        },
+        "start": 0.0,
+        "type": "sound",
+        "vamps": [],
+        "volume_db": 0.0
+      },
+      "id": "sound-linear",
+      "revision": 1,
+      "title": {
+        "en": "Sound linear"
+      }
+    },
+    {
+      "cue": {
+        "advance": {
+          "at": {
+            "at": "end"
+          },
+          "start_next": false
+        },
+        "color": null,
+        "end": null,
+        "end_fade": false,
+        "fade_in": 1.0,
+        "fade_out": 2.0,
+        "file": "",
+        "loop": 0,
+        "loop_delay": 0.0,
+        "marks": [],
+        "notes": "",
+        "others": null,
+        "output": "main",
+        "pan": 0.0,
+        "parts": [],
+        "passes": 0,
+        "pre_wait": 0.0,
+        "release_trigger": false,
+        "script_ref": "",
+        "second_trigger": {
+          "action": "ignore"
+        },
+        "start": 0.0,
+        "type": "sound",
+        "vamps": [],
+        "volume_db": 0.0
+      },
+      "id": "sound-missing",
+      "revision": 1,
+      "title": {
+        "en": "Sound missing"
+      }
+    },
+    {
+      "cue": {
+        "advance": {
+          "at": {
+            "at": "end"
+          },
+          "start_next": false
+        },
+        "color": null,
+        "cues": [
+          {
+            "advance": {
+              "at": {
+                "at": "end"
+              },
+              "start_next": false
+            },
+            "color": null,
+            "curve": "decibel_slow_bottom",
+            "end": null,
+            "end_fade": false,
+            "fade_in": 0.0,
+            "fade_out": 0.0,
+            "file": "",
+            "id": "71712d54-ec23-43ab-b1eb-1ca3a76c97b8",
+            "loop": 0,
+            "loop_delay": 0.0,
+            "marks": [],
+            "notes": "",
+            "others": null,
+            "output": "main",
+            "pan": 0.0,
+            "parts": [
+              {
+                "fade": null,
+                "fade_before": null,
+                "from": 0.0,
+                "gain_db": 0.0,
+                "times": 1,
+                "to": 2.0
+              }
+            ],
+            "passes": 0,
+            "pre_wait": 0.0,
+            "release_trigger": false,
+            "script_ref": "",
+            "second_trigger": {
+              "action": "ignore"
+            },
+            "start": 0.0,
+            "title": "in",
+            "type": "sound",
+            "vamps": [],
+            "volume_db": 0.0
+          },
+          {
+            "action": "fade_stop",
+            "advance": {
+              "at": {
+                "at": "end"
+              },
+              "start_next": false
+            },
+            "color": null,
+            "curve": "decibel",
+            "duration": 3.0,
+            "id": "490a23de-884e-41e4-8353-e9b4255e58c6",
+            "notes": "",
+            "others": null,
+            "passes": 0,
+            "pre_wait": 0.0,
+            "release_trigger": false,
+            "script_ref": "",
+            "second_trigger": {
+              "action": "ignore"
+            },
+            "targets": "all",
+            "title": "in2",
+            "type": "volume",
+            "volume_db": null
+          }
+        ],
+        "mode": "sequence",
+        "notes": "",
+        "others": null,
+        "passes": 0,
+        "pre_wait": 0.0,
+        "release_trigger": false,
+        "script_ref": "",
+        "second_trigger": {
+          "action": "ignore"
+        },
+        "type": "group"
+      },
+      "id": "group",
+      "revision": 1,
+      "title": {
+        "en": "Group"
+      }
+    },
+    {
+      "cue": {
+        "action": "fade_to",
+        "advance": {
+          "at": {
+            "at": "end"
+          },
+          "start_next": false
+        },
+        "color": null,
+        "curve": "decibel_slow_bottom",
+        "duration": 3.0,
+        "notes": "",
+        "others": null,
+        "passes": 0,
+        "pre_wait": 0.0,
+        "release_trigger": false,
+        "script_ref": "",
+        "second_trigger": {
+          "action": "ignore"
+        },
+        "targets": "all",
+        "type": "volume",
+        "volume_db": "{level}"
+      },
+      "id": "fade",
+      "params": [
+        {
+          "default": -10.0,
+          "id": "level",
+          "label": {
+            "en": "Level"
+          },
+          "max": 0.0,
+          "min": -60.0,
+          "type": "float",
+          "unit": "dB"
+        }
+      ],
+      "revision": 1,
+      "title": {
+        "en": "Fade"
+      }
+    }
+  ],
+  "revision": 5,
+  "version": 5
+}

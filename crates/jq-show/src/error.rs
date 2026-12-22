@@ -38,6 +38,12 @@ pub enum ShowError {
         found: u32,
         current: u32,
     },
+    /// Not saved: the show file is in an older format, and the copy to keep of it, `path`, could not be made. The file
+    /// is as it was.
+    OriginalNotKept {
+        path: String,
+        error: String,
+    },
     InvalidName {
         name: String,
     },
@@ -59,6 +65,9 @@ impl From<ShowFileError> for ShowError {
             ShowFileError::WrongFormat { path, found } => Self::FileWrongFormat { path: shown(&path), found },
             ShowFileError::TooNew { path, found } => {
                 Self::FileTooNew { path: shown(&path), found, current: VERSION }
+            }
+            ShowFileError::OriginalNotKept { path, source } => {
+                Self::OriginalNotKept { path: shown(&path), error: source.to_string() }
             }
             ShowFileError::InvalidName(name) => Self::InvalidName { name },
             ShowFileError::Exists(path) => Self::Exists { path: shown(&path) },

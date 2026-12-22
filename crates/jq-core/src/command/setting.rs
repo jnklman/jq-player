@@ -435,7 +435,6 @@ pub const SHAPES: Words<FadeShape> = &[
     ("ease-in", FadeShape::EaseIn),
     ("ease-out", FadeShape::EaseOut),
     ("slow-top", FadeShape::SlowTop),
-    ("slow-bottom", FadeShape::SlowBottom),
 ];
 const PLAYLIST_LOOPS: Words<bool> = &[("forever", true), ("off", false)];
 const SHUFFLES: Words<Shuffle> =
@@ -755,7 +754,7 @@ fn plain_curve(slot: &mut FadeCurve, to: Option<&Given>) -> Option<Given> {
         Some(
             Given::Curve { domain: None, shape, preset }
             | Given::Curve { shape, preset: preset @ Some(_), .. },
-        ) if !matches!(shape, FadeShape::SlowTop | FadeShape::SlowBottom) => {
+        ) if *shape != FadeShape::SlowTop => {
             *slot = FadeCurve { domain: FadeDomain::Amplitude, shape: shape.clone(), preset: preset.clone() };
         }
         Some(_) => return None,
@@ -772,10 +771,10 @@ fn fade_curves(curves: &mut FadeCurves, field: Field, to: Option<&Given>) -> Opt
             if let Some(to) = to {
                 *curves = FadeCurves::both(curve_of(to)?);
             }
-            let slow = [FadeShape::SlowTop, FadeShape::SlowBottom];
-            let slow = slow.map(|shape| FadeCurve { shape, ..curves.fade_in.clone() });
-            let mut all = std::iter::once(curves.fade_in.clone()).chain(slow);
-            let one = all.find(|curve| FadeCurves::both(curve.clone()) == *curves);
+            let slow = FadeCurve { shape: FadeShape::SlowTop, ..curves.fade_in.clone() };
+            let one = [curves.fade_in.clone(), slow]
+                .into_iter()
+                .find(|curve| FadeCurves::both(curve.clone()) == *curves);
             Some(one.map_or(Given::Unset, |curve| curve_given(&curve)))
         }
     }

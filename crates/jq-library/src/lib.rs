@@ -138,19 +138,35 @@ pub fn parse(bytes: &[u8]) -> Result<Library, LibraryError> {
     let invalid = |e: serde_json::Error| LibraryError::Invalid { error: e.to_string() };
     // Some editors put a byte order mark at the start, which is no JSON.
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
+    let mut value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
     let found = value.get("format").and_then(Value::as_str).unwrap_or_default();
     if found != FORMAT {
         return Err(LibraryError::WrongFormat { found: found.to_string() });
     }
-    if let Some(found) = value.get("version").and_then(Value::as_u64)
-        && found > VERSION as u64
-    {
+    let version = value.get("version").and_then(Value::as_u64);
+    if let Some(found) = version.filter(|found| *found > u64::from(VERSION)) {
         return Err(LibraryError::TooNew { found: found.min(u32::MAX as u64) as u32, current: VERSION });
     }
-    let library: Library = serde_json::from_value(value).map_err(invalid)?;
+    let old = version.is_some_and(|version| version < u64::from(BASE_VERSION));
+    if old && let Some(Value::Array(curves)) = value.get_mut("curves") {
+        curves.iter_mut().filter_map(|preset| preset.get_mut("curve")).for_each(jq_show::migrate::curve);
+    }
+    let mut library: Library = serde_json::from_value(value).map_err(invalid)?;
+    if old {
+        library.presets.iter_mut().for_each(convert);
+    }
+    library.version = VERSION;
     validate(&library)?;
     Ok(library)
+}
+
+/// Brings the cue of a preset from an older file into the present form. Its texts are read with the parameters at their
+/// defaults where a placeholder cannot stand for the value any more.
+fn convert(preset: &mut Preset) {
+    let values = values(preset, &lenient(preset, &BTreeMap::new()), "en");
+    jq_show::migrate::cue(&mut preset.cue, &|text| {
+        template::fill_text(text, &values).unwrap_or_else(|_| text.to_owned())
+    });
 }
 
 /// Checks ids, parameters and that every preset makes a valid cue with its
@@ -571,7 +587,8 @@ pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The names a sound's or playlist's curves have in its JSON: one for both fades, or one each. They count as one field.
+/// The names of curves in a cue's JSON: a sound or playlist has one for each fade, which count as one field, named as
+/// other cues' only one.
 const CURVE_FIELDS: [&str; 3] = ["curve", "fade_in_curve", "fade_out_curve"];
 
 fn one_curve(fields: &mut Map<String, Value>) {

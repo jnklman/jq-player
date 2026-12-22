@@ -37,9 +37,6 @@ pub enum Shape {
     /// stays up long and then falls (t²), a fade-in comes up quickly and
     /// settles gently (t·(2 − t)).
     SlowTop,
-    /// Slow near the quieter level: a fade-out drops first and glides into
-    /// silence, a fade-in leaves silence slowly.
-    SlowBottom,
     /// One drawn by hand ([`Shape::custom`]).
     Custom(&'static Table),
 }
@@ -94,8 +91,6 @@ impl Shape {
             Shape::EaseOut => ease_out(),
             Shape::SlowTop if rising => ease_out(),
             Shape::SlowTop => ease_in(),
-            Shape::SlowBottom if rising => ease_in(),
-            Shape::SlowBottom => ease_out(),
             Shape::Custom(table) => table.at(t),
         }
     }
@@ -348,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn decibel_slow_top_and_bottom_follow_the_level_both_ways() {
+    fn decibel_slow_top_follows_the_level_both_ways() {
         let db = |shape, from, to| {
             let mut r = Ramp::constant(from);
             r.start(to, 4, Curve::decibel(-60.0, shape));
@@ -356,16 +351,10 @@ mod tests {
         };
         // Between 0 and −40 dB: t² and t·(2 − t) at 1/4, 1/2, 3/4.
         let top_down = [0.0, -2.5, -10.0, -22.5, -40.0];
-        let bottom_down = [0.0, -17.5, -30.0, -37.5, -40.0];
-        // Up, slow near the top is the mirror image of down.
-        let top_up = bottom_down.map(|d| -40.0 - d);
-        let bottom_up = top_down.map(|d| -40.0 - d);
-        for (shape, from, to, want) in [
-            (Shape::SlowTop, 1.0, 0.01, top_down),
-            (Shape::SlowBottom, 1.0, 0.01, bottom_down),
-            (Shape::SlowTop, 0.01, 1.0, top_up),
-            (Shape::SlowBottom, 0.01, 1.0, bottom_up),
-        ] {
+        let top_up = [-40.0, -22.5, -10.0, -2.5, 0.0];
+        for (shape, from, to, want) in
+            [(Shape::SlowTop, 1.0, 0.01, top_down), (Shape::SlowTop, 0.01, 1.0, top_up)]
+        {
             let got = db(shape, from, to);
             assert!(
                 got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3),
@@ -377,7 +366,7 @@ mod tests {
     #[test]
     fn decibel_floor_is_kept_sane() {
         for (floor, curve) in [f32::NAN, 0.0, -1.0, f32::INFINITY].into_iter().flat_map(|f| {
-            [Shape::Linear, Shape::S, Shape::SlowTop, Shape::SlowBottom]
+            [Shape::Linear, Shape::S, Shape::SlowTop]
                 .map(|shape| (f, Curve { domain: Domain::Decibel { floor: f }, shape }))
         }) {
             let mut r = Ramp::constant(1.0);

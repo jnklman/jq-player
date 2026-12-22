@@ -6,6 +6,7 @@ mod curve;
 mod edit;
 mod error;
 mod file;
+pub mod migrate;
 mod model;
 mod number;
 pub mod parts;

@@ -79,7 +79,6 @@ pub fn shape_text(shape: &FadeShape) -> String {
         FadeShape::EaseIn => t!("curve.shape.ease_in"),
         FadeShape::EaseOut => t!("curve.shape.ease_out"),
         FadeShape::SlowTop => t!("curve.shape.slow_top"),
-        FadeShape::SlowBottom => t!("curve.shape.slow_bottom"),
         FadeShape::Custom(_) => t!("curve.shape.custom"),
     }
 }

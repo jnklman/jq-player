@@ -10,60 +10,19 @@ pub const FORMAT: &str = "jqlibrary";
 /// The file version this program reads. A library is written with the lowest
 /// version that holds all of it ([`needed_version`]), so older programs open
 /// what they know and refuse the rest as too new.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
+/// The lowest version read as it is and the lowest written; a file of a
+/// version before is converted when it is read ([`jq_show::migrate`]). The
+/// same as the show file's ([`jq_show::BASE_VERSION`]), whose cues and curves
+/// it holds.
+pub const BASE_VERSION: u32 = 7;
 
 /// The lowest file version that knows everything `library` uses. Whatever is
-/// added to what a preset's cue can be is added here, under the version
-/// raised for it:
-/// - 2: a next cue some time after the end.
-/// - 3: an effect on the others that reaches only the soundboard.
-/// - 4: volume, pan and rate cues that change by a step.
-/// - 5: sound cues that play parts of their file.
-/// - 6: curve presets; cues with the fade curves of show file version 6.
-pub fn needed_version(library: &Library) -> u32 {
-    fn any(cue: &serde_json::Value, test: &dyn Fn(&serde_json::Value) -> bool) -> bool {
-        test(cue)
-            || cue
-                .get("cues")
-                .and_then(|cues| cues.as_array())
-                .is_some_and(|cues| cues.iter().any(|cue| any(cue, test)))
-    }
-    let version_2 =
-        |cue: &serde_json::Value| cue.pointer("/advance/at/at").is_some_and(|at| at == "after_end");
-    let version_3 =
-        |cue: &serde_json::Value| cue.pointer("/others/scope").is_some_and(|scope| scope == "board");
-    let version_4 = |cue: &serde_json::Value| {
-        cue.get("action").is_some_and(|action| action == "fade_by")
-            || cue.get("relative").is_some_and(|relative| relative != false)
-    };
-    let version_5 =
-        |cue: &serde_json::Value| cue.get("parts").and_then(|s| s.as_array()).is_some_and(|s| !s.is_empty());
-    let new_curve =
-        |cue: &serde_json::Value, at: &str| cue.pointer(at).is_some_and(|curve| curve.is_object());
-    let version_6 = |cue: &serde_json::Value| {
-        let plain = cue.get("type").is_some_and(|kind| kind == "pan" || kind == "rate");
-        new_curve(cue, "/curve")
-            || cue.get("fade_in_curve").is_some()
-            || cue.get("fade_out_curve").is_some()
-            || cue.pointer("/others/curve").is_some_and(|curve| !curve.is_null())
-            || plain && cue.get("curve").is_some_and(|curve| curve != "linear" && curve != "s_curve")
-    };
-    let uses = |test: &dyn Fn(&serde_json::Value) -> bool| {
-        library.presets.iter().any(|preset| any(&preset.cue, test))
-    };
-    if !library.curves.is_empty() || uses(&version_6) {
-        6
-    } else if uses(&version_5) {
-        5
-    } else if uses(&version_4) {
-        4
-    } else if uses(&version_3) {
-        3
-    } else if uses(&version_2) {
-        2
-    } else {
-        1
-    }
+/// added to a library or to what a preset's cue can be after the release of
+/// [`BASE_VERSION`] is a case here, under the version raised for it, with a
+/// line saying what it was.
+pub fn needed_version(_library: &Library) -> u32 {
+    BASE_VERSION
 }
 
 /// Text in several languages, by language code ("en", "de").
@@ -117,7 +76,7 @@ pub struct Library {
     pub categories: Vec<Category>,
     #[serde(default)]
     pub presets: Vec<Preset>,
-    /// Fade curves to choose in the curve editor (file version 6).
+    /// Fade curves to choose in the curve editor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<CurvePreset>,
 }

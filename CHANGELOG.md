@@ -12,6 +12,30 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Changed
+
+- Shows and cue libraries have a new file format. Shows of older versions are converted when they are opened: they count
+  as unsaved, their file stays as it is until you save, and the first save keeps a copy of it beside the show
+  (`Show.format-5.jqshow.bak`). If that copy cannot be made, nothing is saved. This is one way: 0.10 and older can open
+  neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
+- The fade curve "slow at the bottom" is gone. Fades that have it get the ease in or ease out that sounds the same; only
+  a volume cue with it that fades up to a level comes up a little differently.
+- Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
+  "Fade out (own fade-out time)" still uses that.
+- The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
+  below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
+- "Duplicate linked" is in the cue list's context menu for every cue that can be linked.
+- "Paste linked" has moved from the toolbar's link menu to its paste menu.
+- A right click beside the cues (below them or on the header) opens a menu of the list's own in edit mode: add, paste,
+  select all, renumber.
+- The soundboard's context menus are shorter: an empty cell's has "Add" and "Action" as submenus, a button's has the
+  same row of buttons at its top and leaves out what the button can't do.
+- The waveform dialog is tidied up: what changes the whole cue is always at the bottom left, what changes only the
+  selected part, vamp, mark or section beside it. Cue, parts, vamps and marks each have a labelled lane of their own.
+- The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.
+- The tooltips of the waveform dialog are much shorter.
+- A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
+
 ### Added
 
 - In the waveform dialog, dragging across the waveform selects a section: make it a vamp (V), a part of its own or
@@ -31,24 +55,6 @@ different in the app, not how the code changed). The Release workflow turns
   changes and offers to update it.
 - Commands take curves for the fade-in, the fade-out and the other cues, with a domain and a shape or the name of a
   preset: `cue 1 set fade-in-curve fader ease-out`, `cue 1 set curve "Slow burn"`.
-
-### Changed
-
-- Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
-  "Fade out (own fade-out time)" still uses that.
-- The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
-  below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
-- "Duplicate linked" is in the cue list's context menu for every cue that can be linked.
-- "Paste linked" has moved from the toolbar's link menu to its paste menu.
-- A right click beside the cues (below them or on the header) opens a menu of the list's own in edit mode: add, paste,
-  select all, renumber.
-- The soundboard's context menus are shorter: an empty cell's has "Add" and "Action" as submenus, a button's has the
-  same row of buttons at its top and leaves out what the button can't do.
-- The waveform dialog is tidied up: what changes the whole cue is always at the bottom left, what changes only the
-  selected part, vamp, mark or section beside it. Cue, parts, vamps and marks each have a labelled lane of their own.
-- The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.
-- The tooltips of the waveform dialog are much shorter.
-- A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
 
 ### Fixed
 

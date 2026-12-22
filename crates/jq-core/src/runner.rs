@@ -969,7 +969,6 @@ fn engine_shape(shape: &FadeShape) -> Shape {
         FadeShape::EaseIn => Shape::EaseIn,
         FadeShape::EaseOut => Shape::EaseOut,
         FadeShape::SlowTop => Shape::SlowTop,
-        FadeShape::SlowBottom => Shape::SlowBottom,
         FadeShape::Custom(_) => Shape::custom(|t| shape.at(t, true)),
     }
 }

@@ -1,9 +1,6 @@
 //! How a fade moves: in what it goes by even steps ([`FadeDomain`]) and its shape over time ([`FadeShape`]), one of a
 //! few made ones or drawn through points with handles. Fades of levels use both; a pan or rate cue has no domain, its
 //! curve stays in [`FadeDomain::Amplitude`], even steps of the value.
-//!
-//! In the show file a curve that programs before version 6 know is written as they do ([`OldCurve`], one name); any
-//! other as an object. What such a name means never changes.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -38,8 +35,6 @@ pub enum FadeShape {
     /// Slow near the louder level, whichever way the fade goes: ease in downwards, ease out upwards. A fade cue to a
     /// level can go either way; where the way is known, one of the two is used instead ([`FadeCurve::along`]).
     SlowTop,
-    /// Slow near the quieter level.
-    SlowBottom,
     /// Drawn: 2 to [`CURVE_POINTS_MAX`] points, as [`tidy_points`] leaves them.
     Custom(Vec<CurvePoint>),
 }
@@ -103,7 +98,6 @@ impl FadeCurve {
     /// The default of ducking.
     pub const DECIBEL_S: Self = Self::new(FadeDomain::Decibel, FadeShape::SCurve);
     pub const SLOW_TOP: Self = Self::new(FadeDomain::Decibel, FadeShape::SlowTop);
-    pub const SLOW_BOTTOM: Self = Self::new(FadeDomain::Decibel, FadeShape::SlowBottom);
     /// The default of a fade-in: up quickly, settling gently.
     pub const FADE_IN: Self = Self::new(FadeDomain::Decibel, FadeShape::EaseOut);
     /// The default of a fade-out: up long, then down.
@@ -113,11 +107,11 @@ impl FadeCurve {
         Self { domain, shape, preset: None }
     }
 
-    /// The same for a fade that goes up (`rising`) or down: slow at the top and at the bottom become ease in or out.
+    /// The same for a fade that goes up (`rising`) or down: slow at the top becomes ease in or out.
     pub fn along(self, rising: bool) -> Self {
         let shape = match (self.shape, rising) {
-            (FadeShape::SlowTop, true) | (FadeShape::SlowBottom, false) => FadeShape::EaseOut,
-            (FadeShape::SlowTop, false) | (FadeShape::SlowBottom, true) => FadeShape::EaseIn,
+            (FadeShape::SlowTop, true) => FadeShape::EaseOut,
+            (FadeShape::SlowTop, false) => FadeShape::EaseIn,
             (shape, _) => shape,
         };
         Self { shape, ..self }
@@ -137,11 +131,6 @@ impl FadeCurve {
     pub fn reversed(&self) -> Self {
         Self::new(self.domain, self.shape.reversed())
     }
-
-    /// Whether a program before show file version 6 knows it.
-    pub(crate) fn is_old(&self) -> bool {
-        OldCurve::of(self).is_some()
-    }
 }
 
 impl FadeShape {
@@ -159,13 +148,6 @@ impl FadeShape {
                     ease_out
                 } else {
                     ease_in
-                }
-            }
-            Self::SlowBottom => {
-                if rising {
-                    ease_in
-                } else {
-                    ease_out
                 }
             }
             Self::Custom(points) => points_at(points, t),
@@ -192,13 +174,6 @@ impl FadeShape {
                     ease_out
                 } else {
                     ease_in
-                }
-            }
-            Self::SlowBottom => {
-                if rising {
-                    ease_in
-                } else {
-                    ease_out
                 }
             }
             Self::Custom(points) => return points.clone(),
@@ -301,58 +276,16 @@ pub fn tidy_points(mut points: Vec<CurvePoint>) -> Option<Vec<CurvePoint>> {
     Some(points)
 }
 
-/// The curves programs before show file version 6 know, by their names there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum OldCurve {
-    Linear,
-    SCurve,
-    Decibel,
-    DecibelS,
-    DecibelSlowTop,
-    DecibelSlowBottom,
-}
-
-impl OldCurve {
-    const ALL: [Self; 6] = [
-        Self::Linear,
-        Self::SCurve,
-        Self::Decibel,
-        Self::DecibelS,
-        Self::DecibelSlowTop,
-        Self::DecibelSlowBottom,
-    ];
-
-    fn curve(self) -> FadeCurve {
-        match self {
-            Self::Linear => FadeCurve::LINEAR,
-            Self::SCurve => FadeCurve::S_CURVE,
-            Self::Decibel => FadeCurve::DECIBEL,
-            Self::DecibelS => FadeCurve::DECIBEL_S,
-            Self::DecibelSlowTop => FadeCurve::SLOW_TOP,
-            Self::DecibelSlowBottom => FadeCurve::SLOW_BOTTOM,
-        }
-    }
-
-    fn of(curve: &FadeCurve) -> Option<Self> {
-        Self::ALL.into_iter().find(|old| old.curve() == *curve)
-    }
-}
-
-/// A curve in the show file: an old one's name, any other as an object.
+/// A curve in the show file.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-enum FileCurve {
-    Old(OldCurve),
-    New {
-        #[serde(default)]
-        domain: FadeDomain,
-        shape: ShapeName,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        points: Vec<CurvePoint>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        preset: Option<CurveRef>,
-    },
+struct FileCurve {
+    #[serde(default)]
+    domain: FadeDomain,
+    shape: ShapeName,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    points: Vec<CurvePoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<CurveRef>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -363,60 +296,49 @@ enum ShapeName {
     EaseIn,
     EaseOut,
     SlowTop,
-    SlowBottom,
     Custom,
 }
 
 impl From<FadeCurve> for FileCurve {
     fn from(curve: FadeCurve) -> Self {
-        if let Some(old) = OldCurve::of(&curve) {
-            return Self::Old(old);
-        }
         let (shape, points) = match curve.shape {
             FadeShape::Linear => (ShapeName::Linear, Vec::new()),
             FadeShape::SCurve => (ShapeName::SCurve, Vec::new()),
             FadeShape::EaseIn => (ShapeName::EaseIn, Vec::new()),
             FadeShape::EaseOut => (ShapeName::EaseOut, Vec::new()),
             FadeShape::SlowTop => (ShapeName::SlowTop, Vec::new()),
-            FadeShape::SlowBottom => (ShapeName::SlowBottom, Vec::new()),
             FadeShape::Custom(points) => (ShapeName::Custom, points),
         };
-        Self::New { domain: curve.domain, shape, points, preset: curve.preset }
+        Self { domain: curve.domain, shape, points, preset: curve.preset }
     }
 }
 
 impl From<FileCurve> for FadeCurve {
-    fn from(curve: FileCurve) -> Self {
-        match curve {
-            FileCurve::Old(old) => old.curve(),
-            FileCurve::New { domain, shape, points, preset } => {
-                let shape = match shape {
-                    ShapeName::Linear => FadeShape::Linear,
-                    ShapeName::SCurve => FadeShape::SCurve,
-                    ShapeName::EaseIn => FadeShape::EaseIn,
-                    ShapeName::EaseOut => FadeShape::EaseOut,
-                    ShapeName::SlowTop => FadeShape::SlowTop,
-                    ShapeName::SlowBottom => FadeShape::SlowBottom,
-                    ShapeName::Custom => tidy_points(points).map_or(FadeShape::Linear, FadeShape::Custom),
-                };
-                Self { domain, shape, preset }
-            }
-        }
+    fn from(FileCurve { domain, shape, points, preset }: FileCurve) -> Self {
+        let shape = match shape {
+            ShapeName::Linear => FadeShape::Linear,
+            ShapeName::SCurve => FadeShape::SCurve,
+            ShapeName::EaseIn => FadeShape::EaseIn,
+            ShapeName::EaseOut => FadeShape::EaseOut,
+            ShapeName::SlowTop => FadeShape::SlowTop,
+            ShapeName::Custom => tidy_points(points).map_or(FadeShape::Linear, FadeShape::Custom),
+        };
+        Self { domain, shape, preset }
     }
 }
 
-/// The curves of a sound's or playlist's fade-in and fade-out. Before show file version 6 both had one, slow at the
-/// same level: `curve` in the file, still written where it says all.
+/// The curves of a sound's or playlist's fade-in and fade-out.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(from = "FileCurves", into = "FileCurves")]
 pub struct FadeCurves {
+    #[serde(rename = "fade_in_curve", default = "default_fade_in", skip_serializing_if = "omit_fade_in")]
     pub fade_in: FadeCurve,
+    #[serde(rename = "fade_out_curve", default = "default_fade_out", skip_serializing_if = "omit_fade_out")]
     pub fade_out: FadeCurve,
 }
 
 impl Default for FadeCurves {
     fn default() -> Self {
-        Self::both(FadeCurve::SLOW_TOP)
+        Self { fade_in: default_fade_in(), fade_out: default_fade_out() }
     }
 }
 
@@ -425,49 +347,22 @@ impl FadeCurves {
     pub fn both(curve: FadeCurve) -> Self {
         Self { fade_in: curve.clone().along(true), fade_out: curve.along(false) }
     }
-
-    fn old(&self) -> Option<OldCurve> {
-        OldCurve::ALL.into_iter().find(|old| Self::both(old.curve()) == *self)
-    }
-
-    /// Whether a program before show file version 6 knows them.
-    pub(crate) fn is_old(&self) -> bool {
-        self.old().is_some()
-    }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
-struct FileCurves {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    curve: Option<FadeCurve>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    fade_in_curve: Option<FadeCurve>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    fade_out_curve: Option<FadeCurve>,
+fn default_fade_in() -> FadeCurve {
+    FadeCurve::FADE_IN
 }
 
-impl From<FadeCurves> for FileCurves {
-    fn from(curves: FadeCurves) -> Self {
-        match curves.old() {
-            Some(OldCurve::DecibelSlowTop) if crate::model::writing_file() => Self::default(),
-            Some(old) => Self { curve: Some(old.curve()), ..Self::default() },
-            None => Self {
-                curve: None,
-                fade_in_curve: Some(curves.fade_in),
-                fade_out_curve: Some(curves.fade_out),
-            },
-        }
-    }
+fn default_fade_out() -> FadeCurve {
+    FadeCurve::FADE_OUT
 }
 
-impl From<FileCurves> for FadeCurves {
-    fn from(file: FileCurves) -> Self {
-        let both = Self::both(file.curve.unwrap_or_default());
-        Self {
-            fade_in: file.fade_in_curve.map_or(both.fade_in, |curve| curve.along(true)),
-            fade_out: file.fade_out_curve.map_or(both.fade_out, |curve| curve.along(false)),
-        }
-    }
+fn omit_fade_in(curve: &FadeCurve) -> bool {
+    crate::model::writing_file() && *curve == FadeCurve::FADE_IN
+}
+
+fn omit_fade_out(curve: &FadeCurve) -> bool {
+    crate::model::writing_file() && *curve == FadeCurve::FADE_OUT
 }
 
 #[cfg(test)]
@@ -494,53 +389,33 @@ mod tests {
     }
 
     #[test]
-    fn old_curves_keep_their_names_and_new_ones_are_objects() {
-        for (name, curve) in [
-            ("linear", FadeCurve::LINEAR),
-            ("s_curve", FadeCurve::S_CURVE),
-            ("decibel", FadeCurve::DECIBEL),
-            ("decibel_s", FadeCurve::DECIBEL_S),
-            ("decibel_slow_top", FadeCurve::SLOW_TOP),
-            ("decibel_slow_bottom", FadeCurve::SLOW_BOTTOM),
-        ] {
-            assert_eq!(json(&curve), name);
-            assert_eq!(serde_json::from_value::<FadeCurve>(name.into()).unwrap(), curve);
-        }
+    fn a_curve_is_an_object_in_the_file() {
         let fader = FadeCurve::new(FadeDomain::Fader, FadeShape::EaseIn);
         assert_eq!(json(&fader), serde_json::json!({ "domain": "fader", "shape": "ease_in" }));
-        let library = Uuid::new_v4();
-        let noted = CurveRef { library, preset: "slow".into(), name: "Slow burn".into() };
+        let noted = CurveRef { library: Uuid::new_v4(), preset: "slow".into(), name: "Slow burn".into() };
         let custom = FadeCurve { preset: Some(noted), ..FadeCurve::new(FadeDomain::Amplitude, drawn()) };
-        // Also an old curve taken from a preset is a new one: old programs would lose the note.
         let named = FadeCurve { preset: custom.preset.clone(), ..FadeCurve::LINEAR };
-        for curve in [fader, custom, named] {
-            assert!(!curve.is_old());
+        for curve in [fader, custom, named, FadeCurve::S_CURVE, FadeCurve::SLOW_TOP] {
             assert_eq!(serde_json::from_value::<FadeCurve>(json(&curve)).unwrap(), curve);
         }
     }
 
     #[test]
-    fn one_curve_for_both_fades_is_slow_at_the_same_level() {
+    fn each_fade_has_a_curve_and_one_for_both_is_slow_at_the_same_level() {
         let read = |json: serde_json::Value| serde_json::from_value::<FadeCurves>(json).unwrap();
-        let old = read(serde_json::json!({ "curve": "decibel_slow_top" }));
-        assert_eq!(old, FadeCurves { fade_in: FadeCurve::FADE_IN, fade_out: FadeCurve::FADE_OUT });
-        assert_eq!(read(serde_json::json!({})), old, "what a missing curve means");
-        for old in OldCurve::ALL {
-            let curves = FadeCurves::both(old.curve());
-            let json = serde_json::to_value(&curves).unwrap();
-            assert_eq!(json, serde_json::json!({ "curve": old }), "written as old programs do");
-            assert_eq!(read(json), curves);
-            for i in 0..=10 {
-                let t = f64::from(i) / 10.0;
-                assert_eq!(curves.fade_in.shape.at(t, true), old.curve().shape.at(t, true));
-                assert_eq!(curves.fade_out.shape.at(t, false), old.curve().shape.at(t, false));
-            }
-        }
-        let apart = FadeCurves { fade_in: FadeCurve::LINEAR, ..FadeCurves::default() };
-        assert!(!apart.is_old());
+        let usual = FadeCurves { fade_in: FadeCurve::FADE_IN, fade_out: FadeCurve::FADE_OUT };
+        assert_eq!(read(serde_json::json!({})), usual, "what a missing curve means");
+        assert_eq!(FadeCurves::default(), usual);
+        assert_eq!(FadeCurves::both(FadeCurve::SLOW_TOP), usual);
+        let apart = FadeCurves { fade_in: FadeCurve::LINEAR, ..usual };
         let json = serde_json::to_value(&apart).unwrap();
-        assert_eq!(json["fade_in_curve"], "linear");
-        assert!(json.get("curve").is_none());
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "fade_in_curve": { "domain": "amplitude", "shape": "linear" },
+                "fade_out_curve": { "domain": "decibel", "shape": "ease_in" },
+            })
+        );
         assert_eq!(read(json), apart);
     }
 

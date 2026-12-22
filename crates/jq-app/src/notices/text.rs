@@ -101,6 +101,7 @@ pub fn notice_text(notice: &Notice) -> String {
         N::LearnFailed { error } | N::ImportFailed { error } => error_text(error),
         N::WritesPending => t!("notice.writes_pending"),
         N::SettingsIgnored { error } => t!("notice.settings_ignored", error = detail_text(error)),
+        N::ShowConverted => t!("notice.show_converted"),
         N::LinkSynced { cue } => t!("notice.link_synced", cue = cue_name(cue)),
         N::LevelLimitsCorrected { min_db, max_db } => {
             t!("notice.level_limits_corrected", min = number(*min_db, None), max = number(*max_db, None))

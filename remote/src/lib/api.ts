@@ -693,6 +693,7 @@ export type CommandError =
   | { kind: 'file_invalid'; path: string; error: string }
   | { kind: 'file_wrong_format'; path: string; found: string }
   | { kind: 'file_too_new'; path: string; found: number; current: number }
+  | { kind: 'original_not_kept'; path: string; error: string }
   | { kind: 'invalid_name'; name: string }
   | { kind: 'exists'; path: string }
   // Key bindings

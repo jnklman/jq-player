@@ -103,13 +103,13 @@ pub enum BoardAction {
     TogglePauseAll,
     StopAll,
     Panic,
-    /// Takes back the last GO (show file version 4).
+    /// Takes back the last GO.
     Oops,
-    /// Stops everything and puts the playhead on the first cue (show file version 4).
+    /// Stops everything and puts the playhead on the first cue.
     ResetShow,
     PlayheadNext,
     PlayheadPrev,
-    /// The playhead by scenes, and to the first cue that runs (show file version 4).
+    /// The playhead by scenes, and to the first cue that runs.
     SceneNext,
     ScenePrev,
     PlayheadToRunning,
@@ -121,7 +121,7 @@ pub enum BoardAction {
     /// Opens this page; it does nothing once that is deleted.
     OpenPage(PageId),
     /// Loads a cue of the list as if its GO had been `secs` ago, held paused until its next GO, or with `start`
-    /// plays it from there at once: a start point for a rehearsal (show file version 4). It does nothing once the cue
+    /// plays it from there at once: a start point for a rehearsal. It does nothing once the cue
     /// is deleted.
     LoadAt {
         cue: CueId,
@@ -151,19 +151,6 @@ impl BoardAction {
         Self::PageNext,
         Self::PagePrev,
     ];
-
-    /// Came with show file version 4: a program before refuses the show.
-    pub fn since_version_4(self) -> bool {
-        matches!(
-            self,
-            Self::Oops
-                | Self::ResetShow
-                | Self::SceneNext
-                | Self::ScenePrev
-                | Self::PlayheadToRunning
-                | Self::LoadAt { .. }
-        )
-    }
 
     /// A load of `cue` at `secs` (not before its GO; an invalid time is 0), played at once if `start`.
     pub fn load_at(cue: CueId, secs: f64, start: bool) -> Self {

@@ -841,6 +841,9 @@ impl Session {
                 LocalSettings::default()
             });
         settings.show_mode = show_mode || file.show.show_mode_locked;
+        if file.converted.is_some() {
+            notices.push(Notice::ShowConverted);
+        }
         limits_in_range(&mut file.show, notices);
         for id in file.show.sync_links(None) {
             if let Some(cue) = file.show.cue(id) {
@@ -861,9 +864,13 @@ impl Session {
         );
         attach_osc_out(&mut runner, notices);
         let watcher = MediaWatcher::new(settings.media_watch, WATCH_INTERVAL);
+        let mut editor = Editor::new(file.show.clone());
+        if file.converted.is_some() {
+            editor.mark_converted();
+        }
         let mut session = Self {
             libraries,
-            editor: Editor::new(file.show.clone()),
+            editor,
             last_run: None,
             file,
             runner,
@@ -1454,7 +1461,7 @@ impl Session {
     /// `reply` gets a failure as soon as it happens and "saved" once
     /// [`Self::collect_saves`] has taken the result.
     pub fn save(&mut self, reply: Reply) {
-        let file = ShowFile { path: self.file.path.clone(), show: self.editor.show().clone() };
+        let file = ShowFile { show: self.editor.show().clone(), ..self.file.clone() };
         self.write_show(file, reply, None);
         // The save takes care of the autosave.
         self.autosaved = self.editor.revision();
@@ -1530,6 +1537,7 @@ impl Session {
                     self.file = file;
                     // Where the files are now, also if that has changed since.
                     self.file.show.media_root = self.editor.show().media_root.clone();
+                    self.file.converted = None;
                     Ok(())
                 }
                 (Ok(()), Some((prepared, options))) => {
@@ -1552,7 +1560,7 @@ impl Session {
     /// The show file without its show, for removing its autosave.
     fn autosave_target(&self) -> (Option<Key>, ShowFile) {
         let key = Key::new(self.file.autosave_path(), "autosave");
-        (Some(key), ShowFile { path: self.file.path.clone(), show: Show::default() })
+        (Some(key), ShowFile::new(self.file.path.clone(), Show::default()))
     }
 
     /// Removes the autosave on the writer thread, after a write of it still
@@ -1949,7 +1957,8 @@ impl Session {
         let path = prepared.path.clone();
         let name = paths::title_of(&path);
         let (id, media_root) = (uuid::Uuid::new_v4(), prepared.media_root.clone());
-        let file = ShowFile { path, show: Show { id, name, media_root, ..self.editor.show().clone() } };
+        let show = Show { id, name, media_root, ..self.editor.show().clone() };
+        let file = ShowFile::new(path, show);
         self.write_show(file, reply, Some((prepared, options)));
     }
 
@@ -3076,7 +3085,7 @@ impl Session {
             }
             EditOp::LockShowMode { locked } => self.editor.change(|s| s.show_mode_locked = locked),
             EditOp::RevertToSaved => {
-                if self.editor.is_dirty() {
+                if self.editor.is_edited() {
                     let saved = self.editor.saved().clone();
                     self.editor.change(|s| *s = Show { show_mode_locked: s.show_mode_locked, ..saved });
                 }
@@ -4322,7 +4331,7 @@ mod tests {
         let path = dir.join("Show.jqshow");
         let open = |show: Show| {
             std::fs::create_dir_all(dir.join("media")).unwrap();
-            ShowFile { path: path.clone(), show }.save().unwrap();
+            ShowFile::new(path.clone(), show).save().unwrap();
             let mut notices = Vec::new();
             let session = open_session_with(&dir, &writer, Libraries::bundled(), &mut notices);
             let corrected = notices.iter().any(|n| matches!(n, Notice::LevelLimitsCorrected { .. }));
@@ -4691,6 +4700,159 @@ mod tests {
         assert_eq!(ShowFile::load(&session.file.path).unwrap().show.name, "Second");
         assert!(!session.editor.is_dirty() && !autosave.exists() && !session.is_saving());
         assert!(notices.try_iter().next().is_none());
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A show as 0.10 wrote it, and where the copy of it goes that is kept next to `Show.jqshow`.
+    const OLD_SHOW: &str = include_str!("../../jq-show/src/migrate/fixtures/format-1.jqshow");
+    const OLD_COPY: &str = "Show.format-1.jqshow.bak";
+
+    /// The show files in `dir`: names and contents, without the media folder and the settings.
+    fn show_files(dir: &Path) -> BTreeMap<String, String> {
+        let files = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
+        files
+            .filter(|path| path.is_file() && !path.ends_with("settings.json"))
+            .map(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, std::fs::read_to_string(path).unwrap())
+            })
+            .collect()
+    }
+
+    /// Opens [`OLD_SHOW`], converted, which is told and changes nothing on disk.
+    fn open_old_show(dir: &Path, writer: &Writer) -> Session {
+        let mut notices = Vec::new();
+        let session = open_session_with(dir, writer, Libraries::bundled(), &mut notices);
+        assert!(notices.contains(&Notice::ShowConverted), "{notices:?}");
+        assert_eq!(show_files(dir)["Show.jqshow"], OLD_SHOW);
+        assert!(session.view().dirty && session.close_check(Instant::now()).dirty, "counts as unsaved");
+        session
+    }
+
+    #[test]
+    fn a_converted_show_is_unsaved_until_a_save_that_keeps_the_original() {
+        let dir = tempdir("converted");
+        let (writer, notices) = Writer::spawn();
+        std::fs::write(dir.join("Show.jqshow"), OLD_SHOW).unwrap();
+        let mut session = open_old_show(&dir, &writer);
+        let now = Instant::now();
+        session.autosave_tick(now);
+        session.autosave_tick(now + AUTOSAVE_DELAY * 2);
+        writer.flush_all();
+        assert_eq!(show_files(&dir).len(), 1, "not edited, no autosave");
+
+        // Whatever is undone, it is not what the file holds.
+        session.rename("Edited").unwrap();
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert!(session.editor.is_dirty() && !session.editor.is_edited());
+        let revision = session.editor.revision();
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert_eq!(session.editor.revision(), revision, "nothing to revert: no step");
+        session.rename("Edited").unwrap();
+        edit(&mut session, EditOp::RevertToSaved).unwrap();
+        assert_eq!(session.editor.show().name, "Old show");
+        assert!(session.editor.is_dirty());
+
+        // Two saves in a row keep it once.
+        let release = writer.hold();
+        let ((first, one), (second, two)) = (mpsc::channel(), mpsc::channel());
+        session.save(first);
+        session.rename("Saved").unwrap();
+        session.save(second);
+        drop(release);
+        saved(&mut session, &writer, &one).unwrap();
+        two.try_recv().unwrap().unwrap();
+        assert!(!session.editor.is_dirty() && session.file.converted.is_none());
+        let files = show_files(&dir);
+        assert_eq!(files.keys().collect::<Vec<_>>(), [OLD_COPY, "Show.jqshow"]);
+        assert_eq!(files[OLD_COPY], OLD_SHOW);
+        session.rename("Again").unwrap();
+        save(&mut session, &writer).unwrap();
+        assert_eq!(show_files(&dir).len(), 2);
+        assert!(notices.try_iter().next().is_none());
+        drop(session);
+
+        let mut told = Vec::new();
+        let session = open_session_with(&dir, &writer, Libraries::bundled(), &mut told);
+        assert!(!told.contains(&Notice::ShowConverted) && !session.editor.is_dirty());
+        assert_eq!(session.editor.show().name, "Again");
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_converted_show_is_not_saved_without_a_copy_of_the_original() {
+        let dir = tempdir("converted-refused");
+        let (writer, _notices) = Writer::spawn();
+        std::fs::write(dir.join("Show.jqshow"), OLD_SHOW).unwrap();
+        let mut session = open_old_show(&dir, &writer);
+        // As long as names can be; that of the copy is too long.
+        let path = dir.join(format!("{}.jqshow", "x".repeat(245)));
+        std::fs::rename(dir.join("Show.jqshow"), &path).unwrap();
+        session.file.path.clone_from(&path);
+        let refused = save(&mut session, &writer);
+        assert!(matches!(refused, Err(Error::Show(ShowError::OriginalNotKept { .. }))), "{refused:?}");
+        assert!(session.editor.is_dirty() && session.file.converted.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), OLD_SHOW);
+        assert_eq!(show_files(&dir).len(), 1);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_converted_show_saved_as_another_leaves_the_original_alone() {
+        let dir = tempdir("converted-save-as");
+        let (writer, _notices) = Writer::spawn();
+        std::fs::write(dir.join("Show.jqshow"), OLD_SHOW).unwrap();
+        let mut session = open_old_show(&dir, &writer);
+        let prepared = Prepared {
+            path: dir.join("Copy.jqshow"),
+            media_root: "media".into(),
+            created: None,
+            copied: None,
+            warnings: Vec::new(),
+        };
+        save_as(&mut session, &writer, prepared).unwrap();
+        assert!(!session.editor.is_dirty());
+        save(&mut session, &writer).unwrap();
+        let files = show_files(&dir);
+        assert_eq!(files.keys().collect::<Vec<_>>(), ["Copy.jqshow", "Show.jqshow"]);
+        assert_eq!(files["Show.jqshow"], OLD_SHOW);
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_converted_show_is_recovered_from_an_autosave_of_either_format() {
+        let dir = tempdir("converted-recover");
+        let (writer, _notices) = Writer::spawn();
+        std::fs::write(dir.join("Show.jqshow"), OLD_SHOW).unwrap();
+        // File times can be coarse; make the autosaves clearly newer.
+        std::thread::sleep(Duration::from_millis(20));
+        let autosave = dir.join("Show.jqshow.autosave");
+        std::fs::write(&autosave, OLD_SHOW.replace("Old show", "Crashed in 0.10")).unwrap();
+        let mut session = open_old_show(&dir, &writer);
+        session.recover(true, &mut Vec::new());
+        assert_eq!(session.editor.show().name, "Crashed in 0.10");
+        edit_and_autosave(&mut session, "Crashed again");
+        drop(session);
+
+        let mut session = open_old_show(&dir, &writer);
+        assert!(std::fs::read_to_string(&autosave).unwrap().contains("\"version\": 7"));
+        session.recover(true, &mut Vec::new());
+        assert_eq!(session.editor.show().name, "Crashed again");
+        edit(&mut session, EditOp::Undo).unwrap();
+        assert!(session.editor.is_dirty(), "as opened, but not in the file");
+        edit(&mut session, EditOp::Redo).unwrap();
+        save(&mut session, &writer).unwrap();
+        let files = show_files(&dir);
+        assert_eq!(files.keys().collect::<Vec<_>>(), [OLD_COPY, "Show.jqshow"]);
+        assert_eq!(files[OLD_COPY], OLD_SHOW);
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

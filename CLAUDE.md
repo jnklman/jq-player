@@ -68,13 +68,20 @@
   does that). Release: start the "Release" workflow in GitHub Actions (it sets the version, commits, tags
   and triggers the build, which creates the GitHub release).
 
-- **Show file version:** only a minor or major release may change what is written to a show file, never a patch
+- **Show file version:** it counts from 7 (`BASE_VERSION` in `crates/jq-show/src/model.rs`), the lowest version read as
+  it is and written. Files of versions 1 to 6 (programs up to 0.10) are converted on opening, on the raw JSON, by
+  `crates/jq-show/src/migrate.rs`, the only place that knows their forms: the model never reads or writes one. A
+  converted show counts as unsaved (`ShowFile::converted`, `Editor::mark_converted`, `Notice::ShowConverted`), and the
+  save that writes over a file below the base keeps a copy of it first (`Show.format-5.jqshow.bak`) or is refused. The
+  conversion's fixtures are files released programs wrote; never regenerate them with the current one.
+  From the base on, only a minor or major release may change what is written to a show file, never a patch
   release. Whatever is added (a field, a cue type, a value of a setting) and would be lost or refused by programs
-  already released raises `VERSION` in `crates/jq-show/src/model.rs` (once per release) and is added to
+  already released raises `VERSION` in `model.rs` (once per release) and is added as a case to
   `needed_version` there: a show is written with the lowest version that holds all it uses, and a program refuses a
   version above its own as too new before it reads the rest. What a missing field means never changes. The test
   `the_fields_of_the_file_are_those_its_version_stands_for` fails on a new field. The same rule holds for
-  `.jqlibrary` files (`VERSION` and `needed_version` in `crates/jq-library/src/format.rs`).
+  `.jqlibrary` files (`VERSION`, `BASE_VERSION` and `needed_version` in `crates/jq-library/src/format.rs`; older ones
+  are converted with the same module each time they are read).
 
 - **Changelog:** `CHANGELOG.md` (English only, shown on GitHub, not in the app). Every change users
   notice gets a line under `## Unreleased` (`### Added`/`### Changed`/`### Removed`/`### Fixed`) in the

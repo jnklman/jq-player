@@ -268,6 +268,8 @@ function commandErrorText(e: CommandError): string {
       return t('error.file_wrong_format', { path: e.path, found: e.found });
     case 'file_too_new':
       return t('error.file_too_new', { path: e.path, found: e.found, current: e.current });
+    case 'original_not_kept':
+      return t('error.original_not_kept', { path: e.path, error: e.error });
     case 'invalid_name':
       return t('error.invalid_name', { name: e.name });
     case 'exists':

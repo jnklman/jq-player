@@ -1,0 +1,746 @@
+{
+  "format": "jqshow",
+  "version": 6,
+  "id": "fab2e67d-6c40-434a-8dc8-96dbd4432956",
+  "name": "Development build",
+  "others": {
+    "effect": "fade_stop",
+    "duck_db": -10.0,
+    "fade": 2.5,
+    "scope": "all",
+    "curve": "decibel_slow_bottom"
+  },
+  "show_mode_locked": true,
+  "level_limits": {
+    "max_db": 0.0,
+    "min_db": -50.0
+  },
+  "loudness_target": -16.0,
+  "normalize_on_import": true,
+  "devices": [
+    {
+      "id": "lx",
+      "name": "Lichtpult",
+      "host": "192.168.1.20",
+      "port": 8000
+    }
+  ],
+  "stopwatches": [
+    {
+      "id": "show",
+      "name": "Vorstellung"
+    },
+    {
+      "id": "pause",
+      "name": "Pause",
+      "countdown": 900.0
+    }
+  ],
+  "cues": [
+    {
+      "id": "5eae2489-8419-4134-8f32-ff6962e092af",
+      "color": "#5b4a8a",
+      "flag": "Too loud?",
+      "disarmed": true,
+      "advance": {
+        "start_next": true,
+        "at": {
+          "at": "before_end",
+          "secs": 2.5
+        }
+      },
+      "passes": 3,
+      "pre_wait": 1.5,
+      "hotkey": {
+        "code": "Numpad1",
+        "ctrl": true,
+        "label": "1"
+      },
+      "midi_trigger": {
+        "kind": "program",
+        "channel": 3,
+        "program": 12
+      },
+      "second_trigger": {
+        "action": "exit_loop",
+        "exit": {
+          "mode": "loop_end",
+          "level": "innermost",
+          "stop": false
+        }
+      },
+      "release_trigger": true,
+      "keep_loaded": true,
+      "type": "sound",
+      "file": "atmo/wind.wav",
+      "end": 108.5,
+      "loop": "forever",
+      "curve": "decibel_s"
+    },
+    {
+      "id": "8b7e1406-ffb9-4e84-9d54-2ee77728c8b3",
+      "passes": "forever",
+      "others": {
+        "effect": "duck",
+        "duck_db": -10.0,
+        "fade": 2.0,
+        "scope": "all",
+        "curve": {
+          "domain": "fader",
+          "shape": "custom",
+          "points": [
+            {
+              "x": 0.0,
+              "y": 0.0,
+              "after": [
+                0.3333333333333333,
+                0.0
+              ]
+            },
+            {
+              "x": 0.5,
+              "y": 0.25,
+              "before": [
+                -0.1,
+                0.0
+              ],
+              "after": [
+                0.1,
+                0.25
+              ],
+              "corner": true
+            },
+            {
+              "x": 1.0,
+              "y": 1.0,
+              "before": [
+                -0.3333333333333333,
+                0.0
+              ]
+            }
+          ],
+          "preset": {
+            "library": "7bd6b14c-f05c-4542-91eb-9948440cd5b9",
+            "preset": "slow",
+            "name": "Slow burn"
+          }
+        }
+      },
+      "type": "volume",
+      "targets": "previous",
+      "action": "fade_to",
+      "volume_db": -12.0,
+      "curve": "linear"
+    },
+    {
+      "id": "8b9526c3-9300-44b6-9015-30fc232c1489",
+      "type": "volume",
+      "targets": "all",
+      "action": "fade_to",
+      "volume_db": -12.0,
+      "curve": "linear"
+    },
+    {
+      "id": "c73ee11e-c600-4c21-ab67-e513d3c4b144",
+      "type": "volume",
+      "targets": {
+        "output": "main"
+      },
+      "action": "fade_to",
+      "volume_db": -12.0,
+      "curve": "linear"
+    },
+    {
+      "id": "365d8ff1-153e-4a4a-80fb-ba44bfe7c49e",
+      "type": "volume",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "action": "fade_to",
+      "volume_db": -12.0,
+      "curve": "linear"
+    },
+    {
+      "id": "7f484662-5d81-4161-a562-9c98aad37d46",
+      "type": "sound",
+      "file": "x.wav",
+      "normalize_db": -4.5,
+      "loop": 3,
+      "loop_delay": -0.75,
+      "vamps": [
+        {
+          "start": 12.0,
+          "end": 24.5
+        }
+      ],
+      "marks": [
+        12.0,
+        18.25
+      ],
+      "parts": [
+        {
+          "from": 0.0,
+          "to": 16.0
+        },
+        {
+          "from": 24.0,
+          "to": 32.0,
+          "times": 2,
+          "gain_db": -8.0,
+          "fade": 1.5,
+          "fade_before": 1.0
+        },
+        {
+          "silence": 1.5,
+          "fade": 0.25
+        }
+      ]
+    },
+    {
+      "id": "bcc773d2-2114-47cc-9de8-febd5ce55f20",
+      "type": "group",
+      "mode": "sequence",
+      "cues": [
+        {
+          "id": "62e99b91-7219-4b7d-a656-0d543a57d621",
+          "type": "wait",
+          "duration": 1.0
+        },
+        {
+          "id": "4e9b7390-5cfb-47b4-94d7-0f7b246c4432",
+          "type": "sound",
+          "file": "a.wav"
+        }
+      ]
+    },
+    {
+      "id": "404d875f-eb52-4cbe-9fd2-7a32fedda969",
+      "type": "playlist",
+      "items": [
+        {
+          "file": "einlass/a.mp3"
+        },
+        {
+          "file": "einlass/b.mp3",
+          "normalize_db": 3.0,
+          "parts": [
+            {
+              "from": 2.0,
+              "to": 30.0
+            },
+            {
+              "silence": 0.5
+            }
+          ],
+          "gain_db": -4.0,
+          "fade_in": 1.5
+        }
+      ],
+      "gap": 2.0,
+      "repeat": true,
+      "rate": 90.0,
+      "preserve_pitch": false,
+      "transpose": 2.5
+    },
+    {
+      "id": "cef5cc41-8a5d-45d6-99c3-248f81089721",
+      "type": "midi",
+      "messages": [
+        {
+          "kind": "program_change",
+          "channel": 0,
+          "program": 5
+        },
+        {
+          "kind": "msc",
+          "device": 127,
+          "command": "go",
+          "cue": "12.5"
+        }
+      ]
+    },
+    {
+      "id": "3a678e19-0186-4934-8433-178affe835f8",
+      "type": "osc",
+      "device": "lx",
+      "messages": [
+        {
+          "address": "/pb/1/go",
+          "args": [
+            {
+              "int": 1
+            },
+            {
+              "float": 0.5
+            },
+            {
+              "float": 1.0
+            },
+            {
+              "string": "x"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "52d89411-51f4-4a58-a7a6-74bc2f150629",
+      "type": "wait",
+      "duration": 4.0
+    },
+    {
+      "id": "45eaeabd-4eb5-4d8c-a055-82e6619f37f9",
+      "advance": {
+        "start_next": true,
+        "at": {
+          "at": "loop_exit",
+          "of": "5eae2489-8419-4134-8f32-ff6962e092af"
+        }
+      },
+      "type": "exit_loop",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "mode": "next_mark",
+      "level": "all",
+      "stop": true
+    },
+    {
+      "id": "ab03b529-a0b0-45d6-aabb-c97308c6905b",
+      "type": "goto",
+      "target": "8b7e1406-ffb9-4e84-9d54-2ee77728c8b3",
+      "start": true
+    },
+    {
+      "id": "c128436c-b703-4cff-a52c-af4b8b533ffc",
+      "type": "start_stop",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "action": "start",
+      "from": 12.5,
+      "start_fade": "file",
+      "fade_in": 1.5
+    },
+    {
+      "id": "99e5e4f5-d12d-46aa-9030-4592d8a76dea",
+      "type": "pause",
+      "targets": "all",
+      "action": "toggle"
+    },
+    {
+      "id": "63dc580c-317d-41b9-b29d-10e5eae22e8d",
+      "type": "pan",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "pan": -0.5,
+      "relative": true,
+      "duration": 3.0,
+      "curve": "linear"
+    },
+    {
+      "id": "e258f7d0-bb4c-474a-8150-9c553310e095",
+      "type": "rate",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "rate": 80.0,
+      "relative": true,
+      "duration": 2.0
+    },
+    {
+      "id": "7feb06f9-4290-4cb2-8591-d79348da6116",
+      "type": "position",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "to": {
+        "to": "absolute",
+        "secs": 30.0
+      },
+      "crossfade_ms": 0.0
+    },
+    {
+      "id": "9e3de978-dd9c-4de6-a08e-06f38d84777c",
+      "type": "position",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "to": {
+        "to": "relative",
+        "secs": -5.0
+      },
+      "crossfade_ms": 0.0
+    },
+    {
+      "id": "7e512bc9-aeec-498f-901f-21868d79c4c4",
+      "type": "position",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "to": {
+        "to": "mark",
+        "index": 2
+      },
+      "crossfade_ms": 0.0
+    },
+    {
+      "id": "c54cecc0-4eda-40c5-bcf6-bf6590067e34",
+      "type": "position",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "to": {
+        "to": "next_mark"
+      },
+      "crossfade_ms": 0.0
+    },
+    {
+      "id": "9f19bd71-7bd1-4af6-822a-13ab25808fb7",
+      "type": "position",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "to": {
+        "to": "previous_mark"
+      },
+      "crossfade_ms": 0.0
+    },
+    {
+      "id": "0480a99f-b5f6-4dc2-bb9b-1faf7c4cf0bb",
+      "type": "reset",
+      "targets": [
+        "5eae2489-8419-4134-8f32-ff6962e092af"
+      ],
+      "duration": 2.0
+    },
+    {
+      "id": "64b32ace-dd2c-4eaf-8892-82fdeb5ee369",
+      "type": "scene"
+    },
+    {
+      "id": "41150208-5daf-4e95-b517-2bf957fe5e05",
+      "type": "sound"
+    },
+    {
+      "id": "b7f0c1cf-4356-4aed-bd51-46bc2dbdc0c7",
+      "type": "stopwatch",
+      "watch": "show",
+      "action": "restart"
+    },
+    {
+      "id": "5c33f381-7641-4a10-b755-ac678e649aa1",
+      "type": "sound",
+      "file": "y.wav",
+      "fade_in_curve": {
+        "domain": "fader",
+        "shape": "custom",
+        "points": [
+          {
+            "x": 0.0,
+            "y": 0.0,
+            "after": [
+              0.3333333333333333,
+              0.0
+            ]
+          },
+          {
+            "x": 0.5,
+            "y": 0.25,
+            "before": [
+              -0.1,
+              0.0
+            ],
+            "after": [
+              0.1,
+              0.25
+            ],
+            "corner": true
+          },
+          {
+            "x": 1.0,
+            "y": 1.0,
+            "before": [
+              -0.3333333333333333,
+              0.0
+            ]
+          }
+        ],
+        "preset": {
+          "library": "7bd6b14c-f05c-4542-91eb-9948440cd5b9",
+          "preset": "slow",
+          "name": "Slow burn"
+        }
+      },
+      "fade_out_curve": "linear"
+    },
+    {
+      "id": "a93445d1-d3e5-418a-9193-59f026484c1b",
+      "type": "playlist",
+      "items": [
+        {
+          "file": "a.wav"
+        }
+      ],
+      "fade_in_curve": {
+        "domain": "fader",
+        "shape": "custom",
+        "points": [
+          {
+            "x": 0.0,
+            "y": 0.0,
+            "after": [
+              0.3333333333333333,
+              0.0
+            ]
+          },
+          {
+            "x": 0.5,
+            "y": 0.25,
+            "before": [
+              -0.1,
+              0.0
+            ],
+            "after": [
+              0.1,
+              0.25
+            ],
+            "corner": true
+          },
+          {
+            "x": 1.0,
+            "y": 1.0,
+            "before": [
+              -0.3333333333333333,
+              0.0
+            ]
+          }
+        ],
+        "preset": {
+          "library": "7bd6b14c-f05c-4542-91eb-9948440cd5b9",
+          "preset": "slow",
+          "name": "Slow burn"
+        }
+      },
+      "fade_out_curve": "linear"
+    },
+    {
+      "id": "1e3eb95c-cc54-4622-9b9e-2e5343c3288f",
+      "title": "fader bottom",
+      "type": "sound",
+      "file": "z.wav",
+      "fade_in_curve": {
+        "domain": "fader",
+        "shape": "ease_in"
+      },
+      "fade_out_curve": {
+        "domain": "fader",
+        "shape": "ease_out"
+      }
+    },
+    {
+      "id": "ed80cb63-c3e0-4955-be6e-bc2e965358fd",
+      "title": "fader top",
+      "type": "sound",
+      "file": "z.wav",
+      "fade_in_curve": {
+        "domain": "fader",
+        "shape": "ease_out"
+      },
+      "fade_out_curve": {
+        "domain": "fader",
+        "shape": "ease_in"
+      }
+    },
+    {
+      "id": "524b301c-1766-4d8c-bce9-d68cf9abec94",
+      "title": "only in",
+      "type": "sound",
+      "file": "z.wav",
+      "fade_in_curve": "linear",
+      "fade_out_curve": {
+        "domain": "decibel",
+        "shape": "ease_in"
+      }
+    },
+    {
+      "id": "23f83844-96a9-4817-97c0-1ef39fec8dc3",
+      "title": "only out",
+      "type": "sound",
+      "file": "z.wav",
+      "fade_in_curve": {
+        "domain": "decibel",
+        "shape": "ease_out"
+      },
+      "fade_out_curve": "decibel"
+    },
+    {
+      "id": "2f879a2a-fc77-4514-99f7-8a6667f00d9f",
+      "title": "to fader bottom",
+      "type": "volume",
+      "targets": "all",
+      "action": "fade_to",
+      "volume_db": -20.0,
+      "duration": 3.0,
+      "curve": {
+        "domain": "fader",
+        "shape": "slow_bottom"
+      }
+    },
+    {
+      "id": "b08938c8-5bc3-4a60-8a3e-67df37592e9d",
+      "title": "up fader bottom",
+      "type": "volume",
+      "targets": "all",
+      "action": "fade_by",
+      "volume_db": 2.0,
+      "duration": 3.0,
+      "curve": {
+        "domain": "fader",
+        "shape": "slow_bottom"
+      }
+    },
+    {
+      "id": "c7589594-3893-4286-aace-9e9f97361f20",
+      "title": "to fader top",
+      "type": "volume",
+      "targets": "all",
+      "action": "fade_to",
+      "volume_db": -20.0,
+      "duration": 3.0,
+      "curve": {
+        "domain": "fader",
+        "shape": "slow_top"
+      }
+    },
+    {
+      "id": "64b05c08-0d77-42f1-a0cb-0fc1bfd874d9",
+      "title": "others bottom",
+      "others": {
+        "effect": "duck",
+        "duck_db": -10.0,
+        "fade": 2.0,
+        "scope": "all",
+        "curve": {
+          "domain": "fader",
+          "shape": "slow_bottom"
+        }
+      },
+      "type": "sound",
+      "file": "z.wav",
+      "curve": "decibel"
+    },
+    {
+      "id": "79e8ca12-c6bf-4fcb-b098-fbf922b968a1",
+      "title": "pan ease",
+      "type": "pan",
+      "targets": "all",
+      "pan": 0.5,
+      "duration": 1.0,
+      "curve": {
+        "domain": "amplitude",
+        "shape": "ease_in"
+      }
+    }
+  ],
+  "soundboard": [
+    {
+      "id": "60201e3c-c3d4-4619-bfa9-0b654382c47c",
+      "name": "Stings",
+      "color": "#5b4a8a",
+      "columns": 5,
+      "rows": 4,
+      "hotkey": {
+        "code": "F2",
+        "label": "F2"
+      },
+      "midi_trigger": {
+        "kind": "program",
+        "channel": 0,
+        "program": 1
+      },
+      "buttons": [
+        {
+          "id": "fe973a38-9c38-465d-966a-6d6a02341f4d",
+          "column": 0,
+          "row": 0,
+          "cue": {
+            "id": "ff9e13c6-9338-4724-9a4a-bd35af15c1e8",
+            "type": "goto"
+          }
+        },
+        {
+          "id": "6d4a7690-7ba8-4a5d-bcb7-ed1e739eac1b",
+          "column": 1,
+          "row": 2,
+          "link": {
+            "cue": "5eae2489-8419-4134-8f32-ff6962e092af",
+            "label": "Rain",
+            "color": "#5b4a8a",
+            "hotkey": {
+              "code": "F3",
+              "label": "F3"
+            },
+            "midi_trigger": {
+              "kind": "program",
+              "channel": 0,
+              "program": 2
+            }
+          }
+        },
+        {
+          "id": "f2cdc8b7-09a5-4e4f-922a-5a88fd0f2e6c",
+          "column": 2,
+          "row": 2,
+          "action": {
+            "action": {
+              "open_page": "60201e3c-c3d4-4619-bfa9-0b654382c47c"
+            },
+            "label": "Stings",
+            "color": "#5b4a8a",
+            "hotkey": {
+              "code": "F4",
+              "label": "F4"
+            },
+            "midi_trigger": {
+              "kind": "program",
+              "channel": 0,
+              "program": 3
+            }
+          }
+        },
+        {
+          "id": "3689bea6-9dcb-4be1-85ee-dd36a7ba1ba9",
+          "column": 3,
+          "row": 2,
+          "action": {
+            "action": "fade_all"
+          }
+        },
+        {
+          "id": "37e8b59a-bdc6-422d-a64d-e3483b3e2a0c",
+          "column": 1,
+          "row": 0,
+          "action": {
+            "action": "oops"
+          }
+        },
+        {
+          "id": "64d09b87-82ee-489c-8e87-20c742bf0350",
+          "column": 2,
+          "row": 0,
+          "action": {
+            "action": {
+              "load_at": {
+                "cue": "5eae2489-8419-4134-8f32-ff6962e092af",
+                "secs": 90.5,
+                "start": true
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

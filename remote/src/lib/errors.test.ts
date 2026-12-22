@@ -127,6 +127,7 @@ const errors: Data<CommandError> = {
   file_invalid: { path: '/a.jqshow', error },
   file_wrong_format: { path: '/a.jqshow', found: 'other' },
   file_too_new: { path: '/a.jqshow', found: 9, current: 1 },
+  original_not_kept: { path: '/a.format-5.jqshow.bak', error },
   invalid_name: { name: 'a/b' },
   exists: { path: '/a' },
   key_missing: { action: 'go' },
