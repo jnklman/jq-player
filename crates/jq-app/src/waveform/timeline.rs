@@ -1047,7 +1047,7 @@ impl Render for Timeline {
                     .filter_map(|(span, colour)| {
                         let from = span.from?;
                         let mut colour = *colour;
-                        colour.a *= if selected == Some(span.part) { 0.4 } else { 0.14 };
+                        colour.a *= if selected == Some(span.part) { 0.45 } else { 0.22 };
                         Some(Ribbon {
                             file: (file_x(from), file_x(from + span.len)),
                             cue: (x(span.at), x(span.end())),

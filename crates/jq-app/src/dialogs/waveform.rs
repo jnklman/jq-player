@@ -882,7 +882,7 @@ impl WaveformDialog {
                     .px(space(2.0))
                     .accessibility_label(label.clone())
                     .toggled(on)
-                    .when(on, |this| this.bg(rgb(color::SELECTED)))
+                    .when(on, |this| this.bg(rgb(color::SELECTED)).border_color(rgb(color::PRIMARY)))
                     .on_click(move |_, _, cx| {
                         timeline.update(cx, |timeline, cx| timeline.select(Some(i), cx))
                     })
