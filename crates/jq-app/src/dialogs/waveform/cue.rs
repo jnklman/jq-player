@@ -78,7 +78,7 @@ impl WaveformDialog {
         let grid = div()
             .grid()
             .grid_cols(2)
-            .gap_x(space(3.5))
+            .gap_x(space(2.5))
             .gap_y(space(2.0))
             .child(field(
                 label(t!("wave.start_s")),
@@ -166,20 +166,19 @@ impl WaveformDialog {
         let has_parts = !self.draft.parts.is_empty();
         let enabled =
             !locked && !self.trimming && duration > 0.0 && (!has_parts || self.trimmed_part(edge).is_some());
-        let (id, label, tip) = match (edge, has_parts) {
-            (Edge::Start, false) => ("wave-trim-start", t!("wave.first_sound"), t!("wave.trim_start_tip")),
-            (Edge::Start, true) => {
-                ("wave-trim-start", t!("wave.first_sound"), t!("wave.trim_part_start_tip"))
-            }
-            (Edge::End, false) => ("wave-trim-end", t!("wave.last_sound"), t!("wave.trim_end_tip")),
-            (Edge::End, true) => ("wave-trim-end", t!("wave.last_sound"), t!("wave.trim_part_end_tip")),
+        let (id, tip) = match (edge, has_parts) {
+            (Edge::Start, false) => ("wave-trim-start", t!("wave.trim_start_tip")),
+            (Edge::Start, true) => ("wave-trim-start", t!("wave.trim_part_start_tip")),
+            (Edge::End, false) => ("wave-trim-end", t!("wave.trim_end_tip")),
+            (Edge::End, true) => ("wave-trim-end", t!("wave.trim_part_end_tip")),
         };
-        div().id((id, 0usize)).flex().flex_none().with_tip(Tip::new(tip)).child(
+        // Both read the same beside their fields; by name they are told apart.
+        div().id((id, 0usize)).flex().flex_none().with_tip(Tip::new(tip.clone())).child(
             outline(id, enabled)
-                .px(space(2.0))
-                .accessibility_label(label.clone())
+                .px(space(1.5))
+                .accessibility_label(tip)
                 .on_click(Self::on_press(move |this, cx| this.trim(edge, cx), cx))
-                .child(outline_content().text(text::XS).child(label)),
+                .child(outline_content().text(text::XS).child(t!("wave.trim_silence"))),
         )
     }
 }
