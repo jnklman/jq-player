@@ -122,6 +122,7 @@ pub fn check_values(cue: &Cue, show: &Show) -> Vec<ValueIssue> {
         }
         CueKind::StartStop(c) => {
             negative(c.from.unwrap_or(0.0), TimeField::StartFrom);
+            negative(c.fade_in.unwrap_or(0.0), TimeField::FadeIn);
             None
         }
         CueKind::Position(p) => {

@@ -15,7 +15,7 @@ use jq_core::keys::ControlAction;
 use jq_core::{
     Action, LocalSettings, NewShowOptions, Notice, PeakCache, SaveAsOptions, SelectionMode, Startup, State,
 };
-use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction};
+use jq_show::{Cue, CueId, LevelChanges, LevelLimits, ShowFile, SoundCue, StopwatchAction, Vamp};
 
 use crate::channel::Backend;
 use crate::error::{AppError, Error};
@@ -157,6 +157,9 @@ pub enum Request {
     /// its parts, start, end, level, …) in place of the show's; the times count in the draft's cue time (no
     /// reply; see [`jq_core::Runner::preview_draft`]).
     PreviewDraft(CueId, Box<SoundCue>, f64, Option<f64>),
+    /// Plays the loop point of a vamp of a draft of the sound cue: the seconds given (cue time) before the vamp's end,
+    /// the jump back and as long from its start (no reply; see [`jq_core::Runner::preview_vamp`]).
+    PreviewVamp(CueId, Box<SoundCue>, Vamp, f64),
     SetKeepAwake(bool, Reply),
     SetShowMode(bool, Reply),
     Rename(String, Reply),
@@ -396,6 +399,7 @@ fn from_operator(request: &Request) -> bool {
             | Request::LiveCue(_)
             | Request::PreviewAt(..)
             | Request::PreviewDraft(..)
+            | Request::PreviewVamp(..)
             | Request::Midi(_)
             | Request::Osc(_)
             | Request::OscOnSelected(..)
@@ -539,6 +543,11 @@ fn handle<S: EventSink>(
         Request::PreviewDraft(cue, draft, at, until) => {
             if let Some(s) = session.as_mut() {
                 s.runner.preview_draft(cue, *draft, at, until);
+            }
+        }
+        Request::PreviewVamp(cue, draft, vamp, lead) => {
+            if let Some(s) = session.as_mut() {
+                s.runner.preview_vamp(cue, *draft, vamp, lead);
             }
         }
         Request::SetKeepAwake(enabled, reply) => {

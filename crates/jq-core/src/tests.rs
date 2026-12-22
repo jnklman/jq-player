@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use jq_engine::{AudioBuffer, EngineConfig, Mixer, engine};
+use jq_engine::{AudioBuffer, Curve, EngineConfig, Mixer, engine};
 use jq_show::*;
 
 use crate::*;
@@ -1260,7 +1260,7 @@ fn control(number: &str, kind: CueKind) -> Cue {
 }
 
 fn stop_cue(number: &str, targets: Targets) -> Cue {
-    control(number, CueKind::StartStop(StartStopCue { targets, action: StartStopAction::Stop, from: None }))
+    control(number, CueKind::StartStop(StartStopCue::new(targets, StartStopAction::Stop)))
 }
 
 fn devamp(number: &str, target: CueId, mode: DevampMode) -> Cue {
@@ -1616,9 +1616,122 @@ fn a_preview_sounds_as_the_cue_in_the_show() {
     assert_eq!(sound.rate, 0.5);
     assert!((sound.pitch - 2f32.powf(3.0 / 12.0)).abs() < 1e-4, "{}", sound.pitch);
     let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(48_000, vec![0.0; 96_000 * 2]));
-    let voice = sound.voice(buffer, 24_000, 72_000, 2, 480);
+    let voice = sound.voice(buffer, 24_000, 72_000, 2, |d| (d.as_secs_f64() * 48_000.0) as u32);
     assert_eq!((voice.start, voice.end, voice.output_channel, voice.rate), (24_000, Some(72_000), 2, 0.5));
+    assert_eq!(voice.end_blend_frames, 480);
     assert!(rig.runner.preview_sound(other_id).is_err(), "not a sound cue");
+}
+
+/// The preview's voice has the cue's fades as the show's has them, from the cue's start on (also from inside the
+/// fade-in), and its end fade if it ends where the cue does.
+#[test]
+fn a_preview_fades_as_the_cue_where_it_starts_and_ends_with_it() {
+    let mut cue = sound("1", "len2000.wav");
+    if let CueKind::Sound(s) = &mut cue.kind {
+        (s.start, s.end, s.fade_in, s.fade_out, s.end_fade) = (0.5, Some(1.5), 0.2, 0.3, true);
+        s.curve = FadeCurve::SCurve;
+    }
+    let id = cue.id;
+    let mut other = sound("2", "len2000.wav");
+    if let CueKind::Sound(s) = &mut other.kind {
+        (s.fade_out, s.end_fade) = (0.3, false);
+    }
+    let other_id = other.id;
+    let rig = Rig::new(vec![cue, other]);
+    let no_end_fade = rig.runner.preview_sound(other_id).unwrap();
+    assert_eq!(no_end_fade.end_fade, 0.0, "a fade-out only for stopping it");
+    let sound = rig.runner.preview_sound(id).unwrap();
+    assert_eq!((sound.fade_in, sound.end_fade, sound.curve), (0.2, 0.3, Curve::SCurve));
+    let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, vec![0.0; 2000 * 2]));
+    let frames = |d: Duration| (d.as_secs_f64() * f64::from(RATE)).round() as u32;
+    let whole = sound.voice(buffer.clone(), 500, 1500, 0, frames);
+    assert_eq!((whole.fade_in_frames, whole.end_fade_frames, whole.fade_curve), (200, 300, Curve::SCurve));
+    assert_eq!(whole.fade_in_at, 500);
+    let inside = sound.voice(buffer.clone(), 600, 1200, 0, frames);
+    assert_eq!((inside.fade_in_frames, inside.fade_in_at), (200, 500), "the fade-in at its level there");
+    assert_eq!(inside.end_fade_frames, 0, "not to the cue's end");
+    let before = sound.voice(buffer.clone(), 300, 1500, 0, frames);
+    assert_eq!(
+        (before.fade_in_frames, before.end_fade_frames),
+        (0, 300),
+        "what lies before the start, as it is"
+    );
+    let past_end = sound.voice(buffer.clone(), 500, 2000, 0, frames);
+    assert_eq!((past_end.fade_in_frames, past_end.end_fade_frames), (200, 0), "to the file's end");
+    let without = PreviewSound { end: None, ..sound.clone() };
+    assert_eq!(
+        without.voice(buffer, 1000, 2000, 0, frames).end_fade_frames,
+        300,
+        "the cue ends with the file"
+    );
+}
+
+#[test]
+fn a_preview_starting_at_the_cue_start_fades_in() {
+    let mut cue = sound("1", "len2000.wav");
+    if let CueKind::Sound(s) = &mut cue.kind {
+        s.fade_in = 1.0;
+    }
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue]);
+    preview_on_main_pair(&mut rig);
+    rig.act(Action::Preview(id));
+    wait_preview_playing(&mut rig);
+    let mut out = vec![0.0; 10 * 2];
+    rig.mixer.process(&mut out);
+    let early = out[0].abs();
+    rig.run(800);
+    rig.mixer.process(&mut out);
+    let later = out[0].abs();
+    assert!(later > 0.0 && early < later * 0.5, "fades in: {early} then {later}");
+}
+
+#[test]
+fn a_vamp_preview_plays_around_the_loop_point_and_stops() {
+    let mut cue = sound("1", "len5000.wav");
+    let vamp = Vamp { start: 1.0, end: 2.0 };
+    if let CueKind::Sound(s) = &mut cue.kind {
+        s.vamps = vec![vamp];
+    }
+    let (id, draft) = match &cue.kind {
+        CueKind::Sound(s) => (cue.id, s.clone()),
+        _ => unreachable!(),
+    };
+    let mut rig = Rig::new(vec![cue]);
+    preview_on_main_pair(&mut rig);
+    rig.runner.preview_vamp(id, draft, vamp, 0.3);
+    wait_preview_playing(&mut rig);
+    let at = preview_position(&rig);
+    assert!((1.7..1.8).contains(&at), "from before the vamp's end: {at}");
+    rig.run(400);
+    let at = preview_position(&rig);
+    assert!((1.0..1.25).contains(&at), "jumped back to the vamp's start: {at}");
+    assert!(rig.active().is_empty(), "the show stays alone");
+    rig.run(400);
+    assert!(rig.runner.state(rig.now()).preview.is_none(), "stopped after the vamp's start");
+    assert!(rig.runner.take_notices().is_empty());
+}
+
+#[test]
+fn a_preview_after_a_vamp_preview_plays_on_past_the_loop_point() {
+    let mut cue = sound("1", "len5000.wav");
+    let vamp = Vamp { start: 1.0, end: 2.0 };
+    if let CueKind::Sound(s) = &mut cue.kind {
+        s.vamps = vec![vamp];
+    }
+    let (id, draft) = match &cue.kind {
+        CueKind::Sound(s) => (cue.id, s.clone()),
+        _ => unreachable!(),
+    };
+    let mut rig = Rig::new(vec![cue]);
+    preview_on_main_pair(&mut rig);
+    rig.runner.preview_vamp(id, draft.clone(), vamp, 0.3);
+    wait_preview_playing(&mut rig);
+    rig.runner.preview_draft(id, draft, 3.0, None);
+    wait_preview_playing(&mut rig);
+    rig.run(1000);
+    assert!(rig.runner.state(rig.now()).preview.is_some(), "plays on: no loop point to stop after");
+    assert!(preview_position(&rig) > 3.5);
 }
 
 #[test]
@@ -4365,7 +4478,10 @@ fn a_playlist_arms_the_item_after_a_missing_one() {
 // --- M4: control cues -------------------------------------------------------
 
 fn start_cue(number: &str, targets: Targets, from: Option<f64>) -> Cue {
-    control(number, CueKind::StartStop(StartStopCue { targets, action: StartStopAction::Start, from }))
+    control(
+        number,
+        CueKind::StartStop(StartStopCue { from, ..StartStopCue::new(targets, StartStopAction::Start) }),
+    )
 }
 
 fn pause_cue(number: &str, targets: Targets, action: PauseAction) -> Cue {
@@ -4523,6 +4639,34 @@ fn start_cue_plays_a_sound_from_its_position() {
     go_on(&mut rig, "2");
     rig.run(50);
     assert!((progress(&rig) - 0.41).abs() < 0.02, "{}", progress(&rig));
+}
+
+/// A start cue's target started later in its file fades in there over its own fade-in time, or over the start cue's,
+/// or as its file has it: from inside its fade-in at the level there, past it at full level.
+#[test]
+fn a_start_cue_chooses_how_its_target_fades_in_where_it_starts_it() {
+    let level_after = |from: f64, fade: StartFade, fade_in: Option<f64>, ms: u64| {
+        let mut target = sound("1", "len5000.wav");
+        if let CueKind::Sound(s) = &mut target.kind {
+            (s.fade_in, s.curve) = (2.0, FadeCurve::Linear);
+        }
+        let mut start = start_cue("2", Targets::Cues(vec![target.id]), Some(from));
+        if let CueKind::StartStop(c) = &mut start.kind {
+            (c.start_fade, c.fade_in) = (fade, fade_in);
+        }
+        let mut rig = Rig::new(vec![target, start]);
+        go_on(&mut rig, "2");
+        rig.run(ms);
+        10f32.powf(level_of(&rig, "1") / 20.0)
+    };
+    let here = level_after(1.0, StartFade::Here, None, 500);
+    assert!((here - 0.25).abs() < 0.03, "a quarter into its own 2 s: {here}");
+    let own = level_after(1.0, StartFade::Here, Some(1.0), 500);
+    assert!((own - 0.5).abs() < 0.03, "half into the start cue's 1 s: {own}");
+    let file = level_after(0.5, StartFade::File, None, 500);
+    assert!((file - 0.5).abs() < 0.03, "1 s into the file's 2 s fade-in: {file}");
+    let past = level_after(3.0, StartFade::File, Some(1.0), 20);
+    assert!(past > 0.99, "past the file's fade-in, at once: {past}");
 }
 
 #[test]
@@ -5488,11 +5632,7 @@ fn the_playhead_passes_over_disarmed_cues() {
 
 #[test]
 fn a_disarmed_cue_started_by_hand_does_nothing() {
-    let start = CueKind::StartStop(StartStopCue {
-        targets: Targets::Cues(vec![]),
-        action: StartStopAction::Start,
-        from: None,
-    });
+    let start = CueKind::StartStop(StartStopCue::new(Targets::Cues(vec![]), StartStopAction::Start));
     let out = disarmed(with_advance(sound("1", "len200.wav"), AdvanceAt::Start));
     let mut starts = Cue::new(start);
     if let CueKind::StartStop(c) = &mut starts.kind {
@@ -6720,6 +6860,32 @@ fn load_at(rig: &mut Rig, number: &str, secs: f64, start: bool) {
     let control = if start { Control::StartAt { cue, secs } } else { Control::LoadAt { cue, secs } };
     rig.runner.control(control, now);
     rig.run(20);
+}
+
+/// The fade-in and end fade are part of the file: a cue started inside one is at its level there.
+#[test]
+fn a_start_inside_a_fade_is_at_its_level_there() {
+    let mut cue = sound("1", "len3000.wav");
+    if let CueKind::Sound(s) = &mut cue.kind {
+        (s.fade_in, s.fade_out, s.end_fade) = (1.0, 1.0, true);
+        s.curve = FadeCurve::Linear;
+    }
+    let mut rig = Rig::new(vec![cue]);
+    know_lengths(&mut rig, &["len3000.wav"]);
+    load_at(&mut rig, "1", 0.5, true);
+    rig.run(20);
+    let a = active_state(&rig, "1").expect("playing");
+    let level = 10f32.powf(a.level_db / 20.0);
+    let want = a.elapsed as f32;
+    assert!((level - want).abs() < 0.05, "half way into the fade-in: {level} at {}", a.elapsed);
+    rig.act(Action::StopAll);
+    rig.run(50);
+    load_at(&mut rig, "1", 2.5, true);
+    rig.run(20);
+    let a = active_state(&rig, "1").expect("playing");
+    let level = 10f32.powf(a.level_db / 20.0);
+    let want = (3.0 - a.elapsed) as f32;
+    assert!((level - want).abs() < 0.05, "half way into the end fade: {level} at {}", a.elapsed);
 }
 
 /// A load puts the cue where it would be, paused, with the playhead on it; GO plays on from there.

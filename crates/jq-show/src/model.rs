@@ -26,7 +26,8 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 /// - 3: cues kept loaded, the soundboard.
 /// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue; disarmed
 ///   and flagged cues; volume, pan and rate cues that change by a step.
-/// - 5: sound cues and playlist items that play parts of their file.
+/// - 5: sound cues and playlist items that play parts of their file; start cues that start their targets later in the
+///   file with the fade-in they have there, or with a fade-in time of their own.
 fn needed_version(show: &Show) -> u32 {
     let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
     let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
@@ -40,7 +41,8 @@ fn needed_version(show: &Show) -> u32 {
         CueKind::Playlist(playlist) => playlist.items.iter().any(|item| !item.parts.is_empty()),
         _ => false,
     };
-    if show.all().into_iter().any(has_parts) {
+    let start_fade = |cue: &Cue| matches!(&cue.kind, CueKind::StartStop(c) if c.start_fade != StartFade::Here || c.fade_in.is_some());
+    if show.all().into_iter().any(|cue| has_parts(cue) || start_fade(cue)) {
         5
     } else if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
         4
@@ -1390,9 +1392,7 @@ impl CueKind {
     /// A control cue of `kind` with the defaults for a new one.
     pub fn control(kind: ControlKind, targets: Targets) -> Self {
         match kind {
-            ControlKind::StartStop => {
-                CueKind::StartStop(StartStopCue { targets, action: StartStopAction::Start, from: None })
-            }
+            ControlKind::StartStop => CueKind::StartStop(StartStopCue::new(targets, StartStopAction::Start)),
             ControlKind::Pause => CueKind::Pause(PauseCue { targets, action: PauseAction::Pause }),
             ControlKind::Volume => CueKind::Volume(VolumeCue {
                 targets,
@@ -1736,6 +1736,33 @@ pub struct StartStopCue {
     /// start position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<f64>,
+    /// How a sound cue started `from` fades in.
+    #[serde(default, skip_serializing_if = "omit_in_file")]
+    pub start_fade: StartFade,
+    /// Fades a sound cue started `from` in over this time, not its own
+    /// fade-in's ([`StartFade::Here`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_in: Option<f64>,
+}
+
+impl StartStopCue {
+    /// One that starts or stops `targets` from their start, as they fade in there.
+    pub fn new(targets: Targets, action: StartStopAction) -> Self {
+        Self { targets, action, from: None, start_fade: StartFade::Here, fade_in: None }
+    }
+}
+
+/// How a start cue's target started from a later position fades in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartFade {
+    /// From where it starts, as if it began there: over its own fade-in
+    /// time, or the start cue's.
+    #[default]
+    Here,
+    /// As its file has it: its fade-in counts from its own start, so it
+    /// starts at the level the fade-in has there, or at full level past it.
+    File,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -362,6 +362,8 @@ const VALUES: &[&str] = &[
     "normalized on",
     "output \"Main\"",
     "start-point 1:30",
+    "start-fade file",
+    "start-fade-time none",
     "end-point none",
     "fade-in 1.5",
     "fade-out 3",

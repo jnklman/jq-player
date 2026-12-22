@@ -6924,11 +6924,10 @@ mod tests {
         let (first, stop, goto) = (ids[0], ids[1], ids[2]);
         session.editor.change(|show| {
             show.cues[0].hotkey = Some(Chord::new("KeyB", "b"));
-            show.cues[1].kind = CueKind::StartStop(jq_show::StartStopCue {
-                targets: Targets::Cues(vec![first]),
-                action: jq_show::StartStopAction::Stop,
-                from: None,
-            });
+            show.cues[1].kind = CueKind::StartStop(jq_show::StartStopCue::new(
+                Targets::Cues(vec![first]),
+                jq_show::StartStopAction::Stop,
+            ));
             if let CueKind::GoTo(go) = &mut show.cues[2].kind {
                 go.target = Some(first);
             }

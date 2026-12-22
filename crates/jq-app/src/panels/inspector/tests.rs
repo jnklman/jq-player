@@ -577,6 +577,42 @@ fn a_goto_starts_its_target_when_told(cx: &mut TestAppContext) {
     assert!(matches!(sent.as_slice(), [cue] if matches!(&cue.kind, CueKind::GoTo(goto) if goto.start)));
 }
 
+/// A start cue that starts later in the file says how its targets fade in there: its own time only for "from there".
+#[gpui_kit::test]
+fn a_start_from_a_position_chooses_its_fade(cx: &mut TestAppContext) {
+    let mut shown = |from: Option<f64>, fade: &str| {
+        let mut kind =
+            serde_json::json!({ "type": "start_stop", "targets": [], "action": "start", "start_fade": fade });
+        if let Some(from) = from {
+            kind["from"] = from.into();
+        }
+        let start = cue_of("2", kind);
+        let id = start.id;
+        let (window, store, rx) = harness(vec![wait("1"), start], |_| {}, cx);
+        select(&store, &[id], cx);
+        let found = cx
+            .update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let found = (
+                    window.try_find(row(t!("effect.start_fade"))).is_some(),
+                    window.try_find(row(t!("effect.start_fade_time"))).is_some(),
+                );
+                if found.0 {
+                    window.within("toggle-start-fade").click(("toggle", 1usize), cx);
+                }
+                found
+            })
+            .unwrap();
+        (found, updated(&rx))
+    };
+    assert_eq!(shown(None, "here").0, (false, false), "from its start: nothing to choose");
+    let ((choice, time), sent) = shown(Some(4.0), "here");
+    assert!(choice && time, "the choice and a time of its own");
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert!(matches!(&cue.kind, CueKind::StartStop(c) if c.start_fade == jq_show::StartFade::File));
+    assert_eq!(shown(Some(4.0), "file").0, (true, false), "as in the file: no time of its own");
+}
+
 #[gpui_kit::test]
 fn midi_and_osc_messages_are_added(cx: &mut TestAppContext) {
     let midi = cue_of(

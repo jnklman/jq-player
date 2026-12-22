@@ -1,6 +1,6 @@
 //! The big, zoomable waveform of one sound cue or playlist item, with its time fields, for setting start, end, fades,
 //! vamps and marks by ear, and for arranging the parts of its file it plays: the preview plays the draft from any
-//! position. Edits stay in the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo
+//! position, and around a vamp's loop point. Edits stay in the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo
 //! and redo step through the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win:
 //! `crate::keys`), I, O and M set the start, the end and a mark where it plays or the cursor is; S splits the part
 //! there, Delete, Ctrl+D and Alt+Left/Right remove, copy and move the selected part. The selected part's level and the
@@ -51,6 +51,8 @@ use crate::widgets::{
 const END_LEAD: f64 = 5.0;
 /// "Play the join" plays from this many seconds before the selected part's start to as many after it.
 const JOIN_LEAD: f64 = 2.0;
+/// A vamp's "Play the loop point" plays this many seconds up to its end, the jump back and as many from its start.
+const LOOP_LEAD: f64 = 2.0;
 /// The dialog's width.
 const WIDTH: f32 = 1280.0;
 /// The dialog's height, at most the window less 32 px.
@@ -486,6 +488,15 @@ impl WaveformDialog {
 
     fn play_from(&self, secs: f64, cx: &App) {
         self.play_range(secs, None, cx);
+    }
+
+    /// Plays the draft's `vamp` around its loop point: [`LOOP_LEAD`] seconds up to its end, the jump back to its start
+    /// as the show makes it, and as long from there.
+    fn play_loop(&self, vamp: Vamp, cx: &App) {
+        if let Some(sound) = self.draft_sound(cx) {
+            let request = Request::PreviewVamp(self.cue, Box::new(sound), vamp, LOOP_LEAD);
+            self.store.read(cx).post(request);
+        }
     }
 
     /// The parts changed while the preview plays: it goes on with the new draft where the material it played is now
@@ -1531,6 +1542,32 @@ impl WaveformDialog {
             },
             cx,
         );
+        let play = div()
+            .id(("wf-vamp-play-tip", i))
+            .flex()
+            .with_tip(Tip::new(t!("wave.play_loop_tip", secs = LOOP_LEAD)))
+            .child(
+                ghost(("wf-vamp-play", i), self.preview_set(cx) && vamp.start < vamp.end)
+                    .size(space(7.0))
+                    .flex_none()
+                    .rounded(radius::MD)
+                    .accessibility_label(t!("wave.play_loop", number = number))
+                    .on_click(Self::on_press(
+                        {
+                            let before = before.clone();
+                            move |this, cx| {
+                                // Where the vamp is once what was typed is in the draft.
+                                if let Some(vamp) =
+                                    vamp_at(&this.draft, &before, i).map(|at| this.draft.vamps[at])
+                                {
+                                    this.play_loop(vamp, cx);
+                                }
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(div().flex().child(icon(Icon::SpeakerHighFill, px(16.0)))),
+            );
         let remove = ghost(("wf-vamp-remove", i), !locked)
             .size(space(7.0))
             .flex_none()
@@ -1568,6 +1605,7 @@ impl WaveformDialog {
             .child(div().text_color(rgb(color::MUTED_FOREGROUND)).child("–"))
             .child(end_field)
             .child(end_here)
+            .child(play)
             .child(remove)
             .test_support()
     }
@@ -2154,6 +2192,46 @@ mod tests {
         cx.run_until_parked();
         let vamps = window.read_with(cx, |dialog, _| dialog.draft.vamps.clone()).unwrap();
         assert_eq!(vamps, [Vamp { start: 2.0, end: 12.0 }]);
+    }
+
+    /// A vamp's play button plays its loop point in the draft, also in show mode; the vamp is the one whose time was
+    /// just typed, wherever it sorts to.
+    #[gpui_kit::test]
+    fn a_vamp_plays_its_loop_point(cx: &mut TestAppContext) {
+        for show_mode in [false, true] {
+            let (window, rx, id) = dialog(cx, show_mode);
+            window
+                .update(cx, |dialog, _, cx| {
+                    dialog.draft.vamps = vec![Vamp { start: 4.0, end: 8.0 }, Vamp { start: 10.0, end: 12.0 }];
+                    cx.notify();
+                })
+                .unwrap();
+            if !show_mode {
+                // Typed so that the second vamp comes before the first.
+                crate::dialogs::test_support::type_into_field(
+                    window,
+                    &t!("sound_main.vamp_start", number = 2),
+                    "2",
+                    cx,
+                );
+            }
+            rx.try_iter().for_each(drop);
+            cx.update_window(window.into(), |_, window, cx| window.click(("wf-vamp-play", 1usize), cx))
+                .unwrap();
+            cx.run_until_parked();
+            let played: Vec<_> = rx
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::PreviewVamp(cue, sound, vamp, lead) => {
+                        Some((cue, sound.vamps.len(), vamp, lead))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let vamp =
+                if show_mode { Vamp { start: 10.0, end: 12.0 } } else { Vamp { start: 2.0, end: 12.0 } };
+            assert_eq!(played, [(id, 2, vamp, LOOP_LEAD)], "show mode: {show_mode}");
+        }
     }
 
     /// S splits where the cursor is (the first cut first), Ctrl+D copies the selected part, Alt+arrows move it,

@@ -71,6 +71,9 @@ fn limited(limits: Limits) -> Fixture {
                         pan: 0.0,
                         rate: 1.0,
                         pitch: 1.0,
+                        fade_in: 0.0,
+                        end_fade: 0.0,
+                        curve: jq_engine::Curve::Linear,
                     };
                     let _ = reply.send(Ok((sound, false)));
                 }

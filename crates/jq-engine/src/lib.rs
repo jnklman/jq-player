@@ -8,6 +8,7 @@
 
 mod arrange;
 mod buffer;
+mod edges;
 mod loops;
 mod mixer;
 mod pool;
@@ -18,6 +19,7 @@ mod voice;
 
 pub use arrange::{Arrangement, Join, Piece, join};
 pub use buffer::AudioBuffer;
+pub use edges::Edges;
 pub use loops::LoopState;
 pub use mixer::{
     Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING,

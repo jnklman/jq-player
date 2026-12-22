@@ -7,7 +7,7 @@ use jq_show::{
     GroupMode, LevelLimits, LoopLevel, Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
     OthersAction, OthersScope, PanCurve, Part, PauseAction, PlaylistCue, PlaylistItem, PositionTo,
     PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle,
-    SoundCue, StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    SoundCue, StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
 };
 use rosc::OscType;
 
@@ -45,6 +45,10 @@ pub enum Field {
     Output,
     /// Where its file begins to play, or (a start cue) its targets do.
     StartPoint,
+    /// How a start cue's targets fade in where it starts them.
+    StartFade,
+    /// A start cue's own time for that, `none` for its targets' own.
+    StartFadeTime,
     EndPoint,
     FadeIn,
     FadeOut,
@@ -155,6 +159,8 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::Normalized, "normalized", Kind::Switch),
         (F::Output, "output", Kind::Name),
         (F::StartPoint, "start-point", Kind::Time),
+        (F::StartFade, "start-fade", Kind::Words(&["here", "file"])),
+        (F::StartFadeTime, "start-fade-time", Kind::Time),
         (F::EndPoint, "end-point", Kind::Time),
         (F::FadeIn, "fade-in", Kind::Time),
         (F::FadeOut, "fade-out", Kind::Time),
@@ -242,6 +248,7 @@ impl Field {
                 | F::Hotkey
                 | F::Midi
                 | F::StartPoint
+                | F::StartFadeTime
                 | F::EndPoint
                 | F::Vamps
                 | F::Marks
@@ -434,6 +441,7 @@ const GO_TOS: Words<bool> = &[("move", false), ("go", true)];
 const EXITS: Words<DevampMode> =
     &[("loop-end", DevampMode::LoopEnd), ("mark", DevampMode::NextMark), ("now", DevampMode::Immediate)];
 const LEVELS: Words<LoopLevel> = &[("innermost", LoopLevel::Innermost), ("all", LoopLevel::All)];
+const START_FADES: Words<StartFade> = &[("here", StartFade::Here), ("file", StartFade::File)];
 const MODES: Words<GroupMode> = &[("all", GroupMode::All), ("sequence", GroupMode::Sequence)];
 const TYPES: Words<ControlKind> = &[
     ("start", ControlKind::StartStop),
@@ -1535,6 +1543,12 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         }
         (F::StartPoint, CueKind::StartStop(c)) if c.action == StartStopAction::Start => {
             maybe_time(&mut c.from, to)
+        }
+        (F::StartFade, CueKind::StartStop(c)) if c.action == StartStopAction::Start => {
+            choice(&mut c.start_fade, START_FADES, to)
+        }
+        (F::StartFadeTime, CueKind::StartStop(c)) if c.action == StartStopAction::Start => {
+            maybe_time(&mut c.fade_in, to)
         }
         (F::Curve, CueKind::Volume(c)) => choice(&mut c.curve, CURVES, to),
         (F::Curve, CueKind::Pan(c)) => choice(&mut c.curve, PAN_CURVES, to),

@@ -14,8 +14,8 @@ use jq_i18n::Detail;
 use jq_show::{
     AdvanceAt, BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
     GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo,
-    RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartStopAction, Stopwatch,
-    StopwatchAction, TRANSPOSE_MAX, Targets, VolumeAction, VolumeCue,
+    RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartFade, StartStopAction,
+    Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -567,10 +567,16 @@ struct Preview {
     places: Vec<usize>,
     /// Set once the buffer is loaded and the voice started.
     voice: Option<VoiceId>,
+    /// The voice fades in ([`PreviewSound::fades_in`]).
+    fades_in: bool,
     /// Plays from here to `until` or the file's end ([`Runner::preview_at`])
     /// instead of the cue's start–end.
     from: Option<usize>,
     until: Option<usize>,
+    /// The vamp whose loop point it plays ([`Runner::preview_vamp`]).
+    loop_point: Option<LoopPoint>,
+    /// Seconds after it started that it stops by itself (a loop point played).
+    stops_after: Option<f64>,
     start_frame: usize,
     end_frame: usize,
     frame: usize,
@@ -578,6 +584,15 @@ struct Preview {
     frame_at: Option<Instant>,
     rate: f32,
     started: Option<Instant>,
+}
+
+/// A vamp a preview loops in, in cue frames, and how long it plays on each
+/// side of the jump back, in seconds of cue time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LoopPoint {
+    start: usize,
+    end: usize,
+    lead: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -956,11 +971,29 @@ struct Duck {
     targets: Vec<CueId>,
 }
 
+/// Where a start cue starts a sound cue instead of its start position, and
+/// how it fades in there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StartFrom {
+    /// Seconds in cue time.
+    secs: f64,
+    fade: StartFade,
+    /// Its own time for [`StartFade::Here`], not the cue's.
+    fade_in: Option<f64>,
+}
+
+impl StartFrom {
+    /// Where start cue `c` starts its targets, if not at their start.
+    fn of(c: &jq_show::StartStopCue) -> Option<Self> {
+        c.from.map(|secs| Self { secs, fade: c.start_fade, fade_in: c.fade_in })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TimerKind {
     /// Pre-wait elapsed: fire the cue (`direct`: see [`Runner::trigger`];
     /// `from`: see [`Runner::trigger_from`]).
-    Fire { direct: bool, from: Option<f64> },
+    Fire { direct: bool, from: Option<StartFrom> },
     /// The owner reached its advance point: trigger the cue.
     Follow,
     /// The gap after a playlist item is over: start step `step` (see
@@ -1665,7 +1698,7 @@ impl Runner {
                 let same = self.preview.as_ref().is_some_and(|p| p.cue == id && p.from.is_none());
                 self.stop_preview();
                 if !same {
-                    self.start_preview(id, None, None, None);
+                    self.start_preview(id, None, None, None, None);
                 }
             }
             Action::StopPreview => self.stop_preview(),
@@ -1867,7 +1900,7 @@ impl Runner {
             let (frame, paused) = (p.start, p.paused);
             let Ok(voice) = self.engine.play(p) else { continue };
             let engine = &mut self.engine;
-            let _ = engine.set_envelope(voice, h.envelope, h.stop, h.end_fade_from);
+            let _ = engine.set_envelope(voice, h.envelope, h.stop);
             let _ = engine.hold_fade(voice, h.envelope_held);
             let _ = engine.set_trim(voice, h.trim);
             let (duck, duck_to, duck_curve) = h.duck;
@@ -2495,6 +2528,7 @@ impl Runner {
                 self.preview_event(event, now);
             }
             self.start_preview_when_loaded();
+            self.end_loop_preview(now);
         }
 
         // The earliest first: after a stall several are due.
@@ -3028,9 +3062,9 @@ impl Runner {
         self.trigger_from(id, now, direct, go, None);
     }
 
-    /// Like [`Runner::trigger`]; a sound cue plays from `from` (seconds in
-    /// the file) instead of its start position.
-    fn trigger_from(&mut self, id: CueId, now: Instant, direct: bool, go: u64, from: Option<f64>) {
+    /// Like [`Runner::trigger`]; a sound cue plays from `from` instead of its
+    /// start position.
+    fn trigger_from(&mut self, id: CueId, now: Instant, direct: bool, go: u64, from: Option<StartFrom>) {
         self.start_chain(now, go, |r| r.start_one(id, now, direct, go, from));
     }
 
@@ -3058,7 +3092,7 @@ impl Runner {
         now: Instant,
         direct: bool,
         go: u64,
-        from: Option<f64>,
+        from: Option<StartFrom>,
     ) -> Option<CueId> {
         // A GO on a cue fading out to a stop breaks the fade off and starts
         // the cue again from the top, whatever its second trigger; so does its
@@ -3185,7 +3219,14 @@ impl Runner {
 
     /// What the cue does, its pre-wait over; returns the next one if it
     /// starts at once.
-    fn fire(&mut self, id: CueId, now: Instant, go: u64, direct: bool, from: Option<f64>) -> Option<CueId> {
+    fn fire(
+        &mut self,
+        id: CueId,
+        now: Instant,
+        go: u64,
+        direct: bool,
+        from: Option<StartFrom>,
+    ) -> Option<CueId> {
         let cue = self.show.cue(id).cloned()?;
         if self.forward.is_some() {
             self.fired.push((id, now));
@@ -3289,7 +3330,7 @@ impl Runner {
             CueKind::StartStop(c) => {
                 let hit = self.hit(id, &c.targets);
                 match c.action {
-                    StartStopAction::Start => self.start_hit(&cue, &hit, c.from, now, go),
+                    StartStopAction::Start => self.start_hit(&cue, &hit, StartFrom::of(c), now, go),
                     StartStopAction::Stop => self.stop_hit(&hit, Some(id)),
                 }
                 ended = true;
@@ -3595,7 +3636,7 @@ impl Runner {
         speed_set: SpeedSet,
         go: u64,
         near_end: Option<f64>,
-        from: Option<f64>,
+        from: Option<StartFrom>,
         paused: Option<Instant>,
     ) -> Result<(), Detail> {
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
@@ -3623,7 +3664,7 @@ impl Runner {
         marks.sort_unstable();
         // Vamps before it count as passed. A start behind the file's end stays
         // there, which the engine refuses.
-        let play_from = from.map_or(start, |f| frames(f).min(end).max(start));
+        let play_from = from.map_or(start, |f| frames(f.secs).min(end).max(start));
         let passed = loops.iter().filter(|l| l.repeats.is_none() && l.end <= play_from).count();
         let mut p = VoiceParams::new(buffer);
         p.start = play_from;
@@ -3633,7 +3674,15 @@ impl Runner {
         let normalize_db = normalize_of(s);
         let base_db = self.level_db(s.volume_db, normalize_db);
         p.gain = db_to_gain(volume.map_or(base_db, |v| self.level_db(v, normalize_db)) as f32);
-        p.fade_in_frames = self.engine.frames(secs(s.fade_in));
+        // Started later in the file by a start cue: fading in there, or as the file does from its start.
+        let (fade_in, fade_in_at) = match from {
+            Some(StartFrom { fade: StartFade::Here, fade_in, .. }) => {
+                (fade_in.unwrap_or(s.fade_in), play_from)
+            }
+            _ => (s.fade_in, start),
+        };
+        p.fade_in_frames = self.engine.frames(secs(fade_in));
+        p.fade_in_at = fade_in_at;
         p.fade_curve = self.curve(s.curve);
         p.end_fade_frames = if s.end_fade { self.engine.frames(secs(s.fade_out)) } else { 0 };
         p.end_blend_frames = self.engine.frames(END_BLEND);
@@ -4147,7 +4196,7 @@ impl Runner {
     /// Starts the chosen cues as part of GO `go` (a sound cue from `from`,
     /// seconds in the file), without moving the playhead; paused ones go
     /// on. A running cue is no second trigger: it plays on, with a warning.
-    fn start_hit(&mut self, cue: &Cue, hit: &Hit, from: Option<f64>, now: Instant, go: u64) {
+    fn start_hit(&mut self, cue: &Cue, hit: &Hit, from: Option<StartFrom>, now: Instant, go: u64) {
         let Hit::Cues { targets, .. } = hit else { return };
         for &target in targets {
             if self.endless == Some((go, now)) {
@@ -4575,8 +4624,15 @@ impl Runner {
         let frame = self.frame_at(at);
         let until = until.map(|secs| self.frame_at(secs));
         if let Some(p) = self.preview.as_ref().filter(|p| {
-            p.cue == id && p.from.is_some() && p.until == until && p.draft == draft && p.voice.is_some()
+            p.cue == id
+                && p.from.is_some()
+                && p.until == until
+                && p.draft == draft
+                && p.loop_point.is_none()
+                && p.voice.is_some()
         }) && let Some(sound) = self.previewed(p.cue, p.draft.as_deref())
+            // Its fade-in is the cue's from its start on: moved across that, it starts anew.
+            && p.fades_in == (sound.fade_in > 0.0 && frame >= self.frame_at(sound.start))
             && let Some(buffer) = self.cache.buffer(&p.path)
             && self.sound_places(sound, &p.path, frame).into_iter().all(|f| ready_at(buffer, f))
         {
@@ -4594,7 +4650,20 @@ impl Runner {
             return;
         }
         self.stop_preview();
-        self.start_preview(id, draft, Some(frame), until);
+        self.start_preview(id, draft, Some(frame), until, None);
+    }
+
+    /// Plays the loop point of `vamp` in `draft` (sound cue `id` as an editor
+    /// has it, see [`Runner::preview_draft`]): `lead` seconds (cue time) up
+    /// to the vamp's end, the jump back to its start as the show makes it,
+    /// and `lead` seconds from there; then it stops by itself.
+    pub fn preview_vamp(&mut self, id: CueId, draft: SoundCue, vamp: Vamp, lead: f64) {
+        let lead = lead.clamp(0.0, MAX_SECS);
+        let (start, end) = (self.frame_at(vamp.start), self.frame_at(vamp.end));
+        let from = self.frame_at((vamp.end - lead).max(vamp.start));
+        self.stop_preview();
+        let point = LoopPoint { start, end, lead };
+        self.start_preview(id, Some(Box::new(draft)), Some(from), None, Some(point));
     }
 
     /// The sound cue a preview of cue `id` plays: `draft`, or the show's.
@@ -4629,18 +4698,23 @@ impl Runner {
             pan: s.pan.clamp(-1.0, 1.0) as f32,
             rate: rate as f32,
             pitch: pitch as f32,
+            fade_in: s.fade_in.max(0.0),
+            end_fade: if s.end_fade { s.fade_out.max(0.0) } else { 0.0 },
+            curve: self.curve(s.curve),
         })
     }
 
     /// Queues a sound cue (or `draft` of it) for preview (from cue frame
-    /// `from` to `until` or the cue's end, or else its start–end); it starts
-    /// once its file is loaded, so the show thread never waits for the disk.
+    /// `from` to `until` or the file's end, or else its start–end; looping
+    /// in `loop_point` to the cue's end); it starts once its file is loaded,
+    /// so the show thread never waits for the disk.
     fn start_preview(
         &mut self,
         id: CueId,
         draft: Option<Box<SoundCue>>,
         from: Option<usize>,
         until: Option<usize>,
+        loop_point: Option<LoopPoint>,
     ) {
         let Some(s) = self.previewed(id, draft.as_deref()) else { return };
         if s.is_placeholder() {
@@ -4653,7 +4727,11 @@ impl Runner {
         }
         let path = jq_show::paths::resolve(&self.media_dir, &s.file);
         let start = from.unwrap_or_else(|| self.frame_at(s.start));
-        let places = self.sound_places(s, &path, start);
+        let mut places = self.sound_places(s, &path, start);
+        if let Some(point) = loop_point {
+            // Where it jumps back to.
+            places.extend(self.sound_places(s, &path, point.start));
+        }
         if self.cache.buffer(&path).is_none() {
             self.cache.request(&path, Hold::Whole, 0);
         }
@@ -4663,8 +4741,11 @@ impl Runner {
             path,
             places,
             voice: None,
+            fades_in: false,
             from,
             until,
+            loop_point,
+            stops_after: None,
             start_frame: start,
             end_frame: 0,
             frame: start,
@@ -4700,17 +4781,35 @@ impl Runner {
         let rate = self.engine.config().sample_rate as f64;
         let frames = |secs: f64| (secs.clamp(0.0, MAX_SECS) * rate).round() as usize;
         let start = p.start_frame.min(buffer.frames());
+        let cue_end = sound.end.map_or(buffer.frames(), frames).min(buffer.frames()).max(start);
         let end = match p.from {
-            Some(_) => p.until.map_or(buffer.frames(), |until| until.min(buffer.frames())).max(start),
-            None => sound.end.map_or(buffer.frames(), frames).min(buffer.frames()).max(start),
+            Some(_) if p.loop_point.is_none() => {
+                p.until.map_or(buffer.frames(), |until| until.min(buffer.frames())).max(start)
+            }
+            _ => cue_end,
         };
+        // The vamp as the show loops it (inside the cue's end), with it how long the preview lasts.
+        let looped = p
+            .loop_point
+            .map(|point| (point, point.end.min(cue_end)))
+            .filter(|&(point, end)| point.start < end && start < end);
+        let stops_after = looped.map(|(point, loop_end)| {
+            ((loop_end - start) as f64 / rate + point.lead) / f64::from(sound.rate.max(0.01))
+        });
         let channel = self.settings.preview_first_channel();
-        let params = sound.voice(buffer, start, end, channel, self.engine.frames(END_BLEND));
         let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
+        let fades_in = sound.fades_in(start, f64::from(buffer.sample_rate()));
+        let mut params = sound.voice(buffer, start, end, channel, |d| engine.frames(d));
+        if let Some((point, loop_end)) = looped {
+            params.loops =
+                Arc::from([LoopRegion { start: point.start, end: loop_end, repeats: None, delay: 0 }]);
+            params.loop_crossfade_frames = engine.frames(LOOP_CROSSFADE);
+        }
         match engine.play(params) {
             Ok(voice) => {
                 if let Some(p) = self.preview.as_mut() {
                     (p.voice, p.start_frame, p.end_frame, p.frame) = (Some(voice), start, end, start);
+                    (p.stops_after, p.fades_in) = (stops_after, fades_in);
                 }
             }
             Err(e) => {
@@ -4736,6 +4835,17 @@ impl Runner {
                 self.preview = None
             }
             _ => {}
+        }
+    }
+
+    /// Stops a preview of a loop point that has played it.
+    fn end_loop_preview(&mut self, now: Instant) {
+        let done = self.preview.as_ref().is_some_and(|p| match (p.started, p.stops_after) {
+            (Some(started), Some(after)) => now.saturating_duration_since(started).as_secs_f64() >= after,
+            _ => false,
+        });
+        if done {
+            self.stop_preview();
         }
     }
 
@@ -5145,9 +5255,9 @@ pub enum NoPreview {
 
 /// How a sound cue is heard in a preview: as in the show (its part of the
 /// file, level with normalization and the show's limits, balance, speed and
-/// pitch), without fades, ducking, loops or the effect of other cues. The
-/// host's preview plays it, and a remote device's (rendered offline,
-/// `crates/jq-backend/src/remote/render.rs`), so both sound the same.
+/// pitch, its fade-in and end fade), without ducking, loops or the effect of
+/// other cues. The host's preview plays it, and a remote device's (rendered
+/// offline, `crates/jq-backend/src/remote/render.rs`), so both sound the same.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewSound {
     pub path: PathBuf,
@@ -5162,7 +5272,15 @@ pub struct PreviewSound {
     /// File frames per output frame, and frequency factor.
     pub rate: f32,
     pub pitch: f32,
+    /// Its fade-in and end fade in seconds (0: none), and their curve.
+    pub fade_in: f64,
+    pub end_fade: f64,
+    pub curve: Curve,
 }
+
+/// Seconds apart that still count as the same place in a preview: a position
+/// given in seconds (rounded to the millisecond) lands on the cue's start or end.
+const SAME_PLACE: f64 = 0.001;
 
 impl PreviewSound {
     /// What the preview plays of `file`: the file, or the cue's arrangement of it.
@@ -5173,21 +5291,50 @@ impl PreviewSound {
         }
     }
 
+    /// Whether a voice from frame `start` of a buffer at `rate` frames a
+    /// second fades in: the cue has a fade-in and it starts at the cue's
+    /// start or after it (in the fade-in, at its level there). One from
+    /// before the cue's start plays what lies before it as it is.
+    pub fn fades_in(&self, start: usize, rate: f64) -> bool {
+        self.fade_in > 0.0 && start as f64 >= (self.start.max(0.0) - SAME_PLACE) * rate
+    }
+
     /// The voice playing frames `start`–`end` of `buffer` into the stereo
-    /// pair at `output_channel`, blending out over `end_blend_frames`.
+    /// pair at `output_channel`; `frames` gives the output frames of a time.
+    /// The cue's fade-in and end fade are heard as in the show, as part of
+    /// the file: the fade-in if it starts at the cue's start or after it
+    /// ([`PreviewSound::fades_in`]), the end fade if it ends at the cue's
+    /// end; it blends out over [`END_BLEND`].
     pub fn voice(
         &self,
         buffer: Arc<AudioBuffer>,
         start: usize,
         end: usize,
         output_channel: usize,
-        end_blend_frames: u32,
+        frames: impl Fn(Duration) -> u32,
     ) -> VoiceParams {
+        let rate = buffer.sample_rate() as f64;
+        let near = |frame: usize, secs: f64| (frame as f64 - secs * rate).abs() <= SAME_PLACE * rate;
+        let fades_in = self.fades_in(start, rate);
+        let at_end = match self.end {
+            Some(secs) => {
+                near(end, secs) || (end >= buffer.frames() && secs * rate >= buffer.frames() as f64)
+            }
+            None => end >= buffer.frames(),
+        };
         let mut params = VoiceParams::new(buffer);
         (params.start, params.end) = (start, Some(end));
         (params.gain, params.pan) = (self.gain, self.pan);
         params.output_channel = output_channel;
-        params.end_blend_frames = end_blend_frames;
+        params.end_blend_frames = frames(END_BLEND);
+        params.fade_curve = self.curve;
+        if fades_in {
+            params.fade_in_frames = frames(secs(self.fade_in));
+            params.fade_in_at = (self.start.max(0.0) * rate).round() as usize;
+        }
+        if at_end && self.end_fade > 0.0 {
+            params.end_fade_frames = frames(secs(self.end_fade));
+        }
         (params.rate, params.pitch) = (self.rate, self.pitch);
         params
     }

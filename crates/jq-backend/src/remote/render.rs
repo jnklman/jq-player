@@ -1,7 +1,7 @@
 //! Previews for remote devices: a sound cue rendered offline by the app's
 //! own engine, as the host's preview plays it ([`PreviewSound`]: part,
-//! parts, level, balance, speed and pitch), into a 16-bit stereo WAV the device's
-//! browser plays with a plain `<audio>` element.
+//! parts, level, balance, speed and pitch, fade-in and end fade), into a
+//! 16-bit stereo WAV the device's browser plays with a plain `<audio>` element.
 //!
 //! The length is known before the first sample (the part of the cue, in
 //! cue time, at the cue's rate), so the WAV is served while it is rendered; a request
@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use jq_core::PreviewSound;
-use jq_engine::{AudioBuffer, END_BLEND, EngineConfig, Event};
+use jq_engine::{AudioBuffer, EngineConfig, Event};
 use serde::Serialize;
 use tokio::sync::watch;
 
@@ -370,7 +370,7 @@ fn render(job: &Job) -> Result<(), Error> {
     let (mut controller, mut mixer) = jq_engine::engine(config);
     let failed = |e: std::io::Error| format!("{}: {e}", render.path.display());
     let mut file = std::fs::OpenOptions::new().append(true).open(&render.path).map_err(failed)?;
-    let params = job.sound.voice(buffer.clone(), part.start, part.end, 0, controller.frames(END_BLEND));
+    let params = job.sound.voice(buffer.clone(), part.start, part.end, 0, |d| controller.frames(d));
     controller.play(params).map_err(|e| e.detail())?;
     let rate = job.sound.rate.max(0.01) as f64;
     let (began, mut done, mut finished) = (Instant::now(), 0, false);
@@ -452,7 +452,19 @@ pub(crate) mod tests {
     use super::*;
 
     fn sound(path: std::path::PathBuf, rate: f32) -> PreviewSound {
-        PreviewSound { path, arranged: None, start: 0.0, end: None, gain: 1.0, pan: 0.0, rate, pitch: rate }
+        PreviewSound {
+            path,
+            arranged: None,
+            start: 0.0,
+            end: None,
+            gain: 1.0,
+            pan: 0.0,
+            rate,
+            pitch: rate,
+            fade_in: 0.0,
+            end_fade: 0.0,
+            curve: jq_engine::Curve::Linear,
+        }
     }
 
     /// A WAV file of `secs` seconds in `dir`: a ramp on the left channel.
@@ -585,6 +597,29 @@ pub(crate) mod tests {
     /// The left channel of a rendered WAV.
     fn left(wav: &[u8]) -> Vec<i16> {
         wav[HEADER..].chunks(FRAME_BYTES).map(|f| i16::from_le_bytes([f[0], f[1]])).collect()
+    }
+
+    /// The preview fades in and out as the cue does: its fade-in from its
+    /// start, its end fade up to its end.
+    #[test]
+    fn a_cue_is_rendered_with_its_fades() {
+        let dir = std::env::temp_dir().join(format!("jq-render-fades-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_wav(&dir, 0.5);
+        let previews = Previews::new(dir.join("previews"));
+        let faded = PreviewSound { fade_in: 0.1, end_fade: 0.1, ..sound(path, 1.0) };
+        let out = left(&wait_done(&previews.start("tablet", faded, false).unwrap()));
+        let at = |secs: f64| (secs * RATE as f64).round() as usize;
+        let file = |i: usize| f64::from(((i % 1000) as i16 - 500) * 20);
+        let loud = |range: std::ops::Range<usize>| range.filter(move |&n| file(n).abs() > 5000.0);
+        for n in loud(at(0.0)..at(0.05)).chain(loud(at(0.45)..at(0.49))) {
+            assert!(f64::from(out[n]).abs() <= file(n).abs() * 0.55, "frame {n}: {} of {}", out[n], file(n));
+        }
+        for (n, &sample) in out.iter().enumerate().take(at(0.35)).skip(at(0.15)) {
+            assert!((f64::from(sample) - file(n)).abs() < 2.0, "frame {n}: {sample} for {}", file(n));
+        }
+        previews.clear();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// With parts the preview plays the cue's arrangement: its length is

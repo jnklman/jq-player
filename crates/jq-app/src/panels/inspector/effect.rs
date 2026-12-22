@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{
     Cue, CueKind, ExitLoop, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX,
-    StartStopAction, TRANSPOSE_MAX, Targets, VolumeAction,
+    StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, Targets, VolumeAction,
 };
 
 use super::edit::{CueEdit, patch};
@@ -22,6 +22,68 @@ use crate::options::{
 };
 use crate::theme::space;
 use crate::widgets::{NumberSpec, SliderField, SliderSpec, Toggle, hint, select};
+
+/// How a start cue's targets fade in where it starts them: from there (over their own fade-in time or the start
+/// cue's) or as their file has it.
+fn start_fade_rows(
+    edit: &CueEdit,
+    control: &StartStopCue,
+    rows: &Rows,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FieldRow> {
+    let items = vec![
+        Toggle { value: StartFade::Here, label: t!("effect.start_fade.here").into() },
+        Toggle { value: StartFade::File, label: t!("effect.start_fade.file").into() },
+    ];
+    let fade = toggle_row(
+        rows,
+        "start-fade",
+        t!("effect.start_fade").into(),
+        t!("effect.start_fade").into(),
+        items,
+        Some(control.start_fade),
+        rows.setter.write(|cue, fade: &StartFade| {
+            if let CueKind::StartStop(control) = &mut cue.kind {
+                control.start_fade = *fade;
+            }
+        }),
+        window,
+        cx,
+    );
+    let told = match control.start_fade {
+        StartFade::Here => t!("effect.start_fade.here_hint"),
+        StartFade::File => t!("effect.start_fade.file_hint"),
+    };
+    let mut out = vec![fade.child(hint(told)).sub()];
+    if control.start_fade == StartFade::Here {
+        let time = NumberRow {
+            unit: Some("s".into()),
+            min: Some(0.0),
+            optional: true,
+            placeholder: t!("effect.start_fade_own").into(),
+            ..NumberRow::new("start-fade-time", t!("effect.start_fade_time"))
+        };
+        let value = edit.value(|cue| match &cue.kind {
+            CueKind::StartStop(control) => control.fade_in,
+            _ => None,
+        });
+        let time = number_row(
+            rows,
+            time,
+            value,
+            |cue, secs| {
+                if let CueKind::StartStop(control) = &mut cue.kind {
+                    control.fade_in = secs;
+                }
+            },
+            window,
+            cx,
+        );
+        out.push(time.sub());
+    }
+    out
+}
 
 /// The rows of the edited cues' effect; nothing for several cues of a type whose effect is edited one at a time.
 pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut App) -> Vec<FieldRow> {
@@ -90,7 +152,11 @@ pub fn effect_rows(edit: &CueEdit, rows: &Rows, window: &mut Window, cx: &mut Ap
                 window,
                 cx,
             );
-            vec![action.child(hint(t!("effect.paused_resume"))), from.sub()]
+            let mut out = vec![action.child(hint(t!("effect.paused_resume"))), from.sub()];
+            if control.from.is_some() {
+                out.extend(start_fade_rows(edit, control, rows, window, cx));
+            }
+            out
         }
         (CueKind::Pause(_), _) => {
             let value = edit.value(|cue| match &cue.kind {

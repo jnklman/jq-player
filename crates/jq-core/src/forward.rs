@@ -1,7 +1,8 @@
 //! The fast-forward of a load or start at a time: the runner plays a cue's first seconds without sound, as if its GO
 //! had been that long ago, on a virtual engine that knows only where its voices are. It follows the engine's read head
 //! (loops, vamps and their exits, gaps and overlaps between passes, marks, seeks) and what moves a voice's position or
-//! ends it (the rate and its moves, fades to a stop, the end fade), from one point where something happens to the
+//! ends it (the rate and its moves, fades to a stop), and where its fade-in and end fade are (part of the file, see
+//! [`Edges`]), from one point where something happens to the
 //! next instead of frame by frame. What it reports is what the engine reports at those points (a voice's end, its near
 //! end, a left loop, a frozen move), so the runner goes on as it would have. At the end each voice is handed over
 //! ([`Handover`]) to start on the real engine where the virtual one is.
@@ -13,8 +14,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use jq_engine::{
-    Controller, Curve, EngineError, Event, Held, LoopExit, LoopRegion, LoopState, PARAM_SMOOTHING, Ramp,
-    VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
+    Controller, Curve, Edges, EngineError, Event, Held, LoopExit, LoopRegion, LoopState, PARAM_SMOOTHING,
+    Ramp, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };
 
 /// What the runner tells a playing voice, on the live engine or on the virtual one of a fast-forward.
@@ -324,7 +325,6 @@ impl Voices for VirtualEngine {
     fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError> {
         let Some(v) = self.voice(id) else { return Ok(()) };
         let frozen = match ramp {
-            Held::Gain if v.end_fading => false,
             Held::Gain => {
                 v.gain = Ramp::constant(v.gain.value());
                 (v.envelope_held, v.stop_after_ramp) = (false, false);
@@ -427,9 +427,12 @@ struct VirtualVoice {
     gain: Ramp,
     envelope_held: bool,
     stop_after_ramp: bool,
-    end_fading: bool,
-    /// The level the end fade began at, once it has (a seek back before it brings it back).
-    end_fade_from: Option<f32>,
+    /// The fade-in and end fade, and which of them count where it is (as the engine's head has them).
+    edges: Edges,
+    fade_in_on: bool,
+    last_pass: Option<bool>,
+    /// The end fade began part-way, here (a loop released inside it).
+    end_from: Option<f64>,
     trim: Ramp,
     duck: Ramp,
     duck_curve: Curve,
@@ -458,9 +461,7 @@ impl Clone for VirtualVoice {
 
 impl VirtualVoice {
     fn new(id: VoiceId, params: VoiceParams, file: PathBuf) -> Self {
-        let level = sane_gain(params.gain);
-        let mut gain = Ramp::constant(if params.fade_in_frames > 0 { 0.0 } else { level });
-        gain.start(level, params.fade_in_frames, params.fade_curve);
+        let gain = Ramp::constant(sane_gain(params.gain));
         let head = Head::new(&params);
         let at_end = params.start >= head.loops.end;
         let mut voice = Self {
@@ -470,8 +471,10 @@ impl VirtualVoice {
             gain,
             envelope_held: false,
             stop_after_ramp: false,
-            end_fading: false,
-            end_fade_from: None,
+            edges: Edges::new(&params),
+            fade_in_on: true,
+            last_pass: None,
+            end_from: params.end_fade_from.map(|from| from as f64),
             trim: Ramp::constant(1.0),
             duck: Ramp::constant(1.0),
             duck_curve: Curve::Linear,
@@ -503,7 +506,7 @@ impl VirtualVoice {
             return;
         }
         self.gain.start(sane_gain(gain), frames, curve);
-        (self.envelope_held, self.end_fading, self.stop_after_ramp) = (false, false, stop);
+        (self.envelope_held, self.stop_after_ramp) = (false, stop);
     }
 
     /// Ends at once (the engine's short blend is left out).
@@ -536,14 +539,8 @@ impl VirtualVoice {
         let loops = self.params.loops.clone();
         self.head.seek(&loops, frame, rearm);
         self.near_end_sent &= self.params.notify_before_end.is_none();
-        // Back before the end fade: the level it began at again.
-        let span = f64::from(self.params.end_fade_frames) * self.rate_now();
-        if let Some(level) = self.end_fade_from
-            && frame as f64 + span < self.head.loops.end as f64
-            && !self.stop_after_ramp
-        {
-            (self.end_fade_from, self.end_fading, self.gain) = (None, false, Ramp::constant(level));
-        }
+        // The fades as they are there.
+        (self.last_pass, self.end_from) = (None, None);
         self.settle();
     }
 
@@ -670,18 +667,15 @@ impl VirtualVoice {
                 points.push((l.end - overlap) as f64);
             }
         }
-        if !h.loops.loop_ahead(loops) {
-            if self.params.end_fade_frames > 0 && self.end_fade_from.is_none() {
-                points.push(h.loops.end as f64 - f64::from(self.params.end_fade_frames) * rate);
-            }
-            if let Some(lead) = self.params.notify_before_end.filter(|_| !self.near_end_sent) {
-                points.push(h.loops.end as f64 - lead as f64 * rate);
-            }
+        if !h.loops.loop_ahead(loops)
+            && let Some(lead) = self.params.notify_before_end.filter(|_| !self.near_end_sent)
+        {
+            points.push(h.loops.end as f64 - lead as f64 * rate);
         }
         points.into_iter().map(|p| p - h.pos).filter(|d| *d > 1e-9).reduce(f64::min)
     }
 
-    /// Takes what lies at the position: jumps, loops left or passed, the end fade, the near end, the end.
+    /// Takes what lies at the position: jumps, loops left or passed, which fades count, the near end, the end.
     fn settle(&mut self) {
         if self.finished {
             return;
@@ -699,22 +693,11 @@ impl VirtualVoice {
             self.stop();
             return;
         }
+        self.update_edges(&loops);
         let h = &self.head;
         let ahead = h.loops.loop_ahead(&loops);
-        // Output frames to the end, at the rate of now (the end fade counts in them, as the near end does).
+        // Output frames to the end, at the rate of now (the near end counts in them).
         let left = (h.loops.end as f64 - h.pos).max(0.0) / self.rate_now();
-        let end_fade = self.params.end_fade_frames;
-        if end_fade > 0
-            && self.end_fade_from.is_none()
-            && !self.stop_after_ramp
-            && !ahead
-            && h.gap.is_none()
-            && left <= f64::from(end_fade) + 1e-9
-        {
-            self.end_fade_from = Some(self.gain.target());
-            self.gain.start(0.0, left.round() as u32, self.params.fade_curve);
-            (self.end_fading, self.envelope_held) = (true, false);
-        }
         if h.gap.is_none() && h.pos >= h.loops.end as f64 - 1e-9 {
             self.finish();
             return;
@@ -731,13 +714,42 @@ impl VirtualVoice {
         }
     }
 
+    /// Notes which fades count where it is, as the engine's head does: a loop released inside the end fade starts it
+    /// there.
+    fn update_edges(&mut self, loops: &[LoopRegion]) {
+        if self.edges.is_none() {
+            return;
+        }
+        let h = &self.head;
+        let last = !h.loops.loop_ahead(loops);
+        if !last {
+            self.end_from = None;
+        } else if self.last_pass == Some(false)
+            && self.end_from.is_none()
+            && self.edges.in_end_fade(h.pos, h.loops.end as f64)
+        {
+            self.end_from = Some(h.pos);
+        }
+        self.last_pass = Some(last);
+        self.fade_in_on =
+            h.loops.pass <= 1 || h.loops.current_loop(loops).is_none_or(|l| h.pos < l.start as f64);
+    }
+
+    /// The level of the fade-in and end fade where it is.
+    fn edge(&self) -> f32 {
+        let end = self.head.loops.end as f64;
+        let fade = (self.last_pass == Some(true))
+            .then(|| (self.end_from.unwrap_or_else(|| self.edges.end_fade_from(end)), end));
+        self.edges.level(self.head.pos, self.fade_in_on, fade)
+    }
+
     /// Where it is, as the engine reports it ([`Event::Position`]).
     fn position(&self) -> Event {
         let (h, loops) = (&self.head, &self.params.loops);
         Event::Position {
             id: self.id,
             frame: (h.pos.round().max(0.0) as usize).min(h.loops.end),
-            gain: self.gain.value() * self.trim.value() * self.duck.value(),
+            gain: self.gain.value() * self.trim.value() * self.duck.value() * self.edge(),
             looping: h.loops.is_looping(loops, h.pos),
             pass: h.loops.loop_pass(loops, h.pos),
             gap: h.gap.map(|left| left.max(0.0).round() as usize),
@@ -781,8 +793,16 @@ impl VirtualVoice {
         params.loops = regions.into();
         params.pass = h.loops.pass;
         params.gain = self.gain.value();
-        params.fade_in_frames = 0;
         params.pan = self.pan.value();
+        // The fades over the same file frames at the rate of now.
+        let rescale = |frames: u32| {
+            (f64::from(frames) * f64::from(sane_rate(self.params.rate))
+                / f64::from(sane_rate(self.rate.value())))
+            .round() as u32
+        };
+        params.fade_in_frames = rescale(params.fade_in_frames);
+        params.end_fade_frames = rescale(params.end_fade_frames);
+        params.end_fade_from = self.end_from.map(|from| from.round() as usize);
         (params.rate, params.pitch) = (self.rate.value(), self.pitch.value());
         params.paused = self.paused;
         let moving = |r: &Ramp| (!r.is_done()).then(|| (r.target(), r.left()));
@@ -792,7 +812,6 @@ impl VirtualVoice {
             params,
             envelope: self.gain,
             stop: self.stop_after_ramp,
-            end_fade_from: self.end_fade_from,
             envelope_held: self.envelope_held,
             trim: self.trim.target(),
             duck: (self.duck.value(), moving(&self.duck), self.duck_curve),
@@ -818,8 +837,6 @@ pub(crate) struct Handover {
     /// stop.
     pub envelope: Ramp,
     pub stop: bool,
-    /// The envelope is the end fade, begun at this level.
-    pub end_fade_from: Option<f32>,
     pub envelope_held: bool,
     /// Trim as it is set.
     pub trim: f32,
@@ -1089,17 +1106,49 @@ mod tests {
         assert_eq!(over[0].exits, [LoopExit::AtLoopEnd], "the vamp after it, not one more");
     }
 
-    /// The end fade counts in output frames, at the voice's rate, as on the engine.
+    /// The level reported last, as the engine reports it.
+    fn reported_gain(e: &mut VirtualEngine) -> f32 {
+        let gains = e.take_events().into_iter().filter_map(|event| match event {
+            Event::Position { gain, .. } => Some(gain),
+            _ => None,
+        });
+        gains.last().expect("a position")
+    }
+
+    /// The end fade is part of the file: at the voice's rate it spans the file frames it would on the engine, the
+    /// level reported follows it, and it is handed over as the voice's fade, the envelope untouched.
     #[test]
     fn the_end_fade_counts_at_the_rate() {
         let mut p = params(1000);
         (p.rate, p.pitch, p.end_fade_frames) = (2.0, 2.0, 100);
         let (mut e, _) = engine_with(p);
-        // The end at 500 output frames; the fade from 400 on.
+        // The end at 500 output frames; the fade from 400 on (file frame 800).
         e.advance_until(450);
+        assert!((reported_gain(&mut e) - 0.5).abs() < 0.02);
         let over = e.hand_over();
         assert_eq!(over[0].params.start, 900);
-        assert!((over[0].envelope.value() - 0.5).abs() < 0.02, "{}", over[0].envelope.value());
-        assert_eq!(over[0].envelope.left(), 50);
+        assert_eq!(over[0].envelope.value(), 1.0);
+        assert_eq!((over[0].params.end_fade_frames, over[0].params.end_fade_from), (100, None));
+    }
+
+    /// A vamp released inside the end fade starts it there, from full level; the voice handed over carries it on.
+    /// One handed over at another rate keeps its fades over the same file frames.
+    #[test]
+    fn a_vamp_released_inside_the_end_fade_hands_its_start_over() {
+        let mut p = params(1000);
+        p.end_fade_frames = 400;
+        p.loops = Arc::from([LoopRegion { start: 700, end: 800, repeats: None, delay: 0 }]);
+        let (mut e, id) = engine_with(p);
+        e.advance_until(750);
+        assert_eq!(reported_gain(&mut e), 1.0, "vamping: no end fade");
+        e.exit_loop(id, LoopExit::Immediate { crossfade_frames: 0 }, false, false).unwrap();
+        e.speed_to(id, 2.0, 2.0, Duration::ZERO, Curve::Linear).unwrap();
+        e.take_events();
+        e.advance_until(800);
+        // From 800 at full level to 1000: at 900, half way.
+        assert!((reported_gain(&mut e) - 0.5).abs() < 0.02);
+        let over = e.hand_over();
+        assert_eq!((over[0].params.start, over[0].params.end_fade_from), (900, Some(800)));
+        assert_eq!(over[0].params.end_fade_frames, 200, "400 file frames at rate 2");
     }
 }

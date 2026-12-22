@@ -31,7 +31,7 @@ pub enum Shape {
 impl Shape {
     /// Share of the way at `t` (0…1); `rising`: the ramp goes up.
     #[inline]
-    fn at(self, t: f32, rising: bool) -> f32 {
+    pub(crate) fn at(self, t: f32, rising: bool) -> f32 {
         let ease_in = || t * t;
         let ease_out = || t * (2.0 - t);
         match self {
@@ -54,7 +54,7 @@ impl Curve {
 
 /// Floors outside this range are taken as its nearest end (−120 dB … −6 dB);
 /// NaN as the default −60 dB.
-fn sane_floor(floor: f32) -> f32 {
+pub(crate) fn sane_floor(floor: f32) -> f32 {
     if floor.is_nan() { 0.001 } else { floor.clamp(1e-6, 0.5) }
 }
 

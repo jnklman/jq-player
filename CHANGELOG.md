@@ -29,11 +29,21 @@ different in the app, not how the code changed). The Release workflow turns
   (`cue 8 item 3 set parts …` on the command line).
 - "Reset parts" in the waveform dialog removes all parts of a sound cue or playlist item, as `set parts none` does on
   the command line: the file plays as it is again, from where the cue began to where it ended.
+- Each vamp in the waveform dialog has a button to hear its loop point: 2 s up to the vamp's end, the jump back as the
+  show makes it, and 2 s from its start.
+- A start cue that starts its targets later in their file can fade them in there over a time of its own, or let them
+  fade in as their file has it (`start-fade`, `start-fade-time` on the command line).
 
 ### Changed
 
 - In a zoomed-in waveform, dragging the start, end, a fade, vamp or mark, or the cursor, to a side of the view
   scrolls it along, so a handle can be moved anywhere in one go.
+- A cue's fade-in and end fade now sound as if they were part of its file: a cue loaded or started at a time inside
+  one, or moved into it by a jump or position cue, is heard at the level the fade has there, and a jump out of it at
+  full level. Fades of fade cues come on top and no longer end the end fade. A start cue that starts its target later
+  in the file still fades it in from there, as before.
+- The preview plays a cue's fade-in and end fade as the show does: in the inspector, the waveform dialog and on remote
+  devices.
 
 ### Fixed
 

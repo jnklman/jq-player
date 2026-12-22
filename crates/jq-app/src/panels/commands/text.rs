@@ -225,6 +225,8 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Curve, "db") => t!("curve.decibel"),
         (F::Curve, "linear") => t!("curve.linear"),
         (F::Curve, "s") => t!("curve.s_curve"),
+        (F::StartFade, "here") => t!("effect.start_fade.here"),
+        (F::StartFade, "file") => t!("effect.start_fade.file"),
         (F::Shuffle, "start") => t!("options.shuffle.per_start"),
         (F::Shuffle, "pass") => t!("options.shuffle.per_pass"),
         (F::Targets, "previous") => t!("target_mode.previous"),

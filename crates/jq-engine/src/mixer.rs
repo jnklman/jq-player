@@ -127,14 +127,11 @@ pub enum Command {
     },
     /// Puts the fade envelope where `ramp` is (a fade part-way through goes
     /// on from there, on its own curve); with `stop` the voice ends once it
-    /// is done, as after [`Command::Ramp`] to a stop. `end_fade_from`: the
-    /// ramp is the voice's end fade, begun at that level (a seek back before
-    /// it brings that level back).
+    /// is done, as after [`Command::Ramp`] to a stop.
     SetEnvelope {
         id: VoiceId,
         ramp: Ramp,
         stop: bool,
-        end_fade_from: Option<f32>,
     },
     /// Holds a running fade or pan move where it is (`held`), or lets it
     /// go on; the voice plays on. A new fade (pan move) releases it.
@@ -383,14 +380,8 @@ impl Controller {
     }
 
     /// See [`Command::SetEnvelope`].
-    pub fn set_envelope(
-        &mut self,
-        id: VoiceId,
-        ramp: Ramp,
-        stop: bool,
-        end_fade_from: Option<f32>,
-    ) -> Result<(), EngineError> {
-        self.send(Command::SetEnvelope { id, ramp, stop, end_fade_from })
+    pub fn set_envelope(&mut self, id: VoiceId, ramp: Ramp, stop: bool) -> Result<(), EngineError> {
+        self.send(Command::SetEnvelope { id, ramp, stop })
     }
 
     pub fn fade_out(&mut self, id: VoiceId, d: Duration, curve: Curve) -> Result<(), EngineError> {
@@ -722,9 +713,9 @@ impl Mixer {
                     v.ramp(gain, frames, curve, stop);
                 }
             }
-            Command::SetEnvelope { id, ramp, stop, end_fade_from } => {
+            Command::SetEnvelope { id, ramp, stop } => {
                 if let Some(v) = self.voice(id) {
-                    v.set_envelope(ramp, stop, end_fade_from);
+                    v.set_envelope(ramp, stop);
                 }
             }
             Command::Stop(id) => {

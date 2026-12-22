@@ -177,7 +177,7 @@ fn an_envelope_part_way_through_a_fade_goes_on_from_there() {
         ramp.start(0.0, 20, curve);
         ramp.skip(8);
         assert_eq!(ramp.left(), 12);
-        ctl.set_envelope(id, ramp, true, None).unwrap();
+        ctl.set_envelope(id, ramp, true).unwrap();
         let mut out = vec![0.0; 22 * 2];
         mix.process(&mut out);
         let rest: Vec<f32> = out.chunks(2).map(|f| f[0]).collect();
@@ -628,25 +628,112 @@ fn seek_back_undoes_a_started_end_fade() {
     assert_eq!(out[2], 0.5, "level restored");
 }
 
-/// An end fade handed over part-way (a load at a time) is the end fade still: a seek back brings the level back.
+/// Whether `a` and `b` are the same levels, to rounding.
+fn same(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+}
+
+/// The fade-in and end fade are part of the file: a voice started inside one (a load at a time) is heard at its
+/// level there, sample for sample as one that played from the start, on every curve.
 #[test]
-fn an_end_fade_handed_over_is_undone_by_a_seek_back() {
+fn a_start_inside_a_fade_is_heard_at_its_level_there() {
+    for curve in [Curve::Linear, Curve::SCurve, Curve::decibel(-60.0, Shape::SlowTop)] {
+        let params = |start: usize| {
+            let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+            (p.fade_in_frames, p.end_fade_frames, p.fade_curve, p.start) = (20, 20, curve, start);
+            p
+        };
+        let (mut ctl, mut mix) = setup(2);
+        ctl.play(params(0)).unwrap();
+        let whole = left(&mut mix, 100);
+        assert_eq!(whole[0], if curve == Curve::Linear { 0.0 } else { whole[0] }, "from silence");
+        assert!(whole[5] < whole[10] && whole[10] < whole[15] && whole[19] < 0.5, "{curve:?}: {whole:?}");
+        assert_eq!(whole[50], 0.5);
+        assert!(whole[85] > whole[90] && whole[90] > whole[99], "{curve:?}");
+        for start in [8, 88] {
+            let (mut ctl, mut mix) = setup(2);
+            ctl.play(params(start)).unwrap();
+            let rest = left(&mut mix, 100 - start);
+            assert!(same(&rest, &whole[start..]), "{curve:?} from {start}: {rest:?}");
+        }
+    }
+}
+
+/// A seek is heard at the fades' level where it lands: back into the fade-in, out of it, into the end fade and
+/// back out of that.
+#[test]
+fn a_seek_is_heard_at_the_fades_level_where_it_lands() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(constant_buffer(100, 0.5));
-    p.end_fade_frames = 10;
-    p.start = 95;
+    (p.fade_in_frames, p.end_fade_frames) = (20, 10);
     let id = ctl.play(p).unwrap();
-    let mut ramp = Ramp::constant(1.0);
-    ramp.start(0.0, 10, Curve::Linear);
-    ramp.skip(5);
-    ctl.set_envelope(id, ramp, false, Some(1.0)).unwrap();
-    let mut out = vec![0.0; 2 * 2];
-    mix.process(&mut out);
-    assert!(out[0] < 0.5 && out[0] > 0.0, "fading: {}", out[0]);
+    assert!(same(&left(&mut mix, 2), &[0.0, 0.025]));
+    ctl.seek(id, 50, 0).unwrap();
+    assert!(same(&left(&mut mix, 1), &[0.5]), "out of the fade-in: full level");
+    ctl.seek(id, 10, 0).unwrap();
+    assert!(same(&left(&mut mix, 2), &[0.25, 0.275]), "back into it");
+    ctl.seek(id, 95, 0).unwrap();
+    assert!(same(&left(&mut mix, 2), &[0.25, 0.2]), "into the end fade");
     ctl.seek(id, 20, 0).unwrap();
-    let mut out = vec![0.0; 2 * 2];
-    mix.process(&mut out);
-    assert_eq!(out[2], 0.5, "level restored");
+    assert!(same(&left(&mut mix, 1), &[0.5]), "back out of it");
+}
+
+/// The fade-in is the first pass's: a loop over the cue's start does not fade in again; the end fade is the last
+/// pass's.
+#[test]
+fn the_fade_in_is_the_first_pass_and_the_end_fade_the_last() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(20, 0.5));
+    (p.fade_in_frames, p.end_fade_frames) = (4, 4);
+    p.loops = Arc::from([LoopRegion { start: 0, end: 20, repeats: Some(1), delay: 0 }]);
+    ctl.play(p).unwrap();
+    let out = left(&mut mix, 40);
+    assert!(same(&out[..5], &[0.0, 0.125, 0.25, 0.375, 0.5]), "fades in: {:?}", &out[..5]);
+    assert!(out[16..24].iter().all(|&s| s == 0.5), "no end fade, no fade-in at the jump: {:?}", &out[16..24]);
+    assert!(same(&out[36..], &[0.5, 0.375, 0.25, 0.125]), "the last pass fades out: {:?}", &out[36..]);
+}
+
+/// A vamp released inside the end fade fades from full level there to the end, without a step down.
+#[test]
+fn a_vamp_released_inside_the_end_fade_fades_from_there() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.end_fade_frames = 40;
+    p.loops = Arc::from([LoopRegion { start: 80, end: 90, repeats: None, delay: 0 }]);
+    p.start = 85;
+    let id = ctl.play(p).unwrap();
+    assert!(left(&mut mix, 3).iter().all(|&s| s == 0.5), "vamping: no end fade");
+    ctl.exit_loop(id, LoopExit::Immediate { crossfade_frames: 0 }, false, false).unwrap();
+    let out = left(&mut mix, 10);
+    assert!(same(&out, &[0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.1, 0.05]), "{out:?}");
+}
+
+/// At another rate the fades span the file frames they would at it from the start: a fade-in of 10 output frames
+/// at rate 2 covers 20 file frames, and a start halfway into those is heard at half level.
+#[test]
+fn the_fades_span_file_frames_at_the_voices_rate() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(200, 0.5));
+    (p.fade_in_frames, p.rate, p.pitch, p.start) = (10, 2.0, 2.0, 10);
+    ctl.play(p).unwrap();
+    let out = left(&mut mix, 20);
+    // Output frame 3 reads file frame 16 (past the interpolation's first frames).
+    assert!((out[3] - 0.4).abs() < 0.03, "16 of 20 frames in: {}", out[3]);
+    assert!((out[15] - 0.5).abs() < 1e-3, "done: {}", out[15]);
+}
+
+/// A fade cue during the fade-in or end fade moves the level; the fades go on as they are, on top of it.
+#[test]
+fn a_fade_during_the_fades_moves_the_level_beneath_them() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 1.0));
+    (p.fade_in_frames, p.end_fade_frames) = (20, 20);
+    let id = ctl.play(p).unwrap();
+    left(&mut mix, 10);
+    ctl.ramp(id, 0.5, Duration::ZERO, Curve::Linear, false).unwrap();
+    assert!(same(&left(&mut mix, 1), &[0.25]), "half the fade-in's half");
+    ctl.seek(id, 90, 0).unwrap();
+    assert!(same(&left(&mut mix, 1), &[0.25]), "half the end fade's half");
 }
 
 /// A stream of `chunks` chunks whose left sample at frame `i` is `i / 1e6`;
@@ -1091,6 +1178,7 @@ fn a_frozen_fade_to_a_stop_plays_on_at_its_level_without_a_jump() {
     assert!(close(left(&mut mix, 20)[19], 0.6));
 }
 
+/// Freezing ends a fade of the level; the end fade is the file's and goes on.
 #[test]
 fn freezing_leaves_the_end_fade_alone() {
     for rate in [1.0, 0.5] {
@@ -1102,7 +1190,10 @@ fn freezing_leaves_the_end_fade_alone() {
         ctl.freeze(id, Held::Gain).unwrap();
         let rest = left(&mut mix, 30);
         assert!(rest[19] < 0.1, "{rate}: {rest:?}");
-        assert!(frozen(&mut ctl).is_empty());
+        assert!(
+            matches!(frozen(&mut ctl)[..], [(Held::Gain, level, ..)] if level == 1.0),
+            "the level, unfaded"
+        );
     }
 }
 
@@ -1640,7 +1731,7 @@ fn direct_playback_stays_bit_identical() {
     assert_eq!(events, "LLNF");
     // exp/powf/sin/cos are not bit-identical across platform math libraries,
     // so each platform keeps its own reference.
-    let expected = if cfg!(windows) { 4_204_355_065_759_853_371 } else { 130_835_893_719_015_155 };
+    let expected = if cfg!(windows) { 15_314_079_694_624_818_452 } else { 11_650_923_010_622_121_135 };
     assert_eq!(checksum(&out), expected);
 }
 

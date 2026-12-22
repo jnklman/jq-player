@@ -424,11 +424,10 @@ mod tests {
     #[test]
     fn only_a_start_needs_chosen_cues() {
         let start_stop = |action| {
-            CueKind::StartStop(jq_show::StartStopCue {
-                targets: Targets::Previous(PreviousKeyword::Previous),
+            CueKind::StartStop(jq_show::StartStopCue::new(
+                Targets::Previous(PreviousKeyword::Previous),
                 action,
-                from: None,
-            })
+            ))
         };
         assert_eq!(
             target_modes(&start_stop(StartStopAction::Start), false),

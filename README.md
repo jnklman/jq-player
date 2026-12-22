@@ -51,7 +51,8 @@ in English and German.
 - **Inspector** for one or several cues (common properties are edited together).
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
-  fades, vamps and marks, trim to where the sound starts or ends, audition on the preview output.
+  fades, vamps and marks, trim to where the sound starts or ends, audition on the preview output (also around a
+  vamp's loop point).
 - **Parts** of a sound cue or playlist item, arranged in the waveform editor without touching the file: split, remove,
   duplicate, reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level
   fade that can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their
@@ -197,7 +198,8 @@ cues.
     `others`, `others-fade`, `others-reduction`, `others-scope`
   - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
-    `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`
+    `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`; a start cue: `start-point` (where it starts its
+    targets), `start-fade here|file` (they fade in there, or as their file has it), `start-fade-time` (`none`: their own)
   - others: `group-mode all|sequence`, `device "Desk"`, `messages "/light/go 1" + "/haze 0.5"`, for MIDI
     `messages "note 1 60 127" + "msc go 12"`
 - A line that begins with `/` is an OSC message as plain text (`/cue/12/volume -6`).
@@ -275,7 +277,7 @@ cues.
     against operating by accident, and takes the global keys of a connected keyboard (or keys
     of its own, set on the device). Esc always panics.
   - Devices allowed to can **preview** a sound cue on themselves (headphones on the tablet). It sounds as the
-    preview on the jQ Player computer (range, level, speed, transposition, no fades) and by
+    preview on the jQ Player computer (range, level, speed, transposition, fade-in and end fade) and by
     default only while no cue runs.
   - **Network:** the connection is plain HTTP, not encrypted; use it only on a trusted show network.
     A device keeps its access by a cookie for the address, so give the jQ Player computer a fixed IP

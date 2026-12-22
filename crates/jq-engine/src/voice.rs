@@ -3,6 +3,7 @@ use std::sync::Arc;
 use jq_stretch::CHANNELS;
 
 use crate::buffer::AudioBuffer;
+use crate::edges::Edges;
 use crate::loops::LoopState;
 use crate::pool::{BLOCK, Heard, StretchUnit};
 use crate::ramp::{Curve, Ramp};
@@ -126,16 +127,26 @@ pub struct VoiceParams {
     /// Sorted frames where [`LoopExit::AtNextMark`] may leave a loop (e.g.
     /// bar starts).
     pub marks: Arc<[usize]>,
-    /// Linear gain reached after the fade-in.
+    /// Linear gain (the envelope's level; the fades below come on top).
     pub gain: f32,
+    /// Fade-in in output frames at `rate`, from file frame `fade_in_at` (the
+    /// cue's start) on: heard as part of the file (see [`crate::Edges`]), so
+    /// a start or seek inside it is heard at its level there.
     pub fade_in_frames: u32,
+    pub fade_in_at: usize,
+    /// Curve of the fade-in and the end fade.
     pub fade_curve: Curve,
     /// Crossfade length at loop jumps, to avoid clicks at marks that are not
     /// on a zero crossing. 0 = hard jump.
     pub loop_crossfade_frames: u32,
-    /// Fade to silence over this many (output) frames before `end`, on the
-    /// last pass of a loop. 0 = off.
+    /// Fade to silence over this many output frames (at `rate`) before
+    /// `end`, on the last pass of a loop, heard as part of the file as the
+    /// fade-in is. 0 = off.
     pub end_fade_frames: u32,
+    /// The end fade began part-way, at this file frame (a loop released
+    /// inside it): it runs from full level there to `end`. A voice that takes
+    /// over another's place carries it on.
+    pub end_fade_from: Option<usize>,
     /// Short linear blend to silence over this many (output) frames before
     /// `end`, on the last pass, on top of envelope, trim and duck: an end in
     /// the middle of the audio does not click. 0 = hard end.
@@ -178,9 +189,11 @@ impl VoiceParams {
             marks: Arc::from([]),
             gain: 1.0,
             fade_in_frames: 0,
+            fade_in_at: 0,
             fade_curve: Curve::Linear,
             loop_crossfade_frames: 0,
             end_fade_frames: 0,
+            end_fade_from: None,
             end_blend_frames: 0,
             pan: 0.0,
             output_channel: 0,
@@ -249,8 +262,9 @@ pub(crate) struct Context<'a> {
 }
 
 /// The read head: walks through the file in file time, sample-exactly
-/// through loops (vamps), marks, jumps and their crossfades. It knows
-/// nothing about levels or the rate.
+/// through loops (vamps), marks, jumps and their crossfades, and reads each
+/// frame at the level the fade-in and end fade give its place ([`Edges`]).
+/// It knows nothing else about levels, nor the rate.
 #[derive(Clone, Copy)]
 struct Head {
     pos: usize,
@@ -268,6 +282,16 @@ struct Head {
     gap: Option<usize>,
     /// Jumps made so far, of any kind.
     jumps: u32,
+    edges: Edges,
+    /// The fade-in counts (not on a later pass of a loop).
+    fade_in_on: bool,
+    /// On the last pass (no loop that still repeats ahead), so the end fade
+    /// counts; `None` until known after a start or seek.
+    last_pass: Option<bool>,
+    /// The end fade began part-way, here (see [`VoiceParams::end_fade_from`]).
+    end_from: Option<usize>,
+    /// Level of the fades at the last frame read.
+    edge: f32,
 }
 
 impl Head {
@@ -281,7 +305,42 @@ impl Head {
             rise: None,
             gap: None,
             jumps: 0,
+            edges: Edges::new(p),
+            fade_in_on: true,
+            last_pass: None,
+            end_from: p.end_fade_from,
+            edge: 1.0,
         }
+    }
+
+    /// Notes which fades count where the head is now. A loop released
+    /// inside the end fade starts it there, from full level.
+    #[inline]
+    fn update_edges(&mut self, loops: &[LoopRegion]) {
+        if self.edges.is_none() {
+            return;
+        }
+        let last = !self.loops.loop_ahead(loops);
+        if !last {
+            self.end_from = None;
+        } else if self.last_pass == Some(false)
+            && self.end_from.is_none()
+            && self.edges.in_end_fade(self.pos as f64, self.loops.end as f64)
+        {
+            self.end_from = Some(self.pos);
+        }
+        self.last_pass = Some(last);
+        self.fade_in_on =
+            self.loops.pass <= 1 || self.loops.current_loop(loops).is_none_or(|l| self.pos < l.start);
+    }
+
+    /// The level of the fades at file frame `at`.
+    #[inline]
+    fn level_at(&self, at: usize) -> f32 {
+        let end = self.loops.end as f64;
+        let fade = (self.last_pass == Some(true))
+            .then(|| (self.end_from.map_or(self.edges.end_fade_from(end), |from| from as f64), end));
+        self.edges.level(at as f64, self.fade_in_on, fade)
     }
 
     /// A stream may turn out shorter than its header said: the end moves
@@ -308,6 +367,9 @@ impl Head {
     fn seek(&mut self, loops: &[LoopRegion], to: usize, crossfade: u32, rearm: bool) {
         self.jump(to, crossfade);
         self.loops.seek(loops, to, rearm);
+        // The fades as they are there.
+        (self.last_pass, self.end_from) = (None, None);
+        self.update_edges(loops);
     }
 
     /// The same for two places that playback simply runs between: no jump
@@ -431,6 +493,7 @@ impl Head {
                 self.loops.count_pass();
             }
         }
+        self.update_edges(loops);
         self.gap.is_some() || self.pos < self.loops.end
     }
 
@@ -467,9 +530,11 @@ impl Head {
                 }
             }
         };
-        if let Some(layer) = self.layer.as_mut() {
+        if let Some(layer) = self.layer {
             let (ll, lr) = if layer.pos < buffer.frames() { buffer.frame(layer.pos) } else { (0.0, 0.0) };
-            let w = layer.step();
+            let w = if self.edges.is_none() { 1.0 } else { self.level_at(layer.pos) };
+            let Some(layer) = self.layer.as_mut() else { return (l, r) };
+            let w = w * layer.step();
             l += ll * w;
             r += lr * w;
             if layer.done() {
@@ -484,8 +549,19 @@ impl Head {
     fn read_head(&mut self, buffer: &AudioBuffer) -> (f32, f32) {
         let frames = buffer.frames();
         let (mut l, mut r) = buffer.frame(self.pos);
+        // Off, the frames are read untouched.
+        let faded = !self.edges.is_none();
+        if faded {
+            self.edge = self.level_at(self.pos);
+            (l, r) = (l * self.edge, r * self.edge);
+        }
+        let tail_level = match self.tail {
+            Some(t) if faded => self.level_at(t.pos),
+            _ => 1.0,
+        };
         if let Some(t) = self.tail.as_mut() {
             let (tl, tr) = if t.pos < frames { buffer.frame(t.pos) } else { (0.0, 0.0) };
+            let (tl, tr) = (tl * tail_level, tr * tail_level);
             let w = t.remaining as f32 / t.total as f32;
             l = l * (1.0 - w) + tl * w;
             r = r * (1.0 - w) + tr * w;
@@ -631,7 +707,8 @@ pub(crate) struct Voice {
     delivered: u64,
     ready: u32,
     ready_last: bool,
-    /// Fade envelope: fade-in, fades, end fade.
+    /// Fade envelope: the level and the fades of cues (the fade-in and end
+    /// fade are the head's, see [`Edges`]).
     gain: Ramp,
     /// Live level correction on top of the envelope, so edits never disturb a fade.
     trim: Ramp,
@@ -653,12 +730,6 @@ pub(crate) struct Voice {
     /// The pan move stands still (a paused pan cue) until a new one.
     pan_held: bool,
     stop_after_ramp: bool,
-    curve: Curve,
-    end_fade: u32,
-    /// Envelope level the end fade started from; `None` until it starts.
-    end_fade_from: Option<f32>,
-    /// The envelope is in the end fade (no other fade took over since).
-    end_fading: bool,
     end_blend: u32,
     pan: Ramp,
     out_ch: usize,
@@ -695,9 +766,7 @@ impl Voice {
         pool: &mut Vec<StretchUnit>,
     ) -> Self {
         let end = p.end_frame();
-        let level = sane_gain(p.gain);
-        let mut gain = Ramp::constant(if p.fade_in_frames > 0 { 0.0 } else { level });
-        gain.start(level, p.fade_in_frames, p.fade_curve);
+        let gain = Ramp::constant(sane_gain(p.gain));
         let (rate, pitch) = (sane_rate(p.rate), sane_rate(p.pitch));
         let mut voice = Self {
             id,
@@ -732,10 +801,6 @@ impl Voice {
             envelope_held: false,
             pan_held: false,
             stop_after_ramp: false,
-            curve: p.fade_curve,
-            end_fade: p.end_fade_frames,
-            end_fade_from: None,
-            end_fading: false,
             end_blend: p.end_blend_frames,
             pan: Ramp::constant(sane_pan(p.pan)),
             out_ch: p.output_channel,
@@ -868,7 +933,7 @@ impl Voice {
     /// Level of the voice: envelope times trim and duck. The pause blend is
     /// left out, so a paused voice still reports the level it plays on at.
     pub(crate) fn gain(&self) -> f32 {
-        self.gain.value() * self.trim.value() * self.duck.value()
+        self.gain.value() * self.trim.value() * self.duck.value() * self.feed.head.edge
     }
 
     /// Fade envelope alone.
@@ -963,17 +1028,13 @@ impl Voice {
         }
         self.gain.start(sane_gain(gain), frames, curve);
         self.envelope_held = false;
-        self.end_fading = false;
         self.stop_after_ramp = stop;
     }
 
-    /// The envelope from `ramp` on, as it is (see [`crate::Controller::set_envelope`]); with `end_fade_from` it is
-    /// the end fade, begun at that level.
-    pub(crate) fn set_envelope(&mut self, ramp: Ramp, stop: bool, end_fade_from: Option<f32>) {
+    /// The envelope from `ramp` on, as it is (see [`crate::Controller::set_envelope`]).
+    pub(crate) fn set_envelope(&mut self, ramp: Ramp, stop: bool) {
         self.gain = ramp;
         self.envelope_held = false;
-        self.end_fading = end_fade_from.is_some();
-        self.end_fade_from = end_fade_from;
         self.stop_after_ramp = stop;
     }
 
@@ -1049,12 +1110,9 @@ impl Voice {
         self.pan_held = held;
     }
 
-    /// Ends a running fade where it is, also one to a stop; not the end
-    /// fade, which is the voice's own (false then).
+    /// Ends a running fade where it is, also one to a stop (the fade-in and
+    /// end fade go on: they are the file's).
     pub(crate) fn freeze_envelope(&mut self) -> bool {
-        if self.end_fading {
-            return false;
-        }
         self.gain = Ramp::constant(self.gain.value());
         (self.envelope_held, self.stop_after_ramp) = (false, false);
         true
@@ -1194,8 +1252,8 @@ impl Voice {
 
     /// Moves playback to `to` (rehearsal jumps, position cues). Loops
     /// before it count as passed; with `rearm`, those from it on hold again
-    /// even if released before. Going back before a started end fade undoes
-    /// the fade.
+    /// even if released before. The fade-in and end fade are heard as they
+    /// are at `to`.
     pub(crate) fn seek(&mut self, to: usize, crossfade: u32, rearm: bool) {
         let to = to.min(self.feed.head.loops.end);
         // A paused voice, or one not heard yet, has nothing to crossfade from.
@@ -1223,34 +1281,6 @@ impl Voice {
                     self.begin_switch(unit, true, false);
                 }
             }
-        }
-        let fade_span = match self.path {
-            Path::Direct => self.end_fade as usize,
-            _ => (self.end_fade as f64 * self.rate.value() as f64) as usize,
-        };
-        if let Some(level) = self.end_fade_from
-            && to + fade_span < self.feed.head.loops.end
-            && !self.stop_after_ramp
-        {
-            self.end_fade_from = None;
-            self.end_fading = false;
-            self.gain.start(level, crossfade, Curve::Linear);
-        }
-    }
-
-    /// Starts the end fade with `left` output frames to the end (`None` while
-    /// a loop that still repeats lies ahead).
-    fn check_end_fade(&mut self, left: Option<usize>) {
-        if self.end_fade == 0 || self.end_fade_from.is_some() || self.stop_after_ramp {
-            return;
-        }
-        if let Some(left) = left
-            && left <= self.end_fade as usize
-        {
-            self.end_fade_from = Some(self.gain.target());
-            self.gain.start(0.0, left as u32, self.curve);
-            self.envelope_held = false;
-            self.end_fading = true;
         }
     }
 
@@ -1447,17 +1477,6 @@ impl Voice {
             if std::mem::take(&mut self.feed.head.loops.stop_request) {
                 self.stop();
             }
-            if self.end_fade > 0
-                && self.end_fade_from.is_none()
-                && !self.stop_after_ramp
-                && self.feed.head.pos + self.end_fade as usize >= self.feed.head.loops.end
-                && !self.feed.head.loops.loop_ahead(&self.loops)
-            {
-                self.end_fade_from = Some(self.gain.target());
-                self.gain.start(0.0, (self.feed.head.loops.end - self.feed.head.pos) as u32, self.curve);
-                self.envelope_held = false;
-                self.end_fading = true;
-            }
             let head = &self.feed.head;
             let left = (!head.loops.loop_ahead(&self.loops)).then(|| head.loops.end.saturating_sub(head.pos));
             let blend = self.end_blend(left);
@@ -1481,10 +1500,8 @@ impl Voice {
             if self.paused && self.hold.is_done() {
                 break;
             }
-            let ending = self.end_blend > 0 || self.end_fade > 0;
-            let left = if ending { self.remaining() } else { None };
+            let left = if self.end_blend > 0 { self.remaining() } else { None };
             let blend = self.end_blend(left);
-            self.check_end_fade(left);
             let (mut l, mut r) = match self.path {
                 Path::Stretched => {
                     if self.end_heard_at.is_some_and(|at| self.clock >= at) {

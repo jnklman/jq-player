@@ -550,9 +550,10 @@ mod tests {
         show.cues.push(Cue::new(CueKind::GoTo(GoToCue { target: Some(show.cues[1].id), start: true })));
         let first = Targets::Cues(vec![show.cues[0].id]);
         show.cues.push(Cue::new(CueKind::StartStop(StartStopCue {
-            targets: first.clone(),
-            action: StartStopAction::Start,
             from: Some(12.5),
+            start_fade: StartFade::File,
+            fade_in: Some(1.5),
+            ..StartStopCue::new(first.clone(), StartStopAction::Start)
         })));
         show.cues.push(Cue::new(CueKind::Pause(PauseCue {
             targets: Targets::All(AllKeyword::All),
@@ -955,7 +956,7 @@ second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
 sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
-start_stop: action from targets
+start_stop: action fade_in from start_fade targets
 stopwatch: action watch
 stopwatches: countdown id name
 targets: output
