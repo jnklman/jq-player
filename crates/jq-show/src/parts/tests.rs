@@ -459,6 +459,27 @@ fn inserting_a_range_of_the_file() {
     let mut s = SoundCue { start: 10.0, ..SoundCue::new("a.wav") };
     s.insert_part(0.0, 0.0, 2.0, FILE);
     assert_eq!(s.parts, [Part::file(0.0, 2.0), Part::file(10.0, 100.0)]);
+    // There `t` is counted before the cut.
+    let mut s = SoundCue { start: 10.0, ..SoundCue::new("a.wav") };
+    s.insert_part(30.0, 0.0, 2.0, FILE);
+    assert_eq!(s.parts, [Part::file(10.0, 30.0), Part::file(0.0, 2.0), Part::file(30.0, 100.0)]);
+}
+
+#[test]
+fn a_split_without_parts_counts_from_before_the_first_cut() {
+    let mut s = SoundCue { start: 5.0, end: Some(25.0), ..SoundCue::new("a.wav") };
+    s.marks = vec![10.0];
+    let remap = s.split_part_at(15.0, FILE);
+    assert_eq!(s.parts, [Part::file(5.0, 15.0), Part::file(15.0, 25.0)]);
+    assert_eq!((s.start, s.end, s.marks.clone()), (0.0, None, vec![5.0]));
+    assert_eq!(remap.place(15.0), Some(10.0));
+    // With parts: in cue time.
+    s.split_part_at(2.0, FILE);
+    assert_eq!(s.parts[..2], [Part::file(5.0, 7.0), Part::file(7.0, 15.0)]);
+    // Outside start–end: only the cut.
+    let mut s = SoundCue { start: 5.0, end: Some(25.0), ..SoundCue::new("a.wav") };
+    s.split_part_at(30.0, FILE);
+    assert_eq!(s.parts, [Part::file(5.0, 25.0)]);
 }
 
 #[test]

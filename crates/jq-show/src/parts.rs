@@ -744,9 +744,11 @@ impl SoundCue {
     /// Splits the part (or the pass of a repeated one) at cue time `t` in
     /// two; the passes before and after a pass stay parts of their own. At
     /// a join between passes it only separates them. Nothing is heard
-    /// differently. Makes the first cut if there are no parts yet.
+    /// differently. Makes the first cut if there are no parts yet; `t` is a
+    /// time of the cue as it is, before that cut (outside start–end: no split).
     pub fn split_part_at(&mut self, t: f64, file_secs: f64) -> Remap {
         let first = self.first_cut(file_secs);
+        let Some(t) = first.place(t) else { return first };
         let old = spans(&self.parts, file_secs);
         let Some((i, o)) = locate(&old, t, true) else { return first };
         let span = old[i];
@@ -915,12 +917,16 @@ impl SoundCue {
 
     /// Inserts `from`–`to` of the file at cue time `t` (splitting a part
     /// there); what follows moves on. Makes the first cut if there are no
-    /// parts yet.
+    /// parts yet; `t` is a time of the cue as it is, before that cut (before
+    /// its start: at the beginning, after its end: at the end).
     pub fn insert_part(&mut self, t: f64, from: f64, to: f64, file_secs: f64) -> Remap {
         if !(from.is_finite() && to.is_finite() && to > from) {
             return Remap::identity();
         }
-        let split = self.split_part_at(t, file_secs);
+        let (had, start) = (self.has_parts(), self.start.max(0.0));
+        let first = self.first_cut(file_secs);
+        let t = if had { t } else { (t - start).clamp(0.0, self.cue_length(file_secs)) };
+        let split = first.then(self.split_part_at(t, file_secs));
         let old = spans(&self.parts, file_secs);
         let index = old
             .iter()

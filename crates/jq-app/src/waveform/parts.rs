@@ -24,17 +24,9 @@ pub fn edit(times: &Times, change: impl FnOnce(&mut SoundCue) -> Remap) -> (Time
     (Times::of(&sound), remap)
 }
 
-/// Splits the part at cue time `at`; without parts the first cut comes first (start–end becomes the part), `at`
-/// counted before it.
+/// Splits the part at cue time `at` (without parts the first cut comes first, `at` counted before it).
 pub fn split(times: &Times, at: f64, file_secs: f64) -> (Times, Remap) {
-    edit(times, |sound| {
-        let first = sound.first_cut(file_secs);
-        let at = if first == Remap::identity() { Some(at) } else { first.place(at) };
-        match at {
-            Some(at) => first.then(sound.split_part_at(at, file_secs)),
-            None => first,
-        }
-    })
+    edit(times, |sound| sound.split_part_at(at, file_secs))
 }
 
 /// How long the cue's time line is: its parts end to end, or the file.
@@ -217,19 +209,6 @@ mod tests {
 
     fn times(parts: Vec<Part>) -> Times {
         Times { parts, ..Times::of(&SoundCue::placeholder()) }
-    }
-
-    #[test]
-    fn a_split_without_parts_counts_from_before_the_first_cut() {
-        let mut before = times(Vec::new());
-        (before.start, before.end, before.marks) = (5.0, Some(25.0), vec![10.0]);
-        let (after, remap) = split(&before, 15.0, FILE);
-        assert_eq!(after.parts, [Part::file(5.0, 15.0), Part::file(15.0, 25.0)]);
-        assert_eq!((after.start, after.end, after.marks.clone()), (0.0, None, vec![5.0]));
-        assert_eq!(remap.place(15.0), Some(10.0));
-        // With parts: in cue time.
-        let (again, _) = split(&after, 2.0, FILE);
-        assert_eq!(again.parts[..2], [Part::file(5.0, 7.0), Part::file(7.0, 15.0)]);
     }
 
     #[test]

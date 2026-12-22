@@ -337,9 +337,15 @@ impl WaveformDialog {
         let at = self.here(cx).unwrap_or_else(|| part_edit::length(&self.draft, self.file_secs(cx)));
         self.edit_parts(
             |times, file| part_edit::edit(times, |sound| sound.insert_part(at, from, to, file)),
-            |next, _, file| {
-                let starts = part_edit::passes(&next.parts, file);
-                starts.iter().find(|span| span.pass == 0 && span.at >= at - 1e-6).map(|span| span.part)
+            // The new part: the one of that range ending where the material that was at `at` is now.
+            |next, remap, file| {
+                let end = remap.place(at).unwrap_or(0.0);
+                let inserted = jq_show::Part::file(from, to);
+                (0..next.parts.len()).filter(|&i| next.parts[i] == inserted).min_by(|&a, &b| {
+                    let off =
+                        |i| bounds(&next.parts, i, file).map_or(f64::INFINITY, |(_, e)| (e - end).abs());
+                    off(a).total_cmp(&off(b))
+                })
             },
             cx,
         );
