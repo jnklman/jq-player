@@ -91,6 +91,8 @@ pub struct Shown {
     pub file_duration: Option<f64>,
     pub times: Times,
     pub locked: bool,
+    /// It can have marks (a sound cue, not a playlist item): a double-click sets or removes one.
+    pub marks: bool,
     /// Where the preview plays; `None` while it does not.
     pub playhead: Option<f64>,
     /// The show's minimum level, where fades in dB start.
@@ -420,7 +422,8 @@ impl Timeline {
     /// A mark under the pointer, or the one within 8 px of it removed.
     fn toggle_mark(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let pps = self.px_per_sec(cx);
-        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked && pps > 0.0) else {
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked && shown.marks && pps > 0.0)
+        else {
             return;
         };
         let mut times = shown.times.clone();
@@ -1777,6 +1780,7 @@ mod tests {
                 curve: jq_show::FadeCurve::Linear,
             },
             locked,
+            marks: true,
             playhead: None,
             floor_db: -60.0,
         }

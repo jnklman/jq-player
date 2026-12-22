@@ -950,6 +950,7 @@ inspector.own_mark = Gilt nur für diesen Cue, nicht für die verknüpften
 playlist.items_in_order = Titel in Abspielreihenfolge
 playlist.items_shuffled = Titel (zufällige Reihenfolge)
 playlist.file_missing = Datei fehlt im Medienordner: {file}
+playlist.item_waveform = Wellenform von Titel {number}
 playlist.replace_item = Titel {number} ersetzen
 playlist.item_up = Titel {number} nach oben
 playlist.item_down = Titel {number} nach unten

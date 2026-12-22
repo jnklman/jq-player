@@ -310,6 +310,7 @@ impl Verb {
             F::FadeOut,
             F::StartPoint,
             F::EndPoint,
+            F::Parts,
         ];
         const LISTS: &[Field] = &[F::Marks, F::Vamps, F::Targets, F::Messages];
         let some = match self {
@@ -477,33 +478,34 @@ impl Setting {
         Ok(Self { field: self.field, to })
     }
 
-    /// `cue` with it, `lengths` giving the length of a sound cue's file; `None` if it has no such property, or it
-    /// cannot be this.
+    /// `cue` with it, `lengths` giving the lengths of its files; `None` if it has no such property, or it cannot be
+    /// this.
     pub fn on(&self, cue: &Cue, show: &Show, lengths: Lengths) -> Option<Cue> {
         let mut after = cue.clone();
         access(self.field, &mut after, show, lengths, Some(&self.to))?;
         Some(after)
     }
 
-    /// The same for an item of `playlist`.
-    fn on_item(&self, item: &PlaylistItem, playlist: &PlaylistCue) -> Option<PlaylistItem> {
+    /// The same for an item of `playlist`, whose file is `file_secs` long (unknown: infinite).
+    fn on_item(&self, item: &PlaylistItem, playlist: &PlaylistCue, file_secs: f64) -> Option<PlaylistItem> {
         let mut after = item.clone();
-        of_item(self.field, &mut after, playlist, Some(&self.to))?;
+        of_item(self.field, &mut after, playlist, file_secs, Some(&self.to))?;
         Some(after)
     }
 }
 
 /// What `field` is on `cue`; `None` if it has no such property.
 pub fn now(field: Field, cue: &Cue, show: &Show) -> Option<Given> {
-    access(field, &mut cue.clone(), show, &|_| None, None)
+    access(field, &mut cue.clone(), show, &|_, _| None, None)
 }
 
-/// The length of the file of a sound cue, seconds, where it is known.
-pub type Lengths<'a> = &'a dyn Fn(CueId) -> Option<f64>;
+/// The length of file `index` of a cue (a sound cue's one file is 0, a playlist's items are in order), seconds, where
+/// it is known.
+pub type Lengths<'a> = &'a dyn Fn(CueId, usize) -> Option<f64>;
 
 /// What `field` is on item `at` of `playlist`.
 pub(super) fn now_of_item(field: Field, playlist: &PlaylistCue, at: usize) -> Option<Given> {
-    of_item(field, &mut playlist.items.get(at)?.clone(), playlist, None)
+    of_item(field, &mut playlist.items.get(at)?.clone(), playlist, f64::INFINITY, None)
 }
 
 /// What several have, [`Given::Unset`] where they differ; `None` if none has it.
@@ -587,11 +589,13 @@ pub fn changed(settings: &[Setting], cues: &[CueId], show: &Show, lengths: Lengt
     cues.iter().filter_map(after).collect()
 }
 
-/// What `settings` change on the items of `playlist` at `places`, and the playlist with that.
+/// What `settings` change on the items of `playlist` at `places`, and the playlist with that; `length` gives the length
+/// of an item's file by its place.
 pub(super) fn settle_items(
     settings: &[Setting],
     playlist: &PlaylistCue,
     places: &[usize],
+    length: &dyn Fn(usize) -> Option<f64>,
 ) -> Result<(Vec<Change>, PlaylistCue), Problem> {
     let (mut after, mut changes) = (playlist.clone(), Vec::new());
     for setting in settings {
@@ -607,7 +611,8 @@ pub(super) fn settle_items(
             setting.to = toggled(&before.iter().map(heard).collect::<Vec<_>>());
         }
         for at in places {
-            let item = after.items.get(*at).and_then(|item| setting.on_item(item, playlist));
+            let file_secs = length(*at).unwrap_or(f64::INFINITY);
+            let item = after.items.get(*at).and_then(|item| setting.on_item(item, playlist, file_secs));
             after.items[*at] = item.ok_or(Problem::CannotBe { field })?;
         }
         let to = shared(places.iter().map(|at| now_of_item(field, &after, *at)));
@@ -1266,7 +1271,7 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         F::ExitStop => choice(&mut exit_of(cue)?.stop, ON_OFF, to),
         _ => match &mut cue.kind {
             CueKind::Sound(sound) => {
-                let file_secs = || lengths(id).unwrap_or(f64::INFINITY);
+                let file_secs = || lengths(id, 0).unwrap_or(f64::INFINITY);
                 of_sound(field, sound, show, file_secs, to)
             }
             CueKind::Playlist(playlist) => of_playlist(field, playlist, show, to),
@@ -1353,35 +1358,35 @@ fn of_sound(
             let marks = sound.marks.clone();
             Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
         }
-        Field::Parts => {
-            // Marks, vamps, start and end move with their material, as the waveform's edits move them.
-            match to {
-                None => {}
-                Some(Given::Word("none")) => {
-                    sound.set_parts(Vec::new(), file_secs());
-                }
-                // Plain parts: levels and fades are the waveform's.
-                Some(Given::Parts(parts)) => {
-                    let parts = parts.iter().map(|material| Part {
-                        material: *material,
-                        fade: None,
-                        fade_before: None,
-                    });
-                    sound.set_parts(parts.collect(), file_secs());
-                }
-                Some(_) => return None,
-            }
-            Some(match &sound.parts[..] {
-                [] => Given::Word("none"),
-                parts => Given::Parts(parts.iter().map(|part| plain(part.material)).collect()),
-            })
-        }
+        Field::Parts => parts(sound, file_secs(), to),
         Field::EndFade => choice(&mut sound.end_fade, ON_OFF, to),
         Field::Curve => choice(&mut sound.curve, CURVES, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
         _ => None,
     }
+}
+
+/// The parts of `sound` (a sound cue, or a playlist item as one), read or set; its file is `file_secs` long.
+fn parts(sound: &mut SoundCue, file_secs: f64, to: Option<&Given>) -> Option<Given> {
+    // Marks, vamps, start and end move with their material, as the waveform's edits move them.
+    match to {
+        None => {}
+        Some(Given::Word("none")) => {
+            sound.set_parts(Vec::new(), file_secs);
+        }
+        // Plain parts: levels and fades are the waveform's.
+        Some(Given::Parts(parts)) => {
+            let parts =
+                parts.iter().map(|material| Part { material: *material, fade: None, fade_before: None });
+            sound.set_parts(parts.collect(), file_secs);
+        }
+        Some(_) => return None,
+    }
+    Some(match &sound.parts[..] {
+        [] => Given::Word("none"),
+        parts => Given::Parts(parts.iter().map(|part| plain(part.material)).collect()),
+    })
 }
 
 /// A part as a command has it: without its level.
@@ -1421,10 +1426,12 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
 pub(super) const ITEM_GAINS: (f64, f64) = (-60.0, 24.0);
 
 /// Reads what an item of `playlist` has of its own, or sets it to `to` and reads it then; `none`: as the playlist has it.
+/// Its file is `file_secs` long (unknown: infinite).
 fn of_item(
     field: Field,
     item: &mut PlaylistItem,
     playlist: &PlaylistCue,
+    file_secs: f64,
     to: Option<&Given>,
 ) -> Option<Given> {
     let own = &mut item.overrides;
@@ -1451,6 +1458,14 @@ fn of_item(
         Field::FadeOut => maybe(&mut own.fade_out, Some(playlist.fade_out), to, time),
         Field::StartPoint => time(&mut own.start, zero_for_none(to)),
         Field::EndPoint => maybe_time(&mut own.end, to),
+        Field::Parts => {
+            // As a sound cue's, which moves start and end along.
+            let mut sound =
+                SoundCue { parts: item.parts.clone(), start: own.start, end: own.end, ..SoundCue::new("") };
+            let given = parts(&mut sound, file_secs, to)?;
+            (item.parts, own.start, own.end) = (sound.parts, sound.start, sound.end);
+            Some(given)
+        }
         _ => None,
     }
 }

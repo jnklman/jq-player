@@ -52,9 +52,10 @@ in English and German.
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
   fades, vamps and marks, trim to where the sound starts or ends, audition on the preview output.
-- **Parts** of a sound cue, arranged in the waveform editor without touching the file: split, remove, duplicate,
-  reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level fade that
-  can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their material.
+- **Parts** of a sound cue or playlist item, arranged in the waveform editor without touching the file: split, remove,
+  duplicate, reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level
+  fade that can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their
+  material. A playlist item opens its waveform from its row in the inspector.
 - Audio files dragged from the file manager onto the cue list become sound cues.
 
 ### Cue libraries
@@ -75,7 +76,7 @@ in English and German.
 | Type | Function |
 |---|---|
 | **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
-| **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
+| **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
 | **Volume, Pan, Rate, Reset** | Change level, pan or rate of running cues over a time, to a value or by a step, or bring them back. |
@@ -162,7 +163,7 @@ cues.
 | `insert wait after cue 5`, `insert sound`, `insert library` | New cues |
 | `cue 1 copy`, `cut`, `replace`, `swap`, `paste`, `paste linked after cue 1` | Clipboard |
 | `cue 1 thru 3 group`, `ungroup`, `link to cue 5`, `unlink`, `restore preset`, `detach preset`, `choose file` | Groups, links, library presets, files |
-| `cue 8 item 3 set volume -3`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
+| `cue 8 item 3 set volume -3`, `set parts 0 thru 30 + 45 thru 60`, `delete`, `move before item 1`, `choose file`, `cue 8 insert item after item 3` | Playlist items |
 | `undo`, `undo 3`, `redo`, `show renumber` | History and numbers |
 
 **The program**
@@ -190,7 +191,7 @@ cues.
   - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
     `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`,
-    `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues; replaces the parts, at full level and with automatic fades;
+    `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues and playlist items; replaces the parts, at full level and with automatic fades;
     marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from
     where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
     `others`, `others-fade`, `others-reduction`, `others-scope`

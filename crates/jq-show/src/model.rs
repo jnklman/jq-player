@@ -26,7 +26,7 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 /// - 3: cues kept loaded, the soundboard.
 /// - 4: soundboard buttons that take back a GO, reset, or move the playhead by scenes or to the running cue; disarmed
 ///   and flagged cues; volume, pan and rate cues that change by a step.
-/// - 5: sound cues that play parts of their file.
+/// - 5: sound cues and playlist items that play parts of their file.
 fn needed_version(show: &Show) -> u32 {
     let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
     let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
@@ -35,7 +35,12 @@ fn needed_version(show: &Show) -> u32 {
         _ => false,
     };
     let newer_cue = |cue: &Cue| cue.disarmed || cue.flag.is_some() || cue.kind.is_step();
-    if show.all().into_iter().any(|cue| matches!(&cue.kind, CueKind::Sound(sound) if sound.has_parts())) {
+    let has_parts = |cue: &Cue| match &cue.kind {
+        CueKind::Sound(sound) => sound.has_parts(),
+        CueKind::Playlist(playlist) => playlist.items.iter().any(|item| !item.parts.is_empty()),
+        _ => false,
+    };
+    if show.all().into_iter().any(has_parts) {
         5
     } else if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
         4
@@ -2214,8 +2219,8 @@ pub struct PlaylistCue {
     pub speed: Speed,
 }
 
-/// One entry of a playlist: its file and what it plays with instead of the
-/// playlist's settings.
+/// One entry of a playlist: its file, the parts of it that play, and what it
+/// plays with instead of the playlist's settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistItem {
     /// Path relative to the media folder.
@@ -2224,13 +2229,18 @@ pub struct PlaylistItem {
     /// normalized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalize_db: Option<f64>,
+    /// The parts of the file the item plays, in order (show file version 5),
+    /// as a sound cue's ([`SoundCue::parts`]); none: the whole file. They
+    /// make the item's own cue time, in which its start and end count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
     #[serde(flatten)]
     pub overrides: ItemOverrides,
 }
 
 impl PlaylistItem {
     pub fn new(file: impl Into<String>) -> Self {
-        Self { file: file.into(), normalize_db: None, overrides: ItemOverrides::default() }
+        Self { file: file.into(), normalize_db: None, parts: Vec::new(), overrides: ItemOverrides::default() }
     }
 }
 
@@ -2243,11 +2253,13 @@ pub struct ItemOverrides {
     /// changed or faded.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub gain_db: f64,
-    /// Start position in the file, seconds (a playlist plays its items
-    /// from their start).
+    /// Start position, seconds in the item's cue time (the file's time
+    /// without [`PlaylistItem::parts`]; a playlist plays its items from their
+    /// start).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub start: f64,
-    /// End position in the file, seconds; `None` = end of file.
+    /// End position, seconds in the item's cue time; `None` = the end of the
+    /// parts (of the file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<f64>,
     /// -1 (left) … +1 (right).
@@ -2297,7 +2309,7 @@ impl PlaylistCue {
     }
 
     /// Item `index` as a sound cue with the playlist's settings and the
-    /// item's own; the volume includes the item's gain.
+    /// item's own (its parts too); the volume includes the item's gain.
     pub fn item(&self, index: usize) -> Option<SoundCue> {
         let item = self.items.get(index)?;
         let o = &item.overrides;
@@ -2312,8 +2324,19 @@ impl PlaylistCue {
             speed: o.speed_over(self.speed),
             start: o.start,
             end: o.end,
+            parts: item.parts.clone(),
             ..SoundCue::new(item.file.clone())
         })
+    }
+
+    /// Takes the parts, start and end of item `index` from `sound`, the item as
+    /// [`PlaylistCue::item`] gives it after an edit of its parts (which moves
+    /// start and end along with their material). Nothing for an item not there.
+    pub fn set_item_parts(&mut self, index: usize, sound: &SoundCue) {
+        if let Some(item) = self.items.get_mut(index) {
+            item.parts.clone_from(&sound.parts);
+            (item.overrides.start, item.overrides.end) = (sound.start, sound.end);
+        }
     }
 }
 
@@ -2400,6 +2423,28 @@ mod tests {
                 }
             ])
         );
+        assert_eq!(serde_json::from_value::<PlaylistCue>(json).unwrap(), p);
+    }
+
+    /// An item plays its parts like a sound cue; an edit of them, made on the item as a sound cue, goes back into it
+    /// with the start and end it moved.
+    #[test]
+    fn a_playlist_item_plays_and_takes_back_its_parts() {
+        use crate::parts::Part;
+        let mut p = PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
+        p.items[1].parts = vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)];
+        p.items[1].overrides.start = 12.0;
+        let mut b = p.item(1).unwrap();
+        assert_eq!(b.parts, p.items[1].parts);
+        assert!(p.item(0).unwrap().parts.is_empty());
+        // The second part goes first: the start moves with its material.
+        b.move_part(1, 0, 40.0);
+        p.set_item_parts(1, &b);
+        assert_eq!(p.items[1].parts, [Part::file(20.0, 30.0), Part::file(0.0, 10.0)]);
+        assert_eq!(p.items[1].overrides.start, 2.0);
+        let json = serde_json::to_value(&p).unwrap();
+        assert!(json["items"][0].get("parts").is_none(), "only where there are some");
+        assert_eq!(json["items"][1]["parts"][0]["from"], 20.0);
         assert_eq!(serde_json::from_value::<PlaylistCue>(json).unwrap(), p);
     }
 

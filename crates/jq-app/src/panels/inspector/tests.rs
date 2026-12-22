@@ -915,6 +915,47 @@ fn a_playlist_moves_its_items_and_edits_their_own_settings(cx: &mut TestAppConte
     assert!(playlist.items.iter().all(|item| !crate::cue::has_overrides(item)));
 }
 
+/// Each item opens its waveform, also in show mode; one whose file is missing cannot.
+#[gpui_kit::test]
+fn a_playlist_item_opens_its_waveform(cx: &mut TestAppContext) {
+    let items =
+        serde_json::json!([{ "file": "a.wav", "parts": [{ "from": 0, "to": 1 }] }, { "file": "b.wav" }]);
+    let list = cue_of("1", serde_json::json!({ "type": "playlist", "items": items }));
+    let id = list.id;
+    let info = CueInfo { missing_items: vec![false, true], ..CueInfo::default() };
+    let (window, store, _rx) = harness(
+        vec![list],
+        |view| {
+            view.cue_info = HashMap::from([(id, info)]);
+            view.settings.show_mode = true;
+        },
+        cx,
+    );
+    select(&store, &[id], cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(None));
+    let _subscription = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&store, move |_, event: &crate::store::StoreEvent, _| {
+            if let crate::store::StoreEvent::OpenDialog(crate::dialogs::DialogKind::ItemWaveform(cue, item)) =
+                event
+            {
+                opened.set(Some((*cue, *item)));
+            }
+        })
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let first = window.find(("item-waveform", 0usize));
+        assert_eq!(first.label(), Some(t!("playlist.item_waveform", number = 1).as_str()));
+        assert_ne!(first.disabled(), Some(true), "to listen in show mode");
+        assert_eq!(window.find(("item-waveform", 1usize)).disabled(), Some(true), "its file is missing");
+        window.click(("item-waveform", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(opened.get(), Some((id, 0)));
+}
+
 /// One cue that ducks the others: its fade, scope and reduction.
 #[gpui_kit::test]
 fn a_cue_of_its_own_on_start_shows_its_settings(cx: &mut TestAppContext) {

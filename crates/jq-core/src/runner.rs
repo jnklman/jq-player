@@ -1317,7 +1317,7 @@ impl Runner {
                 Some(CueKind::Sound(s)) => (s.volume_db, s.normalize_db.unwrap_or(0.0) + a.part_db, s.pan),
                 Some(CueKind::Playlist(p)) => {
                     let (offset_db, pan) = item_offset_pan(p, item_file(a));
-                    (p.volume_db, offset_db, pan)
+                    (p.volume_db, offset_db + a.part_db, pan)
                 }
                 _ => continue,
             };
@@ -1485,8 +1485,8 @@ impl Runner {
                     return false;
                 }
                 step_file(order, 0, p.items.len())
-                    .and_then(|file| p.items.get(file))
-                    .is_none_or(|item| ready(&item.file, item.overrides.start, None))
+                    .and_then(|file| p.item(file))
+                    .is_none_or(|item| ready(&item.file, item.start, Some(&item)))
             }
             Some(CueKind::Group(g)) => g.cues.iter().all(|c| self.is_armed(c.id)),
             _ => true,
@@ -1504,10 +1504,15 @@ impl Runner {
         parts::file_places(s, start, frames, self.engine.config().sample_rate as f64)
     }
 
-    /// Like [`Runner::sound_places`] for cue `id` (another kind of cue reads its file at `start`).
-    fn cue_places(&self, id: CueId, path: &Path, start: usize) -> Vec<usize> {
+    /// Like [`Runner::sound_places`] for file `index` of cue `id` (a playlist's item; another kind of cue reads its
+    /// file at `start`).
+    fn cue_places(&self, id: CueId, index: usize, path: &Path, start: usize) -> Vec<usize> {
         match self.show.cue(id).map(|c| &c.kind) {
             Some(CueKind::Sound(s)) => self.sound_places(s, path, start),
+            Some(CueKind::Playlist(p)) => match p.item(index % p.items.len().max(1)) {
+                Some(item) => self.sound_places(&item, path, start),
+                None => vec![start],
+            },
             _ => vec![start],
         }
     }
@@ -4934,9 +4939,9 @@ impl Runner {
             let hit = self.hit(*id, &c.targets);
             for a in self.active.iter().filter(|a| hit.hits(a.cue, &a.output)) {
                 if let Some(Some(target)) = position_target(&self.show, a, c.to, rate)
-                    && let Some((path, _)) = self.file_of(a.cue, 0)
+                    && let Some((path, _)) = self.file_of(a.cue, item_file(a))
                 {
-                    let places = self.cue_places(a.cue, &path, target);
+                    let places = self.cue_places(a.cue, item_file(a), &path, target);
                     wanted.extend(places.into_iter().map(|place| (path.clone(), place)));
                 }
             }
@@ -5005,16 +5010,14 @@ impl Runner {
         let files = cue.media_files();
         let path =
             files.get(index % files.len().max(1)).map(|f| jq_show::paths::resolve(&self.media_dir, f))?;
-        let places =
-            match &cue.kind {
-                CueKind::Sound(s) => self.sound_places(s, &path, self.frame_at(s.start)),
-                CueKind::Playlist(p) => {
-                    vec![self.frame_at(
-                        p.items.get(index % p.items.len().max(1)).map_or(0.0, |i| i.overrides.start),
-                    )]
-                }
-                _ => vec![0],
-            };
+        let places = match &cue.kind {
+            CueKind::Sound(s) => self.sound_places(s, &path, self.frame_at(s.start)),
+            CueKind::Playlist(p) => match p.item(index % p.items.len().max(1)) {
+                Some(item) => self.sound_places(&item, &path, self.frame_at(item.start)),
+                None => vec![0],
+            },
+            _ => vec![0],
+        };
         Some((path, places))
     }
 

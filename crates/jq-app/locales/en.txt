@@ -952,6 +952,7 @@ inspector.own_mark = Applies to this cue only, not to the linked ones
 playlist.items_in_order = Items in playing order
 playlist.items_shuffled = Items (random order)
 playlist.file_missing = File missing in the media folder: {file}
+playlist.item_waveform = Waveform of item {number}
 playlist.replace_item = Replace item {number}
 playlist.item_up = Move item {number} up
 playlist.item_down = Move item {number} down

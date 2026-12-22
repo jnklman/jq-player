@@ -69,6 +69,8 @@ pub enum DialogKind {
     Group(CueId),
     /// The waveform of a sound cue, where it can show the cue.
     Waveform(CueId),
+    /// The waveform of a playlist's item (by its place), where it can show the item.
+    ItemWaveform(CueId, usize),
     /// The library dialog, to add a cue at this place.
     Library(crate::commands::Place),
     /// The library file in [`Store::library_import`], to install; also without a show.
@@ -260,7 +262,13 @@ pub fn open(
             if !waveform::can_open(store.read(cx), cue) {
                 return;
             }
-            open_once(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, cx));
+            open_once(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, None, cx));
+        }
+        DialogKind::ItemWaveform(cue, item) => {
+            if !waveform::can_open_item(store.read(cx), cue, item) {
+                return;
+            }
+            open_once(host, window, cx, |_, cx| WaveformDialog::new(own, weak, cue, Some(item), cx));
         }
     }
 }

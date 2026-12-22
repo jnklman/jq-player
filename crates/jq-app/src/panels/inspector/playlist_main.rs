@@ -1,5 +1,5 @@
 //! The first tab of playlist cues: the items, the gap, repeat and shuffle, the fades. With several playlists all but
-//! the items.
+//! the items. Each item opens its waveform, where the parts of its file it plays are arranged.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, TestSupportExt, Window, div, px, rgb};
@@ -11,12 +11,13 @@ use super::item_overrides::item_overrides;
 use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_row, select_row, small_button, switch_row};
 use crate::assets::Icon;
 use crate::commands::{add_to_playlist, replace_playlist_file};
+use crate::dialogs::DialogKind;
 use crate::i18n::t;
 use crate::model::CueInfo;
 use crate::options::shuffle_choices;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
-use crate::widgets::{Side, Tip, TipExt, ghost, icon};
+use crate::widgets::{Side, Tip, TipExt, ghost, ghost_with, icon};
 
 fn playlist(cue: &jq_show::Cue) -> Option<&PlaylistCue> {
     match &cue.kind {
@@ -109,7 +110,8 @@ pub fn playlist_main(
 }
 
 /// The items in playing order (or "random order"), with their count: per item its number (a warning while its file
-/// is missing), its file's name, its own settings, replace, up, down and remove; then "+ Item".
+/// is missing), its file's name, its waveform (in the primary colour while it plays parts of its file; also in show
+/// mode, to listen), its own settings, replace, up, down and remove; then "+ Item".
 fn items_group(
     id: jq_show::CueId,
     list: &PlaylistCue,
@@ -174,6 +176,26 @@ fn items_group(
                         .child(name)
                         .with_tip(Tip::new(tip).side(Side::Right)),
                 );
+            let waveform = {
+                let store = store.clone();
+                let tint = if item.parts.is_empty() { color::MUTED_FOREGROUND } else { color::PRIMARY };
+                let tip = match item.parts.len() {
+                    0 => t!("cuemenu.edit_waveform"),
+                    count => {
+                        format!("{} · {}", t!("sound_tab.parts", count = count), t!("cuemenu.edit_waveform"))
+                    }
+                };
+                ghost_with(ElementId::NamedInteger("item-waveform".into(), i as u64), !missing, tint)
+                    .size(space(7.0))
+                    .flex_none()
+                    .rounded(radius::MD)
+                    .accessibility_label(t!("playlist.item_waveform", number = number))
+                    .child(div().flex().child(icon(Icon::Waveform, px(19.2))))
+                    .with_tip(Tip::new(tip))
+                    .on_click(move |_, _, cx| {
+                        store.update(cx, |store, cx| store.open_dialog(DialogKind::ItemWaveform(id, i), cx))
+                    })
+            };
             let replace = {
                 let store = store.clone();
                 icon_button("item-replace", i, Icon::Swap, t!("playlist.replace_item", number = number), true)
@@ -237,6 +259,7 @@ fn items_group(
                         .child(mark),
                 )
                 .child(file)
+                .child(waveform)
                 .child(item_overrides(id, list, i, &timing, &rows.setter, store, rows.locked))
                 .child(replace)
                 .child(up)

@@ -260,7 +260,7 @@ pub struct Scene<'a> {
     pub active: &'a dyn Fn() -> Vec<CueId>,
     /// Whether a cue runs, or something inside it.
     pub runs: &'a dyn Fn(CueId) -> bool,
-    /// The length of a sound cue's file, where it is known.
+    /// The lengths of a cue's files, where they are known.
     pub lengths: Lengths<'a>,
     /// Edit mode.
     pub edit: bool,
@@ -580,7 +580,7 @@ impl Command {
         if matches!(act, Act::Copy | Act::Cut | Act::Duplicate | Act::Replace(_) | Act::Group) {
             plan.cues = show.outermost(std::mem::take(&mut plan.cues));
         }
-        let edit = match of_items(act, typed, &mut plan, show)? {
+        let edit = match of_items(act, typed, &mut plan, scene)? {
             Some(edit) => edit,
             None => edit(act, typed, &plan.cues, scene)?,
         };
@@ -674,7 +674,8 @@ fn played(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Opt
 }
 
 /// What `act` does to the items of the playlist that is the one cue of `plan`; `None`: it is not about items.
-fn of_items(act: Act, typed: &Typed, plan: &mut Plan, show: &Show) -> Result<Option<Edit>, Problem> {
+fn of_items(act: Act, typed: &Typed, plan: &mut Plan, scene: &Scene) -> Result<Option<Edit>, Problem> {
+    let show = scene.show;
     let cue = plan.cues.first().and_then(|id| show.cue(*id));
     let Some((cue, CueKind::Playlist(playlist))) = cue.map(|cue| (cue, &cue.kind)) else { return Ok(None) };
     let count = playlist.items.len();
@@ -697,7 +698,8 @@ fn of_items(act: Act, typed: &Typed, plan: &mut Plan, show: &Show) -> Result<Opt
         playlist.items.iter().cloned().enumerate().partition(|(at, _)| items.contains(at));
     Ok(Some(match act {
         Act::SetItems => {
-            let (changes, after) = setting::settle_items(&typed.settings, playlist, items)?;
+            let length = |at: usize| (scene.lengths)(cue.id, at);
+            let (changes, after) = setting::settle_items(&typed.settings, playlist, items, &length)?;
             plan.changes = changes;
             edited(after)
         }

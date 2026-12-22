@@ -24,6 +24,9 @@ different in the app, not how the code changed). The Release workflow turns
 - The inspector shows how many parts a cue plays and the range of their levels; its waveform shows the arranged sound.
 - `set parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` on the command line sets the parts of a sound cue, `set parts
   none` plays the file as it is again.
+- Playlist items have a waveform too: the waveform button in an item's row in the inspector opens the waveform dialog
+  on it, to set its start, end and fades by ear and arrange the parts of its file it plays, as for a sound cue
+  (`cue 8 item 3 set parts …` on the command line).
 
 ### Fixed
 

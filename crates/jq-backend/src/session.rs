@@ -566,6 +566,8 @@ pub struct CueInfo {
     pub item_timing: Vec<Vec<TimingIssue>>,
     /// Per playlist item, in order: the length of its file in seconds, once read.
     pub item_durations: Vec<Option<f64>>,
+    /// Per playlist item, in order: as `file_version`, for its file.
+    pub item_versions: Vec<u32>,
     /// The file's length is still being read; `file_duration` and
     /// `duration` follow.
     pub probing: bool,
@@ -2368,7 +2370,7 @@ impl Session {
             selected,
             active: &|| runner.running_roots(),
             runs: &|cue| runner.runs(cue),
-            lengths: &|cue| self.file_length(runner.show(), cue),
+            lengths: &|cue, index| self.file_length(runner.show(), cue, index),
             edit: !self.settings.show_mode,
             undo: self.editor.can_undo(),
             redo: self.editor.can_redo(),
@@ -2479,9 +2481,14 @@ impl Session {
     }
 
     /// The length of the file of sound cue `id` of `show`, seconds, where it is known.
-    fn file_length(&self, show: &Show, id: CueId) -> Option<f64> {
-        let Some(CueKind::Sound(sound)) = show.cue(id).map(|cue| &cue.kind) else { return None };
-        self.media.get(&sound.file)?.duration
+    /// The length of file `index` of cue `id` (a sound cue's, a playlist's items), where it is known.
+    fn file_length(&self, show: &Show, id: CueId, index: usize) -> Option<f64> {
+        let file = match &show.cue(id)?.kind {
+            CueKind::Sound(sound) if index == 0 => &sound.file,
+            CueKind::Playlist(playlist) => &playlist.items.get(index)?.file,
+            _ => return None,
+        };
+        self.media.get(file)?.duration
     }
 
     /// The edit that makes `settings` on `cues`, with only those it changes. Flags have one of their own, which show mode
@@ -2489,7 +2496,8 @@ impl Session {
     fn set_op(&self, settings: &[command::Setting], cues: &[CueId], notices: &mut Vec<Notice>) -> EditOp {
         let show = self.editor.show();
         let on = command::Setting { field: Field::Normalized, to: command::Given::Word("on") };
-        let mut changed = command::changed(settings, cues, show, &|cue| self.file_length(show, cue));
+        let mut changed =
+            command::changed(settings, cues, show, &|cue, index| self.file_length(show, cue, index));
         if settings.contains(&on) {
             // The offsets come from what was measured of the files.
             let mut after = show.clone();
@@ -3326,12 +3334,13 @@ impl Session {
         if let CueKind::Playlist(p) = &cue.kind {
             let limits = self.editor.show().level_limits;
             let items: Vec<SoundCue> = (0..p.items.len()).filter_map(|i| p.item(i)).collect();
-            // All items, each from its start to its end at its rate, plus
-            // the gaps between them (real time); endless when repeating.
+            // All items, each from its start to its end (in its cue time) at
+            // its rate, plus the gaps between them (real time); endless when
+            // repeating.
             let total = items
                 .iter()
                 .map(|item| {
-                    let d = self.media.get(&item.file).and_then(|m| m.duration)?;
+                    let d = item.cue_length(self.media.get(&item.file).and_then(|m| m.duration)?);
                     Some(
                         (item.end.unwrap_or(d).min(d) - item.start.max(0.0)).max(0.0)
                             / item.speed.factors().0,
@@ -3341,6 +3350,8 @@ impl Session {
             let item_timing = items.iter().map(|item| self.timing(item)).collect();
             let item_durations =
                 items.iter().map(|item| self.media.get(&item.file).and_then(|m| m.duration)).collect();
+            let item_versions =
+                items.iter().map(|item| self.media.get(&item.file).map_or(0, |m| m.version)).collect();
             let gaps = p.gap.max(0.0) * p.items.len().saturating_sub(1) as f64;
             let duration = total.filter(|_| !p.repeat).map(|t| t + gaps);
             let missing_items = items
@@ -3358,12 +3369,14 @@ impl Session {
                 missing_items,
                 item_timing,
                 item_durations,
+                item_versions,
                 case_mismatch,
                 probing: items.iter().any(|item| probing(&item.file)),
                 importing: items.iter().any(|item| importing(&item.file)),
-                level_capped: items
-                    .iter()
-                    .any(|item| limits.caps(item.volume_db, item.normalize_db.unwrap_or(0.0))),
+                // An item's loudest part plays that much above its level.
+                level_capped: items.iter().any(|item| {
+                    limits.caps(item.volume_db, item.normalize_db.unwrap_or(0.0) + item.loudest_part_db())
+                }),
                 level_silenced: limits.silences(p.volume_db),
                 loudness: items.iter().map(|item| self.file_loudness(&item.file)).collect(),
                 measuring: items.iter().any(|item| self.media.get(&item.file).is_some_and(|m| m.measuring)),
@@ -5377,6 +5390,40 @@ mod tests {
         session.editor.change(|show| {
             if let CueKind::Sound(s) = &mut show.cues[0].kind {
                 s.parts[0] = s.parts[0].gain(12.0);
+            }
+        });
+        assert!(info(&session).level_capped);
+        drop(session);
+        writer.flush_all();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The same for a playlist's items: each lasts as long as its parts from its start, its file keeps its length and
+    /// version, and its loudest part counts into the show's maximum.
+    #[test]
+    fn a_playlist_item_with_parts_lasts_as_long_as_they_do() {
+        let dir = tempdir("item-parts-length");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let mut list = PlaylistCue::new(vec!["a.wav".into(), "b.wav".into()]);
+        list.items[0].parts = vec![jq_show::Part::file(2.0, 4.0).times(2), jq_show::Part::silence(1.0)];
+        list.items[0].overrides.start = 1.0;
+        list.gap = 0.5;
+        let cue = Cue::new(CueKind::Playlist(list));
+        let id = cue.id;
+        session.editor.change(|show| show.cues = vec![cue]);
+        let file =
+            |duration, version| MediaFile { duration: Some(duration), version, ..MediaFile::new(false) };
+        session.media.insert("a.wav".into(), file(30.0, 3));
+        session.media.insert("b.wav".into(), file(2.0, 1));
+        let info = |session: &Session| session.cue_info(session.editor.show().cue(id).unwrap()).unwrap();
+        let i = info(&session);
+        assert_eq!(i.duration, Some(4.0 + 0.5 + 2.0), "5 s of parts from 1 s on, the gap, the second file");
+        assert_eq!((i.item_durations, i.item_versions), (vec![Some(30.0), Some(2.0)], vec![3, 1]));
+        assert!(i.item_timing.iter().all(Vec::is_empty) && !i.level_capped);
+        session.editor.change(|show| {
+            if let CueKind::Playlist(p) = &mut show.cues[0].kind {
+                p.items[0].parts[0] = p.items[0].parts[0].gain(12.0);
             }
         });
         assert!(info(&session).level_capped);

@@ -1,4 +1,4 @@
-//! Positions of a sound cue on its waveform, shared by the inspector's small waveform and the waveform dialog: what
+//! Positions of a sound cue (or a playlist item) on its waveform, shared by the inspector's small waveform and the waveform dialog: what
 //! dragging a handle or double-clicking does, the fade envelope, the loudest peak under a stretch of time, the ruler,
 //! trimming silence. The peaks themselves come from [`peaks`]; the inspector's waveform is [`view`], the waveform
 //! dialog's zoomable one [`timeline`] (the dialog: `crate::dialogs::waveform`).
@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
 };
-use jq_show::{FadeCurve, Part, SoundCue, Vamp};
+use jq_show::{FadeCurve, Part, PlaylistCue, SoundCue, Vamp};
 
 use crate::theme::space;
 use crate::widgets::{Tip, TipExt};
@@ -61,6 +61,22 @@ impl Times {
         sound.fade_out = self.fade_out;
         sound.end_fade = self.end_fade;
         sound.curve = self.curve;
+    }
+
+    /// Writes them into item `index` of `playlist`, as edited from `initial`: its parts, start and end; a fade
+    /// changed becomes the item's own, one left as it was stays the playlist's if it was. An item has no vamps, marks,
+    /// end fade or curve of its own: those are left out.
+    pub fn apply_to_item(&self, initial: &Times, playlist: &mut PlaylistCue, index: usize) {
+        let Some(mut sound) = playlist.item(index) else { return };
+        self.apply_to(&mut sound);
+        playlist.set_item_parts(index, &sound);
+        let own = &mut playlist.items[index].overrides;
+        if self.fade_in != initial.fade_in {
+            own.fade_in = Some(self.fade_in);
+        }
+        if self.fade_out != initial.fade_out {
+            own.fade_out = Some(self.fade_out);
+        }
     }
 
     /// Start, end, vamps and marks are the same.
@@ -389,6 +405,27 @@ mod tests {
             end_fade: false,
             curve: FadeCurve::Linear,
         }
+    }
+
+    /// An item takes its parts, start and end, and as its own only the fades that changed.
+    #[test]
+    fn an_item_takes_what_it_has() {
+        let mut list = PlaylistCue { fade_in: 1.0, fade_out: 3.0, ..PlaylistCue::new(vec!["a.wav".into()]) };
+        let initial = Times::of(&list.item(0).unwrap());
+        let mut edited =
+            Times { parts: vec![Part::file(2.0, 8.0)], start: 1.5, end: Some(5.0), ..initial.clone() };
+        edited.fade_out = 0.5;
+        edited.apply_to_item(&initial, &mut list, 0);
+        let item = &list.items[0];
+        assert_eq!(item.parts, [Part::file(2.0, 8.0)]);
+        assert_eq!((item.overrides.start, item.overrides.end), (1.5, Some(5.0)));
+        assert_eq!(
+            (item.overrides.fade_in, item.overrides.fade_out),
+            (None, Some(0.5)),
+            "the playlist's fade-in"
+        );
+        edited.apply_to_item(&initial, &mut list, 7);
+        assert_eq!(list.items.len(), 1, "no item there");
     }
 
     #[test]

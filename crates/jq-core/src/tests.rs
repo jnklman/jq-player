@@ -7320,3 +7320,71 @@ fn a_short_first_part_holds_the_next_ones_start_loaded() {
     }
     assert!(rig.runner.is_armed(id));
 }
+
+/// `list` (a playlist) with `parts` for item `index`.
+fn with_item_parts(mut list: Cue, index: usize, parts: Vec<Part>) -> Cue {
+    if let CueKind::Playlist(p) = &mut list.kind {
+        p.items[index].parts = parts;
+    }
+    list
+}
+
+#[test]
+fn a_playlist_item_with_parts_plays_its_arrangement() {
+    // The 1.3 s arrangement of a 2 s file, from 0.2 s of it on: 1.1 s, then the next item.
+    let list = with_item_parts(playlist("1", &["len2000.wav", "len500.wav"], 0.0, false), 0, arrangement());
+    let list = with_overrides(list, 0, ItemOverrides { start: 0.2, ..Default::default() });
+    let id = list.id;
+    let mut rig = Rig::new(vec![list]);
+    rig.wait_armed(id);
+    rig.act(Action::Go);
+    rig.run(50);
+    assert_eq!(item(&rig), Some((0, 2)));
+    let left = remaining(&rig).unwrap();
+    assert!((left - 1.05).abs() < 0.03, "the arrangement's length from its start: {left}");
+    rig.run(1000);
+    assert_eq!(item(&rig), Some((0, 2)));
+    rig.run(100);
+    assert_eq!(item(&rig), Some((1, 2)), "the next item after the arrangement's end");
+}
+
+#[test]
+fn a_playlist_item_keeps_its_loudest_part_through_live_edits() {
+    let parts = vec![Part::file(0.0, 1.0).gain(6.0), Part::file(1.0, 2.0).gain(-6.0)];
+    let mut list = with_item_parts(playlist("1", &["len2000.wav"], 0.0, false), 0, parts);
+    if let CueKind::Playlist(p) = &mut list.kind {
+        p.volume_db = -12.0;
+    }
+    let mut rig = Rig::new(vec![list]);
+    rig.act(Action::Go);
+    rig.run(50);
+    assert!((level_db(&rig) + 6.0).abs() < 0.01, "with its loudest part: {}", level_db(&rig));
+    edit_playlist(&mut rig, "1", |p| p.volume_db = -10.0);
+    rig.run(50);
+    assert!((level_db(&rig) + 4.0).abs() < 0.01, "an edit keeps it: {}", level_db(&rig));
+}
+
+/// As a sound cue's: a short first part of a playlist's first item holds the next part's start loaded, and the
+/// playlist is armed only once both are.
+#[test]
+fn a_playlist_items_short_first_part_holds_the_next_ones_start_loaded() {
+    let parts = vec![Part::file(1.0, 1.5), Part::file(70.0, 80.0)];
+    let list = with_item_parts(playlist("1", &["stream.wav"], 0.0, false), 0, parts);
+    let id = list.id;
+    let mut rig = Rig::new(vec![list]);
+    let hinted = |rig: &Rig| {
+        rig.loader.streams.lock().unwrap().iter().any(|d| sorted(d.hints()) == [1000, 70_000 - 5])
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !hinted(&rig) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+        rig.run(10);
+    }
+    assert!(hinted(&rig), "both starts held");
+    assert!(!rig.runner.is_armed(id), "the second part's start is not loaded");
+    let streams = rig.loader.streams.lock().unwrap().clone();
+    for data in &streams {
+        data.store(1, vec![0.5; jq_engine::stream::CHUNK_FRAMES * 2]);
+    }
+    assert!(rig.runner.is_armed(id));
+}

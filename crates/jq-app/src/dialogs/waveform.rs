@@ -1,13 +1,16 @@
-//! The big, zoomable waveform of one sound cue, with its time fields, for setting start, end, fades, vamps and marks by
-//! ear, and for arranging the parts of its file it plays: the preview plays the draft from any position. Edits stay in
-//! the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo and redo step through
-//! the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win: `crate::keys`), I, O
-//! and M set the start, the end and a mark where it plays or the cursor is; S splits the part there, Delete, Ctrl+D and
-//! Alt+Left/Right remove, copy and move the selected part. The selected part's level and the fade into it are set in
-//! fields (or on the waveform), and a line under them says how it joins the part before. Before "Done" notes say which
-//! position cues now land elsewhere in the cue and which fades shifted by hand lie inside a vamp. A cue deleted
-//! meanwhile closes it; closing it stops the cue's preview. In show mode nothing can be changed, but the cue can be
-//! played.
+//! The big, zoomable waveform of one sound cue or playlist item, with its time fields, for setting start, end, fades,
+//! vamps and marks by ear, and for arranging the parts of its file it plays: the preview plays the draft from any
+//! position. Edits stay in the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo
+//! and redo step through the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win:
+//! `crate::keys`), I, O and M set the start, the end and a mark where it plays or the cursor is; S splits the part
+//! there, Delete, Ctrl+D and Alt+Left/Right remove, copy and move the selected part. The selected part's level and the
+//! fade into it are set in fields (or on the waveform), and a line under them says how it joins the part before. Before
+//! "Done" notes say which position cues now land elsewhere in the cue and which fades shifted by hand lie inside a vamp.
+//! A cue deleted meanwhile closes it; closing it stops the cue's preview. In show mode nothing can be changed, but the
+//! cue can be played.
+//!
+//! A playlist item has no vamps, marks, end fade or curve of its own, so it shows none; a fade changed here becomes the
+//! item's own. The dialog closes when another item comes to its place.
 
 use std::rc::Rc;
 
@@ -57,6 +60,8 @@ pub struct WaveformDialog {
     store: Entity<Store>,
     host: WeakEntity<DialogHost>,
     cue: CueId,
+    /// The playlist's item it shows, by its place, with its file when the dialog opened; `None` for a sound cue.
+    item: Option<(usize, String)>,
     /// The cue's values when the dialog opened, and the edited ones.
     initial: Times,
     draft: Times,
@@ -74,9 +79,12 @@ pub struct WaveformDialog {
 
 impl EventEmitter<DismissEvent> for WaveformDialog {}
 
-fn sound(cue: &Cue) -> Option<&SoundCue> {
-    match &cue.kind {
-        CueKind::Sound(sound) => Some(sound),
+/// What the dialog shows of `cue`: the sound cue, or its playlist's item at place `item` as a sound cue (with the
+/// playlist's settings and its own).
+fn subject(cue: &Cue, item: Option<usize>) -> Option<SoundCue> {
+    match (&cue.kind, item) {
+        (CueKind::Sound(sound), None) => Some(sound.clone()),
+        (CueKind::Playlist(playlist), Some(index)) => playlist.item(index),
         _ => None,
     }
 }
@@ -111,38 +119,50 @@ pub fn can_open(store: &Store, cue: CueId) -> bool {
     let Some(cue) = show.cue(cue) else {
         return false;
     };
-    if sound(cue).is_none() || cue.is_placeholder() {
+    if subject(cue, None).is_none() || cue.is_placeholder() {
         return false;
     }
     show.view.cue_info.get(&cue.id).is_none_or(|info| !info.missing && !info.importing)
 }
 
+/// Whether the waveform dialog can show item `item` (by its place) of playlist `cue`: one whose file is there.
+pub fn can_open_item(store: &Store, cue: CueId, item: usize) -> bool {
+    let Some(show) = store.show.as_ref() else {
+        return false;
+    };
+    let Some(sound) = show.cue(cue).and_then(|cue| subject(cue, Some(item))) else {
+        return false;
+    };
+    let importing = store.state.imports.iter().any(|import| import.file == sound.file);
+    let missing = show.view.cue_info.get(&cue).and_then(|info| info.missing_items.get(item).copied());
+    !sound.is_placeholder() && !importing && missing != Some(true)
+}
+
 impl WaveformDialog {
+    /// The dialog on sound cue `cue`, or on its item at place `item` if it is a playlist.
     pub fn new(
         store: Entity<Store>,
         host: WeakEntity<DialogHost>,
         cue: CueId,
+        item: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial = store
-            .read(cx)
-            .show
-            .as_ref()
-            .and_then(|show| show.cue(cue))
-            .and_then(sound)
-            .map(Times::of)
-            .unwrap_or_else(|| Times::of(&SoundCue::placeholder()));
+        let shown =
+            store.read(cx).show.as_ref().and_then(|show| show.cue(cue)).and_then(|cue| subject(cue, item));
+        let item =
+            item.map(|index| (index, shown.as_ref().map(|sound| sound.file.clone()).unwrap_or_default()));
+        let initial = Times::of(&shown.unwrap_or_else(SoundCue::placeholder));
         let timeline = cx.new(Timeline::new);
         let subscriptions = vec![
-            // A cue deleted meanwhile (undo, another edit) closes the dialog.
+            // A cue deleted meanwhile (undo, another edit) closes the dialog, and so does another item at its place.
             cx.observe(&store, move |this, store, cx| {
-                let gone = store
-                    .read(cx)
-                    .show
-                    .as_ref()
-                    .and_then(|show| show.cue(this.cue))
-                    .and_then(sound)
-                    .is_none();
+                let gone = store.read(cx).show.as_ref().and_then(|show| show.cue(this.cue)).is_none_or(
+                    |cue| match (subject(cue, this.index()), &this.item) {
+                        (None, _) => true,
+                        (Some(sound), Some((_, file))) => sound.file != *file,
+                        (Some(_), None) => false,
+                    },
+                );
                 if gone {
                     cx.emit(DismissEvent);
                 }
@@ -169,6 +189,7 @@ impl WaveformDialog {
             store,
             host,
             cue,
+            item,
             draft: initial.clone(),
             initial,
             history: DraftHistory::default(),
@@ -185,6 +206,16 @@ impl WaveformDialog {
 
     fn locked(&self, cx: &App) -> bool {
         self.store.read(cx).locked()
+    }
+
+    /// The place of the playlist item it shows; `None` for a sound cue.
+    fn index(&self) -> Option<usize> {
+        self.item.as_ref().map(|(index, _)| *index)
+    }
+
+    /// What it shows as the show has it now: the sound cue, or the item as a sound cue.
+    fn current(&self, cx: &App) -> Option<SoundCue> {
+        subject(self.store.read(cx).show.as_ref()?.cue(self.cue)?, self.index())
     }
 
     fn draft_state(&self, cx: &App) -> Draft {
@@ -367,15 +398,17 @@ impl WaveformDialog {
         let file = self.file_secs(cx);
         let store = self.store.read(cx);
         let Some(show) = store.show.as_ref() else { return Vec::new() };
-        let Some(before) = show.cue(self.cue).and_then(sound) else { return Vec::new() };
+        let Some(before) = self.current(cx) else { return Vec::new() };
         let mut after = before.clone();
         self.draft.apply_to(&mut after);
         let mut notes = Vec::new();
-        if file > 0.0 && (before.parts != after.parts || before.marks != after.marks) {
+        // Position cues move a playlist within whichever item plays.
+        let sound = self.item.is_none();
+        if sound && file > 0.0 && (before.parts != after.parts || before.marks != after.marks) {
             // Where the material went, matched through the file.
             let remap = before.clone().set_parts(after.parts.clone(), file);
             let remap = if before.parts == after.parts { Remap::identity() } else { remap };
-            let moved = moved_position_cues(&show.view.show, self.cue, before, &after, &remap);
+            let moved = moved_position_cues(&show.view.show, self.cue, &before, &after, &remap);
             if !moved.is_empty() {
                 let names: Vec<String> = moved.iter().filter_map(|id| show.cue(*id)).map(cue_label).collect();
                 notes.push(t!("wave.moved_positions", cues = names.join(", "), count = names.len()));
@@ -426,9 +459,9 @@ impl WaveformDialog {
         }
     }
 
-    /// The cue as the draft has it, which the preview plays.
+    /// The cue (or item) as the draft has it, which the preview plays.
     fn draft_sound(&self, cx: &App) -> Option<SoundCue> {
-        let mut sound = self.store.read(cx).show.as_ref()?.cue(self.cue).and_then(sound)?.clone();
+        let mut sound = self.current(cx)?;
         self.draft.apply_to(&mut sound);
         Some(sound)
     }
@@ -475,13 +508,10 @@ impl WaveformDialog {
         if within.is_none() && !self.draft.parts.is_empty() {
             return;
         }
-        let store = self.store.read(cx);
-        let (Some(show), Some(file)) =
-            (store.show.as_ref(), store.show.as_ref().and_then(|show| show.cue(self.cue)).and_then(sound))
-        else {
+        let (Some(show), Some(file)) = (self.store.read(cx).show.as_ref(), self.current(cx)) else {
             return;
         };
-        let (media_dir, file) = (show.view.media_dir.clone(), file.file.clone());
+        let (media_dir, file) = (show.view.media_dir.clone(), file.file);
         let cache = Peaks::cache(cx);
         self.trimming = true;
         cx.notify();
@@ -561,8 +591,12 @@ impl WaveformDialog {
         else {
             return;
         };
-        if let CueKind::Sound(sound) = &mut cue.kind {
-            self.draft.apply_to(sound);
+        match (&mut cue.kind, self.index()) {
+            (CueKind::Sound(sound), None) => self.draft.apply_to(sound),
+            (CueKind::Playlist(playlist), Some(index)) => {
+                self.draft.apply_to_item(&self.initial, playlist, index)
+            }
+            _ => return,
         }
         self.saving = true;
         let op = EditOp::UpdateCue { cue: Box::new(cue) };
@@ -879,15 +913,20 @@ impl WaveformDialog {
                     .child(outline_content().child(icon(Icon::Scissors, px(14.0))).child(label)),
             )
         };
-        let split_marks = action(
-            "wf-split-marks",
-            Tip::new(t!("wave.split_marks_tip")),
-            t!("wave.split_marks"),
-            Some(Icon::ArrowsSplit),
-            can && !self.draft.marks.is_empty(),
-            Self::split_at_marks,
-        );
-        let mut row = div().flex().flex_wrap().items_center().gap(space(1.5)).child(split).child(split_marks);
+        // A playlist item has no marks and no vamps.
+        let sound = self.item.is_none();
+        let split_marks = sound.then(|| {
+            action(
+                "wf-split-marks",
+                Tip::new(t!("wave.split_marks_tip")),
+                t!("wave.split_marks"),
+                Some(Icon::ArrowsSplit),
+                can && !self.draft.marks.is_empty(),
+                Self::split_at_marks,
+            )
+        });
+        let mut row =
+            div().flex().flex_wrap().items_center().gap(space(1.5)).child(split).children(split_marks);
         if has_parts {
             let on = can && selected.is_some();
             let count = parts.len();
@@ -934,14 +973,16 @@ impl WaveformDialog {
                     on && !first_or_last(true),
                     |this, cx| this.move_part(true, cx),
                 ))
-                .child(action(
-                    "wf-part-vamp",
-                    Tip::new(t!("wave.vamp_part_tip")),
-                    t!("wave.vamp_part"),
-                    None,
-                    on,
-                    Self::vamp_part,
-                ))
+                .children(sound.then(|| {
+                    action(
+                        "wf-part-vamp",
+                        Tip::new(t!("wave.vamp_part_tip")),
+                        t!("wave.vamp_part"),
+                        None,
+                        on,
+                        Self::vamp_part,
+                    )
+                }))
                 .child(action(
                     "wf-play-join",
                     Tip::new(t!("wave.play_join_tip", secs = JOIN_LEAD)),
@@ -1191,7 +1232,8 @@ impl WaveformDialog {
         (column(label, fade), column(t!("wave.fade_before_ms"), before), status)
     }
 
-    /// The fields: start, end, the fades, the end fade and curve; beside them vamps and marks.
+    /// The fields: start, end, the fades, the end fade and curve; beside them vamps and marks. A playlist item has only
+    /// start, end and the fades (its fade-out is no end fade, so it is not placed on the waveform).
     fn times(
         &self,
         here: Option<f64>,
@@ -1199,7 +1241,7 @@ impl WaveformDialog {
         locked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui_kit::AnyElement {
         let times = self.shown(cx);
         // Start and end lie within the file, once its length is known.
         let length = (duration > 0.0).then_some(duration);
@@ -1314,14 +1356,20 @@ impl WaveformDialog {
             },
         );
         let label = |text_: String| div().child(text_);
-        let left = div()
+        let grid = div()
             .grid()
             .grid_cols(2)
             .content_start()
             .gap(space(3.0))
             .child(field(label(t!("wave.start_s")), row(start_field, start_here)))
             .child(field(label(t!("wave.end_s")), row(end_field, end_here)))
-            .child(field(label(t!("wave.fade_in_s")), row(fade_in_field, fade_in_here)))
+            .child(field(label(t!("wave.fade_in_s")), row(fade_in_field, fade_in_here)));
+        if self.item.is_some() {
+            let fade_out = div().flex().child(div().flex_1().min_w_0().child(fade_out_field));
+            let left = grid.child(field(label(t!("wave.fade_out_s")), fade_out));
+            return div().grid().grid_cols(2).gap(space(6.0)).min_w_0().child(left).into_any_element();
+        }
+        let left = grid
             .child(field(label(t!("wave.fade_out_s")), row(fade_out_field, fade_out_here)))
             .child(div().self_end().pb(space(2.0)).child(end_fade))
             .child(field(label(t!("field.curve")), curve));
@@ -1384,7 +1432,7 @@ impl WaveformDialog {
             .m(-space(1.0))
             .max_h(space(56.0))
             .min_w_0();
-        div().grid().grid_cols(2).gap(space(6.0)).min_w_0().child(left).child(right)
+        div().grid().grid_cols(2).gap(space(6.0)).min_w_0().child(left).child(right).into_any_element()
     }
 
     fn vamp_row(
@@ -1515,7 +1563,11 @@ impl DialogView for WaveformDialog {
             .map(|cue| cue.title.clone())
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| t!("group.untitled"));
-        format!("{} · {title}", t!("wave.title", number = number)).into()
+        let item = self.item.as_ref().map(|(index, file)| {
+            let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
+            format!(" · {}", t!("overrides.item", number = index + 1, file = name))
+        });
+        format!("{} · {title}{}", t!("wave.title", number = number), item.unwrap_or_default()).into()
     }
 
     fn initial_focus(&self, _: &App) -> FocusHandle {
@@ -1564,6 +1616,7 @@ impl DialogView for WaveformDialog {
                     self.toggle_play(cx);
                 }
             }
+            PlayerKey::Mark if self.item.is_some() => {}
             PlayerKey::Start | PlayerKey::End | PlayerKey::Mark => {
                 let Some(at) = here else { return };
                 self.change(
@@ -1598,17 +1651,26 @@ impl Render for WaveformDialog {
         else {
             return div().into_any_element();
         };
-        let Some(sound) = sound(cue) else {
+        let Some(sound) = subject(cue, self.index()) else {
             return div().into_any_element();
         };
         let info = show.view.cue_info.get(&self.cue).cloned().unwrap_or_default();
+        // An item's file is the playlist's file at its place.
+        let (version, file_duration) = match self.index() {
+            Some(index) => (
+                info.item_versions.get(index).copied().unwrap_or_default(),
+                info.item_durations.get(index).copied().flatten(),
+            ),
+            None => (info.file_version, info.file_duration),
+        };
         let shown = Shown {
             media_dir: show.view.media_dir.clone(),
             file: sound.file.clone(),
-            version: info.file_version,
-            file_duration: info.file_duration,
+            version,
+            file_duration,
             times: self.draft.clone(),
             locked,
+            marks: self.item.is_none(),
             playhead: store
                 .state
                 .preview
@@ -1639,7 +1701,7 @@ impl Render for WaveformDialog {
             .flex_wrap()
             .items_center()
             .gap(space(1.0))
-            .child(format!("{} ·", t!("wave.hint_double")))
+            .when(self.item.is_none(), |this| this.child(format!("{} ·", t!("wave.hint_double"))))
             .child(kbd_with(format!("{} +", t!("key.ctrl")), icon(Icon::MouseScroll, px(12.0))))
             .child(format!("{} ·", t!("wave.hint_zoom")))
             .child(kbd(t!("key.space")))
@@ -1776,7 +1838,8 @@ mod tests {
         cx.update(|cx| {
             Peaks::put(std::path::Path::new("media"), "rain.wav", 1, 8000, Load::Ready(Arc::new(peaks)), cx)
         });
-        let window = cx.add_window(|_, cx| WaveformDialog::new(store, WeakEntity::new_invalid(), id, cx));
+        let window =
+            cx.add_window(|_, cx| WaveformDialog::new(store, WeakEntity::new_invalid(), id, None, cx));
         cx.update_window(window.into(), |_, window, cx| {
             // The first frame lays the timeline out, the second places what is on it.
             window.render_frame(cx);
@@ -2417,6 +2480,138 @@ mod tests {
             })
             .unwrap();
         assert_eq!(note, Some(t!("wave.moved_positions", cues = "7", count = 1)));
+    }
+
+    /// The dialog on item 2 of a playlist (a 10 s file, then the 40 s `rain.wav`), its peaks read; the store too.
+    fn item_dialog(
+        cx: &mut TestAppContext,
+    ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId, Entity<Store>) {
+        crate::theme::init_test(cx);
+        let mut list = jq_show::PlaylistCue::new(vec!["intro.wav".into(), "rain.wav".into()]);
+        list.fade_in = 1.0;
+        let mut cue = Cue::new(CueKind::Playlist(list));
+        cue.number = "4".into();
+        let id = cue.id;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut view = View { media_dir: "media".into(), ..View::default() };
+        view.show.cues = vec![cue];
+        view.settings.preview_channel = Some(1);
+        let info = CueInfo {
+            item_durations: vec![Some(10.0), Some(40.0)],
+            item_versions: vec![1, 1],
+            missing_items: vec![false, false],
+            ..CueInfo::default()
+        };
+        view.cue_info.insert(id, info);
+        let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
+        assert!(cx.read(|cx| can_open_item(store.read(cx), id, 1)));
+        assert!(!cx.read(|cx| can_open_item(store.read(cx), id, 2)), "no third item");
+        assert!(!cx.read(|cx| can_open(store.read(cx), id)), "a playlist has no waveform of its own");
+        let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 8000] };
+        cx.update(|cx| {
+            Peaks::put(std::path::Path::new("media"), "rain.wav", 1, 8000, Load::Ready(Arc::new(peaks)), cx)
+        });
+        let own = store.clone();
+        let window =
+            cx.add_window(|_, cx| WaveformDialog::new(own, WeakEntity::new_invalid(), id, Some(1), cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        (window, rx, id, store)
+    }
+
+    /// An item shows only what it has: no vamps, marks, end fade or curve; a double-click and M set no mark. Its parts
+    /// are split as a sound cue's, the preview plays the draft under the playlist, and "Done" writes the item: its
+    /// parts, its start, and as its own the fade changed.
+    #[gpui_kit::test]
+    fn an_items_parts_are_arranged_and_written_to_it(cx: &mut TestAppContext) {
+        let (window, rx, id, _) = item_dialog(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            for gone in
+                ["wf-vamp-add", "wf-end-fade", "wf-curve", "wf-split-marks-button", "wf-fade-out-here"]
+            {
+                assert!(window.try_find(gone).is_none(), "{gone}");
+            }
+            assert!(window.try_find("wf-fade-in-here").is_some());
+            let area = window.find("timeline").bounds();
+            let at = point(x_of(area, 10.0) - area.origin.x, area.size.height / 2.0);
+            window.click_at("timeline", at, cx);
+            window.click_at("timeline", at, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        press(window, PlayerKey::Mark, cx);
+        assert!(draft(window, cx).marks.is_empty(), "no marks");
+        let title = window.read_with(cx, |dialog, cx| dialog.label(cx)).unwrap();
+        assert!(title.ends_with(&t!("overrides.item", number = 2, file = "rain.wav")), "{title}");
+
+        press(window, PlayerKey::Split, cx);
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (10.0, 40.0)]);
+        cx.update_window(window.into(), |_, window, _| {
+            assert!(window.try_find("wf-part-vamp-button").is_none(), "no vamps");
+            assert!(window.try_find("wf-part-remove-button").is_some());
+        })
+        .unwrap();
+        press(window, PlayerKey::Later, cx);
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (10.0, 40.0)], "the second part is the last");
+        cx.update_window(window.into(), |_, window, cx| window.click(("wf-part", 0usize), cx)).unwrap();
+        press(window, PlayerKey::Later, cx);
+        assert_eq!(parts(window, cx), [(10.0, 40.0), (0.0, 10.0)]);
+        type_in(window, &t!("wave.start_s"), "2", cx);
+        type_in(window, &t!("wave.fade_out_s"), "3", cx);
+
+        rx.try_iter().for_each(drop);
+        press(window, PlayerKey::Play, cx);
+        let played: Vec<_> = rx
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::PreviewDraft(cue, sound, _, _) => Some((cue, sound.file, sound.parts.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(played, [(id, "rain.wav".to_owned(), 2)], "the draft of the item, under the playlist");
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        let sent = updates(&rx);
+        let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+        let CueKind::Playlist(list) = &cue.kind else { panic!("the playlist") };
+        let (first, second) = (&list.items[0], &list.items[1]);
+        assert!(first.parts.is_empty() && first.overrides == jq_show::ItemOverrides::default(), "{first:?}");
+        assert_eq!(second.parts, [jq_show::Part::file(10.0, 40.0), jq_show::Part::file(0.0, 10.0)]);
+        assert_eq!(second.overrides.start, 2.0);
+        assert_eq!(
+            (second.overrides.fade_in, second.overrides.fade_out),
+            (None, Some(3.0)),
+            "the fade-in stays the list's"
+        );
+    }
+
+    /// Another item at its place (moved, removed) closes the dialog.
+    #[gpui_kit::test]
+    fn another_item_at_its_place_closes_it(cx: &mut TestAppContext) {
+        let (window, _rx, _, store) = item_dialog(cx);
+        let dismissed = Rc::new(std::cell::Cell::new(false));
+        let seen = dismissed.clone();
+        window
+            .update(cx, |_, _, cx| {
+                cx.subscribe(&cx.entity(), move |_, _, _: &DismissEvent, _| seen.set(true)).detach()
+            })
+            .unwrap();
+        let change = |cx: &mut TestAppContext, f: fn(&mut jq_show::PlaylistCue)| {
+            store.update(cx, |store, cx| {
+                let show = store.show.as_mut().unwrap();
+                if let CueKind::Playlist(list) = &mut show.view.show.cues[0].kind {
+                    f(list);
+                }
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        change(cx, |list| list.gap = 2.0);
+        assert!(!dismissed.get(), "the playlist's settings change nothing");
+        change(cx, |list| list.items.swap(0, 1));
+        assert!(dismissed.get());
     }
 
     /// With parts, trimming acts on the first part's start and the last part's end, where they play the file.

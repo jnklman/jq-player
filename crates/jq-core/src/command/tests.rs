@@ -52,7 +52,7 @@ impl Now {
             selected: &selected,
             active: &|| running.clone(),
             runs: &|id| running.contains(&id),
-            lengths: &|_| Some(FILE_SECS),
+            lengths: &|_, _| Some(FILE_SECS),
             edit: self.edit,
             undo: self.undo,
             redo: false,
@@ -429,7 +429,7 @@ fn the_tables_are_consistent() {
         let Kind::Words(words) = field.kind() else { continue };
         for word in words {
             let is = |cue: &&Cue| {
-                Setting { field, to: Given::Word(word) }.on(cue, &show, &|_| Some(FILE_SECS)).is_some()
+                Setting { field, to: Given::Word(word) }.on(cue, &show, &|_, _| Some(FILE_SECS)).is_some()
             };
             let mut kinds = show.all().into_iter().cloned().collect::<Vec<_>>();
             let exits = jq_show::SecondTrigger::ExitLoop { exit: jq_show::ExitLoop::default() };
@@ -949,7 +949,7 @@ fn done(show: &mut Show, line: &str) -> Result<Plan, Problem> {
     let plan = with_scene().check(show, line)?;
     assert!(plan.edits && plan.incoming.is_empty(), "{line}");
     let cues = match &plan.edit {
-        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show, &|_| Some(FILE_SECS)),
+        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show, &|_, _| Some(FILE_SECS)),
         Some(Edit::Items(cue)) => vec![(**cue).clone()],
         other => panic!("{line}: {other:?}"),
     };
@@ -1158,7 +1158,7 @@ fn properties_are_set_and_read_back() {
     for field in Field::all() {
         for cue in show.all() {
             let Some(to) = now(field, cue, &show) else { continue };
-            if let Some(after) = (Setting { field, to }).on(cue, &show, &|_| Some(FILE_SECS)) {
+            if let Some(after) = (Setting { field, to }).on(cue, &show, &|_, _| Some(FILE_SECS)) {
                 assert!(after == *cue || field == F::Others, "{field:?} of {}", cue.number);
             }
         }
@@ -1259,6 +1259,36 @@ fn parts_are_typed_as_ranges_and_silences() {
     ));
     assert_eq!(wrong("cue list set parts 1 thru 2"), Problem::NoneHas { field: Field::Parts });
     assert_eq!(wrong("cue wait set parts none"), Problem::NoneHas { field: Field::Parts });
+}
+
+/// A playlist item's parts are typed as a sound cue's; its start and end move with their material.
+#[test]
+fn an_items_parts_are_typed_as_a_sound_cues() {
+    use jq_show::Part;
+
+    let mut show = all_types();
+    show.cues[2].kind = CueKind::Playlist(PlaylistCue::new(vec!["a".into(), "b".into()]));
+    let items = |show: &Show| match &show.cues[2].kind {
+        CueKind::Playlist(playlist) => playlist.items.clone(),
+        _ => unreachable!(),
+    };
+    done(&mut show, "cue list item 2 set start-point 26").unwrap();
+    done(&mut show, "cue list item 2 set parts 24 thru 40 + 0 thru 16").unwrap();
+    let two = &items(&show)[1];
+    assert_eq!(two.parts, [Part::file(24.0, 40.0), Part::file(0.0, 16.0)]);
+    assert_eq!(two.overrides.start, 0.0, "taken in, as by the first cut");
+    assert!(items(&show)[0].parts.is_empty(), "the other item keeps the whole file");
+    let now = Now { edit: true, ..Now::default() };
+    let present = |show: &Show, line: &str| now.with(show, |scene| present(line, scene)).unwrap().now;
+    let typed = vec![Part::file(24.0, 40.0).material, Part::file(0.0, 16.0).material];
+    assert_eq!(present(&show, "cue list item 2 set parts"), Some(Given::Parts(typed)));
+    done(&mut show, "cue list item 2 set start-point 2").unwrap();
+    done(&mut show, "cue list item 2 set parts none").unwrap();
+    let two = &items(&show)[1];
+    assert!(two.parts.is_empty());
+    // It began at 26 s of the file and ended at 16 s, before that: to the file's end.
+    assert_eq!((two.overrides.start, two.overrides.end), (26.0, None), "where it began in the file");
+    assert_eq!(present(&show, "cue list item 1 + 2 set parts"), Some(Given::Word("none")));
 }
 
 #[test]

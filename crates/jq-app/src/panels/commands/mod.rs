@@ -115,7 +115,11 @@ fn with_scene<T>(store: &Store, f: impl FnOnce(&ShowModel, &RunState, &Scene) ->
         selected: &selected,
         active: &active,
         runs: &runs,
-        lengths: &|id| show.view.cue_info.get(&id).and_then(|info| info.file_duration),
+        // A sound cue's file, or a playlist's items.
+        lengths: &|id, index| {
+            let info = show.view.cue_info.get(&id)?;
+            info.item_durations.get(index).copied().flatten().or(info.file_duration.filter(|_| index == 0))
+        },
         edit: show.mode() == Mode::Edit,
         undo: show.view.can_undo,
         redo: show.view.can_redo,

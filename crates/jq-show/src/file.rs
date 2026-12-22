@@ -510,6 +510,7 @@ mod tests {
                         fade_in: Some(1.5),
                         ..ItemOverrides::default()
                     },
+                    parts: vec![Part::file(2.0, 30.0), Part::silence(0.5)],
                     ..PlaylistItem::new("einlass/b.mp3")
                 },
             ],
@@ -882,6 +883,14 @@ mod tests {
             show.soundboard.push(page);
         };
         assert_eq!(with(&own), 5, "a button's own cue too");
+        let mut list = PlaylistCue::new(vec!["a.wav".into()]);
+        assert_eq!(with(&|show| show.cues.push(Cue::new(CueKind::Playlist(list.clone())))), 1);
+        list.items[0].parts = vec![Part::file(1.0, 2.0)];
+        assert_eq!(
+            with(&|show| show.cues.push(Cue::new(CueKind::Playlist(list.clone())))),
+            5,
+            "a playlist's items too"
+        );
         let control = |kind| CueKind::control(kind, Targets::All(AllKeyword::All));
         use crate::model::ControlKind as K;
         for kind in [K::Volume, K::Pan, K::Rate] {
@@ -924,7 +933,7 @@ exit_loop: level mode stop targets
 goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
-items: fade_in file gain_db normalize_db
+items: fade_in file gain_db normalize_db parts
 level_limits: max_db min_db
 link: color cue hotkey label midi_trigger
 load_at: cue secs start
