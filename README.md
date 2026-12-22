@@ -52,6 +52,9 @@ in English and German.
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
   fades, vamps and marks, trim to where the sound starts or ends, audition on the preview output.
+- **Parts** of a sound cue, arranged in the waveform editor without touching the file: split, remove, duplicate,
+  reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level fade that
+  can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their material.
 - Audio files dragged from the file manager onto the cue list become sound cues.
 
 ### Cue libraries
@@ -71,7 +74,7 @@ in English and German.
 
 | Type | Function |
 |---|---|
-| **Sound** | One file: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
+| **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
@@ -187,7 +190,7 @@ cues.
   - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
     `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`,
-    `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues; replaces the parts, without their levels and fades;
+    `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues; replaces the parts, at full level and with automatic fades;
     marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from
     where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
     `others`, `others-fade`, `others-reduction`, `others-scope`
@@ -288,7 +291,8 @@ Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E e
 Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
 Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
 changed in the settings. In the waveform dialog I and O set the start and the end to the position, M sets
-a mark.
+a mark; in edit mode S splits the part at the position, Del removes the selected part, Ctrl+D duplicates it and
+Alt+←/→ move it.
 
 ## Code structure
 
