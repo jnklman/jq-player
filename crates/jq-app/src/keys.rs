@@ -166,18 +166,39 @@ pub enum PlayerKey {
     End,
     /// M: a mark there.
     Mark,
+    /// S: splits the part there.
+    Split,
+    /// Delete: removes the selected part.
+    Remove,
+    /// Ctrl+D: a copy of the selected part after it.
+    Duplicate,
+    /// Alt+Left: the selected part one place earlier.
+    Earlier,
+    /// Alt+Right: one place later.
+    Later,
 }
 
 impl PlayerKey {
-    /// Which of them the key named `key` is.
-    fn of(key: &str) -> Option<Self> {
-        match key {
-            "space" => Some(Self::Play),
-            "i" => Some(Self::Start),
-            "o" => Some(Self::End),
-            "m" => Some(Self::Mark),
+    /// Which of them the key named `key` is, with Ctrl (`ctrl`) or Alt (`alt`) held; Shift does not matter.
+    fn of(key: &str, ctrl: bool, alt: bool) -> Option<Self> {
+        match (key, ctrl, alt) {
+            ("space", false, false) => Some(Self::Play),
+            ("i", false, false) => Some(Self::Start),
+            ("o", false, false) => Some(Self::End),
+            ("m", false, false) => Some(Self::Mark),
+            ("s", false, false) => Some(Self::Split),
+            ("delete", false, false) => Some(Self::Remove),
+            ("d", true, false) => Some(Self::Duplicate),
+            ("left", false, true) => Some(Self::Earlier),
+            ("right", false, true) => Some(Self::Later),
             _ => None,
         }
+    }
+
+    /// Whether it acts on the parts, not on the player: it clicks nothing, so it works from a control reached with Tab
+    /// too (the list of parts).
+    fn on_parts(self) -> bool {
+        matches!(self, Self::Split | Self::Remove | Self::Duplicate | Self::Earlier | Self::Later)
     }
 
     /// The key as tooltips name it.
@@ -187,6 +208,11 @@ impl PlayerKey {
             Self::Start => "I".into(),
             Self::End => "O".into(),
             Self::Mark => "M".into(),
+            Self::Split => "S".into(),
+            Self::Remove => t!("key.delete"),
+            Self::Duplicate => format!("{}+D", t!("key.ctrl")),
+            Self::Earlier => format!("{}+←", t!("key.alt")),
+            Self::Later => format!("{}+→", t!("key.alt")),
         }
     }
 }
@@ -323,6 +349,14 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
     if editing && typing {
         return None;
     }
+    // The waveform dialog's keys for its parts with Ctrl or Alt (not AltGr, Ctrl+Alt, which types).
+    if now.player
+        && editing
+        && (ctrl != modifiers.alt)
+        && let Some(key) = PlayerKey::of(&keystroke.key, ctrl, modifiers.alt)
+    {
+        return Some(Key::Player(key));
+    }
     // The fixed Ctrl shortcuts of edit mode, by the letter typed; behind a dialog they act on nothing, but undo and
     // redo go to a dialog that claims them.
     if editing && ctrl && !modifiers.alt {
@@ -366,10 +400,10 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         && !ctrl
         && !modifiers.alt
         && !wins
-        && let Some(key) = PlayerKey::of(&keystroke.key)
+        && let Some(key) = PlayerKey::of(&keystroke.key, false, false)
         && (editing || key == PlayerKey::Play)
     {
-        return (!(editing && now.focused == Focused::Tabbed)).then_some(Key::Player(key));
+        return (!(editing && now.focused == Focused::Tabbed) || key.on_parts()).then_some(Key::Player(key));
     }
     if now.focused == Focused::Tabbed && !wins && bound != Some(ControlAction::Panic) {
         return None;
@@ -1163,6 +1197,18 @@ mod tests {
         assert_eq!(take("ctrl-y", Mode::Edit, Focused::Control), Some(Key::Redo));
         assert_eq!(take("ctrl-c", Mode::Edit, Focused::Control), None);
         assert_eq!(take("f", Mode::Edit, Focused::Control), Some(Key::Act(Action::FadeAll)));
+        // Its parts: also from the list of parts reached with Tab, never in show mode nor from a field.
+        let player = |key| Some(Key::Player(key));
+        assert_eq!(take("s", Mode::Edit, Focused::Control), player(PlayerKey::Split));
+        assert_eq!(take("delete", Mode::Edit, Focused::Tabbed), player(PlayerKey::Remove));
+        assert_eq!(take("ctrl-d", Mode::Edit, Focused::Tabbed), player(PlayerKey::Duplicate));
+        assert_eq!(take("alt-left", Mode::Edit, Focused::Control), player(PlayerKey::Earlier));
+        assert_eq!(take("alt-right", Mode::Edit, Focused::Tabbed), player(PlayerKey::Later));
+        assert_eq!(take("ctrl-alt-d", Mode::Edit, Focused::Control), None);
+        assert_eq!(take("ctrl-d", Mode::Show, Focused::Control), None);
+        assert_eq!(take("delete", Mode::Show, Focused::Control), None);
+        assert_eq!(take("delete", Mode::Edit, Focused::TextField), None);
+        assert_eq!(take("alt-left", Mode::Edit, Focused::TextField), None);
     }
 
     /// Hotkeys come after everything bound and the list's keys; not from a text field or a dialog's control reached

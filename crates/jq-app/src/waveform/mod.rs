@@ -3,6 +3,7 @@
 //! trimming silence. The peaks themselves come from [`peaks`]; the inspector's waveform is [`view`], the waveform
 //! dialog's zoomable one [`timeline`] (the dialog: `crate::dialogs::waveform`).
 
+pub mod parts;
 pub mod peaks;
 pub mod timeline;
 pub mod view;
@@ -11,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
 };
-use jq_show::{FadeCurve, SoundCue, Vamp};
+use jq_show::{FadeCurve, Part, SoundCue, Vamp};
 
 use crate::theme::space;
 use crate::widgets::{Tip, TipExt};
@@ -19,9 +20,11 @@ use crate::widgets::{Tip, TipExt};
 /// Shortest start–end and vamp, so the edges never cross.
 const MIN_LENGTH: f64 = 0.01;
 
-/// The positions in a file and the fades over them; a drag edits a copy.
+/// The positions in a cue and the fades over them, with the parts of the file it plays (which make its cue time); a
+/// drag edits a copy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Times {
+    pub parts: Vec<Part>,
     pub start: f64,
     pub end: Option<f64>,
     pub vamps: Vec<Vamp>,
@@ -35,6 +38,7 @@ pub struct Times {
 impl Times {
     pub fn of(sound: &SoundCue) -> Self {
         Self {
+            parts: sound.parts.clone(),
             start: sound.start,
             end: sound.end,
             vamps: sound.vamps.clone(),
@@ -48,6 +52,7 @@ impl Times {
 
     /// Writes them into `sound`.
     pub fn apply_to(&self, sound: &mut SoundCue) {
+        sound.parts = self.parts.clone();
         sound.start = self.start;
         sound.end = self.end;
         sound.vamps = self.vamps.clone();
@@ -374,6 +379,7 @@ mod tests {
 
     fn times() -> Times {
         Times {
+            parts: Vec::new(),
             start: 1.0,
             end: Some(9.0),
             vamps: vec![Vamp { start: 2.0, end: 3.0 }],
