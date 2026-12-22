@@ -130,6 +130,20 @@ pub fn drag_handle(times: &mut Times, handle: Handle, pos: f64, duration: f64) {
     }
 }
 
+/// Where `handle` of `times` is, in seconds of a file `duration` long (where [`drag_handle`] puts it).
+pub fn handle_time(times: &Times, handle: Handle, duration: f64) -> f64 {
+    let last = times.end.unwrap_or(duration).min(duration);
+    match handle {
+        Handle::Start => times.start,
+        Handle::End => last,
+        Handle::FadeIn => times.start + times.fade_in,
+        Handle::FadeOut => last - times.fade_out,
+        Handle::VampStart(i) => times.vamps.get(i).map_or(0.0, |vamp| vamp.start),
+        Handle::VampEnd(i) => times.vamps.get(i).map_or(0.0, |vamp| vamp.end),
+        Handle::Mark(i) => times.marks.get(i).copied().unwrap_or(0.0),
+    }
+}
+
 /// Tidies `times` after a drag: an end within `tolerance` of the file's end means "to the end"; vamps and marks in
 /// order.
 pub fn settle_times(times: &mut Times, duration: f64, tolerance: f64) {

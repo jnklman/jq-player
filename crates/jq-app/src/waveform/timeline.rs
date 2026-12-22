@@ -15,6 +15,9 @@
 //! covers the same stretch of the file and the picture moves by whole device pixels, so scrolling shifts it without
 //! changing it (it would flicker otherwise). Its scrollbar is drawn by hand: a thumb shown under the pointer, dragged,
 //! or moved with the keys while focused (and then shown too).
+//!
+//! Whatever is dragged along the time line (a handle, a part's edge or header, the cursor) scrolls the view while the
+//! pointer is held near a side of it or past it, and goes along.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -39,8 +42,8 @@ use super::parts::{
 };
 use super::peaks::{Load, Peaks, Tiles};
 use super::{
-    Edge, FadeSegment, Handle, Stretch, Times, drag_handle, fade_segments, grip, level_of, ruler_label,
-    ruler_ticks, settle_times, toggle_mark,
+    Edge, FadeSegment, Handle, Stretch, Times, drag_handle, fade_segments, grip, handle_time, level_of,
+    ruler_label, ruler_ticks, settle_times, toggle_mark,
 };
 use crate::errors::detail_text;
 use crate::format::position as fmt_position;
@@ -66,6 +69,11 @@ const HEADER: f32 = 18.0;
 /// How near (px) an edge snaps to a mark or another part's edge, and how far a header moves before it drags.
 const SNAP_PX: f64 = 8.0;
 const DRAG_PX: f32 = 4.0;
+/// How near (px) a side of the view the pointer dragging something along the time line scrolls the view, and how fast
+/// (px a second for each px it is in that strip or past it, at most `DRAG_SCROLL_MAX`).
+const DRAG_SCROLL_ZONE: f32 = 24.0;
+const DRAG_SCROLL_SPEED: f32 = 12.0;
+const DRAG_SCROLL_MAX: f32 = 3000.0;
 /// Room above and below the level lines in the waveform (px).
 const LINE_MARGIN: f32 = 6.0;
 /// Height of the fade bar at the top of the waveform, and of the level line's grip.
@@ -128,11 +136,52 @@ struct Trim {
     edge: Edge,
     /// The cue time the edge was at.
     at: f64,
-    /// The times when it was pressed, and the length of the time line then (the view keeps its scale meanwhile).
+    /// The times when it was pressed, and the length of the time line then.
     base: Times,
     span: f64,
-    /// The edited copy.
+    /// The edited copy, and the length of its time line.
     times: Times,
+    length: f64,
+    /// The scale when pressed (px a second), which the view keeps meanwhile, and whether the whole cue was in view.
+    pps: f64,
+    fitted: bool,
+    /// Where the view is scrolled to in the time line as it was pressed (px; before its start or past its end once
+    /// the view scrolls there). The edge stays under the pointer: when a start moves, the time line before it moves
+    /// along, and the view is scrolled by as much in the edited one.
+    scroll: f32,
+}
+
+impl Trim {
+    /// How far the time line before the edge moves to the left (s): as much as the first pass grows when its start
+    /// moves, nothing when its end moves.
+    fn shift(&self, file: f64) -> f64 {
+        if self.edge == Edge::End {
+            return 0.0;
+        }
+        let len = |times: &Times| {
+            passes(&times.parts, file)
+                .into_iter()
+                .find(|span| span.part == self.part)
+                .map_or(0.0, |span| span.len)
+        };
+        len(&self.times) - len(&self.base)
+    }
+
+    /// Where the edge is in the view (px from its left).
+    fn edge_x(&self, file: f64) -> Option<f32> {
+        let first = passes(&self.times.parts, file).into_iter().find(|span| span.part == self.part)?;
+        let at = if self.edge == Edge::Start { first.at - self.shift(file) } else { first.end() };
+        Some((at * self.pps) as f32 - self.scroll)
+    }
+}
+
+/// The pressed pointer while it moves: where it is (window), whether Alt is held, and when the view last scrolled by
+/// itself under it.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    position: Point<Pixels>,
+    alt: bool,
+    tick: Option<Instant>,
 }
 
 pub struct Timeline {
@@ -152,6 +201,8 @@ pub struct Timeline {
     /// The stretch of the file picked on the file lane (file seconds).
     pick: Option<(f64, f64)>,
     press: Option<Press>,
+    /// The pointer of the press, once it moved.
+    held: Option<Held>,
     hovered: bool,
     /// The box inside its border, as last laid out.
     view: Rc<Cell<Bounds<Pixels>>>,
@@ -177,6 +228,7 @@ impl Timeline {
             selected: None,
             pick: None,
             press: None,
+            held: None,
             hovered: false,
             view: Rc::default(),
             width: 0.0,
@@ -202,6 +254,8 @@ impl Timeline {
         // Another file or a lock ends a handle's drag; what it moved is not sent.
         if (!same_file || shown.locked) && self.dragged().is_some() {
             self.press = None;
+            self.held = None;
+            self.scroll_left = self.scroll_left.clamp(0.0, self.scroll_range());
         }
         if let Some(playhead) = shown.playhead
             && !matches!(self.press, Some(Press::Handle(..)))
@@ -239,10 +293,10 @@ impl Timeline {
     }
 
     /// Length of the cue's time line once the file is read (the file's without parts); 0 before. While an edge of a
-    /// part is dragged, the length it had when pressed.
+    /// part is dragged, the length it had when pressed or, once longer, the edited one's.
     pub fn duration(&self, cx: &App) -> f64 {
         if let Some(Press::Trim(trim)) = &self.press {
-            return trim.span;
+            return trim.span.max(trim.length);
         }
         let file = self.file_duration(cx);
         match &self.shown {
@@ -317,7 +371,11 @@ impl Timeline {
         f32::from(self.view.get().size.width)
     }
 
+    /// Width of the whole time line (px); while a part's edge is dragged, at the scale it had when pressed.
     fn content_width(&self) -> f32 {
+        if let Some(Press::Trim(trim)) = &self.press {
+            return (trim.span.max(trim.length) * trim.pps) as f32;
+        }
         self.view_width() * self.zoom as f32
     }
 
@@ -443,6 +501,7 @@ impl Timeline {
     fn grab_edge(&mut self, part: usize, edge: Edge, cx: &mut Context<Self>) {
         let file = self.file_duration(cx);
         let span = self.duration(cx);
+        let pps = self.px_per_sec(cx);
         let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked) else {
             return;
         };
@@ -451,8 +510,118 @@ impl Timeline {
         };
         let at = if edge == Edge::Start { first.at } else { first.end() };
         let base = shown.times.clone();
-        self.press = Some(Press::Trim(Trim { part, edge, at, times: base.clone(), base, span }));
+        self.glider.cancel();
+        self.press = Some(Press::Trim(Trim {
+            part,
+            edge,
+            at,
+            times: base.clone(),
+            base,
+            span,
+            length: span,
+            pps,
+            fitted: self.zoom <= 1.0,
+            scroll: self.scroll_left,
+        }));
         cx.notify();
+    }
+
+    /// Trims the dragged part to where the pointer is; its edge stays under the pointer (also before the cue's start
+    /// or past its end).
+    fn retrim(&mut self, cx: &App) {
+        let file = self.file_duration(cx);
+        let origin = self.view.get().origin.x;
+        let Some(held) = self.held else {
+            return;
+        };
+        let Some(Press::Trim(trim)) = self.press.as_mut() else {
+            return;
+        };
+        let Some(part) = trim.base.parts.get(trim.part) else {
+            return;
+        };
+        if trim.pps <= 0.0 {
+            return;
+        }
+        let at = f64::from(f32::from(held.position.x - origin) + trim.scroll) / trim.pps;
+        // Alt: no snapping.
+        let (targets, near) = if held.alt {
+            (Vec::new(), 0.0)
+        } else {
+            (snap_targets(&trim.base, trim.part, file), SNAP_PX / trim.pps)
+        };
+        let (from, to) = trimmed(part, trim.edge, round_ms(at) - trim.at, file, &targets, near);
+        let index = trim.part;
+        trim.times = part_edit::edit(&trim.base, |sound| sound.trim_part(index, from, to, file)).0;
+        trim.length = part_edit::length(&trim.times, file);
+        self.scroll_left = trim.scroll + (trim.shift(file) * trim.pps) as f32;
+    }
+
+    /// While the pointer dragging something along the time line (a handle, a part's edge or header, the cursor) is
+    /// near a side of the view or past it, the view scrolls that way (the farther out, the faster) and what is dragged
+    /// goes along. It stops at the end of the time line, and when what is dragged stays behind the pointer (it ends at
+    /// the file, the shortest length or another handle). Whether it goes on (on the next frame).
+    fn scroll_drag(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
+        let file = self.file_duration(cx);
+        let duration = self.duration(cx);
+        let pps = self.px_per_sec(cx);
+        let view = self.view.get();
+        let width = f32::from(view.size.width);
+        let Some(held) = self.held else {
+            return false;
+        };
+        let x = f32::from(held.position.x - view.origin.x);
+        let out = if x < DRAG_SCROLL_ZONE {
+            x - DRAG_SCROLL_ZONE
+        } else if x > width - DRAG_SCROLL_ZONE {
+            x - (width - DRAG_SCROLL_ZONE)
+        } else {
+            0.0
+        };
+        // It stays under the pointer (or snapped near it) until it ends somewhere: a part's edge also past the time
+        // line's ends, a handle at the time under the pointer, which stays on the time line.
+        let behind = |at: f32, x: f32| (at - x).abs() > SNAP_PX as f32 + 1.0;
+        let left_behind = match &self.press {
+            Some(Press::Trim(trim)) => trim.edge_x(file).is_some_and(|edge| behind(edge, x)),
+            Some(Press::Handle(handle, times)) => {
+                let at = |secs: f64| (secs * pps) as f32 - self.scroll_left;
+                let under = self.time_at(held.position.x, cx);
+                behind(at(handle_time(times, *handle, duration)), at(under))
+            }
+            Some(Press::Scrub | Press::Move { slot: Some(_), .. }) => false,
+            _ => return false,
+        };
+        if out == 0.0 || width <= 0.0 || left_behind {
+            self.held = Some(Held { tick: None, ..held });
+            return false;
+        }
+        let secs = held.tick.map_or(0.0, |tick| now.saturating_duration_since(tick).as_secs_f32().min(0.05));
+        self.held = Some(Held { tick: Some(now), ..held });
+        let by = (out * DRAG_SCROLL_SPEED).clamp(-DRAG_SCROLL_MAX, DRAG_SCROLL_MAX) * secs;
+        if let Some(Press::Trim(trim)) = self.press.as_mut() {
+            // A part's edge may take the view past the time line's ends.
+            trim.scroll += by;
+        } else {
+            let before = self.scroll_left;
+            self.set_scroll(before + by, cx);
+            if secs > 0.0 && self.scroll_left == before {
+                self.held = Some(Held { tick: None, ..held });
+                return false;
+            }
+        }
+        self.drag_to(cx);
+        cx.notify();
+        // A part's edge that ended within this step: the view scrolls back so the edge is at the side (or the pointer
+        // inside it), not past it with a gap.
+        if let Some(Press::Trim(trim)) = self.press.as_mut()
+            && let Some(edge) = trim.edge_x(file).filter(|&edge| behind(edge, x))
+        {
+            trim.scroll += edge - x.clamp(0.0, width);
+            self.held = Some(Held { tick: None, ..held });
+            self.retrim(cx);
+            return false;
+        }
+        true
     }
 
     /// Presses the level line of part `part`.
@@ -517,11 +686,21 @@ impl Timeline {
             self.release(window, cx);
             return;
         }
-        let at = self.time_at(e.position.x, cx);
+        let tick = self.held.and_then(|held| held.tick);
+        self.held = Some(Held { position: e.position, alt: e.modifiers.alt, tick });
+        self.drag_to(cx);
+    }
+
+    /// What is pressed follows the pointer to where it is held.
+    fn drag_to(&mut self, cx: &mut Context<Self>) {
+        let Some(Held { position, alt, .. }) = self.held else {
+            return;
+        };
+        let at = self.time_at(position.x, cx);
         let duration = self.duration(cx);
         let file = self.file_duration(cx);
         let pps = self.px_per_sec(cx);
-        let file_at = self.file_time_at(e.position.x, cx);
+        let file_at = self.file_time_at(position.x, cx);
         let parts = self.shown.as_ref().map(|shown| shown.times.parts.clone()).unwrap_or_default();
         match self.press.as_mut() {
             Some(Press::Scrub) => self.cursor = Some(at),
@@ -530,33 +709,22 @@ impl Timeline {
                 let (from, to) = (from.min(file_at), from.max(file_at));
                 self.pick = (to > from).then_some((from, to));
             }
-            Some(Press::Trim(trim)) => {
-                let Some(part) = trim.base.parts.get(trim.part) else { return };
-                // Alt: no snapping.
-                let (targets, near) = if e.modifiers.alt || pps <= 0.0 {
-                    (Vec::new(), 0.0)
-                } else {
-                    (snap_targets(&trim.base, trim.part, file), SNAP_PX / pps)
-                };
-                let (from, to) = trimmed(part, trim.edge, at - trim.at, file, &targets, near);
-                let index = trim.part;
-                trim.times = part_edit::edit(&trim.base, |sound| sound.trim_part(index, from, to, file)).0;
-            }
+            Some(Press::Trim(_)) => self.retrim(cx),
             Some(Press::Move { part, from, slot }) => {
-                if slot.is_some() || f32::from(e.position.x - *from).abs() > DRAG_PX {
+                if slot.is_some() || f32::from(position.x - *from).abs() > DRAG_PX {
                     *slot = Some(move_slot(&parts, *part, at, file));
                 }
             }
             Some(Press::Level { .. }) => {
-                let share = self.line_share(e.position.y);
+                let share = self.line_share(position.y);
                 if let Some(Press::Level { part, base, times }) = self.press.as_mut() {
-                    *times = part_edit::with_gain(base, *part, dragged_db(share, e.modifiers.alt));
+                    *times = part_edit::with_gain(base, *part, dragged_db(share, alt));
                 }
             }
             Some(Press::Fade { part, from, was, len, base, times }) => {
                 if pps > 0.0 {
-                    let delta = f64::from(f32::from(e.position.x - *from)) / pps;
-                    let near = if e.modifiers.alt { 0.0 } else { SNAP_PX / pps };
+                    let delta = f64::from(f32::from(position.x - *from)) / pps;
+                    let near = if alt { 0.0 } else { SNAP_PX / pps };
                     let before = shifted_before(*was, *len, delta, near);
                     let fade = base.parts.get(*part).and_then(|part| part.fade);
                     *times = part_edit::with_fade(base, *part, fade, Some(before));
@@ -566,7 +734,7 @@ impl Timeline {
                 let (from, left) = (*from, *left);
                 let travel = self.view_width() - self.thumb_width();
                 if travel > 0.0 {
-                    let moved = f32::from(e.position.x - from) / travel * self.scroll_range();
+                    let moved = f32::from(position.x - from) / travel * self.scroll_range();
                     self.set_scroll(left + moved, cx);
                 }
             }
@@ -576,6 +744,7 @@ impl Timeline {
     }
 
     fn release(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.held = None;
         let Some(press) = self.press.take() else {
             return;
         };
@@ -593,7 +762,20 @@ impl Timeline {
                     cx.emit(TimelineEvent::Commit(times));
                 }
             }
-            Press::Trim(Trim { times, .. }) | Press::Level { times, .. } | Press::Fade { times, .. } => {
+            Press::Trim(trim) => {
+                // The view keeps its scale and place (a view with the whole cue fits it again).
+                let width = f64::from(self.view_width());
+                let changed = self.shown.as_ref().is_some_and(|shown| shown.times != trim.times);
+                if changed && !trim.fitted && width > 0.0 && trim.length > 0.0 {
+                    self.zoom = (trim.length * trim.pps / width).max(1.0);
+                }
+                self.scroll_left = self.scroll_left.clamp(0.0, self.scroll_range());
+                if changed && let Some(shown) = self.shown.as_mut() {
+                    shown.times = trim.times.clone();
+                    cx.emit(TimelineEvent::Commit(trim.times));
+                }
+            }
+            Press::Level { times, .. } | Press::Fade { times, .. } => {
                 if self.shown.as_ref().is_some_and(|shown| shown.times != times) {
                     cx.emit(TimelineEvent::Commit(times));
                 }
@@ -1141,6 +1323,9 @@ struct LevelLine {
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_width();
+        if self.scroll_drag(Instant::now(), cx) {
+            window.request_animation_frame();
+        }
         // A wheel's glide moves on each frame.
         let current = self.scroll_left;
         if let Some(left) = self.glider.frame(current, Instant::now()) {
@@ -1861,6 +2046,232 @@ mod tests {
         assert!(frame(cx));
         window.update(cx, |_, window, cx| window.blur(cx)).unwrap();
         assert!(!frame(cx));
+    }
+
+    /// The first part's start and the last part's end, which lie on the cue's ends, drag outward too: as far as the
+    /// file goes.
+    #[gpui_kit::test]
+    fn the_outer_edges_drag_outward(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_two_parts(cx);
+        let mut drag = |part: usize, edge: Edge, x: f32| {
+            cx.update_window(window.into(), |_, window, cx| {
+                timeline.update(cx, |timeline, cx| {
+                    timeline.grab_edge(part, edge, cx);
+                    move_to(timeline, x, window, cx);
+                    timeline.dragged().unwrap().parts[part].range(100.0).unwrap()
+                })
+            })
+            .unwrap()
+        };
+        assert_eq!(drag(1, Edge::End, 2000.0), (50.0, 100.0));
+        assert_eq!(drag(0, Edge::Start, -2000.0), (0.0, 40.0));
+    }
+
+    /// A timeline 400 px wide with parts 10–40 s and 50–90 s of a 100 s file, drawn once.
+    fn with_two_parts(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (gpui_kit::WindowHandle<Host>, gpui_kit::Entity<Timeline>) {
+        with_parts(cx, &[(10.0, 40.0), (50.0, 90.0)])
+    }
+
+    /// A timeline 400 px wide with parts (from, to) of a 100 s file, drawn once.
+    fn with_parts(
+        cx: &mut gpui_kit::TestAppContext,
+        parts: &[(f64, f64)],
+    ) -> (gpui_kit::WindowHandle<Host>, gpui_kit::Entity<Timeline>) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Host(cx.new(Timeline::new), px(400.0)));
+        let timeline = window.read_with(cx, |host, _| host.0.clone()).unwrap();
+        let mut with_parts = shown(false);
+        with_parts.times.parts = parts.iter().map(|&(from, to)| jq_show::Part::file(from, to)).collect();
+        timeline.update(cx, |timeline, cx| {
+            timeline.show(with_parts, cx);
+            let peaks = Stretch { from: 0.0, to: 100.0, peaks: vec![0.5; 8000] };
+            let file = timeline.shown.clone().unwrap().file;
+            Peaks::put(Path::new(""), &file, 0, timeline.buckets, Load::Ready(Arc::new(peaks)), cx);
+        });
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        (window, timeline)
+    }
+
+    /// Moves the pressed pointer to `x` (in the view), without snapping.
+    fn move_to(timeline: &mut Timeline, x: f32, window: &mut Window, cx: &mut Context<Timeline>) {
+        let e = MouseMoveEvent {
+            position: point(timeline.view.get().origin.x + px(x), px(100.0)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: gpui_kit::Modifiers { alt: true, ..gpui_kit::Modifiers::default() },
+        };
+        timeline.pointer_moved(&e, window, cx);
+    }
+
+    /// Where the dragged edge is in the view.
+    fn trim_edge_x(timeline: &Timeline) -> f32 {
+        let Some(Press::Trim(trim)) = &timeline.press else { panic!("no edge dragged") };
+        trim.edge_x(100.0).unwrap()
+    }
+
+    /// Held past a side of the view, a part's edge scrolls the view and goes along, under the pointer; let go, the
+    /// view that had the whole cue has it again.
+    #[gpui_kit::test]
+    fn a_dragged_edge_scrolls_the_view(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_two_parts(cx);
+        let t0 = Instant::now();
+        let step = std::time::Duration::from_millis(50);
+        cx.update_window(window.into(), |_, window, cx| {
+            timeline.update(cx, |timeline, cx| {
+                // The last part's end, past the right side.
+                timeline.grab_edge(1, Edge::End, cx);
+                move_to(timeline, 410.0, window, cx);
+                let end = |timeline: &Timeline| timeline.dragged().unwrap().parts[1].range(100.0).unwrap().1;
+                let before = end(timeline);
+                for i in 0..3 {
+                    timeline.scroll_drag(t0 + step * i, cx);
+                }
+                assert!(end(timeline) > before + 5.0, "{before} → {}", end(timeline));
+                assert!(
+                    (trim_edge_x(timeline) - 410.0).abs() < 0.5,
+                    "under the pointer: {}",
+                    trim_edge_x(timeline)
+                );
+                timeline.release(window, cx);
+                assert_eq!(timeline.zoom, 1.0);
+                assert_eq!(timeline.scroll_left, 0.0);
+
+                // The first part's start, past the left side.
+                timeline.grab_edge(0, Edge::Start, cx);
+                move_to(timeline, -10.0, window, cx);
+                let start =
+                    |timeline: &Timeline| timeline.dragged().unwrap().parts[0].range(100.0).unwrap().0;
+                let before = start(timeline);
+                for i in 0..2 {
+                    timeline.scroll_drag(t0 + step * i, cx);
+                }
+                assert!(start(timeline) < before - 3.0, "{before} → {}", start(timeline));
+                assert!(
+                    (trim_edge_x(timeline) + 10.0).abs() < 0.5,
+                    "under the pointer: {}",
+                    trim_edge_x(timeline)
+                );
+
+                // Back inside the view, it stops.
+                move_to(timeline, 200.0, window, cx);
+                let scroll = timeline.scroll_left;
+                timeline.scroll_drag(t0 + step * 4, cx);
+                timeline.scroll_drag(t0 + step * 5, cx);
+                assert_eq!(timeline.scroll_left, scroll);
+            });
+        })
+        .unwrap();
+    }
+
+    /// Far past the side the view goes on scrolling; once the edge ends at the file, it stops with the edge at the
+    /// side, not past it.
+    #[gpui_kit::test]
+    fn the_scrolling_ends_with_the_file(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_parts(cx, &[(10.0, 40.0), (50.0, 60.0)]);
+        let t0 = Instant::now();
+        let step = std::time::Duration::from_millis(50);
+        cx.update_window(window.into(), |_, window, cx| {
+            timeline.update(cx, |timeline, cx| {
+                // Zoomed in, so the view keeps its place when let go.
+                timeline.set_zoom(2.0, None, cx);
+                timeline.grab_edge(1, Edge::End, cx);
+                move_to(timeline, 600.0, window, cx);
+                let end = |timeline: &Timeline| timeline.dragged().unwrap().parts[1].range(100.0).unwrap().1;
+                let before = end(timeline);
+                assert!(timeline.scroll_drag(t0, cx));
+                assert!(timeline.scroll_drag(t0 + step, cx));
+                assert!(end(timeline) > before, "goes on far past the side");
+                let mut i = 2;
+                while timeline.scroll_drag(t0 + step * i, cx) {
+                    i += 1;
+                    assert!(i < 100, "never stops");
+                }
+                assert_eq!(end(timeline), 100.0);
+                let width = timeline.view_width();
+                assert!(
+                    (trim_edge_x(timeline) - width).abs() < 0.5,
+                    "at the side: {}",
+                    trim_edge_x(timeline)
+                );
+                assert!((timeline.scroll_left - timeline.scroll_range()).abs() < 0.5, "no gap");
+                // Let go, the view stays where it is.
+                let scroll = timeline.scroll_left;
+                timeline.release(window, cx);
+                assert!((timeline.scroll_left - scroll).abs() < 0.5);
+            });
+        })
+        .unwrap();
+    }
+
+    /// Zoomed in, a handle held past a side scrolls the view and follows the pointer, up to the end of the time line;
+    /// one that cannot follow (the start, held at the end) stops it.
+    #[gpui_kit::test]
+    fn a_dragged_handle_scrolls_the_view(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_parts(cx, &[]);
+        let t0 = Instant::now();
+        let step = std::time::Duration::from_millis(50);
+        cx.update_window(window.into(), |_, window, cx| {
+            timeline.update(cx, |timeline, cx| {
+                timeline.set_zoom(4.0, None, cx);
+                timeline.set_scroll(0.0, cx);
+                let mut times = timeline.shown.as_ref().unwrap().times.clone();
+                times.end = Some(10.0);
+                timeline.shown.as_mut().unwrap().times = times;
+                timeline.grab(Handle::End, cx);
+                move_to(timeline, 450.0, window, cx);
+                let end = |timeline: &Timeline| timeline.dragged().unwrap().end.unwrap_or(100.0);
+                let before = end(timeline);
+                assert!(timeline.scroll_drag(t0, cx));
+                assert!(timeline.scroll_drag(t0 + step, cx));
+                assert!(timeline.scroll_left > 0.0);
+                assert!(end(timeline) > before, "{before} → {}", end(timeline));
+                let mut i = 2;
+                while timeline.scroll_drag(t0 + step * i, cx) {
+                    i += 1;
+                    assert!(i < 200, "never stops");
+                }
+                assert_eq!(timeline.scroll_left, timeline.scroll_range());
+                assert_eq!(end(timeline), 100.0);
+                timeline.release(window, cx);
+
+                // The start cannot pass the end: held past the right side, it stops the view.
+                let mut times = timeline.shown.as_ref().unwrap().times.clone();
+                times.end = Some(30.0);
+                timeline.shown.as_mut().unwrap().times = times;
+                timeline.set_scroll(0.0, cx);
+                timeline.grab(Handle::Start, cx);
+                move_to(timeline, 450.0, window, cx);
+                let mut i = 0;
+                while timeline.scroll_drag(t0 + step * i, cx) {
+                    i += 1;
+                    assert!(i < 200, "never stops");
+                }
+                let start = timeline.dragged().unwrap().start;
+                assert!(start < 30.0 && start > 29.0, "{start}");
+                assert!(timeline.scroll_left < timeline.scroll_range());
+            });
+        })
+        .unwrap();
+    }
+
+    /// Zoomed in, a trimmed part leaves the view at its scale.
+    #[gpui_kit::test]
+    fn a_trim_keeps_the_scale(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_two_parts(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            timeline.update(cx, |timeline, cx| {
+                timeline.set_zoom(2.0, None, cx);
+                let pps = timeline.px_per_sec(cx);
+                timeline.grab_edge(0, Edge::End, cx);
+                move_to(timeline, 100.0, window, cx);
+                timeline.release(window, cx);
+                assert!(timeline.zoom > 1.0 && timeline.zoom < 2.0, "{}", timeline.zoom);
+                assert!((timeline.px_per_sec(cx) - pps).abs() < 1e-6);
+            });
+        })
+        .unwrap();
     }
 
     /// Locked or given another file in the middle of a drag, the handle is let go and nothing is sent.

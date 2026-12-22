@@ -30,6 +30,11 @@ different in the app, not how the code changed). The Release workflow turns
 - "Reset parts" in the waveform dialog removes all parts of a sound cue or playlist item, as `set parts none` does on
   the command line: the file plays as it is again, from where the cue began to where it ended.
 
+### Changed
+
+- In a zoomed-in waveform, dragging the start, end, a fade, vamp or mark, or the cursor, to a side of the view
+  scrolls it along, so a handle can be moved anywhere in one go.
+
 ### Fixed
 
 - A long MP3 file could click once, about 1.4 s in, when its beginning had to be read from disk again while it was
