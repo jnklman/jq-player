@@ -181,15 +181,29 @@ mod tests {
 
     #[test]
     fn a_hanging_port_holds_nothing_up_and_takes_only_so_much() {
-        let log = Log::default();
-        let (mut out, _opened, _closed, _told, gate) = start(&log);
-        // Nothing gets through. One may be taken out of the queue already.
-        let refused = (0..QUEUED + 2).find_map(|_| out.send(&cue("1"), vec![vec![1]]).err());
-        assert_eq!(refused, Some(Detail::MidiOutputHangs { name: "Desk".into() }));
+        let (gate, passes) = mpsc::channel::<()>();
+        let (entering, entered) = mpsc::channel();
+        let (notices, _told) = mpsc::channel();
+        // Hangs in the first message until the gate is gone.
+        let port = move |_: &[u8]| {
+            let _ = entering.send(());
+            let _ = passes.recv();
+            Ok(())
+        };
+        let (mut out, _opened, _closed) =
+            MidiOutput::start("Desk", move || Ok(("Desk 1".into(), port)), None, notices);
+        out.send(&cue("1"), vec![vec![1]]).unwrap();
+        // The port's thread holds that cue: the queue is empty and stays so
+        // (otherwise it could make room between the refusal and the flush).
+        entered.recv().unwrap();
+        for _ in 0..QUEUED {
+            out.send(&cue("2"), vec![vec![2]]).unwrap();
+        }
+        let refused = out.send(&cue("3"), vec![vec![3]]);
+        assert_eq!(refused, Err(Detail::MidiOutputHangs { name: "Desk".into() }));
         let (done, flushed) = mpsc::channel();
         out.flush(done);
         assert!(flushed.recv().is_err(), "no room: answered at once");
-        assert!(log.lock().unwrap().is_empty());
         drop(gate);
     }
 
