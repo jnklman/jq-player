@@ -675,6 +675,31 @@ pub fn dialog_body<V: 'static>(
     content: impl IntoElement,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
+    body_around(scroll, bar, shown, div().id("dialog-scroll").child(content), cx)
+}
+
+/// A [`dialog_body`] that fills what the box leaves it: `content`'s children share the height left over and scroll
+/// only where they need more.
+pub fn dialog_body_filled<V: 'static>(
+    scroll: &ScrollHandle,
+    bar: fn(&mut V) -> &mut HoverBar,
+    shown: &HoverBar,
+    content: Div,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
+    let area = div().id("dialog-scroll").flex().flex_col().flex_1();
+    body_around(scroll, bar, shown, area.child(content.flex().flex_col().flex_grow_1().flex_shrink_0()), cx)
+        .flex_1()
+}
+
+/// `area` as the scroll area of a dialog's body.
+fn body_around<V: 'static>(
+    scroll: &ScrollHandle,
+    bar: fn(&mut V) -> &mut HoverBar,
+    shown: &HoverBar,
+    area: Stateful<Div>,
+    cx: &mut Context<V>,
+) -> Stateful<Div> {
     div()
         .id("dialog-body")
         .relative()
@@ -686,14 +711,11 @@ pub fn dialog_body<V: 'static>(
         .child(smooth_wheel("dialog-wheel", scroll))
         .child(scroll_scope(
             scroll,
-            div()
-                .id("dialog-scroll")
-                .min_h_0()
+            area.min_h_0()
                 .flex_shrink(1.0)
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
-                .track_scroll(scroll)
-                .child(content),
+                .track_scroll(scroll),
         ))
         .children(shown.scrollbar(scroll, Instant::now()))
         .hover_bar(bar, cx)

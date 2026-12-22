@@ -51,8 +51,8 @@ in English and German.
 - **Inspector** for one or several cues (common properties are edited together).
 - **Linked cues** share their settings (e.g. the same jingle in several places).
 - **Waveform** in the inspector and a large waveform editor with its own undo: drag start, end,
-  fades, vamps and marks, trim to where the sound starts or ends, audition on the preview output (also around a
-  vamp's loop point).
+  fades, vamps and marks, select a section to make it a vamp or a part, trim to where the sound starts or ends,
+  audition on the preview output (also just a section, a part or around a vamp's loop point).
 - **Parts** of a sound cue or playlist item, arranged in the waveform editor without touching the file: split, remove,
   duplicate, reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level
   fade that can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their
@@ -294,8 +294,8 @@ Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E e
 Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
 Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
 changed in the settings. In the waveform dialog I and O set the start and the end to the position, M sets
-a mark; in edit mode S splits the part at the position, Del removes the selected part, Ctrl+D duplicates it and
-Alt+←/→ move it.
+a mark; in edit mode S splits the part at the position, V makes a vamp of the selected section or part, Del removes
+what is selected (section, part, vamp or mark), Ctrl+D duplicates the selected part and Alt+←/→ move it.
 
 ## Code structure
 

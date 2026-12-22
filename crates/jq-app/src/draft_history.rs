@@ -35,6 +35,16 @@ impl<T: Clone + PartialEq> DraftHistory<T> {
         self.future.clear();
     }
 
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+
+    /// Whether there is a step to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+
     /// The state before `current`, or `None` with nothing to undo; `current` can be redone.
     pub fn undo(&mut self, current: T) -> Option<T> {
         self.run = None;
@@ -62,7 +72,9 @@ mod tests {
         history.record(1, &2, None);
         history.record(2, &3, None);
         history.record(3, &3, None);
+        assert!(history.can_undo() && !history.can_redo());
         assert_eq!(history.undo(3), Some(2));
+        assert!(history.can_undo() && history.can_redo());
         assert_eq!(history.undo(2), Some(1));
         assert_eq!(history.undo(1), None);
         assert_eq!(history.redo(1), Some(2));

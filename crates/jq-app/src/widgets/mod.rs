@@ -33,14 +33,15 @@ pub use button::{Button, Colors};
 pub use color_field::{ColorField, parse_hex};
 pub use controls::{
     Toggle, ToggleLook, button, button_group, clear_outline, clear_outline_content, colour_transition,
-    destructive, eased, field_focus_visible, focus_handle, focus_outline, focus_visible, ghost, ghost_with,
-    grouped, icon_button, key_pressed, keyboard_input, link, outline, outline_content, outline_icon, pill,
-    pill_button, pointer_pressed, primary, switch, toggle_group, toggle_group_with, track_input,
+    destructive, eased, field_focus_visible, filled, focus_handle, focus_outline, focus_visible, ghost,
+    ghost_with, grouped, icon_button, key_pressed, keyboard_input, link, outline, outline_content,
+    outline_icon, pill, pill_button, pointer_pressed, primary, switch, toggle_group, toggle_group_with,
+    track_input,
 };
 pub use dialog::{
     DialogHost, DialogView, WIDTH as DIALOG_WIDTH, any_open as dialog_open, closer, closing_header,
-    dialog_body, dialog_box, dialog_description, dialog_footer, dialog_header, dialog_header_with,
-    fit_buttons,
+    dialog_body, dialog_body_filled, dialog_box, dialog_description, dialog_footer, dialog_header,
+    dialog_header_with, fit_buttons,
 };
 pub use fields::{
     Choice, NumberEvent, NumberField, NumberSpec, TextField, address_only, checkbox, checkbox_with,

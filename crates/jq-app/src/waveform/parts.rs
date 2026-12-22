@@ -2,6 +2,8 @@
 //! edit of a [`SoundCue`], which carries start, end, marks and vamps along), where a part lies in cue time, where a
 //! dragged part or edge lands, and how a part is coloured and named.
 
+use std::ops::Range;
+
 use gpui_kit::{Hsla, Rgba, rgb};
 use jq_show::parts::{Join, PART_GAIN_MAX, PART_GAIN_MIN, Span, spans};
 use jq_show::{Material, Part, Pass, Remap, SoundCue, Vamp};
@@ -61,19 +63,93 @@ pub fn with_fade(times: &Times, part: usize, fade: Option<f64>, before: Option<f
     .0
 }
 
-/// `times` with a vamp over exactly the first pass of part `part` (vamps it overlaps give way to it).
-pub fn vamp_part(times: &Times, part: usize, file_secs: f64) -> Times {
-    let Some(pass) =
-        passes(&times.parts, file_secs).into_iter().find(|span| span.part == part && span.len > 0.0)
-    else {
-        return times.clone();
-    };
-    let vamp = Vamp { start: pass.at, end: pass.end() };
+/// `times` with a vamp from `from` to `to` and its place among the vamps; those it overlaps give way to it.
+pub fn with_vamp(times: &Times, from: f64, to: f64) -> (Times, usize) {
     let mut next = times.clone();
-    next.vamps.retain(|other| other.end <= vamp.start || other.start >= vamp.end);
-    next.vamps.push(vamp);
-    next.vamps.sort_by(|a, b| a.start.total_cmp(&b.start));
-    next
+    next.vamps.retain(|other| other.end <= from || other.start >= to);
+    let at = next.vamps.iter().filter(|other| other.start < from).count();
+    next.vamps.insert(at, Vamp { start: from, end: to });
+    (next, at)
+}
+
+/// The first pass of part `part` in cue time: what a vamp over the part covers.
+pub fn first_pass(times: &Times, part: usize, file_secs: f64) -> Option<(f64, f64)> {
+    let pass =
+        passes(&times.parts, file_secs).into_iter().find(|span| span.part == part && span.len > 0.0)?;
+    Some((pass.at, pass.end()))
+}
+
+/// Cuts `sound` at both ends of the section `from`–`to` (cue seconds as it is; without parts the first cut comes first
+/// and only what lies within start–end counts). The parts that make up the section, empty if too little of it is left
+/// (then nothing is cut), and how the cue's positions moved.
+pub fn cut_out(sound: &mut SoundCue, from: f64, to: f64, file_secs: f64) -> (Range<usize>, Remap) {
+    let (from, to, start) = if sound.has_parts() {
+        (from.max(0.0), to.min(sound.cue_length(file_secs)), 0.0)
+    } else {
+        let start = sound.start.max(0.0);
+        (from.max(start), to.min(sound.end.unwrap_or(file_secs).min(file_secs)), start)
+    };
+    if to - from < MIN_PART {
+        return (0..0, Remap::identity());
+    }
+    let first = sound.first_cut(file_secs);
+    let (from, to) = (from - start, to - start);
+    let remap = first.then(sound.split_part_at(from, file_secs)).then(sound.split_part_at(to, file_secs));
+    // Splitting moves no time; an end at a join (or the time line's end) is one already.
+    let near = 1e-6;
+    let mut inside = (0..sound.parts.len()).filter(|&i| {
+        bounds(&sound.parts, i, file_secs).is_some_and(|(a, b)| a >= from - near && b <= to + near)
+    });
+    let range = inside.next().map_or(0..0, |first| first..inside.next_back().unwrap_or(first) + 1);
+    (range, remap)
+}
+
+/// `times` with the section `from`–`to` cut out into a part (or several, where it runs over joins), and where they are.
+pub fn own_part(times: &Times, from: f64, to: f64, file_secs: f64) -> (Times, Remap, Range<usize>) {
+    let mut cut = 0..0;
+    let (next, remap) = edit(times, |sound| {
+        let (parts, remap) = cut_out(sound, from, to, file_secs);
+        cut = parts;
+        remap
+    });
+    (next, remap, cut)
+}
+
+/// `times` without the section `from`–`to`; what follows closes up. As it is if nothing else would be left.
+pub fn without(times: &Times, from: f64, to: f64, file_secs: f64) -> (Times, Remap) {
+    let (cut, mut remap, parts) = own_part(times, from, to, file_secs);
+    if parts.is_empty() || parts.len() == cut.parts.len() {
+        return (times.clone(), Remap::identity());
+    }
+    let (next, removed) = edit(&cut, |sound| {
+        parts
+            .clone()
+            .fold(Remap::identity(), |remap, _| remap.then(sound.remove_part(parts.start, file_secs)))
+    });
+    remap = remap.then(removed);
+    (next, remap)
+}
+
+/// `times` with one silence as long as the section `from`–`to` in its place, and the silence's place among the parts;
+/// the timing stays.
+pub fn silenced(times: &Times, from: f64, to: f64, file_secs: f64) -> (Times, Remap, usize) {
+    let (cut, remap, parts) = own_part(times, from, to, file_secs);
+    if parts.is_empty() {
+        return (times.clone(), Remap::identity(), 0);
+    }
+    let total: f64 = cut.parts[parts.clone()].iter().map(|part| part.len(file_secs)).sum();
+    let (next, silenced) = edit(&cut, |sound| {
+        let first = parts.start;
+        let mut remap = sound.silence_part(first, file_secs);
+        for _ in 1..parts.len() {
+            remap = remap.then(sound.remove_part(first + 1, file_secs));
+        }
+        if parts.len() > 1 {
+            remap = remap.then(sound.trim_part(first, 0.0, total, file_secs));
+        }
+        remap
+    });
+    (next, remap.then(silenced), parts.start)
 }
 
 /// The level line's height (0 at the top of the waveform, 1 at its bottom) of `db`.
@@ -186,6 +262,20 @@ pub fn move_slot(parts: &[Part], part: usize, t: f64, file_secs: f64) -> (usize,
     (to.min(parts.len().saturating_sub(1)), joins[slot])
 }
 
+/// The cue times the edges of a section (or a vamp) snap to: start and end, the marks, the joins of the parts, the
+/// edges of the vamps and both ends of the time line, `length` seconds long.
+pub fn section_targets(times: &Times, length: f64, file_secs: f64) -> Vec<f64> {
+    let joins =
+        (0..times.parts.len()).filter_map(|i| bounds(&times.parts, i, file_secs)).map(|(from, _)| from);
+    let vamps = times.vamps.iter().flat_map(|vamp| [vamp.start, vamp.end]);
+    [0.0, length, times.start, times.end.unwrap_or(length)]
+        .into_iter()
+        .chain(times.marks.iter().copied())
+        .chain(joins)
+        .chain(vamps)
+        .collect()
+}
+
 /// The places in the file an edge of part `part` snaps to: the edges of the other parts and the marks' places in the
 /// file.
 pub fn snap_targets(times: &Times, part: usize, file_secs: f64) -> Vec<f64> {
@@ -276,16 +366,13 @@ pub fn colour(part: &Part, pass: u32, file_secs: f64) -> Hsla {
     colour
 }
 
-/// A pass's header: "3", or "3 · 1 of 2" for a repeated part.
-pub fn header(index: usize, pass: u32, part: &Part) -> String {
-    if part.passes() > 1 {
-        t!("wave.part_pass", number = index + 1, pass = pass + 1, times = part.passes())
-    } else {
-        (index + 1).to_string()
-    }
+/// What a part's block is labelled: "Part 3", "Part 3 ×2" for a repeated one, "Silence".
+pub fn title(index: usize, part: &Part) -> String {
+    let name = if part.is_silence() { t!("wave.silence") } else { t!("wave.part", number = index + 1) };
+    if part.passes() > 1 { format!("{name} ×{}", part.passes()) } else { name }
 }
 
-/// What the list of parts names part `index`: its number and place in the file (or its silence), and how often.
+/// The accessible name of part `index`: its number and place in the file (or its silence), and how often.
 pub fn label(index: usize, part: &Part) -> String {
     let number = index + 1;
     match part.material {
@@ -383,6 +470,78 @@ mod tests {
     }
 
     #[test]
+    fn a_new_vamp_takes_the_place_of_those_it_overlaps() {
+        let mut t = times(Vec::new());
+        t.vamps = vec![
+            Vamp { start: 2.0, end: 4.0 },
+            Vamp { start: 6.0, end: 8.0 },
+            Vamp { start: 9.0, end: 10.0 },
+        ];
+        let (next, at) = with_vamp(&t, 4.0, 7.0);
+        assert_eq!(at, 1);
+        assert_eq!(
+            next.vamps,
+            [Vamp { start: 2.0, end: 4.0 }, Vamp { start: 4.0, end: 7.0 }, Vamp { start: 9.0, end: 10.0 }]
+        );
+        let repeated = times(vec![Part::file(0.0, 4.0), Part::file(8.0, 10.0).times(3)]);
+        assert_eq!(first_pass(&repeated, 1, FILE), Some((4.0, 6.0)), "only the first pass");
+    }
+
+    /// Without parts the first cut comes first: only what lies within start–end counts, and the times shift by the start.
+    #[test]
+    fn a_section_becomes_a_part_of_its_own() {
+        let mut t = times(Vec::new());
+        (t.start, t.end) = (5.0, Some(35.0));
+        t.marks = vec![12.0];
+        let (next, remap, parts) = own_part(&t, 10.0, 20.0, FILE);
+        assert_eq!(next.parts, [Part::file(5.0, 10.0), Part::file(10.0, 20.0), Part::file(20.0, 35.0)]);
+        assert_eq!(parts, 1..2);
+        assert_eq!((next.marks[0], remap.place(12.0)), (7.0, Some(7.0)));
+        // Reaching past start and end: to there.
+        let (next, _, parts) = own_part(&t, 0.0, 20.0, FILE);
+        assert_eq!((next.parts.len(), parts), (2, 0..1));
+        let (next, _, parts) = own_part(&t, 20.0, 40.0, FILE);
+        assert_eq!((next.parts.len(), parts), (2, 1..2));
+        // Outside them: nothing happens.
+        let (next, _, parts) = own_part(&t, 36.0, 39.0, FILE);
+        assert_eq!((next, parts), (t, 0..0));
+        // Over a join, and from the middle of a repeat.
+        let t = times(vec![Part::file(0.0, 10.0).times(2), Part::file(20.0, 30.0)]);
+        let (next, _, parts) = own_part(&t, 15.0, 25.0, FILE);
+        assert_eq!(next.parts[parts], [Part::file(5.0, 10.0), Part::file(20.0, 25.0)]);
+    }
+
+    #[test]
+    fn a_section_is_removed_or_silenced() {
+        let mut t = times(vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
+        t.marks = vec![2.0, 9.0, 18.0];
+        let (next, remap) = without(&t, 5.0, 15.0, FILE);
+        assert_eq!(next.parts, [Part::file(0.0, 5.0), Part::file(25.0, 30.0)]);
+        assert_eq!(next.marks, [2.0, 8.0]);
+        assert_eq!(remap.place(18.0), Some(8.0));
+        let (all, _) = without(&t, 0.0, 20.0, FILE);
+        assert_eq!(all, t, "something has to be left");
+        let (next, _, at) = silenced(&t, 5.0, 15.0, FILE);
+        assert_eq!(next.parts, [Part::file(0.0, 5.0), Part::silence(10.0), Part::file(25.0, 30.0)]);
+        assert_eq!((at, next.marks), (1, vec![2.0, 18.0]), "the timing stays");
+        let whole = times(Vec::new());
+        assert_eq!(without(&whole, 0.0, 10.0, FILE).0.parts, [Part::file(10.0, 40.0)]);
+    }
+
+    #[test]
+    fn a_section_snaps_to_what_is_on_the_time_line() {
+        let mut t = times(vec![Part::file(0.0, 10.0), Part::file(20.0, 30.0)]);
+        t.start = 1.0;
+        t.marks = vec![4.0];
+        t.vamps = vec![Vamp { start: 12.0, end: 14.0 }];
+        let targets = section_targets(&t, 20.0, FILE);
+        for (near, at) in [(0.9, 1.0), (4.1, 4.0), (9.95, 10.0), (12.1, 12.0), (13.9, 14.0), (19.9, 20.0)] {
+            assert_eq!(snap(near, &targets, 0.2), at);
+        }
+        assert_eq!(snap(7.0, &targets, 0.2), 7.0);
+    }
+
+    #[test]
     fn a_dragged_level_line_snaps_to_0_db() {
         assert_eq!(db_share(TOP_DB), 0.0);
         assert_eq!(db_share(BOTTOM_DB), 1.0);
@@ -431,9 +590,11 @@ mod tests {
     fn a_part_gets_a_vamp_over_its_first_pass() {
         let mut t = times(vec![Part::file(0.0, 8.0), Part::file(24.0, 32.0).times(2)]);
         t.vamps = vec![Vamp { start: 2.0, end: 10.0 }, Vamp { start: 30.0, end: 31.0 }];
-        let vamped = vamp_part(&t, 1, FILE);
+        let (from, to) = first_pass(&t, 1, FILE).unwrap();
+        let (vamped, at) = with_vamp(&t, from, to);
+        assert_eq!(at, 0);
         assert_eq!(vamped.vamps, [Vamp { start: 8.0, end: 16.0 }, Vamp { start: 30.0, end: 31.0 }]);
-        assert_eq!(vamp_part(&t, 5, FILE), t, "no such part");
+        assert_eq!(first_pass(&t, 5, FILE), None, "no such part");
     }
 
     #[test]

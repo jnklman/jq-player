@@ -168,7 +168,9 @@ pub enum PlayerKey {
     Mark,
     /// S: splits the part there.
     Split,
-    /// Delete: removes the selected part.
+    /// V: a vamp over the selected section or part.
+    Vamp,
+    /// Delete: removes what is selected (a part, vamp, mark or section).
     Remove,
     /// Ctrl+D: a copy of the selected part after it.
     Duplicate,
@@ -187,6 +189,7 @@ impl PlayerKey {
             ("o", false, false) => Some(Self::End),
             ("m", false, false) => Some(Self::Mark),
             ("s", false, false) => Some(Self::Split),
+            ("v", false, false) => Some(Self::Vamp),
             ("delete", false, false) => Some(Self::Remove),
             ("d", true, false) => Some(Self::Duplicate),
             ("left", false, true) => Some(Self::Earlier),
@@ -195,10 +198,13 @@ impl PlayerKey {
         }
     }
 
-    /// Whether it acts on the parts, not on the player: it clicks nothing, so it works from a control reached with Tab
-    /// too (the list of parts).
-    fn on_parts(self) -> bool {
-        matches!(self, Self::Split | Self::Remove | Self::Duplicate | Self::Earlier | Self::Later)
+    /// Whether it acts on what is selected, not on the player: it clicks nothing, so it works from a control reached
+    /// with Tab too (the blocks of the parts and vamps).
+    fn on_selection(self) -> bool {
+        matches!(
+            self,
+            Self::Split | Self::Vamp | Self::Remove | Self::Duplicate | Self::Earlier | Self::Later
+        )
     }
 
     /// The key as tooltips name it.
@@ -209,6 +215,7 @@ impl PlayerKey {
             Self::End => "O".into(),
             Self::Mark => "M".into(),
             Self::Split => "S".into(),
+            Self::Vamp => "V".into(),
             Self::Remove => t!("key.delete"),
             Self::Duplicate => format!("{}+D", t!("key.ctrl")),
             Self::Earlier => format!("{}+←", t!("key.alt")),
@@ -403,7 +410,8 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
         && let Some(key) = PlayerKey::of(&keystroke.key, false, false)
         && (editing || key == PlayerKey::Play)
     {
-        return (!(editing && now.focused == Focused::Tabbed) || key.on_parts()).then_some(Key::Player(key));
+        return (!(editing && now.focused == Focused::Tabbed) || key.on_selection())
+            .then_some(Key::Player(key));
     }
     if now.focused == Focused::Tabbed && !wins && bound != Some(ControlAction::Panic) {
         return None;
@@ -1197,9 +1205,13 @@ mod tests {
         assert_eq!(take("ctrl-y", Mode::Edit, Focused::Control), Some(Key::Redo));
         assert_eq!(take("ctrl-c", Mode::Edit, Focused::Control), None);
         assert_eq!(take("f", Mode::Edit, Focused::Control), Some(Key::Act(Action::FadeAll)));
-        // Its parts: also from the list of parts reached with Tab, never in show mode nor from a field.
+        // What is selected: also from the blocks reached with Tab, never in show mode nor from a field.
         let player = |key| Some(Key::Player(key));
         assert_eq!(take("s", Mode::Edit, Focused::Control), player(PlayerKey::Split));
+        assert_eq!(take("v", Mode::Edit, Focused::Tabbed), player(PlayerKey::Vamp));
+        assert_eq!(take("v", Mode::Show, Focused::Control), None);
+        assert_eq!(take("v", Mode::Edit, Focused::TextField), None);
+        assert_eq!(take("ctrl-v", Mode::Edit, Focused::Control), None);
         assert_eq!(take("delete", Mode::Edit, Focused::Tabbed), player(PlayerKey::Remove));
         assert_eq!(take("ctrl-d", Mode::Edit, Focused::Tabbed), player(PlayerKey::Duplicate));
         assert_eq!(take("alt-left", Mode::Edit, Focused::Control), player(PlayerKey::Earlier));

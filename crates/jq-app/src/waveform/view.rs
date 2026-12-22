@@ -287,7 +287,9 @@ impl Render for Waveform {
         let handles = (!shown.locked).then(|| {
             let handle = |id: ElementId, secs: f64, which: Handle, tip: String, label: String| {
                 let grabbing = entity.clone();
-                let grab = move |cx: &mut App| grabbing.update(cx, |this, cx| this.grab(which, cx));
+                let grab = move |_: &MouseDownEvent, cx: &mut App| {
+                    grabbing.update(cx, |this, cx| this.grab(which, cx))
+                };
                 grip(full_height().left(at(secs)), id, tip, label, grab)
             };
             let line = |colour: u32| div().mx_auto().h_full().w(space(0.5)).bg(rgb(colour));

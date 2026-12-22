@@ -1,10 +1,11 @@
 //! Positions of a sound cue (or a playlist item) on its waveform, shared by the inspector's small waveform and the waveform dialog: what
 //! dragging a handle or double-clicking does, the fade envelope, the loudest peak under a stretch of time, the ruler,
 //! trimming silence. The peaks themselves come from [`peaks`]; the inspector's waveform is [`view`], the waveform
-//! dialog's zoomable one [`timeline`] (the dialog: `crate::dialogs::waveform`).
+//! dialog's zoomable one [`timeline`] and what is selected on it [`selection`] (the dialog: `crate::dialogs::waveform`).
 
 pub mod parts;
 pub mod peaks;
+pub mod selection;
 pub mod timeline;
 pub mod view;
 
@@ -376,13 +377,13 @@ pub fn level_of(stretch: &Stretch, since: f64, until: f64) -> f64 {
 }
 
 /// `place` (as high as the waveform, its left edge at the position) as a handle to drag sideways, `space(3)` wide around
-/// the position; `grab` is called when it is pressed.
+/// the position; `grab` is called when it is pressed, with where.
 fn grip(
     place: Div,
     id: ElementId,
     tip: String,
     label: String,
-    grab: impl Fn(&mut App) + 'static,
+    grab: impl Fn(&MouseDownEvent, &mut App) + 'static,
 ) -> impl IntoElement + ParentElement + Styled {
     place
         .id(id)
@@ -396,7 +397,7 @@ fn grip(
             // A double-click goes on to the waveform: on a mark it removes the mark.
             if e.click_count < 2 {
                 cx.stop_propagation();
-                grab(cx);
+                grab(e, cx);
             }
         })
         .with_tip(Tip::new(tip))

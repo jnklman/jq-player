@@ -165,12 +165,17 @@ pub fn ghost_with(id: impl Into<ElementId>, enabled: bool, foreground: u32) -> B
 /// The primary button: semibold `primary_foreground` on `primary` (85 % while hovered); the caller gives the size and
 /// one child.
 pub fn primary(id: impl Into<ElementId>) -> Button {
-    let hover = crate::theme::alpha(color::PRIMARY, 0.85);
+    filled(id, color::PRIMARY, color::PRIMARY_FOREGROUND)
+}
+
+/// [`primary`] in another colour: `foreground` on `fill`.
+pub fn filled(id: impl Into<ElementId>, fill: u32, foreground: u32) -> Button {
+    let hover = crate::theme::alpha(fill, 0.85);
     Button::new(id)
         .custom(
             Colors::new()
-                .color(rgb(color::PRIMARY).into())
-                .foreground(rgb(color::PRIMARY_FOREGROUND).into())
+                .color(rgb(fill).into())
+                .foreground(rgb(foreground).into())
                 .hover(hover)
                 .active(hover),
         )
@@ -178,8 +183,8 @@ pub fn primary(id: impl Into<ElementId>) -> Button {
         .p_0()
         .rounded(radius::LG)
         // A custom variant rests at 20 % of its colour: the fill at rest is set here.
-        .bg(rgb(color::PRIMARY))
-        .text_color(rgb(color::PRIMARY_FOREGROUND))
+        .bg(rgb(fill))
+        .text_color(rgb(foreground))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
 }

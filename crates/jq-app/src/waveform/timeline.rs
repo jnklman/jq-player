@@ -1,23 +1,30 @@
-//! The waveform dialog's zoomable waveform: a time ruler, the waveform with start, end, fades, vamps and marks as
-//! handles, the click cursor and the preview's position. Edits go out as [`TimelineEvent::Commit`]; while a handle is
-//! dragged, [`Timeline::dragged`] is the dragged copy, which the dialog shows in its fields.
+//! The waveform dialog's zoomable timeline, in lanes named at its left: the source file (only when asked for), a time
+//! ruler, the cue as a whole (a bar from start to end with the handles of its fades), its parts, the waveform, the
+//! vamps and the marks. Edits go out as [`TimelineEvent::Commit`]; while a handle is dragged, [`Timeline::dragged`] is
+//! the dragged copy, which the dialog shows in its fields.
 //!
-//! A cue with parts is drawn in its cue time: each pass from the file's peaks in the colour of its place in the file,
-//! under a header strip that selects the part and drags it elsewhere; the selected part is outlined, its edges trim
-//! it. Each pass is drawn at its level, which a yellow line shows (following the level fades between parts); the
-//! selected part's line is dragged up and down to set its level (snapping to 0 dB, Alt freely), and a yellow bar at
-//! its split shows the fade into it, dragged sideways to shift that fade around the split (snapping to all before,
-//! centred and all after it). Above it the whole file lies in a slim lane of its own (what plays coloured, the rest
-//! dim; a drag across it picks a stretch to insert), each pass joined to its place there by a ribbon.
+//! One thing is selected at a time ([`Selection`]): a click on a bar, block or mark selects it, a click on the
+//! waveform sets the cursor, a drag across the waveform selects a section (its edges, draggable afterwards, snap to
+//! what is on the time line, Alt freely), with buttons over it to make a vamp of it and to hear it. The cursor is
+//! dragged on the ruler, which leaves the selection as it is.
+//!
+//! A cue with parts is drawn in its cue time: each pass from the file's peaks in the colour of its place in the file.
+//! Its part's block selects it and drags it elsewhere, the selected part's edges trim it. Each pass is drawn at its
+//! level, which a yellow line shows through the whole cue (following the level fades between parts, broken at jumps
+//! and silence; no line while all of it is at 0 dB and no part is selected); the selected part's is stronger, reaches
+//! into its neighbours as far as level fades do, and is dragged up and down to set the level (snapping to 0 dB, Alt
+//! freely). A yellow bar at the selected part's split shows the fade into it, dragged sideways to shift that fade
+//! around the split (snapping to all before, centred and all after it). In the file's lane what plays is coloured, the
+//! rest dim; a drag across it picks a stretch to insert, and ribbons join each pass to its place there.
 //!
 //! The timeline keeps its own scroll offset and draws everything in the view's coordinates: the peaks one column per
 //! device pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. A column always
 //! covers the same stretch of the file and the picture moves by whole device pixels, so scrolling shifts it without
-//! changing it (it would flicker otherwise). Its scrollbar is drawn by hand: a thumb shown under the pointer, dragged,
-//! or moved with the keys while focused (and then shown too).
+//! changing it (it would flicker otherwise). Its scrollbar is drawn by hand, while zoomed in: a thumb, dragged or
+//! moved with the keys while focused.
 //!
-//! Whatever is dragged along the time line (a handle, a part's edge or header, the cursor) scrolls the view while the
-//! pointer is held near a side of it or past it, and goes along.
+//! Whatever is dragged along the time line (a handle, a part's edge or block, a section, the cursor) scrolls the view
+//! while the pointer is held near a side of it or past it, and goes along.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -25,35 +32,41 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use gpui_kit::accesskit::Toggled;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, EventEmitter, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels,
-    Point, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, TestSupportExt, Window, black, canvas,
-    div, fill, point, px, rgb, size,
+    App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, ElementId, EventEmitter, FocusHandle,
+    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent,
+    Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Subscription, TestSupportExt,
+    Window, black, canvas, div, fill, point, px, rgb, size,
 };
 
-use jq_show::parts::{Span, level_at};
+use jq_show::parts::{Join, Span, level_at};
 use jq_show::{Pass, SoundCue};
 
 use super::parts::{
-    self as part_edit, bounds, db_share, dragged_db, fade_window, levels, move_slot, part_at, passes,
-    shifted_before, snap_targets, trimmed,
+    self as part_edit, bounds, db_share, dragged_db, fade_window, levels, move_slot, passes, section_targets,
+    shifted_before, snap, snap_targets, trimmed,
 };
 use super::peaks::{Load, Peaks, Tiles};
+use super::selection::Selection;
 use super::{
     Edge, FadeSegment, Handle, Stretch, Times, drag_handle, fade_segments, grip, handle_time, level_of,
     ruler_label, ruler_ticks, settle_times, toggle_mark,
 };
+use crate::assets::Icon;
 use crate::errors::detail_text;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::input::round_ms;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
-use crate::widgets::{Glider, Tip, TipExt, WHEEL_GLIDE};
+use crate::widgets::{
+    Button, Glider, Tip, TipExt, WHEEL_GLIDE, filled, focus_handle, focus_outline, focus_visible, ghost_with,
+    icon, outline_content,
+};
 
 /// Height of the time ruler above the waveform.
-const RULER: f32 = 20.0;
+const RULER: f32 = 24.0;
 /// Closest zoom, in pixels per second.
 const MAX_PX_PER_SEC: f64 = 2000.0;
 /// Peaks asked for per second of audio; the backend has about 190 (one per 256 frames at 48 kHz).
@@ -64,9 +77,22 @@ const NOTCH: f32 = 100.0;
 const FILE_LANE: f32 = 44.0;
 /// Height of the ribbons between the file lane and the passes.
 const RIBBONS: f32 = 28.0;
-/// Height of a pass's header strip.
-const HEADER: f32 = 18.0;
-/// How near (px) an edge snaps to a mark or another part's edge, and how far a header moves before it drags.
+/// Width of the lanes' names, left of them.
+const GUTTER: f32 = 76.0;
+/// Height of the lanes of the cue, the parts and the vamps, and of the marks'; the blocks in them, and the room above.
+const LANE: f32 = 32.0;
+const MARKS: f32 = 28.0;
+const BLOCK: f32 = 22.0;
+const BLOCK_TOP: f32 = 5.0;
+/// Width of an edge's handle in a lane, and how much further than that it is grabbed on each side.
+const EDGE: f32 = 7.0;
+const EDGE_REACH: f32 = 2.5;
+/// Side of a fade's square handle, and how far it keeps from the start or end (px), to be grabbed beside its handle.
+const FADE_SQUARE: f32 = 10.0;
+const FADE_AWAY: f32 = 15.0;
+/// How near a side of the view the middle of the buttons over a section comes (px).
+const CHIP_REACH: f32 = 210.0;
+/// How near (px) an edge snaps to a mark or another part's edge, and how far the pointer moves before it drags.
 const SNAP_PX: f64 = 8.0;
 const DRAG_PX: f32 = 4.0;
 /// How near (px) a side of the view the pointer dragging something along the time line scrolls the view, and how fast
@@ -79,8 +105,11 @@ const LINE_MARGIN: f32 = 6.0;
 /// Height of the fade bar at the top of the waveform, and of the level line's grip.
 const FADE_BAR: f32 = 8.0;
 const LINE_GRIP: f32 = 12.0;
-/// Height of the scrollbar along the bottom (px); a mark's handle sits above it, so grabbing one never scrolls.
-const SCROLLBAR: f32 = 10.0;
+/// Height of the scrollbar along the bottom (px).
+const SCROLLBAR: f32 = 12.0;
+/// The waveform's least height, and the room the label of the cue's bar takes.
+const WAVE_MIN: f32 = 80.0;
+const CUE_LABEL: f32 = 84.0;
 
 /// What the dialog hears from its timeline.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +118,19 @@ pub enum TimelineEvent {
     Commit(Times),
     /// The cursor was placed (a click or a scrub ended).
     Scrub(f64),
+    /// A button over the selected section.
+    Section(SectionAction),
+}
+
+/// What the buttons over the selected section do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionAction {
+    /// Makes a vamp of it.
+    Vamp,
+    /// Plays it, or stops the preview.
+    Play,
+    /// Plays its loop point as if it were a vamp.
+    Loop,
 }
 
 /// What the dialog shows on the timeline.
@@ -101,8 +143,11 @@ pub struct Shown {
     pub file_duration: Option<f64>,
     pub times: Times,
     pub locked: bool,
-    /// It can have marks (a sound cue, not a playlist item): a double-click sets or removes one.
+    /// It can have vamps and marks (a sound cue, not a playlist item): a double-click sets or removes a mark.
     pub marks: bool,
+    /// The preview output is set, so it can be heard; and its preview runs.
+    pub audible: bool,
+    pub previewing: bool,
     /// Where the preview plays; `None` while it does not.
     pub playhead: Option<f64>,
     /// The show's minimum level, where fades in dB start.
@@ -118,11 +163,15 @@ enum Press {
     Handle(Handle, Times),
     /// The scrollbar's thumb, from where it was pressed (window x) and the offset then.
     Thumb(Pixels, f32),
-    /// A stretch of the file picked on the file lane, from where it was pressed (file seconds).
-    Pick(f64),
+    /// A stretch of the file picked on the file lane, from where it was pressed (window x until it moved far enough to
+    /// be a drag, and file seconds).
+    Pick { from: Option<Pixels>, at: f64 },
+    /// A section of the waveform: its fixed end, and where it was pressed (window x) until it moved far enough to be a
+    /// drag; let go before, it was a click, which sets the cursor.
+    Section { anchor: f64, from: Option<Pixels> },
     /// An edge of a part.
     Trim(Trim),
-    /// A part by its header, from where it was pressed (window x), and where it would go (index and cue time).
+    /// A part by its block, from where it was pressed (window x), and where it would go (index and cue time).
     Move { part: usize, from: Pixels, slot: Option<(usize, f64)> },
     /// A part's level line, with the times when it was pressed and the edited copy.
     Level { part: usize, base: Times, times: Times },
@@ -198,15 +247,15 @@ pub struct Timeline {
     /// Direction of the last scroll (1 = later), so more detail is fetched ahead than behind.
     heading: i8,
     cursor: Option<f64>,
-    /// The selected part.
-    selected: Option<usize>,
-    /// The stretch of the file picked on the file lane (file seconds).
-    pick: Option<(f64, f64)>,
+    selection: Selection,
+    /// The source file's lane is shown.
+    file_lane: bool,
     press: Option<Press>,
+    /// How far right of the pressed handle's position the pointer is (px), so it does not jump there.
+    grip: f32,
     /// The pointer of the press, once it moved.
     held: Option<Held>,
-    hovered: bool,
-    /// The box inside its border, as last laid out.
+    /// The box of the lanes (without their names), as last laid out.
     view: Rc<Cell<Bounds<Pixels>>>,
     /// The width `scroll_left` is for.
     width: f32,
@@ -227,11 +276,11 @@ impl Timeline {
             glider: Glider::default(),
             heading: 1,
             cursor: None,
-            selected: None,
-            pick: None,
+            selection: Selection::Cursor,
+            file_lane: false,
             press: None,
+            grip: 0.0,
             held: None,
-            hovered: false,
             view: Rc::default(),
             width: 0.0,
             scrollbar: cx.focus_handle().tab_stop(true),
@@ -260,7 +309,7 @@ impl Timeline {
             self.scroll_left = self.scroll_left.clamp(0.0, self.scroll_range());
         }
         if let Some(playhead) = shown.playhead
-            && !matches!(self.press, Some(Press::Handle(..)))
+            && self.press.is_none()
             && self.zoom > 1.0
         {
             let at = (playhead * self.px_per_sec(cx)) as f32;
@@ -269,12 +318,20 @@ impl Timeline {
                 self.set_scroll(at - width * 0.1, cx);
             }
         }
-        let count = shown.times.parts.len();
-        self.selected = self.selected.map(|part| part.min(count.saturating_sub(1))).filter(|_| count > 0);
-        if count == 0 {
-            self.pick = None;
+        if let Some(old) = &self.shown {
+            self.selection = self.selection.after(&old.times, &shown.times);
         }
         self.shown = Some(shown);
+        self.selection = self.selection.within(self.duration(cx));
+    }
+
+    /// Takes `times` at once, before the next [`Timeline::show`]; what is selected goes along.
+    pub fn put(&mut self, times: &Times, cx: &mut Context<Self>) {
+        if let Some(shown) = self.shown.as_mut() {
+            self.selection = self.selection.after(&shown.times, times);
+            shown.times = times.clone();
+            cx.notify();
+        }
     }
 
     fn overview(&self, cx: &App) -> Option<Load> {
@@ -313,30 +370,73 @@ impl Timeline {
         self.shown.as_ref().is_some_and(|shown| !shown.times.parts.is_empty())
     }
 
-    /// Where the time ruler starts: below the file lane and the ribbons of a cue with parts.
-    fn lane_top(&self) -> f32 {
-        if self.has_parts() { FILE_LANE + RIBBONS } else { 0.0 }
+    /// Where the time ruler starts: below the file lane and the ribbons.
+    fn ruler_top(&self) -> f32 {
+        if self.file_lane { FILE_LANE + RIBBONS } else { 0.0 }
     }
 
-    /// Where the waveform starts: below the ruler (and the headers of the passes).
+    /// Where the lane of the cue starts, and that of the parts.
+    fn cue_top(&self) -> f32 {
+        self.ruler_top() + RULER
+    }
+
+    fn parts_top(&self) -> f32 {
+        self.cue_top() + LANE
+    }
+
+    /// Where the waveform starts: below the lanes above it.
     fn wave_top(&self) -> f32 {
-        self.lane_top() + RULER + if self.has_parts() { HEADER } else { 0.0 }
+        self.parts_top() + if self.has_parts() { LANE } else { 0.0 }
+    }
+
+    /// Height of the lanes of the vamps and marks, which a playlist item does not have, and of all below the waveform.
+    fn lanes_below(&self) -> f32 {
+        if self.shown.as_ref().is_some_and(|shown| shown.marks) { LANE + MARKS } else { 0.0 }
+    }
+
+    fn below_wave(&self) -> f32 {
+        self.lanes_below() + SCROLLBAR
+    }
+
+    /// The least height it needs: its lanes and a waveform still to be read.
+    pub fn min_height(&self) -> Pixels {
+        px(self.wave_top() + WAVE_MIN + self.below_wave())
+    }
+
+    fn wave_height(&self) -> f32 {
+        (f32::from(self.view.get().size.height) - self.wave_top() - self.below_wave()).max(0.0)
+    }
+
+    pub fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.selection = selection.within(self.duration(cx));
+        cx.notify();
     }
 
     /// The selected part.
     pub fn selected(&self) -> Option<usize> {
-        self.selected
+        let count = self.shown.as_ref().map_or(0, |shown| shown.times.parts.len());
+        match self.selection {
+            Selection::Part(part) if part < count => Some(part),
+            _ => None,
+        }
     }
 
-    /// Selects part `part` (or none).
-    pub fn select(&mut self, part: Option<usize>, cx: &mut Context<Self>) {
-        self.selected = part;
+    /// Whether the source file's lane is shown.
+    pub fn file_lane(&self) -> bool {
+        self.file_lane
+    }
+
+    /// Shows or hides the source file's lane; hidden, no stretch of it stays selected.
+    pub fn show_file_lane(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.file_lane = on;
+        if !on && matches!(self.selection, Selection::Stretch { .. }) {
+            self.selection = Selection::Cursor;
+        }
         cx.notify();
-    }
-
-    /// The stretch of the file picked on the file lane.
-    pub fn pick(&self) -> Option<(f64, f64)> {
-        self.pick
     }
 
     /// Places the cursor (or takes it away).
@@ -425,6 +525,39 @@ impl Timeline {
         cx.notify();
     }
 
+    /// Zooms by `factor` around the middle of what is selected, else around the playhead or the cursor; around the
+    /// middle of the view where that is out of sight.
+    pub fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
+        let at = self.span(cx).map(|(from, to)| (from + to) / 2.0);
+        let playhead = self.shown.as_ref().and_then(|shown| shown.playhead);
+        let x = at
+            .or(playhead)
+            .or(self.cursor)
+            .map(|at| (at * self.px_per_sec(cx)) as f32 - self.scroll_left)
+            .filter(|x| (0.0..=self.view_width()).contains(x));
+        self.set_zoom(self.zoom * factor, x.map(|x| self.view.get().origin.x + px(x)), cx);
+    }
+
+    /// The stretch of the time line that is selected.
+    fn span(&self, cx: &App) -> Option<(f64, f64)> {
+        let shown = self.shown.as_ref()?;
+        self.selection.span(&shown.times, self.duration(cx), self.file_duration(cx))
+    }
+
+    /// Whether [`Timeline::zoom_to_selection`] has somewhere to go.
+    pub fn can_zoom_to_selection(&self, cx: &App) -> bool {
+        self.span(cx).is_some()
+    }
+
+    /// Zooms so that what is selected fills most of the view.
+    pub fn zoom_to_selection(&mut self, cx: &mut Context<Self>) {
+        let Some((from, to)) = self.span(cx) else { return };
+        let room = (to - from) * 0.15;
+        self.set_zoom(self.duration(cx) / (to - from + 2.0 * room), None, cx);
+        let left = ((from + to) / 2.0 * self.px_per_sec(cx)) as f32 - self.view_width() / 2.0;
+        self.set_scroll(left, cx);
+    }
+
     /// The seconds under window x `x`, to the millisecond.
     fn time_at(&self, x: Pixels, cx: &App) -> f64 {
         let pps = self.px_per_sec(cx);
@@ -454,27 +587,28 @@ impl Timeline {
         Some(sound)
     }
 
+    /// A press on the lanes beside everything in them.
     fn press_area(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
         if self.duration(cx) <= 0.0 {
             return;
         }
         let y = f32::from(e.position.y - self.view.get().origin.y);
-        if self.has_parts() && y < self.lane_top() {
+        let (wave_top, wave_bottom) = (self.wave_top(), self.wave_top() + self.wave_height());
+        let in_wave = (wave_top..wave_bottom).contains(&y);
+        let in_marks = (wave_bottom + LANE..wave_bottom + self.lanes_below()).contains(&y);
+        if y < self.ruler_top() {
             if y < FILE_LANE {
-                self.pick = None;
-                self.press = Some(Press::Pick(self.file_time_at(e.position.x, cx)));
-                cx.notify();
+                let at = self.file_time_at(e.position.x, cx);
+                self.press = Some(Press::Pick { from: Some(e.position.x), at });
             }
-            return;
-        }
-        let at = self.time_at(e.position.x, cx);
-        self.cursor = Some(at);
-        if let Some(shown) = self.shown.as_ref().filter(|shown| !shown.times.parts.is_empty()) {
-            self.selected = part_at(&shown.times.parts, at, self.file_duration(cx)).or(self.selected);
-        }
-        self.press = Some(Press::Scrub);
-        if e.click_count == 2 {
+        } else if y < self.cue_top() {
+            self.cursor = Some(self.time_at(e.position.x, cx));
+            self.press = Some(Press::Scrub);
+        } else if e.click_count == 2 && (in_wave || in_marks) {
             self.toggle_mark(e.position.x, cx);
+        } else if in_wave {
+            let anchor = self.time_at(e.position.x, cx);
+            self.press = Some(Press::Section { anchor, from: Some(e.position.x) });
         }
         cx.notify();
     }
@@ -487,16 +621,44 @@ impl Timeline {
             return;
         };
         let mut times = shown.times.clone();
-        times.marks = toggle_mark(&times.marks, self.time_at(x, cx), 8.0 / pps);
+        let at = self.time_at(x, cx);
+        times.marks = toggle_mark(&times.marks, at, 8.0 / pps);
+        // A new one is selected, one taken away leaves the cursor there.
+        let new = times.marks.iter().position(|&mark| mark == at);
+        self.put(&times, cx);
+        self.selection = new.map_or(Selection::Cursor, Selection::Mark);
         cx.emit(TimelineEvent::Commit(times));
     }
 
+    /// Presses `handle`: selects what it belongs to, and drags it.
     fn grab(&mut self, handle: Handle, cx: &mut Context<Self>) {
+        self.selection = match handle {
+            Handle::Start | Handle::End | Handle::FadeIn | Handle::FadeOut => Selection::Cue,
+            Handle::VampStart(i) | Handle::VampEnd(i) => Selection::Vamp(i),
+            Handle::Mark(i) => Selection::Mark(i),
+        };
+        cx.notify();
         let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked) else {
             return;
         };
         self.press = Some(Press::Handle(handle, shown.times.clone()));
-        cx.notify();
+    }
+
+    /// Keeps the handle at cue time `secs`, just pressed at window x `x`, as far from the pointer as it is.
+    fn keep_grip(&mut self, secs: f64, x: Pixels, cx: &App) {
+        if self.press.is_some() {
+            let at = (secs * self.px_per_sec(cx)) as f32 - self.scroll_left;
+            self.grip = f32::from(x - self.view.get().origin.x) - at;
+        }
+    }
+
+    /// Presses an edge of the selected section; the other one stays.
+    fn grab_section(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        if let Selection::Section { from, to } = self.selection {
+            let anchor = if edge == Edge::Start { to } else { from };
+            self.press = Some(Press::Section { anchor, from: None });
+            cx.notify();
+        }
     }
 
     /// Presses an edge of part `part`: the first pass's start or end.
@@ -559,8 +721,8 @@ impl Timeline {
         self.scroll_left = trim.scroll + (trim.shift(file) * trim.pps) as f32;
     }
 
-    /// While the pointer dragging something along the time line (a handle, a part's edge or header, the cursor) is
-    /// near a side of the view or past it, the view scrolls that way (the farther out, the faster) and what is dragged
+    /// While the pointer dragging something along the time line (a handle, a part's edge or block, a section, the cursor)
+    /// is near a side of the view or past it, the view scrolls that way (the farther out, the faster) and what is dragged
     /// goes along. It stops at the end of the time line, and when what is dragged stays behind the pointer (it ends at
     /// the file, the shortest length or another handle). Whether it goes on (on the next frame).
     fn scroll_drag(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
@@ -590,7 +752,9 @@ impl Timeline {
                 let under = self.time_at(held.position.x, cx);
                 behind(at(handle_time(times, *handle, duration)), at(under))
             }
-            Some(Press::Scrub | Press::Move { slot: Some(_), .. }) => false,
+            Some(Press::Scrub | Press::Section { from: None, .. } | Press::Move { slot: Some(_), .. }) => {
+                false
+            }
             _ => return false,
         };
         if out == 0.0 || width <= 0.0 || left_behind {
@@ -655,13 +819,13 @@ impl Timeline {
     fn line_share(&self, y: Pixels) -> f64 {
         let view = self.view.get();
         let top = f32::from(view.origin.y) + self.wave_top() + LINE_MARGIN;
-        let height = f32::from(view.size.height) - self.wave_top() - 2.0 * LINE_MARGIN;
+        let height = self.wave_height() - 2.0 * LINE_MARGIN;
         if height <= 0.0 { 0.0 } else { f64::from((f32::from(y) - top) / height) }
     }
 
-    /// Presses the header of part `part`: selects it, and drags it once the pointer moves.
-    fn grab_header(&mut self, part: usize, x: Pixels, cx: &mut Context<Self>) {
-        self.selected = Some(part);
+    /// Presses the block of part `part`: selects it, and drags it once the pointer moves.
+    fn grab_part(&mut self, part: usize, x: Pixels, cx: &mut Context<Self>) {
+        self.selection = Selection::Part(part);
         if self.shown.as_ref().is_some_and(|shown| !shown.locked) {
             self.press = Some(Press::Move { part, from: x, slot: None });
         }
@@ -689,7 +853,8 @@ impl Timeline {
             return;
         }
         let tick = self.held.and_then(|held| held.tick);
-        self.held = Some(Held { position: e.position, alt: e.modifiers.alt, tick });
+        let position = point(e.position.x - px(self.grip), e.position.y);
+        self.held = Some(Held { position, alt: e.modifiers.alt, tick });
         self.drag_to(cx);
     }
 
@@ -704,12 +869,46 @@ impl Timeline {
         let pps = self.px_per_sec(cx);
         let file_at = self.file_time_at(position.x, cx);
         let parts = self.shown.as_ref().map(|shown| shown.times.parts.clone()).unwrap_or_default();
+        let near = if alt || pps <= 0.0 { 0.0 } else { SNAP_PX / pps };
         match self.press.as_mut() {
             Some(Press::Scrub) => self.cursor = Some(at),
-            Some(Press::Handle(handle, times)) => drag_handle(times, *handle, at, duration),
-            Some(Press::Pick(from)) => {
-                let (from, to) = (from.min(file_at), from.max(file_at));
-                self.pick = (to > from).then_some((from, to));
+            Some(Press::Handle(handle, times)) => {
+                // A vamp's edge snaps to all but itself.
+                let at = match *handle {
+                    Handle::VampStart(i) | Handle::VampEnd(i) if near > 0.0 && i < times.vamps.len() => {
+                        let mut others = times.clone();
+                        others.vamps.remove(i);
+                        round_ms(snap(at, &section_targets(&others, duration, file), near))
+                    }
+                    _ => at,
+                };
+                drag_handle(times, *handle, at, duration);
+            }
+            Some(Press::Pick { from, at }) => {
+                if from.is_some_and(|x| f32::from(position.x - x).abs() <= DRAG_PX) {
+                    return;
+                }
+                *from = None;
+                let (from, to) = (at.min(file_at), at.max(file_at));
+                if to - from >= part_edit::MIN_PART {
+                    self.selection = Selection::Stretch { from, to };
+                }
+            }
+            Some(Press::Section { anchor, from }) => {
+                if from.is_some_and(|x| f32::from(position.x - x).abs() <= DRAG_PX) {
+                    return;
+                }
+                let targets = match &self.shown {
+                    Some(shown) if near > 0.0 => section_targets(&shown.times, duration, file),
+                    _ => Vec::new(),
+                };
+                if from.take().is_some() {
+                    *anchor = round_ms(snap(*anchor, &targets, near));
+                    self.selection = Selection::Cursor;
+                }
+                if let Some(section) = Selection::section(*anchor, round_ms(snap(at, &targets, near))) {
+                    self.selection = section;
+                }
             }
             Some(Press::Trim(_)) => self.retrim(cx),
             Some(Press::Move { part, from, slot }) => {
@@ -726,7 +925,6 @@ impl Timeline {
             Some(Press::Fade { part, from, was, len, base, times }) => {
                 if pps > 0.0 {
                     let delta = f64::from(f32::from(position.x - *from)) / pps;
-                    let near = if alt { 0.0 } else { SNAP_PX / pps };
                     let before = shifted_before(*was, *len, delta, near);
                     let fade = base.parts.get(*part).and_then(|part| part.fade);
                     *times = part_edit::with_fade(base, *part, fade, Some(before));
@@ -747,6 +945,7 @@ impl Timeline {
 
     fn release(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.held = None;
+        self.grip = 0.0;
         let Some(press) = self.press.take() else {
             return;
         };
@@ -757,10 +956,23 @@ impl Timeline {
                     cx.emit(TimelineEvent::Scrub(cursor));
                 }
             }
-            Press::Handle(_, mut times) => {
+            Press::Handle(handle, mut times) => {
+                // Settling sorts vamps and marks: the dragged one stays selected.
+                let vamp = match handle {
+                    Handle::VampStart(i) | Handle::VampEnd(i) => times.vamps.get(i).copied(),
+                    _ => None,
+                };
+                let mark = if let Handle::Mark(i) = handle { times.marks.get(i).copied() } else { None };
                 settle_times(&mut times, self.duration(cx), 0.0005);
                 // A click on a handle moves nothing: no commit, no undo step.
                 if self.shown.as_ref().is_some_and(|shown| shown.times != times) {
+                    self.put(&times, cx);
+                    if let Some(i) = vamp.and_then(|vamp| times.vamps.iter().position(|v| *v == vamp)) {
+                        self.selection = Selection::Vamp(i);
+                    } else if let Some(i) = mark.and_then(|mark| times.marks.iter().position(|m| *m == mark))
+                    {
+                        self.selection = Selection::Mark(i);
+                    }
                     cx.emit(TimelineEvent::Commit(times));
                 }
             }
@@ -782,13 +994,18 @@ impl Timeline {
                     cx.emit(TimelineEvent::Commit(times));
                 }
             }
-            Press::Pick(at) => {
+            Press::Section { anchor, from: Some(_) } => {
+                self.cursor = Some(anchor);
+                self.selection = Selection::Cursor;
+                cx.emit(TimelineEvent::Scrub(anchor));
+            }
+            Press::Pick { from: Some(_), at } => {
                 // A click on the file lane: the cursor to where that place of the file plays first.
-                if self.pick.is_none()
-                    && let Some(sound) = self.sound()
+                if let Some(sound) = self.sound()
                     && let Some(&cursor) = sound.cue_times(at, self.file_duration(cx)).first()
                 {
                     self.cursor = Some(round_ms(cursor));
+                    self.selection = Selection::Cursor;
                     cx.emit(TimelineEvent::Scrub(round_ms(cursor)));
                 }
             }
@@ -796,11 +1013,12 @@ impl Timeline {
                 let file = self.file_duration(cx);
                 if let Some(shown) = self.shown.as_ref() {
                     let (times, _) = part_edit::edit(&shown.times, |sound| sound.move_part(part, to, file));
-                    self.selected = Some(to);
+                    self.put(&times, cx);
+                    self.selection = Selection::Part(to);
                     cx.emit(TimelineEvent::Commit(times));
                 }
             }
-            Press::Move { .. } | Press::Thumb(..) => {}
+            Press::Section { .. } | Press::Pick { .. } | Press::Move { .. } | Press::Thumb(..) => {}
         }
     }
 
@@ -978,7 +1196,8 @@ pub(super) fn cue_columns(
         .collect()
 }
 
-/// The whole file in `count` columns for the file lane: what the parts play in their colours, the rest dim.
+/// The whole file in `count` columns for the file lane: what the parts play in their colours, the rest dim (without
+/// parts all of it plays).
 fn file_columns(overview: &Stretch, parts: &[jq_show::Part], count: usize) -> Vec<(f32, Option<Hsla>)> {
     let file = overview.to;
     if count == 0 || file <= 0.0 {
@@ -989,7 +1208,7 @@ fn file_columns(overview: &Stretch, parts: &[jq_show::Part], count: usize) -> Ve
         .iter()
         .filter_map(|part| part.range(file).map(|range| (range, part_edit::colour(part, 0, file))))
         .collect();
-    let rest = alpha(color::DIM, 0.6);
+    let rest = if parts.is_empty() { rgb(color::FG_2).into() } else { alpha(color::DIM, 0.6) };
     (0..count)
         .map(|column| {
             let since = column as f64 * per;
@@ -1010,44 +1229,560 @@ struct Ribbon {
     colour: Hsla,
 }
 
+/// A block in a lane: the bar of the cue, a part, a vamp.
+struct Block {
+    id: ElementId,
+    /// Where the lane starts, and the block in it (view px).
+    lane: f32,
+    left: f32,
+    width: f32,
+    colour: Hsla,
+    label: String,
+    /// Its accessible name.
+    name: String,
+    /// What a press selects.
+    selects: Selection,
+}
+
+/// What a frame draws the lanes with: the times (the dragged copy while something is dragged), where its times are in
+/// the view, and what follows from them.
+struct Lanes<'a> {
+    times: &'a Times,
+    spans: &'a [Span],
+    resolved: &'a [Pass],
+    file_duration: f64,
+    end: f64,
+    locked: bool,
+    /// Pixels a second, the content's width and how far it is scrolled.
+    pps: f64,
+    content: f64,
+    left: f64,
+    width: f32,
+}
+
+impl Lanes<'_> {
+    /// View x of a cue time (clamped to the content, as `px`).
+    fn x(&self, secs: f64) -> f32 {
+        ((secs * self.pps).clamp(0.0, self.content) - self.left) as f32
+    }
+
+    /// View x of a place in the file on the file lane.
+    fn file_x(&self, secs: f64) -> f32 {
+        if self.file_duration > 0.0 {
+            self.width * (secs / self.file_duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+}
+
 impl Timeline {
-    /// What a cue with parts adds to the timeline: the file lane's pick, its playhead and cursor, the header strip of
-    /// each pass (pressed: selects its part and drags it elsewhere), the joins, the selected part's outline and edges,
-    /// where a dragged part would go.
+    /// `element` as a button named `name` that selects `selects` with Enter, and with the pointer calls `press`; a
+    /// double-click with `through` goes on to what lies under it.
     #[allow(clippy::too_many_arguments)]
-    fn parts_layer(
+    fn pressable(
         &self,
-        times: &Times,
-        spans: &[Span],
-        colours: &[Hsla],
-        file_duration: f64,
-        lane_top: f32,
-        sound: &SoundCue,
-        resolved: &[Pass],
-        x: impl Fn(f64) -> f32 + Copy,
-        file_x: impl Fn(f64) -> f32 + Copy,
-        shown: &Shown,
+        element: Stateful<Div>,
+        id: &ElementId,
+        name: String,
+        selects: Selection,
+        through: bool,
+        press: impl Fn(&mut Self, &MouseDownEvent, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let focus = focus_handle(format!("{id}-focus"), window, cx).tab_stop(true);
+        let ring = focus_visible(&focus, window, cx);
+        element
+            .track_focus(&focus)
+            .role(Role::Button)
+            .aria_label(SharedString::from(name))
+            .aria_toggled(if self.selection == selects { Toggled::True } else { Toggled::False })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    if !(through && e.click_count > 1) {
+                        // As a button's, a press takes no focus.
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        press(this, e, cx);
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                // The pointer's press did it already.
+                if let ClickEvent::Keyboard(_) = e {
+                    this.select(selects, cx);
+                }
+            }))
+            .when(ring, |this| this.child(focus_outline(radius::SM, 0.0)))
+    }
+
+    /// A block (still to get its `test_support`), filled with its colour while selected; its label stays in view while the block starts left of it.
+    fn block(
+        &self,
+        block: Block,
+        press: impl Fn(&mut Self, &MouseDownEvent, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let on = self.selection == block.selects;
+        let mut faint = block.colour;
+        faint.a *= if on { 1.0 } else { 0.2 };
+        let hidden = (-block.left).max(0.0);
+        let label = div()
+            .size_full()
+            .overflow_hidden()
+            .pl(px(12.0 + hidden))
+            .pr(px(4.0))
+            .text_size(px(12.0))
+            .line_height(px(BLOCK - 2.0))
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(rgb(if on { color::CANVAS } else { color::FG }))
+            .whitespace_nowrap()
+            .child(block.label);
+        let element = div()
+            .id(block.id.clone())
+            .absolute()
+            .top(px(block.lane + BLOCK_TOP))
+            .h(px(BLOCK))
+            .left(px(block.left))
+            .w(px(block.width.max(2.0)))
+            .rounded(radius::SM)
+            .border_1()
+            .border_color(block.colour)
+            .bg(faint)
+            .cursor_pointer()
+            .child(label);
+        self.pressable(element, &block.id, block.name, block.selects, false, press, window, cx)
+    }
+
+    /// The handle of an edge in the lane starting at `lane`: a bar just inside the block whose `edge` is at `secs`.
+    #[allow(clippy::too_many_arguments)]
+    fn edge(
+        &self,
+        lanes: &Lanes,
+        lane: f32,
+        id: ElementId,
+        edge: Edge,
+        secs: f64,
+        colour: u32,
+        tip: String,
+        label: String,
+        grab: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let entity = cx.entity();
+        let left = if edge == Edge::Start { -EDGE_REACH } else { -(EDGE + EDGE_REACH) };
+        let place = div().absolute().top(px(lane + BLOCK_TOP)).h(px(BLOCK)).left(px(lanes.x(secs)));
+        grip(place, id, tip, label, move |e, cx| {
+            entity.update(cx, |this, cx| {
+                grab(this, cx);
+                this.keep_grip(secs, e.position.x, cx);
+            });
+        })
+        .ml(px(left))
+        .w(px(EDGE + 2.0 * EDGE_REACH))
+        .child(div().ml(px(EDGE_REACH)).w(px(EDGE)).h_full().rounded(px(3.0)).bg(rgb(colour)))
+        .into_any_element()
+    }
+
+    /// The lane of the cue: its bar from start to end, the handles of start and end and, as squares, of the fades.
+    fn cue_lane(
+        &self,
+        lanes: &Lanes,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui_kit::AnyElement> {
-        let at = move |secs: f64| px(x(secs));
+        let (times, end, lane) = (lanes.times, lanes.end, self.cue_top());
+        let (from, to) = (lanes.x(times.start), lanes.x(end));
+        let bar = Block {
+            id: "timeline-cue".into(),
+            lane,
+            left: from,
+            width: to - from,
+            colour: rgb(color::PRIMARY).into(),
+            label: t!("wave.whole_cue"),
+            name: t!("wave.whole_cue"),
+            selects: Selection::Cue,
+        };
+        let press =
+            |this: &mut Self, _: &MouseDownEvent, cx: &mut Context<Self>| this.select(Selection::Cue, cx);
+        // Its label goes behind the square of a fade-in it would lie under.
+        let fade_in = (times.start + times.fade_in).min(end);
+        let fade_in_at = lanes.x(fade_in).max(from + FADE_AWAY);
+        let after = fade_in_at - from.max(0.0);
+        let room = if !lanes.locked && (0.0..CUE_LABEL).contains(&after) { after } else { 0.0 };
+        let mut list =
+            vec![self.block(bar, press, window, cx).pl(px(room)).test_support().into_any_element()];
+        if lanes.locked {
+            return list;
+        }
+        let (start, end_label) = (t!("check.field.start"), t!("overrides.end"));
+        list.push(self.edge(
+            lanes,
+            lane,
+            "timeline-start".into(),
+            Edge::Start,
+            times.start,
+            color::GO,
+            t!("wave.drag_start"),
+            start,
+            |this, cx| this.grab(Handle::Start, cx),
+            cx,
+        ));
+        list.push(self.edge(
+            lanes,
+            lane,
+            "timeline-end".into(),
+            Edge::End,
+            end,
+            color::STOP_SOFT,
+            t!("wave.drag_end"),
+            end_label,
+            |this, cx| this.grab(Handle::End, cx),
+            cx,
+        ));
+        let entity = cx.entity();
+        let fade = |id: &'static str, secs: f64, x: f32, which: Handle, tip: String, label: String| {
+            let entity = entity.clone();
+            let place = div().absolute().top(px(lane + BLOCK_TOP)).h(px(BLOCK)).left(px(x));
+            grip(place, id.into(), tip, label, move |e, cx| {
+                entity.update(cx, |this, cx| {
+                    this.grab(which, cx);
+                    this.keep_grip(secs, e.position.x, cx);
+                });
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().size(px(FADE_SQUARE)).rounded(px(3.0)).bg(rgb(color::FADE)))
+            .into_any_element()
+        };
+        list.push(fade(
+            "timeline-fade-in",
+            fade_in,
+            fade_in_at,
+            Handle::FadeIn,
+            t!("wave.drag_fade_in"),
+            t!("check.field.fade_in"),
+        ));
+        if times.end_fade {
+            let fade_out = (end - times.fade_out).max(times.start);
+            list.push(fade(
+                "timeline-fade-out",
+                fade_out,
+                lanes.x(fade_out).min(to - FADE_AWAY),
+                Handle::FadeOut,
+                t!("wave.drag_fade_out"),
+                t!("check.field.fade_out"),
+            ));
+        }
+        list
+    }
+
+    /// The lane of the parts: a block each, in the colour of its place in the file, and the edges of the selected one
+    /// (of its first pass).
+    fn parts_lane(
+        &self,
+        lanes: &Lanes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let (parts, lane) = (&lanes.times.parts, self.parts_top());
         let mut list = Vec::new();
-        let lane = || div().absolute().top_0().h(px(FILE_LANE));
+        for (i, part) in parts.iter().enumerate() {
+            let Some((from, to)) = bounds(parts, i, lanes.file_duration) else { continue };
+            let block = Block {
+                id: ElementId::NamedInteger("timeline-part".into(), i as u64),
+                lane,
+                left: lanes.x(from),
+                // A gap to the next one.
+                width: lanes.x(to) - lanes.x(from) - 1.0,
+                colour: part_edit::colour(part, 0, lanes.file_duration),
+                label: part_edit::title(i, part),
+                name: part_edit::label(i, part),
+                selects: Selection::Part(i),
+            };
+            let press = move |this: &mut Self, e: &MouseDownEvent, cx: &mut Context<Self>| {
+                this.grab_part(i, e.position.x, cx)
+            };
+            list.push(self.block(block, press, window, cx).test_support().into_any_element());
+        }
+        let Some(part) = self.selected().filter(|_| !lanes.locked) else { return list };
+        let Some(first) = lanes.spans.iter().find(|span| span.part == part) else { return list };
+        let number = part + 1;
+        list.push(self.edge(
+            lanes,
+            lane,
+            "timeline-part-start".into(),
+            Edge::Start,
+            first.at,
+            color::FG,
+            t!("wave.drag_part_start"),
+            t!("wave.part_start", number = number),
+            move |this, cx| this.grab_edge(part, Edge::Start, cx),
+            cx,
+        ));
+        list.push(self.edge(
+            lanes,
+            lane,
+            "timeline-part-end".into(),
+            Edge::End,
+            first.end(),
+            color::FG,
+            t!("wave.drag_part_end"),
+            t!("wave.part_end", number = number),
+            move |this, cx| this.grab_edge(part, Edge::End, cx),
+            cx,
+        ));
+        list
+    }
+
+    /// The lane of the vamps: a block each with its edges; without any, how to make one.
+    fn vamps_lane(
+        &self,
+        lanes: &Lanes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let lane = self.wave_top() + self.wave_height();
+        let vamps = &lanes.times.vamps;
+        if vamps.is_empty() && !lanes.locked {
+            return vec![
+                div()
+                    .absolute()
+                    .top(px(lane))
+                    .left(space(2.5))
+                    .text_size(px(12.0))
+                    .line_height(px(LANE))
+                    .text_color(rgb(color::MUTED_FOREGROUND))
+                    .whitespace_nowrap()
+                    .child(t!("wave.vamps_empty"))
+                    .into_any_element(),
+            ];
+        }
+        let mut list = Vec::new();
+        for (i, vamp) in vamps.iter().enumerate() {
+            let number = i + 1;
+            let block = Block {
+                id: ElementId::NamedInteger("timeline-vamp".into(), i as u64),
+                lane,
+                left: lanes.x(vamp.start),
+                width: lanes.x(vamp.end) - lanes.x(vamp.start),
+                colour: rgb(color::VAMP).into(),
+                label: t!("sound_main.vamp", number = number),
+                name: t!("sound_main.vamp", number = number),
+                selects: Selection::Vamp(i),
+            };
+            let press = move |this: &mut Self, _: &MouseDownEvent, cx: &mut Context<Self>| {
+                this.select(Selection::Vamp(i), cx)
+            };
+            list.push(self.block(block, press, window, cx).test_support().into_any_element());
+            if lanes.locked {
+                continue;
+            }
+            let id = |edge: &str| ElementId::NamedInteger(format!("timeline-vamp-{edge}").into(), i as u64);
+            list.push(self.edge(
+                lanes,
+                lane,
+                id("start"),
+                Edge::Start,
+                vamp.start,
+                color::VAMP,
+                t!("wave.drag_vamp_start", number = number),
+                t!("sound_main.vamp_start", number = number),
+                move |this, cx| this.grab(Handle::VampStart(i), cx),
+                cx,
+            ));
+            list.push(self.edge(
+                lanes,
+                lane,
+                id("end"),
+                Edge::End,
+                vamp.end,
+                color::VAMP,
+                t!("wave.drag_vamp_end", number = number),
+                t!("sound_main.vamp_end", number = number),
+                move |this, cx| this.grab(Handle::VampEnd(i), cx),
+                cx,
+            ));
+        }
+        list
+    }
+
+    /// The lane of the marks: a diamond each, filled while selected; pressed twice it goes on to the lane, which
+    /// removes the mark.
+    fn marks_lane(
+        &self,
+        lanes: &Lanes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let lane = self.wave_top() + self.wave_height() + LANE;
+        let mut list = Vec::new();
+        for (i, &mark) in lanes.times.marks.iter().enumerate() {
+            let id = ElementId::NamedInteger("timeline-mark".into(), i as u64);
+            let on = self.selection == Selection::Mark(i);
+            let element = div()
+                .id(id.clone())
+                .absolute()
+                .top(px(lane + 2.0))
+                .left(px(lanes.x(mark) - 12.0))
+                .size(px(24.0))
+                .map(|this| {
+                    if lanes.locked {
+                        this.cursor_pointer()
+                    } else {
+                        this.cursor(CursorStyle::ResizeLeftRight).touch_drag()
+                    }
+                })
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            paint_diamond(bounds, 11.0, window);
+                            if !on {
+                                paint_diamond_in(bounds, 8.0, color::CANVAS, window);
+                            }
+                        },
+                    )
+                    .size_full(),
+                );
+            let press = move |this: &mut Self, e: &MouseDownEvent, cx: &mut Context<Self>| {
+                this.grab(Handle::Mark(i), cx);
+                this.keep_grip(mark, e.position.x, cx);
+            };
+            let name = t!("wave.mark", number = i + 1);
+            list.push(
+                self.pressable(element, &id, name, Selection::Mark(i), true, press, window, cx)
+                    .with_tip(Tip::new(t!("wave.mark_at", time = fmt_position(mark))))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        list
+    }
+
+    /// The selected section over the waveform with its edges and, while nothing is dragged, the buttons for it.
+    fn section(&self, lanes: &Lanes, shown: &Shown, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let Selection::Section { from, to } = self.selection else { return Vec::new() };
+        let (top, height) = (self.wave_top(), self.wave_height());
+        let place = || div().absolute().top(px(top)).h(px(height));
+        let mut list = vec![
+            place()
+                .id("timeline-section")
+                .left(px(lanes.x(from)))
+                .w(px(lanes.x(to) - lanes.x(from)))
+                .bg(alpha(color::FG, 0.13))
+                .test_support()
+                .into_any_element(),
+        ];
+        let entity = cx.entity();
+        for (edge, secs, id, label) in [
+            (Edge::Start, from, "timeline-section-start", t!("wave.section_start")),
+            (Edge::End, to, "timeline-section-end", t!("wave.section_end")),
+        ] {
+            let entity = entity.clone();
+            list.push(
+                grip(
+                    place().left(px(lanes.x(secs))),
+                    id.into(),
+                    t!("wave.drag_section"),
+                    label,
+                    move |e, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.grab_section(edge, cx);
+                            this.keep_grip(secs, e.position.x, cx);
+                        });
+                    },
+                )
+                .child(div().mx_auto().h_full().w(px(2.0)).bg(rgb(color::FG)))
+                .into_any_element(),
+            );
+        }
+        if self.press.is_some() {
+            return list;
+        }
+        let button = |button: Button, glyph: Icon, label: String, does: SectionAction| {
+            button
+                .min_h(space(7.5))
+                .px(space(3.0))
+                .rounded(radius::MD)
+                .accessibility_label(label.clone())
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(TimelineEvent::Section(does))))
+                .child(outline_content().child(icon(glyph, px(14.0))).child(label))
+        };
+        let (glyph, play) = if shown.previewing {
+            (Icon::StopFill, t!("type.stop"))
+        } else {
+            (Icon::PlayFill, t!("wave.play_section"))
+        };
+        let vamp = (shown.marks && !shown.locked).then(|| {
+            button(
+                filled("section-vamp", color::VAMP, color::CANVAS),
+                Icon::Repeat,
+                t!("wave.make_vamp"),
+                SectionAction::Vamp,
+            )
+        });
+        let hear = shown.marks.then(|| {
+            button(
+                ghost_with("section-loop", shown.audible, color::FG),
+                Icon::SpeakerHighFill,
+                t!("wave.try_loop"),
+                SectionAction::Loop,
+            )
+        });
+        let play =
+            button(ghost_with("section-play", shown.audible, color::FG), glyph, play, SectionAction::Play);
+        let chip = div()
+            .id("timeline-section-chip")
+            .flex()
+            .flex_none()
+            .gap(space(1.0))
+            .p(space(1.0))
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(rgb(color::LINE_STRONG))
+            .bg(rgb(color::POPOVER))
+            .shadow_lg()
+            .cursor_default()
+            // A press beside the buttons does not reach the waveform.
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(vamp)
+            .child(play)
+            .children(hear);
+        // Centred on the section by a box without a width, which the buttons stick out of on both sides.
+        let middle = (lanes.x(from) + lanes.x(to)) / 2.0;
+        let reach = CHIP_REACH.min(lanes.width / 2.0);
+        let middle = middle.clamp(reach, lanes.width - reach);
         list.push(
             div()
                 .absolute()
-                .top(px(FILE_LANE))
-                .left_0()
-                .right_0()
-                .h(px(1.0))
-                .bg(rgb(color::LINE))
+                .top(px(top + 12.0))
+                .left(px(middle))
+                .w(px(0.0))
+                .flex()
+                .justify_center()
+                .child(chip)
                 .into_any_element(),
         );
-        if let Some((from, to)) = self.pick {
+        list
+    }
+
+    /// The file lane's line below it, the stretch picked on it, and where its cursor and playhead are.
+    fn file_marks(&self, lanes: &Lanes, sound: &SoundCue, shown: &Shown) -> Vec<gpui_kit::AnyElement> {
+        let lane = || div().absolute().top_0().h(px(FILE_LANE));
+        let line = div().absolute().top(px(FILE_LANE)).left_0().right_0().h(px(1.0)).bg(rgb(color::LINE));
+        let mut list = vec![line.into_any_element()];
+        if let Selection::Stretch { from, to } = self.selection {
             list.push(
                 lane()
                     .id("timeline-pick")
-                    .left(px(file_x(from)))
-                    .w(px((file_x(to) - file_x(from)).max(1.0)))
+                    .left(px(lanes.file_x(from)))
+                    .w(px((lanes.file_x(to) - lanes.file_x(from)).max(1.0)))
                     .border_1()
                     .border_color(rgb(color::PRIMARY))
                     .bg(alpha(color::PRIMARY, 0.28))
@@ -1055,129 +1790,44 @@ impl Timeline {
                     .into_any_element(),
             );
         }
-        let in_file = |secs: f64| sound.file_time(secs, file_duration);
+        let in_file = |secs: f64| sound.file_time(secs, lanes.file_duration);
         if let Some(cursor) = self.cursor.and_then(in_file) {
-            list.push(lane().left(px(file_x(cursor))).w(px(1.0)).bg(rgb(color::FG)).into_any_element());
+            list.push(lane().left(px(lanes.file_x(cursor))).w(px(1.0)).bg(rgb(color::FG)).into_any_element());
         }
         if let Some(playhead) = shown.playhead.and_then(in_file) {
             list.push(
                 lane()
-                    .left(px(file_x(playhead)))
+                    .left(px(lanes.file_x(playhead)))
                     .ml(px(-1.0))
                     .w(space(0.5))
                     .bg(rgb(color::GO))
                     .into_any_element(),
             );
         }
+        list
+    }
 
-        let selected = self.selected;
-        let header_top = lane_top + RULER;
-        let locked = shown.locked;
-        for (i, span) in spans.iter().enumerate() {
-            let Some(part) = times.parts.get(span.part) else { continue };
-            let mut colour = colours[i];
-            if selected != Some(span.part) {
-                colour.a *= 0.55;
-            }
-            let index = span.part;
-            let header = div()
-                .id(ElementId::NamedInteger("timeline-header".into(), i as u64))
-                .absolute()
-                .top(px(header_top))
-                .h(px(HEADER))
-                .left(at(span.at))
-                .w(px((x(span.end()) - x(span.at)).max(0.0)))
-                .overflow_hidden()
-                .border_l_1()
-                .border_color(rgb(color::CANVAS))
-                .bg(colour)
-                .pl(space(1.5))
-                .text_size(px(11.0))
-                .line_height(px(HEADER))
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(rgb(color::PRIMARY_FOREGROUND))
-                .whitespace_nowrap()
-                .when(!locked, |this| this.cursor(CursorStyle::OpenHand))
-                .role(Role::Button)
-                .aria_label(SharedString::from(part_edit::label(index, part)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.grab_header(index, e.position.x, cx);
-                    }),
-                )
-                .child(part_edit::header(index, span.pass, part))
-                .test_support();
-            list.push(header.into_any_element());
-            if i > 0 {
-                let line = if span.pass > 0 { color::LINE_STRONG } else { color::FG };
-                list.push(
-                    div()
-                        .absolute()
-                        .top(px(header_top))
-                        .bottom_0()
-                        .left(at(span.at))
-                        .w(px(1.0))
-                        .bg(rgb(line))
-                        .into_any_element(),
-                );
-            }
-        }
-
-        if let Some(part) = selected
-            && let Some((from, to)) = bounds(&times.parts, part, file_duration)
-        {
+    /// What a cue with parts adds to the waveform: the joins, the levels as numbers, the selected part's fade and the
+    /// grip of its level line, and where a dragged part would go.
+    fn parts_layer(&self, lanes: &Lanes, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let (times, file) = (lanes.times, lanes.file_duration);
+        let (top, height) = (self.wave_top(), self.wave_height());
+        let x = |secs: f64| lanes.x(secs);
+        let mut list = Vec::new();
+        for span in lanes.spans.iter().skip(1) {
+            let line = if span.pass > 0 { rgb(color::LINE_STRONG).into() } else { alpha(color::FG, 0.35) };
             list.push(
                 div()
-                    .id("timeline-selected")
                     .absolute()
-                    .top(px(header_top))
-                    .bottom_0()
-                    .left(at(from))
-                    .w(px((x(to) - x(from)).max(2.0)))
-                    .border_2()
-                    .border_color(rgb(color::FG))
-                    .test_support()
+                    .top(px(top))
+                    .h(px(height))
+                    .left(px(x(span.at)))
+                    .w(px(1.0))
+                    .bg(line)
                     .into_any_element(),
             );
-            if let Some(first) = spans.iter().find(|span| span.part == part).filter(|_| !locked) {
-                let entity = cx.entity();
-                let edge = |which: Edge, secs: f64, id: &'static str, tip: String, label: String| {
-                    let grabbing = entity.clone();
-                    let grab =
-                        move |cx: &mut App| grabbing.update(cx, |this, cx| this.grab_edge(part, which, cx));
-                    let place = div().absolute().top(px(header_top)).h(px(HEADER + 48.0)).left(at(secs));
-                    grip(place, id.into(), tip, label, grab)
-                        .child(
-                            div()
-                                .mx_auto()
-                                .mt(px(HEADER + 8.0))
-                                .w(space(1.0))
-                                .h(space(8.0))
-                                .rounded_full()
-                                .bg(rgb(color::FG)),
-                        )
-                        .into_any_element()
-                };
-                let number = part + 1;
-                list.push(edge(
-                    Edge::Start,
-                    first.at,
-                    "timeline-part-start",
-                    t!("wave.drag_part_start"),
-                    t!("wave.part_start", number = number),
-                ));
-                list.push(edge(
-                    Edge::End,
-                    first.end(),
-                    "timeline-part-end",
-                    t!("wave.drag_part_end"),
-                    t!("wave.part_end", number = number),
-                ));
-            }
         }
-        for span in spans.iter().filter(|span| span.pass == 0 && span.from.is_some()) {
+        for span in lanes.spans.iter().filter(|span| span.pass == 0 && span.from.is_some()) {
             let Some(part) = times.parts.get(span.part).filter(|part| part.gain_db() != 0.0) else {
                 continue;
             };
@@ -1201,29 +1851,29 @@ impl Timeline {
                     .into_any_element(),
             );
         }
-        if let Some(part) = selected {
-            list.extend(self.fade_bar(times, part, file_duration, x, locked, cx));
-            if !locked
+        if let Some(part) = self.selected() {
+            list.extend(self.fade_bar(times, part, file, x, lanes.locked, cx));
+            if !lanes.locked
                 && let Some(item) = times.parts.get(part).filter(|part| !part.is_silence())
-                && let Some((from, to)) = bounds(&times.parts, part, file_duration)
+                && let Some((from, to)) = bounds(&times.parts, part, file)
             {
-                // Between the edges' grips.
-                let (left, right) = (x(from) + 12.0, x(to) - 12.0);
-                let level =
-                    resolved.iter().find(|pass| pass.part == part).map_or(item.gain_db(), |p| p.gain_db);
-                let number = part + 1;
+                let level = lanes
+                    .resolved
+                    .iter()
+                    .find(|pass| pass.part == part)
+                    .map_or(item.gain_db(), |p| p.gain_db);
                 list.push(
                     div()
                         .id("timeline-level")
                         .absolute()
                         .top(px(self.line_y(level) - LINE_GRIP / 2.0))
                         .h(px(LINE_GRIP))
-                        .left(px(left))
-                        .w(px((right - left).max(4.0)))
+                        .left(px(x(from)))
+                        .w(px((x(to) - x(from)).max(4.0)))
                         .cursor(CursorStyle::ResizeUpDown)
                         .touch_drag()
                         .role(Role::Button)
-                        .aria_label(SharedString::from(t!("wave.part_level_line", number = number)))
+                        .aria_label(SharedString::from(t!("wave.part_level_line", number = part + 1)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -1238,12 +1888,13 @@ impl Timeline {
             }
         }
         if let Some(Press::Move { slot: Some((_, secs)), .. }) = &self.press {
+            let from = self.parts_top();
             list.push(
                 div()
                     .absolute()
-                    .top(px(lane_top))
-                    .bottom_0()
-                    .left(at(*secs))
+                    .top(px(from))
+                    .h(px(top + height - from))
+                    .left(px(x(*secs)))
                     .ml(px(-2.0))
                     .w(px(4.0))
                     .bg(rgb(color::FG))
@@ -1252,12 +1903,53 @@ impl Timeline {
         }
         list
     }
-}
 
-impl Timeline {
+    /// The level lines: a thin one through every pass of the file and, for the selected part, a stronger one that
+    /// reaches into its neighbours as far as the level fades on both sides of it do. None while all of it is at 0 dB
+    /// and no part is selected.
+    fn level_lines(&self, lanes: &Lanes) -> Vec<LevelLine> {
+        let (parts, file) = (&lanes.times.parts, lanes.file_duration);
+        let selected = self.selected();
+        if lanes.pps <= 0.0 || (selected.is_none() && parts.iter().all(|part| part.gain_db() == 0.0)) {
+            return Vec::new();
+        }
+        let shown_from = lanes.left / lanes.pps;
+        let shown_to = (lanes.left + f64::from(lanes.width)) / lanes.pps;
+        // From one cue time to another, where it is in view, a point every 3 px.
+        let line = |from: f64, to: f64, width: f32, opacity: f32| {
+            let (from, to) = (from.max(shown_from), (to - 1e-6).min(shown_to));
+            if to <= from {
+                return None;
+            }
+            let count = (((to - from) * lanes.pps / 3.0).ceil() as usize).clamp(2, 2000);
+            let step = (to - from) / (count - 1) as f64;
+            let points = levels(lanes.resolved, from, to, count)
+                .into_iter()
+                .enumerate()
+                .map(|(i, db)| (lanes.x(from + step * i as f64), self.line_y(db)))
+                .collect();
+            Some(LevelLine { points, width, opacity })
+        };
+        let mut lines: Vec<_> = lanes
+            .spans
+            .iter()
+            .filter(|span| span.from.is_some())
+            .filter_map(|span| line(span.at, span.end(), 1.5, 0.55))
+            .collect();
+        if let Some(part) = selected.filter(|&part| !parts[part].is_silence())
+            && let Some((from, to)) = bounds(parts, part, file)
+        {
+            let fade = |into: usize| fade_window(lanes.times, into, file).filter(|w| w.join == Join::Level);
+            let from = fade(part).map_or(from, |window| from - window.before);
+            let to = fade(part + 1).map_or(to, |window| to + window.after);
+            lines.extend(line(from, to, 2.5, 1.0));
+        }
+        lines
+    }
+
     /// The y (in the view) of the level line at `db`.
     pub(crate) fn line_y(&self, db: f64) -> f32 {
-        let height = f32::from(self.view.get().size.height) - self.wave_top() - 2.0 * LINE_MARGIN;
+        let height = self.wave_height() - 2.0 * LINE_MARGIN;
         self.wave_top() + LINE_MARGIN + db_share(db) as f32 * height.max(0.0)
     }
 
@@ -1281,7 +1973,7 @@ impl Timeline {
         let shade = div()
             .absolute()
             .top(px(wave_top))
-            .bottom_0()
+            .h(px(self.wave_height()))
             .left(px(from))
             .w(px(width))
             .bg(alpha(color::FADE_SOFT, 0.14))
@@ -1314,12 +2006,45 @@ impl Timeline {
             .into_any_element();
         vec![shade, bar]
     }
+
+    /// The names of the lanes, left of them.
+    fn gutter(&self) -> impl IntoElement + use<> {
+        let name = |top: f32, height: f32, name: String, colour: u32| {
+            div()
+                .absolute()
+                .top(px(top))
+                .left(space(2.5))
+                .line_height(px(height))
+                .text_color(rgb(colour))
+                .whitespace_nowrap()
+                .child(name)
+        };
+        let muted = color::MUTED_FOREGROUND;
+        let below = self.wave_top() + self.wave_height();
+        let has_marks = self.lanes_below() > 0.0;
+        div()
+            .relative()
+            .flex_none()
+            .w(px(GUTTER))
+            .overflow_hidden()
+            .rounded_l(radius::LG)
+            .border_r_1()
+            .border_color(rgb(color::LINE))
+            .bg(rgb(color::PANEL))
+            .text_size(px(12.0))
+            .children(self.file_lane.then(|| name(0.0, FILE_LANE, t!("wave.lane_file"), muted)))
+            .child(name(self.cue_top(), LANE, t!("wave.lane_cue"), color::FG))
+            .children(self.has_parts().then(|| name(self.parts_top(), LANE, t!("wave.parts"), muted)))
+            .children(has_marks.then(|| name(below, LANE, t!("sound_main.vamps"), color::VAMP_SOFT)))
+            .children(has_marks.then(|| name(below + LANE, MARKS, t!("sound_main.marks"), muted)))
+    }
 }
 
-/// A level line: its points (view x, y) and how wide it is drawn.
+/// A level line: its points (view x, y), how wide and how strong it is drawn.
 struct LevelLine {
     points: Vec<(f32, f32)>,
     width: f32,
+    opacity: f32,
 }
 
 impl Render for Timeline {
@@ -1336,33 +2061,36 @@ impl Render for Timeline {
                 window.request_animation_frame();
             }
         }
-        let area = div()
-            .id("timeline")
-            .relative()
-            .flex_1()
-            .min_h(space(48.0))
-            .overflow_hidden()
-            .rounded(radius::LG)
-            .border_1()
-            .border_color(rgb(color::LINE))
-            .bg(rgb(color::CANVAS))
-            .test_support()
-            .child({
-                let view = self.view.clone();
-                canvas(
-                    move |bounds, window, _| {
-                        // Laid out anew (the dialog's size changed): the next frame is drawn with it.
-                        if view.replace(bounds).size != bounds.size {
-                            window.request_animation_frame();
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0()
-            });
+        let view = self.view.clone();
+        let area = div().id("timeline").relative().flex_1().min_w_0().overflow_hidden().test_support().child(
+            canvas(
+                move |bounds, window, _| {
+                    // Laid out anew (the dialog's size changed): the next frame is drawn with it.
+                    if view.replace(bounds).size != bounds.size {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+        let (gutter, min_height) = (self.gutter(), self.min_height());
+        let frame = move |area: gpui_kit::AnyElement| {
+            div()
+                .flex()
+                .flex_1()
+                .min_h(min_height)
+                .overflow_hidden()
+                .rounded(radius::LG)
+                .border_1()
+                .border_color(rgb(color::LINE))
+                .bg(rgb(color::CANVAS))
+                .child(gutter)
+                .child(area)
+        };
         let Some(shown) = self.shown.clone() else {
-            return area;
+            return frame(area.into_any_element());
         };
         let message = |text_: String, colour: u32| {
             div()
@@ -1377,8 +2105,14 @@ impl Render for Timeline {
         };
         let overview = match self.overview(cx) {
             Some(Load::Ready(peaks)) => peaks,
-            Some(Load::Failed(detail)) => return area.child(message(detail_text(&detail), color::STOP_SOFT)),
-            _ => return area.child(message(t!("wave.computing"), color::MUTED_FOREGROUND)),
+            Some(Load::Failed(detail)) => {
+                return frame(area.child(message(detail_text(&detail), color::STOP_SOFT)).into_any_element());
+            }
+            _ => {
+                return frame(
+                    area.child(message(t!("wave.computing"), color::MUTED_FOREGROUND)).into_any_element(),
+                );
+            }
         };
         let file_duration = overview.to;
         let duration = self.duration(cx);
@@ -1400,19 +2134,26 @@ impl Render for Timeline {
             let ranges = if has_parts { file_ranges(&spans, from, from + span) } else { vec![(from, span)] };
             self.load_tiles(level, &ranges, file_duration, cx);
         }
-        let end = times.end.unwrap_or(duration).min(duration);
-        let (lane_top, wave_top) = (self.lane_top(), self.wave_top());
-        // Content x of a time (clamped to the content, as `px`), then in the view.
-        let content = f64::from(self.content_width());
-        let x = move |secs: f64| ((secs * pps).clamp(0.0, content) - left) as f32;
-        let at = move |secs: f64| px(x(secs));
-        // x of a place in the file on the file lane.
-        let file_x = move |secs: f64| {
-            if file_duration > 0.0 { width * (secs / file_duration).clamp(0.0, 1.0) as f32 } else { 0.0 }
-        };
-        let selected = self.selected.filter(|_| has_parts);
+        let (ruler_top, wave_top, wave_height) = (self.ruler_top(), self.wave_top(), self.wave_height());
+        let wave_bottom = wave_top + wave_height;
         let sound = part_edit::sound_of(&times);
         let resolved = if has_parts { sound.resolve(file_duration) } else { Vec::new() };
+        let lanes = Lanes {
+            times: &times,
+            spans: &spans,
+            resolved: &resolved,
+            file_duration,
+            end: times.end.unwrap_or(duration).min(duration),
+            locked: shown.locked,
+            pps,
+            content: f64::from(self.content_width()),
+            left,
+            width,
+        };
+        let end = lanes.end;
+        let x = |secs: f64| lanes.x(secs);
+        let at = |secs: f64| px(lanes.x(secs));
+        let selected = self.selected();
         let colours: Vec<Hsla> = spans
             .iter()
             .map(|span| part_edit::colour(&times.parts[span.part], span.pass, file_duration))
@@ -1421,6 +2162,15 @@ impl Render for Timeline {
         let picture = {
             let count = (width.max(0.0) * scale).ceil() as usize;
             let peaks = if has_parts {
+                // What is not selected steps back while a part is.
+                let colours: Vec<Hsla> = spans
+                    .iter()
+                    .zip(&colours)
+                    .map(|(span, colour)| {
+                        let back = selected.is_some_and(|part| part != span.part);
+                        if back { colour.opacity(0.5) } else { *colour }
+                    })
+                    .collect();
                 cue_columns(
                     &spans,
                     &resolved,
@@ -1439,64 +2189,44 @@ impl Render for Timeline {
                     .map(|peak| (peak, Some(colour)))
                     .collect()
             };
-            let file_lane = has_parts.then(|| file_columns(&overview, &times.parts, count));
-            let ribbons: Vec<Ribbon> = if has_parts {
-                spans
-                    .iter()
-                    .zip(&colours)
-                    .filter_map(|(span, colour)| {
-                        let from = span.from?;
-                        let mut colour = *colour;
-                        colour.a *= if selected == Some(span.part) { 0.45 } else { 0.22 };
-                        Some(Ribbon {
-                            file: (file_x(from), file_x(from + span.len)),
-                            cue: (x(span.at), x(span.end())),
-                            colour,
-                        })
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            // Each pass's level line, where it is in view, a point every 3 px.
-            let shown_from = left / pps.max(1e-9);
-            let shown_to = (left + f64::from(width)) / pps.max(1e-9);
-            let lines: Vec<LevelLine> = spans
+            let file_lane = self.file_lane.then(|| file_columns(&overview, &times.parts, count));
+            let ribbons: Vec<Ribbon> = spans
                 .iter()
-                .filter(|_| pps > 0.0)
-                .filter_map(|span| {
-                    let (from, to) = (span.at.max(shown_from), (span.end() - 1e-6).min(shown_to));
-                    if to <= from {
-                        return None;
-                    }
-                    span.from?;
-                    let count = (((to - from) * pps / 3.0).ceil() as usize).clamp(2, 2000);
-                    let step = (to - from) / (count - 1) as f64;
-                    let points = levels(&resolved, from, to, count)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, db)| (x(from + step * i as f64), self.line_y(db)))
-                        .collect();
-                    Some(LevelLine { points, width: if selected == Some(span.part) { 2.5 } else { 1.5 } })
+                .zip(&colours)
+                .filter(|_| self.file_lane)
+                .filter_map(|(span, colour)| {
+                    let from = span.from?;
+                    let mut colour = *colour;
+                    colour.a *= if selected == Some(span.part) { 0.45 } else { 0.22 };
+                    Some(Ribbon {
+                        file: (lanes.file_x(from), lanes.file_x(from + span.len)),
+                        cue: (x(span.at), x(span.end())),
+                        colour,
+                    })
                 })
                 .collect();
+            let lines = self.level_lines(&lanes);
             let fades = fade_segments(&times, end, shown.floor_db);
             let press = self.press.is_some();
-            let dragging_handle = self.dragged().is_some();
+            let cursor = match &self.press {
+                Some(Press::Level { .. }) => Some(CursorStyle::ResizeUpDown),
+                Some(Press::Section { from: None, .. }) => Some(CursorStyle::ResizeLeftRight),
+                _ => self.dragged().map(|_| CursorStyle::ResizeLeftRight),
+            };
             let entity = cx.entity();
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
                     if let Some(file_lane) = &file_lane {
                         paint_columns(file_lane, 0.0, FILE_LANE, bounds, window);
-                        paint_ribbons(&ribbons, lane_top, bounds, window);
+                        paint_ribbons(&ribbons, ruler_top, bounds, window);
                     }
-                    paint_columns(&peaks, wave_top, f32::from(bounds.size.height) - wave_top, bounds, window);
+                    paint_columns(&peaks, wave_top, wave_height, bounds, window);
                     paint_lines(&lines, bounds, window);
-                    paint_fades(&fades, pps, left, wave_top, bounds, window);
+                    paint_fades(&fades, pps, left, wave_top, wave_height, bounds, window);
                     if press {
-                        if dragging_handle {
-                            window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
+                        if let Some(cursor) = cursor {
+                            window.set_window_cursor_style(cursor);
                         }
                         // The press follows the pointer anywhere in the window.
                         let moving = entity.clone();
@@ -1522,212 +2252,93 @@ impl Render for Timeline {
             let (step, ticks) = ruler_ticks(pps, left, left + f64::from(width));
             div()
                 .absolute()
-                .top(px(lane_top))
+                .top(px(ruler_top))
                 .left_0()
                 .right_0()
                 .h(px(RULER))
                 .border_b_1()
                 .border_color(rgb(color::LINE))
                 .bg(rgb(color::PANEL))
-                .children(ticks.into_iter().map(move |time| {
+                .cursor_pointer()
+                .children(ticks.into_iter().map(|time| {
                     div()
                         .absolute()
                         .top_0()
-                        .h(px(RULER))
+                        .h(px(RULER - 1.0))
                         .left(at(time))
                         .border_l_1()
                         .border_color(rgb(color::LINE_STRONG))
                         .pl(space(1.0))
                         .font_family(font::MONO)
-                        .text_size(px(10.0))
-                        .line_height(px(RULER))
+                        .text_size(px(11.0))
+                        .line_height(px(RULER - 1.0))
                         .text_color(rgb(color::MUTED_FOREGROUND))
                         .whitespace_nowrap()
                         .child(ruler_label(time, step))
                 }))
         };
 
-        let below_ruler = || div().absolute().top(px(wave_top)).bottom_0();
-        let full_height = || div().absolute().top(px(lane_top)).bottom_0();
-        let vamps = times.vamps.iter().enumerate().flat_map(|(i, vamp)| {
-            [
-                below_ruler()
-                    .left(at(vamp.start))
-                    .w(px((x(vamp.end) - x(vamp.start)).max(0.0)))
-                    .border_x_1()
-                    .border_color(rgb(color::VAMP))
-                    .bg(alpha(color::VAMP, 0.15))
-                    .into_any_element(),
-                div()
-                    .absolute()
-                    .top(px(wave_top))
-                    .left(at(vamp.start))
-                    .ml(space(1.5))
-                    .text_size(px(10.0))
-                    .line_height(px(15.0))
-                    .text_color(rgb(color::VAMP_SOFT))
-                    .whitespace_nowrap()
-                    .child(t!("sound_main.vamp", number = i + 1))
-                    .into_any_element(),
-            ]
+        let over_wave = || div().absolute().top(px(wave_top)).h(px(wave_height));
+        // From `top` down to the lanes of the vamps and marks, or through them.
+        let line = |secs: f64, top: f32, bottom: f32, width: f32, colour: Hsla| {
+            div()
+                .absolute()
+                .top(px(top))
+                .h(px((bottom - top).max(0.0)))
+                .left(at(secs))
+                .ml(px(-width / 2.0))
+                .w(px(width))
+                .bg(colour)
+        };
+        let vamps = times.vamps.iter().enumerate().map(|(i, vamp)| {
+            let on = self.selection == Selection::Vamp(i);
+            over_wave()
+                .left(at(vamp.start))
+                .w(px((x(vamp.end) - x(vamp.start)).max(0.0)))
+                .border_x_1()
+                .border_color(rgb(color::VAMP))
+                .bg(alpha(color::VAMP, if on { 0.3 } else { 0.14 }))
         });
         // Outside start–end is dimmed.
         let dim: Hsla = black().opacity(0.55);
-        let before = below_ruler().left_0().w(px(x(times.start).max(0.0))).bg(dim);
-        let after = below_ruler().left(at(end)).right_0().bg(dim);
+        let before = over_wave().left_0().w(px(x(times.start).max(0.0))).bg(dim);
+        let after = over_wave().left(at(end)).right_0().bg(dim);
+        let edges = [(times.start, color::GO), (end, color::STOP_SOFT)]
+            .map(|(secs, colour)| line(secs, wave_top, wave_bottom, 2.0, rgb(colour).into()));
         let marks = times
             .marks
             .iter()
-            .map(|&mark| below_ruler().left(at(mark)).w(px(1.0)).bg(alpha(color::PRIMARY, 0.7)));
-        let cursor = self.cursor.map(|secs| full_height().left(at(secs)).w(px(1.0)).bg(rgb(color::FG)));
-        let playhead = shown
-            .playhead
-            .map(|secs| full_height().left(at(secs)).ml(px(-1.0)).w(space(0.5)).bg(rgb(color::GO)));
-        let parts = has_parts.then(|| {
-            self.parts_layer(
-                &times,
-                &spans,
-                &colours,
-                file_duration,
-                lane_top,
-                &sound,
-                &resolved,
-                x,
-                file_x,
-                &shown,
-                cx,
-            )
-        });
+            .map(|&mark| line(mark, wave_top, wave_bottom + LANE + 6.0, 1.0, alpha(color::PRIMARY, 0.6)));
+        let bottom = wave_bottom + self.lanes_below();
+        let cursor = self.cursor.map(|secs| line(secs, ruler_top, bottom, 1.0, rgb(color::FG).into()));
+        let playhead = shown.playhead.map(|secs| line(secs, ruler_top, bottom, 2.0, rgb(color::GO).into()));
+        let separators = [self.parts_top(), wave_top, wave_bottom, wave_bottom + LANE, bottom]
+            .map(|top| div().absolute().left_0().right_0().top(px(top)).h(px(1.0)).bg(rgb(color::ROW_LINE)));
 
-        let entity = cx.entity();
-        let handles = (!shown.locked).then(|| {
-            let handle = |id: ElementId, secs: f64, which: Handle, tip: String, label: String| {
-                let grabbing = entity.clone();
-                let grab = move |cx: &mut App| grabbing.update(cx, |this, cx| this.grab(which, cx));
-                grip(below_ruler().left(at(secs)), id, tip, label, grab)
-            };
-            let line = |colour: u32| div().mx_auto().h_full().w(space(0.5)).bg(rgb(colour));
-            let tag = |label: String, background: u32, foreground: u32| {
-                div()
-                    .absolute()
-                    .bottom(space(1.0))
-                    .rounded(radius::SM)
-                    .bg(rgb(background))
-                    .px(space(1.0))
-                    .text_size(px(10.0))
-                    .line_height(px(15.0))
-                    .text_color(rgb(foreground))
-                    .whitespace_nowrap()
-                    .child(label)
-            };
-            let (start, end_label) = (t!("check.field.start"), t!("overrides.end"));
-            let mut list = vec![
-                handle(
-                    "timeline-start".into(),
-                    times.start,
-                    Handle::Start,
-                    t!("wave.drag_start"),
-                    start.clone(),
-                )
-                .child(line(color::GO))
-                .child(tag(start, color::GO, color::GO_FG).left(space(2.0)))
-                .into_any_element(),
-                handle("timeline-end".into(), end, Handle::End, t!("wave.drag_end"), end_label.clone())
-                    .child(line(color::STOP_SOFT))
-                    .child(tag(end_label, color::STOP_SOFT, color::STOP_FG).right(space(2.0)))
-                    .into_any_element(),
-            ];
-            for (i, vamp) in times.vamps.iter().enumerate() {
-                let number = i + 1;
-                let id =
-                    |edge: &str| ElementId::NamedInteger(format!("timeline-vamp-{edge}").into(), i as u64);
-                list.push(
-                    handle(
-                        id("start"),
-                        vamp.start,
-                        Handle::VampStart(i),
-                        t!("wave.drag_vamp_start", number = number),
-                        t!("sound_main.vamp_start", number = number),
-                    )
-                    .into_any_element(),
-                );
-                list.push(
-                    handle(
-                        id("end"),
-                        vamp.end,
-                        Handle::VampEnd(i),
-                        t!("wave.drag_vamp_end", number = number),
-                        t!("sound_main.vamp_end", number = number),
-                    )
-                    .into_any_element(),
-                );
-            }
-            for (i, &mark) in times.marks.iter().enumerate() {
-                let id = ElementId::NamedInteger("timeline-mark".into(), i as u64);
-                list.push(
-                    handle(
-                        id,
-                        mark,
-                        Handle::Mark(i),
-                        t!("wave.mark_at", time = fmt_position(mark)),
-                        t!("wave.mark", number = i + 1),
-                    )
-                    .top_auto()
-                    .bottom(px(SCROLLBAR))
-                    .h(space(4.0))
-                    .child(
-                        canvas(|_, _, _| {}, |bounds, _, window, _| paint_diamond(bounds, 10.0, window))
-                            .size_full(),
-                    )
-                    .into_any_element(),
-                );
-            }
-            // Fade handles last, so they win over start and end where they meet.
-            let fade = |id: &'static str, secs: f64, which: Handle, tip: String, label: String| {
-                handle(id.into(), secs, which, tip, label)
-                    .bottom_auto()
-                    .ml(-space(2.0))
-                    .size(space(4.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().size(space(2.5)).rounded(radius::SM).bg(rgb(color::FADE)))
-                    .into_any_element()
-            };
-            list.push(fade(
-                "timeline-fade-in",
-                (times.start + times.fade_in).min(end),
-                Handle::FadeIn,
-                t!("wave.drag_fade_in"),
-                t!("check.field.fade_in"),
-            ));
-            if times.end_fade {
-                list.push(fade(
-                    "timeline-fade-out",
-                    (end - times.fade_out).max(times.start),
-                    Handle::FadeOut,
-                    t!("wave.drag_fade_out"),
-                    t!("check.field.fade_out"),
-                ));
-            }
-            list
-        });
+        let file = self.file_lane.then(|| self.file_marks(&lanes, &sound, &shown));
+        let parts = has_parts.then(|| self.parts_layer(&lanes, cx));
+        let mut blocks = self.cue_lane(&lanes, window, cx);
+        if has_parts {
+            blocks.extend(self.parts_lane(&lanes, window, cx));
+        }
+        if shown.marks {
+            blocks.extend(self.vamps_lane(&lanes, window, cx));
+            blocks.extend(self.marks_lane(&lanes, window, cx));
+        }
+        let section = self.section(&lanes, &shown, cx);
 
-        let scrollbar = (self.scroll_range() > 0.0
-            && (self.hovered
-                || matches!(self.press, Some(Press::Thumb(..)))
-                || self.scrollbar.is_focused(window)))
-        .then(|| {
+        let scrollbar = (self.scroll_range() > 0.0).then(|| {
             let range = self.scroll_range();
+            let focused = focus_visible(&self.scrollbar, window, cx);
             let thumb = div()
                 .id("timeline-thumb")
                 .absolute()
-                .top(px(1.0))
-                .bottom(px(1.0))
+                .top(px(2.0))
+                .bottom(px(2.0))
                 .left(px(1.0 + self.thumb_left()))
                 .w(px(self.thumb_width()))
                 .rounded_full()
-                .bg(alpha(color::DIM, 0.4))
+                .bg(alpha(color::DIM, if focused { 0.9 } else { 0.4 }))
                 .hover(|this| this.bg(alpha(color::DIM, 0.7)))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1764,27 +2375,31 @@ impl Render for Timeline {
                 .test_support()
         });
 
-        area.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            this.hovered = *hovered;
-            cx.notify();
-        }))
-        .on_scroll(cx.listener(Self::wheel))
-        .on_pinch(cx.listener(Self::pinch))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, e: &MouseDownEvent, _, cx| this.press_area(e, cx)),
-        )
-        .child(picture)
-        .child(ruler)
-        .children(vamps)
-        .child(before)
-        .child(after)
-        .children(marks)
-        .children(cursor)
-        .children(playhead)
-        .children(parts.into_iter().flatten())
-        .children(handles.into_iter().flatten())
-        .children(scrollbar)
+        let area = area
+            .on_scroll(cx.listener(Self::wheel))
+            .on_pinch(cx.listener(Self::pinch))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| this.press_area(e, cx)),
+            )
+            .child(picture)
+            .children(separators)
+            .child(ruler)
+            .child(over_wave().left_0().right_0().cursor_text())
+            .children(vamps)
+            .child(before)
+            .child(after)
+            .children(edges)
+            .children(marks)
+            .children(file.into_iter().flatten())
+            .children(parts.into_iter().flatten())
+            .children(blocks)
+            .children(cursor)
+            .children(playhead)
+            .children(section)
+            .children(scrollbar)
+            .into_any_element();
+        frame(area)
     }
 }
 
@@ -1824,7 +2439,7 @@ fn paint_lines(lines: &[LevelLine], bounds: Bounds<Pixels>, window: &mut Window)
             path.line_to(at(x, y));
         }
         if let Ok(path) = path.build() {
-            window.paint_path(path, rgb(color::FADE_SOFT));
+            window.paint_path(path, alpha(color::FADE_SOFT, line.opacity));
         }
     }
 }
@@ -1849,16 +2464,16 @@ fn paint_ribbons(ribbons: &[Ribbon], lane_top: f32, bounds: Bounds<Pixels>, wind
     }
 }
 
-/// What a fade takes away is shaded, its curve drawn over it, in what lies below `top`.
+/// What a fade takes away is shaded, its curve drawn over it, in the stretch `height` px high from `top` down.
 fn paint_fades(
     fades: &[FadeSegment],
     pps: f64,
     left: f64,
     top: f32,
+    height: f32,
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    let height = f32::from(bounds.size.height) - top;
     if height <= 0.0 || pps <= 0.0 {
         return;
     }
@@ -1904,6 +2519,11 @@ pub fn paint_fade(curve: &[Point<Pixels>], top: Pixels, window: &mut Window) {
 
 /// A mark's handle: a square `side` px wide in `primary`, turned 45°, in the middle of its box.
 pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
+    paint_diamond_in(bounds, side, color::PRIMARY, window);
+}
+
+/// [`paint_diamond`] in `colour`.
+fn paint_diamond_in(bounds: Bounds<Pixels>, side: f32, colour: u32, window: &mut Window) {
     let middle = bounds.center();
     let reach = px(side * std::f32::consts::FRAC_1_SQRT_2);
     let mut path = PathBuilder::fill();
@@ -1913,7 +2533,7 @@ pub fn paint_diamond(bounds: Bounds<Pixels>, side: f32, window: &mut Window) {
     path.line_to(point(middle.x - reach, middle.y));
     path.close();
     if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(color::PRIMARY));
+        window.paint_path(path, rgb(colour));
     }
 }
 
@@ -1941,12 +2561,12 @@ mod tests {
         }
     }
 
-    /// The timeline in a box as wide as its second field says.
+    /// The timeline with lanes as wide as its second field says.
     struct Host(gpui_kit::Entity<Timeline>, Pixels);
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().flex().w(self.1).h(px(200.0)).child(self.0.clone())
+            div().flex().w(self.1 + px(GUTTER + 2.0)).h(px(200.0)).child(self.0.clone())
         }
     }
 
@@ -1969,6 +2589,8 @@ mod tests {
             },
             locked,
             marks: true,
+            audible: true,
+            previewing: false,
             playhead: None,
             floor_db: -60.0,
         }
@@ -2016,13 +2638,11 @@ mod tests {
         }
     }
 
-    /// The scrollbar goes with the pointer, but stays while the keys scroll it.
+    /// Zoomed in, the scrollbar shows, and its keys scroll.
     #[gpui_kit::test]
-    fn the_scrollbar_stays_while_focused(cx: &mut gpui_kit::TestAppContext) {
+    fn the_scrollbar_shows_zoomed_in_and_takes_keys(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt;
-        crate::theme::init_test(cx);
-        let window = cx.add_window(|_, cx| Host(cx.new(Timeline::new), px(400.0)));
-        let timeline = window.read_with(cx, |host, _| host.0.clone()).unwrap();
+        let (window, timeline) = with_parts(cx, &[]);
         let frame = |cx: &mut gpui_kit::TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -2030,25 +2650,16 @@ mod tests {
             })
             .unwrap()
         };
-        timeline.update(cx, |timeline, cx| {
-            timeline.show(shown(false), cx);
-            let peaks = Stretch { from: 0.0, to: 100.0, peaks: vec![0.5; 8000] };
-            let file = timeline.shown.clone().unwrap().file;
-            Peaks::put(Path::new(""), &file, 0, timeline.buckets, Load::Ready(Arc::new(peaks)), cx);
-        });
-        frame(cx);
+        assert!(!frame(cx), "the whole cue is in view");
         timeline.update(cx, |timeline, cx| {
             timeline.zoom = 4.0;
             cx.notify();
         });
-        assert!(!frame(cx), "no pointer, no focus");
-        window.update(cx, |_, window, cx| window.focus(&timeline.read(cx).scrollbar.clone(), cx)).unwrap();
         assert!(frame(cx));
+        window.update(cx, |_, window, cx| window.focus(&timeline.read(cx).scrollbar.clone(), cx)).unwrap();
+        frame(cx);
         cx.update_window(window.into(), |_, window, cx| window.press("right", cx)).unwrap();
         assert_eq!(timeline.read_with(cx, |timeline, _| timeline.scroll_left), 40.0);
-        assert!(frame(cx));
-        window.update(cx, |_, window, cx| window.blur(cx)).unwrap();
-        assert!(!frame(cx));
     }
 
     /// The first part's start and the last part's end, which lie on the cue's ends, drag outward too: as far as the
@@ -2292,5 +2903,154 @@ mod tests {
                 assert!(timeline.dragged().is_none());
             });
         }
+    }
+
+    /// Presses the waveform at `from` (view x).
+    fn press_wave(timeline: &mut Timeline, from: f32, clicks: usize, cx: &mut Context<Timeline>) {
+        let origin = timeline.view.get().origin;
+        let y = timeline.wave_top() + timeline.wave_height() / 2.0;
+        let e = MouseDownEvent {
+            position: origin + point(px(from), px(y)),
+            click_count: clicks,
+            ..MouseDownEvent::default()
+        };
+        timeline.press_area(&e, cx);
+    }
+
+    /// A click on the waveform sets the cursor; a drag selects a section, whose edges snap unless Alt is held; the
+    /// ruler moves the cursor and leaves the section.
+    #[gpui_kit::test]
+    fn a_drag_across_the_waveform_selects_a_section(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_parts(cx, &[]);
+        cx.update_window(window.into(), |_, window, cx| {
+            timeline.update(cx, |timeline, cx| {
+                // 4 px a second.
+                timeline.shown.as_mut().unwrap().times.marks = vec![20.0];
+                press_wave(timeline, 200.0, 1, cx);
+                timeline.release(window, cx);
+                assert_eq!((timeline.cursor(), timeline.selection()), (Some(50.0), Selection::Cursor));
+
+                press_wave(timeline, 200.0, 1, cx);
+                move_to(timeline, 202.0, window, cx);
+                assert_eq!(timeline.selection(), Selection::Cursor, "not yet a drag");
+                move_to(timeline, 84.0, window, cx);
+                assert_eq!(timeline.selection(), Selection::Section { from: 21.0, to: 50.0 }, "Alt: freely");
+                let e = MouseMoveEvent {
+                    position: point(timeline.view.get().origin.x + px(84.0), px(100.0)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: gpui_kit::Modifiers::default(),
+                };
+                timeline.pointer_moved(&e, window, cx);
+                assert_eq!(timeline.selection(), Selection::Section { from: 20.0, to: 50.0 }, "to the mark");
+                timeline.release(window, cx);
+                assert_eq!(timeline.cursor(), Some(50.0), "the cursor stays");
+
+                // An edge over the other one.
+                timeline.grab_section(Edge::Start, cx);
+                move_to(timeline, 240.0, window, cx);
+                timeline.release(window, cx);
+                assert_eq!(timeline.selection(), Selection::Section { from: 50.0, to: 60.0 });
+
+                let origin = timeline.view.get().origin;
+                let on_ruler = MouseDownEvent {
+                    position: origin + point(px(40.0), px(10.0)),
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                };
+                timeline.press_area(&on_ruler, cx);
+                timeline.release(window, cx);
+                assert_eq!(timeline.cursor(), Some(10.0));
+                assert_eq!(timeline.selection(), Selection::Section { from: 50.0, to: 60.0 });
+
+                timeline.zoom_to_selection(cx);
+                assert!((timeline.zoom() - 100.0 / 13.0).abs() < 1e-6, "{}", timeline.zoom());
+                assert!((timeline.scroll_left / timeline.content_width() - 0.485).abs() < 1e-3);
+            });
+        })
+        .unwrap();
+    }
+
+    /// A double-click sets a mark and selects it; another one there removes it.
+    #[gpui_kit::test]
+    fn a_double_click_sets_a_mark_and_selects_it(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_parts(cx, &[]);
+        cx.update_window(window.into(), |_, _, cx| {
+            timeline.update(cx, |timeline, cx| {
+                timeline.shown.as_mut().unwrap().times.marks = vec![80.0];
+                press_wave(timeline, 200.0, 2, cx);
+                assert_eq!(timeline.shown.as_ref().unwrap().times.marks, [50.0, 80.0]);
+                assert_eq!(timeline.selection(), Selection::Mark(0));
+                press_wave(timeline, 201.0, 2, cx);
+                assert_eq!(timeline.shown.as_ref().unwrap().times.marks, [80.0]);
+                assert_eq!(timeline.selection(), Selection::Cursor);
+            });
+        })
+        .unwrap();
+    }
+
+    /// A vamp dragged past another stays selected; its edge snaps to a mark.
+    #[gpui_kit::test]
+    fn a_dragged_vamp_stays_selected(cx: &mut gpui_kit::TestAppContext) {
+        let (window, timeline) = with_parts(cx, &[]);
+        cx.update_window(window.into(), |_, window, cx| {
+            timeline.update(cx, |timeline, cx| {
+                let vamp = |start: f64, end: f64| jq_show::Vamp { start, end };
+                let times = &mut timeline.shown.as_mut().unwrap().times;
+                times.vamps = vec![vamp(20.0, 30.0), vamp(40.0, 50.0)];
+                times.marks = vec![10.0];
+                timeline.grab(Handle::VampStart(1), cx);
+                assert_eq!(timeline.selection(), Selection::Vamp(1));
+                let e = MouseMoveEvent {
+                    position: point(timeline.view.get().origin.x + px(43.0), px(100.0)),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: gpui_kit::Modifiers::default(),
+                };
+                timeline.pointer_moved(&e, window, cx);
+                timeline.release(window, cx);
+                let vamps = &timeline.shown.as_ref().unwrap().times.vamps;
+                assert_eq!(*vamps, [vamp(10.0, 50.0), vamp(20.0, 30.0)]);
+                assert_eq!(timeline.selection(), Selection::Vamp(0));
+            });
+        })
+        .unwrap();
+    }
+
+    /// The level line runs through the whole cue once one part has a level or one is selected; the selected part's
+    /// reaches over the level fades at its sides, not over a jump.
+    #[gpui_kit::test]
+    fn the_level_line_shows_the_level_fades(cx: &mut gpui_kit::TestAppContext) {
+        let (_, timeline) = with_parts(cx, &[(0.0, 40.0), (40.0, 60.0), (80.0, 100.0)]);
+        timeline.update(cx, |timeline, cx| {
+            let lines = |timeline: &Timeline| {
+                let times = timeline.shown.as_ref().unwrap().times.clone();
+                let resolved = part_edit::sound_of(&times).resolve(100.0);
+                let spans = passes(&times.parts, 100.0);
+                let lanes = Lanes {
+                    times: &times,
+                    spans: &spans,
+                    resolved: &resolved,
+                    file_duration: 100.0,
+                    end: 80.0,
+                    locked: false,
+                    pps: 5.0,
+                    content: 400.0,
+                    left: 0.0,
+                    width: 400.0,
+                };
+                timeline.level_lines(&lanes)
+            };
+            assert!(lines(timeline).is_empty(), "all at 0 dB");
+            timeline.select(Selection::Part(1), cx);
+            assert_eq!(lines(timeline).len(), 4);
+            let part = &mut timeline.shown.as_mut().unwrap().times.parts[1];
+            *part = part.gain(-12.0).fade(Some(4.0), Some(4.0));
+            let all = lines(timeline);
+            let own = &all[3];
+            assert_eq!((own.width, own.opacity), (2.5, 1.0));
+            assert_eq!(own.points[0].0, 180.0, "from the beginning of the fade");
+            assert!((own.points.last().unwrap().0 - 300.0).abs() < 0.1, "to the jump");
+            timeline.select(Selection::Cursor, cx);
+            assert_eq!(lines(timeline).len(), 3, "still there without a selection");
+        });
     }
 }

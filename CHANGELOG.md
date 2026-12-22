@@ -12,6 +12,20 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- In the waveform dialog, dragging across the waveform selects a section: make it a vamp (V), a part of its own or
+  silence, remove it (Del), let the cue start and end there, or play it and try its loop first.
+- The waveform dialog plays a whole part with "Play part", and has buttons for undo and redo and to zoom to what is
+  selected.
+
+### Changed
+
+- The waveform dialog is tidied up: what changes the whole cue is always at the bottom left, what changes only the
+  selected part, vamp, mark or section beside it. Cue, parts, vamps and marks each have a labelled lane of their own.
+- The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.
+- A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
+
 ## 0.10.0 – 2026-12-22
 
 ### Added
