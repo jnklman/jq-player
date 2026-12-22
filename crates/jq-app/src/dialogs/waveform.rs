@@ -347,6 +347,16 @@ impl WaveformDialog {
         }
     }
 
+    /// Removes all parts, as `set parts none` does: the file plays as it is again, from where the cue began to where
+    /// it ended; marks and vamps stay with their material.
+    fn reset_parts(&mut self, cx: &mut Context<Self>) {
+        self.edit_parts(
+            |times, file| part_edit::edit(times, |sound| sound.set_parts(Vec::new(), file)),
+            |_, _, _| None,
+            cx,
+        );
+    }
+
     fn silence_part(&mut self, cx: &mut Context<Self>) {
         self.on_selected(|sound, part, file| sound.silence_part(part, file), |part, _| part, cx);
     }
@@ -998,6 +1008,14 @@ impl WaveformDialog {
                     Some(Icon::Plus),
                     can && self.timeline.read(cx).pick().is_some(),
                     Self::insert_pick,
+                ))
+                .child(action(
+                    "wf-reset-parts",
+                    Tip::new(t!("wave.reset_parts_tip")),
+                    t!("wave.reset_parts"),
+                    Some(Icon::ArrowCounterClockwise),
+                    can,
+                    Self::reset_parts,
                 ));
         }
         let bar = div().flex().flex_col().gap(space(2.0)).child(row);
@@ -2585,6 +2603,63 @@ mod tests {
             (None, Some(3.0)),
             "the fade-in stays the list's"
         );
+    }
+
+    /// "Reset parts" takes all parts away as `set parts none` does: the file plays from where the cue began to where it
+    /// ended; undo brings them back, and "Done" sends the cue without them.
+    #[gpui_kit::test]
+    fn reset_parts_plays_the_file_as_it_is(cx: &mut TestAppContext) {
+        let (window, rx, _) = dialog_with_parts(cx, false);
+        type_in(window, &t!("wave.start_s"), "2", cx);
+        let before = draft(window, cx);
+        assert_eq!(before.start, 2.0);
+        cx.update_window(window.into(), |_, window, cx| window.click("wf-reset-parts-button", cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let after = draft(window, cx);
+        assert!(after.parts.is_empty());
+        assert_eq!((after.start, after.end), (2.0, None), "from 2 s in the file to the end of the last part");
+        cx.update_window(window.into(), |_, window, _| {
+            assert!(window.try_find("wf-reset-parts-button").is_none(), "nothing left to reset");
+        })
+        .unwrap();
+        window.update(cx, |dialog, window, cx| dialog.undo(false, window, cx)).unwrap();
+        assert_eq!(draft(window, cx), before);
+        window.update(cx, |dialog, window, cx| dialog.undo(true, window, cx)).unwrap();
+
+        rx.try_iter().for_each(drop);
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        let sent = updates(&rx);
+        let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+        let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+        assert!(sound.parts.is_empty());
+        assert_eq!((sound.start, sound.end), (2.0, None));
+    }
+
+    /// A playlist item is reset as a sound cue: "Done" writes it without parts, its end where its last part ended.
+    #[gpui_kit::test]
+    fn reset_parts_of_an_item(cx: &mut TestAppContext) {
+        let (window, rx, _, _) = item_dialog(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            let area = window.find("timeline").bounds();
+            window.click_at("timeline", point(x_of(area, 10.0) - area.origin.x, area.size.height / 2.0), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        press(window, PlayerKey::Split, cx);
+        cx.update_window(window.into(), |_, window, cx| window.click(("wf-part", 1usize), cx)).unwrap();
+        press(window, PlayerKey::Remove, cx);
+        assert_eq!(parts(window, cx), [(0.0, 10.0)]);
+        cx.update_window(window.into(), |_, window, cx| window.click("wf-reset-parts-button", cx)).unwrap();
+        assert!(draft(window, cx).parts.is_empty());
+
+        rx.try_iter().for_each(drop);
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        let sent = updates(&rx);
+        let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+        let CueKind::Playlist(list) = &cue.kind else { panic!("the playlist") };
+        let item = &list.items[1];
+        assert!(item.parts.is_empty(), "{item:?}");
+        assert_eq!((item.overrides.start, item.overrides.end), (0.0, Some(10.0)));
     }
 
     /// Another item at its place (moved, removed) closes the dialog.

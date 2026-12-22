@@ -27,6 +27,8 @@ different in the app, not how the code changed). The Release workflow turns
 - Playlist items have a waveform too: the waveform button in an item's row in the inspector opens the waveform dialog
   on it, to set its start, end and fades by ear and arrange the parts of its file it plays, as for a sound cue
   (`cue 8 item 3 set parts …` on the command line).
+- "Reset parts" in the waveform dialog removes all parts of a sound cue or playlist item, as `set parts none` does on
+  the command line: the file plays as it is again, from where the cue began to where it ended.
 
 ### Fixed
 
