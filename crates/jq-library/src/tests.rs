@@ -231,6 +231,14 @@ fn a_library_needs_the_lowest_version_that_holds_it() {
     let cut = json!({ "type": "sound", "parts": [{ "from": 0, "to": 1 }] });
     assert_eq!(needed(json!({ "type": "group", "cues": [cut] })), 5);
     assert_eq!(needed(json!({ "type": "sound", "parts": [] })), 1);
+    assert_eq!(needed(json!({ "type": "sound", "curve": "decibel_s" })), 1);
+    let ease = json!({ "domain": "fader", "shape": "ease_in" });
+    assert_eq!(needed(json!({ "type": "sound", "fade_in_curve": ease, "fade_out_curve": "linear" })), 6);
+    let fade = json!({ "type": "volume", "targets": "all", "action": "fade_stop", "curve": ease });
+    assert_eq!(needed(json!({ "type": "group", "cues": [fade] })), 6);
+    let mut curves = library(json!([]));
+    curves["curves"] = json!([{ "id": "c", "revision": 1, "name": { "en": "C" }, "curve": "linear" }]);
+    assert_eq!(needed_version(&parse_json(curves).unwrap()), 6, "a curve of its own");
 }
 
 #[test]
@@ -367,4 +375,50 @@ fn bundled_magicq_library_makes_its_cues() {
     );
     let stop = instantiate(&lib, lib.preset("msc-stop").unwrap(), &BTreeMap::new(), "en").unwrap();
     assert_eq!(stop.title, "MSC STOP");
+}
+
+#[test]
+fn curves_are_added_replaced_by_name_and_removed() {
+    use jq_show::{CurveRef, FadeCurve, FadeDomain, FadeShape};
+    let mut lib = new_library(Text(BTreeMap::from([("en".into(), "Mine".into())])), String::new());
+    let noted = FadeCurve {
+        preset: Some(CurveRef { library: lib.id, preset: "x".into(), name: "X".into() }),
+        ..FadeCurve::new(FadeDomain::Fader, FadeShape::EaseIn)
+    };
+    let id = add_curve(&mut lib, " Slow burn ", noted.clone(), "en").unwrap();
+    assert_eq!((id.as_str(), lib.revision), ("slow-burn", 2));
+    assert_eq!(lib.curve(&id).unwrap().curve, noted.unnoted(), "without the note of another preset");
+    assert_eq!(
+        add_curve(&mut lib, "Slow burn", FadeCurve::LINEAR, "de").unwrap(),
+        id,
+        "replaced by its name"
+    );
+    let preset = lib.curve(&id).unwrap();
+    assert_eq!((preset.revision, &preset.curve, lib.curves.len()), (2, &FadeCurve::LINEAR, 1));
+    assert_eq!(add_curve(&mut lib, "Slow-burn!", FadeCurve::LINEAR, "en").unwrap(), "slow-burn-2");
+    assert!(add_curve(&mut lib, " ", FadeCurve::LINEAR, "en").is_err());
+    let read = parse(&serde_json::to_vec(&lib).unwrap()).unwrap();
+    assert_eq!(read, lib);
+    let mut twice = lib.clone();
+    twice.curves[1].id = id.clone();
+    assert!(matches!(validate(&twice), Err(LibraryError::Duplicate { part: Part::Curve, .. })));
+    let mut edited = lib.clone();
+    edited.curves[1].curve = FadeCurve::S_CURVE;
+    raise_revisions(&lib, &mut edited);
+    assert_eq!((edited.curves[0].revision, edited.curves[1].revision), (2, 2));
+    assert!(remove_curve(&mut lib, &id) && !remove_curve(&mut lib, &id));
+}
+
+#[test]
+fn the_curves_of_a_cue_are_one_field() {
+    use jq_show::{FadeCurve, FadeCurves};
+    let preset = json!({ "id": "s", "revision": 1, "title": { "en": "S" }, "cue": { "type": "sound" } });
+    let lib = parse_json(library(json!([preset]))).unwrap();
+    let made = instantiate(&lib, lib.preset("s").unwrap(), &BTreeMap::new(), "en").unwrap();
+    let mut cue = made.clone();
+    let CueKind::Sound(sound) = &mut cue.kind else { panic!() };
+    sound.curves = FadeCurves { fade_in: FadeCurve::LINEAR, ..FadeCurves::default() };
+    assert_eq!(diff(&cue, &made, &[]), ["curve"]);
+    assert_eq!(apply(&cue, &made, Some(&["curve".into()])).unwrap().kind, made.kind);
+    assert_eq!(apply(&made, &cue, Some(&["curve".into()])).unwrap().kind, cue.kind);
 }

@@ -877,7 +877,7 @@ fn item_dialog(
 fn an_items_parts_are_arranged_and_written_to_it(cx: &mut TestAppContext) {
     let (window, rx, id, _) = item_dialog(cx);
     cx.update_window(window.into(), |_, window, cx| {
-        for gone in ["wf-end-fade", "wf-curve", "wf-split-marks-button", "wf-fade-out-here-button"] {
+        for gone in ["wf-end-fade", "wf-fade-in-curve", "wf-split-marks-button", "wf-fade-out-here-button"] {
             assert!(window.try_find(gone).is_none(), "{gone}");
         }
         for lane in ["timeline-vamps", "timeline-marks"] {

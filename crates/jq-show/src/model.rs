@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::board::BoardPage;
+use crate::curve::{FadeCurve, FadeCurves, FadeShape};
 use crate::parts::Part;
 
 pub const FORMAT: &str = "jqshow";
@@ -13,7 +14,7 @@ pub const FORMAT: &str = "jqshow";
 /// with a higher version is refused as too new. A show is written with the
 /// lowest version that holds all of it (`needed_version`), so older programs
 /// still open what they know completely.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// How deep groups nest: a group in a group in a group, no deeper.
 pub const MAX_GROUP_DEPTH: usize = 3;
@@ -28,8 +29,10 @@ pub const MAX_GROUP_DEPTH: usize = 3;
 ///   and flagged cues; volume, pan and rate cues that change by a step.
 /// - 5: sound cues and playlist items that play parts of their file; start cues that start their targets later in the
 ///   file with the fade-in they have there, or with a fade-in time of their own.
+/// - 6: fade curves in a domain and shape of their own, drawn ones and ones from a library; different curves for the
+///   fade-in and the fade-out; curves of the effect on the others.
 fn needed_version(show: &Show) -> u32 {
-    let on_board = |cue: &Cue| cue.others.is_some_and(|others| others.scope == OthersScope::Board);
+    let on_board = |cue: &Cue| cue.others.as_ref().is_some_and(|others| others.scope == OthersScope::Board);
     let buttons = || show.soundboard.iter().flat_map(|page| &page.buttons);
     let newer_action = |button: &crate::BoardButton| match &button.content {
         crate::ButtonContent::Action(own) => own.action.since_version_4(),
@@ -42,7 +45,21 @@ fn needed_version(show: &Show) -> u32 {
         _ => false,
     };
     let start_fade = |cue: &Cue| matches!(&cue.kind, CueKind::StartStop(c) if c.start_fade != StartFade::Here || c.fade_in.is_some());
-    if show.all().into_iter().any(|cue| has_parts(cue) || start_fade(cue)) {
+    let newer_curve = |cue: &Cue| {
+        cue.others.as_ref().is_some_and(|others| others.curve.is_some())
+            || match &cue.kind {
+                CueKind::Sound(sound) => !sound.curves.is_old(),
+                CueKind::Playlist(playlist) => !playlist.curves.is_old(),
+                CueKind::Volume(volume) => !volume.curve.is_old(),
+                CueKind::Pan(PanCue { curve, .. }) | CueKind::Rate(RateCue { curve, .. }) => {
+                    ![FadeCurve::LINEAR, FadeCurve::S_CURVE].contains(curve)
+                }
+                _ => false,
+            }
+    };
+    if show.others.curve.is_some() || show.all().into_iter().any(newer_curve) {
+        6
+    } else if show.all().into_iter().any(|cue| has_parts(cue) || start_fade(cue)) {
         5
     } else if buttons().any(newer_action) || show.all().into_iter().any(newer_cue) {
         4
@@ -332,7 +349,7 @@ impl Default for Show {
 
 /// The settings a new show can start with: how the show behaves, apart from
 /// its outputs, devices and cues.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShowPreset {
     pub others: OthersEffect,
@@ -352,7 +369,7 @@ impl ShowPreset {
     /// The settings `show` has.
     pub fn of(show: &Show) -> Self {
         Self {
-            others: show.others,
+            others: show.others.clone(),
             numbering: show.numbering,
             level_limits: show.level_limits,
             loudness_target: show.loudness_target,
@@ -1125,7 +1142,7 @@ pub enum SecondTrigger {
 
 /// Effect of a starting cue on the cues already running (outside its own
 /// tree and the cues started by the same GO).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OthersEffect {
     pub effect: OthersAction,
@@ -1134,11 +1151,30 @@ pub struct OthersEffect {
     /// Seconds of the fade out, or of the duck and its return.
     pub fade: f64,
     pub scope: OthersScope,
+    /// The curve of the fade out or the duck (its return goes the same way backwards); `None`: the effect's own
+    /// ([`OthersEffect::curve`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve: Option<FadeCurve>,
+}
+
+impl OthersEffect {
+    /// The curve it moves the others along.
+    pub fn curve(&self) -> FadeCurve {
+        self.curve.clone().unwrap_or_else(|| self.default_curve())
+    }
+
+    /// The curve without one of its own.
+    pub fn default_curve(&self) -> FadeCurve {
+        match self.effect {
+            OthersAction::Duck => FadeCurve::DECIBEL_S,
+            _ => FadeCurve::FADE_OUT,
+        }
+    }
 }
 
 impl Default for OthersEffect {
     fn default() -> Self {
-        Self { effect: OthersAction::None, duck_db: -10.0, fade: 2.0, scope: OthersScope::All }
+        Self { effect: OthersAction::None, duck_db: -10.0, fade: 2.0, scope: OthersScope::All, curve: None }
     }
 }
 
@@ -1406,7 +1442,7 @@ impl CueKind {
                 pan: 0.0,
                 relative: false,
                 duration: 0.0,
-                curve: PanCurve::default(),
+                curve: default_plain_curve(),
             }),
             ControlKind::Rate => CueKind::Rate(RateCue {
                 targets,
@@ -1414,7 +1450,7 @@ impl CueKind {
                 transpose: None,
                 relative: false,
                 duration: 0.0,
-                curve: PanCurve::default(),
+                curve: default_plain_curve(),
             }),
             ControlKind::Position => CueKind::Position(PositionCue {
                 targets,
@@ -1462,25 +1498,27 @@ impl CueKind {
             _ => None,
         };
         let curve = match self {
-            CueKind::Volume(v) => Some(v.curve),
-            CueKind::Pan(PanCue { curve, .. }) | CueKind::Rate(RateCue { curve, .. }) => Some(match curve {
-                PanCurve::Linear => FadeCurve::Linear,
-                PanCurve::SCurve => FadeCurve::SCurve,
-            }),
+            CueKind::Volume(v) => Some(v.curve.clone()),
+            CueKind::Pan(PanCue { curve, .. }) | CueKind::Rate(RateCue { curve, .. }) => Some(curve.clone()),
             _ => None,
         };
         let mut out = CueKind::control(kind, targets);
         match &mut out {
             CueKind::Volume(v) => {
                 v.duration = duration;
-                v.curve = curve.unwrap_or(v.curve);
+                if let Some(curve) = curve {
+                    v.curve = curve;
+                }
             }
             CueKind::Pan(PanCue { duration: d, curve: c, .. })
             | CueKind::Rate(RateCue { duration: d, curve: c, .. }) => {
                 *d = duration.unwrap_or(0.0);
                 *c = match curve {
-                    Some(FadeCurve::Linear | FadeCurve::Decibel) => PanCurve::Linear,
-                    _ => PanCurve::SCurve,
+                    // Slow at a level says nothing here.
+                    Some(curve) if !matches!(curve.shape, FadeShape::SlowTop | FadeShape::SlowBottom) => {
+                        curve.plain()
+                    }
+                    _ => default_plain_curve(),
                 };
             }
             CueKind::Reset(r) => r.duration = duration.unwrap_or(0.0),
@@ -1520,23 +1558,6 @@ impl ControlKind {
             _ => matches!(cue.kind, CueKind::Sound(_) | CueKind::Playlist(_) | CueKind::Group(_)),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FadeCurve {
-    Linear,
-    SCurve,
-    /// Even steps in dB (to and from silence via the show's minimum level).
-    Decibel,
-    /// Smoothstep in dB: like `Decibel`, with a gentle start and end.
-    DecibelS,
-    /// In dB, slow near the louder level (a fade-out holds, then falls; a
-    /// fade-in settles gently); the default.
-    #[default]
-    DecibelSlowTop,
-    /// In dB, slow near the quieter level.
-    DecibelSlowBottom,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1591,8 +1612,9 @@ pub struct SoundCue {
     /// Fade out automatically before the end position.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub end_fade: bool,
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub curve: FadeCurve,
+    /// Of the fade-in and the fade-out.
+    #[serde(flatten)]
+    pub curves: FadeCurves,
     /// Rate, pitch preservation and transposition.
     #[serde(flatten)]
     pub speed: Speed,
@@ -1632,7 +1654,7 @@ impl SoundCue {
             fade_in: 0.0,
             fade_out: 0.0,
             end_fade: false,
-            curve: FadeCurve::default(),
+            curves: FadeCurves::default(),
             speed: Speed::default(),
         }
     }
@@ -1801,8 +1823,8 @@ pub struct PanCue {
     /// Seconds; 0 = at once (with a short smoothing).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: f64,
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub curve: PanCurve,
+    #[serde(default = "default_plain_curve", skip_serializing_if = "omit_default_plain_curve")]
+    pub curve: FadeCurve,
 }
 
 impl PanCue {
@@ -1812,14 +1834,6 @@ impl PanCue {
             (self.relative, self.pan) = (relative, 0.0);
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PanCurve {
-    Linear,
-    #[default]
-    SCurve,
 }
 
 /// Changes rate and transposition of its targets over a time; whether the
@@ -1839,8 +1853,8 @@ pub struct RateCue {
     /// Seconds; 0 = at once (with a short smoothing).
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub duration: f64,
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub curve: PanCurve,
+    #[serde(default = "default_plain_curve", skip_serializing_if = "omit_default_plain_curve")]
+    pub curve: FadeCurve,
 }
 
 impl RateCue {
@@ -2181,6 +2195,20 @@ pub(crate) fn show_file_json(show: &Show) -> Vec<u8> {
     json.expect("show serializes")
 }
 
+/// Whether [`show_file_json`] runs on this thread.
+pub(crate) fn writing_file() -> bool {
+    WRITING_FILE.get()
+}
+
+/// The curve of a pan or rate cue without one in the file.
+fn default_plain_curve() -> FadeCurve {
+    FadeCurve::S_CURVE
+}
+
+fn omit_default_plain_curve(curve: &FadeCurve) -> bool {
+    WRITING_FILE.get() && *curve == default_plain_curve()
+}
+
 /// For fields with `#[serde(default)]`; each must match what reading a
 /// missing field gives, or a saved show would load changed.
 pub(crate) fn omit_in_file<T: Default + PartialEq>(value: &T) -> bool {
@@ -2239,8 +2267,9 @@ pub struct PlaylistCue {
     /// Play the items in a random order instead of the list's.
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub shuffle: Shuffle,
-    #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub curve: FadeCurve,
+    /// Of the fade-in and the fade-out.
+    #[serde(flatten)]
+    pub curves: FadeCurves,
     /// Rate, pitch preservation and transposition of every item.
     #[serde(flatten)]
     pub speed: Speed,
@@ -2330,7 +2359,7 @@ impl PlaylistCue {
             gap: 0.0,
             repeat: false,
             shuffle: Shuffle::Off,
-            curve: FadeCurve::default(),
+            curves: FadeCurves::default(),
             speed: Speed::default(),
         }
     }
@@ -2347,7 +2376,7 @@ impl PlaylistCue {
             pan: o.pan.unwrap_or(self.pan),
             fade_in: o.fade_in.unwrap_or(self.fade_in),
             fade_out: o.fade_out.unwrap_or(self.fade_out),
-            curve: self.curve,
+            curves: self.curves.clone(),
             speed: o.speed_over(self.speed),
             start: o.start,
             end: o.end,
@@ -2514,16 +2543,16 @@ mod tests {
             action: VolumeAction::FadeTo,
             volume_db: Some(-6.0),
             duration: Some(4.0),
-            curve: FadeCurve::Linear,
+            curve: FadeCurve::LINEAR,
         });
         let Some(CueKind::Pan(p)) = volume.convert(ControlKind::Pan) else { panic!() };
-        assert_eq!((p.targets, p.duration, p.curve), (Targets::Cues(vec![id]), 4.0, PanCurve::Linear));
+        assert_eq!((p.targets, p.duration, p.curve), (Targets::Cues(vec![id]), 4.0, FadeCurve::LINEAR));
         let Some(CueKind::Reset(r)) = CueKind::Pan(PanCue {
             targets: Targets::All(AllKeyword::All),
             pan: 1.0,
             relative: false,
             duration: 2.0,
-            curve: PanCurve::SCurve,
+            curve: FadeCurve::S_CURVE,
         })
         .convert(ControlKind::Reset) else {
             panic!()
@@ -2565,7 +2594,7 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(p.curve, PanCurve::SCurve);
+        assert_eq!(p.curve, FadeCurve::S_CURVE);
     }
 
     #[test]
@@ -2606,13 +2635,14 @@ mod tests {
             pan: 0.5,
             relative: false,
             duration: 3.0,
-            curve: PanCurve::Linear,
+            curve: FadeCurve::LINEAR,
         });
         let Some(CueKind::Rate(r)) = pan.convert(ControlKind::Rate) else { panic!() };
         assert_eq!(r.targets, Targets::All(AllKeyword::All));
-        assert_eq!((r.duration, r.curve, r.rate, r.transpose), (3.0, PanCurve::Linear, Some(100.0), None));
+        assert_eq!((r.duration, r.rate, r.transpose), (3.0, Some(100.0), None));
+        assert_eq!(r.curve, FadeCurve::LINEAR);
         let Some(CueKind::Volume(v)) = CueKind::Rate(r).convert(ControlKind::Volume) else { panic!() };
-        assert_eq!((v.duration, v.curve), (Some(3.0), FadeCurve::Linear));
+        assert_eq!((v.duration, v.curve), (Some(3.0), FadeCurve::LINEAR));
         assert_eq!(
             CueKind::Wait(WaitCue { duration: 1.0 }).convert(ControlKind::Pan),
             None,

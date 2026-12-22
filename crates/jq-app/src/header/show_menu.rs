@@ -123,7 +123,7 @@ impl ShowMenu {
                 _ => {}
             }),
         ];
-        let fields = SettingsFields::new(window, cx);
+        let fields = SettingsFields::new(store.clone(), window, cx);
         Self {
             store,
             focus: cx.focus_handle(),

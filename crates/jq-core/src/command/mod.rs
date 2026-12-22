@@ -25,7 +25,9 @@ use grammar::{ALL, Act, FORMS, Form, Opt, Part, SYNTAX, SYNTAX_TOPIC, TOPICS, TY
 pub use parse::parse;
 use parse::{ModeSetting, PageName, Typed, tokens, walk};
 use pick::Pick;
-pub use setting::{Change, Field, Given, Kind, Leap, Lengths, Setting, Verb, changed, now};
+pub use setting::{
+    Change, DOMAINS, Field, Given, Kind, Leap, Lengths, LibraryCurve, SHAPES, Setting, Verb, changed, now,
+};
 
 use crate::keys::ControlAction;
 use crate::osc::{self, Incoming, Named, page_named};
@@ -210,6 +212,15 @@ pub enum Problem {
     NoOutput {
         name: String,
     },
+    /// No library has a curve of this name.
+    NoCurve {
+        name: String,
+    },
+    /// Several have; `typed` names one of them.
+    SeveralCurves {
+        name: String,
+        typed: String,
+    },
     NoDevice {
         name: String,
     },
@@ -269,6 +280,8 @@ pub struct Scene<'a> {
     pub redo: bool,
     /// The clipboard holds cues.
     pub clipboard: bool,
+    /// Those of the cue libraries.
+    pub curves: &'a [LibraryCurve],
 }
 
 impl Scene<'_> {

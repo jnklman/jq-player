@@ -10,6 +10,7 @@ use gpui_kit::{
 use jq_backend::error::{AppError, Error};
 use jq_core::peaks::CACHE_LIMIT;
 use jq_core::{EscapeMode, KEEP_ALIVE_RANGE, LocalSettings, OpenLast, PRELOAD_RANGE, WatchMode, WheelMode};
+use jq_show::FadeCurve;
 
 use super::SettingsDialog;
 use super::keys_tab::KeysFields;
@@ -18,6 +19,8 @@ use super::remote_tab::RemoteFields;
 use super::routing::RoutingFields;
 use super::search::{Badge, Panel, SettingsTab};
 use crate::audio_setup::{AudioSetup, ListsDevices, MIN_CHANNELS, channels_text, typed_channels};
+use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
+use crate::curve::{Way, floor_of};
 use crate::errors::detail_text;
 use crate::format::{db, default_config, device_detail, megabytes};
 use crate::i18n::t;
@@ -602,6 +605,37 @@ fn device_tab(
     });
 }
 
+/// The button of a curve of the draft, for a fade of `secs`.
+fn settings_curve(
+    this: &SettingsDialog,
+    id: &'static str,
+    name: String,
+    secs: f64,
+    of: fn(&mut LocalSettings) -> &mut FadeCurve,
+    cx: &Context<SettingsDialog>,
+) -> AnyElement {
+    let curve = of(&mut this.draft.clone()).clone();
+    let spec = CurveSpec {
+        way: Way::Out,
+        name: name.into(),
+        secs: Some(secs),
+        floor_db: floor_of(&this.store, cx),
+        default: of(&mut LocalSettings::default()).clone(),
+        compact: false,
+    };
+    let (writes, reads) = (cx.entity().downgrade(), cx.entity().downgrade());
+    let hooks = CurveHooks::new(
+        move |curve, cx| {
+            let _ = writes.update(cx, |this, cx| {
+                *of(&mut this.draft) = curve;
+                cx.notify();
+            });
+        },
+        move |cx| Some(of(&mut reads.upgrade()?.read(cx).draft.clone()).clone()),
+    );
+    curve_button(id, spec, Some(curve), false, hooks, &this.store).into_any_element()
+}
+
 /// Times and safeguards during the performance.
 fn show_tab(
     this: &mut SettingsDialog,
@@ -609,37 +643,56 @@ fn show_tab(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) {
-    let mut seconds = |panel: &mut Panel, at: usize, keywords: String, note: Option<String>| {
-        let which = SECONDS[at];
-        let field = this.fields.seconds[at].clone();
-        let value = *which.of(&mut this.draft);
-        panel.row(which.label(), keywords, || {
-            let word = which.at_zero();
-            let shown = Some(value).filter(|value| word.is_none() || *value != 0.0);
-            field.update(cx, |field, cx| {
-                field.set_name(which.name(), cx);
-                field.configure(which.spec(), None, word.unwrap_or_default().into(), window, cx);
-                field.show(shown, false, window, cx);
+    let fade_all = settings_curve(
+        this,
+        "settings-fade-all-curve",
+        t!("curve.fade_all"),
+        this.draft.fade_all,
+        |settings| &mut settings.fade_all_curve,
+        cx,
+    );
+    let panic = settings_curve(
+        this,
+        "settings-panic-curve",
+        t!("curve.panic"),
+        this.draft.panic_fade,
+        |settings| &mut settings.panic_curve,
+        cx,
+    );
+    let mut seconds =
+        |panel: &mut Panel, at: usize, keywords: String, curve: Option<AnyElement>, note: Option<String>| {
+            let which = SECONDS[at];
+            let field = this.fields.seconds[at].clone();
+            let value = *which.of(&mut this.draft);
+            panel.row(which.label(), keywords, || {
+                let word = which.at_zero();
+                let shown = Some(value).filter(|value| word.is_none() || *value != 0.0);
+                field.update(cx, |field, cx| {
+                    field.set_name(which.name(), cx);
+                    field.configure(which.spec(), None, word.unwrap_or_default().into(), window, cx);
+                    field.show(shown, false, window, cx);
+                });
+                let control =
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space(2.0))
+                        .child(div().w(space(24.0)).child(field))
+                        // No unit after a word.
+                        .children(shown.map(|_| {
+                            div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("s")
+                        }))
+                        .children(curve)
+                        .into_any_element();
+                with_hints(control, note.map(|note| hint(note).into_any_element()))
             });
-            let control = div()
-                .flex()
-                .items_center()
-                .gap(space(2.0))
-                .child(div().w(space(24.0)).child(field))
-                // No unit after a word.
-                .children(
-                    shown.map(|_| div().text(text::XS).text_color(rgb(color::MUTED_FOREGROUND)).child("s")),
-                )
-                .into_any_element();
-            with_hints(control, note.map(|note| hint(note).into_any_element()))
-        });
-    };
+        };
     panel.group(Some(t!("show_tab.fade_panic")));
-    seconds(panel, 0, t!("show_tab.fade_keywords"), None);
-    seconds(panel, 1, t!("show_tab.panic_keywords"), Some(t!("show_tab.panic_hint")));
+    seconds(panel, 0, t!("show_tab.fade_keywords"), Some(fade_all), Some(t!("show_tab.fade_hint")));
+    seconds(panel, 1, t!("show_tab.panic_keywords"), Some(panic), Some(t!("show_tab.panic_hint")));
     panel.group(Some(t!("show_tab.protection")));
-    seconds(panel, 2, t!("show_tab.lockout_keywords"), None);
-    seconds(panel, 3, t!("show_tab.warning_keywords"), Some(t!("show_tab.warning_hint")));
+    seconds(panel, 2, t!("show_tab.lockout_keywords"), None, None);
+    seconds(panel, 3, t!("show_tab.warning_keywords"), None, Some(t!("show_tab.warning_hint")));
 }
 
 /// How the program starts, reacts to the mouse and Esc and warns about a lost focus.

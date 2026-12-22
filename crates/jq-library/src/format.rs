@@ -1,8 +1,8 @@
-//! The `.jqlibrary` file: a library of cue presets.
+//! The `.jqlibrary` file: a library of cue and curve presets.
 
 use std::collections::BTreeMap;
 
-use jq_show::ParamValue;
+use jq_show::{FadeCurve, ParamValue};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -10,7 +10,7 @@ pub const FORMAT: &str = "jqlibrary";
 /// The file version this program reads. A library is written with the lowest
 /// version that holds all of it ([`needed_version`]), so older programs open
 /// what they know and refuse the rest as too new.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// The lowest file version that knows everything `library` uses. Whatever is
 /// added to what a preset's cue can be is added here, under the version
@@ -19,6 +19,7 @@ pub const VERSION: u32 = 5;
 /// - 3: an effect on the others that reaches only the soundboard.
 /// - 4: volume, pan and rate cues that change by a step.
 /// - 5: sound cues that play parts of their file.
+/// - 6: curve presets; cues with the fade curves of show file version 6.
 pub fn needed_version(library: &Library) -> u32 {
     fn any(cue: &serde_json::Value, test: &dyn Fn(&serde_json::Value) -> bool) -> bool {
         test(cue)
@@ -37,10 +38,22 @@ pub fn needed_version(library: &Library) -> u32 {
     };
     let version_5 =
         |cue: &serde_json::Value| cue.get("parts").and_then(|s| s.as_array()).is_some_and(|s| !s.is_empty());
+    let new_curve =
+        |cue: &serde_json::Value, at: &str| cue.pointer(at).is_some_and(|curve| curve.is_object());
+    let version_6 = |cue: &serde_json::Value| {
+        let plain = cue.get("type").is_some_and(|kind| kind == "pan" || kind == "rate");
+        new_curve(cue, "/curve")
+            || cue.get("fade_in_curve").is_some()
+            || cue.get("fade_out_curve").is_some()
+            || cue.pointer("/others/curve").is_some_and(|curve| !curve.is_null())
+            || plain && cue.get("curve").is_some_and(|curve| curve != "linear" && curve != "s_curve")
+    };
     let uses = |test: &dyn Fn(&serde_json::Value) -> bool| {
         library.presets.iter().any(|preset| any(&preset.cue, test))
     };
-    if uses(&version_5) {
+    if !library.curves.is_empty() || uses(&version_6) {
+        6
+    } else if uses(&version_5) {
         5
     } else if uses(&version_4) {
         4
@@ -104,11 +117,18 @@ pub struct Library {
     pub categories: Vec<Category>,
     #[serde(default)]
     pub presets: Vec<Preset>,
+    /// Fade curves to choose in the curve editor (file version 6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<CurvePreset>,
 }
 
 impl Library {
     pub fn preset(&self, id: &str) -> Option<&Preset> {
         self.presets.iter().find(|preset| preset.id == id)
+    }
+
+    pub fn curve(&self, id: &str) -> Option<&CurvePreset> {
+        self.curves.iter().find(|preset| preset.id == id)
     }
 
     pub fn device(&self, id: &str) -> Option<&DeviceTemplate> {
@@ -123,6 +143,7 @@ impl Library {
             .0
             .keys()
             .chain(self.presets.iter().flat_map(|preset| preset.title.0.keys()))
+            .chain(self.curves.iter().flat_map(|preset| preset.name.0.keys()))
             .cloned()
             .collect();
         langs.sort();
@@ -166,6 +187,18 @@ pub struct Preset {
     /// placeholders (see [`crate::template`]). An OSC cue's `device` names
     /// one of the library's [`DeviceTemplate`]s.
     pub cue: serde_json::Value,
+}
+
+/// A fade curve under a name. Whatever takes it holds all of it, with a note of where it came from
+/// ([`jq_show::CurveRef`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CurvePreset {
+    /// Stable within the library.
+    pub id: String,
+    /// Raised with every change.
+    pub revision: u32,
+    pub name: Text,
+    pub curve: FadeCurve,
 }
 
 impl Preset {

@@ -6,19 +6,20 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
 use jq_show::{
-    Cue, CueKind, ExitLoop, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX,
-    StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, Targets, VolumeAction,
+    Cue, CueKind, ExitLoop, FadeCurve, LoopLevel, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN,
+    RATE_STEP_MAX, StartFade, StartStopAction, StartStopCue, TRANSPOSE_MAX, Targets, VolumeAction,
 };
 
+use super::curves::CurveField;
 use super::edit::{CueEdit, patch};
 use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line, toggle_row};
 use crate::control::{PositionKind, pan_label, position_choices, position_kind, position_of};
+use crate::curve::Way;
 use crate::i18n::t;
 use crate::input::clamp;
-use crate::options::pan_curve_choices;
 use crate::options::{
-    curve_choices, devamp_mode_choices, exit_level_choices, group_mode_choices, pause_action_choices,
-    relative_choices, volume_action_choices,
+    devamp_mode_choices, exit_level_choices, group_mode_choices, pause_action_choices, relative_choices,
+    volume_action_choices,
 };
 use crate::theme::space;
 use crate::widgets::{NumberSpec, SliderField, SliderSpec, Toggle, hint, select};
@@ -373,19 +374,30 @@ fn volume_rows(
         window,
         cx,
     ));
-    let curve = edit.value(|cue| volume(cue).map(|control| control.curve));
-    found.push(select_row(
-        rows,
-        "curve",
-        t!("field.curve"),
-        curve_choices(),
-        lift(curve),
-        setter.write(|cue, curve| {
+    let stops = |cue: &Cue| volume(cue).is_some_and(|control| control.action == VolumeAction::FadeStop);
+    let curve = CurveField {
+        id: "curve-effect",
+        // Fades to a level may go up as well.
+        way: if edit.cues().iter().all(stops) { Way::Out } else { Way::Level },
+        name: t!("field.curve"),
+        default: FadeCurve::SLOW_TOP,
+        secs: |cue| match &cue.kind {
+            CueKind::Volume(control) => control.duration,
+            _ => None,
+        },
+        read: |cue| match &cue.kind {
+            CueKind::Volume(control) => Some(control.curve.clone()),
+            _ => None,
+        },
+        write: |cue, curve| {
             if let CueKind::Volume(control) = &mut cue.kind {
-                control.curve = *curve;
+                // Slow at the top whichever way it goes, should the cue fade up one day.
+                control.curve = if curve == FadeCurve::FADE_OUT { FadeCurve::SLOW_TOP } else { curve };
             }
-        }),
-    ));
+        },
+        mirror: None,
+    };
+    found.push(FieldRow::new(t!("field.curve")).child(curve.button(edit, rows, cx)));
     found
 }
 
@@ -496,19 +508,27 @@ fn pan_rows(
         window,
         cx,
     );
-    let curve = edit.value(|cue| read(cue).map(|control| control.curve));
-    let curve = select_row(
-        rows,
-        "curve",
-        t!("field.curve"),
-        pan_curve_choices(),
-        lift(curve),
-        setter.write(|cue, curve| {
+    let curve = CurveField {
+        id: "curve-effect",
+        way: Way::Value,
+        name: t!("field.curve"),
+        default: FadeCurve::S_CURVE,
+        secs: |cue| match &cue.kind {
+            CueKind::Pan(control) => Some(control.duration),
+            _ => None,
+        },
+        read: |cue| match &cue.kind {
+            CueKind::Pan(control) => Some(control.curve.clone()),
+            _ => None,
+        },
+        write: |cue, curve| {
             if let CueKind::Pan(control) = &mut cue.kind {
-                control.curve = *curve;
+                control.curve = curve;
             }
-        }),
-    );
+        },
+        mirror: None,
+    };
+    let curve = FieldRow::new(t!("field.curve")).child(curve.button(edit, rows, cx));
     [Some(action), pan_row.map(FieldRow::sub), Some(duration), Some(curve)].into_iter().flatten().collect()
 }
 
@@ -609,18 +629,27 @@ fn rate_rows(
         window,
         cx,
     );
-    let curve = select_row(
-        rows,
-        "curve",
-        t!("field.curve"),
-        pan_curve_choices(),
-        lift(edit.value(|cue| read(cue).map(|control| control.curve))),
-        rows.setter.write(|cue, curve| {
+    let curve = CurveField {
+        id: "curve-effect",
+        way: Way::Value,
+        name: t!("field.curve"),
+        default: FadeCurve::S_CURVE,
+        secs: |cue| match &cue.kind {
+            CueKind::Rate(control) => Some(control.duration),
+            _ => None,
+        },
+        read: |cue| match &cue.kind {
+            CueKind::Rate(control) => Some(control.curve.clone()),
+            _ => None,
+        },
+        write: |cue, curve| {
             if let CueKind::Rate(control) = &mut cue.kind {
-                control.curve = *curve;
+                control.curve = curve;
             }
-        }),
-    );
+        },
+        mirror: None,
+    };
+    let curve = FieldRow::new(t!("field.curve")).child(curve.button(edit, rows, cx));
     let hint = FieldRow::bare().child(hint(t!("effect.rate_hint")));
     // Where some go by a step and some do not, the same number would mean two things.
     let values = relative.map(|_| [rate.sub(), transpose.sub()]);

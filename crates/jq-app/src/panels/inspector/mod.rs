@@ -15,6 +15,7 @@
 mod board;
 mod body;
 mod control_main;
+mod curves;
 mod edit;
 mod effect;
 mod fades;

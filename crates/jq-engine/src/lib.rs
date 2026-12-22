@@ -25,7 +25,7 @@ pub use mixer::{
     Command, Controller, END_BLEND, EngineConfig, EngineError, Event, Held, Mixer, PARAM_SMOOTHING,
     PAUSE_FADE, SWITCH_FADE, engine,
 };
-pub use ramp::{Curve, Ramp, Shape, db_to_gain, gain_to_db};
+pub use ramp::{Curve, Domain, Ramp, Shape, TAPER, Table, db_to_gain, fader_db, fader_position, gain_to_db};
 pub use voice::{
     LoopExit, LoopPass, LoopRegion, VoiceId, VoiceParams, plain_curve, sane_gain, sane_pan, sane_rate,
 };

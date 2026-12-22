@@ -13,8 +13,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, CursorStyle, Div, ElementId, MouseButton, MouseDownEvent, Role, SharedString, TestSupportExt,
 };
-use jq_show::{FadeCurve, Part, PlaylistCue, SoundCue, Vamp};
+use jq_show::{FadeCurve, FadeCurves, Part, PlaylistCue, SoundCue, Vamp};
 
+use crate::curve::gain_at;
 use crate::theme::space;
 use crate::widgets::{Tip, TipExt};
 
@@ -33,7 +34,7 @@ pub struct Times {
     pub fade_in: f64,
     pub fade_out: f64,
     pub end_fade: bool,
-    pub curve: FadeCurve,
+    pub curves: FadeCurves,
 }
 
 impl Times {
@@ -47,7 +48,7 @@ impl Times {
             fade_in: sound.fade_in,
             fade_out: sound.fade_out,
             end_fade: sound.end_fade,
-            curve: sound.curve,
+            curves: sound.curves.clone(),
         }
     }
 
@@ -61,12 +62,12 @@ impl Times {
         sound.fade_in = self.fade_in;
         sound.fade_out = self.fade_out;
         sound.end_fade = self.end_fade;
-        sound.curve = self.curve;
+        sound.curves = self.curves.clone();
     }
 
     /// Writes them into item `index` of `playlist`, as edited from `initial`: its parts, start and end; a fade
     /// changed becomes the item's own, one left as it was stays the playlist's if it was. An item has no vamps, marks,
-    /// end fade or curve of its own: those are left out.
+    /// end fade or curves of its own: those are left out.
     pub fn apply_to_item(&self, initial: &Times, playlist: &mut PlaylistCue, index: usize) {
         let Some(mut sound) = playlist.item(index) else { return };
         self.apply_to(&mut sound);
@@ -165,81 +166,6 @@ pub fn toggle_mark(marks: &[f64], pos: f64, near: f64) -> Vec<f64> {
     next
 }
 
-/// How a curve shapes a fade: the share of the way at a position, and in dB between `floor` (a gain) and 1.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shape {
-    curve: FadeCurve,
-    /// `None`: linear in gain.
-    floor: Option<f64>,
-}
-
-fn ease_in(t: f64) -> f64 {
-    t * t
-}
-
-fn ease_out(t: f64) -> f64 {
-    t * (2.0 - t)
-}
-
-fn smooth(t: f64) -> f64 {
-    t * t * (3.0 - 2.0 * t)
-}
-
-impl Shape {
-    /// The curve's gains with fades in dB running from the show minimum `floor_db`.
-    pub fn new(curve: FadeCurve, floor_db: f64) -> Self {
-        let in_db = matches!(
-            curve,
-            FadeCurve::Decibel
-                | FadeCurve::DecibelS
-                | FadeCurve::DecibelSlowTop
-                | FadeCurve::DecibelSlowBottom
-        );
-        let floor = in_db.then(|| 10f64.powf(floor_db.clamp(-120.0, -6.0) / 20.0));
-        Self { curve, floor }
-    }
-
-    /// Share of the way at `t` (0…1) of a fade going up (`rising`) or down, as the engine's shapes.
-    fn share(self, t: f64, rising: bool) -> f64 {
-        match self.curve {
-            FadeCurve::Decibel | FadeCurve::Linear => t,
-            FadeCurve::DecibelS | FadeCurve::SCurve => smooth(t),
-            FadeCurve::DecibelSlowTop => {
-                if rising {
-                    ease_out(t)
-                } else {
-                    ease_in(t)
-                }
-            }
-            FadeCurve::DecibelSlowBottom => {
-                if rising {
-                    ease_in(t)
-                } else {
-                    ease_out(t)
-                }
-            }
-        }
-    }
-
-    /// Gain at `t` of a fade-in.
-    pub fn fade_in(self, t: f64) -> f64 {
-        match self.floor {
-            Some(_) if t <= 0.0 => 0.0,
-            Some(floor) => floor.powf(1.0 - self.share(t, true)),
-            None => self.share(t, true),
-        }
-    }
-
-    /// Gain at `t` of a fade-out.
-    pub fn fade_out(self, t: f64) -> f64 {
-        match self.floor {
-            Some(_) if t >= 1.0 => 0.0,
-            Some(floor) => floor.powf(self.share(t, false)),
-            None => 1.0 - self.share(t, false),
-        }
-    }
-}
-
 /// Where a file is audible (from its peaks); `end: None` to the file's end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Audible {
@@ -308,18 +234,20 @@ pub fn ruler_label(secs: f64, step: f64) -> String {
 }
 
 /// A stretch of a fade: from and to (seconds) and whether it falls.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FadeSegment {
     pub from: f64,
     pub to: f64,
     pub falling: bool,
-    pub shape: Shape,
+    curve: FadeCurve,
+    /// The minimum level, from which fades in dB leave silence.
+    floor_db: f64,
 }
 
 impl FadeSegment {
     /// The gain (0…1) at `pos` (0…1) in it.
     pub fn gain(&self, pos: f64) -> f64 {
-        if self.falling { self.shape.fade_out(pos) } else { self.shape.fade_in(pos) }
+        gain_at(&self.curve, pos, !self.falling, self.floor_db)
     }
 }
 
@@ -330,15 +258,26 @@ pub fn fade_segments(times: &Times, end: f64, floor_db: f64) -> Vec<FadeSegment>
     if length <= 0.0 {
         return Vec::new();
     }
-    let shape = Shape::new(times.curve, floor_db);
     let mut parts = Vec::new();
     let fade_in = times.fade_in.min(length);
     if fade_in > 0.0 {
-        parts.push(FadeSegment { from: times.start, to: times.start + fade_in, falling: false, shape });
+        parts.push(FadeSegment {
+            from: times.start,
+            to: times.start + fade_in,
+            falling: false,
+            curve: times.curves.fade_in.clone(),
+            floor_db,
+        });
     }
     let fade_out = if times.end_fade { times.fade_out.min(length) } else { 0.0 };
     if fade_out > 0.0 {
-        parts.push(FadeSegment { from: end - fade_out, to: end, falling: true, shape });
+        parts.push(FadeSegment {
+            from: end - fade_out,
+            to: end,
+            falling: true,
+            curve: times.curves.fade_out.clone(),
+            floor_db,
+        });
     }
     parts
 }
@@ -418,7 +357,7 @@ mod tests {
             fade_in: 0.0,
             fade_out: 2.0,
             end_fade: false,
-            curve: FadeCurve::Linear,
+            curves: FadeCurves::both(FadeCurve::LINEAR),
         }
     }
 
@@ -511,7 +450,7 @@ mod tests {
         assert_eq!(parts[0].gain(0.5), 0.5);
         assert_eq!(parts[1].gain(0.25), 0.75);
         // In dB: silence at the far end, the show minimum just inside it.
-        t.curve = FadeCurve::Decibel;
+        t.curves = FadeCurves { fade_in: FadeCurve::DECIBEL, fade_out: FadeCurve::DECIBEL };
         let parts = fade_segments(&t, 9.0, -60.0);
         assert_eq!(parts[0].gain(0.0), 0.0);
         assert!((parts[0].gain(1e-9) - 0.001).abs() < 1e-6);

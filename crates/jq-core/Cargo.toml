@@ -27,3 +27,6 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storag
 # Gives freed memory back to the system (`trim.rs`). Already in the tree.
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2.191"
+
+[dev-dependencies]
+uuid = "1.29.3"

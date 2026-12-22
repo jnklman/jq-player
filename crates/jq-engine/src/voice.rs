@@ -39,9 +39,9 @@ pub fn sane_rate(rate: f32) -> f32 {
     if rate.is_finite() { rate.clamp(MIN_RATE, MAX_RATE) } else { 1.0 }
 }
 
-/// Only linear and S make sense for a balance or a rate (no dB curves).
+/// The curve for a balance or a rate, which is no level: its shape in even steps of the value.
 pub fn plain_curve(curve: Curve) -> Curve {
-    if curve == Curve::SCurve { curve } else { Curve::Linear }
+    Curve::amplitude(curve.shape)
 }
 
 /// Handle of one playing instance of a buffer. Allocated by the controller.
@@ -134,8 +134,8 @@ pub struct VoiceParams {
     /// a start or seek inside it is heard at its level there.
     pub fade_in_frames: u32,
     pub fade_in_at: usize,
-    /// Curve of the fade-in and the end fade.
-    pub fade_curve: Curve,
+    pub fade_in_curve: Curve,
+    pub end_fade_curve: Curve,
     /// Crossfade length at loop jumps, to avoid clicks at marks that are not
     /// on a zero crossing. 0 = hard jump.
     pub loop_crossfade_frames: u32,
@@ -190,7 +190,8 @@ impl VoiceParams {
             gain: 1.0,
             fade_in_frames: 0,
             fade_in_at: 0,
-            fade_curve: Curve::Linear,
+            fade_in_curve: Curve::LINEAR,
+            end_fade_curve: Curve::LINEAR,
             loop_crossfade_frames: 0,
             end_fade_frames: 0,
             end_fade_from: None,
@@ -1039,7 +1040,7 @@ impl Voice {
     }
 
     pub(crate) fn set_trim(&mut self, gain: f32, frames: u32) {
-        self.trim.start(sane_gain(gain), self.now_if_paused(frames), Curve::Linear);
+        self.trim.start(sane_gain(gain), self.now_if_paused(frames), Curve::LINEAR);
     }
 
     pub(crate) fn set_pan(&mut self, pan: f32, frames: u32, curve: Curve) {
@@ -1142,7 +1143,7 @@ impl Voice {
             return;
         }
         self.paused = true;
-        self.hold.start(0.0, frames, Curve::Linear);
+        self.hold.start(0.0, frames, Curve::LINEAR);
     }
 
     /// Plays on where the pause stopped, blending in from the current pause
@@ -1152,7 +1153,7 @@ impl Voice {
             return;
         }
         (self.paused, self.outdated) = (false, false);
-        self.hold.start(1.0, frames, Curve::Linear);
+        self.hold.start(1.0, frames, Curve::LINEAR);
     }
 
     /// Ends the voice after a short blend (`stop_frames`), so a hard stop
@@ -1164,7 +1165,7 @@ impl Voice {
             self.stopping = true;
         } else if !self.stopping {
             self.stopping = true;
-            self.hold.start(0.0, self.stop_frames, Curve::Linear);
+            self.hold.start(0.0, self.stop_frames, Curve::LINEAR);
         }
     }
 

@@ -26,6 +26,7 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 jq-audio = { path = "../jq-audio" }
 jq-backend = { path = "../jq-backend" }
 jq-core = { path = "../jq-core" }
+jq-engine = { path = "../jq-engine" }
 jq-i18n = { path = "../jq-i18n" }
 jq-library = { path = "../jq-library" }
 jq-midi = { path = "../jq-midi" }

@@ -119,7 +119,7 @@ const CUE_LABEL: f32 = 84.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum TimelineEvent {
     /// A handle was let go somewhere else, or a double-click set or removed a mark.
-    Commit(Times),
+    Commit(Box<Times>),
     /// The cursor was placed (a click or a scrub ended).
     Scrub(f64),
     /// A button over the selected section.
@@ -644,7 +644,7 @@ impl Timeline {
         let new = times.marks.iter().position(|&mark| mark == at);
         self.put(&times, cx);
         self.selection = new.map_or(Selection::Cursor, Selection::Mark);
-        cx.emit(TimelineEvent::Commit(times));
+        cx.emit(TimelineEvent::Commit(Box::new(times)));
     }
 
     /// Presses `handle`: selects what it belongs to, and drags it.
@@ -1028,7 +1028,7 @@ impl Timeline {
                     {
                         self.selection = Selection::Mark(i);
                     }
-                    cx.emit(TimelineEvent::Commit(times));
+                    cx.emit(TimelineEvent::Commit(Box::new(times)));
                 }
             }
             Press::Trim(trim) => {
@@ -1041,12 +1041,12 @@ impl Timeline {
                 self.scroll_left = self.scroll_left.clamp(0.0, self.scroll_range());
                 if changed && let Some(shown) = self.shown.as_mut() {
                     shown.times = trim.times.clone();
-                    cx.emit(TimelineEvent::Commit(trim.times));
+                    cx.emit(TimelineEvent::Commit(Box::new(trim.times)));
                 }
             }
             Press::Level { times, .. } | Press::Fade { times, .. } | Press::FadeEdge { times, .. } => {
                 if self.shown.as_ref().is_some_and(|shown| shown.times != times) {
-                    cx.emit(TimelineEvent::Commit(times));
+                    cx.emit(TimelineEvent::Commit(Box::new(times)));
                 }
             }
             Press::Section { anchor, from: Some(_) } => {
@@ -1070,7 +1070,7 @@ impl Timeline {
                     let (times, _) = part_edit::edit(&shown.times, |sound| sound.move_part(part, to, file));
                     self.put(&times, cx);
                     self.selection = Selection::Part(to);
-                    cx.emit(TimelineEvent::Commit(times));
+                    cx.emit(TimelineEvent::Commit(Box::new(times)));
                 }
             }
             Press::Section { .. } | Press::Pick { .. } | Press::Move { .. } | Press::Thumb(..) => {}
@@ -2688,7 +2688,7 @@ mod tests {
                 fade_in: 0.0,
                 fade_out: 0.0,
                 end_fade: false,
-                curve: jq_show::FadeCurve::Linear,
+                curves: jq_show::FadeCurves::both(jq_show::FadeCurve::LINEAR),
             },
             locked,
             marks: true,

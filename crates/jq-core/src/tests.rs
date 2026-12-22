@@ -123,7 +123,7 @@ fn fade(number: &str, targets: Targets, action: VolumeAction, duration: Option<f
         action,
         volume_db: None,
         duration,
-        curve: FadeCurve::Linear,
+        curve: FadeCurve::LINEAR,
     }));
     c.number = number.into();
     c
@@ -836,13 +836,14 @@ fn set_show_keeps_playhead_on_its_cue() {
 }
 
 #[test]
-fn fade_cue_action_uses_own_fade_time() {
+fn fade_cue_action_takes_the_time_of_fade_all() {
     let mut one = sound("1", "len5000.wav");
     if let CueKind::Sound(s) = &mut one.kind {
-        s.fade_out = 0.1;
+        s.fade_out = 3.0;
     }
     let id = one.id;
     let mut rig = Rig::new(vec![one, sound("2", "len5000.wav")]);
+    rig.runner.set_settings(LocalSettings { fade_all: 0.1, ..rig.runner.settings().clone() });
     rig.act(Action::Go);
     rig.act(Action::Go);
     rig.run(20);
@@ -1061,7 +1062,7 @@ fn level_limits_cap_and_silence_cue_volumes() {
 fn decibel_end_fade_falls_evenly_to_the_show_minimum() {
     let mut cue = sound("1", "len3000.wav");
     if let CueKind::Sound(s) = &mut cue.kind {
-        (s.fade_out, s.end_fade, s.curve) = (2.0, true, FadeCurve::Decibel);
+        (s.fade_out, s.end_fade, s.curves) = (2.0, true, FadeCurves::both(FadeCurve::DECIBEL));
     }
     let mut rig = Rig::new(vec![cue]);
     let mut show = rig.runner.show().clone();
@@ -1629,7 +1630,7 @@ fn a_preview_fades_as_the_cue_where_it_starts_and_ends_with_it() {
     let mut cue = sound("1", "len2000.wav");
     if let CueKind::Sound(s) = &mut cue.kind {
         (s.start, s.end, s.fade_in, s.fade_out, s.end_fade) = (0.5, Some(1.5), 0.2, 0.3, true);
-        s.curve = FadeCurve::SCurve;
+        s.curves = FadeCurves::both(FadeCurve::S_CURVE);
     }
     let id = cue.id;
     let mut other = sound("2", "len2000.wav");
@@ -1641,11 +1642,17 @@ fn a_preview_fades_as_the_cue_where_it_starts_and_ends_with_it() {
     let no_end_fade = rig.runner.preview_sound(other_id).unwrap();
     assert_eq!(no_end_fade.end_fade, 0.0, "a fade-out only for stopping it");
     let sound = rig.runner.preview_sound(id).unwrap();
-    assert_eq!((sound.fade_in, sound.end_fade, sound.curve), (0.2, 0.3, Curve::SCurve));
+    assert_eq!(
+        (sound.fade_in, sound.end_fade, sound.fade_in_curve, sound.end_fade_curve),
+        (0.2, 0.3, Curve::S, Curve::S)
+    );
     let buffer = Arc::new(AudioBuffer::from_interleaved_stereo(RATE, vec![0.0; 2000 * 2]));
     let frames = |d: Duration| (d.as_secs_f64() * f64::from(RATE)).round() as u32;
     let whole = sound.voice(buffer.clone(), 500, 1500, 0, frames);
-    assert_eq!((whole.fade_in_frames, whole.end_fade_frames, whole.fade_curve), (200, 300, Curve::SCurve));
+    assert_eq!(
+        (whole.fade_in_frames, whole.end_fade_frames, whole.fade_in_curve, whole.end_fade_curve),
+        (200, 300, Curve::S, Curve::S)
+    );
     assert_eq!(whole.fade_in_at, 500);
     let inside = sound.voice(buffer.clone(), 600, 1200, 0, frames);
     assert_eq!((inside.fade_in_frames, inside.fade_in_at), (200, 500), "the fade-in at its level there");
@@ -2227,6 +2234,7 @@ fn fading_a_playlist_on_its_way_to_the_next_item_ends_it() {
     }
     let id = list.id;
     let mut rig = Rig::new(vec![list]);
+    rig.runner.set_settings(LocalSettings { fade_all: 0.2, ..rig.runner.settings().clone() });
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::NextItem(id));
@@ -3199,12 +3207,10 @@ fn a_go_on_a_cue_fading_out_starts_it_again() {
     assert!(level_db(&rig).abs() < 0.1, "the FADE ALL no longer applies: {}", level_db(&rig));
 
     // The Fade button on a fading cue is no GO: it still only warns.
-    let mut c = sound("1", "len5000.wav");
-    if let CueKind::Sound(s) = &mut c.kind {
-        s.fade_out = 0.5;
-    }
+    let c = sound("1", "len5000.wav");
     let id = c.id;
     let mut rig = Rig::new(vec![c]);
+    rig.runner.set_settings(LocalSettings { fade_all: 0.5, ..rig.runner.settings().clone() });
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::FadeCue(id));
@@ -3374,6 +3380,57 @@ fn ducking_lowers_the_others_strongest_wins_and_comes_back() {
 }
 
 #[test]
+fn a_single_cue_fades_out_as_fade_all_does() {
+    let own = |number: &str, fade_out: f64| {
+        let mut cue = sound(number, "len5000.wav");
+        if let CueKind::Sound(s) = &mut cue.kind {
+            (s.fade_out, s.curves.fade_out) = (fade_out, FadeCurve::DECIBEL);
+        }
+        cue
+    };
+    let half_way = |fade: &[&dyn Fn(&Rig) -> Action]| {
+        let mut rig = Rig::new(vec![own("1", 2.0), own("2", 0.0)]);
+        let fade_all_curve = FadeCurve::new(FadeDomain::Decibel, FadeShape::EaseIn);
+        let settings = LocalSettings { fade_all: 0.4, fade_all_curve, ..rig.runner.settings().clone() };
+        rig.runner.set_settings(settings);
+        rig.act(Action::Go);
+        rig.act(Action::Go);
+        rig.run(100);
+        for action in fade {
+            let action = action(&rig);
+            rig.act(action);
+        }
+        rig.run(200);
+        let floor = rig.runner.show().level_limits.min_db as f32;
+        let shares = [level_of(&rig, "1") / floor, level_of(&rig, "2") / floor];
+        rig.run(500);
+        assert!(rig.active().is_empty());
+        shares.map(|share| (share * 20.0).round() / 20.0)
+    };
+    let each = |number: &'static str| move |rig: &Rig| Action::FadeCue(id_of(rig, number));
+    assert_eq!(half_way(&[&each("1"), &each("2")]), [0.25, 0.25], "not as their own fade-outs");
+    assert_eq!(half_way(&[&|_| Action::FadeAll]), [0.25, 0.25], "FADE ALL is one fade");
+}
+
+#[test]
+fn ducking_moves_by_its_curve_and_comes_back_the_same_way() {
+    let curve = Some(FadeCurve::new(FadeDomain::Decibel, FadeShape::EaseIn));
+    let others = OthersEffect { duck_db: -20.0, curve, ..effect(OthersAction::Duck, 0.4) };
+    let mut rig = Rig::new(vec![sound("1", "len5000.wav"), with_others(sound("2", "len1000.wav"), others)]);
+    rig.act(Action::Go);
+    rig.run(50);
+    rig.act(Action::Go);
+    rig.run(200);
+    let down = level_of(&rig, "1");
+    assert!((down + 5.0).abs() < 0.5, "a quarter of the way after half the time: {down}");
+    rig.run(1000);
+    let up = level_of(&rig, "1");
+    assert!((up + 5.0).abs() < 1.0, "and back through the same level: {up}");
+    rig.run(400);
+    assert!(level_of(&rig, "1").abs() < 0.1);
+}
+
+#[test]
 fn a_fade_to_on_a_ducked_cue_keeps_the_duck() {
     let target = sound("1", "len3000.wav");
     let mut to = fade("3", Targets::Cues(vec![target.id]), VolumeAction::FadeTo, Some(0.05));
@@ -3512,6 +3569,7 @@ fn a_fade_to_the_next_item_ends_only_the_item_unless_the_playlist_is_faded() {
     }
     let id = list.id;
     let mut rig = Rig::new(vec![list]);
+    rig.runner.set_settings(LocalSettings { fade_all: 0.4, ..rig.runner.settings().clone() });
     rig.act(Action::Go);
     rig.run(100);
     rig.act(Action::NextItem(id));
@@ -4489,7 +4547,10 @@ fn pause_cue(number: &str, targets: Targets, action: PauseAction) -> Cue {
 }
 
 fn pan_cue(number: &str, targets: Targets, pan: f64, duration: f64) -> Cue {
-    control(number, CueKind::Pan(PanCue { targets, pan, relative: false, duration, curve: PanCurve::Linear }))
+    control(
+        number,
+        CueKind::Pan(PanCue { targets, pan, relative: false, duration, curve: FadeCurve::LINEAR }),
+    )
 }
 
 fn position_cue(number: &str, target: CueId, to: PositionTo) -> Cue {
@@ -4648,7 +4709,7 @@ fn a_start_cue_chooses_how_its_target_fades_in_where_it_starts_it() {
     let level_after = |from: f64, fade: StartFade, fade_in: Option<f64>, ms: u64| {
         let mut target = sound("1", "len5000.wav");
         if let CueKind::Sound(s) = &mut target.kind {
-            (s.fade_in, s.curve) = (2.0, FadeCurve::Linear);
+            (s.fade_in, s.curves) = (2.0, FadeCurves::both(FadeCurve::LINEAR));
         }
         let mut start = start_cue("2", Targets::Cues(vec![target.id]), Some(from));
         if let CueKind::StartStop(c) = &mut start.kind {
@@ -5284,7 +5345,7 @@ fn with_speed(mut c: Cue, rate: f64, preserve_pitch: bool, transpose: f64) -> Cu
 
 fn rate_cue(number: &str, targets: Targets, rate: Option<f64>, transpose: Option<f64>, duration: f64) -> Cue {
     let relative = false;
-    let curve = PanCurve::Linear;
+    let curve = FadeCurve::LINEAR;
     control(number, CueKind::Rate(RateCue { targets, rate, transpose, relative, duration, curve }))
 }
 
@@ -6343,7 +6404,7 @@ fn stopping_a_volume_cue_holds_the_level() {
     let down = |target| {
         let mut f = fade("2", Targets::Cues(vec![target]), VolumeAction::FadeTo, Some(1.0));
         if let CueKind::Volume(v) = &mut f.kind {
-            (v.volume_db, v.curve) = (Some(-40.0), FadeCurve::Decibel);
+            (v.volume_db, v.curve) = (Some(-40.0), FadeCurve::DECIBEL);
         }
         f
     };
@@ -6498,7 +6559,7 @@ fn a_playlist_goes_on_at_the_level_a_stopped_fade_left() {
     let list = playlist("1", &["len400.wav", "len1000.wav"], 0.0, false);
     let mut down = fade("2", Targets::Cues(vec![list.id]), VolumeAction::FadeTo, Some(0.4));
     if let CueKind::Volume(v) = &mut down.kind {
-        (v.volume_db, v.curve) = (Some(-40.0), FadeCurve::Decibel);
+        (v.volume_db, v.curve) = (Some(-40.0), FadeCurve::DECIBEL);
     }
     let id = down.id;
     let mut rig = Rig::new(vec![list, down]);
@@ -6665,7 +6726,7 @@ fn a_board_sound_leaves_others_alone_unless_it_says_so() {
     rig.act(Action::StartCue(first[0]));
     rig.run(50);
     assert_eq!(rig.runner.state(rig.now()).active.len(), 2);
-    show.cue_mut(first[0]).unwrap().others = Some(show.others);
+    show.cue_mut(first[0]).unwrap().others = Some(show.others.clone());
     rig.runner.set_show(show);
     rig.act(Action::StartCue(first[0]));
     rig.run(50);
@@ -6868,7 +6929,7 @@ fn a_start_inside_a_fade_is_at_its_level_there() {
     let mut cue = sound("1", "len3000.wav");
     if let CueKind::Sound(s) = &mut cue.kind {
         (s.fade_in, s.fade_out, s.end_fade) = (1.0, 1.0, true);
-        s.curve = FadeCurve::Linear;
+        s.curves = FadeCurves::both(FadeCurve::LINEAR);
     }
     let mut rig = Rig::new(vec![cue]);
     know_lengths(&mut rig, &["len3000.wav"]);

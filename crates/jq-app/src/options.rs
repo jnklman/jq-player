@@ -1,8 +1,8 @@
 //! Selection lists used more than once.
 
 use jq_show::{
-    Cue, CueKind, DevampMode, FadeCurve, GroupMode, LoopLevel, OthersAction, PanCurve, PauseAction, Repeat,
-    Show, Shuffle, VolumeAction,
+    Cue, CueKind, DevampMode, GroupMode, LoopLevel, OthersAction, PauseAction, Repeat, Show, Shuffle,
+    VolumeAction,
 };
 
 use crate::cue::others_label;
@@ -59,18 +59,6 @@ pub fn exit_level_choices() -> Vec<Choice<LoopLevel>> {
     vec![
         Choice::new(LoopLevel::Innermost, t!("options.exit_level.innermost")),
         Choice::new(LoopLevel::All, t!("options.exit_level.all")),
-    ]
-}
-
-/// A fade's curve.
-pub fn curve_choices() -> Vec<Choice<FadeCurve>> {
-    vec![
-        Choice::new(FadeCurve::DecibelSlowTop, t!("curve.decibel_slow_top")),
-        Choice::new(FadeCurve::DecibelSlowBottom, t!("curve.decibel_slow_bottom")),
-        Choice::new(FadeCurve::DecibelS, t!("curve.decibel_s")),
-        Choice::new(FadeCurve::Decibel, t!("curve.decibel")),
-        Choice::new(FadeCurve::Linear, t!("curve.linear")),
-        Choice::new(FadeCurve::SCurve, t!("curve.s_curve")),
     ]
 }
 
@@ -141,14 +129,6 @@ pub fn repeat_options() -> Vec<Toggle<CountKind>> {
         Toggle { value: CountKind::Off, label: t!("options.off").into() },
         Toggle { value: CountKind::Times, label: t!("options.repeat.times").into() },
         Toggle { value: CountKind::Forever, label: t!("options.repeat.forever").into() },
-    ]
-}
-
-/// The curves of a pan or rate change.
-pub fn pan_curve_choices() -> Vec<Choice<PanCurve>> {
-    vec![
-        Choice::new(PanCurve::SCurve, t!("pan_curve.s_curve")),
-        Choice::new(PanCurve::Linear, t!("pan_curve.linear")),
     ]
 }
 

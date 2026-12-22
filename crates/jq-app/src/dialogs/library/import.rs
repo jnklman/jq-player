@@ -227,6 +227,7 @@ impl LibraryImportDialog {
             (!library.author.is_empty()).then(|| t!("library.by", author = library.author.as_str())),
             Some(t!("library.revision", revision = library.revision)),
             Some(t!("library.preset_count", count = library.presets.len())),
+            (!library.curves.is_empty()).then(|| t!("library.curve_count", count = library.curves.len())),
             (!library.devices.is_empty()).then(|| {
                 library
                     .devices

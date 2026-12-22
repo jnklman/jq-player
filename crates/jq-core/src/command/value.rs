@@ -1,9 +1,11 @@
 //! How the values of properties are typed: each kind ([`Kind`]) one way everywhere.
 
-use jq_show::Material;
+use jq_show::{FadeDomain, FadeShape, Material};
 
 use super::parse::{Read, Reader, Typed, Want};
-use super::setting::{Field, Given, ITEM_GAINS, Kind, Leap, Setting, Verb, midi_trigger};
+use super::setting::{
+    DOMAINS, Field, Given, ITEM_GAINS, Kind, Leap, SHAPES, Setting, Verb, both_ways, midi_trigger,
+};
 use super::{Expect, MAX_SECS, Problem, switched};
 
 /// How often a part can play at most, as typed.
@@ -229,6 +231,7 @@ impl Reader<'_> {
             }
             Kind::Texts => self.several(|reader| reader.quoted(Expect::Value(field))).map(Given::Texts),
             Kind::Name => self.quoted(Expect::Value(field)).map(Given::Name),
+            Kind::Curve => self.curve(field),
             Kind::Color => match self.plain().and_then(color) {
                 Some(color) => {
                     self.at += 1;
@@ -259,6 +262,32 @@ impl Reader<'_> {
                     let found = reader.amount(kind.units(), number);
                     found.map_or_else(|| reader.fail(), |(value, _)| Ok(value))
                 })
+            }
+        }
+    }
+
+    /// `db ease-in`; either alone will do. Or the name of a library's curve.
+    fn curve(&mut self, field: Field) -> Read<Given> {
+        // As they were called when these two were one word.
+        let old = match self.plain().map(str::to_lowercase).as_deref() {
+            Some("s") => Some((None, FadeShape::SCurve)),
+            Some("db-s" | "dbs") => Some((Some(FadeDomain::Decibel), FadeShape::SCurve)),
+            _ => None,
+        };
+        if let Some((domain, shape)) = old {
+            self.at += 1;
+            return Ok(Given::Curve { domain, shape, preset: None });
+        }
+        let domain = DOMAINS.iter().find(|(word, _)| self.choice(field, word)).map(|(_, domain)| *domain);
+        let both = both_ways(field);
+        let mut shapes = SHAPES
+            .iter()
+            .filter(|(_, shape)| both || !matches!(shape, FadeShape::SlowTop | FadeShape::SlowBottom));
+        match (domain, shapes.find(|(word, _)| self.choice(field, word))) {
+            (None, None) => self.quoted(Expect::Value(field)).map(Given::Name),
+            (domain, shape) => {
+                let shape = shape.map_or(FadeShape::Linear, |(_, shape)| shape.clone());
+                Ok(Given::Curve { domain, shape, preset: None })
             }
         }
     }

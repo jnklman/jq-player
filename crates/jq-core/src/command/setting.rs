@@ -3,11 +3,12 @@
 //! item of a playlist has of its own). How a value is typed is in `value.rs`.
 
 use jq_show::{
-    Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    GroupMode, LevelLimits, LoopLevel, Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
-    OthersAction, OthersScope, PanCurve, Part, PauseAction, PlaylistCue, PlaylistItem, PositionTo,
-    PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle,
-    SoundCue, StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, CurveRef, DevampMode, ExitLoop,
+    FadeCurve, FadeCurves, FadeDomain, FadeShape, GroupMode, LevelLimits, LoopLevel, Material, MidiMessage,
+    MidiTrigger, MscCommand, OscArg, OscMessage, OthersAction, OthersScope, Part, PauseAction, PlaylistCue,
+    PlaylistItem, PositionTo, PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB,
+    SecondTrigger, Show, Shuffle, SoundCue, StartFade, StartStopAction, StopwatchAction, TRANSPOSE_MAX,
+    Targets, Vamp, VolumeAction,
 };
 use rosc::OscType;
 
@@ -53,7 +54,10 @@ pub enum Field {
     FadeIn,
     FadeOut,
     EndFade,
+    /// Of a fade, pan or rate cue, or of both fades of a cue that sounds.
     Curve,
+    FadeInCurve,
+    FadeOutCurve,
     Loop,
     LoopGap,
     Vamps,
@@ -69,6 +73,7 @@ pub enum Field {
     OthersFade,
     OthersReduction,
     OthersScope,
+    OthersCurve,
     /// Of a control cue.
     Type,
     Targets,
@@ -102,6 +107,8 @@ pub enum Kind {
     Texts,
     /// Of an output, a device or a stopwatch.
     Name,
+    /// In what a fade is even ([`DOMAINS`]) and its shape ([`SHAPES`]), or the name of a library's curve.
+    Curve,
     /// Percent to the left (below 0) or right.
     Pan,
     Decibels,
@@ -165,7 +172,9 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::FadeIn, "fade-in", Kind::Time),
         (F::FadeOut, "fade-out", Kind::Time),
         (F::EndFade, "end-fade", Kind::Switch),
-        (F::Curve, "curve", Kind::Words(&["slow-top", "slow-bottom", "db-s", "db", "linear", "s"])),
+        (F::Curve, "curve", Kind::Curve),
+        (F::FadeInCurve, "fade-in-curve", Kind::Curve),
+        (F::FadeOutCurve, "fade-out-curve", Kind::Curve),
         (F::Loop, "loop", Kind::Count),
         (F::LoopGap, "loop-gap", Kind::SignedTime),
         (F::Vamps, "vamps", Kind::Ranges),
@@ -184,6 +193,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::OthersFade, "others-fade", Kind::Time),
         (F::OthersReduction, "others-reduction", Kind::Decibels),
         (F::OthersScope, "others-scope", Kind::Words(&["all", "output", "board"])),
+        (F::OthersCurve, "others-curve", Kind::Curve),
         (
             F::Type,
             "type",
@@ -374,6 +384,13 @@ pub enum Given {
         id: String,
         name: String,
     },
+    /// Without a domain it is of what has none (pan, rate) or, as typed, the shape's own (`curve_of`). A drawn one
+    /// or one with a `preset` is typed by the preset's name.
+    Curve {
+        domain: Option<FadeDomain>,
+        shape: FadeShape,
+        preset: Option<CurveRef>,
+    },
     /// As typed, likewise.
     Picked(Pick),
     Cues(Vec<CueId>),
@@ -393,7 +410,7 @@ pub struct Setting {
     pub to: Given,
 }
 
-type Words<T> = &'static [(&'static str, T)];
+pub type Words<T> = &'static [(&'static str, T)];
 
 const ON_OFF: Words<bool> = &[("on", true), ("off", false)];
 const SECOND: Words<SecondTrigger> = &[
@@ -408,15 +425,18 @@ const OTHERS: Words<OthersAction> =
     &[("none", OthersAction::None), ("fade", OthersAction::FadeStop), ("duck", OthersAction::Duck)];
 const SCOPES: Words<OthersScope> =
     &[("all", OthersScope::All), ("output", OthersScope::Output), ("board", OthersScope::Board)];
-const CURVES: Words<FadeCurve> = &[
-    ("slow-top", FadeCurve::DecibelSlowTop),
-    ("slow-bottom", FadeCurve::DecibelSlowBottom),
-    ("db-s", FadeCurve::DecibelS),
-    ("db", FadeCurve::Decibel),
-    ("linear", FadeCurve::Linear),
-    ("s", FadeCurve::SCurve),
+/// What a fade is even in.
+pub const DOMAINS: Words<FadeDomain> =
+    &[("fader", FadeDomain::Fader), ("db", FadeDomain::Decibel), ("amplitude", FadeDomain::Amplitude)];
+/// The made shapes of a fade; the last two only where one curve is for both ways ([`Field::Curve`]).
+pub const SHAPES: Words<FadeShape> = &[
+    ("linear", FadeShape::Linear),
+    ("s-curve", FadeShape::SCurve),
+    ("ease-in", FadeShape::EaseIn),
+    ("ease-out", FadeShape::EaseOut),
+    ("slow-top", FadeShape::SlowTop),
+    ("slow-bottom", FadeShape::SlowBottom),
 ];
-const PAN_CURVES: Words<PanCurve> = &[("linear", PanCurve::Linear), ("s", PanCurve::SCurve)];
 const PLAYLIST_LOOPS: Words<bool> = &[("forever", true), ("off", false)];
 const SHUFFLES: Words<Shuffle> =
     &[("off", Shuffle::Off), ("start", Shuffle::PerStart), ("pass", Shuffle::PerPass)];
@@ -464,6 +484,11 @@ impl Setting {
         let to = match &self.to {
             Given::Name(typed) => {
                 let name = typed.clone();
+                if self.field.kind() == Kind::Curve {
+                    let FadeCurve { domain, shape, preset } = library_curve(scene.curves, typed)?.clone();
+                    let to = Given::Curve { domain: Some(domain), shape, preset };
+                    return Ok(Self { field: self.field, to });
+                }
                 let is = |text: &str| text.trim().to_lowercase() == typed.trim().to_lowercase();
                 let (id, name) = match self.field {
                     Field::Device => {
@@ -640,6 +665,119 @@ pub(super) fn names(field: Field, show: &Show) -> Vec<&String> {
         Field::Device => devices(show).map(|(_, name)| name).collect(),
         Field::Stopwatch => stopwatches(show).map(|(_, name)| name).collect(),
         _ => Vec::new(),
+    }
+}
+
+/// A curve of a cue library, by which a command can name it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibraryCurve {
+    /// The library's name.
+    pub library: String,
+    /// With the note of where it is from, which has its name.
+    pub curve: FadeCurve,
+}
+
+impl LibraryCurve {
+    pub fn name(&self) -> &str {
+        self.curve.preset.as_ref().map_or("", |preset| &preset.name)
+    }
+
+    /// Its name as it is typed: with the library's before it where another library has one of the same name.
+    pub fn typed(&self, all: &[Self]) -> String {
+        let same = |other: &&Self| alike(other.name(), self.name());
+        if all.iter().filter(same).count() > 1 {
+            format!("{}/{}", self.library, self.name())
+        } else {
+            self.name().to_owned()
+        }
+    }
+}
+
+fn alike(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// The curve called `typed`, or `library/typed`.
+fn library_curve<'a>(all: &'a [LibraryCurve], typed: &str) -> Result<&'a FadeCurve, Problem> {
+    let full = |curve: &LibraryCurve| format!("{}/{}", curve.library, curve.name());
+    let mut found = all.iter().filter(|curve| alike(curve.name(), typed));
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(&one.curve),
+        (Some(one), Some(_)) => Err(Problem::SeveralCurves { name: one.name().to_owned(), typed: full(one) }),
+        (None, _) => (all.iter().find(|curve| alike(&full(curve), typed)))
+            .map(|curve| &curve.curve)
+            .ok_or_else(|| Problem::NoCurve { name: typed.to_owned() }),
+    }
+}
+
+/// What `word` alone stands for as a curve, if anything.
+pub(super) fn curve_word(word: &str) -> Option<Given> {
+    let of = |domain, shape| Some(Given::Curve { domain, shape, preset: None });
+    if let Some((_, domain)) = DOMAINS.iter().find(|(name, _)| *name == word) {
+        return of(Some(*domain), FadeShape::Linear);
+    }
+    SHAPES.iter().find(|(name, _)| *name == word).and_then(|(_, shape)| of(None, shape.clone()))
+}
+
+/// Whether one curve is for fades up and down.
+pub(super) fn both_ways(field: Field) -> bool {
+    field == Field::Curve
+}
+
+/// The curve of a fade of levels as `to` says it. Without a domain, linear and the S-curve are in amplitude (what these
+/// words have always meant), the others in dB.
+fn curve_of(to: &Given) -> Option<FadeCurve> {
+    let Given::Curve { domain, shape, preset } = to else { return None };
+    let own = match shape {
+        FadeShape::Linear | FadeShape::SCurve => FadeDomain::Amplitude,
+        _ => FadeDomain::Decibel,
+    };
+    Some(FadeCurve { domain: domain.unwrap_or(own), shape: shape.clone(), preset: preset.clone() })
+}
+
+fn curve_given(curve: &FadeCurve) -> Given {
+    let FadeCurve { domain, shape, preset } = curve.clone();
+    Given::Curve { domain: Some(domain), shape, preset }
+}
+
+/// The curve of a fade of levels, read or set.
+fn level_curve(slot: &mut FadeCurve, to: Option<&Given>) -> Option<Given> {
+    if let Some(to) = to {
+        *slot = curve_of(to)?;
+    }
+    Some(curve_given(slot))
+}
+
+/// The curve of a pan or rate cue, which has a shape only; of a library's curve it takes that.
+fn plain_curve(slot: &mut FadeCurve, to: Option<&Given>) -> Option<Given> {
+    match to {
+        None => {}
+        Some(
+            Given::Curve { domain: None, shape, preset }
+            | Given::Curve { shape, preset: preset @ Some(_), .. },
+        ) if !matches!(shape, FadeShape::SlowTop | FadeShape::SlowBottom) => {
+            *slot = FadeCurve { domain: FadeDomain::Amplitude, shape: shape.clone(), preset: preset.clone() };
+        }
+        Some(_) => return None,
+    }
+    Some(Given::Curve { domain: None, shape: slot.shape.clone(), preset: slot.preset.clone() })
+}
+
+/// The curves of a cue's fade-in and fade-out: one of them, or both at once ([`Field::Curve`]).
+fn fade_curves(curves: &mut FadeCurves, field: Field, to: Option<&Given>) -> Option<Given> {
+    match field {
+        Field::FadeInCurve => level_curve(&mut curves.fade_in, to),
+        Field::FadeOutCurve => level_curve(&mut curves.fade_out, to),
+        _ => {
+            if let Some(to) = to {
+                *curves = FadeCurves::both(curve_of(to)?);
+            }
+            let slow = [FadeShape::SlowTop, FadeShape::SlowBottom];
+            let slow = slow.map(|shape| FadeCurve { shape, ..curves.fade_in.clone() });
+            let mut all = std::iter::once(curves.fade_in.clone()).chain(slow);
+            let one = all.find(|curve| FadeCurves::both(curve.clone()) == *curves);
+            Some(one.map_or(Given::Unset, |curve| curve_given(&curve)))
+        }
     }
 }
 
@@ -1153,7 +1291,7 @@ fn second_trigger(cue: &mut Cue, to: Option<&Given>) -> Option<Given> {
 
 /// What the cue does to the others, read or set; as long as nothing differs from the show's it goes on following them.
 fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Option<Given> {
-    let mut others = cue.others.unwrap_or(show.others);
+    let mut others = cue.others.clone().unwrap_or_else(|| show.others.clone());
     let given = match (field, to) {
         (Field::Others, Some(Given::Word("default"))) => {
             cue.others = None;
@@ -1167,6 +1305,15 @@ fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Optio
             return Some(given);
         }
         (Field::OthersFade, to) => ranged(&mut others.fade, field, to),
+        (Field::OthersCurve, to) => {
+            let mut curve = others.curve();
+            let given = level_curve(&mut curve, to);
+            if to.is_some() {
+                // Left to the effect where it is that one's.
+                others.curve = (curve != others.default_curve()).then_some(curve);
+            }
+            given
+        }
         (Field::OthersReduction, to) => ranged(&mut others.duck_db, field, to),
         (_, to) => choice(&mut others.scope, SCOPES, to),
     }?;
@@ -1183,7 +1330,18 @@ fn sounds(cue: &Cue) -> bool {
 /// Whether a group has `field` through the cues in it that sound.
 fn is_of_sounds(field: Field) -> bool {
     use Field as F;
-    matches!(field, F::Volume | F::Pan | F::Rate | F::Transpose | F::FadeIn | F::FadeOut | F::Normalized)
+    matches!(
+        field,
+        F::Volume
+            | F::Pan
+            | F::Rate
+            | F::Transpose
+            | F::FadeIn
+            | F::FadeOut
+            | F::FadeInCurve
+            | F::FadeOutCurve
+            | F::Normalized
+    )
 }
 
 /// Reads `field` of `cue`, or sets it to `to` and reads it then. `None`: the cue has no such property, or it cannot be
@@ -1209,7 +1367,8 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         | F::Others
         | F::OthersFade
         | F::OthersReduction
-        | F::OthersScope => sounds(cue),
+        | F::OthersScope
+        | F::OthersCurve => sounds(cue),
         _ => true,
     };
     if !has {
@@ -1272,7 +1431,9 @@ fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option
         F::SecondTrigger => second_trigger(cue, to),
         F::ReleaseTrigger => choice(&mut cue.release_trigger, ON_OFF, to),
         F::KeepLoaded => choice(&mut cue.keep_loaded, ON_OFF, to),
-        F::Others | F::OthersFade | F::OthersReduction | F::OthersScope => others(cue, field, show, to),
+        F::Others | F::OthersFade | F::OthersReduction | F::OthersScope | F::OthersCurve => {
+            others(cue, field, show, to)
+        }
         F::Targets => target(cue, on_board, show, to),
         F::Exit => choice(&mut exit_of(cue)?.mode, EXITS, to),
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),
@@ -1368,7 +1529,7 @@ fn of_sound(
         }
         Field::Parts => parts(sound, file_secs(), to),
         Field::EndFade => choice(&mut sound.end_fade, ON_OFF, to),
-        Field::Curve => choice(&mut sound.curve, CURVES, to),
+        Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => fade_curves(&mut sound.curves, field, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
         _ => None,
@@ -1421,7 +1582,9 @@ fn of_playlist(field: Field, playlist: &mut PlaylistCue, show: &Show, to: Option
         Field::FadeOut => time(&mut playlist.fade_out, to),
         Field::Output => output(&mut playlist.output, show, to),
         Field::Loop => choice(&mut playlist.repeat, PLAYLIST_LOOPS, to),
-        Field::Curve => choice(&mut playlist.curve, CURVES, to),
+        Field::Curve | Field::FadeInCurve | Field::FadeOutCurve => {
+            fade_curves(&mut playlist.curves, field, to)
+        }
         Field::PreservePitch => choice(&mut playlist.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(playlist.items.iter_mut().map(|item| &mut item.normalize_db), to),
         Field::Gap => time(&mut playlist.gap, to),
@@ -1550,9 +1713,9 @@ fn of_control(field: Field, kind: &mut CueKind, show: &Show, to: Option<&Given>)
         (F::StartFadeTime, CueKind::StartStop(c)) if c.action == StartStopAction::Start => {
             maybe_time(&mut c.fade_in, to)
         }
-        (F::Curve, CueKind::Volume(c)) => choice(&mut c.curve, CURVES, to),
-        (F::Curve, CueKind::Pan(c)) => choice(&mut c.curve, PAN_CURVES, to),
-        (F::Curve, CueKind::Rate(c)) => choice(&mut c.curve, PAN_CURVES, to),
+        (F::Curve, CueKind::Volume(c)) => level_curve(&mut c.curve, to),
+        (F::Curve, CueKind::Pan(c)) => plain_curve(&mut c.curve, to),
+        (F::Curve, CueKind::Rate(c)) => plain_curve(&mut c.curve, to),
         (F::Duration, CueKind::Volume(c)) => maybe_time(&mut c.duration, to),
         (F::Duration, CueKind::Pan(c)) => time(&mut c.duration, to),
         (F::Duration, CueKind::Rate(c)) => time(&mut c.duration, to),

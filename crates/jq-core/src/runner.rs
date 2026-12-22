@@ -13,9 +13,9 @@ use jq_engine::{
 use jq_i18n::Detail;
 use jq_show::{
     AdvanceAt, BoardAction, BoardButton, ButtonContent, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PanCurve, PauseAction, PositionTo,
-    RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartFade, StartStopAction,
-    Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue,
+    FadeDomain, FadeShape, GoToCue, GroupMode, LoopLevel, OthersAction, OthersScope, PageId, PauseAction,
+    PositionTo, RATE_MAX, RATE_MIN, Repeat, SILENCE_DB, SecondTrigger, Show, SoundCue, Speed, StartFade,
+    StartStopAction, Stopwatch, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction, VolumeCue,
 };
 use serde::Serialize;
 
@@ -299,7 +299,7 @@ pub enum Action {
     StartCue(CueId),
     /// Stops one cue (the selected one).
     StopCue(CueId),
-    /// Fades one cue out with its own fade-out time (FADE ALL time if 0) and stops it.
+    /// Fades one cue out as FADE ALL does, over its time and along its curve, and stops it.
     FadeCue(CueId),
     /// Breaks off the fade-out to a stop of one cue (a group: of its cues),
     /// whatever started it: it comes back to the level it had and plays on,
@@ -399,7 +399,7 @@ pub enum Control {
         cue: Option<CueId>,
         secs: f64,
     },
-    /// Fades one cue out over `time` seconds instead of its own fade-out time, and stops it.
+    /// Fades one cue out over `time` seconds instead of FADE ALL's time, and stops it.
     FadeCue {
         cue: CueId,
         time: f64,
@@ -961,12 +961,27 @@ struct OnExit {
     go: u64,
 }
 
+/// The engine's form of a show curve's shape; a drawn one is worked out for the audio thread here.
+fn engine_shape(shape: &FadeShape) -> Shape {
+    match shape {
+        FadeShape::Linear => Shape::Linear,
+        FadeShape::SCurve => Shape::S,
+        FadeShape::EaseIn => Shape::EaseIn,
+        FadeShape::EaseOut => Shape::EaseOut,
+        FadeShape::SlowTop => Shape::SlowTop,
+        FadeShape::SlowBottom => Shape::SlowBottom,
+        FadeShape::Custom(_) => Shape::custom(|t| shape.at(t, true)),
+    }
+}
+
 /// Another cue lowered by a starting one (ducking), while that one runs.
 struct Duck {
     by: CueId,
     gain: f32,
     /// Seconds of the duck and of its return.
     fade: f64,
+    /// Of its return.
+    back: Curve,
     /// Cues running when it started; they drop out once they end.
     targets: Vec<CueId>,
 }
@@ -1586,7 +1601,7 @@ impl Runner {
                 } else {
                     self.panic_until = Some(now + fade);
                     self.active.iter_mut().for_each(|a| a.fade_to_stop(fade, now));
-                    let c = self.decibel(Shape::Linear);
+                    let c = self.curve(&self.settings.panic_curve);
                     self.send(|e| e.fade_all(fade, c));
                 }
             }
@@ -1645,7 +1660,7 @@ impl Runner {
             Action::StartAt(id, ms) => {
                 self.control(Control::StartAt { cue: Some(id), secs: ms as f64 / 1000.0 }, now);
             }
-            Action::FadeCue(id) => self.fade_cue(id, None, now),
+            Action::FadeCue(id) => self.fade_cue(id, Some(self.settings.fade_all), now),
             Action::FadeBoard => {
                 let running = |cue: &&Cue| {
                     let tree = self.with_descendants(cue.id);
@@ -1996,7 +2011,7 @@ impl Runner {
             let late = now.saturating_duration_since(at);
             let left = |d: f64| (d - late.as_secs_f64()).max(0.0);
             let top = self.show.index_of(id).is_some();
-            if let Some(mut effect) = cue.others.or(top.then_some(self.show.others)) {
+            if let Some(mut effect) = cue.others.clone().or_else(|| top.then(|| self.show.others.clone())) {
                 effect.fade = left(effect.fade);
                 self.affect_others(&Cue { others: Some(effect), ..cue.clone() }, now, go);
             }
@@ -2009,7 +2024,7 @@ impl Runner {
                 CueKind::Pan(p) => {
                     let hit = self.hit(id, &p.targets);
                     let d = left(p.duration);
-                    let voices = self.apply_pan(&hit, p.pan, p.relative, secs(d), p.curve);
+                    let voices = self.apply_pan(&hit, p.pan, p.relative, secs(d), &p.curve);
                     let duration = self.moving(&voices, d);
                     self.fading_for(
                         id,
@@ -2023,7 +2038,7 @@ impl Runner {
                     let hit = self.hit(id, &r.targets);
                     let d = left(r.duration);
                     let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                    let voices = self.apply_rate(&hit, set, r.relative, secs(d), r.curve);
+                    let voices = self.apply_rate(&hit, set, r.relative, secs(d), &r.curve);
                     let duration = self.moving(&voices, d);
                     let voices = voices.into_iter().map(|v| (v, Held::Speed)).collect();
                     self.fading_for(id, now, go, duration, voices);
@@ -2178,7 +2193,7 @@ impl Runner {
         self.cancel_all();
         let d = secs(time);
         self.active.iter_mut().for_each(|a| a.fade_to_stop(d, now));
-        let c = self.decibel(Shape::SlowTop);
+        let c = self.curve(&self.settings.fade_all_curve);
         self.send(|e| e.fade_all(d, c));
     }
 
@@ -2204,7 +2219,7 @@ impl Runner {
                 self.apply_volume(&self.cue_hit(cue), &f, None, now, Duration::ZERO);
             }
             Control::Pan { cue, pan, fade, relative } => {
-                self.apply_pan(&self.cue_hit(cue), pan, relative, secs(fade), PanCurve::SCurve);
+                self.apply_pan(&self.cue_hit(cue), pan, relative, secs(fade), &FadeCurve::S_CURVE);
             }
             Control::Position { cue, to } => {
                 let crossfade = self.engine.frames(JUMP_CROSSFADE);
@@ -2215,7 +2230,7 @@ impl Runner {
             }
             Control::Rate { cue, rate, transpose, relative, fade } => {
                 let set = SpeedSet { rate, transpose };
-                self.apply_rate(&self.cue_hit(cue), set, relative, secs(fade), PanCurve::SCurve);
+                self.apply_rate(&self.cue_hit(cue), set, relative, secs(fade), &FadeCurve::S_CURVE);
             }
             Control::Stopwatch { watch, action } => {
                 if let Some(id) = stopwatch_named(&self.show, &watch).map(|w| w.id.clone()) {
@@ -2377,7 +2392,7 @@ impl Runner {
             SecondTrigger::Ignore => {}
             SecondTrigger::Pause => self.handle(Action::TogglePauseCue(id), now),
             SecondTrigger::Stop => self.handle(Action::StopCue(id), now),
-            SecondTrigger::FadeOut => self.handle(Action::FadeCue(id), now),
+            SecondTrigger::FadeOut => self.fade_cue(id, None, now),
             SecondTrigger::Restart => {
                 self.remove_now(&self.with_descendants(id));
                 self.trigger(id, now, true, go);
@@ -2666,8 +2681,7 @@ impl Runner {
                 .map(|a| (a.voice, self.duck_gain(a.cue)))
                 .collect();
             for (v, gain) in voices {
-                let c = self.decibel(Shape::S);
-                self.send(|e| e.set_duck(v, gain, secs(d.fade), c));
+                self.send(|e| e.set_duck(v, gain, secs(d.fade), d.back));
             }
         }
     }
@@ -3300,7 +3314,7 @@ impl Runner {
             }
             CueKind::Pan(p) => {
                 let hit = self.hit(id, &p.targets);
-                let voices = self.apply_pan(&hit, p.pan, p.relative, secs(p.duration), p.curve);
+                let voices = self.apply_pan(&hit, p.pan, p.relative, secs(p.duration), &p.curve);
                 let duration = self.moving(&voices, p.duration);
                 self.fading_for(id, now, go, duration, voices.into_iter().map(|v| (v, Held::Pan)).collect());
                 self.follow_at_end(id, now, duration, end_next, near_end, go);
@@ -3308,7 +3322,7 @@ impl Runner {
             CueKind::Rate(r) => {
                 let hit = self.hit(id, &r.targets);
                 let set = SpeedSet { rate: r.rate, transpose: r.transpose };
-                let voices = self.apply_rate(&hit, set, r.relative, secs(r.duration), r.curve);
+                let voices = self.apply_rate(&hit, set, r.relative, secs(r.duration), &r.curve);
                 let duration = self.moving(&voices, r.duration);
                 self.fading_for(
                     id,
@@ -3531,7 +3545,9 @@ impl Runner {
     /// cues act on the others by a setting of their own.
     fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
         let top = self.show.index_of(cue.id).is_some();
-        let Some(effect) = cue.others.or(top.then_some(self.show.others)) else { return };
+        let Some(effect) = cue.others.clone().or_else(|| top.then(|| self.show.others.clone())) else {
+            return;
+        };
         if effect.effect == OthersAction::None || cue.media_files().is_empty() {
             return;
         }
@@ -3578,8 +3594,8 @@ impl Runner {
                     !stops
                 });
                 self.end_group_chains(&cues, Some(cue.id));
+                let c = self.curve(&effect.curve());
                 for v in voices {
-                    let c = self.decibel(Shape::SlowTop);
                     self.take_over(v, Held::Gain);
                     self.send(|e| e.fade_out(v, fade, c));
                 }
@@ -3596,6 +3612,7 @@ impl Runner {
                     by: cue.id,
                     gain: db_to_gain(effect.duck_db.min(0.0) as f32),
                     fade: effect.fade,
+                    back: self.curve(&effect.curve().reversed()),
                     targets,
                 });
                 let voices: Vec<(VoiceId, f32)> = self
@@ -3604,8 +3621,8 @@ impl Runner {
                     .map(|a| (a.voice, self.duck_gain(a.cue)))
                     .filter(|(_, g)| *g < 1.0)
                     .collect();
+                let c = self.curve(&effect.curve());
                 for (v, gain) in voices {
-                    let c = self.decibel(Shape::S);
                     self.send(|e| e.set_duck(v, gain, secs(effect.fade), c));
                 }
             }
@@ -3683,7 +3700,8 @@ impl Runner {
         };
         p.fade_in_frames = self.engine.frames(secs(fade_in));
         p.fade_in_at = fade_in_at;
-        p.fade_curve = self.curve(s.curve);
+        p.fade_in_curve = self.curve(&s.curves.fade_in);
+        p.end_fade_curve = self.curve(&s.curves.fade_out);
         p.end_fade_frames = if s.end_fade { self.engine.frames(secs(s.fade_out)) } else { 0 };
         p.end_blend_frames = self.engine.frames(END_BLEND);
         p.pan = s.pan.clamp(-1.0, 1.0) as f32;
@@ -3712,8 +3730,7 @@ impl Runner {
         // The next item of a ducked playlist starts ducked.
         let duck = self.duck_gain(id);
         if duck < 1.0 {
-            let c = self.decibel(Shape::S);
-            self.send(|e| e.set_duck(voice, duck, Duration::ZERO, c));
+            self.send(|e| e.set_duck(voice, duck, Duration::ZERO, Curve::LINEAR));
         }
         self.active.push(Active {
             cue: id,
@@ -3815,7 +3832,7 @@ impl Runner {
         a.fade_to_stop(fade, now);
         self.take_over(voice, Held::Gain);
         if !fade.is_zero() {
-            let c = self.decibel(Shape::SlowTop);
+            let c = self.curve(&self.settings.fade_all_curve);
             self.send(|e| e.fade_out(voice, fade, c));
         } else {
             self.send(|e| e.stop(voice));
@@ -3841,24 +3858,19 @@ impl Runner {
         }
     }
 
-    /// The engine curve of a show curve.
-    fn curve(&self, c: FadeCurve) -> Curve {
-        match c {
-            FadeCurve::Linear => Curve::Linear,
-            FadeCurve::SCurve => Curve::SCurve,
-            FadeCurve::Decibel => self.decibel(Shape::Linear),
-            FadeCurve::DecibelS => self.decibel(Shape::S),
-            FadeCurve::DecibelSlowTop => self.decibel(Shape::SlowTop),
-            FadeCurve::DecibelSlowBottom => self.decibel(Shape::SlowBottom),
+    /// The engine curve of a show curve, with its floor at the show's minimum level, which is silence anyway.
+    fn curve(&self, curve: &FadeCurve) -> Curve {
+        let (floor, shape) = (self.show.level_limits.min_db as f32, engine_shape(&curve.shape));
+        match curve.domain {
+            FadeDomain::Amplitude => Curve::amplitude(shape),
+            FadeDomain::Decibel => Curve::decibel(floor, shape),
+            FadeDomain::Fader => Curve::fader(floor, shape),
         }
     }
 
-    /// In dB down to the show's minimum level, which is silence anyway.
-    /// Fades without a curve of their own: FADE ALL, fading one cue and
-    /// exclusive cues use the default (slow at the top), panic even steps
-    /// (quiet soon), ducking S.
-    fn decibel(&self, shape: Shape) -> Curve {
-        Curve::decibel(self.show.level_limits.min_db as f32, shape)
+    /// Smoothly in dB: what the operator sets back or keeps playing, which has no curve of its own.
+    fn smooth(&self) -> Curve {
+        self.curve(&FadeCurve::DECIBEL_S)
     }
 
     /// The level a cue volume plays at with a normalization offset, within
@@ -4048,7 +4060,7 @@ impl Runner {
         }
         // As after a GO: something plays on again, which a panic fades.
         self.panic_until = None;
-        let c = self.decibel(Shape::S);
+        let c = self.smooth();
         for (v, gain) in back {
             self.take_over(v, Held::Gain);
             self.send(|e| e.ramp(v, gain, KEEP_FADE, c, false));
@@ -4307,6 +4319,7 @@ impl Runner {
             self.end_chains(&voices);
             self.end_group_chains(&stopped, by);
         }
+        let c = self.curve(&f.curve);
         for (voice, own_fade, trim_db, normalize_db, current, paused) in targets {
             self.take_over(voice, Held::Gain);
             let d = secs(f.duration.unwrap_or(own_fade)).saturating_sub(late);
@@ -4314,7 +4327,6 @@ impl Runner {
             if !paused {
                 longest = longest.max(d);
             }
-            let c = self.curve(f.curve);
             match f.action {
                 VolumeAction::FadeTo | VolumeAction::FadeBy => {
                     let volume = if f.action == VolumeAction::FadeBy {
@@ -4369,7 +4381,7 @@ impl Runner {
         pan: f64,
         relative: bool,
         d: Duration,
-        curve: PanCurve,
+        curve: &FadeCurve,
     ) -> Vec<VoiceId> {
         let pan = if pan.is_nan() { 0.0 } else { pan };
         let moves: Vec<(VoiceId, f64)> = self
@@ -4385,10 +4397,7 @@ impl Runner {
                 (a.voice, to)
             })
             .collect();
-        let curve = match curve {
-            PanCurve::Linear => Curve::Linear,
-            PanCurve::SCurve => Curve::SCurve,
-        };
+        let curve = Curve::amplitude(engine_shape(&curve.shape));
         // A jump would click.
         let d = d.max(PARAM_SMOOTHING);
         for &(v, to) in &moves {
@@ -4408,7 +4417,7 @@ impl Runner {
         set: SpeedSet,
         relative: bool,
         d: Duration,
-        curve: PanCurve,
+        curve: &FadeCurve,
     ) -> Vec<VoiceId> {
         let set = SpeedSet {
             rate: set.rate.filter(|r| !r.is_nan()),
@@ -4438,10 +4447,7 @@ impl Runner {
                 (a.voice, rate as f32, pitch as f32)
             })
             .collect();
-        let curve = match curve {
-            PanCurve::Linear => Curve::Linear,
-            PanCurve::SCurve => Curve::SCurve,
-        };
+        let curve = Curve::amplitude(engine_shape(&curve.shape));
         // A jump would click.
         let d = d.max(PARAM_SMOOTHING);
         for &(v, rate, pitch) in &moves {
@@ -4479,17 +4485,17 @@ impl Runner {
             })
             .collect();
         let d = d.max(PARAM_SMOOTHING);
-        let c = self.decibel(Shape::S);
+        let c = self.smooth();
         let mut moved = Vec::new();
         for (v, gain, pan, speed) in targets {
             self.take_over(v, Held::Gain);
             self.take_over(v, Held::Pan);
             self.send(|e| e.ramp(v, gain, d, c, false));
-            self.send(|e| e.pan_to(v, pan, d, Curve::SCurve));
+            self.send(|e| e.pan_to(v, pan, d, Curve::S));
             moved.extend([(v, Held::Gain), (v, Held::Pan)]);
             if let Some((rate, pitch)) = speed {
                 self.take_over(v, Held::Speed);
-                self.send(|e| e.speed_to(v, rate, pitch, d, Curve::SCurve));
+                self.send(|e| e.speed_to(v, rate, pitch, d, Curve::S));
                 moved.push((v, Held::Speed));
             }
         }
@@ -4700,7 +4706,8 @@ impl Runner {
             pitch: pitch as f32,
             fade_in: s.fade_in.max(0.0),
             end_fade: if s.end_fade { s.fade_out.max(0.0) } else { 0.0 },
-            curve: self.curve(s.curve),
+            fade_in_curve: self.curve(&s.curves.fade_in),
+            end_fade_curve: self.curve(&s.curves.fade_out),
         })
     }
 
@@ -4893,7 +4900,8 @@ impl Runner {
         voices
     }
 
-    /// Fades one cue out and stops it, over `time` seconds or else its own fade-out time (FADE ALL time if 0).
+    /// Fades one cue out and stops it, over `time` seconds or else its own fade-out time (FADE ALL time if 0), along
+    /// the curve of FADE ALL.
     fn fade_cue(&mut self, id: CueId, time: Option<f64>, now: Instant) {
         let hit = self.cue_hit(id);
         let ids = self.hit_cues(&hit);
@@ -4929,8 +4937,8 @@ impl Runner {
             self.notices.push(Notice::AlreadyFading { cue: CueName::of(cue) });
         }
         self.end_group_chains(&stopped, None);
+        let c = self.curve(&self.settings.fade_all_curve);
         for (v, d) in voices {
-            let c = self.decibel(Shape::SlowTop);
             self.take_over(v, Held::Gain);
             self.send(|e| e.fade_out(v, d, c));
         }
@@ -5272,10 +5280,11 @@ pub struct PreviewSound {
     /// File frames per output frame, and frequency factor.
     pub rate: f32,
     pub pitch: f32,
-    /// Its fade-in and end fade in seconds (0: none), and their curve.
+    /// Its fade-in and end fade in seconds (0: none), and their curves.
     pub fade_in: f64,
     pub end_fade: f64,
-    pub curve: Curve,
+    pub fade_in_curve: Curve,
+    pub end_fade_curve: Curve,
 }
 
 /// Seconds apart that still count as the same place in a preview: a position
@@ -5327,7 +5336,7 @@ impl PreviewSound {
         (params.gain, params.pan) = (self.gain, self.pan);
         params.output_channel = output_channel;
         params.end_blend_frames = frames(END_BLEND);
-        params.fade_curve = self.curve;
+        (params.fade_in_curve, params.end_fade_curve) = (self.fade_in_curve, self.end_fade_curve);
         if fades_in {
             params.fade_in_frames = frames(secs(self.fade_in));
             params.fade_in_at = (self.start.max(0.0) * rate).round() as usize;

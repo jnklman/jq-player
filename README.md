@@ -71,12 +71,15 @@ in English and German.
 - **Own libraries:** "Save as preset…" on any cue, with parameters taken from its values (OSC
   address parts and arguments, MIDI numbers, durations, levels); the settings create, edit, copy,
   install (`.jqlibrary`, also by double-click) and export libraries.
+- **Fade curves:** every fade has a curve editor: even on the fader, in dB or in amplitude, linear, S-curve, ease in, ease
+  out, or drawn by hand with points and handles. Curves can be stored as presets in your own libraries; a cue keeps the
+  curve itself and offers an update when its preset has changed.
 
 ### Cue types
 
 | Type | Function |
 |---|---|
-| **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with several curves, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
+| **Sound** | One file, or parts of it in any order, repeated, with silence between and each at its own level: level, pan, range, fades with a curve each, loop (with a pause or overlap between passes), vamps and marks, rate 50–150 % with preserved or following pitch, transposition. While the pitch is preserved at another rate, or transposed, jumps and an exit "at once" are heard about 0.15 s late. |
 | **Playlist** | Several files in a row (in order or shuffled) with gap, fades, repeat and per-item overrides; each item can play parts of its file, like a sound cue. |
 | **Group** | Nested cues (up to three levels), all at once or one after another. |
 | **Start/Stop, Pause** | Start, stop, pause or resume target cues. |
@@ -190,12 +193,14 @@ cues.
     `follow start|end|start by 2.5|end by -3|fade-in|fade-out|loop-exit|on|off`, `repeat`, `midi "note 1 60"` (also `cc`,
     `program`), `hotkey none`
   - sounds, playlists and groups: `volume`, `pan` (-100 to 100, `left`, `center`, `right`), `rate`, `transpose`,
-    `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
+    `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`,
+    `fade-in-curve`, `fade-out-curve`, `curve` (both; also of volume, pan and rate cues): `fader|db|amplitude` and
+    `linear|s-curve|ease-in|ease-out`, or a stored curve `"Slow burn"`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`,
     `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues and playlist items; replaces the parts, at full level and with automatic fades;
     marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from
     where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
-    `others`, `others-fade`, `others-reduction`, `others-scope`
+    `others`, `others-fade`, `others-curve`, `others-reduction`, `others-scope`
   - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
     `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`; a start cue: `start-point` (where it starts its

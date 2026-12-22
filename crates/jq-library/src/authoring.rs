@@ -3,14 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use jq_show::{Cue, NetDevice};
+use jq_show::{Cue, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    Category, CueProblem, DeviceTemplate, FORMAT, INSTANCE_FIELDS, Library, LibraryError, Param, Preset,
-    Text, VERSION,
+    Category, CueProblem, CurvePreset, DeviceTemplate, FORMAT, INSTANCE_FIELDS, Library, LibraryError, Param,
+    Preset, Text, VERSION,
 };
 
 /// What the operator chose when saving a cue as a preset.
@@ -93,6 +93,7 @@ pub fn new_library(name: Text, author: String) -> Library {
         devices: Vec::new(),
         categories: Vec::new(),
         presets: Vec::new(),
+        curves: Vec::new(),
     }
 }
 
@@ -233,6 +234,42 @@ pub fn add_preset_from_cue(
     Ok(SavedPreset { preset: id, devices: mapped })
 }
 
+/// Adds `curve` to `library` as `name` (in `lang`), or replaces the curve that has this name; returns its id. `library`
+/// stays as it was if the name is empty.
+pub fn add_curve(
+    library: &mut Library,
+    name: &str,
+    curve: FadeCurve,
+    lang: &str,
+) -> Result<String, LibraryError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(LibraryError::NoTitle { preset: String::new() });
+    }
+    let curve = curve.unnoted();
+    library.revision = library.revision.saturating_add(1);
+    if let Some(same) = library.curves.iter_mut().find(|preset| preset.name.variants().any(|n| n == name)) {
+        (same.curve, same.revision) = (curve, same.revision.saturating_add(1));
+        return Ok(same.id.clone());
+    }
+    let taken: Vec<&str> = library.curves.iter().map(|preset| preset.id.as_str()).collect();
+    let id = unique_id(&slug(name, "curve"), &taken);
+    let name = Text(BTreeMap::from([(lang.to_string(), name.to_string())]));
+    library.curves.push(CurvePreset { id: id.clone(), revision: 1, name, curve });
+    Ok(id)
+}
+
+/// Removes the curve `id` from `library`; whether it had it.
+pub fn remove_curve(library: &mut Library, id: &str) -> bool {
+    let before = library.curves.len();
+    library.curves.retain(|preset| preset.id != id);
+    let removed = library.curves.len() < before;
+    if removed {
+        library.revision = library.revision.saturating_add(1);
+    }
+    removed
+}
+
 /// Doubles every brace in the strings of `value`, so they stay literal.
 fn escape_braces(value: &mut Value) {
     match value {
@@ -312,6 +349,19 @@ pub fn raise_revisions(old: &Library, edited: &mut Library) {
         match old.preset(&preset.id) {
             Some(before) => {
                 let same = Preset { revision: before.revision, ..preset.clone() } == *before;
+                preset.revision = if same { before.revision } else { before.revision.saturating_add(1) };
+                changed |= !same;
+            }
+            None => {
+                preset.revision = preset.revision.max(1);
+                changed = true;
+            }
+        }
+    }
+    for preset in &mut edited.curves {
+        match old.curve(&preset.id) {
+            Some(before) => {
+                let same = CurvePreset { revision: before.revision, ..preset.clone() } == *before;
                 preset.revision = if same { before.revision } else { before.revision.saturating_add(1) };
                 changed |= !same;
             }

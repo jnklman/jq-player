@@ -2364,6 +2364,7 @@ impl Session {
         notices: &mut Vec<Notice>,
     ) -> (bool, Result<Result<Done, command::Problem>, Error>) {
         let runner = &self.runner;
+        let curves = self.libraries.curves();
         let scene = Scene {
             show: runner.show(),
             playhead: runner.playhead_cue(),
@@ -2375,6 +2376,7 @@ impl Session {
             undo: self.editor.can_undo(),
             redo: self.editor.can_redo(),
             clipboard: !self.clipboard.is_empty(),
+            curves: &curves,
         };
         let mut plan = match command.check(&scene) {
             Ok(plan) => plan,

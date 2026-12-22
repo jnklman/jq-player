@@ -1,22 +1,70 @@
-//! Fade-in, fade-out (with the end fade of sound cues) and curve of sound and playlist cues.
+//! Fade-in and fade-out of sound and playlist cues, each with its curve, and the end fade of sound cues.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, SharedString, Window, div};
-use jq_show::{Cue, CueKind, FadeCurve};
+use jq_show::{Cue, CueKind, FadeCurve, FadeCurves};
 
-use super::edit::{CueEdit, Shared, patch};
-use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, select_row, switch_line};
+use super::curves::CurveField;
+use super::edit::{CueEdit, patch};
+use super::rows::{FieldRow, NumberRow, Rows, number_field, number_row, switch_line};
+use crate::curve::Way;
 use crate::i18n::t;
-use crate::options::curve_choices;
 use crate::theme::space;
 use crate::widgets::{NumberSpec, hint};
 
-/// Fade-in, fade-out and curve of a sound or playlist cue.
-fn fades(cue: &Cue) -> Option<(f64, f64, FadeCurve)> {
+/// Fade-in, fade-out and their curves of a sound or playlist cue.
+fn fades(cue: &Cue) -> Option<(f64, f64, &FadeCurves)> {
     match &cue.kind {
-        CueKind::Sound(sound) => Some((sound.fade_in, sound.fade_out, sound.curve)),
-        CueKind::Playlist(playlist) => Some((playlist.fade_in, playlist.fade_out, playlist.curve)),
+        CueKind::Sound(sound) => Some((sound.fade_in, sound.fade_out, &sound.curves)),
+        CueKind::Playlist(playlist) => Some((playlist.fade_in, playlist.fade_out, &playlist.curves)),
         _ => None,
+    }
+}
+
+fn curves_mut(cue: &mut Cue) -> Option<&mut FadeCurves> {
+    match &mut cue.kind {
+        CueKind::Sound(sound) => Some(&mut sound.curves),
+        CueKind::Playlist(playlist) => Some(&mut playlist.curves),
+        _ => None,
+    }
+}
+
+fn set_fade_in_curve(cue: &mut Cue, curve: FadeCurve) {
+    if let Some(curves) = curves_mut(cue) {
+        curves.fade_in = curve;
+    }
+}
+
+fn set_fade_out_curve(cue: &mut Cue, curve: FadeCurve) {
+    if let Some(curves) = curves_mut(cue) {
+        curves.fade_out = curve;
+    }
+}
+
+/// The curves' buttons, of the fade-in and the fade-out.
+fn fade_in_curve() -> CurveField {
+    CurveField {
+        id: "curve-fade-in",
+        way: Way::In,
+        name: t!("curve.fade_in"),
+        default: FadeCurve::FADE_IN,
+        secs: |cue| fades(cue).map(|(secs, ..)| secs),
+        read: |cue| fades(cue).map(|(.., curves)| curves.fade_in.clone()),
+        write: set_fade_in_curve,
+        mirror: Some(set_fade_out_curve),
+    }
+}
+
+fn fade_out_curve() -> CurveField {
+    CurveField {
+        id: "curve-fade-out",
+        way: Way::Out,
+        name: t!("curve.fade_out"),
+        default: FadeCurve::FADE_OUT,
+        secs: |cue| fades(cue).map(|(_, secs, _)| secs),
+        read: |cue| fades(cue).map(|(.., curves)| curves.fade_out.clone()),
+        write: set_fade_out_curve,
+        mirror: Some(set_fade_in_curve),
     }
 }
 
@@ -32,14 +80,6 @@ fn set_fade_out(cue: &mut Cue, secs: f64) {
     match &mut cue.kind {
         CueKind::Sound(sound) => sound.fade_out = secs,
         CueKind::Playlist(playlist) => playlist.fade_out = secs,
-        _ => {}
-    }
-}
-
-fn set_curve(cue: &mut Cue, curve: FadeCurve) {
-    match &mut cue.kind {
-        CueKind::Sound(sound) => sound.curve = curve,
-        CueKind::Playlist(playlist) => playlist.curve = curve,
         _ => {}
     }
 }
@@ -70,6 +110,7 @@ pub fn fade_rows(
         window,
         cx,
     )
+    .beside(fade_in_curve().button(edit, rows, cx))
     .children(fade_in_hint.map(hint));
 
     // The fade-out field and, for sound cues, the end fade beside it, wrapping under it where it is narrow.
@@ -122,22 +163,16 @@ pub fn fade_rows(
             .items_center()
             .gap_x(space(3.0))
             .gap_y(space(1.5))
-            .child(div().w(space(28.0)).child(field))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(space(2.0))
+                    .child(div().w(space(28.0)).flex_none().child(field))
+                    .child(fade_out_curve().button(edit, rows, cx)),
+            )
             .children(end_fade),
     );
-
-    let curve = edit.value(|cue| fades(cue).map(|(_, _, curve)| curve));
-    let curve = match curve {
-        Shared::Same(Some(curve)) => Shared::Same(curve),
-        _ => Shared::Mixed,
-    };
-    let curve = select_row(
-        rows,
-        "curve",
-        t!("field.curve"),
-        curve_choices(),
-        curve,
-        rows.setter.write(|cue, curve: &FadeCurve| set_curve(cue, *curve)),
-    );
-    vec![fade_in, fade_out, curve]
+    vec![fade_in, fade_out]
 }

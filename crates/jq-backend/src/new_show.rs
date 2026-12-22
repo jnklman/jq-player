@@ -16,7 +16,7 @@ pub fn create(name: &str, options: &NewShowOptions) -> Result<ShowFile, Error> {
     check_preset(&options.show)?;
     let name = name.trim();
     let mut show = Show { name: name.to_owned(), ..Show::default() };
-    options.show.apply(&mut show);
+    options.show.clone().apply(&mut show);
     if !options.create_media {
         let media = options.media_dir.clone().unwrap_or_default();
         let dir =
@@ -52,11 +52,11 @@ mod tests {
         let dir = tempdir("settings");
         let preset =
             ShowPreset { numbering: Numbering::Parts, loudness_target: -16.0, ..ShowPreset::default() };
-        let file = create(" Hamlet ", &NewShowOptions { show: preset, ..options(&dir) }).unwrap();
+        let file = create(" Hamlet ", &NewShowOptions { show: preset.clone(), ..options(&dir) }).unwrap();
         assert_eq!(file.path, dir.join("Hamlet/Hamlet.jqshow"));
         assert!(dir.join("Hamlet/media").is_dir());
         let saved = ShowFile::load(&file.path).unwrap().show;
-        assert_eq!((saved.name.as_str(), ShowPreset::of(&saved)), ("Hamlet", preset));
+        assert_eq!((saved.name.as_str(), ShowPreset::of(&saved)), ("Hamlet", preset.clone()));
 
         let limits = LevelLimits { max_db: -60.0, min_db: 0.0 };
         let bad = ShowPreset { level_limits: limits, ..preset };

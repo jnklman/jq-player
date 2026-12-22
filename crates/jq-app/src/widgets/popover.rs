@@ -23,8 +23,9 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, Context, Decorations, DismissEvent, Div, ElementId,
-    Entity, EventEmitter, FocusHandle, Focusable, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Subscription, Window, anchored, canvas, deferred, div, px, rgb,
+    Entity, EventEmitter, FocusHandle, Focusable, Global, Pixels, Render, Role, ScrollHandle, SharedString,
+    Size, Stateful, StyleRefinement, Subscription, WeakFocusHandle, Window, anchored, canvas, deferred, div,
+    px, rgb,
 };
 
 use super::menu::shadow_2xl;
@@ -93,10 +94,10 @@ fn frame<V: EventEmitter<DismissEvent>>(
         .track_focus(focus)
         .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DismissEvent)))
         .on_mouse_down_out({
-            // A press in a dialog over the popover is not one outside it: only the topmost layer closes on it.
+            // A press in a dialog or a popover over the popover is not one outside it: only the topmost layer closes on it.
             let focus = focus.clone();
             cx.listener(move |_, _, window, cx| {
-                if !super::dialog::covers(&focus, window, cx) {
+                if !super::dialog::covers(&focus, window, cx) && !has_nested(&focus, window, cx) {
                     cx.emit(DismissEvent)
                 }
             })
@@ -111,6 +112,21 @@ fn frame<V: EventEmitter<DismissEvent>>(
         .bg(rgb(color::CARD))
         .text(text::SM)
         .text_color(rgb(color::FOREGROUND))
+}
+
+/// The focus of every open popover's content.
+#[derive(Default)]
+struct OpenPopovers(Vec<WeakFocusHandle>);
+
+impl Global for OpenPopovers {}
+
+/// Whether a popover is open that was opened from within the one `focus` is of.
+fn has_nested(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let open = cx.try_global::<OpenPopovers>();
+    open.is_some_and(|open| {
+        let mut others = open.0.iter().filter_map(WeakFocusHandle::upgrade).filter(|other| other != focus);
+        others.any(|other| focus.contains(&other, window))
+    })
 }
 
 /// A popover's content: a view that takes the focus and says when it is done.
@@ -141,6 +157,7 @@ impl PopoverExt for Button {
             id: SharedString::from(format!("popover-trigger:{id:?}")).into(),
             anchor,
             trigger: self,
+            fitting: None,
             build: Rc::new(build),
         }
     }
@@ -177,7 +194,9 @@ pub(super) fn room(
     let (top, bottom) = frame;
     let room = match side {
         Placement::Bottom => height - bottom - trigger.bottom(),
-        _ => trigger.top() - top,
+        Placement::Top => trigger.top() - top,
+        // Beside the trigger, moved up or down as it needs.
+        Placement::Left | Placement::Right => return (height - top - bottom - EDGE * 2.0).max(px(0.0)),
     };
     (room - gap - EDGE).max(px(0.0))
 }
@@ -199,7 +218,44 @@ pub struct PopoverTrigger<V: PopoverView> {
     id: ElementId,
     anchor: Anchor,
     trigger: Button,
+    /// The size of a large content, for which the side is chosen by the room there is.
+    fitting: Option<Size<Pixels>>,
     build: Builder<V>,
+}
+
+impl<V: PopoverView> PopoverTrigger<V> {
+    /// For a content of about `size`, too large for some sides of the trigger: it opens on the side it fits on, first
+    /// of all the one of its anchor ([`side_for`]).
+    pub fn fitting(mut self, size: Size<Pixels>) -> Self {
+        self.fitting = Some(size);
+        self
+    }
+}
+
+/// The anchor for a content of `size` by `trigger` in a window `viewport` large: `anchor` where it fits, else below or
+/// above, else beside the trigger, else below or above, where there is more room (and it scrolls).
+fn side_for(
+    anchor: Anchor,
+    size: Size<Pixels>,
+    trigger: Bounds<Pixels>,
+    viewport: Size<Pixels>,
+    frame: (Pixels, Pixels),
+) -> Anchor {
+    let below = room(Placement::Bottom, trigger, GAP, viewport.height, frame);
+    let above = room(Placement::Top, trigger, GAP, viewport.height, frame);
+    let (mine, _) = side_of(anchor);
+    // Where that sticks out of the window, it is moved in.
+    let (down, up) = (Anchor::TopLeft, Anchor::BottomLeft);
+    let beside = |room: Pixels| room - GAP - EDGE >= size.width;
+    match () {
+        () if mine == Placement::Bottom && below >= size.height => anchor,
+        () if below >= size.height => down,
+        () if above >= size.height => up,
+        () if beside(trigger.left()) => Anchor::RightCenter,
+        () if beside(viewport.width - trigger.right()) => Anchor::LeftCenter,
+        () if below >= above => down,
+        () => up,
+    }
 }
 
 impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
@@ -212,14 +268,19 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
             activation: None,
         });
         let build = self.build;
-        let anchor = self.anchor;
         let trigger = state.read(cx).trigger.clone();
+        let anchor = match (self.fitting, trigger.get()) {
+            (Some(size), Some(at)) => {
+                side_for(self.anchor, size, at, window.viewport_size(), window_frame(window))
+            }
+            _ => self.anchor,
+        };
         let measured = trigger.clone();
         let kept = state.clone();
         let popover = Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .appearance(false)
             .overlay_closable(false)
-            .anchor(self.anchor)
+            .anchor(anchor)
             // With the content's own 4 px: 8 px.
             .offset(px(4.0))
             // A trigger that may shrink (the show's name) can, inside the popover's wrapper too.
@@ -275,7 +336,11 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                     state.view = Some(view.clone());
                     state.activation = Some(activation);
                 });
-                view.focus_handle(cx).focus(window, cx);
+                let focus = view.focus_handle(cx);
+                focus.focus(window, cx);
+                let open = &mut cx.default_global::<OpenPopovers>().0;
+                open.retain(|other| other.upgrade().is_some());
+                open.push(focus.downgrade());
                 let popover = cx.entity().downgrade();
                 let state = state.downgrade();
                 window
@@ -289,6 +354,9 @@ impl<V: PopoverView> RenderOnce for PopoverTrigger<V> {
                         if let Some(popover) = popover.upgrade() {
                             popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                         }
+                        let focus = view.focus_handle(cx);
+                        let others = &mut cx.default_global::<OpenPopovers>().0;
+                        others.retain(|other| other.upgrade().is_some_and(|other| other != focus));
                         let now = cx.background_executor().now();
                         let still = !cx.reduce_motion();
                         open.update(cx, |state, cx| {
@@ -346,6 +414,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_large_content_opens_where_it_fits() {
+        let window = size(px(1200.0), px(700.0));
+        let side = |x: f32, y: f32| {
+            let trigger = Bounds::new(point(px(x), px(y)), size(px(100.0), px(20.0)));
+            let none = (px(0.0), px(0.0));
+            side_for(Anchor::TopRight, size(px(400.0), px(500.0)), trigger, window, none)
+        };
+        assert_eq!(side(1000.0, 50.0), Anchor::TopRight);
+        assert_eq!(side(1000.0, 650.0), Anchor::BottomLeft);
+        assert_eq!(side(100.0, 650.0), Anchor::BottomLeft);
+        assert_eq!(side(1000.0, 350.0), Anchor::RightCenter, "to the left of the trigger");
+        assert_eq!(side(100.0, 350.0), Anchor::LeftCenter, "to the right of it");
+    }
+
+    #[test]
     fn the_content_has_the_room_on_its_side_of_the_trigger() {
         let trigger = Bounds::new(point(px(100.0), px(30.0)), size(px(80.0), px(20.0)));
         let none = (px(0.0), px(0.0));
@@ -356,6 +439,8 @@ mod tests {
         assert_eq!(room(Placement::Bottom, trigger, GAP, px(40.0), none), px(0.0));
         // A menu's gap of 4 px.
         assert_eq!(room(Placement::Bottom, trigger, px(4.0), px(400.0), none), px(338.0));
+        // Beside it the whole height but the margins.
+        assert_eq!(room(Placement::Left, trigger, GAP, px(400.0), none), px(384.0));
         // A window's own frame of 20 px takes its part as well.
         assert_eq!(room(Placement::Bottom, trigger, GAP, px(400.0), (px(20.0), px(20.0))), px(314.0));
     }

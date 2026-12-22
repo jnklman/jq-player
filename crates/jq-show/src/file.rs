@@ -275,6 +275,7 @@ mod tests {
 
     use super::*;
     use crate::board::*;
+    use crate::curve::*;
     use crate::model::show_file_json;
     use crate::model::*;
     use crate::parts::Part;
@@ -439,7 +440,7 @@ mod tests {
         let mut sound = SoundCue::new("atmo/wind.wav");
         sound.loop_mode = Repeat::Forever;
         sound.end = Some(108.5);
-        sound.curve = FadeCurve::DecibelS;
+        sound.curves = FadeCurves::both(FadeCurve::DECIBEL_S);
         let mut cue = Cue::new(CueKind::Sound(sound));
         cue.advance = Advance::new(AdvanceAt::BeforeEnd { secs: 2.5 });
         cue.passes = Repeat::Times(3);
@@ -463,7 +464,7 @@ mod tests {
                 action: VolumeAction::FadeTo,
                 volume_db: Some(-12.0),
                 duration: None,
-                curve: FadeCurve::Linear,
+                curve: FadeCurve::LINEAR,
             })));
         }
         show.cues.push(Cue::new(CueKind::Sound(SoundCue {
@@ -564,7 +565,7 @@ mod tests {
             pan: -0.5,
             relative: true,
             duration: 3.0,
-            curve: PanCurve::Linear,
+            curve: FadeCurve::LINEAR,
         })));
         show.cues.push(Cue::new(CueKind::Rate(RateCue {
             targets: first.clone(),
@@ -572,7 +573,7 @@ mod tests {
             transpose: None,
             relative: true,
             duration: 2.0,
-            curve: PanCurve::SCurve,
+            curve: FadeCurve::S_CURVE,
         })));
         for to in [
             PositionTo::Absolute { secs: 30.0 },
@@ -598,7 +599,24 @@ mod tests {
         })));
         show.cues[1].passes = Repeat::Forever;
         show.cues[0].second_trigger = SecondTrigger::ExitLoop { exit: ExitLoop::default() };
-        show.cues[1].others = Some(OthersEffect { effect: OthersAction::Duck, ..Default::default() });
+        let library = uuid::Uuid::new_v4();
+        let mut points = FadeShape::SCurve.points(true);
+        points
+            .insert(1, CurvePoint { x: 0.5, y: 0.25, before: [-0.1, 0.0], after: [0.1, 0.25], corner: true });
+        let drawn = FadeCurve {
+            preset: Some(CurveRef { library, preset: "slow".into(), name: "Slow burn".into() }),
+            ..FadeCurve::new(FadeDomain::Fader, FadeShape::Custom(points))
+        };
+        show.cues[1].others = Some(OthersEffect {
+            effect: OthersAction::Duck,
+            curve: Some(drawn.clone()),
+            ..Default::default()
+        });
+        let curves = FadeCurves { fade_in: drawn, fade_out: FadeCurve::LINEAR };
+        show.cues
+            .push(Cue::new(CueKind::Sound(SoundCue { curves: curves.clone(), ..SoundCue::new("y.wav") })));
+        let list = PlaylistCue { curves, ..PlaylistCue::new(vec!["a.wav".into()]) };
+        show.cues.push(Cue::new(CueKind::Playlist(list)));
         let mut page = BoardPage::new("Stings".into());
         page.color = Some("#5b4a8a".into());
         page.hotkey = Some(Chord::new("F2", "F2"));
@@ -760,7 +778,7 @@ mod tests {
             action: VolumeAction::FadeTo,
             volume_db: Some(-55.0),
             duration: None,
-            curve: FadeCurve::Linear,
+            curve: FadeCurve::LINEAR,
         }));
         let cues = vec![
             sound_at(4.0),
@@ -878,6 +896,29 @@ mod tests {
         assert_eq!(with(&|show| show.cues.push(cut.clone())), 5);
         let in_group = Cue::new(CueKind::Group(GroupCue { cues: vec![cut.clone()], ..GroupCue::default() }));
         assert_eq!(with(&|show| show.cues.push(in_group.clone())), 5, "inside groups too");
+        let ease = FadeCurve::new(FadeDomain::Decibel, FadeShape::EaseIn);
+        let sounds = |curves| sound(SoundCue { curves, ..SoundCue::new("d.wav") });
+        for (curve, version) in
+            [(FadeCurve::DECIBEL, 1), (FadeCurve::SLOW_TOP, 1), (FadeCurve::SLOW_BOTTOM, 1), (ease, 6)]
+        {
+            assert_eq!(
+                with(&|show| show.cues.push(sounds(FadeCurves::both(curve.clone())))),
+                version,
+                "{curve:?}"
+            );
+        }
+        let apart = FadeCurves { fade_in: FadeCurve::LINEAR, ..FadeCurves::default() };
+        assert_eq!(with(&|show| show.cues.push(sounds(apart.clone()))), 6, "a curve for each fade");
+        let others = OthersEffect { curve: Some(FadeCurve::LINEAR), ..OthersEffect::default() };
+        assert_eq!(with(&|show| show.others = others.clone()), 6);
+        assert_eq!(with(&|show| show.cues[0].others = Some(others.clone())), 6);
+        for (curve, version) in [(FadeCurve::LINEAR, 1), (FadeCurve::S_CURVE, 1), (FadeCurve::DECIBEL, 6)] {
+            let CueKind::Pan(pan) = CueKind::control(ControlKind::Pan, Targets::All(AllKeyword::All)) else {
+                unreachable!()
+            };
+            let pan = Cue::new(CueKind::Pan(PanCue { curve: curve.clone(), ..pan }));
+            assert_eq!(with(&|show| show.cues.push(pan.clone())), version, "pan {curve:?}");
+        }
         let own = |show: &mut Show| {
             let mut page = BoardPage::new("Page".into());
             page.buttons.push(BoardButton::own(Cell::new(0, 0), cut.clone()));
@@ -906,7 +947,7 @@ mod tests {
             assert_eq!(with(&|show| show.cues.push(Cue::new(step.clone()))), 4, "{kind:?} by a step");
         }
         let board_only = OthersEffect { scope: OthersScope::Board, ..OthersEffect::default() };
-        assert_eq!(with(&|show| show.cues[0].others = Some(board_only)), 3);
+        assert_eq!(with(&|show| show.cues[0].others = Some(board_only.clone())), 3);
         assert_eq!(with(&|show| show.soundboard.push(BoardPage::new("Page".into()))), 3);
         let on_page = |action: BoardAction| {
             let mut page = BoardPage::new("Page".into());
@@ -928,9 +969,11 @@ advance: at start_next
 args: float int string
 at: at of secs
 buttons: action column cue id link row
+curve: domain points preset shape
 devices: host id name port template
 exit: level mode stop
 exit_loop: level mode stop targets
+fade_in_curve: domain points preset shape
 goto: start target
 group: cues mode
 hotkey: alt code ctrl label shift
@@ -942,19 +985,21 @@ messages: address args channel command cue device kind list program
 midi: messages
 midi_trigger: channel kind program
 osc: device messages
-others: duck_db effect fade scope
+others: curve duck_db effect fade scope
 outputs: id name
 pan: curve duration pan relative targets
 parts: fade fade_before from gain_db silence times to
 pause: action targets
-playlist: curve fade_in fade_out gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
+playlist: curve fade_in fade_in_curve fade_out fade_out_curve gap items output pan preserve_pitch rate repeat shuffle transpose volume_db
+points: after before corner x y
 position: crossfade_ms targets to
+preset: library name preset
 rate: curve duration rate relative targets transpose
 reset: duration targets
 scene: advance color disarmed flag hotkey id keep_loaded midi_trigger notes number others passes pre_wait preset release_trigger script_ref second_trigger title type
 second_trigger: action exit
 show: cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others outputs show_mode_locked soundboard stopwatches version
-sound: curve end end_fade fade_in fade_out file loop loop_delay marks normalize_db output pan parts start vamps volume_db
+sound: curve end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_delay marks normalize_db output pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets
 stopwatch: action watch

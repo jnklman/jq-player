@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use jq_show::ShowPreset;
+use jq_show::{FadeCurve, ShowPreset};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -32,6 +32,8 @@ pub struct LocalSettings {
     pub outputs: BTreeMap<String, usize>,
     /// FADE ALL time in seconds.
     pub fade_all: f64,
+    /// The curve of FADE ALL, and of fading out a single cue.
+    pub fade_all_curve: FadeCurve,
     /// Rehearsal jump steps and the "jump to end" lead time, seconds.
     pub jump_back: f64,
     pub jump_forward: f64,
@@ -49,6 +51,7 @@ pub struct LocalSettings {
     /// Fade time of a panic (Esc); 0 = stop at once. A second panic while
     /// the fade runs stops at once.
     pub panic_fade: f64,
+    pub panic_curve: FadeCurve,
     /// Shortest time between two GOs, seconds; a GO sooner after the last
     /// one is dropped. 0 = off.
     pub go_lockout: f64,
@@ -296,6 +299,7 @@ impl Default for LocalSettings {
             channels: None,
             outputs: BTreeMap::new(),
             fade_all: 5.0,
+            fade_all_curve: FadeCurve::FADE_OUT,
             jump_back: 10.0,
             jump_forward: 10.0,
             jump_end: 10.0,
@@ -304,6 +308,7 @@ impl Default for LocalSettings {
             buffer_frames: None,
             escape: EscapeMode::StopAll,
             panic_fade: 1.0,
+            panic_curve: FadeCurve::DECIBEL,
             go_lockout: 0.3,
             open_last: OpenLast::Off,
             last_show: None,

@@ -175,8 +175,14 @@ impl WindowBase {
         // A panel divider reached with Tab keeps its keys as a field does; a clicked one leaves them.
         let divider =
             window.context_stack().iter().any(|context| context.contains(workspace::DIVIDER_CONTEXT));
-        let focused =
-            if divider && !self.pointer.get() { Focused::TextField } else { Focused::of(window, tabbed) };
+        // A curve being drawn keeps those that move and remove its points.
+        let points = within(crate::curve::editor::PLOT_CONTEXT)
+            && matches!(e.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "delete" | "backspace");
+        let focused = if points || (divider && !self.pointer.get()) {
+            Focused::TextField
+        } else {
+            Focused::of(window, tabbed)
+        };
         let now = Situation {
             mode: show.mode(),
             focused,

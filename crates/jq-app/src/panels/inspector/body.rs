@@ -232,7 +232,11 @@ impl InspectorBody {
             move |change, live, cx| {
                 let _ = this.update(cx, |body, cx| body.set(change, live, cx));
             },
-            move |cx| reader.upgrade().and_then(|body| body.read(cx).edit.single().cloned()),
+            move |cx, found| {
+                if let Some(body) = reader.upgrade() {
+                    found(body.read(cx).edit.cues());
+                }
+            },
         )
     }
 
@@ -478,6 +482,7 @@ impl Render for InspectorBody {
             setter: Self::setter(cx),
             reveal: self.reveal,
             places: self.places.clone(),
+            store: self.store.clone(),
         };
         let content: Vec<AnyElement> = match tab {
             InspectorTab::Main => {

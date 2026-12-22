@@ -17,6 +17,7 @@ mod bridge;
 mod commands;
 mod control;
 mod cue;
+mod curve;
 mod dialogs;
 mod draft_history;
 mod errors;

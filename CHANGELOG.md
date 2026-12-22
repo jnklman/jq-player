@@ -22,9 +22,20 @@ different in the app, not how the code changed). The Release workflow turns
   cue, whose context menu has "Duplicate linked" too. The settings list both keys, Ctrl+Shift+S and
   Ctrl+Shift+Z among the reserved ones.
 - The start and the end of a fade between two parts can be dragged in the waveform dialog to change its length.
+- Every fade has a curve editor: choose whether it moves evenly on the fader, in dB or in amplitude, then a ready-made
+  shape (linear, S-curve, ease in, ease out) or draw your own with points, handles and by pulling the line. Fade-ins and
+  fade-outs of sound cues can be listened to from there.
+- The fade-in and the fade-out of a cue each have a curve of their own.
+- FADE ALL, panic, and the fade or ducking of the other cues when a cue starts have curves you can choose.
+- Curves can be stored as presets in your cue libraries and shared with them. A cue keeps its curve when the preset
+  changes and offers to update it.
+- Commands take curves for the fade-in, the fade-out and the other cues, with a domain and a shape or the name of a
+  preset: `cue 1 set fade-in-curve fader ease-out`, `cue 1 set curve "Slow burn"`.
 
 ### Changed
 
+- Fading out a single running cue takes the time of FADE ALL, no longer the cue's own fade-out time. The trigger option
+  "Fade out (own fade-out time)" still uses that.
 - The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
   below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
 - "Duplicate linked" is in the cue list's context menu for every cue that can be linked.

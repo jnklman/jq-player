@@ -170,7 +170,7 @@ impl EventEmitter<DismissEvent> for NewShowDialog {}
 
 impl SettingsOwner for NewShowDialog {
     fn settings(&self, _: &App) -> Option<ShowPreset> {
-        Some(self.options.show)
+        Some(self.options.show.clone())
     }
 
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -212,7 +212,7 @@ impl NewShowDialog {
             }),
         ];
         Self {
-            fields: SettingsFields::new(window, cx),
+            fields: SettingsFields::new(store.clone(), window, cx),
             store,
             name,
             options,
@@ -326,7 +326,7 @@ impl DialogView for NewShowDialog {
 
 impl Render for NewShowDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = self.options.show;
+        let settings = self.options.show.clone();
         self.fields.show(&settings, false, window, cx);
         let place = place(
             &self.name,
@@ -584,7 +584,7 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         let (name, options) = created.try_recv().expect("creates the show");
-        let show = ShowPreset { normalize_on_import: true, ..last.show };
+        let show = ShowPreset { normalize_on_import: true, ..last.show.clone() };
         assert_eq!((name.as_str(), *options), ("Macbeth", NewShowOptions { show, ..last }));
     }
 

@@ -33,7 +33,7 @@ pub(crate) trait Voices {
     }
     fn set_trim(&mut self, id: VoiceId, gain: f32) -> Result<(), EngineError>;
     fn set_pan(&mut self, id: VoiceId, pan: f32) -> Result<(), EngineError> {
-        self.pan_to(id, pan, PARAM_SMOOTHING, Curve::Linear)
+        self.pan_to(id, pan, PARAM_SMOOTHING, Curve::LINEAR)
     }
     fn pan_to(&mut self, id: VoiceId, pan: f32, d: Duration, curve: Curve) -> Result<(), EngineError>;
     fn speed_to(
@@ -45,7 +45,7 @@ pub(crate) trait Voices {
         curve: Curve,
     ) -> Result<(), EngineError>;
     fn set_speed(&mut self, id: VoiceId, rate: f32, pitch: f32) -> Result<(), EngineError> {
-        self.speed_to(id, rate, pitch, PARAM_SMOOTHING, Curve::Linear)
+        self.speed_to(id, rate, pitch, PARAM_SMOOTHING, Curve::LINEAR)
     }
     fn hold_speed(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError>;
     fn hold_fade(&mut self, id: VoiceId, held: bool) -> Result<(), EngineError>;
@@ -275,7 +275,7 @@ impl Voices for VirtualEngine {
     }
     fn set_trim(&mut self, id: VoiceId, gain: f32) -> Result<(), EngineError> {
         let frames = self.frames(PARAM_SMOOTHING);
-        self.with(id, |v, frames| v.trim.start(sane_gain(gain), frames, Curve::Linear), frames);
+        self.with(id, |v, frames| v.trim.start(sane_gain(gain), frames, Curve::LINEAR), frames);
         Ok(())
     }
     fn pan_to(&mut self, id: VoiceId, pan: f32, d: Duration, curve: Curve) -> Result<(), EngineError> {
@@ -477,13 +477,13 @@ impl VirtualVoice {
             end_from: params.end_fade_from.map(|from| from as f64),
             trim: Ramp::constant(1.0),
             duck: Ramp::constant(1.0),
-            duck_curve: Curve::Linear,
+            duck_curve: Curve::LINEAR,
             pan: Ramp::constant(sane_pan(params.pan)),
-            pan_curve: Curve::Linear,
+            pan_curve: Curve::LINEAR,
             pan_held: false,
             rate: Ramp::constant(sane_rate(params.rate)),
             pitch: Ramp::constant(sane_rate(params.pitch)),
-            speed_curve: Curve::Linear,
+            speed_curve: Curve::LINEAR,
             speed_held: false,
             paused: params.paused,
             stopping: false,
@@ -1027,7 +1027,7 @@ mod tests {
     fn a_rate_move_is_followed() {
         let p = params(1000);
         let (mut e, id) = engine_with(p);
-        e.speed_to(id, 2.0, 2.0, Duration::from_millis(200), Curve::Linear).unwrap();
+        e.speed_to(id, 2.0, 2.0, Duration::from_millis(200), Curve::LINEAR).unwrap();
         // 200 output frames from 1 to 2: 300 file frames; then 700 at 2: 350.
         let end = timeline(&mut e, 2000);
         assert_eq!(end.len(), 1);
@@ -1038,7 +1038,7 @@ mod tests {
     #[test]
     fn a_fade_to_a_stop_ends_it_and_is_handed_over_part_way() {
         let (mut e, id) = engine_with(params(10_000));
-        e.fade_out(id, Duration::from_millis(400), Curve::Linear).unwrap();
+        e.fade_out(id, Duration::from_millis(400), Curve::LINEAR).unwrap();
         e.advance_until(100);
         let over = e.hand_over();
         assert_eq!(over.len(), 1);
@@ -1047,7 +1047,7 @@ mod tests {
         assert_eq!(over[0].envelope.left(), 300);
 
         let (mut e, id) = engine_with(params(10_000));
-        e.fade_out(id, Duration::from_millis(400), Curve::Linear).unwrap();
+        e.fade_out(id, Duration::from_millis(400), Curve::LINEAR).unwrap();
         assert_eq!(timeline(&mut e, 1000), [(400, "end".to_owned())]);
     }
 
@@ -1142,7 +1142,7 @@ mod tests {
         e.advance_until(750);
         assert_eq!(reported_gain(&mut e), 1.0, "vamping: no end fade");
         e.exit_loop(id, LoopExit::Immediate { crossfade_frames: 0 }, false, false).unwrap();
-        e.speed_to(id, 2.0, 2.0, Duration::ZERO, Curve::Linear).unwrap();
+        e.speed_to(id, 2.0, 2.0, Duration::ZERO, Curve::LINEAR).unwrap();
         e.take_events();
         e.advance_until(800);
         // From 800 at full level to 1000: at 900, half way.

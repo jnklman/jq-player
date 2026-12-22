@@ -2,14 +2,15 @@
 //! own words are the same in every language, as the OSC addresses they stand for are.
 
 use jq_core::command::{
-    About, Change, Done, Edit, Expect, Field, Given, Kind, Leap, Meaning, ModeStep, Piece, Plan, Present,
-    Problem, Ui, help,
+    About, Change, DOMAINS, Done, Edit, Expect, Field, Given, Kind, Leap, Meaning, ModeStep, Piece, Plan,
+    Present, Problem, SHAPES, Ui, help,
 };
 use jq_core::keys::ControlAction;
-use jq_show::{Cue, CueId, Material, RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX};
+use jq_show::{Cue, CueId, FadeCurve, FadeDomain, Material, RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX};
 
 use crate::control::pan_label;
 use crate::cue::{others_label, rate_label, transpose_label};
+use crate::curve::{curve_text, domain_text, shape_text};
 use crate::errors::error_text;
 use crate::format::{db, number, position};
 use crate::i18n::{t, translate};
@@ -198,6 +199,11 @@ fn step_text(field: Field, step: f64) -> String {
 /// What a word of `field` means, in the words of the inspector; the word itself where it says it.
 fn choice_text(field: Field, word: &'static str) -> String {
     use Field as F;
+    if field.kind() == Kind::Curve {
+        let domain = DOMAINS.iter().find(|(name, _)| *name == word).map(|(_, domain)| domain_text(*domain));
+        let shape = || SHAPES.iter().find(|(name, _)| *name == word).map(|(_, shape)| shape_text(shape));
+        return domain.or_else(shape).unwrap_or_else(|| word.to_owned());
+    }
     match (field, word) {
         (F::Follow, "start") => t!("advance.start"),
         (F::Follow, "end") => t!("advance.end"),
@@ -219,12 +225,6 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::OthersScope, "all") => t!("options.others_scope.all"),
         (F::OthersScope, "output") => t!("options.others_scope.output"),
         (F::OthersScope, "board") => t!("options.others_scope.board"),
-        (F::Curve, "slow-top") => t!("curve.decibel_slow_top"),
-        (F::Curve, "slow-bottom") => t!("curve.decibel_slow_bottom"),
-        (F::Curve, "db-s") => t!("curve.decibel_s"),
-        (F::Curve, "db") => t!("curve.decibel"),
-        (F::Curve, "linear") => t!("curve.linear"),
-        (F::Curve, "s") => t!("curve.s_curve"),
         (F::StartFade, "here") => t!("effect.start_fade.here"),
         (F::StartFade, "file") => t!("effect.start_fade.file"),
         (F::Shuffle, "start") => t!("options.shuffle.per_start"),
@@ -325,6 +325,11 @@ fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) ->
         Given::Text(text) => text.clone(),
         Given::Texts(texts) => texts.join(" + "),
         Given::Jump(leap) => leap_text(*leap),
+        Given::Curve { domain, shape, preset } => {
+            let level = domain.is_some();
+            let domain = domain.unwrap_or(FadeDomain::Amplitude);
+            curve_text(&FadeCurve { domain, shape: shape.clone(), preset: preset.clone() }, level)
+        }
         Given::Name(name) | Given::Named { name, .. } => quoted(name),
         Given::Cues(cues) => cues_text(cues, before, show),
         Given::Among { add, those } => {
@@ -550,6 +555,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Targets => format!("previous|all|output {}|cue {}", name(), cue()),
             Kind::Jump => format!("to|by {}", secs()),
             Kind::Follow => "start|end|fade-in|fade-out|loop-exit|on|off".to_owned(),
+            Kind::Curve => format!("[fader|db|amplitude] linear|s-curve|ease-in|ease-out|{}", name()),
             Kind::Nothing => "none".to_owned(),
         },
     }
@@ -611,6 +617,7 @@ fn value_expects(field: Field) -> String {
         Kind::Targets => t!("command.expect.targets"),
         Kind::Jump => t!("command.expect.jump"),
         Kind::Follow => t!("command.expect.follow"),
+        Kind::Curve => t!("command.expect.curve"),
         Kind::Nothing => return t!("command.expect.nothing"),
     };
     if field.empties() { t!("command.expect.or_none", what = what) } else { what }
@@ -663,6 +670,8 @@ pub fn failure_text(failure: &Failure, show: &ShowModel) -> String {
         }
         Problem::NoCue { name } => t!("command.no_cue", name = name),
         Problem::Several { name, typed } => t!("command.several", name = name, typed = typed),
+        Problem::NoCurve { name } => t!("command.no_curve", name = name),
+        Problem::SeveralCurves { name, typed } => t!("command.several_curves", name = name, typed = typed),
         Problem::AnotherCue { word } => t!("command.another_cue", word = word),
         Problem::NoneSelected => t!("command.none_selected"),
         Problem::NoPlayhead => t!("command.no_playhead"),
@@ -718,6 +727,7 @@ pub fn meaning_text(meaning: &Meaning, show: &ShowModel, state: &RunState) -> St
         Meaning::Page => t!("command.page"),
         Meaning::Output => t!("field.output"),
         Meaning::Device => t!("command.field.device"),
+        Meaning::Curve(library) => t!("command.curve_of", library = library),
         Meaning::Panel(panel) => panel_text(*panel),
     }
 }

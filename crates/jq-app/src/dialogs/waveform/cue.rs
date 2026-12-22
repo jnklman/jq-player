@@ -1,20 +1,24 @@
 //! The card of the cue as a whole, at the left under the waveform dialog's timeline whatever is selected: start and end
-//! (each with a button that trims it to where the sound begins or stops), the fades, the end fade and the curve, and
+//! (each with a button that trims it to where the sound begins or stops), the fades with their curves and the end fade, and
 //! what acts on all parts. A playlist item has only start, end and the fades, and no marks to split at.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Entity, Stateful, Window, div, rgb};
+use gpui_kit::{App, Context, Div, Entity, Stateful, Window, div, rgb};
+use jq_show::{FadeCurve, FadeCurves};
 
 use super::{Look, WaveformDialog, card, end_of};
 use crate::assets::Icon;
+use crate::curve::button::{CurveHooks, CurveSpec, Listen, curve_button, play};
+use crate::curve::{Way, floor_of};
 use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::input::round_ms;
-use crate::options::curve_choices;
 use crate::theme::{StyleExt, color, space, text};
-use crate::waveform::Edge;
 use crate::waveform::selection::Selection;
-use crate::widgets::{NumberField, Tip, TipExt, checkbox, field, outline, outline_content, select};
+use crate::waveform::{Edge, Times};
+use crate::widgets::{NumberField, Tip, TipExt, checkbox, field, outline, outline_content};
 
 impl WaveformDialog {
     pub(super) fn cue_card(
@@ -75,6 +79,13 @@ impl WaveformDialog {
             div().flex().gap(space(1.5)).child(div().flex_1().min_w_0().child(control)).child(button)
         };
         let label = |text_: String| div().child(text_);
+        let sound = self.item.is_none();
+        let with_curve = |control: Entity<NumberField>, way: Way, cx: &Context<Self>| {
+            let button = sound.then(|| self.fade_curve(&times, way, locked, cx));
+            div().flex().gap(space(1.5)).child(div().flex_1().min_w_0().child(control)).children(button)
+        };
+        let fade_in = with_curve(fade_in, Way::In, cx);
+        let fade_out = with_curve(fade_out, Way::Out, cx);
         let grid = div()
             .grid()
             .grid_cols(2)
@@ -91,37 +102,11 @@ impl WaveformDialog {
             .child(field(label(t!("wave.fade_in_s")), fade_in))
             .child(field(label(t!("wave.fade_out_s")), fade_out));
 
-        let sound = self.item.is_none();
-        let fades = sound.then(|| {
+        let end_fade = sound.then(|| {
             let this = cx.entity().downgrade();
-            let end_fade =
-                checkbox("wf-end-fade", times.end_fade, locked, t!("wave.end_fade"), move |on, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.change(|times| times.end_fade = on, cx));
-                });
-            let this = cx.entity().downgrade();
-            let curve = select(
-                "wf-curve",
-                curve_choices(),
-                &times.curve,
-                locked,
-                t!("field.curve"),
-                move |curve, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.change(|times| times.curve = curve, cx));
-                },
-            );
-            div()
-                .flex()
-                .items_center()
-                .gap(space(3.0))
-                .child(end_fade)
-                .child(
-                    div()
-                        .ml_auto()
-                        .text(text::XS)
-                        .text_color(rgb(color::MUTED_FOREGROUND))
-                        .child(t!("field.curve")),
-                )
-                .child(div().w(space(38.0)).child(curve))
+            checkbox("wf-end-fade", times.end_fade, locked, t!("wave.end_fade"), move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| this.change(|times| times.end_fade = on, cx));
+            })
         });
 
         let can = !locked && self.file_secs(cx) > 0.0;
@@ -156,8 +141,57 @@ impl WaveformDialog {
         let border = rgb(if on { color::PRIMARY } else { color::LINE }).into();
         card("wf-cue", t!("wave.whole_cue"), note, border, None)
             .child(grid)
-            .children(fades)
+            .children(end_fade)
             .child(div().mt_auto().flex().flex_wrap().gap(space(1.5)).children(split_marks).children(reset))
+    }
+
+    /// The button of the fade-in's or the fade-out's curve.
+    fn fade_curve(
+        &self,
+        times: &Times,
+        way: Way,
+        locked: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        fn slot(curves: &mut FadeCurves, way: Way) -> &mut FadeCurve {
+            if way == Way::In { &mut curves.fade_in } else { &mut curves.fade_out }
+        }
+        let (id, name, secs, default) = if way == Way::In {
+            ("wf-fade-in-curve", t!("curve.fade_in"), times.fade_in, FadeCurve::FADE_IN)
+        } else {
+            ("wf-fade-out-curve", t!("curve.fade_out"), times.fade_out, FadeCurve::FADE_OUT)
+        };
+        let spec = CurveSpec {
+            way,
+            name: name.into(),
+            secs: Some(secs),
+            floor_db: floor_of(&self.store, cx),
+            default,
+            compact: true,
+        };
+        let this = cx.entity().downgrade();
+        let writer = |way: Way| {
+            let this = this.clone();
+            move |curve: FadeCurve, cx: &mut App| {
+                let _ = this
+                    .update(cx, |this, cx| this.change(|times| *slot(&mut times.curves, way) = curve, cx));
+            }
+        };
+        let (reads, plays) = (this.clone(), this.clone());
+        let listen: Listen = Rc::new(move |cx: &App| {
+            let Some(this) = plays.upgrade() else { return };
+            let this = this.read(cx);
+            if let Some(sound) = this.sound_with(&this.draft, cx) {
+                play(&this.store, this.cue, &sound, way, cx);
+            }
+        });
+        let hooks = CurveHooks::new(writer(way), move |cx| {
+            Some(slot(&mut reads.upgrade()?.read(cx).draft.curves.clone(), way).clone())
+        })
+        .mirror(writer(if way == Way::In { Way::Out } else { Way::In }))
+        .listen(Some(listen));
+        let curve = slot(&mut times.curves.clone(), way).clone();
+        curve_button(id, spec, Some(curve), locked, hooks, &self.store)
     }
 
     /// The button that moves the start (or end) to the first (or last) sound: of the file, with parts of the first (or

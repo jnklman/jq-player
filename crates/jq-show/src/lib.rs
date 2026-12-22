@@ -2,6 +2,7 @@
 
 mod board;
 mod checks;
+mod curve;
 mod edit;
 mod error;
 mod file;
@@ -13,6 +14,7 @@ mod timing;
 
 pub use board::*;
 pub use checks::{TimeField, ValueIssue, check_values};
+pub use curve::*;
 pub use edit::Editor;
 pub use error::ShowError;
 pub use file::{SHOW_FILE_EXTENSION, ShowFile, ShowFileError, keep_backup, write_atomic, write_with_folder};

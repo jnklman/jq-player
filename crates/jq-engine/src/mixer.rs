@@ -398,7 +398,7 @@ impl Controller {
     /// Moves a voice's balance (-1 … +1), smoothed over [`PARAM_SMOOTHING`].
     pub fn set_pan(&mut self, id: VoiceId, pan: f32) -> Result<(), EngineError> {
         let frames = self.frames(PARAM_SMOOTHING);
-        self.send(Command::SetPan { id, pan, frames, curve: Curve::Linear })
+        self.send(Command::SetPan { id, pan, frames, curve: Curve::LINEAR })
     }
 
     /// Moves a voice's rate and pitch over `d` (a rate cue); with `pitch`
@@ -417,7 +417,7 @@ impl Controller {
 
     /// Changes rate and pitch smoothed over [`PARAM_SMOOTHING`] (live edits).
     pub fn set_speed(&mut self, id: VoiceId, rate: f32, pitch: f32) -> Result<(), EngineError> {
-        self.speed_to(id, rate, pitch, PARAM_SMOOTHING, Curve::Linear)
+        self.speed_to(id, rate, pitch, PARAM_SMOOTHING, Curve::LINEAR)
     }
 
     /// Holds the voice's move of rate and pitch (a paused rate cue), or lets it go on.

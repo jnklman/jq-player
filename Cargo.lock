@@ -4659,6 +4659,7 @@ dependencies = [
  "jq-audio",
  "jq-backend",
  "jq-core",
+ "jq-engine",
  "jq-i18n",
  "jq-library",
  "jq-midi",
@@ -4734,6 +4735,7 @@ dependencies = [
  "rosc",
  "serde",
  "serde_json",
+ "uuid",
  "windows-sys 0.101.0",
  "xxhash-rust",
 ]

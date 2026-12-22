@@ -1,34 +1,17 @@
 //! The fader taper: like a mixing desk, unity at three quarters of the travel, fine steps around it, the lower range
 //! compressed towards silence; stretched so the show's level limits sit at the ends of the travel.
 
+use jq_engine::{TAPER, fader_position};
 use jq_show::{LevelLimits, SILENCE_DB};
-
-/// Fader position (0…1) → dB at the default limits (+6 / −60); linear in between.
-const TAPER: [(f64, f64); 7] =
-    [(0.0, -60.0), (0.15, -40.0), (0.25, -30.0), (0.375, -20.0), (0.5, -10.0), (0.75, 0.0), (1.0, 6.0)];
 
 /// Steps per dB a fader sets a level in.
 const STEPS_PER_DB: f64 = 10.0;
 
-/// Where `db` sits on the default taper; beyond its ends the end segments go on in a straight line.
-fn position(db: f64) -> f64 {
-    let last = TAPER.len() - 1;
-    let i = if db <= TAPER[0].1 {
-        1
-    } else if db >= TAPER[last].1 {
-        last
-    } else {
-        TAPER.iter().position(|&(_, d)| d >= db).unwrap_or(last)
-    };
-    let ((p0, db0), (p1, db1)) = (TAPER[i - 1], TAPER[i]);
-    p0 + (db - db0) / (db1 - db0) * (p1 - p0)
-}
-
 /// The taper between the show's limits: the minimum (silence) at the bottom of the travel, the maximum at the top.
 fn taper(limits: LevelLimits) -> Vec<(f64, f64)> {
-    let mut points = vec![(position(limits.min_db), limits.min_db)];
+    let mut points = vec![(fader_position(limits.min_db), limits.min_db)];
     points.extend(TAPER.iter().copied().filter(|&(_, db)| db > limits.min_db && db < limits.max_db));
-    points.push((position(limits.max_db), limits.max_db));
+    points.push((fader_position(limits.max_db), limits.max_db));
     let (bottom, top) = (points[0].0, points[points.len() - 1].0);
     points.into_iter().map(|(p, db)| ((p - bottom) / (top - bottom), db)).collect()
 }

@@ -10,8 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use jq_core::command::LibraryCurve;
 use jq_library::{Library, LibraryError, PresetDraft, SavedPreset, Text};
-use jq_show::{Cue, NetDevice};
+use jq_show::{Cue, CurveRef, FadeCurve, NetDevice};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -47,6 +48,8 @@ pub struct Prefs {
     pub favorites: Vec<PresetKey>,
     /// The operator's own libraries, made on this machine: they can be edited.
     pub own: Vec<Uuid>,
+    /// The one of them a curve was stored in last.
+    pub curves: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +82,8 @@ pub struct LibrarySummary {
     pub homepage: String,
     pub revision: u32,
     pub presets: usize,
+    /// Curves for fades.
+    pub curves: usize,
     pub languages: Vec<String>,
     pub enabled: bool,
     /// The one in use among files with the same id (the newest revision,
@@ -229,6 +234,7 @@ impl Libraries {
                         homepage: lib.homepage.clone(),
                         revision: lib.revision,
                         presets: lib.presets.len(),
+                        curves: lib.curves.len(),
                         languages: lib.languages(),
                         enabled: !store.prefs.disabled.contains(&lib.id),
                         active: active(&store.entries, lib.id)
@@ -246,6 +252,7 @@ impl Libraries {
                         homepage: String::new(),
                         revision: 0,
                         presets: 0,
+                        curves: 0,
                         languages: Vec::new(),
                         enabled: false,
                         active: false,
@@ -364,6 +371,55 @@ impl Libraries {
                 .map_err(|error| AppError::Preset { error })?;
         self.write_own(&library)?;
         Ok(saved)
+    }
+
+    /// The curves of all libraries in use, library by library, by the names they have in the program's language.
+    pub fn curves(&self) -> Vec<LibraryCurve> {
+        let lang = jq_i18n::language().code();
+        let store = self.read();
+        let used = store.entries.iter().filter(|entry| {
+            let library = entry.library.as_ref().ok();
+            library.is_some_and(|lib| {
+                !store.prefs.disabled.contains(&lib.id)
+                    && active(&store.entries, lib.id).is_some_and(|winner| std::ptr::eq(winner, *entry))
+            })
+        });
+        let of_library = |lib: &Arc<Library>| {
+            let library = lib.name.get(lang).to_owned();
+            let curve = |preset: &jq_library::CurvePreset| LibraryCurve {
+                library: library.clone(),
+                curve: noted(preset, lib.id, lang),
+            };
+            lib.curves.iter().map(curve).collect::<Vec<_>>()
+        };
+        used.filter_map(|entry| entry.library.as_ref().ok()).flat_map(of_library).collect()
+    }
+
+    /// The curve `from` names as its library has it now; `None` if there is no such library or curve (any more).
+    pub fn curve(&self, from: &CurveRef) -> Option<FadeCurve> {
+        let library = self.library(from.library)?;
+        library.curve(&from.preset).map(|preset| noted(preset, library.id, jq_i18n::language().code()))
+    }
+
+    /// Adds `curve` as `name` to the operator's library `id`, or replaces the one of this name there; returns it with the
+    /// note of where it is.
+    pub fn save_curve(&self, id: Uuid, name: &str, curve: FadeCurve) -> Result<FadeCurve, Error> {
+        let mut library = (*self.own(id)?).clone();
+        let preset = jq_library::add_curve(&mut library, name, curve.clone(), jq_i18n::language().code())
+            .map_err(|error| AppError::Preset { error })?;
+        self.write().prefs.curves = Some(id);
+        self.write_own(&library)?;
+        let preset = CurveRef { library: id, preset, name: name.trim().to_owned() };
+        Ok(FadeCurve { preset: Some(preset), ..curve })
+    }
+
+    /// Takes the curve `from` names out of its library, one of the operator's own.
+    pub fn remove_curve(&self, from: &CurveRef) -> Result<(), Error> {
+        let mut library = (*self.own(from.library)?).clone();
+        if jq_library::remove_curve(&mut library, &from.preset) {
+            self.write_own(&library)?;
+        }
+        Ok(())
     }
 
     /// Writes library `id` (any, bundled too) to `path`, for others to install.
@@ -497,6 +553,13 @@ impl Libraries {
             on_change(self.view());
         }
     }
+}
+
+/// The curve of `preset`, with the note that it is from `library`.
+fn noted(preset: &jq_library::CurvePreset, library: Uuid, lang: &str) -> FadeCurve {
+    let name = preset.name.get(lang).to_owned();
+    let from = CurveRef { library, preset: preset.id.clone(), name };
+    FadeCurve { preset: Some(from), ..preset.curve.clone() }
 }
 
 /// Among the readable files with library `id`: the newest revision, the
@@ -702,6 +765,36 @@ mod tests {
         assert_eq!(libraries.inspect(&file).unwrap().comparison, Comparison::Same);
         libraries.remove(id).unwrap();
         assert!(!libraries.view().prefs.own.contains(&id));
+    }
+
+    #[test]
+    fn curves_are_stored_in_own_libraries_and_found_by_their_note() {
+        let dir = tempdir("curves");
+        let libraries = Libraries::load(Some(dir.clone()), None, None);
+        let name = |text: &str| Text(BTreeMap::from([("en".to_string(), text.to_string())]));
+        let id = libraries.create(name("Mine"), String::new()).unwrap();
+        let stored = libraries.save_curve(id, " Slow burn ", FadeCurve::FADE_OUT).unwrap();
+        let from = stored.preset.clone().unwrap();
+        assert_eq!((from.library, from.name.as_str()), (id, "Slow burn"));
+        assert_eq!(libraries.view().prefs.curves, Some(id));
+        let all = libraries.curves();
+        assert_eq!((all.len(), all[0].library.as_str(), &all[0].curve), (1, "Mine", &stored));
+        // Under the same name it is the same curve, changed: a cue that has it finds the new one.
+        libraries.save_curve(id, "Slow burn", FadeCurve::LINEAR).unwrap();
+        assert_eq!(libraries.curve(&from).unwrap().unnoted(), FadeCurve::LINEAR);
+        libraries.set_enabled(id, false);
+        assert!(libraries.curves().is_empty(), "not offered");
+        assert!(libraries.curve(&from).is_some(), "but still known");
+        // Read back from the folder, as on the next start.
+        let again = Libraries::load(Some(dir), None, None);
+        assert_eq!(again.library(id), libraries.library(id));
+        libraries.remove_curve(&from).unwrap();
+        assert_eq!(libraries.curve(&from), None);
+        let bundled = libraries.view().libraries.iter().find_map(|summary| summary.id).unwrap();
+        assert!(matches!(
+            libraries.save_curve(bundled, "x", FadeCurve::LINEAR),
+            Err(Error::App(AppError::LibraryNotOwn))
+        ));
     }
 
     #[test]

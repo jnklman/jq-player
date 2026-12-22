@@ -648,9 +648,10 @@ fn ungroup(show: &mut Show, id: CueId) -> Vec<CueId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::curve::FadeCurve;
     use crate::model::{
-        Advance, ControlKind, DevampMode, ExitLoop, ExitLoopCue, FadeCurve, GoToCue, GroupCue, GroupMode,
-        LinkId, LoopLevel, Numbering, PlaylistCue, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
+        Advance, ControlKind, DevampMode, ExitLoop, ExitLoopCue, GoToCue, GroupCue, GroupMode, LinkId,
+        LoopLevel, Numbering, PlaylistCue, PreviousKeyword, SoundCue, VolumeAction, VolumeCue,
     };
 
     impl Editor {
@@ -840,7 +841,7 @@ mod tests {
                 action: VolumeAction::FadeStop,
                 volume_db: None,
                 duration: None,
-                curve: FadeCurve::Linear,
+                curve: FadeCurve::LINEAR,
             })),
         );
         e.insert(

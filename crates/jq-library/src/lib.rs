@@ -81,6 +81,7 @@ pub enum LibraryError {
 #[serde(rename_all = "snake_case")]
 pub enum Part {
     Preset,
+    Curve,
     Param,
     Category,
     Device,
@@ -161,6 +162,10 @@ pub fn validate(lib: &Library) -> Result<(), LibraryError> {
     unique(Part::Category, lib.categories.iter().map(|category| category.id.as_str()))?;
     unique(Part::Device, lib.devices.iter().map(|device| device.id.as_str()))?;
     unique(Part::Preset, lib.presets.iter().map(|preset| preset.id.as_str()))?;
+    unique(Part::Curve, lib.curves.iter().map(|preset| preset.id.as_str()))?;
+    if let Some(unnamed) = lib.curves.iter().find(|preset| preset.name.is_empty()) {
+        return Err(LibraryError::NoTitle { preset: unnamed.id.clone() });
+    }
     for preset in &lib.presets {
         if preset.title.is_empty() {
             return Err(LibraryError::NoTitle { preset: preset.id.clone() });
@@ -550,6 +555,8 @@ pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
     let (mut own, mut preset) = (fields(cue), fields(&in_place_of(made, cue)));
     strip_inner(&mut own);
     strip_inner(&mut preset);
+    one_curve(&mut own);
+    one_curve(&mut preset);
     let mut keys: Vec<&String> = own.keys().chain(preset.keys()).collect();
     keys.sort();
     keys.dedup();
@@ -562,6 +569,16 @@ pub fn diff(cue: &Cue, made: &Cue, titles: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
+}
+
+/// The names a sound's or playlist's curves have in its JSON: one for both fades, or one each. They count as one field.
+const CURVE_FIELDS: [&str; 3] = ["curve", "fade_in_curve", "fade_out_curve"];
+
+fn one_curve(fields: &mut Map<String, Value>) {
+    if let (Some(fade_in), Some(fade_out)) = (fields.remove(CURVE_FIELDS[1]), fields.remove(CURVE_FIELDS[2]))
+    {
+        fields.insert(CURVE_FIELDS[0].into(), Value::Array(vec![fade_in, fade_out]));
+    }
 }
 
 /// `made` with the ids, numbers and links of `cue` and of the cues in it.
@@ -589,6 +606,9 @@ pub fn apply(cue: &Cue, made: &Cue, only: Option<&[String]>) -> Result<Cue, Libr
             .collect(),
         Some(list) => list.iter().filter(|key| !INSTANCE_FIELDS.contains(&key.as_str())).cloned().collect(),
     };
+    if keys.iter().any(|key| CURVE_FIELDS.contains(&key.as_str())) {
+        keys.extend(CURVE_FIELDS.map(String::from));
+    }
     let kind_keys = |of: &Cue| -> Vec<String> {
         match serde_json::to_value(&of.kind) {
             Ok(Value::Object(fields)) => fields.keys().cloned().collect(),

@@ -137,7 +137,7 @@ fn fade_out_stops_voice() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(100, 1.0))).unwrap();
     played_frames(&mut mix, 1);
-    ctl.fade_out(id, Duration::from_millis(4), Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::from_millis(4), Curve::LINEAR).unwrap();
     let mut out = vec![0.0; 6 * 2];
     mix.process(&mut out);
     let left: Vec<f32> = out.chunks(2).map(|f| f[0]).collect();
@@ -162,7 +162,7 @@ fn fade_in_reaches_gain() {
 /// and ends the voice with it if it is one to a stop.
 #[test]
 fn an_envelope_part_way_through_a_fade_goes_on_from_there() {
-    for curve in [Curve::Linear, Curve::SCurve, Curve::decibel(-60.0, Shape::SlowTop)] {
+    for curve in [Curve::LINEAR, Curve::S, Curve::decibel(-60.0, Shape::SlowTop)] {
         let whole = {
             let (mut ctl, mut mix) = setup(2);
             let id = ctl.play(VoiceParams::new(constant_buffer(40, 1.0))).unwrap();
@@ -213,7 +213,7 @@ fn stop_all_and_fade_all() {
     let a = ctl.play(VoiceParams::new(constant_buffer(100, 0.1))).unwrap();
     let b = ctl.play(VoiceParams::new(constant_buffer(100, 0.1))).unwrap();
     played_frames(&mut mix, 1);
-    ctl.fade_all(Duration::from_millis(10), Curve::SCurve).unwrap();
+    ctl.fade_all(Duration::from_millis(10), Curve::S).unwrap();
     played_frames(&mut mix, 20);
     let mut done = finished(&mut ctl);
     done.sort();
@@ -241,7 +241,7 @@ fn stop_blends_out_quickly_instead_of_cutting() {
     // A fade of 0 s stops the same way.
     let id = ctl.play(VoiceParams::new(constant_buffer(100, 1.0))).unwrap();
     left(&mut mix, 1);
-    ctl.fade_out(id, Duration::ZERO, Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::ZERO, Curve::LINEAR).unwrap();
     assert!(close(left(&mut mix, 6)[5], 0.5));
     left(&mut mix, 5);
     assert_eq!(finished(&mut ctl), [id]);
@@ -347,7 +347,7 @@ fn decibel_end_fade_falls_evenly_in_db() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(constant_buffer(8, 1.0));
     p.end_fade_frames = 4;
-    p.fade_curve = Curve::decibel(-60.0, Shape::Linear);
+    p.end_fade_curve = Curve::decibel(-60.0, Shape::Linear);
     ctl.play(p).unwrap();
     let mut out = vec![0.0; 9 * 2];
     mix.process(&mut out);
@@ -355,6 +355,28 @@ fn decibel_end_fade_falls_evenly_in_db() {
     for (got, want) in db.iter().zip([0.0, -15.0, -30.0, -45.0, f32::NEG_INFINITY]) {
         assert!(got == &want || (got - want).abs() < 1e-3, "{db:?}");
     }
+}
+
+/// Fade-in and end fade each follow a curve of their own, also a fader's and a drawn one, for the level the voice
+/// plays at: exactly silent at their outer ends and exactly at that level between them.
+#[test]
+fn the_fade_in_and_the_end_fade_have_curves_of_their_own() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(12, 1.0));
+    // −10 dB: halfway up the fader, so each of two frames is a quarter of its travel.
+    p.gain = db_to_gain(-10.0);
+    (p.fade_in_frames, p.end_fade_frames) = (2, 4);
+    p.fade_in_curve = Curve::fader(-60.0, Shape::Linear);
+    p.end_fade_curve = Curve::amplitude(Shape::custom(|t| if t < 0.5 { t / 2.0 } else { 1.5 * t - 0.5 }));
+    ctl.play(p).unwrap();
+    let out = left(&mut mix, 13);
+    assert!((gain_to_db(out[0]) + 60.0).abs() < 1e-3 && (gain_to_db(out[1]) + 30.0).abs() < 1e-3, "{out:?}");
+    let level = db_to_gain(-10.0);
+    assert!(out[2..9].iter().all(|v| (v - level).abs() < 1e-6), "{out:?}");
+    for (got, want) in out[9..].iter().zip([0.875, 0.75, 0.375, 0.0]) {
+        assert!((got - want * level).abs() < 1e-3, "{out:?}");
+    }
+    assert_eq!(out[12], 0.0);
 }
 
 #[test]
@@ -397,7 +419,7 @@ fn end_blend_is_independent_of_the_envelope() {
     p.end_blend_frames = 4;
     let id = ctl.play(p).unwrap();
     left(&mut mix, 2);
-    ctl.ramp(id, 0.5, Duration::from_millis(100), Curve::Linear, false).unwrap();
+    ctl.ramp(id, 0.5, Duration::from_millis(100), Curve::LINEAR, false).unwrap();
     left(&mut mix, 2);
     ctl.hold_fade(id, true).unwrap();
     let out = left(&mut mix, 17);
@@ -449,7 +471,7 @@ fn trim_ramps_without_disturbing_fade_out() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(100, 1.0))).unwrap();
     played_frames(&mut mix, 1);
-    ctl.fade_out(id, Duration::from_millis(40), Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::from_millis(40), Curve::LINEAR).unwrap();
     // 20 ms smoothing = 20 frames at the test rate.
     ctl.set_trim(id, 0.5).unwrap();
     let mut out = vec![0.0; 50 * 2];
@@ -637,16 +659,24 @@ fn same(a: &[f32], b: &[f32]) -> bool {
 /// level there, sample for sample as one that played from the start, on every curve.
 #[test]
 fn a_start_inside_a_fade_is_heard_at_its_level_there() {
-    for curve in [Curve::Linear, Curve::SCurve, Curve::decibel(-60.0, Shape::SlowTop)] {
+    let drawn = Shape::custom(|t| t.powf(1.5));
+    for curve in [
+        Curve::LINEAR,
+        Curve::S,
+        Curve::decibel(-60.0, Shape::SlowTop),
+        Curve::fader(-60.0, Shape::EaseIn),
+        Curve::fader(-60.0, drawn),
+    ] {
         let params = |start: usize| {
             let mut p = VoiceParams::new(constant_buffer(100, 0.5));
-            (p.fade_in_frames, p.end_fade_frames, p.fade_curve, p.start) = (20, 20, curve, start);
+            (p.fade_in_frames, p.end_fade_frames, p.start) = (20, 20, start);
+            (p.fade_in_curve, p.end_fade_curve) = (curve, curve);
             p
         };
         let (mut ctl, mut mix) = setup(2);
         ctl.play(params(0)).unwrap();
         let whole = left(&mut mix, 100);
-        assert_eq!(whole[0], if curve == Curve::Linear { 0.0 } else { whole[0] }, "from silence");
+        assert_eq!(whole[0], if curve == Curve::LINEAR { 0.0 } else { whole[0] }, "from silence");
         assert!(whole[5] < whole[10] && whole[10] < whole[15] && whole[19] < 0.5, "{curve:?}: {whole:?}");
         assert_eq!(whole[50], 0.5);
         assert!(whole[85] > whole[90] && whole[90] > whole[99], "{curve:?}");
@@ -730,7 +760,7 @@ fn a_fade_during_the_fades_moves_the_level_beneath_them() {
     (p.fade_in_frames, p.end_fade_frames) = (20, 20);
     let id = ctl.play(p).unwrap();
     left(&mut mix, 10);
-    ctl.ramp(id, 0.5, Duration::ZERO, Curve::Linear, false).unwrap();
+    ctl.ramp(id, 0.5, Duration::ZERO, Curve::LINEAR, false).unwrap();
     assert!(same(&left(&mut mix, 1), &[0.25]), "half the fade-in's half");
     ctl.seek(id, 90, 0).unwrap();
     assert!(same(&left(&mut mix, 1), &[0.25]), "half the end fade's half");
@@ -904,7 +934,7 @@ fn bad_levels_are_silenced_or_clamped() {
     let mut out = vec![0.0; 2 * 2];
     mix.process(&mut out);
     assert_eq!(out, [0.0; 4], "NaN is silence");
-    ctl.ramp(nan, 1e9, Duration::ZERO, Curve::Linear, false).unwrap();
+    ctl.ramp(nan, 1e9, Duration::ZERO, Curve::LINEAR, false).unwrap();
     mix.process(&mut out);
     assert!(out.iter().all(|s| (s - 0.16).abs() < 1e-6), "at most +24 dB: {out:?}");
 }
@@ -1052,10 +1082,10 @@ fn stops_and_fades_end_a_paused_voice_at_once() {
     played_frames(&mut mix, 20);
     finished(&mut ctl);
 
-    ctl.fade_out(ids[0], Duration::from_secs(5), Curve::Linear).unwrap();
+    ctl.fade_out(ids[0], Duration::from_secs(5), Curve::LINEAR).unwrap();
     played_frames(&mut mix, 1);
     assert_eq!(finished(&mut ctl), [ids[0]]);
-    ctl.fade_all(Duration::from_secs(5), Curve::SCurve).unwrap();
+    ctl.fade_all(Duration::from_secs(5), Curve::S).unwrap();
     played_frames(&mut mix, 1);
     let mut done = finished(&mut ctl);
     done.sort();
@@ -1069,7 +1099,7 @@ fn changes_to_a_paused_voice_apply_at_once() {
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
     ctl.pause(id).unwrap();
     left(&mut mix, 20);
-    ctl.ramp(id, 0.5, Duration::from_secs(5), Curve::Linear, false).unwrap();
+    ctl.ramp(id, 0.5, Duration::from_secs(5), Curve::LINEAR, false).unwrap();
     ctl.set_trim(id, 0.5).unwrap();
     ctl.resume(id).unwrap();
     left(&mut mix, 10);
@@ -1080,13 +1110,13 @@ fn changes_to_a_paused_voice_apply_at_once() {
 fn duck_lowers_on_top_of_fades_and_trim() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
-    ctl.set_duck(id, 0.5, Duration::from_millis(4), Curve::Linear).unwrap();
+    ctl.set_duck(id, 0.5, Duration::from_millis(4), Curve::LINEAR).unwrap();
     let ducked = left(&mut mix, 6);
     assert!(close(ducked[1], 0.875) && close(ducked[5], 0.5), "{ducked:?}");
     // A fade to a level and a trim keep the duck.
-    ctl.ramp(id, 0.8, Duration::ZERO, Curve::Linear, false).unwrap();
+    ctl.ramp(id, 0.8, Duration::ZERO, Curve::LINEAR, false).unwrap();
     assert!(close(left(&mut mix, 1)[0], 0.4));
-    ctl.set_duck(id, 1.0, Duration::ZERO, Curve::Linear).unwrap();
+    ctl.set_duck(id, 1.0, Duration::ZERO, Curve::LINEAR).unwrap();
     assert!(close(left(&mut mix, 1)[0], 0.8));
 }
 
@@ -1128,7 +1158,7 @@ fn exit_all_loops_immediately_skips_the_rest_of_the_current_one() {
 fn a_held_fade_stands_still_while_the_voice_plays_on() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(ramp_buffer(100))).unwrap();
-    ctl.fade_out(id, Duration::from_millis(10), Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::from_millis(10), Curve::LINEAR).unwrap();
     left(&mut mix, 4);
     ctl.hold_fade(id, true).unwrap();
     // Level held at 0.6 while playback goes on (frames 4, 5, …).
@@ -1144,10 +1174,10 @@ fn a_held_fade_stands_still_while_the_voice_plays_on() {
 fn a_new_fade_releases_a_held_one() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(100, 1.0))).unwrap();
-    ctl.fade_out(id, Duration::from_millis(10), Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::from_millis(10), Curve::LINEAR).unwrap();
     left(&mut mix, 5);
     ctl.hold_fade(id, true).unwrap();
-    ctl.ramp(id, 1.0, Duration::from_millis(5), Curve::Linear, false).unwrap();
+    ctl.ramp(id, 1.0, Duration::from_millis(5), Curve::LINEAR, false).unwrap();
     left(&mut mix, 5);
     assert!(close(left(&mut mix, 1)[0], 1.0));
 }
@@ -1166,7 +1196,7 @@ fn frozen(ctl: &mut Controller) -> Vec<(Held, f32, f32, f32)> {
 fn a_frozen_fade_to_a_stop_plays_on_at_its_level_without_a_jump() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(100, 1.0))).unwrap();
-    ctl.fade_out(id, Duration::from_millis(10), Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::from_millis(10), Curve::LINEAR).unwrap();
     assert!(close(left(&mut mix, 4)[3], 0.7));
     ctl.freeze(id, Held::Gain).unwrap();
     // The value the fade had for the next frame, from then on.
@@ -1203,7 +1233,7 @@ fn a_frozen_level_is_where_the_end_fade_starts() {
     let mut p = VoiceParams::new(constant_buffer(100, 1.0));
     p.end_fade_frames = 20;
     let id = ctl.play(p).unwrap();
-    ctl.ramp(id, 0.0, Duration::from_millis(40), Curve::Linear, false).unwrap();
+    ctl.ramp(id, 0.0, Duration::from_millis(40), Curve::LINEAR, false).unwrap();
     left(&mut mix, 20);
     ctl.freeze(id, Held::Gain).unwrap();
     let rest = left(&mut mix, 70);
@@ -1217,8 +1247,8 @@ fn a_frozen_level_is_where_the_end_fade_starts() {
 fn frozen_pan_and_speed_moves_stay_where_they_are() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
-    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::Linear).unwrap();
-    ctl.speed_to(id, 0.5, 0.5, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
+    ctl.speed_to(id, 0.5, 0.5, Duration::from_millis(100), Curve::LINEAR).unwrap();
     right(&mut mix, 50);
     ctl.freeze(id, Held::Pan).unwrap();
     ctl.freeze(id, Held::Speed).unwrap();
@@ -1238,7 +1268,7 @@ fn a_speed_move_frozen_before_the_stretcher_takes_over_never_begins() {
     let id = ctl.play(VoiceParams::new(sine_buffer(440.0, 2.0))).unwrap();
     let mut out = vec![0.0; 256 * 2];
     mix.process(&mut out);
-    ctl.speed_to(id, 0.5, 1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.speed_to(id, 0.5, 1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
     mix.process(&mut out);
     ctl.freeze(id, Held::Speed).unwrap();
     for _ in 0..100 {
@@ -1386,7 +1416,7 @@ fn near_end_comes_before_a_natural_end_but_never_after_a_stop() {
     assert_eq!(notifications(&mut ctl), "F");
     let id = ctl.play(p).unwrap();
     played_frames(&mut mix, 50);
-    ctl.fade_out(id, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.fade_out(id, Duration::from_millis(100), Curve::LINEAR).unwrap();
     played_frames(&mut mix, 100);
     assert_eq!(notifications(&mut ctl), "F");
 }
@@ -1465,7 +1495,7 @@ fn a_pan_move_reaches_its_target_after_its_time() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
     right(&mut mix, 1);
-    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
     let r = right(&mut mix, 101);
     assert!(close(r[0], 1.0) && close(r[50], 0.5) && close(r[100], 0.0), "{r:?}");
 }
@@ -1475,7 +1505,7 @@ fn an_s_curve_pan_move_is_halfway_in_the_middle_and_slow_at_the_ends() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
     right(&mut mix, 1);
-    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::SCurve).unwrap();
+    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::S).unwrap();
     let r = right(&mut mix, 101);
     assert!(close(r[50], 0.5), "{}", r[50]);
     assert!(r[10] > 0.9 && r[90] < 0.1, "{} {}", r[10], r[90]);
@@ -1485,8 +1515,8 @@ fn an_s_curve_pan_move_is_halfway_in_the_middle_and_slow_at_the_ends() {
 fn a_held_pan_move_stands_still_while_a_fade_goes_on() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
-    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::Linear).unwrap();
-    ctl.ramp(id, 0.0, Duration::from_millis(100), Curve::Linear, false).unwrap();
+    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
+    ctl.ramp(id, 0.0, Duration::from_millis(100), Curve::LINEAR, false).unwrap();
     right(&mut mix, 50);
     ctl.hold_pan(id, true).unwrap();
     let mut out = vec![0.0; 2 * 2];
@@ -1651,7 +1681,7 @@ fn a_rearming_seek_back_holds_a_counted_loop_left_early_for_its_passes_left() {
 fn positions_report_the_pan_as_it_moves() {
     let (mut ctl, mut mix) = engine(EngineConfig { report_rate_hz: 100, ..EngineConfig::new(RATE, 2) });
     let id = ctl.play(VoiceParams::new(constant_buffer(1000, 1.0))).unwrap();
-    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.pan_to(id, -1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
     played_frames(&mut mix, 50);
     let pans: Vec<f32> = ctl
         .poll_events()
@@ -1691,7 +1721,7 @@ fn direct_playback_stays_bit_identical() {
     p.marks = [300, 800, 900, 1600, 1700].into();
     p.gain = 0.8;
     p.fade_in_frames = 120;
-    p.fade_curve = Curve::decibel(-60.0, Shape::S);
+    (p.fade_in_curve, p.end_fade_curve) = (Curve::decibel(-60.0, Shape::S), Curve::decibel(-60.0, Shape::S));
     p.loop_crossfade_frames = 16;
     p.end_fade_frames = 300;
     p.pan = -0.3;
@@ -1707,7 +1737,7 @@ fn direct_playback_stays_bit_identical() {
     render(&mut mix, 333);
     ctl.set_trim(id, 0.7).unwrap();
     render(&mut mix, 517);
-    ctl.set_duck(id, 0.5, Duration::from_millis(40), Curve::SCurve).unwrap();
+    ctl.set_duck(id, 0.5, Duration::from_millis(40), Curve::S).unwrap();
     render(&mut mix, 211);
     ctl.exit_loop(id, LoopExit::AtNextMark { crossfade_frames: 12 }, false, false).unwrap();
     render(&mut mix, 300);
@@ -1715,11 +1745,11 @@ fn direct_playback_stays_bit_identical() {
     render(&mut mix, 64);
     ctl.resume(id).unwrap();
     render(&mut mix, 129);
-    ctl.pan_to(id, 0.6, Duration::from_millis(90), Curve::SCurve).unwrap();
+    ctl.pan_to(id, 0.6, Duration::from_millis(90), Curve::S).unwrap();
     render(&mut mix, 250);
     ctl.seek_rearming(id, 1200, 20).unwrap();
     render(&mut mix, 701);
-    ctl.ramp(id, 0.3, Duration::from_millis(100), Curve::Linear, false).unwrap();
+    ctl.ramp(id, 0.3, Duration::from_millis(100), Curve::LINEAR, false).unwrap();
     render(&mut mix, 77);
     ctl.hold_fade(id, true).unwrap();
     render(&mut mix, 50);
@@ -1788,7 +1818,7 @@ fn speed_of_one_keeps_direct_playback() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(ramp_buffer(10))).unwrap();
     assert_eq!(played_frames(&mut mix, 3), [0, 1, 2]);
-    ctl.speed_to(id, 1.0, 1.0, Duration::ZERO, Curve::Linear).unwrap();
+    ctl.speed_to(id, 1.0, 1.0, Duration::ZERO, Curve::LINEAR).unwrap();
     assert_eq!(played_frames(&mut mix, 8), [3, 4, 5, 6, 7, 8, 9, 0]);
 }
 
@@ -1797,7 +1827,7 @@ fn varispeed_takes_over_without_a_seam() {
     let (mut ctl, mut mix) = setup(2);
     let id = ctl.play(VoiceParams::new(ramp_buffer(400))).unwrap();
     assert_eq!(played_frames(&mut mix, 100)[99], 99);
-    ctl.speed_to(id, 0.5, 0.5, Duration::ZERO, Curve::Linear).unwrap();
+    ctl.speed_to(id, 0.5, 0.5, Duration::ZERO, Curve::LINEAR).unwrap();
     let mut out = vec![0.0; 6 * 2];
     mix.process(&mut out);
     let left: Vec<f32> = out.chunks(2).map(|f| f[0] * 1000.0).collect();
@@ -1909,7 +1939,7 @@ fn switching_to_the_stretcher_lines_up() {
     };
     render(&mut mix, 4800, &mut left);
     // Pitch apart from the rate: over to the stretcher, still at rate 1.
-    ctl.speed_to(id, 1.0, 1.0001, Duration::ZERO, Curve::Linear).unwrap();
+    ctl.speed_to(id, 1.0, 1.0001, Duration::ZERO, Curve::LINEAR).unwrap();
     for _ in 0..60 {
         render(&mut mix, 256, &mut left);
     }
@@ -2032,7 +2062,7 @@ fn without_a_free_stretcher_the_voice_plays_varispeed() {
 fn a_held_speed_move_stands_still() {
     let (mut ctl, mut mix) = setup_hz(0);
     let id = ctl.play(VoiceParams::new(sine_buffer(440.0, 2.0))).unwrap();
-    ctl.speed_to(id, 0.5, 0.5, Duration::from_millis(500), Curve::Linear).unwrap();
+    ctl.speed_to(id, 0.5, 0.5, Duration::from_millis(500), Curve::LINEAR).unwrap();
     let mut out = vec![0.0; 12_000 * 2];
     mix.process(&mut out);
     ctl.hold_speed(id, true).unwrap();
@@ -2118,7 +2148,7 @@ fn changed_while_paused(p: VoiceParams, rate: f32, pitch: f32, during_blend: boo
     if !during_blend {
         left(&mut mix, 256 * 8);
     }
-    ctl.speed_to(id, rate, pitch, Duration::from_secs(5), Curve::Linear).unwrap();
+    ctl.speed_to(id, rate, pitch, Duration::from_secs(5), Curve::LINEAR).unwrap();
     left(&mut mix, 256 * 8);
     let _: Vec<_> = ctl.poll_events().collect();
     for _ in 0..86 {
@@ -2186,7 +2216,7 @@ fn speed_set_while_paused_near_a_loop_end_keeps_the_passes() {
         left(&mut mix, pause_after);
         ctl.pause(id).unwrap();
         left(&mut mix, 2400);
-        ctl.speed_to(id, 1.0, 1.1, Duration::ZERO, Curve::Linear).unwrap();
+        ctl.speed_to(id, 1.0, 1.1, Duration::ZERO, Curve::LINEAR).unwrap();
         left(&mut mix, 2400);
         ctl.resume(id).unwrap();
         let (_, end) = render_until_finished(&mut ctl, &mut mix, 4 * HZ as usize);
@@ -2479,15 +2509,15 @@ fn the_audio_thread_never_allocates() {
     // Direct over to varispeed, varispeed over to the stretcher (no free
     // one left: plays on varispeed), moves, seeks, exits, pause, a change
     // during it.
-    ctl.speed_to(direct, 0.9, 0.9, Duration::from_millis(100), Curve::SCurve).unwrap();
-    ctl.speed_to(varispeed, 1.1, 1.0, Duration::from_millis(100), Curve::Linear).unwrap();
-    ctl.speed_to(stretched, 1.2, 0.8, Duration::from_millis(300), Curve::Linear).unwrap();
+    ctl.speed_to(direct, 0.9, 0.9, Duration::from_millis(100), Curve::S).unwrap();
+    ctl.speed_to(varispeed, 1.1, 1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
+    ctl.speed_to(stretched, 1.2, 0.8, Duration::from_millis(300), Curve::LINEAR).unwrap();
     total += process(&mut mix, 40);
     ctl.seek(stretched, 5000, 480).unwrap();
     ctl.exit_loop(direct, LoopExit::AtLoopEnd, false, false).unwrap();
     ctl.pause(varispeed).unwrap();
     total += process(&mut mix, 20);
-    ctl.speed_to(varispeed, 1.1, 0.9, Duration::ZERO, Curve::Linear).unwrap();
+    ctl.speed_to(varispeed, 1.1, 0.9, Duration::ZERO, Curve::LINEAR).unwrap();
     total += process(&mut mix, 20);
     ctl.resume(varispeed).unwrap();
     ctl.freeze(varispeed, Held::Speed).unwrap();
@@ -2891,7 +2921,7 @@ fn a_hold_before_the_stretcher_takes_over_holds_the_speed_move() {
     let id = ctl.play(VoiceParams::new(sine_buffer(440.0, 2.0))).unwrap();
     let mut out = vec![0.0; 256 * 2];
     mix.process(&mut out);
-    ctl.speed_to(id, 0.5, 1.0, Duration::from_millis(100), Curve::Linear).unwrap();
+    ctl.speed_to(id, 0.5, 1.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
     mix.process(&mut out);
     ctl.hold_speed(id, true).unwrap();
     let rate = |ctl: &mut Controller, mix: &mut Mixer, out: &mut [f32]| {

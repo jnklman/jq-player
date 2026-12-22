@@ -7,7 +7,7 @@ use jq_show::{Cue, CueId, CueKind, GroupCue, Show};
 use super::grammar::{FORMS, Form, SYNTAX, TOPICS, squash};
 use super::parse::{Want, is_osc, several, tokens, walk};
 use super::pick::{Who, meant};
-use super::setting::{Field, Given, Kind, Setting, Verb, names, now};
+use super::setting::{Field, Given, Kind, Setting, Verb, curve_word, names, now};
 use super::value::parts_typed;
 use super::{Expect, Problem, Scene, parse, unavailable};
 use crate::keys::ControlAction;
@@ -35,6 +35,8 @@ pub enum Meaning {
     Page,
     Output,
     Device,
+    /// A curve of a library, whose name this is.
+    Curve(String),
     /// The panel of this action of the keys.
     Panel(ControlAction),
 }
@@ -189,7 +191,8 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
     // What is asked for least often, and what would be refused.
     completion.suggestions.sort_by_key(|suggestion| match suggestion.meaning {
         _ if suggestion.off.is_some() => 2,
-        Meaning::Word("thru" | "plus" | "minus" | "and") => 1,
+        // The words of a curve are the same everywhere, so they come before the names of the libraries.
+        Meaning::Word("thru" | "plus" | "minus" | "and") | Meaning::Curve(_) => 1,
         _ => 0,
     });
     // Nothing left to suggest for a word typed in full.
@@ -257,12 +260,13 @@ impl Completion {
                 }
             }
             Want::Choice(field, word) => {
-                let to = Given::Word(word);
+                let curve = (field.kind() == Kind::Curve).then(|| curve_word(word)).flatten();
+                let to = curve.unwrap_or(Given::Word(word));
                 let fits =
                     |cue: &Cue| Setting { field, to: to.clone() }.on(cue, show, scene.lengths).is_some();
                 // Only the words of a list of them depend on the cue, and some others.
                 let depends = match field.kind() {
-                    Kind::Words(_) | Kind::Follow | Kind::Count => true,
+                    Kind::Words(_) | Kind::Curve | Kind::Follow | Kind::Count => true,
                     Kind::Targets => word != "output",
                     _ => false,
                 };
@@ -332,6 +336,11 @@ impl Completion {
                 };
                 if let Some(meaning) = meaning {
                     names(field, show).into_iter().for_each(|name| self.name(name, meaning.clone(), begun));
+                }
+                if field.kind() == Kind::Curve {
+                    for curve in scene.curves {
+                        self.name(&curve.typed(scene.curves), Meaning::Curve(curve.library.clone()), begun);
+                    }
                 }
                 self.current(field, begun, show);
             }

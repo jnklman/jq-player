@@ -175,7 +175,7 @@ impl WaveformDialog {
             }),
             cx.observe(&timeline, |_, _, cx| cx.notify()),
             cx.subscribe(&timeline, |this, _, event: &TimelineEvent, cx| match event {
-                TimelineEvent::Commit(times) => this.commit(times.clone(), cx),
+                TimelineEvent::Commit(times) => this.commit((**times).clone(), cx),
                 TimelineEvent::Scrub(secs) => {
                     if this.preview(cx).is_some() {
                         this.play_from(*secs, cx);

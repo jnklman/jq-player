@@ -4,38 +4,64 @@
 //! pass only. Both take the voice's curve; a curve in dB keeps its floor where it is for the voice's level, so a fade
 //! sounds as one of the envelope from that level would. Nothing here allocates.
 
-use crate::ramp::{Curve, sane_floor};
+use crate::ramp::{Curve, Domain, Way, sane_floor};
 use crate::voice::{VoiceParams, sane_gain, sane_rate};
 
 /// The fade-in and end fade of a voice, in file frames.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edges {
     /// File frame the fade-in begins at, and its length (0: none).
     fade_in_at: f64,
     fade_in: f64,
     /// Length of the end fade before the end (0: none).
     end_fade: f64,
-    curve: Curve,
+    rise: Fade,
+    fall: Fade,
+}
+
+/// One of the fades: its way between silence and `top`, which counts as 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fade {
+    way: Way,
+    top: f32,
+}
+
+impl Fade {
+    #[inline]
+    fn at(&self, t: f32) -> f32 {
+        self.way.at(t) / self.top
+    }
 }
 
 impl Edges {
     /// The fades of `p`: its lengths in output frames, at its rate, become file frames.
     pub fn new(p: &VoiceParams) -> Self {
         let rate = f64::from(sane_rate(p.rate));
-        let curve = match p.fade_curve {
-            // The floor stays where it is for the level the voice starts at: the shape of a fade of the envelope
-            // from that level. A level at or below it fades evenly, as such a fade does.
-            Curve::Decibel { floor, shape } => {
-                let floor = sane_floor(floor) / sane_gain(p.gain).max(f32::MIN_POSITIVE);
-                if floor < 1.0 { Curve::Decibel { floor, shape } } else { Curve::Linear }
-            }
-            curve => curve,
+        // A floor and a fader stay where they are for the level the voice starts at: the shape of a fade of the
+        // envelope from that level. A level at or below the floor fades evenly, as such a fade does.
+        let gain = sane_gain(p.gain);
+        let fade = |curve: Curve, rising: bool| {
+            let (top, curve) = match curve.domain {
+                Domain::Amplitude => (1.0, curve),
+                Domain::Decibel { floor } | Domain::Fader { floor } if gain <= sane_floor(floor) => {
+                    (1.0, Curve::LINEAR)
+                }
+                // In dB the way from the level is that from full level with the floor moved.
+                Domain::Decibel { floor } => {
+                    let floor = sane_floor(floor) / gain;
+                    (1.0, Curve { domain: Domain::Decibel { floor }, ..curve })
+                }
+                Domain::Fader { .. } => (gain, curve),
+            };
+            let (from, to) = if rising { (0.0, top) } else { (top, 0.0) };
+            Fade { way: Way::new(from, to, curve), top }
         };
         Self {
             fade_in_at: p.fade_in_at as f64,
             fade_in: f64::from(p.fade_in_frames) * rate,
             end_fade: f64::from(p.end_fade_frames) * rate,
-            curve,
+            rise: fade(p.fade_in_curve, true),
+            fall: fade(p.end_fade_curve, false),
         }
     }
 
@@ -65,37 +91,15 @@ impl Edges {
         let mut level = 1.0;
         if fade_in && self.fade_in > 0.0 && at < self.fade_in_at + self.fade_in {
             let t = ((at - self.fade_in_at) / self.fade_in).max(0.0) as f32;
-            level = self.curve.rising(t);
+            level = self.rise.at(t);
         }
         if let Some((from, end)) = end
             && at > from
             && end > from
         {
             let t = ((at - from) / (end - from)).min(1.0) as f32;
-            level *= self.curve.falling(t);
+            level *= self.fall.at(t);
         }
         level
-    }
-}
-
-impl Curve {
-    /// A fade from silence to full level along this curve, at `t` (0…1) of its way, as [`crate::Ramp`] goes.
-    #[inline]
-    fn rising(self, t: f32) -> f32 {
-        match self {
-            Curve::Linear => t,
-            Curve::SCurve => crate::ramp::Shape::S.at(t, false),
-            Curve::Decibel { floor, shape } => floor * (-floor.ln() * shape.at(t, true)).exp(),
-        }
-    }
-
-    /// A fade from full level to silence along this curve, at `t` (0…1) of its way, as [`crate::Ramp`] goes.
-    #[inline]
-    fn falling(self, t: f32) -> f32 {
-        match self {
-            Curve::Linear => 1.0 - t,
-            Curve::SCurve => 1.0 - crate::ramp::Shape::S.at(t, false),
-            Curve::Decibel { floor, shape } => (floor.ln() * shape.at(t, false)).exp(),
-        }
     }
 }

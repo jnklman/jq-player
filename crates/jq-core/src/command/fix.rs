@@ -215,7 +215,7 @@ fn rewrite_at(head: &[&str], before: &str, word: &str, rest: &[&str], found: &mu
             found.push(line(&[&head, "set", name, &format!("by {sign}{}", step.join(" "))]));
         }
         found.push(line(&[&head, "set", name, &all]));
-        if matches!(field.kind(), Kind::Text | Kind::Name) && !all.is_empty() {
+        if matches!(field.kind(), Kind::Text | Kind::Name | Kind::Curve) && !all.is_empty() {
             found.push(line(&[&head, "set", name, &quoted(&all)]));
         }
     }
@@ -226,7 +226,7 @@ fn rewrite_at(head: &[&str], before: &str, word: &str, rest: &[&str], found: &mu
         }
         ("set", [property, value @ ..]) if !value.is_empty() => {
             let name = field(property);
-            if name.is_some_and(|field| matches!(field.kind(), Kind::Text | Kind::Name)) {
+            if name.is_some_and(|field| matches!(field.kind(), Kind::Text | Kind::Name | Kind::Curve)) {
                 found.push(line(&[&head, "set", property, &quoted(&value.join(" "))]));
             }
             if let Some(name) = name {

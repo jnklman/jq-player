@@ -463,7 +463,8 @@ pub(crate) mod tests {
             pitch: rate,
             fade_in: 0.0,
             end_fade: 0.0,
-            curve: jq_engine::Curve::Linear,
+            fade_in_curve: jq_engine::Curve::LINEAR,
+            end_fade_curve: jq_engine::Curve::LINEAR,
         }
     }
 

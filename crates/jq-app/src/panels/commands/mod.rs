@@ -109,8 +109,10 @@ fn with_scene<T>(store: &Store, f: impl FnOnce(&ShowModel, &RunState, &Scene) ->
     let runs = |id: CueId| runs(show, state, id);
     let active =
         || -> Vec<CueId> { show.view.show.roots().map(|cue: &Cue| cue.id).filter(|id| runs(*id)).collect() };
+    let curves = store.libraries().map(|libraries| libraries.curves()).unwrap_or_default();
     let scene = Scene {
         show: &show.view.show,
+        curves: &curves,
         playhead: state.playhead,
         selected: &selected,
         active: &active,

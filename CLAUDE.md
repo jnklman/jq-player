@@ -151,6 +151,12 @@
   page is the program's, not the show's. In jq-app, `board.rs` has the selection and commands, `panels/board/` the panel
   and `panels/inspector/board.rs` the fields of links, empty cells and pages.
 
+- **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
+  points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an
+  update; playing uses the values). `FadeShape::at` is the one definition of a shape, which the engine's tables
+  (`jq_engine::Curve`) and the UI are made from. The UI edits every curve with `crates/jq-app/src/curve/` (`curve_button`
+  opens the editor); a new fade with a curve uses it. Libraries hold curves beside presets (`Library.curves`).
+
 - **OSC in** (`incoming` in `crates/jq-core/src/osc.rs`): a new or changed address also goes into the README's table and
   `OSC_COMMANDS` (Settings › OSC, jq-app's `dialogs/settings/ports.rs`).
 

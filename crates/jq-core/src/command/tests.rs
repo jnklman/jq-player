@@ -1,6 +1,6 @@
 use jq_show::{
-    GoToCue, GroupCue, NetDevice, Output, PlaylistCue, PlaylistItem, SoundCue, StartStopAction, Stopwatch,
-    Targets, WaitCue,
+    CurveRef, FadeCurve, FadeDomain, FadeShape, GoToCue, GroupCue, NetDevice, Output, PlaylistCue,
+    PlaylistItem, SoundCue, StartStopAction, Stopwatch, Targets, WaitCue,
 };
 
 use super::*;
@@ -40,6 +40,7 @@ struct Now {
     edit: bool,
     undo: bool,
     clipboard: bool,
+    curves: Vec<LibraryCurve>,
 }
 
 impl Now {
@@ -57,6 +58,7 @@ impl Now {
             undo: self.undo,
             redo: false,
             clipboard: self.clipboard,
+            curves: &self.curves,
         })
     }
 
@@ -369,6 +371,8 @@ const VALUES: &[&str] = &[
     "fade-out 3",
     "end-fade on",
     "curve linear",
+    "fade-in-curve fader ease-out",
+    "fade-out-curve \"Slow burn\"",
     "loop 3",
     "loop-gap -0.5",
     "vamps 10 thru 20 + 1:00 thru 1:15",
@@ -383,6 +387,7 @@ const VALUES: &[&str] = &[
     "others-fade 2",
     "others-reduction -12",
     "others-scope output",
+    "others-curve db s-curve",
     "type pan",
     "targets cue 5 + 6",
     "action fade-to",
@@ -966,6 +971,56 @@ fn numbered<'a>(show: &'a Show, number: &str) -> &'a Cue {
     show.all().into_iter().find(|cue| cue.number == number).unwrap()
 }
 
+/// "Slow burn" in two libraries, "Snap" in one.
+fn library_curves() -> Vec<LibraryCurve> {
+    let curve = |library: &str, name: &str, domain, shape| LibraryCurve {
+        library: library.into(),
+        curve: FadeCurve {
+            preset: Some(CurveRef {
+                library: uuid::Uuid::from_u128(library.len() as u128),
+                preset: name.to_lowercase(),
+                name: name.into(),
+            }),
+            ..FadeCurve::new(domain, shape)
+        },
+    };
+    let drawn = FadeShape::Custom(FadeShape::SCurve.points(true));
+    vec![
+        curve("House", "Slow burn", FadeDomain::Fader, drawn),
+        curve("Mine", "Slow burn", FadeDomain::Decibel, FadeShape::EaseIn),
+        curve("Mine", "Snap", FadeDomain::Fader, FadeShape::EaseOut),
+    ]
+}
+
+#[test]
+fn curves_of_libraries_are_taken_by_name() {
+    let show = all_types();
+    let curves = library_curves();
+    let now = Now { curves: curves.clone(), ..with_scene() };
+    let set = |line: &str| {
+        let plan = now.check(&show, line)?;
+        let [change] = &plan.changes[..] else { panic!("{line}") };
+        Ok(change.to.clone().unwrap())
+    };
+    let given = |at: usize, domain: bool| {
+        let FadeCurve { domain: own, shape, preset } = curves[at].curve.clone();
+        Given::Curve { domain: domain.then_some(own), shape, preset }
+    };
+    assert_eq!(set("cue sound set fade-in-curve 'snap'"), Ok(given(2, true)));
+    assert_eq!(set("cue sound set curve 'mine/slow burn'"), Ok(given(1, true)), "for both");
+    assert_eq!(set("cue pan set curve 'House/Slow burn'"), Ok(given(0, false)), "only its shape");
+    let name = || "Slow burn".to_owned();
+    let several = Problem::SeveralCurves { name: name(), typed: "House/Slow burn".into() };
+    assert_eq!(set("cue sound set curve 'slow burn'"), Err(several));
+    assert_eq!(set("cue sound set curve 'slow'"), Err(Problem::NoCurve { name: "slow".into() }));
+    let next = |line: &str| now.next(&show, line);
+    let names = ["\"House/Slow burn\"", "\"Mine/Slow burn\"", "\"Snap\""];
+    let fade = ["fader", "db", "amplitude", "linear", "s-curve", "ease-in", "ease-out"];
+    assert_eq!(next("cue sound set fade-in-curve "), [&fade[..], &names].concat());
+    assert_eq!(next("cue pan set curve "), [&fade[3..], &names].concat());
+    assert_eq!(next("cue sound set curve db s"), ["s-curve", "slow-top", "slow-bottom"]);
+}
+
 /// Every property is read back as it was written.
 #[test]
 fn properties_are_set_and_read_back() {
@@ -983,7 +1038,12 @@ fn properties_are_set_and_read_back() {
     let two = cues(&show, &["sound", "list"]);
     let one = cues(&show, &["sound"]);
     let wait = cues(&show, &["wait"]);
+    use FadeShape as S;
     use Field as F;
+    const FADER: Option<FadeDomain> = Some(FadeDomain::Fader);
+    const DB: Option<FadeDomain> = Some(FadeDomain::Decibel);
+    const AMPLITUDE: Option<FadeDomain> = Some(FadeDomain::Amplitude);
+    let curve = |domain, shape| Given::Curve { domain, shape, preset: None };
     let lines = [
         ("scene", "set title 'Act 1'", F::Title, text("Act 1")),
         ("scene", "set title none", F::Title, word("none")),
@@ -1086,8 +1146,21 @@ fn properties_are_set_and_read_back() {
         ("sound", "set parts none", F::Parts, word("none")),
         ("sound", "set parts 2 thru 4", F::Parts, Given::Parts(vec![file(2.0, 4.0, 1)])),
         ("sound", "set end-fade on", F::EndFade, word("on")),
-        ("sound", "set curve db", F::Curve, word("db")),
-        ("pan", "set curve linear", F::Curve, word("linear")),
+        ("sound", "set curve db", F::Curve, curve(DB, S::Linear)),
+        ("sound", "set curve db", F::FadeOutCurve, curve(DB, S::Linear)),
+        ("sound", "set curve db-s", F::Curve, curve(DB, S::SCurve)),
+        ("sound", "set curve s", F::Curve, curve(AMPLITUDE, S::SCurve)),
+        ("sound", "set curve linear", F::Curve, curve(AMPLITUDE, S::Linear)),
+        ("sound", "set curve slow-top", F::Curve, curve(DB, S::SlowTop)),
+        ("sound", "set curve slow-top", F::FadeInCurve, curve(DB, S::EaseOut)),
+        ("sound", "set fade-in-curve fader ease-in", F::FadeInCurve, curve(FADER, S::EaseIn)),
+        ("sound", "set fade-in-curve fader ease-in", F::Curve, Given::Unset),
+        ("list", "set fade-out-curve ease-out", F::FadeOutCurve, curve(DB, S::EaseOut)),
+        ("group", "set fade-out-curve fader", F::FadeOutCurve, curve(FADER, S::Linear)),
+        ("sound", "set others-curve amplitude s-curve", F::OthersCurve, curve(AMPLITUDE, S::SCurve)),
+        ("fade", "set curve db slow-bottom", F::Curve, curve(DB, S::SlowBottom)),
+        ("pan", "set curve linear", F::Curve, curve(None, S::Linear)),
+        ("rate", "set curve ease-in", F::Curve, curve(None, S::EaseIn)),
         ("list", "set preserve-pitch off", F::PreservePitch, word("off")),
         ("list", "set normalized off", F::Normalized, word("off")),
         ("list", "set gap 1.5", F::Gap, number(1.5)),
@@ -1314,6 +1387,7 @@ fn properties_that_do_not_fit_are_refused() {
         ("cue osc set follow end", Field::Follow),
         ("cue group set follow end by -1", Field::Follow),
         ("cue pan set curve db", Field::Curve),
+        ("cue pan set curve slow-top", Field::Curve),
         ("cue fade set action pause", Field::Action),
         ("cue sound set end-point by 1", Field::EndPoint),
         ("cue fade set volume by 3", Field::Volume),
@@ -1451,8 +1525,8 @@ fn suggestions_fit_what_is_typed() {
     assert!(has("", "set") && has("", "stop-all") && !has("", "stop"));
     assert_eq!(next("got"), ["goto"]);
     assert_eq!(next("cue 1 set vol"), ["volume"]);
-    assert_eq!(next("cue 1 set fadeo"), ["fade-out"], "hyphens do not matter");
-    assert_eq!(next("cue 1 set fade-"), ["fade-in", "fade-out"]);
+    assert_eq!(next("cue 1 set fadeo"), ["fade-out", "fade-out-curve"], "hyphens do not matter");
+    assert_eq!(next("cue 1 set fade-"), ["fade-in", "fade-out", "fade-in-curve", "fade-out-curve"]);
     assert_eq!(next("cue 1 sto"), ["stop"]);
     assert!(next("go").is_empty() || next("go") == ["go", "goto"]);
     // The running cue, then those from the playhead on.
@@ -1532,6 +1606,7 @@ fn suggestions_are_understood() {
         undo: true,
         clipboard: true,
         playhead: Some(1),
+        curves: library_curves(),
     };
     let mut lines: Vec<String> = vec![String::new()];
     for (_, line) in LINES {

@@ -19,10 +19,11 @@ use gpui_kit::{
 };
 use jq_show::{Cue, Repeat};
 
-use super::edit::{CueEdit, Patch, Shared, patch};
+use super::edit::{CueEdit, Patch, Shared, patch, shared};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::options::{CountKind, count_kind, count_of};
+use crate::store::Store;
 use crate::theme::{StyleExt, alpha, color, radius, space, text};
 use crate::widgets::{
     Choice, NumberField, NumberSpec, SliderField, TextField, Tip, TipExt, Toggle, ToggleLook, icon, outline,
@@ -45,13 +46,13 @@ pub struct Setter(Rc<SetFn>, Rc<ReadFn>);
 /// What a [`Setter`] calls: the change, whether it is live, the app.
 type SetFn = dyn Fn(Patch, bool, &mut App);
 
-/// What a [`Setter`] reads the one edited cue with.
-type ReadFn = dyn Fn(&App) -> Option<Cue>;
+/// What a [`Setter`] reads the edited cues with: it hands them on as the fields show them, none once the body is gone.
+type ReadFn = dyn Fn(&App, &mut dyn FnMut(&[Cue]));
 
 impl Setter {
     pub fn new(
         set: impl Fn(Patch, bool, &mut App) + 'static,
-        read: impl Fn(&App) -> Option<Cue> + 'static,
+        read: impl Fn(&App, &mut dyn FnMut(&[Cue])) + 'static,
     ) -> Self {
         Self(Rc::new(set), Rc::new(read))
     }
@@ -77,7 +78,20 @@ impl Setter {
 
     /// The one edited cue as the fields show it (its draft); `None` with several cues or once the body is gone.
     pub fn current(&self, cx: &App) -> Option<Cue> {
-        (self.1)(cx)
+        let mut found = None;
+        (self.1)(cx, &mut |cues| {
+            if let [cue] = cues {
+                found = Some(cue.clone());
+            }
+        });
+        found
+    }
+
+    /// What `read` finds in the edited cues as the fields show them; `None` where they differ or are gone.
+    pub fn shared<T: PartialEq>(&self, read: impl Fn(&Cue) -> T, cx: &App) -> Option<T> {
+        let mut found = None;
+        (self.1)(cx, &mut |cues| found = shared(cues, &read).and_then(Shared::shown));
+        found
     }
 
     /// A control's change handler that writes the value it is given with `write`.
@@ -119,6 +133,7 @@ pub struct Rows {
     pub setter: Setter,
     pub reveal: Option<Reveal>,
     pub places: Places,
+    pub store: Entity<Store>,
 }
 
 impl Rows {
@@ -164,6 +179,20 @@ impl FieldRow {
     /// The name a notice reveals it by.
     pub fn field(mut self, field: &'static str) -> Self {
         self.field = Some(field);
+        self
+    }
+
+    /// `control` beside the row's last control, narrower where there is little room.
+    pub fn beside(mut self, control: impl IntoElement) -> Self {
+        let last = self.children.pop();
+        let both = div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(space(2.0))
+            .children(last.map(|last| div().flex_none().child(last)))
+            .child(control);
+        self.children.push(both.into_any_element());
         self
     }
 

@@ -840,9 +840,10 @@ impl Render for BoardBody {
             linked: false,
             locked: self.locked,
             // Its rows write through `write`, not into a cue.
-            setter: Setter::new(|_, _, _| {}, |_| None),
+            setter: Setter::new(|_, _, _| {}, |_, _| {}),
             reveal: None,
             places: Rc::new(RefCell::new(HashMap::new())),
+            store: self.store.clone(),
         };
         let found = match &subject {
             Subject::Link(id, link) => self.link_fields(*id, link, &write, window, cx),

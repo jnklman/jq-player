@@ -84,12 +84,13 @@ fn rescan(store: &Entity<Store>, cx: &mut App) {
     .detach();
 }
 
-/// A row's facts: author, revision, preset count and languages.
+/// A row's facts: author, revision, how many presets and curves, and languages.
 fn meta(library: &LibrarySummary) -> String {
     [
         (!library.author.is_empty()).then(|| t!("library.by", author = library.author.as_str())),
         Some(t!("library.revision", revision = library.revision)),
         Some(t!("library.preset_count", count = library.presets)),
+        (library.curves > 0).then(|| t!("library.curve_count", count = library.curves)),
         (!library.languages.is_empty()).then(|| library.languages.join(", ").to_uppercase()),
     ]
     .into_iter()

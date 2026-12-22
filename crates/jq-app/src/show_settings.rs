@@ -8,8 +8,11 @@ use gpui_kit::{
 };
 use jq_show::{LevelLimits, Numbering, OthersAction, OthersEffect, OthersScope, ShowPreset};
 
+use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
+use crate::curve::{others_way, set_others_curve};
 use crate::i18n::t;
 use crate::options::others_choices;
+use crate::store::Store;
 use crate::theme::{color, font as fonts, space};
 use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, tracked};
 
@@ -23,7 +26,7 @@ pub trait SettingsOwner: Sized + 'static {
 }
 
 /// What was changed, with its new value.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Others(OthersEffect),
     Numbering(Numbering),
@@ -104,11 +107,12 @@ impl Number {
 /// [`heading`], with `lock` (what keeps it from being changed) in the heading.
 pub struct SettingsFields {
     numbers: Vec<(Number, Entity<NumberField>)>,
+    store: Entity<Store>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsFields {
-    pub fn new<V: SettingsOwner>(window: &mut Window, cx: &mut Context<V>) -> Self {
+    pub fn new<V: SettingsOwner>(store: Entity<Store>, window: &mut Window, cx: &mut Context<V>) -> Self {
         let mut subscriptions = Vec::new();
         let numbers = Number::ALL
             .into_iter()
@@ -122,7 +126,7 @@ impl SettingsFields {
                 (which, field)
             })
             .collect();
-        Self { numbers, _subscriptions: subscriptions }
+        Self { numbers, store, _subscriptions: subscriptions }
     }
 
     /// Puts the numbers of `settings` into their fields; call it before drawing the sections.
@@ -151,7 +155,7 @@ impl SettingsFields {
         window: &Window,
         cx: &Context<V>,
     ) -> Div {
-        let others = settings.others;
+        let others = &settings.others;
         let scopes = vec![
             Choice::new(OthersScope::All, t!("options.others_scope.all")),
             Choice::new(OthersScope::Output, t!("options.others_scope.output")),
@@ -179,6 +183,29 @@ impl SettingsFields {
                     cx,
                 );
             });
+        let spec = CurveSpec {
+            way: others_way(others),
+            name: t!("curve.others").into(),
+            secs: Some(others.fade),
+            floor_db: settings.level_limits.min_db,
+            default: others.default_curve(),
+            compact: false,
+        };
+        let (writes, reads) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let hooks = CurveHooks::new(
+            move |curve, cx| {
+                edit_from(
+                    &writes,
+                    |mut settings| {
+                        set_others_curve(&mut settings.others, curve);
+                        Change::Others(settings.others)
+                    },
+                    cx,
+                );
+            },
+            move |cx| Some(reads.upgrade()?.read(cx).settings(cx)?.others.curve()),
+        );
+        let curve = curve_button("curve-show-others", spec, Some(others.curve()), locked, hooks, &self.store);
         section(2.5)
             .child(heading(t!("showmenu.cue_start"), lock, window))
             .child(field(t!("showmenu.other_cues"), effect))
@@ -192,6 +219,7 @@ impl SettingsFields {
                         .when(others.effect == OthersAction::Duck, |this| {
                             this.child(self.number(Number::Duck))
                         })
+                        .child(field(t!("curve.others"), div().flex().child(curve)).col_span(2))
                         .child(field(t!("showmenu.scope"), scope).col_span(2)),
                 )
             })
@@ -310,8 +338,8 @@ mod tests {
     fn a_number_changes_only_its_own_setting() {
         let settings = ShowPreset { normalize_on_import: true, ..ShowPreset::default() };
         for which in Number::ALL {
-            let mut changed = settings;
-            which.change(-12.0, settings).apply(&mut changed);
+            let mut changed = settings.clone();
+            which.change(-12.0, settings.clone()).apply(&mut changed);
             assert_eq!(which.value(&changed), -12.0);
             for other in Number::ALL.into_iter().filter(|other| *other != which) {
                 assert_eq!(other.value(&changed), other.value(&settings), "{which:?} changed {other:?}");
