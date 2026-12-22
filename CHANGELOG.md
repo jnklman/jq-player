@@ -12,6 +12,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+## 0.10.0 – 2026-12-22
+
 ### Added
 
 - Sound cues can play parts of their file in any order, repeated, with silence between them and each at its own level,
