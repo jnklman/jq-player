@@ -25,7 +25,7 @@ use grammar::{ALL, Act, FORMS, Form, Opt, Part, SYNTAX, SYNTAX_TOPIC, TOPICS, TY
 pub use parse::parse;
 use parse::{ModeSetting, PageName, Typed, tokens, walk};
 use pick::Pick;
-pub use setting::{Change, Field, Given, Kind, Leap, Setting, Verb, changed, now};
+pub use setting::{Change, Field, Given, Kind, Leap, Lengths, Setting, Verb, changed, now};
 
 use crate::keys::ControlAction;
 use crate::osc::{self, Incoming, Named, page_named};
@@ -260,6 +260,8 @@ pub struct Scene<'a> {
     pub active: &'a dyn Fn() -> Vec<CueId>,
     /// Whether a cue runs, or something inside it.
     pub runs: &'a dyn Fn(CueId) -> bool,
+    /// The length of a sound cue's file, where it is known.
+    pub lengths: Lengths<'a>,
     /// Edit mode.
     pub edit: bool,
     /// There is an edit to undo.
@@ -887,7 +889,7 @@ pub fn present(line: &str, scene: &Scene) -> Option<Present> {
         // As what stands before it in the line leaves it.
         let before = setting::settle(&typed.settings, &present.cues, scene).unwrap_or_default();
         let settings: Vec<Setting> = before.into_iter().map(|change| change.setting).collect();
-        let after = changed(&settings, &present.cues, show);
+        let after = changed(&settings, &present.cues, show, scene.lengths);
         let cue = |id: &CueId| after.iter().find(|cue| cue.id == *id).or_else(|| show.cue(*id));
         present.cues.retain(|id| cue(id).is_some_and(|cue| now(field, cue, show).is_some()));
         present.now = setting::shared(present.cues.iter().map(|id| now(field, cue(id)?, show)));

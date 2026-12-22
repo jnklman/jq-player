@@ -162,7 +162,8 @@ pub fn complete(line: &str, scene: &Scene) -> Completion {
             }
             // As what stands before in the line leaves them.
             let after = |cue: &Cue| {
-                let set = |cue: Cue, setting: &Setting| setting.on(&cue, scene.show).unwrap_or(cue);
+                let set =
+                    |cue: Cue, setting: &Setting| setting.on(&cue, scene.show, scene.lengths).unwrap_or(cue);
                 typed.settings.iter().fold(cue.clone(), set)
             };
             of_line = kinds.iter().map(after).collect();
@@ -257,7 +258,8 @@ impl Completion {
             }
             Want::Choice(field, word) => {
                 let to = Given::Word(word);
-                let fits = |cue: &Cue| Setting { field, to: to.clone() }.on(cue, show).is_some();
+                let fits =
+                    |cue: &Cue| Setting { field, to: to.clone() }.on(cue, show, scene.lengths).is_some();
                 // Only the words of a list of them depend on the cue, and some others.
                 let depends = match field.kind() {
                     Kind::Words(_) | Kind::Follow | Kind::Count => true,

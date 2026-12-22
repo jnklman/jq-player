@@ -188,8 +188,9 @@ cues.
     `preserve-pitch`, `normalized`, `output "Main"`, `start-point`, `end-point`, `fade-in`, `fade-out`, `end-fade`, `curve`,
     `loop 3|forever|off`, `loop-gap`, `vamps 10 thru 20 + 1:00 thru 1:15`, `marks 4 + 8.5`,
     `parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` (sound cues; replaces the parts, without their levels and fades;
-    `none` plays the file as it is), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`, `others`,
-    `others-fade`, `others-reduction`, `others-scope`
+    marks, vamps, start and end move with their material as in the waveform; `none` plays the file as it is, from
+    where the cue began to where it ended), `gap`, `shuffle`, `second-trigger`, `release-trigger`, `keep-loaded`,
+    `others`, `others-fade`, `others-reduction`, `others-scope`
   - control cues: `type`, `targets previous|all|output "Main"|cue 5 + 6`, `action` (volume:
     `fade-out|fade-to|fade-by`; pan and rate: `set|step`, then `by` gives the step: `pan by -10`), `duration`, `jump to 1:30`,
     `crossfade`, `exit`, `exit-level`, `exit-stop`, `stopwatch "Act 1"`

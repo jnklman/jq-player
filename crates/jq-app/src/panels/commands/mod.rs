@@ -115,6 +115,7 @@ fn with_scene<T>(store: &Store, f: impl FnOnce(&ShowModel, &RunState, &Scene) ->
         selected: &selected,
         active: &active,
         runs: &runs,
+        lengths: &|id| show.view.cue_info.get(&id).and_then(|info| info.file_duration),
         edit: show.mode() == Mode::Edit,
         undo: show.view.can_undo,
         redo: show.view.can_redo,

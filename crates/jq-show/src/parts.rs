@@ -7,9 +7,12 @@
 //!
 //! Here are the model ([`Part`]), the mapping between cue and file time,
 //! the resolution of the joins for playback ([`SoundCue::resolve`]) and the
-//! edits the editor makes ([`SoundCue::split_part_at`] and the others),
-//! each of which carries marks and vamps along with their material and
-//! returns a [`Remap`] of the cue's old positions to its new ones.
+//! edits the editor makes ([`SoundCue::split_part_at`] and the others) and
+//! the command line's ([`SoundCue::set_parts`]), each of which carries marks
+//! and vamps along with their material and returns a [`Remap`] of the cue's
+//! old positions to its new ones. They all do that the same way: an edit
+//! that knows where each new pass came from says so, a whole new list is
+//! matched to the old one through the file.
 
 use serde::{Deserialize, Serialize};
 
@@ -383,8 +386,9 @@ fn locate(spans: &[Span], t: f64, right: bool) -> Option<(usize, f64)> {
         .map(|i| (i, (t - spans[i].at).clamp(0.0, spans[i].len)))
 }
 
-/// Where a pass of an edited cue came from: pass `pass` of the cue before
-/// the edit, from `offset` seconds into it; a copy unless `primary`.
+/// Where a pass of an edited cue came from, as an edit that knows it says:
+/// pass `pass` of the cue before the edit, from `offset` seconds into it; a
+/// copy unless `primary`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Origin {
     pass: usize,
@@ -392,11 +396,23 @@ struct Origin {
     primary: bool,
 }
 
-/// One edit: the passes before it and after it, each new one with where it came from.
+/// A stretch of the material before an edit and where it is after it: `len`
+/// seconds from `offset` into old pass `pass` now play from cue time `at`; a
+/// copy unless `primary` (each stretch has at most one original).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Link {
+    pass: usize,
+    offset: f64,
+    at: f64,
+    len: f64,
+    primary: bool,
+}
+
+/// One edit: the passes before it and where their material is after it.
 #[derive(Clone, Debug, PartialEq)]
 struct Step {
     old: Vec<Span>,
-    new: Vec<(Span, Option<Origin>)>,
+    links: Vec<Link>,
 }
 
 /// A piece of the material in an old range and where it is now.
@@ -406,6 +422,69 @@ struct Piece {
     old_to: f64,
     new_from: f64,
     new_to: f64,
+}
+
+/// The passes of a cue with `parts`, or its file as one pass without any.
+fn timeline(parts: &[Part], file_secs: f64) -> Vec<Span> {
+    if parts.is_empty() {
+        vec![Span { part: 0, pass: 0, at: 0.0, len: file_secs, from: Some(0.0) }]
+    } else {
+        spans(parts, file_secs)
+    }
+}
+
+/// The links of passes `new` whose origins are known (one per pass, `None`
+/// for new material).
+fn given_links(new: &[Span], origins: &[Option<Origin>]) -> Vec<Link> {
+    new.iter()
+        .zip(origins)
+        .filter_map(|(span, origin)| {
+            let o = (*origin)?;
+            Some(Link { pass: o.pass, offset: o.offset, at: span.at, len: span.len, primary: o.primary })
+        })
+        .collect()
+}
+
+/// The links from passes `old` to passes `new` through the file: each place
+/// of the file that plays in both goes to every place it plays at now. Its
+/// first, second, … time before is the original of its first, second, …
+/// time now (those left over: of the first).
+fn file_links(old: &[Span], new: &[Span]) -> Vec<Link> {
+    let range = |span: &Span| span.from.map(|from| (from, from + span.len)).filter(|(a, b)| b > &(a + EPS));
+    let mut cuts: Vec<f64> = old.iter().chain(new).filter_map(range).flat_map(|(a, b)| [a, b]).collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < EPS);
+    let mut links: Vec<Link> = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let covering = |spans: &[Span]| -> Vec<(usize, f64, f64)> {
+            (spans.iter().enumerate())
+                .filter_map(|(i, span)| {
+                    let (from, to) = range(span)?;
+                    (from <= a + EPS && b <= to + EPS).then_some((i, from, span.at))
+                })
+                .collect()
+        };
+        let (was, is) = (covering(old), covering(new));
+        for (k, &(pass, of, _)) in was.iter().enumerate() {
+            for (j, &(_, nf, at)) in is.iter().enumerate() {
+                let primary = if k < is.len() { j == k } else { j == 0 };
+                let link = Link { pass, offset: a - of, at: at + (a - nf), len: b - a, primary };
+                // One with the link before it where the material goes on.
+                let joined = links.iter_mut().rev().find(|l| {
+                    l.pass == pass
+                        && l.primary == primary
+                        && (l.offset + l.len - link.offset).abs() < EPS
+                        && (l.at + l.len - link.at).abs() < EPS
+                });
+                match joined {
+                    Some(l) => l.len += link.len,
+                    None => links.push(link),
+                }
+            }
+        }
+    }
+    links
 }
 
 impl Step {
@@ -418,18 +497,15 @@ impl Step {
         else {
             return Vec::new();
         };
-        // Inside a new pass, or else at its other edge (the end of what is left of a pass).
+        // Inside a link, or else at its other edge (the end of what is left of a pass).
         // (a copy, the new time)
         let mut inside: Vec<(bool, f64)> = Vec::new();
         let mut edge: Vec<(bool, f64)> = Vec::new();
-        for (span, origin) in &self.new {
-            let Some(origin) = origin.filter(|origin| origin.pass == p && (copies || origin.primary)) else {
-                continue;
-            };
-            let (lo, hi) = (origin.offset, origin.offset + span.len);
+        for link in self.links.iter().filter(|link| link.pass == p && (copies || link.primary)) {
+            let (lo, hi) = (link.offset, link.offset + link.len);
             if lo - EPS <= o && o <= hi + EPS {
                 let side = if right { o < hi - EPS } else { o > lo + EPS };
-                let found = (!origin.primary, span.at + (o - origin.offset));
+                let found = (!link.primary, link.at + (o - link.offset));
                 if side { inside.push(found) } else { edge.push(found) }
             }
         }
@@ -438,42 +514,53 @@ impl Step {
         found.into_iter().map(|(_, t)| t).collect()
     }
 
-    /// The material of old range `from`–`to` that is still there, as the originals, by old time.
-    fn pieces(&self, from: f64, to: f64) -> Vec<Piece> {
+    /// The material of old range `from`–`to` that is still there (the
+    /// originals, or with `copies` all of it), by old time.
+    fn pieces(&self, from: f64, to: f64, copies: bool) -> Vec<Piece> {
         let mut pieces = Vec::new();
-        for (p, old) in self.old.iter().enumerate() {
+        for link in self.links.iter().filter(|link| copies || link.primary) {
+            let Some(old) = self.old.get(link.pass) else { continue };
             let (o1, o2) = (from.max(old.at) - old.at, to.min(old.end()) - old.at);
-            if o2 <= o1 + EPS {
-                continue;
-            }
-            for (span, origin) in &self.new {
-                let Some(origin) = origin.filter(|origin| origin.pass == p && origin.primary) else {
-                    continue;
-                };
-                let (lo, hi) = (o1.max(origin.offset), o2.min(origin.offset + span.len));
-                if hi > lo + EPS {
-                    pieces.push(Piece {
-                        old_from: old.at + lo,
-                        old_to: old.at + hi,
-                        new_from: span.at + lo - origin.offset,
-                        new_to: span.at + hi - origin.offset,
-                    });
-                }
+            let (lo, hi) = (o1.max(link.offset), o2.min(link.offset + link.len));
+            if hi > lo + EPS {
+                pieces.push(Piece {
+                    old_from: old.at + lo,
+                    old_to: old.at + hi,
+                    new_from: link.at + lo - link.offset,
+                    new_to: link.at + hi - link.offset,
+                });
             }
         }
         pieces.sort_by(|a, b| a.old_from.total_cmp(&b.old_from));
         pieces
     }
 
-    /// The vamp now: from where its start is, as far as its material stays
-    /// together; gone with its start.
+    /// The vamp now: where all its material plays together, the original
+    /// first, then the first copy; else from where its start is, as far as
+    /// its material stays together; gone with its start.
     fn vamp(&self, v: Vamp) -> Option<Vamp> {
         if v.end <= v.start {
             let start = *self.images(v.start, true, false).first()?;
             let end = *self.images(v.end, false, false).first()?;
             return Some(Vamp { start, end });
         }
-        let pieces = self.pieces(v.start, v.end);
+        let len = v.end - v.start;
+        let all = self.pieces(v.start, v.end, true);
+        let whole = |start: f64| {
+            let shift = start - v.start;
+            let mut covered = v.start;
+            for piece in all.iter().filter(|p| (p.new_from - p.old_from - shift).abs() < EPS) {
+                if piece.old_from > covered + EPS {
+                    break;
+                }
+                covered = covered.max(piece.old_to);
+            }
+            covered >= v.end - EPS
+        };
+        if let Some(start) = self.images(v.start, true, true).into_iter().find(|&start| whole(start)) {
+            return Some(Vamp { start, end: start + len });
+        }
+        let pieces = self.pieces(v.start, v.end, false);
         let first = pieces.first().filter(|first| (first.old_from - v.start).abs() < EPS)?;
         let mut end = first.new_to;
         let mut old_end = first.old_to;
@@ -491,7 +578,7 @@ impl Step {
     fn start(&self, t: f64) -> Option<f64> {
         self.images(t, true, false).first().copied().or_else(|| {
             let total = self.old.last().map_or(t, Span::end);
-            self.pieces(t, total).first().map(|piece| piece.new_from)
+            self.pieces(t, total, false).first().map(|piece| piece.new_from)
         })
     }
 
@@ -499,7 +586,10 @@ impl Step {
     /// material before it that is left ends.
     fn end(&self, t: f64) -> Option<f64> {
         self.images(t, false, false).first().copied().or_else(|| {
-            self.pieces(0.0, t).iter().max_by(|a, b| a.old_to.total_cmp(&b.old_to)).map(|piece| piece.new_to)
+            self.pieces(0.0, t, false)
+                .iter()
+                .max_by(|a, b| a.old_to.total_cmp(&b.old_to))
+                .map(|piece| piece.new_to)
         })
     }
 }
@@ -551,8 +641,9 @@ impl Remap {
 
 impl SoundCue {
     /// Moves marks, vamps, start and end with their material: marks are
-    /// copied with it, vamps not; a vamp keeps what stays together of its
-    /// material from its start.
+    /// copied with it, vamps not; a vamp goes where all its material plays
+    /// together (the original, else the first copy), or else keeps what
+    /// stays together of its material from its start.
     fn carry(&mut self, remap: &Remap) {
         let mut marks: Vec<f64> = self.marks.iter().flat_map(|&mark| remap.copies(mark)).collect();
         marks.sort_by(f64::total_cmp);
@@ -575,16 +666,50 @@ impl SoundCue {
     /// positions along.
     fn rebuild(&mut self, file_secs: f64, old: Vec<Span>, new: Vec<(Part, Vec<Option<Origin>>)>) -> Remap {
         let (parts, origins): (Vec<Part>, Vec<Vec<Option<Origin>>>) = new.into_iter().unzip();
+        let passes = spans(&parts, file_secs);
+        let origins: Vec<Option<Origin>> =
+            passes.iter().map(|span| origins[span.part].get(span.pass as usize).copied().flatten()).collect();
+        let links = given_links(&passes, &origins);
+        self.relink(old, parts, links)
+    }
+
+    /// Puts `parts` in place of the parts, the material of passes `old` now
+    /// where `links` say, and moves the positions along: the one way every
+    /// change of the parts moves them.
+    fn relink(&mut self, old: Vec<Span>, parts: Vec<Part>, links: Vec<Link>) -> Remap {
         self.parts = parts;
-        let new = spans(&self.parts, file_secs)
-            .into_iter()
-            .map(|span| {
-                let origin = origins[span.part].get(span.pass as usize).copied().flatten();
-                (span, origin)
-            })
-            .collect();
-        let remap = Remap { steps: vec![Step { old, new }] };
+        let remap = Remap { steps: vec![Step { old, links }] };
         self.carry(&remap);
+        remap
+    }
+
+    /// Puts `parts` in place of the parts (none: the file plays as it is)
+    /// and moves marks, vamps, start and end with their material through the
+    /// file: a mark goes to every place its stretch of the file plays at
+    /// now; a vamp to the first place where all of it plays together, or
+    /// else what stays together of its material from its start.
+    ///
+    /// Without parts before, start and end are taken in, as by the first
+    /// cut: the parts play in full. Without parts after, start and end
+    /// become the places in the file where the cue started and ended, so a
+    /// cue of one part plays as before; an end at the file's end (or not
+    /// after the start) is none.
+    pub fn set_parts(&mut self, parts: Vec<Part>, file_secs: f64) -> Remap {
+        if parts.is_empty() && !self.has_parts() {
+            return Remap::identity();
+        }
+        let (had, start, end) = (self.has_parts(), self.start, self.end);
+        let old = timeline(&self.parts, file_secs);
+        let links = file_links(&old, &timeline(&parts, file_secs));
+        let length = self.cue_length(file_secs);
+        let remap = self.relink(old, parts, links);
+        if !had {
+            (self.start, self.end) = (0.0, None);
+        } else if !self.has_parts() {
+            self.start = remap.start(start.max(0.0)).unwrap_or(0.0);
+            let end = remap.end(end.map_or(length, |end| end.min(length)));
+            self.end = end.filter(|&end| end > self.start + EPS && end < file_secs - EPS);
+        }
         remap
     }
 
@@ -613,12 +738,7 @@ impl SoundCue {
             return Remap::identity();
         }
         let start = self.start.max(0.0);
-        let old = vec![Span { part: 0, pass: 0, at: 0.0, len: file_secs, from: Some(0.0) }];
-        let origin = Origin { pass: 0, offset: start, primary: true };
-        let remap =
-            self.rebuild(file_secs, old, vec![(Part::file(start, end.max(start)), vec![Some(origin)])]);
-        (self.start, self.end) = (0.0, None);
-        remap
+        self.set_parts(vec![Part::file(start, end.max(start))], file_secs)
     }
 
     /// Splits the part (or the pass of a repeated one) at cue time `t` in

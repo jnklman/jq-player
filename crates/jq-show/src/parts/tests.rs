@@ -471,6 +471,135 @@ fn remaps_compose() {
 }
 
 #[test]
+fn set_parts_on_a_cue_without_takes_start_and_end_in() {
+    let mut s = SoundCue { start: 10.0, end: Some(30.0), ..SoundCue::new("a.wav") };
+    s.marks = vec![5.0, 12.0, 40.0, 65.0];
+    s.vamps = vec![Vamp { start: 13.0, end: 15.0 }, Vamp { start: 80.0, end: 82.0 }];
+    let remap =
+        s.set_parts(vec![Part::file(10.0, 20.0).times(2), Part::silence(2.0), Part::file(60.0, 70.0)], FILE);
+    assert_eq!((s.start, s.end), (0.0, None), "the parts play in full");
+    assert_times(&s.marks, &[2.0, 12.0, 27.0]);
+    assert_eq!(s.vamps, [Vamp { start: 3.0, end: 5.0 }], "only at its first place");
+    assert_eq!(remap.place(12.0), Some(2.0));
+    assert_times(&remap.copies(12.0), &[2.0, 12.0]);
+    // As the first cut does it.
+    let mut cut = SoundCue { start: 10.0, end: Some(30.0), ..SoundCue::new("a.wav") };
+    let mut set = cut.clone();
+    (cut.marks, cut.vamps) = (s.marks.clone(), s.vamps.clone());
+    (set.marks, set.vamps) = (s.marks.clone(), s.vamps.clone());
+    cut.first_cut(FILE);
+    set.set_parts(vec![Part::file(10.0, 30.0)], FILE);
+    assert_eq!(cut, set);
+}
+
+#[test]
+fn set_parts_moves_positions_as_the_editor_does() {
+    let mut edited = three();
+    edited.marks = vec![5.0, 25.0];
+    edited.vamps = vec![Vamp { start: 20.0, end: 30.0 }];
+    (edited.start, edited.end) = (2.0, Some(28.0));
+    let mut set = edited.clone();
+    edited.remove_part(1, FILE);
+    edited.move_part(1, 0, FILE);
+    set.set_parts(vec![Part::file(40.0, 50.0), Part::file(0.0, 10.0)], FILE);
+    assert_eq!(set, edited);
+    assert_eq!((set.start, set.end), (12.0, Some(8.0)));
+    assert_times(&set.marks, &[5.0, 15.0]);
+    assert_eq!(set.vamps, [Vamp { start: 0.0, end: 10.0 }]);
+    // Material that went: where what is left begins and ends.
+    let mut s = three();
+    (s.start, s.end) = (15.0, Some(25.0));
+    s.set_parts(vec![Part::file(0.0, 10.0), Part::file(40.0, 50.0)], FILE);
+    assert_eq!((s.start, s.end), (10.0, Some(15.0)));
+    // And the same parts again: nothing moves.
+    let before = set.clone();
+    let remap = set.set_parts(set.parts.clone(), FILE);
+    assert_eq!(set, before);
+    assert_eq!((remap.place(15.0), remap.place(3.0)), (Some(15.0), Some(3.0)));
+}
+
+#[test]
+fn set_parts_takes_marks_to_every_place_of_their_material() {
+    let mut s = cue(vec![Part::file(10.0, 20.0), Part::file(40.0, 50.0)]);
+    s.marks = vec![5.0, 15.0];
+    s.set_parts(vec![Part::file(10.0, 20.0).times(2), Part::file(15.0, 50.0)], FILE);
+    assert_times(&s.marks, &[5.0, 15.0, 20.0, 50.0]);
+    // A repeat played once: its passes' marks all come to the one.
+    let mut s = cue(vec![Part::file(10.0, 20.0).times(2)]);
+    s.marks = vec![3.0, 17.0];
+    let remap = s.set_parts(vec![Part::file(10.0, 20.0)], FILE);
+    assert_times(&s.marks, &[3.0, 7.0]);
+    assert_eq!((remap.place(3.0), remap.place(13.0)), (Some(3.0), Some(3.0)));
+}
+
+#[test]
+fn set_parts_puts_a_vamp_where_it_plays_whole() {
+    let vamped = || SoundCue { vamps: vec![Vamp { start: 12.0, end: 16.0 }], ..SoundCue::new("a.wav") };
+    // Over a continuous join it stays together.
+    let mut s = vamped();
+    s.set_parts(vec![Part::file(10.0, 14.0), Part::file(14.0, 30.0)], FILE);
+    assert_eq!(s.vamps, [Vamp { start: 2.0, end: 6.0 }]);
+    // Played whole only later: there.
+    let mut s = vamped();
+    s.set_parts(vec![Part::file(10.0, 14.0), Part::file(50.0, 60.0), Part::file(10.0, 30.0)], FILE);
+    assert_eq!(s.vamps, [Vamp { start: 16.0, end: 20.0 }]);
+    // Nowhere whole: what stays together from its start.
+    let mut s = vamped();
+    s.set_parts(vec![Part::file(10.0, 14.0), Part::file(50.0, 60.0), Part::file(14.0, 30.0)], FILE);
+    assert_eq!(s.vamps, [Vamp { start: 2.0, end: 4.0 }]);
+    // Its start not played: gone.
+    let mut s = vamped();
+    s.set_parts(vec![Part::file(14.0, 30.0)], FILE);
+    assert!(s.vamps.is_empty());
+}
+
+#[test]
+fn set_parts_none_plays_the_file_from_where_the_cue_began() {
+    let mut s = cue(vec![Part::file(10.0, 20.0), Part::file(40.0, 50.0)]);
+    (s.start, s.end) = (2.0, Some(15.0));
+    s.marks = vec![5.0, 12.0];
+    s.vamps = vec![Vamp { start: 11.0, end: 13.0 }];
+    let remap = s.set_parts(Vec::new(), FILE);
+    assert!(s.parts.is_empty());
+    assert_eq!((s.start, s.end), (12.0, Some(45.0)));
+    assert_times(&s.marks, &[15.0, 42.0]);
+    assert_eq!(s.vamps, [Vamp { start: 41.0, end: 43.0 }]);
+    assert_eq!(remap.place(12.0), Some(42.0));
+    // One part: the cue plays as before.
+    let mut s = SoundCue { start: 10.0, end: Some(30.0), ..SoundCue::new("a.wav") };
+    let before = s.clone();
+    s.first_cut(FILE);
+    s.set_parts(Vec::new(), FILE);
+    assert_eq!(s, before);
+    // An end at the file's end, or before the start: none.
+    let mut s = cue(vec![Part::file(10.0, 100.0)]);
+    s.set_parts(Vec::new(), FILE);
+    assert_eq!((s.start, s.end), (10.0, None));
+    let mut s = cue(vec![Part::file(40.0, 50.0), Part::file(10.0, 20.0)]);
+    s.set_parts(Vec::new(), FILE);
+    assert_eq!((s.start, s.end), (40.0, None));
+    // Nothing to nothing.
+    assert_eq!(SoundCue::new("a.wav").set_parts(Vec::new(), FILE), Remap::identity());
+}
+
+#[test]
+fn what_an_edit_knows_comes_before_the_file() {
+    // Two copies of a stretch, a vamp in the first: moving that one takes the vamp along…
+    let mut moved = cue(vec![Part::file(20.0, 30.0), Part::file(20.0, 30.0), Part::file(40.0, 50.0)]);
+    moved.vamps = vec![Vamp { start: 2.0, end: 4.0 }];
+    moved.marks = vec![5.0];
+    let mut set = moved.clone();
+    moved.move_part(0, 1, FILE);
+    assert_eq!(moved.vamps, [Vamp { start: 12.0, end: 14.0 }]);
+    assert_times(&moved.marks, &[15.0]);
+    // …while the same parts set as a list keep it at the first place of its material.
+    set.set_parts(moved.parts.clone(), FILE);
+    assert_eq!(set.parts, moved.parts);
+    assert_eq!(set.vamps, [Vamp { start: 2.0, end: 4.0 }]);
+    assert_times(&set.marks, &[5.0, 15.0]);
+}
+
+#[test]
 fn position_cues_into_a_cue_and_those_that_moved() {
     let mut show = Show::default();
     let mut sound = three();

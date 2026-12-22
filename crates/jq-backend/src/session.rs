@@ -2368,6 +2368,7 @@ impl Session {
             selected,
             active: &|| runner.running_roots(),
             runs: &|cue| runner.runs(cue),
+            lengths: &|cue| self.file_length(runner.show(), cue),
             edit: !self.settings.show_mode,
             undo: self.editor.can_undo(),
             redo: self.editor.can_redo(),
@@ -2477,12 +2478,18 @@ impl Session {
         }
     }
 
+    /// The length of the file of sound cue `id` of `show`, seconds, where it is known.
+    fn file_length(&self, show: &Show, id: CueId) -> Option<f64> {
+        let Some(CueKind::Sound(sound)) = show.cue(id).map(|cue| &cue.kind) else { return None };
+        self.media.get(&sound.file)?.duration
+    }
+
     /// The edit that makes `settings` on `cues`, with only those it changes. Flags have one of their own, which show mode
     /// allows.
     fn set_op(&self, settings: &[command::Setting], cues: &[CueId], notices: &mut Vec<Notice>) -> EditOp {
         let show = self.editor.show();
         let on = command::Setting { field: Field::Normalized, to: command::Given::Word("on") };
-        let mut changed = command::changed(settings, cues, show);
+        let mut changed = command::changed(settings, cues, show, &|cue| self.file_length(show, cue));
         if settings.contains(&on) {
             // The offsets come from what was measured of the files.
             let mut after = show.clone();

@@ -28,6 +28,9 @@ fn show() -> Show {
     }
 }
 
+/// How long the file of every sound cue is.
+const FILE_SECS: f64 = 100.0;
+
 /// What the tests change of a [`Scene`]: the cues by their place in the list.
 #[derive(Clone, Default)]
 struct Now {
@@ -49,6 +52,7 @@ impl Now {
             selected: &selected,
             active: &|| running.clone(),
             runs: &|id| running.contains(&id),
+            lengths: &|_| Some(FILE_SECS),
             edit: self.edit,
             undo: self.undo,
             redo: false,
@@ -424,7 +428,9 @@ fn the_tables_are_consistent() {
     for field in Field::all() {
         let Kind::Words(words) = field.kind() else { continue };
         for word in words {
-            let is = |cue: &&Cue| Setting { field, to: Given::Word(word) }.on(cue, &show).is_some();
+            let is = |cue: &&Cue| {
+                Setting { field, to: Given::Word(word) }.on(cue, &show, &|_| Some(FILE_SECS)).is_some()
+            };
             let mut kinds = show.all().into_iter().cloned().collect::<Vec<_>>();
             let exits = jq_show::SecondTrigger::ExitLoop { exit: jq_show::ExitLoop::default() };
             kinds[1].second_trigger = exits;
@@ -943,7 +949,7 @@ fn done(show: &mut Show, line: &str) -> Result<Plan, Problem> {
     let plan = with_scene().check(show, line)?;
     assert!(plan.edits && plan.incoming.is_empty(), "{line}");
     let cues = match &plan.edit {
-        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show),
+        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show, &|_| Some(FILE_SECS)),
         Some(Edit::Items(cue)) => vec![(**cue).clone()],
         other => panic!("{line}: {other:?}"),
     };
@@ -1152,7 +1158,7 @@ fn properties_are_set_and_read_back() {
     for field in Field::all() {
         for cue in show.all() {
             let Some(to) = now(field, cue, &show) else { continue };
-            if let Some(after) = (Setting { field, to }).on(cue, &show) {
+            if let Some(after) = (Setting { field, to }).on(cue, &show, &|_| Some(FILE_SECS)) {
                 assert!(after == *cue || field == F::Others, "{field:?} of {}", cue.number);
             }
         }
@@ -1191,20 +1197,41 @@ fn parts_are_typed_as_ranges_and_silences() {
     done(&mut show, &format!("cue sound set parts {line}")).unwrap();
     assert_eq!(sound(&show).parts[1], Part::file(24.0, 40.0).times(2), "plain again");
 
-    // Start, end, vamps and marks count in the cue's time: set by command, they are kept as typed, also past the
-    // file's place of that time, and setting the parts leaves them where they are.
-    done(&mut show, "cue sound set start-point 20 and end-point 45 and vamps 30 thru 34 and marks 18 + 47")
-        .unwrap();
-    done(&mut show, "cue sound set parts 0 thru 16 + 24 thru 40 x2").unwrap();
-    let s = sound(&show);
-    assert_eq!((s.start, s.end, s.marks.clone()), (20.0, Some(45.0), vec![18.0, 47.0]));
-    assert_eq!((s.vamps[0].start, s.vamps[0].end), (30.0, 34.0));
-    // Cue time 20 is 4 s into the first pass of 24–40 in the file; 45 is in its second pass.
-    assert_eq!((s.file_time(20.0, 100.0), s.file_time(45.0, 100.0)), (Some(28.0), Some(37.0)));
-    done(&mut show, "cue sound set start-point by 2").unwrap();
-    assert_eq!(sound(&show).start, 22.0);
+    // Start, end, vamps and marks move with their material, as the waveform's edits move them.
     done(&mut show, "cue sound set parts none").unwrap();
-    assert!(sound(&show).parts.is_empty());
+    done(
+        &mut show,
+        "cue sound set start-point 20 and end-point 45 and vamps 30 thru 34 and marks 18 + 25 + 47",
+    )
+    .unwrap();
+    let mut editor = sound(&show);
+    editor.first_cut(FILE_SECS);
+    editor.trim_part(0, 24.0, 40.0, FILE_SECS);
+    editor.set_part_times(0, 2, FILE_SECS);
+    editor.insert_part(32.0, 0.0, 16.0, FILE_SECS);
+    done(&mut show, "cue sound set parts 24 thru 40 x2 + 0 thru 16").unwrap();
+    let s = sound(&show);
+    assert_eq!(s, editor);
+    assert_eq!(
+        (s.start, s.end, s.marks.clone()),
+        (0.0, None, vec![1.0, 17.0]),
+        "taken in, as by the first cut"
+    );
+    assert_eq!((s.vamps[0].start, s.vamps[0].end), (6.0, 10.0));
+    // Played once: the marks of both passes come to the one.
+    editor.set_part_times(0, 1, FILE_SECS);
+    done(&mut show, "cue sound set parts 24 thru 40 + 0 thru 16").unwrap();
+    assert_eq!(sound(&show), editor);
+    assert_eq!(sound(&show).marks, [1.0]);
+    // Without parts: the file from where the cue began to where it ended.
+    done(&mut show, "cue sound set parts 24 thru 40 + 50 thru 60 and start-point 2 and end-point 20")
+        .unwrap();
+    assert_eq!((sound(&show).start, sound(&show).end), (2.0, Some(20.0)));
+    done(&mut show, "cue sound set parts none").unwrap();
+    let s = sound(&show);
+    assert!(s.parts.is_empty());
+    assert_eq!((s.start, s.end, s.marks.clone()), (26.0, Some(54.0), vec![25.0]));
+    assert_eq!((s.vamps[0].start, s.vamps[0].end), (30.0, 34.0));
 
     // What can't be.
     let wrong = |line: &str| with_scene().check(&show, line).unwrap_err();
