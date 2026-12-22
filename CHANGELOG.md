@@ -38,6 +38,7 @@ different in the app, not how the code changed). The Release workflow turns
 
 - In a zoomed-in waveform, dragging the start, end, a fade, vamp or mark, or the cursor, to a side of the view
   scrolls it along, so a handle can be moved anywhere in one go.
+- A number field's up and down arrows step on press and keep stepping while held, all in one undo step.
 - A cue's fade-in and end fade now sound as if they were part of its file: a cue loaded or started at a time inside
   one, or moved into it by a jump or position cue, is heard at the level the fade has there, and a jump out of it at
   full level. Fades of fade cues come on top and no longer end the end fade. A start cue that starts its target later

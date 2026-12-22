@@ -16,9 +16,9 @@ use super::{Button, Colors};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Corners, Div, Edges, ElementId, Entity, EventEmitter, Focusable,
-    Global, IntoElement, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription,
-    TestSupportExt, TextAlign, Window, div, px, rgb,
+    Anchor, AnyElement, App, ClickEvent, Context, Corners, Div, Edges, ElementId, Entity, EventEmitter,
+    Focusable, Global, IntoElement, MouseButton, Pixels, Role, SharedString, StyleRefinement, Subscription,
+    Task, TestSupportExt, TextAlign, Window, div, px, rgb,
 };
 
 use super::controls::{clickable, focus_outline_bordered, focus_visible, scrim};
@@ -802,6 +802,11 @@ pub fn commit(text_: &str, value: Option<f64>, spec: &NumberSpec) -> Result<Opti
 /// The longest pause between two steps of a field that still belong together.
 const RUN_GAP: Duration = Duration::from_secs(1);
 
+/// How long a step arrow is held before it steps again, as a browser's number input does.
+const HOLD_DELAY: Duration = Duration::from_millis(400);
+/// The pause between the steps of a held arrow after the first repeat.
+const HOLD_REPEAT: Duration = Duration::from_millis(50);
+
 /// The run of quick steps the change being sent belongs to (see [`step_run`]).
 #[derive(Default)]
 struct StepRun {
@@ -837,7 +842,8 @@ pub const NUMBER_FIELD: &str = "NumberField";
 
 /// A number field: an input that takes only what can become a number ([`typeable`]), whose entry is sent when it is
 /// left or Enter is pressed (clamped to `min`/`max`, rounded with `integer`; anything not a number puts the value
-/// back), and the step arrows at its right while it is hovered or focused; Up and Down step it as the arrows do,
+/// back), and the step arrows at its right while it is hovered or focused, which step on press and again and again while
+/// held ([`NumberField::hold`]); Up and Down step it as the arrows do,
 /// sending at once, quick steps in a row as one run ([`step_run`]); an empty one steps from what it stands for
 /// ([`NumberField::step_from`]) or the number its placeholder shows. The value shown follows [`NumberField::show`]
 /// while the field is not being typed in.
@@ -864,6 +870,8 @@ pub struct NumberField {
     synced: String,
     /// The run of steps under way and when the last one was.
     run: Option<(u64, Instant)>,
+    /// While a step arrow is held: what steps it again and again (see [`NumberField::hold`]).
+    held: Option<Task<()>>,
     /// Called with every change besides the event (set by [`NumberField::on_change`]).
     on_change: Option<Rc<NumberHandler>>,
     _subscription: Subscription,
@@ -914,6 +922,7 @@ impl NumberField {
             height: None,
             synced: String::new(),
             run: None,
+            held: None,
             on_change: None,
             _subscription: subscription,
         }
@@ -1072,6 +1081,23 @@ impl NumberField {
         }
     }
 
+    /// A step arrow pressed: one step at once, then, held for [`HOLD_DELAY`], one every [`HOLD_REPEAT`] until it is
+    /// let go ([`NumberField::release`]). The steps are one run, so one step of the undo history.
+    fn hold(&mut self, direction: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_by(direction, window, cx);
+        self.held = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(HOLD_DELAY).await;
+            while this.update_in(cx, |this, window, cx| this.step_by(direction, window, cx)).is_ok() {
+                cx.background_executor().timer(HOLD_REPEAT).await;
+            }
+        }));
+    }
+
+    /// A held step arrow let go (or gone): it steps no more.
+    fn release(&mut self) {
+        self.held = None;
+    }
+
     fn arrow(&self, direction: f64, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, glyph, label) = if direction > 0.0 {
             ("increase", Icon::CaretUp, t!("input.increase"))
@@ -1093,9 +1119,22 @@ impl NumberField {
                 .hover(|style| style.bg(rgb(color::ACCENT)).text_color(rgb(color::FG)))
                 .child(icon(glyph, px(12.0))),
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
+        // The pointer steps on press and keeps stepping while held; a click from the keyboard or assistive
+        // technology steps once.
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.hold(direction, window, cx);
+            }),
+        )
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.release()))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.release()))
+        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
             cx.stop_propagation();
-            this.step_by(direction, window, cx);
+            if !matches!(e, ClickEvent::Mouse(_)) {
+                this.step_by(direction, window, cx);
+            }
         }))
     }
 }
@@ -1105,6 +1144,10 @@ impl Render for NumberField {
         let focused = self.input.focus_handle(cx).is_focused(window);
         // With a unit the arrows take its place while the field has the focus; without, they show on hover too.
         let shows_arrows = !self.disabled && (focused || (self.hovered && self.unit.is_none()));
+        if !shows_arrows {
+            // Gone, the arrow would never hear that it was let go.
+            self.release();
+        }
         let arrows = shows_arrows
             .then(|| div().flex().flex_col().child(self.arrow(1.0, cx)).child(self.arrow(-1.0, cx)));
         let unit = self.unit.clone().filter(|_| !shows_arrows).map(|unit| {
@@ -1434,6 +1477,47 @@ mod tests {
             assert_eq!(step_run(cx), None, "only while it is said");
         });
         assert_eq!(*runs.borrow(), vec![Some(1), Some(1), Some(1), Some(2), None, Some(3)]);
+    }
+
+    /// A held arrow steps at once, again after a pause, then quickly, all in one run, until it is let go.
+    #[gpui_kit::test]
+    fn a_held_arrow_keeps_stepping(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+
+        crate::theme::init_test(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let seen = sent.clone();
+        let spec = NumberSpec { step: 1.0, ..NumberSpec::default() };
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| {
+                let mut field = NumberField::new("Level", spec, window, cx);
+                field.on_change(move |value, _, cx| seen.borrow_mut().push((value, step_run(cx))));
+                field.show(Some(0.0), false, window, cx);
+                field
+            });
+            Stepper(field)
+        });
+        let field = window.read_entity(&view, |view, _| view.0.clone());
+        let values = || sent.borrow().iter().map(|(value, _)| value.unwrap()).collect::<Vec<_>>();
+        // Focused, so the arrows are shown (gone, they would be let go).
+        window.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.focus(window, cx);
+                field.hold(1.0, window, cx);
+            });
+        });
+        assert_eq!(values(), vec![1.0], "the first step on the press");
+        window.executor().advance_clock(HOLD_DELAY - Duration::from_millis(1));
+        window.run_until_parked();
+        assert_eq!(values(), vec![1.0]);
+        window.executor().advance_clock(Duration::from_millis(1) + HOLD_REPEAT * 2);
+        window.run_until_parked();
+        assert_eq!(values(), vec![1.0, 2.0, 3.0, 4.0]);
+        window.update(|_, cx| field.update(cx, |field, _| field.release()));
+        window.executor().advance_clock(HOLD_DELAY * 4);
+        window.run_until_parked();
+        assert_eq!(values(), vec![1.0, 2.0, 3.0, 4.0], "let go, it steps no more");
+        assert!(sent.borrow().iter().all(|(_, run)| *run == sent.borrow()[0].1), "one run");
     }
 
     struct Boxes {
