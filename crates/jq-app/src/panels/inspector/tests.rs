@@ -1326,6 +1326,37 @@ fn a_title_not_typed_in_does_not_overwrite_a_newer_one(cx: &mut TestAppContext) 
     assert_eq!(cx.update(|cx| body.read(cx).title.read(cx).value().to_string()), "Later");
 }
 
+/// Enter in a field of the head writes what was typed and leaves the field, so the keys go to the cue list again.
+#[gpui_kit::test]
+fn enter_in_the_title_writes_it_and_leaves_the_field(cx: &mut TestAppContext) {
+    let cue = wait("1");
+    let id = cue.id;
+    let (window, store, rx) = harness(vec![cue], |_| {}, cx);
+    select(&store, &[id], cx);
+    frame(window, cx);
+    let body = body(window, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        let title = body.read(cx).title.clone();
+        title.update(cx, |title, cx| {
+            title.focus(window, cx);
+            title.set_value("Thunder", window, cx);
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        let focused = body.read(cx).title.focus_handle(cx).is_focused(window);
+        assert!(!focused, "Enter leaves the field");
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    assert_eq!(cue.title, "Thunder");
+    frame(window, cx);
+    assert!(updated(&rx).is_empty(), "the blur sends nothing more");
+}
+
 /// A group has no row for its missing file: revealing it ends with the frame that drew the tab.
 #[gpui_kit::test]
 fn a_notice_without_a_row_asks_for_no_more_frames(cx: &mut TestAppContext) {

@@ -96,7 +96,9 @@ pub trait DialogView: Render + EventEmitter<DismissEvent> {
         false
     }
 
-    /// A focus that counts as the dialog itself, not as one of its controls (a dialog that takes the focus first).
+    /// A focus that counts as the dialog itself, not as one of its controls: tracked on the dialog's box, it takes a
+    /// press there that no control takes. A dialog that listens to keys on its box (or a context on it) needs one: the
+    /// host's own focus is outside the box, where they are not heard.
     fn own_focus(&self) -> Option<FocusHandle> {
         None
     }
@@ -149,6 +151,14 @@ struct Shown {
     /// When it began to close: it is drawn until its fade is over, but is no longer one of the open dialogs.
     closing: Option<Instant>,
     _dismissed: Subscription,
+}
+
+impl Shown {
+    /// The focus that is the dialog itself: its own, inside its box where its keys are heard
+    /// ([`DialogView::own_focus`]), or else the host's around it.
+    fn itself(&self) -> FocusHandle {
+        self.own_focus.clone().unwrap_or_else(|| self.container.clone())
+    }
 }
 
 /// The window's open dialogs, the last one on top. Rendered by the main view (see the module documentation).
@@ -312,7 +322,7 @@ impl DialogHost {
             (None, Some(previous)) => window.focus(&previous, cx),
             (None, None) => {
                 if let Some(top) = self.top() {
-                    window.focus(&top.container, cx);
+                    window.focus(&top.itself(), cx);
                 }
             }
         }
@@ -386,9 +396,10 @@ impl DialogHost {
         })
     }
 
-    /// Where the focus goes when what had it is gone while a dialog is open: the topmost dialog, so Tab stays in it.
+    /// Where the focus goes when what had it is gone while a dialog is open: the topmost dialog, so Tab stays in it
+    /// (its own focus, where its keys are heard, or else the host's around it).
     pub fn fallback_focus(&self) -> Option<FocusHandle> {
-        self.top().map(|top| top.container.clone())
+        self.top().map(Shown::itself)
     }
 }
 
@@ -460,8 +471,9 @@ impl Render for DialogHost {
                     });
                 // The box's shadow is drawn here, to fade in after it (`reveal`). A press on the box stays in it (the
                 // overlay behind does not see it); one that no control inside took the focus with (they take it first,
-                // bubbling) gives the focus to the dialog itself, so a text field loses it.
-                let container = shown.container.clone();
+                // bubbling) gives the focus to the dialog itself, so a text field loses it: to its own focus, inside
+                // its box where its keys are heard, or else to the host's around it.
+                let container = shown.itself();
                 let popup = div()
                     .id(("dialog-popup", key))
                     .relative()
@@ -816,6 +828,70 @@ mod tests {
         })
         .unwrap();
         assert_eq!(state(cx), (true, true, true), "a press on the field still focuses it");
+    }
+
+    /// A dialog that listens to keys on its box, with its own focus there; counts the keys it hears.
+    struct Keyed {
+        focus: FocusHandle,
+        field: FocusHandle,
+        heard: usize,
+    }
+
+    impl EventEmitter<DismissEvent> for Keyed {}
+
+    impl Render for Keyed {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            dialog_box("keyed", WIDTH, window)
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, _: &gpui_kit::KeyDownEvent, _, _| this.heard += 1))
+                .child(div().id("field").test_support().track_focus(&self.field).h(px(20.0)).w_full())
+                .child(div().id("text").test_support().h(px(20.0)).w_full())
+        }
+    }
+
+    impl DialogView for Keyed {
+        fn label(&self, _: &App) -> SharedString {
+            "Keyed".into()
+        }
+
+        fn initial_focus(&self, _: &App) -> FocusHandle {
+            self.field.clone()
+        }
+
+        fn own_focus(&self) -> Option<FocusHandle> {
+            Some(self.focus.clone())
+        }
+    }
+
+    /// A press beside the controls gives the focus to the dialog's own focus, inside its box, so the keys it listens
+    /// to there are still heard (the host's focus is outside the box).
+    #[gpui_kit::test]
+    fn a_press_beside_the_controls_keeps_the_dialogs_keys(cx: &mut TestAppContext) {
+        crate::theme::init_test(cx);
+        let window = cx.add_window(|_, cx| Main(cx.new(|_| DialogHost::default())));
+        let view = window
+            .update(cx, |main, window, cx| {
+                let view =
+                    cx.new(|cx| Keyed { focus: cx.focus_handle(), field: cx.focus_handle(), heard: 0 });
+                main.0.update(cx, |host, cx| host.open(view.clone(), window, cx));
+                view
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("text", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let (own, control) = window
+            .update(cx, |main, window, cx| {
+                (view.read(cx).focus.is_focused(window), main.0.read(cx).control_focused(window, cx))
+            })
+            .unwrap();
+        assert!(own && !control, "the dialog itself has the focus");
+        cx.simulate_keystrokes(window.into(), "x");
+        assert_eq!(view.read_with(cx, |view, _| view.heard), 1, "and hears the key");
     }
 
     /// A closed dialog is no longer open at once and gives the focus back, but stays drawn, taking no input, until it

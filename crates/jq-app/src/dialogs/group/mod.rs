@@ -1005,17 +1005,9 @@ impl Render for GroupDialog {
                 ),
             });
         let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
-        // A press that no control took the focus with gives it to the dialog itself (not to the window's dialog
-        // layer, outside the box, where its keys would not be heard).
-        let focus = self.focus.clone();
+        // Its own focus takes a press no control takes (see [`DialogView::own_focus`]).
         dialog_box("group-dialog", px(WIDTH), window)
             .track_focus(&self.focus)
-            .on_any_mouse_down(move |_, window, cx| {
-                if !window.default_prevented() {
-                    window.focus(&focus, cx);
-                    window.prevent_default();
-                }
-            })
             .h(height)
             .on_key_down(cx.listener(Self::on_key))
             .child(dialog_header_with(title).child(closer(&self.close, cx)))

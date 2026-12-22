@@ -46,7 +46,8 @@ Known gaps and our replacements are listed in `components.md` ("Known gaps").
   `font_size` at 16 px: Root sets the window's rem size from it, and Tailwind's rem is 16 px.
 - Keys: binding match runs **before** any key listener; key listeners run capture (root → focused) then bubble; a
   focused element with `on_click` turns Enter/Space key-up into a click unless the key-down was `prevent_default`ed.
-  GO must never depend on what has focus: `patterns.md` → Keys.
+  GO must never depend on what has focus: `patterns.md` → Keys. A listener hears keys only while the focus is at or
+  inside its element: a dialog that listens on its box needs `DialogView::own_focus`; `pitfalls.md` → Keys and focus.
 - Never update an entity from inside its own update (a callback that runs at once and reaches back): it panics
   and takes the whole app down, sound included; `pitfalls.md` → Entities.
 - Hover: GPUI tracks hover only for elements with an `.id()` **and** a hover style/listener; `pitfalls.md`.

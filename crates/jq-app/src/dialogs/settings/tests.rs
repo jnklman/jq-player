@@ -73,8 +73,8 @@ fn edits_and_applies_the_settings(cx: &mut TestAppContext) {
     assert!(window.update(cx, |dialog, _, _| dialog.saving).unwrap(), "waits for the answer, still open");
 }
 
-/// A search shows every tab with hits, only the rows it finds; Enter opens the first hit's tab, ends the search and
-/// focuses the row's first control; Esc clears it first.
+/// A search shows every tab with hits, only the rows it finds; Enter leaves the field and keeps the search, Esc clears
+/// it and leaves the field.
 #[gpui_kit::test]
 fn the_search_finds_rows_in_every_tab(cx: &mut TestAppContext) {
     let (window, _rx) = dialog(cx, Some(SettingsTab::Device));
@@ -82,7 +82,10 @@ fn the_search_finds_rows_in_every_tab(cx: &mut TestAppContext) {
     let watch = format!("setting-{}", t!("media_tab.watch"));
     window
         .update(cx, |dialog, window, cx| {
-            dialog.search.update(cx, |search, cx| search.set_value(t!("media_tab.peak_cache"), window, cx));
+            dialog.search.update(cx, |search, cx| {
+                search.set_value(t!("media_tab.peak_cache"), window, cx);
+                search.focus(window, cx);
+            });
         })
         .unwrap();
     cx.update_window(window.into(), |_, window, cx| {
@@ -93,36 +96,18 @@ fn the_search_finds_rows_in_every_tab(cx: &mut TestAppContext) {
         assert!(!found(window, &watch), "a row the search leaves out");
     })
     .unwrap();
+    cx.simulate_keystrokes(window.into(), "enter");
     window
         .update(cx, |dialog, window, cx| {
-            dialog.open_first_hit(window, cx);
-            assert_eq!(dialog.tab, SettingsTab::Media);
-            assert!(dialog.query(cx).is_empty());
-        })
-        .unwrap();
-    // The frame that draws the tab marks the row; after it, the row is in the middle (as far as the tab scrolls) and
-    // its first control has the focus.
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(found(window, &watch), "the whole tab again");
-    })
-    .unwrap();
-    let view = window.update(cx, |dialog, _, _| dialog.scroll.bounds()).unwrap();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("settings-clear-peaks").focused(), Some(true), "the found row's button");
-        let shown = window.find(gpui_kit::SharedString::from(peak_cache.clone())).bounds();
-        assert!(shown.top() >= view.top() && shown.bottom() <= view.bottom(), "{shown:?} in {view:?}");
-    })
-    .unwrap();
-    window
-        .update(cx, |dialog, window, cx| {
+            assert!(!dialog.search.focus_handle(cx).is_focused(window), "Enter leaves the field");
+            assert_eq!(dialog.query(cx), t!("media_tab.peak_cache"), "and keeps the search");
             dialog.search.update(cx, |search, cx| {
                 search.set_value("nothing like this", window, cx);
                 search.focus(window, cx);
             });
             dialog.escape(window, cx);
             assert!(dialog.query(cx).is_empty(), "Esc clears the search");
+            assert!(!dialog.search.focus_handle(cx).is_focused(window), "and leaves the field");
         })
         .unwrap();
 }
@@ -718,4 +703,103 @@ fn the_fields_follow_the_language(cx: &mut TestAppContext) {
             SettingsDialog::new(store.clone(), WeakEntity::new_invalid(), Some(tab), window, cx)
         });
     }
+}
+
+struct Host(Entity<DialogHost>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// After a press inside the dialog that no control takes the focus with, Ctrl+F still puts the focus into the search
+/// field, with its text selected to be typed over.
+#[gpui_kit::test]
+fn ctrl_f_finds_the_search_after_a_press_in_the_dialog(cx: &mut TestAppContext) {
+    crate::theme::init_test(cx);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(View::default()))));
+    let window = cx.add_window(|_, cx| Host(cx.new(|_| DialogHost::default())));
+    let view = window
+        .update(cx, |main, window, cx| {
+            let host = main.0.downgrade();
+            let view = cx.new(|cx| SettingsDialog::new(store, host, None, window, cx));
+            main.0.update(cx, |host, cx| host.open(view.clone(), window, cx));
+            view
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |_, window, cx| {
+            view.update(cx, |dialog, cx| {
+                dialog.search.update(cx, |search, cx| search.set_value("cache", window, cx));
+            });
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // The footer's status text, beside the buttons.
+        let height = window.find("settings-dialog").bounds().size.height;
+        window.click_at("settings-dialog", gpui_kit::point(px(24.0), height - px(20.0)), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let focused = |cx: &mut TestAppContext| {
+        window.update(cx, |_, window, cx| view.read(cx).search.focus_handle(cx).is_focused(window)).unwrap()
+    };
+    assert!(!focused(cx));
+    cx.simulate_keystrokes(window.into(), "ctrl-f");
+    assert!(focused(cx), "Ctrl+F focuses the search");
+    let selected = cx.update(|cx| view.read(cx).search.read(cx).selected_range());
+    assert_eq!(selected, 0.."cache".len(), "its text selected");
+    // Enter leaves the field and keeps the search, Ctrl+F comes back to it; so does Esc. Enter as the platform sends
+    // it, without a character (a simulated keystroke types a newline, which would replace the selected text).
+    cx.update_window(window.into(), |_, window, cx| {
+        let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+        let down = gpui_kit::KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+        window.dispatch_event(gpui_kit::PlatformInput::KeyDown(down), cx);
+    })
+    .unwrap();
+    assert!(!focused(cx), "Enter leaves the field");
+    assert_eq!(cx.update(|cx| view.read(cx).query(cx)), "cache", "and keeps the search");
+    cx.simulate_keystrokes(window.into(), "ctrl-f");
+    assert!(focused(cx), "Ctrl+F after Enter");
+    window.update(cx, |_, window, cx| view.update(cx, |dialog, cx| dialog.escape(window, cx))).unwrap();
+    assert!(!focused(cx), "Esc leaves the field");
+    cx.simulate_keystrokes(window.into(), "ctrl-f");
+    assert!(focused(cx), "Ctrl+F after Esc");
+}
+
+/// The clear button shows with a query: it clears it and leaves the focus in the field.
+#[gpui_kit::test]
+fn the_clear_button_empties_the_search(cx: &mut TestAppContext) {
+    let (window, _rx) = dialog(cx, None);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!found(window, "settings-search-clear"), "nothing to clear");
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, window, cx| {
+            dialog.search.update(cx, |search, cx| search.set_value("cache", window, cx));
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-search-clear", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    window
+        .update(cx, |dialog, window, cx| {
+            assert!(dialog.query(cx).is_empty(), "the search is cleared");
+            assert!(dialog.search.focus_handle(cx).is_focused(window), "the field has the focus");
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!found(window, "settings-search-clear"), "gone with the query");
+    })
+    .unwrap();
 }

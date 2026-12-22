@@ -1059,6 +1059,7 @@ settings.machine_only = Applies to this computer and is not copied with the show
 settings.nothing_found = Nothing found for “{query}”.
 settings.sections = Sections
 settings.search = Search settings
+settings.clear_search = Clear search
 settings.problem = Problem
 settings.changed = changed
 settings.badge_show_tip = Applies to the open show only (on this computer)

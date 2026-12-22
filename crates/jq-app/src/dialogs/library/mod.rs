@@ -85,6 +85,8 @@ pub struct LibraryDialog {
     /// The list of presets: one Tab stop.
     list_focus: FocusHandle,
     close: FocusHandle,
+    /// The dialog itself: a press that no control took the focus with, so the arrows still pick presets.
+    focus: FocusHandle,
     nav: (ScrollHandle, HoverBar),
     list: (ScrollHandle, HoverBar),
     aside: (ScrollHandle, HoverBar),
@@ -169,6 +171,7 @@ impl LibraryDialog {
             row_buttons: HashMap::new(),
             list_focus: cx.focus_handle().tab_stop(true),
             close: cx.focus_handle(),
+            focus: cx.focus_handle(),
             nav: Default::default(),
             list: Default::default(),
             aside: Default::default(),
@@ -818,6 +821,10 @@ impl DialogView for LibraryDialog {
     fn initial_focus(&self, cx: &App) -> FocusHandle {
         self.query.read(cx).focus_handle(cx)
     }
+
+    fn own_focus(&self) -> Option<FocusHandle> {
+        Some(self.focus.clone())
+    }
 }
 
 impl Render for LibraryDialog {
@@ -901,6 +908,7 @@ impl Render for LibraryDialog {
         let aside = self.aside(picked.as_ref(), cx);
         let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         dialog_box("library-dialog", px(WIDTH), window)
+            .track_focus(&self.focus)
             .h(height)
             .on_key_down(cx.listener(Self::on_key))
             .child(closing_header(t!("library.title"), &self.close, cx))

@@ -1057,6 +1057,7 @@ settings.machine_only = Gilt für diesen Rechner und wird nicht mit der Show kop
 settings.nothing_found = Nichts gefunden für „{query}“.
 settings.sections = Bereiche
 settings.search = Einstellungen durchsuchen
+settings.clear_search = Suche leeren
 settings.problem = Problem
 settings.changed = geändert
 settings.badge_show_tip = Gilt nur für die geöffnete Show (auf diesem Rechner)

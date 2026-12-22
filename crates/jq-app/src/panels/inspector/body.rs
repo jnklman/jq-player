@@ -119,9 +119,11 @@ impl InspectorBody {
                     let commit = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                         this.commit_text(which, cx);
                     };
-                    if matches!(event, InputEvent::PressEnter { .. })
-                        || sends_on_blur(input.entity_id(), event, commit, cx)
-                    {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        // Enter sends the text and leaves the field, so the keys go to the cue list again.
+                        commit(this, window, cx);
+                        window.blur(cx);
+                    } else if sends_on_blur(input.entity_id(), event, commit, cx) {
                         commit(this, window, cx);
                     }
                 },

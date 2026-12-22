@@ -1,8 +1,8 @@
 //! The machine settings in tabs. Edited as a draft and sent on "Apply", which keeps the dialog open; the backend saves
 //! and applies them. Only the fields the dialog edits are sent, the rest as the backend has them. Left: the search
-//! field (Ctrl+F; Enter opens the first hit, Esc clears it) and the tab list under its group headings, each tab with
-//! its hits while searching, a red dot for a problem and a blue one for changes; right: the open tab, or while
-//! searching every tab with hits, showing only what was found. The footer counts the changes.
+//! field (Ctrl+F; Enter leaves it, Esc clears and leaves it, its × clears it) and the tab list under its group
+//! headings, each tab with its hits while searching, a red dot for a problem and a blue one for changes; right: the
+//! open tab, or while searching every tab with hits, showing only what was found. The footer counts the changes.
 //!
 //! The tabs: audio device, flow, operation, media files (`tabs.rs`), routing (`routing.rs`), keys (`keys_tab.rs`), MIDI
 //! and OSC (`ports.rs`), web remote (`remote_tab.rs`), cue libraries (`library_tab.rs`).
@@ -38,8 +38,8 @@ use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, radius, space, text};
 use crate::widgets::{
-    DialogHost, DialogView, HoverBar, HoverBarExt, closing_header, dialog_box, icon, kbd, show_placeholder,
-    smooth_wheel, text_input,
+    DialogHost, DialogView, HoverBar, HoverBarExt, Tip, TipExt, closing_header, dialog_box, icon,
+    icon_button, kbd, show_placeholder, smooth_wheel, text_input,
 };
 
 /// The dialog's width.
@@ -58,15 +58,14 @@ pub struct SettingsDialog {
     search: Entity<InputState>,
     fields: Fields,
     close: FocusHandle,
+    /// The dialog itself: a press that no control took the focus with.
+    focus: FocusHandle,
     saving: bool,
     scroll: ScrollHandle,
     bar: HoverBar,
     nav_scroll: ScrollHandle,
     /// Where the scroll area was drawn (for the keys table's head that sticks to its top).
     viewport: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
-    /// The row the search's Enter opened, by its tab and place there, until it is centred and focused.
-    revealing: Option<(SettingsTab, usize)>,
-    reveal: search::Reveal,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,7 +92,8 @@ impl SettingsDialog {
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => this.open_first_hit(window, cx),
+                // Enter leaves the field and keeps what it found.
+                InputEvent::PressEnter { .. } => this.leave_search(window, cx),
                 _ => {}
             }),
             // Leaving the dialog ends a pending learn.
@@ -115,13 +115,12 @@ impl SettingsDialog {
             search,
             fields,
             close: cx.focus_handle(),
+            focus: cx.focus_handle(),
             saving: false,
             scroll: ScrollHandle::new(),
             bar: HoverBar::default(),
             nav_scroll: ScrollHandle::new(),
             viewport: std::rc::Rc::default(),
-            revealing: None,
-            reveal: search::Reveal { focus: cx.focus_handle(), bounds: std::rc::Rc::default() },
             _subscriptions: subscriptions,
         };
         dialog.load_devices(cx);
@@ -160,39 +159,6 @@ impl SettingsDialog {
         }
         self.tab = tab;
         cx.notify();
-    }
-
-    /// Enter in the search field: opens the tab of the first hit; drawn there, its row is scrolled to the middle and
-    /// its first control focused ([`Self::reveal_row`]).
-    fn open_first_hit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = Search::new(&self.query(cx));
-        if !search.active() {
-            return;
-        }
-        let hit = SettingsTab::all().find_map(|tab| {
-            let mut panel = Panel::new(tab, false, &search);
-            self.panel(&mut panel, window, cx);
-            Some((tab, panel.first_hit()?))
-        });
-        if let Some((tab, at)) = hit {
-            self.open_tab(tab, window, cx);
-            self.revealing = Some((tab, at));
-            self.reveal.bounds.set(None);
-        }
-    }
-
-    /// After the frame that drew the row to reveal: scrolls it to the middle and focuses the first control in it.
-    fn reveal_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.revealing = None;
-        cx.notify();
-        let Some(row) = self.reveal.bounds.take() else { return };
-        let view = self.scroll.bounds();
-        let scrolled = -f32::from(self.scroll.offset().y);
-        let most = f32::from(self.scroll.max_offset().y).max(0.0);
-        let middle = f32::from(row.center().y - view.top()) + scrolled - f32::from(view.size.height) / 2.0;
-        self.scroll.set_offset(point(self.scroll.offset().x, px(-middle.clamp(0.0, most))));
-        window.focus(&self.reveal.focus, cx);
-        window.focus_next(cx);
     }
 
     /// Fills `panel` with its tab's settings.
@@ -257,6 +223,20 @@ impl SettingsDialog {
         cx.notify();
     }
 
+    /// The search's clear button: no query, the focus in the field.
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_value("", window, cx);
+            search.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Leaves the search field for the dialog itself: not for no focus at all, where Ctrl+F would not be heard.
+    fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
     /// Ctrl+F puts the focus into the search field, its text selected.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = &e.keystroke.modifiers;
@@ -278,7 +258,7 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let muted = rgb(color::MUTED_FOREGROUND);
-        let query_empty = !search.active() && self.query(cx).is_empty();
+        let query_empty = self.query(cx).is_empty();
         let field = div()
             .relative()
             .p(space(2.5))
@@ -309,6 +289,16 @@ impl SettingsDialog {
                         .flex()
                         .items_center()
                         .child(kbd(format!("{} + F", t!("key.ctrl")))),
+                )
+            })
+            .when(!query_empty, |this| {
+                // Clears the search and leaves the focus in the field, to type the next one.
+                let clear = icon_button("settings-search-clear", crate::assets::Icon::X, 14.0, true)
+                    .accessibility_label(t!("settings.clear_search"))
+                    .with_tip(Tip::new(t!("settings.clear_search")))
+                    .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx)));
+                this.child(
+                    div().absolute().top_0().bottom_0().right(space(3.5)).flex().items_center().child(clear),
                 )
             });
         let changed = changed_fields(&self.draft, &self.initial);
@@ -491,15 +481,20 @@ impl DialogView for SettingsDialog {
         self.close.clone()
     }
 
+    fn own_focus(&self) -> Option<FocusHandle> {
+        Some(self.focus.clone())
+    }
+
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         leave(Self::draft_state, &self.host, Self::apply, window, cx);
     }
 
-    /// Esc in the search field with a query clears it instead of closing the dialog.
+    /// Esc in the search field with a query clears it and leaves the field instead of closing the dialog.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let searching = self.search.focus_handle(cx).is_focused(window) && !self.query(cx).is_empty();
         if searching {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
+            self.leave_search(window, cx);
             cx.notify();
         } else {
             self.request_close(window, cx);
@@ -517,18 +512,11 @@ impl Render for SettingsDialog {
         let mut hits = Vec::new();
         for tab in SettingsTab::all() {
             let mut panel = Panel::new(tab, tab == self.tab, &search);
-            if let Some((_, at)) = self.revealing.filter(|(revealing, _)| *revealing == tab) {
-                panel.reveal(at, self.reveal.clone());
-            }
             self.panel(&mut panel, window, cx);
             hits.push((tab, panel.hits()));
             if panel.shown() {
                 shown.push(panel.render());
             }
-        }
-        if self.revealing.is_some() {
-            // Once this frame has drawn the row.
-            cx.defer_in(window, Self::reveal_row);
         }
         let nothing = (search.active() && shown.is_empty()).then(|| {
             div()
@@ -588,7 +576,9 @@ impl Render for SettingsDialog {
             }
         });
         let height = HEIGHT.min(window.viewport_size().height - space(8.0));
+        // Its own focus takes a press no control takes (see [`DialogView::own_focus`]).
         dialog_box("settings-dialog", WIDTH, window)
+            .track_focus(&self.focus)
             .h(height)
             .on_key_down(cx.listener(Self::on_key))
             .child(closing_header(t!("header.settings"), &self.close, cx))

@@ -45,6 +45,11 @@ different in the app, not how the code changed). The Release workflow turns
   in the file still fades it in from there, as before.
 - The preview plays a cue's fade-in and end fade as the show does: in the inspector, the waveform dialog and on remote
   devices.
+- Enter in the inspector's number, title, script and flag note fields leaves the field, so the keys work the cue list
+  again (the details field still starts a new paragraph).
+- Enter in the settings search leaves the field and keeps what it found instead of clearing it; Esc clears the search
+  and leaves the field too.
+- The settings search has a clear button while something is typed in it.
 
 ### Fixed
 
@@ -53,6 +58,8 @@ different in the app, not how the code changed). The Release workflow turns
 - The progress bar of a running cue lines up with the volume and pan bars under it, also on the web remote.
 - In the waveform dialog, a mark's handle sits above the scrollbar, so grabbing it no longer scrolls the waveform
   instead.
+- Ctrl+F in the settings dialog finds the search field again after a click somewhere in the dialog or after Enter
+  left the field, and the arrow keys in the library dialog still pick presets after such a click.
 
 ## 0.9.1 – 2026-12-20
 

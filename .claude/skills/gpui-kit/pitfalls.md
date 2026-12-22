@@ -99,6 +99,21 @@
   is handled in bubble phase. Handle GO in capture and `window.prevent_default()`.
 - **Hidden focused element = dead shortcuts.** When the focused element stops rendering, keys dispatch from the root
   node only; register `cx.on_focus_lost` on the main view and refocus.
+- **Keys on a dialog's box die once the focus leaves it.** Key listeners and key contexts only hear keys when the
+  focused element is at or inside them: a handler on an ancestor of the focus, never on a sibling or a parent's other
+  branch. The dialog host's own focus (`DialogHost`'s container) sits *around* the box, and it takes a press that no
+  control takes, a `window.blur` and a focused control that went away (`fallback_focus`). So a dialog with
+  `on_key_down`/`key_context` on its `dialog_box` (Ctrl+F in the settings, arrows in the library) went deaf after a
+  click on a blank spot or after Enter left a field; a click on a button kept working because the button took the
+  focus. A dialog that listens on its box tracks a focus of its own there and returns it from
+  `DialogView::own_focus` (`.track_focus(&self.focus)` on the box); the host then gives it that focus instead. To
+  leave a field inside such a dialog, `window.focus(&self.focus, cx)`, not `window.blur(cx)`. Test it through a real
+  `DialogHost` (click a blank spot, then press the key), not with the dialog as the window's root, where an unfocused
+  window dispatches to the root and hides the bug.
+- **The test platform types a newline for Enter.** `simulate_keystrokes("enter")` (and `dispatch_keystroke`) adds the
+  key character `\n` (`Keystroke::with_simulated_ime`); a single-line input lets Enter propagate, so the newline goes
+  to the input handler and replaces a selection with nothing. Windows sends no character for Enter. To press Enter
+  over selected text in a test, `window.dispatch_event(PlatformInput::KeyDown(..))` with the parsed keystroke.
 - **Raw `on_key_down` gets repeats** (`e.is_held`): GO only once per press. Interceptors (`cx.intercept_keystrokes`)
   don't know `is_held`.
 - **gpui-component's overlays bind Space and Esc**: `Popover` (context "Popover") binds `space`/`escape`,
@@ -108,7 +123,8 @@
   the settings say so (`window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx)`).
 - `InputState`'s `Escape` action propagates; Enter is `InputEvent::PressEnter`, focus changes `Focus`/`Blur`
   (subscribe with `cx.subscribe_in(&state, window, ..)`). `window.blur(cx)` leaves a field; the root's
-  `on_focus_lost` takes the focus back.
+  `on_focus_lost` takes the focus back (in a dialog: see "Keys on a dialog's box" above). Events reach a
+  subscription only after the dispatch that emitted them: the key's own handling (and text input) is done by then.
 - `KeyBinding::new` panics on an unparsable key string or context; `KeyBinding::load` is the fallible one.
 - `focus_handle.dispatch_action` runs immediately: don't call it from a `cx.listener` of the entity that handles it
   (double borrow panic); use a plain closure or `window.dispatch_action` (deferred).
