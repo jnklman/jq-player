@@ -236,7 +236,7 @@ impl Pass {
 
 /// How a pass follows the one before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Join {
+pub enum Join {
     /// The file goes on at the same level (or silence follows silence).
     Same,
     /// The file goes on at another level.
@@ -245,7 +245,8 @@ enum Join {
     Jump,
 }
 
-fn join(prev: &Pass, next: &Pass) -> Join {
+/// How pass `next` follows pass `prev`: what kind of fade joins them.
+pub fn join(prev: &Pass, next: &Pass) -> Join {
     let continuous = match (prev.from, next.from) {
         (Some(p), Some(n)) => (p + prev.len - n).abs() < EPS,
         (None, None) => true,
@@ -282,6 +283,32 @@ impl SoundCue {
             .map(Part::gain_db)
             .reduce(f64::max)
             .unwrap_or(0.0)
+    }
+
+    /// How part `index` follows the part before it, and the first of its
+    /// passes as playback plays it (with the fade into it); `None` for the
+    /// first part, one that plays nothing, or one that is not there.
+    pub fn join_into(&self, index: usize, file_secs: f64) -> Option<(Join, Pass)> {
+        let passes = self.resolve(file_secs);
+        let i = passes.iter().position(|p| p.part == index && p.pass == 0).filter(|&i| i > 0)?;
+        Some((join(&passes[i - 1], &passes[i]), passes[i]))
+    }
+
+    /// The parts whose fade was shifted by hand (`fade_before` given) into a
+    /// vamp: what of it lies inside the vamp is heard on every pass of it.
+    pub fn fades_in_vamps(&self, file_secs: f64) -> Vec<usize> {
+        let mut parts: Vec<usize> = self
+            .resolve(file_secs)
+            .into_iter()
+            .filter(|p| p.pass == 0 && self.parts[p.part].fade_before.is_some())
+            .filter(|p| {
+                let (from, to) = (p.at - p.before, p.at + p.after);
+                self.vamps.iter().any(|v| from.max(v.start) < to.min(v.end) - EPS)
+            })
+            .map(|p| p.part)
+            .collect();
+        parts.dedup();
+        parts
     }
 
     /// Where cue time `t` lies in the parts; `None` without parts or
@@ -373,6 +400,33 @@ impl SoundCue {
         }
         passes
     }
+}
+
+/// The level at cue time `t` of resolved `passes` (dB): each pass's own,
+/// and where a level fade joins two of them, the way from one to the other
+/// even in dB across the fade; `None` outside the passes. A crossfade
+/// changes no level (both sides play at their own).
+pub fn level_at(passes: &[Pass], t: f64) -> Option<f64> {
+    let i = passes
+        .iter()
+        .position(|p| p.at - EPS <= t && t < p.at + p.len - EPS)
+        .or_else(|| passes.last().filter(|p| (t - (p.at + p.len)).abs() < EPS).map(|_| passes.len() - 1))?;
+    let ramp = |prev: &Pass, next: &Pass| {
+        let (from, to) = (next.at - next.before, next.at + next.after);
+        let share = if to > from + EPS { ((t - from) / (to - from)).clamp(0.0, 1.0) } else { 1.0 };
+        prev.gain_db + (next.gain_db - prev.gain_db) * share
+    };
+    let pass = &passes[i];
+    if i > 0 && join(&passes[i - 1], pass) == Join::Level && t < pass.at + pass.after {
+        return Some(ramp(&passes[i - 1], pass));
+    }
+    if let Some(next) = passes.get(i + 1)
+        && join(pass, next) == Join::Level
+        && t > next.at - next.before
+    {
+        return Some(ramp(pass, next));
+    }
+    Some(pass.gain_db)
 }
 
 /// The pass of `spans` that cue time `t` lies in and how far into it: the

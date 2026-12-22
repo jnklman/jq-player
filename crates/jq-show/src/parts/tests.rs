@@ -184,6 +184,65 @@ fn automatic_fades_stay_out_of_vamps() {
 }
 
 #[test]
+fn the_level_follows_level_fades_even_in_db() {
+    let s = cue(vec![
+        Part::file(0.0, 4.0),
+        Part::file(4.0, 8.0).gain(-6.0).fade(Some(1.0), Some(0.5)),
+        Part::file(20.0, 24.0).gain(-12.0),
+    ]);
+    let p = s.resolve(FILE);
+    let at = |t: f64| level_at(&p, t).unwrap();
+    assert!(close(at(1.0), 0.0));
+    assert!(close(at(3.5), 0.0), "where the fade begins");
+    assert!(close(at(4.0), -3.0), "half way, in dB");
+    assert!(close(at(4.25), -4.5));
+    assert!(close(at(6.0), -6.0));
+    // A crossfade changes no level.
+    assert!(close(at(7.999), -6.0));
+    assert!(close(at(8.0), -12.0));
+    assert!(close(at(12.0), -12.0), "the cue's end: its last pass");
+    assert_eq!(level_at(&p, 13.0), None);
+}
+
+#[test]
+fn the_join_into_a_part() {
+    let s = cue(vec![
+        Part::file(0.0, 4.0),
+        Part::file(4.0, 8.0),
+        Part::file(8.0, 12.0).gain(-6.0),
+        Part::file(20.0, 24.0).fade(Some(0.5), None),
+    ]);
+    assert_eq!(s.join_into(0, FILE), None, "the first part");
+    assert_eq!(s.join_into(1, FILE).map(|j| j.0), Some(Join::Same));
+    let (join, pass) = s.join_into(2, FILE).unwrap();
+    assert_eq!((join, pass.before, pass.after), (Join::Level, DEFAULT_LEVEL_FADE, 0.0));
+    let (join, pass) = s.join_into(3, FILE).unwrap();
+    assert_eq!((join, pass.at, pass.before), (Join::Jump, 12.0, 0.5));
+    assert_eq!(s.join_into(9, FILE), None);
+}
+
+#[test]
+fn a_fade_shifted_into_a_vamp_is_found() {
+    let mut s = cue(vec![
+        Part::file(0.0, 4.0),
+        Part::file(10.0, 14.0).fade(Some(1.0), Some(1.0)),
+        Part::file(20.0, 24.0).fade(Some(1.0), None),
+        Part::file(30.0, 34.0).fade(Some(1.0), Some(0.0)),
+    ]);
+    // A vamp over the first part: the fade shifted before the split lies in it.
+    s.vamps = vec![Vamp { start: 0.0, end: 4.0 }];
+    assert_eq!(s.fades_in_vamps(FILE), [1]);
+    // Over the third: the automatic one stays out, the one after its end too.
+    s.vamps = vec![Vamp { start: 8.0, end: 12.0 }];
+    assert_eq!(s.fades_in_vamps(FILE), Vec::<usize>::new());
+    // Over the second and third: the fade into the third is not shifted, that into the fourth lies after the vamp.
+    s.vamps = vec![Vamp { start: 4.0, end: 12.0 }];
+    assert_eq!(s.fades_in_vamps(FILE), Vec::<usize>::new());
+    s.vamps = vec![Vamp { start: 2.0, end: 16.0 }];
+    assert_eq!(s.fades_in_vamps(FILE), [1, 3]);
+}
+
+#[test]
 fn a_shorter_file_cuts_the_passes() {
     let s = cue(vec![Part::file(0.0, 4.0), Part::file(8.0, 12.0), Part::file(20.0, 24.0)]);
     let p = s.resolve(10.0);
