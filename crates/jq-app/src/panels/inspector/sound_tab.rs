@@ -3,7 +3,7 @@
 
 use gpui_kit::base::ValueMapping;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Window};
+use gpui_kit::{App, Entity, SharedString, TestSupportExt, Window};
 use jq_show::{Cue, CueKind, LevelLimits, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, TRANSPOSE_MAX};
 
 use super::edit::{CueEdit, Patch, patch};
@@ -123,10 +123,32 @@ fn level_group(
         slider.show(volume_db.clamp(limits.min_db, limits.max_db), volume_db, rows.locked, window, cx);
     });
     let silenced = info.is_some_and(|info| info.level_silenced).then(|| warning(t!("sound_tab.silenced")));
-    let capped = info
-        .is_some_and(|info| info.level_capped)
-        .then(|| warning(t!("sound_tab.capped", level = db(Some(limits.max_db)))));
-    let volume = FieldRow::new(label).field("volume").child(slider).children(silenced).children(capped);
+    let sound = single.and_then(|cue| match &cue.kind {
+        CueKind::Sound(sound) => Some(sound),
+        _ => None,
+    });
+    let loudest = sound.map_or(0.0, jq_show::SoundCue::loudest_part_db);
+    let capped = info.is_some_and(|info| info.level_capped).then(|| {
+        let level = db(Some(limits.max_db));
+        if loudest > 0.0 {
+            warning(t!("sound_tab.capped_part", level = level, part = db(Some(loudest))))
+        } else {
+            warning(t!("sound_tab.capped", level = level))
+        }
+    });
+    let parts = sound.and_then(parts_summary).map(|summary| {
+        hint(summary.clone())
+            .id("sound-parts")
+            .role(gpui_kit::Role::Label)
+            .aria_value(SharedString::from(summary))
+            .test_support()
+    });
+    let volume = FieldRow::new(label)
+        .field("volume")
+        .child(slider)
+        .children(parts)
+        .children(silenced)
+        .children(capped);
 
     let label: SharedString = t!("control.pan").into();
     let slider = keyed_slider("sound-pan-slider", label.clone(), (-1.0, 1.0, 0.01, 0.0), window, cx);
@@ -137,6 +159,25 @@ fn level_group(
         slider.show(pan, pan, rows.locked, window, cx);
     });
     group.row(volume).row(FieldRow::new(label).child(slider))
+}
+
+/// What the parts of `sound` play at beside its volume: "5 parts", and their levels where they differ from 0 dB.
+fn parts_summary(sound: &jq_show::SoundCue) -> Option<String> {
+    if sound.parts.is_empty() {
+        return None;
+    }
+    let count = t!("sound_tab.parts", count = sound.parts.len());
+    Some(match crate::waveform::parts::level_range(&sound.parts) {
+        Some((low, high)) if (low, high) != (0.0, 0.0) => {
+            let levels = if low == high {
+                t!("sound_tab.part_level", level = db(Some(low)))
+            } else {
+                t!("sound_tab.part_levels", from = db(Some(low)), to = db(Some(high)))
+            };
+            format!("{count} · {levels}")
+        }
+        _ => count,
+    })
 }
 
 /// Rate and transposition (sliders for one cue, numbers for several or where they differ), preserving the pitch,

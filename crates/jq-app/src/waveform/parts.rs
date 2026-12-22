@@ -3,8 +3,8 @@
 //! dragged part or edge lands, and how a part is coloured and named.
 
 use gpui_kit::{Hsla, Rgba, rgb};
-use jq_show::parts::{Span, spans};
-use jq_show::{Material, Part, Remap, SoundCue};
+use jq_show::parts::{Join, PART_GAIN_MAX, PART_GAIN_MIN, Span, spans};
+use jq_show::{Material, Part, Pass, Remap, SoundCue, Vamp};
 
 use super::{Edge, Times};
 use crate::format::position as fmt_position;
@@ -15,6 +15,12 @@ use crate::theme::color;
 pub const MIN_PART: f64 = 0.01;
 /// Opacity of the second and later passes of a repeated part.
 const LATER_PASS: f32 = 0.6;
+/// The levels at the top and the bottom of the waveform, where the level lines are drawn (dB); a level below the
+/// bottom lies on it.
+pub const TOP_DB: f64 = 12.0;
+pub const BOTTOM_DB: f64 = -36.0;
+/// How near 0 dB (dB) a dragged level line snaps to it.
+const SNAP_DB: f64 = 1.0;
 
 /// `times` changed by `change`, an edit of the show's on a sound cue with them, and how it moved the cue's positions.
 pub fn edit(times: &Times, change: impl FnOnce(&mut SoundCue) -> Remap) -> (Times, Remap) {
@@ -27,6 +33,115 @@ pub fn edit(times: &Times, change: impl FnOnce(&mut SoundCue) -> Remap) -> (Time
 /// Splits the part at cue time `at` (without parts the first cut comes first, `at` counted before it).
 pub fn split(times: &Times, at: f64, file_secs: f64) -> (Times, Remap) {
     edit(times, |sound| sound.split_part_at(at, file_secs))
+}
+
+/// The cue that `times` stand for (to ask it where its times lie and how its parts join).
+pub fn sound_of(times: &Times) -> SoundCue {
+    let mut sound = SoundCue::placeholder();
+    times.apply_to(&mut sound);
+    sound
+}
+
+/// `times` with the level of part `part` set to `db` (limited to the part range).
+pub fn with_gain(times: &Times, part: usize, db: f64) -> Times {
+    edit(times, |sound| {
+        sound.set_part_gain(part, db);
+        Remap::identity()
+    })
+    .0
+}
+
+/// `times` with the fade into part `part` set to `fade` seconds, `before` of it before the split (`None`: default
+/// length, automatic placement).
+pub fn with_fade(times: &Times, part: usize, fade: Option<f64>, before: Option<f64>) -> Times {
+    edit(times, |sound| {
+        sound.set_part_fade(part, fade, before);
+        Remap::identity()
+    })
+    .0
+}
+
+/// `times` with a vamp over exactly the first pass of part `part` (vamps it overlaps give way to it).
+pub fn vamp_part(times: &Times, part: usize, file_secs: f64) -> Times {
+    let Some(pass) =
+        passes(&times.parts, file_secs).into_iter().find(|span| span.part == part && span.len > 0.0)
+    else {
+        return times.clone();
+    };
+    let vamp = Vamp { start: pass.at, end: pass.end() };
+    let mut next = times.clone();
+    next.vamps.retain(|other| other.end <= vamp.start || other.start >= vamp.end);
+    next.vamps.push(vamp);
+    next.vamps.sort_by(|a, b| a.start.total_cmp(&b.start));
+    next
+}
+
+/// The level line's height (0 at the top of the waveform, 1 at its bottom) of `db`.
+pub fn db_share(db: f64) -> f64 {
+    ((TOP_DB - db) / (TOP_DB - BOTTOM_DB)).clamp(0.0, 1.0)
+}
+
+/// The level a dragged level line gives at `share` of the waveform's height (beyond its edges too): to the half dB,
+/// within the part range, near 0 dB onto it unless `free` (Alt).
+pub fn dragged_db(share: f64, free: bool) -> f64 {
+    let db = TOP_DB - share * (TOP_DB - BOTTOM_DB);
+    if !free && db.abs() < SNAP_DB {
+        return 0.0;
+    }
+    ((db * 2.0).round() / 2.0).clamp(PART_GAIN_MIN, PART_GAIN_MAX)
+}
+
+/// The fade into a part as the waveform shows it: how its part joins the one before, and the resolved fade's window
+/// around the split.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FadeWindow {
+    pub join: Join,
+    /// The split, cue seconds.
+    pub at: f64,
+    /// Seconds of the fade before and after the split.
+    pub before: f64,
+    pub after: f64,
+}
+
+impl FadeWindow {
+    pub fn len(&self) -> f64 {
+        self.before + self.after
+    }
+}
+
+/// The fade into part `part` of `times`, if one joins it (not the first part, not one that only goes on at the same
+/// level).
+pub fn fade_window(times: &Times, part: usize, file_secs: f64) -> Option<FadeWindow> {
+    let (join, pass) = sound_of(times).join_into(part, file_secs)?;
+    (join != Join::Same).then_some(FadeWindow { join, at: pass.at, before: pass.before, after: pass.after })
+}
+
+/// How much of a fade `len` seconds long lies before the split once its bar, from `was` seconds before it, is dragged
+/// `delta` seconds later: never off the split; within `near` seconds of all before, centred or all after it snaps
+/// there (`near` 0: not at all). To the millisecond.
+pub fn shifted_before(was: f64, len: f64, delta: f64, near: f64) -> f64 {
+    let before = (was - delta).clamp(0.0, len);
+    let snapped = [0.0, len / 2.0, len]
+        .into_iter()
+        .filter(|target| (target - before).abs() <= near)
+        .min_by(|a, b| (a - before).abs().total_cmp(&(b - before).abs()))
+        .unwrap_or(before);
+    round_ms(snapped)
+}
+
+/// The level at each of `count` evenly spaced cue times from `from` to `to` of the resolved `passes` (dB; `None`
+/// outside them), for the level line.
+pub fn levels(passes: &[Pass], from: f64, to: f64, count: usize) -> Vec<f64> {
+    let step = if count > 1 { (to - from) / (count - 1) as f64 } else { 0.0 };
+    (0..count).filter_map(|i| jq_show::parts::level_at(passes, from + step * i as f64)).collect()
+}
+
+/// The lowest and the highest level of the parts of the file (silence has none); `None` without any.
+pub fn level_range(parts: &[Part]) -> Option<(f64, f64)> {
+    parts.iter().filter(|part| !part.is_silence()).map(Part::gain_db).fold(None, |range, db| match range {
+        None => Some((db, db)),
+        Some((low, high)) => Some((f64::min(low, db), f64::max(high, db))),
+    })
 }
 
 /// How long the cue's time line is: its parts end to end, or the file.
@@ -265,6 +380,68 @@ mod tests {
         assert_eq!(moved.parts, [Part::file(24.0, 32.0), Part::file(0.0, 8.0)]);
         assert_eq!(moved.marks, [2.0]);
         assert_eq!(moved.vamps, [Vamp { start: 1.0, end: 2.0 }]);
+    }
+
+    #[test]
+    fn a_dragged_level_line_snaps_to_0_db() {
+        assert_eq!(db_share(TOP_DB), 0.0);
+        assert_eq!(db_share(BOTTOM_DB), 1.0);
+        assert_eq!(db_share(-60.0), 1.0, "below the bottom: on it");
+        assert_eq!(dragged_db(db_share(-8.2), false), -8.0);
+        assert_eq!(dragged_db(db_share(0.6), false), 0.0);
+        assert_eq!(dragged_db(db_share(0.6), true), 0.5, "Alt: freely");
+        assert_eq!(dragged_db(-0.5, false), 12.0, "above the top: the highest level");
+        assert_eq!(dragged_db(3.0, false), -60.0, "far below: the lowest");
+    }
+
+    #[test]
+    fn a_shifted_fade_touches_the_split_and_snaps() {
+        assert_eq!(shifted_before(0.3, 0.3, 0.1, 0.0), 0.2);
+        assert_eq!(shifted_before(0.3, 0.3, 0.14, 0.02), 0.15, "centred");
+        assert_eq!(shifted_before(0.3, 0.3, 0.29, 0.02), 0.0, "all after it");
+        assert_eq!(shifted_before(0.0, 0.3, -0.29, 0.02), 0.3, "all before it");
+        assert_eq!(shifted_before(0.1, 0.3, 5.0, 0.0), 0.0, "never off the split");
+        assert_eq!(shifted_before(0.1, 0.3, -5.0, 0.0), 0.3);
+    }
+
+    #[test]
+    fn the_fade_window_into_a_part() {
+        let t = times(vec![
+            Part::file(0.0, 8.0),
+            Part::file(8.0, 16.0),
+            Part::file(16.0, 24.0).gain(-6.0),
+            Part::file(30.0, 32.0).fade(Some(0.5), Some(0.2)),
+        ]);
+        assert_eq!(fade_window(&t, 0, FILE), None, "the first part");
+        assert_eq!(fade_window(&t, 1, FILE), None, "the file goes on at the same level");
+        let level = fade_window(&t, 2, FILE).unwrap();
+        assert_eq!((level.join, level.at, level.before, level.after), (Join::Level, 16.0, 0.3, 0.0));
+        let cross = fade_window(&t, 3, FILE).unwrap();
+        assert_eq!((cross.join, cross.at, cross.before), (Join::Jump, 24.0, 0.2));
+        assert!((cross.len() - 0.5).abs() < 1e-9);
+        let moved = with_fade(&t, 3, Some(0.5), Some(0.5));
+        assert_eq!(fade_window(&moved, 3, FILE).unwrap().after, 0.0);
+        let louder = with_gain(&t, 2, 30.0);
+        assert_eq!(louder.parts[2].gain_db(), 12.0, "within the part range");
+        assert_eq!(level_range(&t.parts), Some((-6.0, 0.0)));
+        assert_eq!(level_range(&[Part::silence(1.0)]), None);
+    }
+
+    #[test]
+    fn a_part_gets_a_vamp_over_its_first_pass() {
+        let mut t = times(vec![Part::file(0.0, 8.0), Part::file(24.0, 32.0).times(2)]);
+        t.vamps = vec![Vamp { start: 2.0, end: 10.0 }, Vamp { start: 30.0, end: 31.0 }];
+        let vamped = vamp_part(&t, 1, FILE);
+        assert_eq!(vamped.vamps, [Vamp { start: 8.0, end: 16.0 }, Vamp { start: 30.0, end: 31.0 }]);
+        assert_eq!(vamp_part(&t, 5, FILE), t, "no such part");
+    }
+
+    #[test]
+    fn the_level_line_follows_the_fades() {
+        let t =
+            times(vec![Part::file(0.0, 8.0), Part::file(8.0, 16.0).gain(-6.0).fade(Some(2.0), Some(1.0))]);
+        let resolved = sound_of(&t).resolve(FILE);
+        assert_eq!(levels(&resolved, 6.0, 10.0, 5), [0.0, 0.0, -3.0, -6.0, -6.0]);
     }
 
     #[test]

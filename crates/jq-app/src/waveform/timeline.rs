@@ -4,8 +4,11 @@
 //!
 //! A cue with parts is drawn in its cue time: each pass from the file's peaks in the colour of its place in the file,
 //! under a header strip that selects the part and drags it elsewhere; the selected part is outlined, its edges trim
-//! it. Above it the whole file lies in a slim lane of its own (what plays coloured, the rest dim; a drag across it picks
-//! a stretch to insert), each pass joined to its place there by a ribbon.
+//! it. Each pass is drawn at its level, which a yellow line shows (following the level fades between parts); the
+//! selected part's line is dragged up and down to set its level (snapping to 0 dB, Alt freely), and a yellow bar at
+//! its split shows the fade into it, dragged sideways to shift that fade around the split (snapping to all before,
+//! centred and all after it). Above it the whole file lies in a slim lane of its own (what plays coloured, the rest
+//! dim; a drag across it picks a stretch to insert), each pass joined to its place there by a ribbon.
 //!
 //! The timeline keeps its own scroll offset and draws everything in the view's coordinates: the peaks one column per
 //! device pixel (from detail [`Tiles`] where the overview is too coarse), the rest as placed boxes. A column always
@@ -27,10 +30,13 @@ use gpui_kit::{
     div, fill, point, px, rgb, size,
 };
 
-use jq_show::SoundCue;
-use jq_show::parts::Span;
+use jq_show::parts::{Span, level_at};
+use jq_show::{Pass, SoundCue};
 
-use super::parts::{self as part_edit, bounds, move_slot, part_at, passes, snap_targets, trimmed};
+use super::parts::{
+    self as part_edit, bounds, db_share, dragged_db, fade_window, levels, move_slot, part_at, passes,
+    shifted_before, snap_targets, trimmed,
+};
 use super::peaks::{Load, Peaks, Tiles};
 use super::{
     Edge, FadeSegment, Handle, Stretch, Times, drag_handle, fade_segments, grip, level_of, ruler_label,
@@ -41,7 +47,7 @@ use crate::format::position as fmt_position;
 use crate::i18n::t;
 use crate::input::round_ms;
 use crate::theme::{StyleExt, alpha, color, font, radius, space, text};
-use crate::widgets::{Glider, WHEEL_GLIDE};
+use crate::widgets::{Glider, Tip, TipExt, WHEEL_GLIDE};
 
 /// Height of the time ruler above the waveform.
 const RULER: f32 = 20.0;
@@ -60,6 +66,11 @@ const HEADER: f32 = 18.0;
 /// How near (px) an edge snaps to a mark or another part's edge, and how far a header moves before it drags.
 const SNAP_PX: f64 = 8.0;
 const DRAG_PX: f32 = 4.0;
+/// Room above and below the level lines in the waveform (px).
+const LINE_MARGIN: f32 = 6.0;
+/// Height of the fade bar at the top of the waveform, and of the level line's grip.
+const FADE_BAR: f32 = 8.0;
+const LINE_GRIP: f32 = 12.0;
 
 /// What the dialog hears from its timeline.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +112,11 @@ enum Press {
     Trim(Trim),
     /// A part by its header, from where it was pressed (window x), and where it would go (index and cue time).
     Move { part: usize, from: Pixels, slot: Option<(usize, f64)> },
+    /// A part's level line, with the times when it was pressed and the edited copy.
+    Level { part: usize, base: Times, times: Times },
+    /// The bar of the fade into a part: from where it was pressed (window x), how much of the fade lay before the
+    /// split then and how long it is; the times then and the edited copy.
+    Fade { part: usize, from: Pixels, was: f64, len: f64, base: Times, times: Times },
 }
 
 /// A part's edge being dragged.
@@ -290,6 +306,7 @@ impl Timeline {
         match &self.press {
             Some(Press::Handle(_, times)) => Some(times),
             Some(Press::Trim(trim)) => Some(&trim.times),
+            Some(Press::Level { times, .. } | Press::Fade { times, .. }) => Some(times),
             _ => None,
         }
     }
@@ -435,6 +452,39 @@ impl Timeline {
         cx.notify();
     }
 
+    /// Presses the level line of part `part`.
+    fn grab_level(&mut self, part: usize, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked) else {
+            return;
+        };
+        let base = shown.times.clone();
+        self.press = Some(Press::Level { part, times: base.clone(), base });
+        cx.notify();
+    }
+
+    /// Presses the bar of the fade into part `part` at window x `x`.
+    fn grab_fade(&mut self, part: usize, x: Pixels, cx: &mut Context<Self>) {
+        let file = self.file_duration(cx);
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked) else {
+            return;
+        };
+        let Some(window) = fade_window(&shown.times, part, file) else {
+            return;
+        };
+        let base = shown.times.clone();
+        let (was, len) = (window.before, window.len());
+        self.press = Some(Press::Fade { part, from: x, was, len, times: base.clone(), base });
+        cx.notify();
+    }
+
+    /// The share of the waveform's height (0 at the top of the level lines' room, 1 at its bottom) at window y `y`.
+    fn line_share(&self, y: Pixels) -> f64 {
+        let view = self.view.get();
+        let top = f32::from(view.origin.y) + self.wave_top() + LINE_MARGIN;
+        let height = f32::from(view.size.height) - self.wave_top() - 2.0 * LINE_MARGIN;
+        if height <= 0.0 { 0.0 } else { f64::from((f32::from(y) - top) / height) }
+    }
+
     /// Presses the header of part `part`: selects it, and drags it once the pointer moves.
     fn grab_header(&mut self, part: usize, x: Pixels, cx: &mut Context<Self>) {
         self.selected = Some(part);
@@ -494,6 +544,21 @@ impl Timeline {
                     *slot = Some(move_slot(&parts, *part, at, file));
                 }
             }
+            Some(Press::Level { .. }) => {
+                let share = self.line_share(e.position.y);
+                if let Some(Press::Level { part, base, times }) = self.press.as_mut() {
+                    *times = part_edit::with_gain(base, *part, dragged_db(share, e.modifiers.alt));
+                }
+            }
+            Some(Press::Fade { part, from, was, len, base, times }) => {
+                if pps > 0.0 {
+                    let delta = f64::from(f32::from(e.position.x - *from)) / pps;
+                    let near = if e.modifiers.alt { 0.0 } else { SNAP_PX / pps };
+                    let before = shifted_before(*was, *len, delta, near);
+                    let fade = base.parts.get(*part).and_then(|part| part.fade);
+                    *times = part_edit::with_fade(base, *part, fade, Some(before));
+                }
+            }
             Some(Press::Thumb(from, left)) => {
                 let (from, left) = (*from, *left);
                 let travel = self.view_width() - self.thumb_width();
@@ -525,9 +590,9 @@ impl Timeline {
                     cx.emit(TimelineEvent::Commit(times));
                 }
             }
-            Press::Trim(trim) => {
-                if self.shown.as_ref().is_some_and(|shown| shown.times != trim.times) {
-                    cx.emit(TimelineEvent::Commit(trim.times));
+            Press::Trim(Trim { times, .. }) | Press::Level { times, .. } | Press::Fade { times, .. } => {
+                if self.shown.as_ref().is_some_and(|shown| shown.times != times) {
+                    cx.emit(TimelineEvent::Commit(times));
                 }
             }
             Press::Pick(at) => {
@@ -686,11 +751,12 @@ fn file_ranges(spans: &[Span], from: f64, to: f64) -> Vec<(f64, f64)> {
 }
 
 /// [`columns`] of a cue with parts, in cue time: each column from the file's peaks where its pass plays (pieced
-/// together from the overview and the detail tiles, as the file's own), in its pass's colour (`colours`, one per pass);
-/// nothing where no pass is.
+/// together from the overview and the detail tiles, as the file's own) at the level it plays at there (`resolved`), in
+/// its pass's colour (`colours`, one per pass); nothing where no pass is.
 #[allow(clippy::too_many_arguments)]
-fn cue_columns(
+pub(super) fn cue_columns(
     spans: &[Span],
+    resolved: &[Pass],
     colours: &[Hsla],
     overview: &Stretch,
     tiles: &Tiles,
@@ -717,7 +783,10 @@ fn cue_columns(
             let file_since = from + (since - span.at);
             let file_until = from + (((column + 1) as f64 / per_sec).min(span.end()) - span.at);
             let detail = level.and_then(|level| tiles.at(level, file_since));
-            (level_of(detail.unwrap_or(overview), file_since, file_until.max(file_since)) as f32, colour)
+            let peak = level_of(detail.unwrap_or(overview), file_since, file_until.max(file_since));
+            let middle = since + (file_until - file_since) / 2.0;
+            let gain = level_at(resolved, middle).map_or(1.0, |db| 10f64.powf(db / 20.0));
+            ((peak * gain).min(1.0) as f32, colour)
         })
         .collect()
 }
@@ -767,6 +836,7 @@ impl Timeline {
         file_duration: f64,
         lane_top: f32,
         sound: &SoundCue,
+        resolved: &[Pass],
         x: impl Fn(f64) -> f32 + Copy,
         file_x: impl Fn(f64) -> f32 + Copy,
         shown: &Shown,
@@ -920,6 +990,66 @@ impl Timeline {
                 ));
             }
         }
+        for span in spans.iter().filter(|span| span.pass == 0 && span.from.is_some()) {
+            let Some(part) = times.parts.get(span.part).filter(|part| part.gain_db() != 0.0) else {
+                continue;
+            };
+            if x(span.end()) - x(span.at) < 64.0 {
+                continue;
+            }
+            let db = part.gain_db();
+            let y = self.line_y(db);
+            list.push(
+                div()
+                    .absolute()
+                    .top(px(if db < -24.0 { y - 18.0 } else { y + 3.0 }))
+                    .left(px(x(span.at) + 10.0))
+                    .font_family(font::MONO)
+                    .text_size(px(11.0))
+                    .line_height(px(15.0))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(rgb(color::FADE_SOFT))
+                    .whitespace_nowrap()
+                    .child(crate::format::db(Some(db)))
+                    .into_any_element(),
+            );
+        }
+        if let Some(part) = selected {
+            list.extend(self.fade_bar(times, part, file_duration, x, locked, cx));
+            if !locked
+                && let Some(item) = times.parts.get(part).filter(|part| !part.is_silence())
+                && let Some((from, to)) = bounds(&times.parts, part, file_duration)
+            {
+                // Between the edges' grips.
+                let (left, right) = (x(from) + 12.0, x(to) - 12.0);
+                let level =
+                    resolved.iter().find(|pass| pass.part == part).map_or(item.gain_db(), |p| p.gain_db);
+                let number = part + 1;
+                list.push(
+                    div()
+                        .id("timeline-level")
+                        .absolute()
+                        .top(px(self.line_y(level) - LINE_GRIP / 2.0))
+                        .h(px(LINE_GRIP))
+                        .left(px(left))
+                        .w(px((right - left).max(4.0)))
+                        .cursor(CursorStyle::ResizeUpDown)
+                        .touch_drag()
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(t!("wave.part_level_line", number = number)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.grab_level(part, cx);
+                            }),
+                        )
+                        .with_tip(Tip::new(t!("wave.drag_level")))
+                        .test_support()
+                        .into_any_element(),
+                );
+            }
+        }
         if let Some(Press::Move { slot: Some((_, secs)), .. }) = &self.press {
             list.push(
                 div()
@@ -935,6 +1065,74 @@ impl Timeline {
         }
         list
     }
+}
+
+impl Timeline {
+    /// The y (in the view) of the level line at `db`.
+    pub(crate) fn line_y(&self, db: f64) -> f32 {
+        let height = f32::from(self.view.get().size.height) - self.wave_top() - 2.0 * LINE_MARGIN;
+        self.wave_top() + LINE_MARGIN + db_share(db) as f32 * height.max(0.0)
+    }
+
+    /// The fade into part `part` as a window over the waveform with a yellow bar at its top, which is dragged sideways
+    /// (unless `locked`); nothing where no fade joins the part.
+    fn fade_bar(
+        &self,
+        times: &Times,
+        part: usize,
+        file_duration: f64,
+        x: impl Fn(f64) -> f32,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let Some(window) = fade_window(times, part, file_duration) else {
+            return Vec::new();
+        };
+        let wave_top = self.wave_top();
+        let (from, to) = (x(window.at - window.before), x(window.at + window.after));
+        let width = (to - from).max(1.0);
+        let shade = div()
+            .absolute()
+            .top(px(wave_top))
+            .bottom_0()
+            .left(px(from))
+            .w(px(width))
+            .bg(alpha(color::FADE_SOFT, 0.14))
+            .into_any_element();
+        // At least as wide as a handle, around the window.
+        let grip = width.max(12.0);
+        let bar = div()
+            .id("timeline-fade-bar")
+            .absolute()
+            .top(px(wave_top))
+            .h(px(FADE_BAR + 4.0))
+            .left(px(from + width / 2.0 - grip / 2.0))
+            .w(px(grip))
+            .flex()
+            .justify_center()
+            .role(Role::Button)
+            .aria_label(SharedString::from(t!("wave.fade_into", number = part + 1)))
+            .when(!locked, |this| {
+                this.cursor(CursorStyle::ResizeLeftRight).touch_drag().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.grab_fade(part, e.position.x, cx);
+                    }),
+                )
+            })
+            .with_tip(Tip::new(t!("wave.drag_fade_bar")))
+            .child(div().mt(px(1.0)).w(px(width.max(3.0))).h(px(FADE_BAR)).bg(rgb(color::FADE_SOFT)))
+            .test_support()
+            .into_any_element();
+        vec![shade, bar]
+    }
+}
+
+/// A level line: its points (view x, y) and how wide it is drawn.
+struct LevelLine {
+    points: Vec<(f32, f32)>,
+    width: f32,
 }
 
 impl Render for Timeline {
@@ -1023,6 +1221,8 @@ impl Render for Timeline {
             if file_duration > 0.0 { width * (secs / file_duration).clamp(0.0, 1.0) as f32 } else { 0.0 }
         };
         let selected = self.selected.filter(|_| has_parts);
+        let sound = part_edit::sound_of(&times);
+        let resolved = if has_parts { sound.resolve(file_duration) } else { Vec::new() };
         let colours: Vec<Hsla> = spans
             .iter()
             .map(|span| part_edit::colour(&times.parts[span.part], span.pass, file_duration))
@@ -1031,7 +1231,17 @@ impl Render for Timeline {
         let picture = {
             let count = (width.max(0.0) * scale).ceil() as usize;
             let peaks = if has_parts {
-                cue_columns(&spans, &colours, &overview, &self.tiles, level, columns_per_sec, first, count)
+                cue_columns(
+                    &spans,
+                    &resolved,
+                    &colours,
+                    &overview,
+                    &self.tiles,
+                    level,
+                    columns_per_sec,
+                    first,
+                    count,
+                )
             } else {
                 let colour: Hsla = rgb(color::FG_2).into();
                 columns(&overview, &self.tiles, level, columns_per_sec, first, count)
@@ -1058,6 +1268,28 @@ impl Render for Timeline {
             } else {
                 Vec::new()
             };
+            // Each pass's level line, where it is in view, a point every 3 px.
+            let shown_from = left / pps.max(1e-9);
+            let shown_to = (left + f64::from(width)) / pps.max(1e-9);
+            let lines: Vec<LevelLine> = spans
+                .iter()
+                .filter(|_| pps > 0.0)
+                .filter_map(|span| {
+                    let (from, to) = (span.at.max(shown_from), (span.end() - 1e-6).min(shown_to));
+                    if to <= from {
+                        return None;
+                    }
+                    span.from?;
+                    let count = (((to - from) * pps / 3.0).ceil() as usize).clamp(2, 2000);
+                    let step = (to - from) / (count - 1) as f64;
+                    let points = levels(&resolved, from, to, count)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, db)| (x(from + step * i as f64), self.line_y(db)))
+                        .collect();
+                    Some(LevelLine { points, width: if selected == Some(span.part) { 2.5 } else { 1.5 } })
+                })
+                .collect();
             let fades = fade_segments(&times, end, shown.floor_db);
             let press = self.press.is_some();
             let dragging_handle = self.dragged().is_some();
@@ -1070,6 +1302,7 @@ impl Render for Timeline {
                         paint_ribbons(&ribbons, lane_top, bounds, window);
                     }
                     paint_columns(&peaks, wave_top, f32::from(bounds.size.height) - wave_top, bounds, window);
+                    paint_lines(&lines, bounds, window);
                     paint_fades(&fades, pps, left, wave_top, bounds, window);
                     if press {
                         if dragging_handle {
@@ -1161,12 +1394,19 @@ impl Render for Timeline {
             .playhead
             .map(|secs| full_height().left(at(secs)).ml(px(-1.0)).w(space(0.5)).bg(rgb(color::GO)));
         let parts = has_parts.then(|| {
-            let sound = {
-                let mut sound = SoundCue::placeholder();
-                times.apply_to(&mut sound);
-                sound
-            };
-            self.parts_layer(&times, &spans, &colours, file_duration, lane_top, &sound, x, file_x, &shown, cx)
+            self.parts_layer(
+                &times,
+                &spans,
+                &colours,
+                file_duration,
+                lane_top,
+                &sound,
+                &resolved,
+                x,
+                file_x,
+                &shown,
+                cx,
+            )
         });
 
         let entity = cx.entity();
@@ -1379,6 +1619,22 @@ fn paint_columns(
         let half = (peak * reach).max(0.5);
         let origin = point(left + px(column as f32 * width), middle - px(half));
         window.paint_quad(fill(Bounds::new(origin, size(px(width), px(half * 2.0))), colour));
+    }
+}
+
+/// The level lines, in the colour of levels.
+fn paint_lines(lines: &[LevelLine], bounds: Bounds<Pixels>, window: &mut Window) {
+    for line in lines {
+        let Some(&(x0, y0)) = line.points.first() else { continue };
+        let at = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
+        let mut path = PathBuilder::stroke(px(line.width));
+        path.move_to(at(x0, y0));
+        for &(x, y) in &line.points[1..] {
+            path.line_to(at(x, y));
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(color::FADE_SOFT));
+        }
     }
 }
 
