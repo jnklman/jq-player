@@ -55,7 +55,7 @@ in English and German.
   audition on the preview output (also just a section, a part or around a vamp's loop point).
 - **Parts** of a sound cue or playlist item, arranged in the waveform editor without touching the file: split, remove,
   duplicate, reorder, repeat and trim them, put silence between them, give each its own level and a crossfade or level
-  fade that can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their
+  fade whose ends can be dragged and which can be shifted around the join, and play a join to check it. Start, end, marks and vamps move with their
   material. A playlist item opens its waveform from its row in the inspector.
 - Audio files dragged from the file manager onto the cue list become sound cues.
 

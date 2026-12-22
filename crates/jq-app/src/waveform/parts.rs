@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use gpui_kit::{Hsla, Rgba, rgb};
-use jq_show::parts::{Join, PART_GAIN_MAX, PART_GAIN_MIN, Span, spans};
+use jq_show::parts::{Join, MIN_FADE, PART_GAIN_MAX, PART_GAIN_MIN, Span, spans};
 use jq_show::{Material, Part, Pass, Remap, SoundCue, Vamp};
 
 use super::{Edge, Times};
@@ -203,6 +203,38 @@ pub fn shifted_before(was: f64, len: f64, delta: f64, near: f64) -> f64 {
         .min_by(|a, b| (a - before).abs().total_cmp(&(b - before).abs()))
         .unwrap_or(before);
     round_ms(snapped)
+}
+
+/// The fade `window` (its length and how much of it lies before the split) with its `edge` dragged to cue time `at`; the
+/// other edge stays. Never across the split nor more than `most` seconds away from it, and never shorter than the
+/// shortest fade; within `near` seconds of the split, of as far from it as the other edge or of one of `targets` it
+/// snaps there (`near` 0: not at all). To the millisecond.
+pub fn resized_fade(
+    window: &FadeWindow,
+    edge: Edge,
+    at: f64,
+    most: f64,
+    targets: &[f64],
+    near: f64,
+) -> (f64, f64) {
+    // Both as distances from the split, to the edge's side.
+    let (side, other) = match edge {
+        Edge::Start => (-1.0, window.after),
+        Edge::End => (1.0, window.before),
+    };
+    let dragged = (at - window.at) * side;
+    let snapped = targets
+        .iter()
+        .map(|target| (target - window.at) * side)
+        .filter(|&target| target >= 0.0)
+        .chain([0.0, other])
+        .filter(|target| (target - dragged).abs() <= near)
+        .min_by(|a, b| (a - dragged).abs().total_cmp(&(b - dragged).abs()))
+        .unwrap_or(dragged);
+    let least = (MIN_FADE - other).max(0.0);
+    let (own, other) = (round_ms(snapped.clamp(least, most.max(least))), round_ms(other));
+    let before = if edge == Edge::Start { own } else { other };
+    (round_ms(own + other), before)
 }
 
 /// The level at each of `count` evenly spaced cue times from `from` to `to` of the resolved `passes` (dB; `None`
@@ -584,6 +616,21 @@ mod tests {
         assert_eq!(louder.parts[2].gain_db(), 12.0, "within the part range");
         assert_eq!(level_range(&t.parts), Some((-6.0, 0.0)));
         assert_eq!(level_range(&[Part::silence(1.0)]), None);
+    }
+
+    #[test]
+    fn a_fades_edges_are_dragged_one_by_one() {
+        let window = FadeWindow { join: Join::Jump, at: 10.0, before: 1.0, after: 0.5 };
+        let drag = |edge, at| resized_fade(&window, edge, at, 4.0, &[7.0], 0.1);
+        assert_eq!(drag(Edge::Start, 8.0), (2.5, 2.0), "the end stays");
+        assert_eq!(drag(Edge::End, 12.0), (3.0, 1.0), "the start stays");
+        assert_eq!(drag(Edge::Start, 7.05), (3.5, 3.0), "onto a target");
+        assert_eq!(drag(Edge::Start, 9.45), (1.0, 0.5), "as far from the split as the end");
+        assert_eq!(drag(Edge::Start, 12.0), (0.5, 0.0), "not across the split");
+        assert_eq!(drag(Edge::End, 30.0), (5.0, 1.0), "no further than the part");
+        let shortest = FadeWindow { before: MIN_FADE, after: 0.0, ..window };
+        assert_eq!(resized_fade(&shortest, Edge::Start, 11.0, 4.0, &[], 0.0), (MIN_FADE, MIN_FADE));
+        assert_eq!(resized_fade(&shortest, Edge::End, 11.0, 4.0, &[], 0.0), (1.005, MIN_FADE));
     }
 
     #[test]

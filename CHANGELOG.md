@@ -18,6 +18,7 @@ different in the app, not how the code changed). The Release workflow turns
   silence, remove it (Del), let the cue start and end there, or play it and try its loop first.
 - The waveform dialog plays a whole part with "Play part", and has buttons for undo and redo and to zoom to what is
   selected.
+- The start and the end of a fade between two parts can be dragged in the waveform dialog to change its length.
 
 ### Changed
 

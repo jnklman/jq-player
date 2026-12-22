@@ -45,8 +45,8 @@ use jq_show::parts::{Join, Span, level_at};
 use jq_show::{Pass, SoundCue};
 
 use super::parts::{
-    self as part_edit, bounds, db_share, dragged_db, fade_window, levels, move_slot, passes, section_targets,
-    shifted_before, snap, snap_targets, trimmed,
+    self as part_edit, FadeWindow, bounds, db_share, dragged_db, fade_window, levels, move_slot, passes,
+    section_targets, shifted_before, snap, snap_targets, trimmed,
 };
 use super::peaks::{Load, Peaks, Tiles};
 use super::selection::Selection;
@@ -104,6 +104,10 @@ const DRAG_SCROLL_MAX: f32 = 3000.0;
 const LINE_MARGIN: f32 = 6.0;
 /// Height of the fade bar at the top of the waveform, and of the level line's grip.
 const FADE_BAR: f32 = 8.0;
+/// Width and height of the handle at an end of that bar, and how much of its width lies within the fade.
+const FADE_EDGE: f32 = 12.0;
+const FADE_EDGE_HEIGHT: f32 = 18.0;
+const FADE_EDGE_IN: f32 = 4.0;
 const LINE_GRIP: f32 = 12.0;
 /// Height of the scrollbar along the bottom (px).
 const SCROLLBAR: f32 = 12.0;
@@ -178,6 +182,17 @@ enum Press {
     /// The bar of the fade into a part: from where it was pressed (window x), how much of the fade lay before the
     /// split then and how long it is; the times then and the edited copy.
     Fade { part: usize, from: Pixels, was: f64, len: f64, base: Times, times: Times },
+    /// An edge of the fade into a part, which changes its length: from where it was pressed (window x), the fade then
+    /// and how far from the split the edge may go; the times then and the edited copy.
+    FadeEdge {
+        part: usize,
+        edge: Edge,
+        from: Pixels,
+        window: FadeWindow,
+        most: f64,
+        base: Times,
+        times: Times,
+    },
 }
 
 /// A part's edge being dragged.
@@ -464,7 +479,9 @@ impl Timeline {
         match &self.press {
             Some(Press::Handle(_, times)) => Some(times),
             Some(Press::Trim(trim)) => Some(&trim.times),
-            Some(Press::Level { times, .. } | Press::Fade { times, .. }) => Some(times),
+            Some(Press::Level { times, .. } | Press::Fade { times, .. } | Press::FadeEdge { times, .. }) => {
+                Some(times)
+            }
             _ => None,
         }
     }
@@ -815,6 +832,32 @@ impl Timeline {
         cx.notify();
     }
 
+    /// Presses an edge of the fade into part `part` at window x `x`. It goes no further than the part on its side
+    /// reaches (unless it is there already).
+    fn grab_fade_edge(&mut self, part: usize, edge: Edge, x: Pixels, cx: &mut Context<Self>) {
+        let file = self.file_duration(cx);
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.locked) else {
+            return;
+        };
+        let Some(window) = fade_window(&shown.times, part, file) else {
+            return;
+        };
+        let base = shown.times.clone();
+        let spans = passes(&base.parts, file);
+        let reach = |own: f64, len: Option<f64>| len.unwrap_or(0.0).max(own);
+        let most = match edge {
+            Edge::Start => {
+                let before = spans.iter().rfind(|span| span.part < part && span.len > 0.0);
+                reach(window.before, before.map(|span| span.len))
+            }
+            Edge::End => {
+                reach(window.after, spans.iter().find(|span| span.part == part).map(|span| span.len))
+            }
+        };
+        self.press = Some(Press::FadeEdge { part, edge, from: x, window, most, times: base.clone(), base });
+        cx.notify();
+    }
+
     /// The share of the waveform's height (0 at the top of the level lines' room, 1 at its bottom) at window y `y`.
     fn line_share(&self, y: Pixels) -> f64 {
         let view = self.view.get();
@@ -930,6 +973,18 @@ impl Timeline {
                     *times = part_edit::with_fade(base, *part, fade, Some(before));
                 }
             }
+            Some(Press::FadeEdge { part, edge, from, window, most, base, times }) => {
+                if pps > 0.0 {
+                    let was = match edge {
+                        Edge::Start => window.at - window.before,
+                        Edge::End => window.at + window.after,
+                    };
+                    let at = was + f64::from(f32::from(position.x - *from)) / pps;
+                    let targets = section_targets(base, duration, file);
+                    let (fade, before) = part_edit::resized_fade(window, *edge, at, *most, &targets, near);
+                    *times = part_edit::with_fade(base, *part, Some(fade), Some(before));
+                }
+            }
             Some(Press::Thumb(from, left)) => {
                 let (from, left) = (*from, *left);
                 let travel = self.view_width() - self.thumb_width();
@@ -989,7 +1044,7 @@ impl Timeline {
                     cx.emit(TimelineEvent::Commit(trim.times));
                 }
             }
-            Press::Level { times, .. } | Press::Fade { times, .. } => {
+            Press::Level { times, .. } | Press::Fade { times, .. } | Press::FadeEdge { times, .. } => {
                 if self.shown.as_ref().is_some_and(|shown| shown.times != times) {
                     cx.emit(TimelineEvent::Commit(times));
                 }
@@ -1953,8 +2008,8 @@ impl Timeline {
         self.wave_top() + LINE_MARGIN + db_share(db) as f32 * height.max(0.0)
     }
 
-    /// The fade into part `part` as a window over the waveform with a yellow bar at its top, which is dragged sideways
-    /// (unless `locked`); nothing where no fade joins the part.
+    /// The fade into part `part` as a window over the waveform with a yellow bar at its top, which is dragged sideways,
+    /// and a handle at each of its ends, which changes its length (unless `locked`); nothing where no fade joins the part.
     fn fade_bar(
         &self,
         times: &Times,
@@ -2004,7 +2059,55 @@ impl Timeline {
             .child(div().mt(px(1.0)).w(px(width.max(3.0))).h(px(FADE_BAR)).bg(rgb(color::FADE_SOFT)))
             .test_support()
             .into_any_element();
-        vec![shade, bar]
+        if locked {
+            return vec![shade, bar];
+        }
+        // The handles lie over the bar's ends; where it is too narrow for all three, beside it.
+        let middle = from + width / 2.0;
+        let handle = |edge: Edge, cx: &mut Context<Self>| {
+            let (id, left, label) = match edge {
+                Edge::Start => (
+                    "timeline-fade-start",
+                    (from + FADE_EDGE_IN).min(middle - 6.0) - FADE_EDGE,
+                    t!("wave.fade_start", number = part + 1),
+                ),
+                Edge::End => (
+                    "timeline-fade-end",
+                    (from + width - FADE_EDGE_IN).max(middle + 6.0),
+                    t!("wave.fade_end", number = part + 1),
+                ),
+            };
+            let line = div().w(px(3.0)).h_full().rounded(px(1.5)).bg(rgb(color::FADE_SOFT));
+            div()
+                .id(id)
+                .absolute()
+                .top(px(wave_top))
+                .h(px(FADE_EDGE_HEIGHT))
+                .left(px(left))
+                .w(px(FADE_EDGE))
+                .flex()
+                // Its line at the edge of the fade.
+                .map(|this| match edge {
+                    Edge::Start => this.justify_end().pr(px(FADE_EDGE_IN - 3.0)),
+                    Edge::End => this.pl(px(FADE_EDGE_IN - 3.0)),
+                })
+                .role(Role::Button)
+                .aria_label(SharedString::from(label))
+                .cursor(CursorStyle::ResizeLeftRight)
+                .touch_drag()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.grab_fade_edge(part, edge, e.position.x, cx);
+                    }),
+                )
+                .with_tip(Tip::new(t!("wave.drag_fade_edge")))
+                .child(line)
+                .test_support()
+                .into_any_element()
+        };
+        vec![shade, bar, handle(Edge::Start, cx), handle(Edge::End, cx)]
     }
 
     /// The names of the lanes, left of them.

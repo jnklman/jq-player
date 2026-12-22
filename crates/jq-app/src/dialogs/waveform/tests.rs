@@ -734,6 +734,43 @@ fn the_fade_into_a_part_is_set_in_its_fields_and_shifted_on_its_bar(cx: &mut Tes
     assert_eq!(draft(window, cx).parts[3].fade, Some(2.0), "the length stays");
 }
 
+/// The ends of the fade into a part are dragged one by one; the other one stays. The shortest fade can be pulled open,
+/// and in show mode there are no handles.
+#[gpui_kit::test]
+fn a_fades_ends_are_dragged(cx: &mut TestAppContext) {
+    let kind = |fade: serde_json::Value| serde_json::json!({ "type": "sound", "file": "rain.wav", "parts": [{ "from": 0, "to": 10 }, fade] });
+    let drag =
+        |window: WindowHandle<WaveformDialog>, id: &'static str, secs: f32, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                let area = window.find("timeline").bounds();
+                let from = window.find(id).bounds().center();
+                window.drag(from, point(from.x + area.size.width * (secs / 20.0), from.y), cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            let part = draft(window, cx).parts[1];
+            (part.fade.unwrap(), part.fade_before.unwrap())
+        };
+    let near = |(fade, before): (f64, f64), wanted: (f64, f64)| {
+        assert!((fade - wanted.0).abs() < 0.05 && (before - wanted.1).abs() < 0.05, "{fade} {before}");
+    };
+    let jump = serde_json::json!({ "from": 20, "to": 30, "fade": 2.0, "fade_before": 1.0 });
+    let (window, _rx, _) = dialog_of(cx, false, kind(jump.clone()));
+    select(window, Selection::Part(1), cx);
+    near(drag(window, "timeline-fade-start", -2.0, cx), (4.0, 3.0));
+    near(drag(window, "timeline-fade-end", 1.0, cx), (5.0, 3.0));
+    near(drag(window, "timeline-fade-start", 8.0, cx), (2.0, 0.0));
+
+    let (window, _rx, _) = dialog_of(cx, false, kind(serde_json::json!({ "from": 20, "to": 30 })));
+    select(window, Selection::Part(1), cx);
+    near(drag(window, "timeline-fade-end", 2.0, cx), (2.0, 0.0));
+
+    let (window, _rx, _) = dialog_of(cx, true, kind(jump));
+    select(window, Selection::Part(1), cx);
+    assert!(shows(window, "timeline-fade-bar", cx));
+    assert!(!shows(window, "timeline-fade-start", cx));
+}
+
 /// "Vamp" puts a vamp over exactly the selected part; a fade shifted into it is noted before "Done".
 #[gpui_kit::test]
 fn a_part_is_vamped_and_a_fade_inside_the_vamp_is_noted(cx: &mut TestAppContext) {
