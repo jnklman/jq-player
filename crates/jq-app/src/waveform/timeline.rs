@@ -79,6 +79,8 @@ const LINE_MARGIN: f32 = 6.0;
 /// Height of the fade bar at the top of the waveform, and of the level line's grip.
 const FADE_BAR: f32 = 8.0;
 const LINE_GRIP: f32 = 12.0;
+/// Height of the scrollbar along the bottom (px); a mark's handle sits above it, so grabbing one never scrolls.
+const SCROLLBAR: f32 = 10.0;
 
 /// What the dialog hears from its timeline.
 #[derive(Clone, Debug, PartialEq)]
@@ -1671,6 +1673,7 @@ impl Render for Timeline {
                         t!("wave.mark", number = i + 1),
                     )
                     .top_auto()
+                    .bottom(px(SCROLLBAR))
                     .h(space(4.0))
                     .child(
                         canvas(|_, _, _| {}, |bounds, _, window, _| paint_diamond(bounds, 10.0, window))
@@ -1746,7 +1749,7 @@ impl Render for Timeline {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .h(space(2.5))
+                .h(px(SCROLLBAR))
                 .touch_drag()
                 .on_mouse_down(
                     MouseButton::Left,
