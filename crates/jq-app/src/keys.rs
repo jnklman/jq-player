@@ -120,7 +120,8 @@ pub enum Key {
     Cut,
     /// `linked` with Shift.
     Paste(bool),
-    Duplicate,
+    /// `linked` with Shift.
+    Duplicate(bool),
     SelectAll,
     Undo,
     Redo,
@@ -380,7 +381,7 @@ pub fn global_key(press: &Press, now: &Situation) -> Option<Key> {
             "z" => Some(if shift { Key::Redo } else { Key::Undo }),
             "y" => Some(Key::Redo),
             "c" | "x" if now.has_selection => Some(if keystroke.key == "c" { Key::Copy } else { Key::Cut }),
-            "d" if !shift => now.has_selection.then_some(Key::Duplicate),
+            "d" => now.has_selection.then_some(Key::Duplicate(shift)),
             "v" => Some(Key::Paste(shift)),
             _ => None,
         };
@@ -1005,7 +1006,7 @@ mod tests {
             assert!(!repeats(action), "{action:?}");
         }
         assert!(Key::Undo.repeats() && Key::Redo.repeats() && Key::Move(Move::By(1), false).repeats());
-        assert!(!Key::Delete.repeats() && !Key::Paste(false).repeats() && !Key::Duplicate.repeats());
+        assert!(!Key::Delete.repeats() && !Key::Paste(false).repeats() && !Key::Duplicate(false).repeats());
     }
 
     /// In show mode Space is typed into the field that finds a cue and a flag's note; a GO key that types nothing still
@@ -1044,7 +1045,10 @@ mod tests {
             global_key(&press(name), &now)
         };
         let (control, field) = (Focused::Control, Focused::TextField);
-        assert_eq!(take("ctrl-d", Mode::Edit, control, true, false), Some(Key::Duplicate));
+        assert_eq!(take("ctrl-d", Mode::Edit, control, true, false), Some(Key::Duplicate(false)));
+        assert_eq!(take("ctrl-shift-d", Mode::Edit, control, true, false), Some(Key::Duplicate(true)));
+        assert_eq!(take("ctrl-shift-d", Mode::Edit, control, true, true), None);
+        assert_eq!(take("ctrl-shift-d", Mode::Show, control, true, false), None);
         assert_eq!(take("ctrl-d", Mode::Edit, control, false, false), None);
         assert_eq!(take("ctrl-d", Mode::Edit, field, true, false), None);
         assert_eq!(take("ctrl-d", Mode::Show, control, true, false), None);

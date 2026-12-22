@@ -2,7 +2,8 @@
 //! field they belong to, where that is wider), an item's text cut off with an ellipsis; [`radius::LG`], bordered in
 //! `input` on `popover`, with a large shadow; items of 13 px text with a 16 px icon and a widely tracked `text::XS`
 //! shortcut, group headings and labels in medium `text::XS`, 1 px separators, radio and checkbox items with a check
-//! at the right, and submenus (a trigger with a caret, its entries at its right).
+//! at the right, submenus (a trigger with a caret, its entries at its right), and rows of buttons
+//! ([`Menu::buttons`]): an icon over a small label each, for the few actions used most.
 //!
 //! Not gpui-component's `PopupMenu`: it fixes an item's height (1.625 rem), the gap between items (2 px), the separator
 //! (2 px thick) and its text size, and an element item keeps at least that height, so no style reaches these metrics.
@@ -31,7 +32,7 @@ use gpui_kit::{
 
 use super::popover::{EDGE, room, window_frame};
 use super::reveal::{leaving, origin, progress, reveal, zoom_in};
-use super::{icon, tracked};
+use super::{Tip, TipExt, icon, tracked};
 use crate::assets::Icon;
 use crate::theme::{DISABLED, StyleExt, color, font as fonts, radius, shadow, space, text};
 
@@ -140,6 +141,8 @@ enum Entry {
     Label(SharedString),
     Separator,
     Item(MenuItem),
+    /// Items side by side, each an icon over its label.
+    Buttons(Vec<MenuItem>),
     /// A submenu: its trigger and its entries (never a submenu).
     Sub(MenuItem, Vec<Entry>),
 }
@@ -211,6 +214,8 @@ struct OpenSub {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Target {
     Main(usize),
+    /// A button of a row of them, by the row's entry.
+    Button(usize, usize),
     Sub(usize, usize),
 }
 
@@ -218,6 +223,8 @@ enum Target {
 pub struct Menu {
     entries: Vec<Entry>,
     selected: Option<usize>,
+    /// The highlighted button where the highlighted entry is a row of them.
+    column: usize,
     sub: Option<OpenSub>,
     focus_handle: FocusHandle,
     label: Option<SharedString>,
@@ -264,6 +271,7 @@ impl Menu {
         Self {
             entries: Vec::new(),
             selected: None,
+            column: 0,
             sub: None,
             focus_handle,
             label: None,
@@ -395,6 +403,13 @@ impl Menu {
         self
     }
 
+    /// A row of `items` side by side, each its icon over its label in small text, with its keys in a tooltip. Up and
+    /// Down pass the row as one entry, Left and Right move in it.
+    pub fn buttons(mut self, items: Vec<MenuItem>) -> Self {
+        self.entries.push(Entry::Buttons(items));
+        self
+    }
+
     /// A submenu: `trigger` (its label, hint and dimming) opens `items` at its right.
     pub fn submenu(mut self, trigger: MenuItem, items: Vec<MenuItem>) -> Self {
         self.entries.push(Entry::Sub(trigger, items.into_iter().map(Entry::Item).collect()));
@@ -411,8 +426,28 @@ impl Menu {
         match self.entries.get(ix) {
             Some(Entry::Item(item)) => !item.disabled,
             Some(Entry::Sub(trigger, _)) => !trigger.disabled,
+            Some(Entry::Buttons(items)) => items.iter().any(|item| !item.disabled),
             _ => false,
         }
+    }
+
+    /// Which buttons of the row at entry `ix` can be picked; `None` if it is no such row.
+    fn button_columns(&self, ix: usize) -> Option<Vec<bool>> {
+        match self.entries.get(ix) {
+            Some(Entry::Buttons(items)) => Some(items.iter().map(|item| !item.disabled).collect()),
+            _ => None,
+        }
+    }
+
+    /// Moves the highlight inside a row of buttons; `false` where none is highlighted.
+    fn step_column(&mut self, forward: bool) -> bool {
+        let Some(columns) = self.selected.and_then(|ix| self.button_columns(ix)) else {
+            return false;
+        };
+        if let Some(column) = step(&columns, Some(self.column), forward) {
+            self.column = column;
+        }
+        true
     }
 
     fn selectable_rows(&self) -> Vec<bool> {
@@ -437,6 +472,10 @@ impl Menu {
         match target {
             Target::Main(ix) => match self.entries.get(ix) {
                 Some(Entry::Item(item)) => Some(item),
+                _ => None,
+            },
+            Target::Button(ix, j) => match self.entries.get(ix) {
+                Some(Entry::Buttons(items)) => items.get(j),
                 _ => None,
             },
             Target::Sub(ix, j) => match self.sub_entries(ix).get(j) {
@@ -477,13 +516,21 @@ impl Menu {
             _ => {
                 self.sub = None;
                 self.selected = step(&self.selectable_rows(), self.selected, forward);
+                // Into a row of buttons at the one highlighted last, or the next that can be picked.
+                if let Some(columns) = self.selected.and_then(|ix| self.button_columns(ix))
+                    && columns.get(self.column) != Some(&true)
+                {
+                    self.step_column(true);
+                }
             }
         }
     }
 
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if let Some(ix) = self.selected
+        if self.step_column(true) {
+            cx.notify();
+        } else if let Some(ix) = self.selected
             && self.sub.is_none_or(|sub| !sub.focused)
         {
             self.open_sub(ix, true);
@@ -496,6 +543,8 @@ impl Menu {
         if let Some(sub) = self.sub.take() {
             self.selected = Some(sub.entry);
             cx.notify();
+        } else if self.step_column(false) {
+            cx.notify();
         }
     }
 
@@ -505,6 +554,9 @@ impl Menu {
                 self.activate(Target::Sub(entry, j), window, cx)
             }
             (Some(OpenSub { focused: true, .. }), _) => {}
+            (_, Some(ix)) if self.button_columns(ix).is_some() => {
+                self.activate(Target::Button(ix, self.column), window, cx)
+            }
             (_, Some(ix)) => self.activate(Target::Main(ix), window, cx),
             _ => {}
         }
@@ -579,6 +631,16 @@ impl Menu {
                     self.selected = None;
                 }
             }
+            Target::Button(ix, j) if hovered => {
+                self.sub = None;
+                self.selected = Some(ix);
+                self.column = j;
+            }
+            Target::Button(ix, j) => {
+                if self.selected == Some(ix) && self.column == j && !keyboard {
+                    self.selected = None;
+                }
+            }
             Target::Sub(entry, j) => {
                 if let Some(sub) = self.sub.as_mut().filter(|sub| sub.entry == entry) {
                     if hovered {
@@ -617,6 +679,7 @@ impl Menu {
         });
         let id: ElementId = match target {
             Target::Main(ix) => ("menu-item", ix).into(),
+            Target::Button(_, j) => ("menu-button", j).into(),
             Target::Sub(_, j) => ("menu-sub-item", j).into(),
         };
         let row =
@@ -680,6 +743,71 @@ impl Menu {
         row.a11y_disabled(item.disabled).test_support()
     }
 
+    /// A row of buttons, as wide as the menu: each as wide as its label needs and an equal share of the rest.
+    fn button_row(&self, ix: usize, items: &[MenuItem], cx: &mut Context<Self>) -> AnyElement {
+        let buttons: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(j, item)| {
+                let target = Target::Button(ix, j);
+                let selected = self.selected == Some(ix) && self.column == j && !item.disabled;
+                let (text_colour, icon_colour) = match (item.destructive, selected) {
+                    (true, _) => (color::DESTRUCTIVE, color::DESTRUCTIVE),
+                    (false, true) => (color::FOREGROUND, color::FOREGROUND),
+                    (false, false) => (color::MUTED_FOREGROUND, color::FOREGROUND),
+                };
+                // The tooltip's own element: one hears the pointer come and go only once.
+                let face = div()
+                    .id("face")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(space(1.0))
+                    .px(space(1.0))
+                    .py(space(1.5))
+                    .children(item.icon.map(|glyph| {
+                        div().flex().flex_none().text_color(rgb(icon_colour)).child(icon(glyph, px(18.0)))
+                    }))
+                    .child(div().whitespace_nowrap().child(item.label.clone()));
+                let face = match item.keys.clone() {
+                    Some(keys) => face.with_tip(Tip::new(item.label.clone()).keys(keys)),
+                    None => face,
+                };
+                div()
+                    .id(("menu-button", j))
+                    .role(Role::MenuItem)
+                    .aria_label(item.label.clone())
+                    .aria_selected(selected)
+                    .flex_auto()
+                    .min_w(space(12.0))
+                    .rounded(radius::MD)
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .text_color(rgb(text_colour))
+                    .when(selected, |this| this.bg(rgb(color::ACCENT)))
+                    .when(item.disabled, |this| this.opacity(DISABLED).cursor_not_allowed())
+                    .when(!item.disabled, |this| {
+                        this.cursor_pointer()
+                            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                                this.on_row_hover(target, *hovered, window);
+                                cx.notify();
+                            }))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                                this.activate(target, window, cx);
+                            }))
+                    })
+                    .child(face)
+                    .a11y_disabled(item.disabled)
+                    .test_support()
+            })
+            .collect();
+        div().id(("menu-buttons", ix)).role(Role::Group).flex().children(buttons).into_any_element()
+    }
+
     /// A submenu's trigger and, while open, its entries beside it (the trigger: label, hint and caret spread over the
     /// row; in a context menu, or with an icon, an item's look, so it lines up with the items around it). The entries
     /// open at the trigger's right, 3 px up, and at its left where the window has no room on the right (the layout menu
@@ -707,7 +835,7 @@ impl Menu {
                     Entry::Heading(label) => caption(("menu-sub-heading", j).into(), label, 1.5),
                     Entry::Label(label) => caption(("menu-sub-label", j).into(), label, 3.0),
                     Entry::Separator => separator(("menu-sub-separator", j).into(), entries.get(j + 1)),
-                    Entry::Sub(..) => div().into_any_element(),
+                    Entry::Sub(..) | Entry::Buttons(_) => div().into_any_element(),
                 })
                 .collect();
             let context = self.context;
@@ -930,6 +1058,7 @@ impl Render for Menu {
                 Entry::Heading(label) => caption(("menu-heading", ix).into(), label, 1.5),
                 Entry::Label(label) => caption(("menu-label", ix).into(), label, 3.0),
                 Entry::Sub(trigger, entries) => self.sub_row(ix, trigger, entries, window, cx),
+                Entry::Buttons(items) => self.button_row(ix, items, cx),
                 Entry::Separator => separator(("menu-separator", ix).into(), self.entries.get(ix + 1)),
                 Entry::Item(item) => {
                     self.row(Target::Main(ix), item, self.selected == Some(ix), window, cx).into_any_element()
@@ -1642,6 +1771,60 @@ mod tests {
         })
         .unwrap();
         assert_eq!(frame(cx), (false, false));
+    }
+
+    /// A row of buttons is one entry for Up and Down; Left and Right move in it, past what is disabled; Enter and a
+    /// click pick a button.
+    #[gpui_kit::test]
+    fn a_row_of_buttons_follows_the_keys_and_the_pointer(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let picked = Rc::new(std::cell::Cell::new(usize::MAX));
+        let window = host(cx, Rc::default());
+        let menu = {
+            let picked = picked.clone();
+            cx.update_window(window.into(), |_, window, cx| {
+                Menu::build(window, cx, move |menu, _, _| {
+                    let button = |n: usize| {
+                        let picked = picked.clone();
+                        MenuItem::new(format!("Button {n}"))
+                            .icon(Icon::Copy)
+                            .keys("Ctrl + C")
+                            .keep_open()
+                            .on_click(move |_, _| picked.set(n))
+                    };
+                    menu.buttons(vec![button(0).disabled(true), button(1), button(2)])
+                        .separator()
+                        .item(MenuItem::new("Below"))
+                })
+            })
+            .unwrap()
+        };
+        window.update(cx, |host, _, _| host.menu = menu.clone()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.select_down(&SelectDown, window, cx);
+                assert_eq!((menu.selected, menu.column), (Some(0), 1), "past the disabled one");
+                menu.select_right(&SelectRight, window, cx);
+                assert_eq!((menu.selected, menu.column), (Some(0), 2));
+                menu.confirm(&Confirm { secondary: false }, window, cx);
+                menu.select_right(&SelectRight, window, cx);
+                assert_eq!(menu.column, 1, "round, past the disabled one");
+                menu.select_left(&SelectLeft, window, cx);
+                assert_eq!(menu.column, 2);
+                menu.select_down(&SelectDown, window, cx);
+                assert_eq!(menu.selected, Some(2), "the row is one entry");
+                menu.select_up(&SelectUp, window, cx);
+                assert_eq!((menu.selected, menu.column), (Some(0), 2), "back at the same button");
+            });
+            assert_eq!(picked.get(), 2);
+            window.refresh();
+            window.render_frame(cx);
+            window.click(("menu-button", 1usize), cx);
+            assert_eq!(picked.get(), 1);
+            window.click(("menu-button", 0usize), cx);
+            assert_eq!(picked.get(), 1, "disabled");
+        })
+        .unwrap();
     }
 
     struct TriggerHost {

@@ -18,10 +18,21 @@ different in the app, not how the code changed). The Release workflow turns
   silence, remove it (Del), let the cue start and end there, or play it and try its loop first.
 - The waveform dialog plays a whole part with "Play part", and has buttons for undo and redo and to zoom to what is
   selected.
+- Ctrl+Shift+D duplicates the selected cues linked, as Ctrl+Shift+V pastes linked; also for a soundboard button's own
+  cue, whose context menu has "Duplicate linked" too. The settings list both keys, Ctrl+Shift+S and
+  Ctrl+Shift+Z among the reserved ones.
 - The start and the end of a fade between two parts can be dragged in the waveform dialog to change its length.
 
 ### Changed
 
+- The cue list's context menu is tidied up: copy, cut, paste, duplicate and delete are a row of buttons at its top, and
+  below it shows only what the selected cues can do. Replacing or swapping with the clipboard is in the toolbar.
+- "Duplicate linked" is in the cue list's context menu for every cue that can be linked.
+- "Paste linked" has moved from the toolbar's link menu to its paste menu.
+- A right click beside the cues (below them or on the header) opens a menu of the list's own in edit mode: add, paste,
+  select all, renumber.
+- The soundboard's context menus are shorter: an empty cell's has "Add" and "Action" as submenus, a button's has the
+  same row of buttons at its top and leaves out what the button can't do.
 - The waveform dialog is tidied up: what changes the whole cue is always at the bottom left, what changes only the
   selected part, vamp, mark or section beside it. Cue, parts, vamps and marks each have a labelled lane of their own.
 - The waveform dialog hides the source file above the timeline until the first split; "Show source file" shows it.

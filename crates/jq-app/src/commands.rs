@@ -134,10 +134,13 @@ fn select_added(store: &mut Store, before: &HashSet<CueId>, cx: &mut Context<Sto
 }
 
 /// Duplicates the selected cues and selects the copies: that of one cue goes right after it, those of several after the
-/// last of them. `linked`: the copies are instances of the originals.
+/// last of them. `linked`: the copies are instances of the originals; without a cue that can be linked nothing happens.
 pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     if store.board.is_some() {
-        return board::duplicate(store, cx);
+        return board::duplicate(store, linked, cx);
+    }
+    if linked && !can_link(store) {
+        return;
     }
     let ids = store.selected_outer();
     let op = match ids[..] {
@@ -373,7 +376,7 @@ pub fn select_cues(store: &mut Store, ids: &[CueId], cx: &mut Context<Store>) {
 }
 
 /// The cue whose settings linking the selection would take (the selected one), if the selection can be linked: several
-/// cues of its type, no groups or scenes.
+/// cues of its type, no groups or scenes, that are not all linked to each other already.
 pub fn link_source(store: &Store) -> Option<&Cue> {
     let cues = selected_cues(store);
     let source = cues.iter().copied().find(|cue| Some(cue.id) == store.selection.selected)?;
@@ -381,13 +384,13 @@ pub fn link_source(store: &Store) -> Option<&Cue> {
         return None;
     }
     let kind = source.kind.type_name();
-    cues.iter().all(|cue| cue.kind.type_name() == kind).then_some(source)
+    let together = source.link.is_some() && cues.iter().all(|cue| cue.link == source.link);
+    (!together && cues.iter().all(|cue| cue.kind.type_name() == kind)).then_some(source)
 }
 
-/// Whether the selected cue can be linked: groups and scene markers cannot.
+/// Whether one of the selected cues can be linked to its copy: groups and scene markers cannot.
 pub fn can_link(store: &Store) -> bool {
-    let selected = store.selection.selected.and_then(|id| store.show.as_ref()?.cue(id));
-    selected.is_some_and(|cue| !matches!(cue.kind, CueKind::Group(_) | CueKind::Scene(_)))
+    selected_cues(store).iter().any(|cue| cue.can_link())
 }
 
 /// Whether a selected cue is linked (unlinking has something to do).

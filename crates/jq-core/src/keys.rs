@@ -248,6 +248,9 @@ fn first_default_keys() -> Vec<KeyBinding> {
 /// clipboard, duplicate, finding a cue or a setting, the settings …), by the character on the key, whatever its
 /// position.
 const FIXED_CTRL_LETTERS: [&str; 13] = ["s", "n", "o", "w", "z", "y", "c", "x", "v", "a", "f", "d", ","];
+/// Those of them that do something of their own with Shift too, listed beside them: save as, redo, paste
+/// and duplicate linked.
+const FIXED_CTRL_SHIFT_LETTERS: [&str; 4] = ["s", "z", "v", "d"];
 /// Panic and the keys of the list (Left and Right open and close groups), of focus and of the context menu, with or
 /// without Shift.
 const FIXED_CODES: [&str; 12] = [
@@ -276,7 +279,11 @@ pub fn fixed_keys() -> Vec<Chord> {
         "," => "Comma".to_owned(),
         letter => format!("Key{}", letter.to_uppercase()),
     };
-    let ctrl = FIXED_CTRL_LETTERS.iter().map(|l| Chord::new(&code(l), l).ctrl());
+    let ctrl = FIXED_CTRL_LETTERS.iter().flat_map(|l| {
+        let chord = Chord::new(&code(l), l).ctrl();
+        let shifted = FIXED_CTRL_SHIFT_LETTERS.contains(l).then(|| chord.clone().shift());
+        std::iter::once(chord).chain(shifted)
+    });
     let plain = FIXED_CODES.iter().map(|c| Chord::new(c, ""));
     let shifted = FIXED_SHIFTED_CODES.iter().map(|c| Chord::new(c, "").shift());
     let ctrl_codes = FIXED_CTRL_CODES.iter().map(|c| Chord::new(c, "").ctrl());
@@ -536,6 +543,10 @@ mod tests {
 
     #[test]
     fn fixed_keys_cannot_be_bound() {
+        for code in ["KeyS", "KeyZ", "KeyV", "KeyD"] {
+            let shifted = Chord::new(code, "").ctrl().shift();
+            assert!(fixed_keys().iter().any(|chord| chord.same(&shifted)), "listed: {code}");
+        }
         for chord in fixed_keys() {
             assert!(is_fixed(&chord), "{chord:?}");
             let shifted = Chord { shift: true, ..chord.clone() };

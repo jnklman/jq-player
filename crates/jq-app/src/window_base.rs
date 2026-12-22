@@ -256,7 +256,7 @@ impl WindowBase {
             Key::Copy => commands::copy(store, cx),
             Key::Cut => commands::remove(store, true, cx),
             Key::Paste(linked) => commands::paste(store, linked, cx),
-            Key::Duplicate => commands::duplicate(store, false, cx),
+            Key::Duplicate(linked) => commands::duplicate(store, linked, cx),
             Key::SelectAll => commands::select_every_cue(store, cx),
             Key::Undo => commands::undo(store, false, cx),
             Key::Redo => commands::undo(store, true, cx),

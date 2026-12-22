@@ -1171,6 +1171,56 @@ mod tests {
         }
     }
 
+    /// The menu of an empty cell has what it can hold in two submenus; a button that does an action has no entries for
+    /// arming, flagging and presets, which are a cue's.
+    #[gpui_kit::test]
+    fn the_menus_have_only_what_the_cell_can_use(cx: &mut TestAppContext) {
+        let mut show = board();
+        show.soundboard[0].buttons.truncate(1);
+        let first = show.soundboard[0].buttons[0].cell;
+        let columns = usize::from(show.soundboard[0].columns);
+        let button = usize::from(first.row) * columns + usize::from(first.column);
+        show.soundboard[0].buttons[0].content =
+            jq_show::ButtonContent::Action(jq_show::ButtonAction::new(jq_show::BoardAction::StopAll));
+        let (window, _store, _requests) = panel(cx, show, false);
+        let labels = |id: &'static str, window: &mut Window| -> Vec<String> {
+            (0usize..40).filter_map(|i| Some(window.try_find((id, i))?.label()?.to_owned())).collect()
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.right_click(("board-cell", button + 1), cx);
+            window.render_frame(cx);
+            assert_eq!(labels("menu-item", window), [t!("cuemenu.paste")]);
+            assert_eq!(labels("menu-sub-trigger", window), [t!("cuemenu.add"), t!("board.action")]);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            window.right_click(("board-button", button), cx);
+            window.render_frame(cx);
+            let edits = [t!("cuemenu.copy"), t!("cuemenu.cut"), t!("cuemenu.paste"), t!("group.duplicate")];
+            let expected: Vec<String> = edits.into_iter().chain([t!("common.delete")]).collect();
+            assert_eq!(labels("menu-button", window), expected);
+            assert!(labels("menu-item", window).is_empty(), "nothing of a cue's");
+            assert_eq!(labels("menu-sub-trigger", window), [t!("board.move_to_page")]);
+        })
+        .unwrap();
+    }
+
+    /// "Duplicate linked" links the copy of a button's own cue; a link has no cue of its own to link.
+    #[gpui_kit::test]
+    fn a_buttons_own_cue_is_duplicated_linked(cx: &mut TestAppContext) {
+        let show = board();
+        let buttons: Vec<_> = show.soundboard[0].buttons.iter().map(|button| button.id).collect();
+        let (store, requests) = store_of(cx, show);
+        for (button, sent) in [(buttons[0], 1), (buttons[1], 0)] {
+            store.update(cx, |store, cx| {
+                store.board = Some(board::Pick::Button(button));
+                crate::commands::duplicate(store, true, cx);
+            });
+            let edits = edits(&requests);
+            assert_eq!(edits.len(), sent, "{edits:?}");
+            assert!(edits.iter().all(|op| op.contains("linked: true")), "{edits:?}");
+        }
+    }
+
     /// Show mode: the cue starts with the press, once, and a cue that sounds while held ends with it.
     #[gpui_kit::test]
     fn a_press_starts_the_cue_at_once(cx: &mut TestAppContext) {

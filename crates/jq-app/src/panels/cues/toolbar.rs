@@ -18,7 +18,7 @@ use jq_core::SelectionMode;
 use jq_core::keys::ControlAction;
 use jq_show::{ControlKind, CueKind};
 
-use super::entries::{add_buttons, add_entries, ctrl};
+use super::entries::{self, add_buttons, add_entries, ctrl, ctrl_shift};
 use crate::assets::Icon;
 use crate::commands::{self, Add, Files, Place};
 use crate::cue::cue_label;
@@ -328,7 +328,14 @@ impl Toolbar {
                         store.update(cx, |store, cx| commands::paste_over(store, swap, cx))
                     }
                 };
+                let linked = {
+                    let store = store.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        store.update(cx, |store, cx| commands::paste(store, true, cx))
+                    }
+                };
                 menu.accessibility_label(t!("toolbar.more_paste"))
+                    .item(MenuItem::new(t!("cuemenu.paste_linked")).keys(ctrl_shift("V")).on_click(linked))
                     .item(
                         MenuItem::new(t!("cuemenu.paste_replace"))
                             .disabled(!has_selection)
@@ -376,7 +383,7 @@ impl Toolbar {
         let link = {
             let store = self.store.clone();
             grouped(
-                outline_icon("link", Icon::LinkSimple, has_selected || can_paste)
+                outline_icon("link", Icon::LinkSimple, has_selected)
                     .accessibility_label(t!("cuemenu.link"))
                     .with_tip(Tip::new(t!("cuemenu.link"))),
                 0,
@@ -424,43 +431,44 @@ fn add_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
 }
 
 fn link_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
-    let (links, unlink) = link_entries(store, cx);
-    links.into_iter().fold(menu.accessibility_label(t!("cuemenu.link")), Menu::item).separator().item(unlink)
+    menu.accessibility_label(t!("cuemenu.link"))
+        .item(link_selection(store, cx))
+        .item(duplicate_linked(store, cx))
+        .separator()
+        .item(unlink(store, cx))
 }
 
-/// The link menu's entries (the toolbar's menu, the cue menu's submenu): linking the selection, duplicating and pasting
-/// linked; then, after a separator, unlinking.
-pub(crate) fn link_entries(store: &Entity<Store>, cx: &App) -> (Vec<MenuItem>, MenuItem) {
+/// Links the selected cues, which take the settings of the one it names; disabled where they can't be or are linked
+/// to each other already.
+pub(crate) fn link_selection(store: &Entity<Store>, cx: &App) -> MenuItem {
     let now = store.read(cx);
     let source = now
         .selection
         .selected
         .and_then(|id| now.show.as_ref()?.cue(id))
         .map_or_else(|| "–".to_owned(), cue_label);
-    let can_link_selection = commands::link_source(now).is_some();
-    let can_duplicate = commands::can_link(now);
-    let can_paste = now.show.as_ref().is_some_and(|show| show.view.can_paste);
-    let any_linked = commands::any_linked(now);
-    let run = |command: fn(&mut Store, &mut Context<Store>)| {
-        let store = store.clone();
-        move |_: &mut Window, cx: &mut App| store.update(cx, command)
-    };
-    let paste_keys = format!("{} + {} + V", t!("key.ctrl"), t!("key.shift"));
-    (
-        vec![
-            MenuItem::new(t!("cuemenu.link_selection", cue = source))
-                .disabled(!can_link_selection)
-                .on_click(run(commands::link)),
-            MenuItem::new(t!("cuemenu.duplicate_linked"))
-                .disabled(!can_duplicate)
-                .on_click(run(|store, cx| commands::duplicate(store, true, cx))),
-            MenuItem::new(t!("cuemenu.paste_linked"))
-                .keys(paste_keys)
-                .disabled(!can_paste)
-                .on_click(run(|store, cx| commands::paste(store, true, cx))),
-        ],
-        MenuItem::new(t!("cuemenu.unlink")).disabled(!any_linked).on_click(run(commands::unlink)),
-    )
+    let can = commands::link_source(now).is_some();
+    let store = store.clone();
+    MenuItem::new(t!("cuemenu.link_selection", cue = source))
+        .disabled(!can)
+        .on_click(move |_, cx| store.update(cx, commands::link))
+}
+
+/// Duplicates the selected cues, each copy linked to its original.
+pub(crate) fn duplicate_linked(store: &Entity<Store>, cx: &App) -> MenuItem {
+    let can = commands::can_link(store.read(cx));
+    let store = store.clone();
+    entries::duplicate_linked(can)
+        .on_click(move |_, cx| store.update(cx, |store, cx| commands::duplicate(store, true, cx)))
+}
+
+/// Unlinks the selected cues.
+pub(crate) fn unlink(store: &Entity<Store>, cx: &App) -> MenuItem {
+    let can = commands::any_linked(store.read(cx));
+    let store = store.clone();
+    MenuItem::new(t!("cuemenu.unlink"))
+        .disabled(!can)
+        .on_click(move |_, cx| store.update(cx, commands::unlink))
 }
 
 impl Render for Toolbar {

@@ -25,6 +25,11 @@ pub fn ctrl(key: &str) -> String {
     format!("{} + {key}", t!("key.ctrl"))
 }
 
+/// "Ctrl + Shift + `key`".
+pub fn ctrl_shift(key: &str) -> String {
+    format!("{} + {} + {key}", t!("key.ctrl"), t!("key.shift"))
+}
+
 /// The add entries of `groups` under their headings, separated, each with its icon, in a menu or a submenu. A cue that
 /// `fits` says would not fit there (a group nested too deep) is disabled; choosing one calls `pick`.
 pub fn add_entries<M: MenuEntries>(
@@ -132,6 +137,11 @@ pub fn paste(enabled: bool) -> MenuItem {
 /// "Duplicate"; `keys`: its shortcut where the list has one.
 pub fn duplicate(enabled: bool, keys: String) -> MenuItem {
     MenuItem::new(t!("group.duplicate")).icon(Icon::RowsPlusBottom).keys(keys).disabled(!enabled)
+}
+
+/// "Duplicate linked": the copy shares the settings of its original.
+pub fn duplicate_linked(enabled: bool) -> MenuItem {
+    MenuItem::new(t!("cuemenu.duplicate_linked")).keys(ctrl_shift("D")).disabled(!enabled)
 }
 
 /// "Disarm", or "Arm" when one of the cues it is for is disarmed; disabled without such a cue (`now`:

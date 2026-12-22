@@ -290,9 +290,9 @@ cues.
 Space GO · Esc panic (fixed) · F FADE ALL · Pause toggle pause all · K pause selected cues · P preview ·
 ↑/↓/Home/End selection (Ctrl+↑/↓ by scene, Shift selects several) · Del delete (edit) / stop (show) ·
 Ctrl+F find cue · Ctrl+G go to cue · Ctrl+K command line · Ctrl+J jump to the cue's target · Ctrl+→/← expand/collapse all groups ·
-Ctrl+D duplicate · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E edit/show mode · F11 full screen ·
+Ctrl+D duplicate (Ctrl+Shift+D linked) · D arm/disarm · Ctrl+M flag (twice: with a note) · Ctrl+E edit/show mode · F11 full screen ·
 Ctrl+, settings · Ctrl+I inspector, Ctrl+L running cues, Ctrl+B soundboard on/off ·
-Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
+Ctrl+Shift+V paste linked · Ctrl+C/X/V/A, Ctrl+Z/Y, Ctrl+S/Shift+S, Ctrl+N/O/W as usual. Everything except the fixed keys can be
 changed in the settings. In the waveform dialog I and O set the start and the end to the position, M sets
 a mark; in edit mode S splits the part at the position, V makes a vamp of the selected section or part, Del removes
 what is selected (section, part, vamp or mark), Ctrl+D duplicates the selected part and Alt+←/→ move it.

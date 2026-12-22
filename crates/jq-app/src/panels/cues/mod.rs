@@ -413,10 +413,11 @@ impl CueList {
                 }
                 // The selected cue's row is shown first, so the menu opens beside it.
                 StoreEvent::CueMenu if store.read(cx).board.is_none() => {
-                    if let Some(id) = store.read(cx).selection.selected {
+                    let selected = store.read(cx).selection.selected;
+                    if let Some(id) = selected {
                         this.reveal = Some((id, Scroll::Instant));
                     }
-                    this.hooks.menu_cue.set(None);
+                    this.hooks.menu_cue.set(selected);
                     this.menu_key = true;
                     cx.notify();
                 }
@@ -1396,8 +1397,10 @@ impl Render for CueList {
         let menu_cue = self.hooks.menu_cue.clone();
         let menu_id = if editing { "cue-menu" } else { "cue-menu-show" };
         let area = context_menu(menu_id, move |menu, _, cx| {
-            if editing {
+            if editing && menu_cue.get().is_some() {
                 menu::cue_menu(menu, &menu_store, cx)
+            } else if editing {
+                menu::list_menu(menu, &menu_store, cx)
             } else {
                 menu::show_menu(menu, &menu_store, menu_cue.get(), cx)
             }
@@ -1490,6 +1493,7 @@ impl CueList {
         let listeners = self.drag.is_some().then(|| self.drag_listeners(cx));
         let measured = self.rows_bounds.clone();
         let store = self.store.clone();
+        let (menu_store, menu_cue) = (self.store.clone(), self.hooks.menu_cue.clone());
         div()
             .id("cue-rows")
             .test_support()
@@ -1503,6 +1507,13 @@ impl CueList {
             .child(canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {}).absolute().inset_0())
             .children(listeners)
             .children(floating)
+            // So does a right click beside them in edit mode, for the list's own menu: what it adds or pastes goes to
+            // the end. A row pressed has named its cue by now (`rows::aim_menu`).
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                if menu_cue.get().is_none() && !linked && menu_store.read(cx).editing() {
+                    menu_store.update(cx, |store, cx| store.select(None, cx));
+                }
+            })
             // Beside the rows (they stop their clicks): the selection is cleared.
             .on_click(move |_, _, cx| {
                 if !linked {
@@ -1938,9 +1949,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(store.read_with(cx, |store, _| store.selected()), [ids[2]], "the cue under the pointer");
-        // Above, below, a separator, then Copy (a wait cue has no entries of its own).
+        // Copy, the first of the row of buttons.
         cx.update_window(window.into(), |_, window, cx| {
-            window.click(("menu-item", 3usize), cx);
+            window.click(("menu-button", 0usize), cx);
         })
         .unwrap();
         cx.update_window(window.into(), |_, window, cx| {
@@ -2417,6 +2428,106 @@ mod tests {
         assert!(!store.update(cx, |store, cx| store.goto_cue("9", cx)));
     }
 
+    /// Picks the entry `label` of the open menu.
+    fn pick(label: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+        let is_picked = |i: &usize| {
+            let item = window.try_find(("menu-item", *i));
+            item.is_some_and(|item| item.label().is_some_and(|each| *each == *label))
+        };
+        let picked = (0usize..40).find(is_picked).unwrap();
+        window.click(("menu-item", picked), cx);
+    }
+
+    /// The menu of one cue has neither grouping nor linking, which wait in the toolbar; that of several has both, but
+    /// only "Unlink" for cues linked to each other already.
+    #[gpui_kit::test]
+    fn the_cue_menu_has_only_what_the_cues_can_use(cx: &mut TestAppContext) {
+        let (store, window, _rx) = editing(vec![cue("1", "One"), cue("2", "Two")], cx);
+        let triggers = |window: &mut Window| -> Vec<String> {
+            (0usize..40)
+                .filter_map(|i| Some(window.try_find(("menu-sub-trigger", i))?.label()?.to_owned()))
+                .collect()
+        };
+        let marks = [t!("cuemenu.duplicate_linked"), t!("cuemenu.disarm"), t!("cuemenu.flag")];
+        let (above, below) = (t!("cuemenu.add_above"), t!("cuemenu.add_below"));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 0usize), cx);
+            window.render_frame(cx);
+            let buttons: Vec<String> = (0usize..9)
+                .filter_map(|i| Some(window.try_find(("menu-button", i))?.label()?.to_owned()))
+                .collect();
+            let edits = [t!("cuemenu.copy"), t!("cuemenu.cut"), t!("cuemenu.paste")];
+            assert_eq!(buttons, [&edits[..], &[t!("group.duplicate"), t!("common.delete")]].concat());
+            let mut expected = marks.to_vec();
+            expected.extend([t!("cuemenu.load_at"), t!("cuemenu.to_board")]);
+            expected.extend([t!("cuemenu.save_preset"), t!("cuemenu.copy_id")]);
+            assert_eq!(menu_labels(window), expected);
+            assert_eq!(triggers(window), [above.clone(), below.clone()]);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            window.click_with_modifiers(("cue", 1usize), gpui_kit::Modifiers::shift(), cx);
+            window.render_frame(cx);
+            window.right_click(("cue", 1usize), cx);
+            window.render_frame(cx);
+            let source = store.read(cx).selection.selected.unwrap();
+            let source = crate::cue::cue_label(store.read(cx).show.as_ref().unwrap().cue(source).unwrap());
+            let mut expected = vec![t!("cuemenu.group"), t!("cuemenu.link_selection", cue = source)];
+            expected.extend(marks.clone());
+            expected.push(t!("cuemenu.to_board"));
+            assert_eq!(menu_labels(window), expected);
+            assert_eq!(triggers(window), [above, below]);
+            window.press("escape", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        store.update(cx, |store, cx| {
+            let link = Some(jq_show::LinkId::default());
+            let mut view = store.show.as_ref().unwrap().view.clone();
+            view.show.cues.iter_mut().for_each(|cue| cue.link = link);
+            store.show = Some(ShowModel::new(view));
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 1usize), cx);
+            window.render_frame(cx);
+            let mut expected = vec![t!("cuemenu.group"), t!("cuemenu.unlink")];
+            expected.extend(marks);
+            expected.push(t!("cuemenu.to_board"));
+            assert_eq!(menu_labels(window), expected);
+        })
+        .unwrap();
+    }
+
+    /// A right click beside the rows clears the selection and opens the list's own menu, also right after one on a cue.
+    #[gpui_kit::test]
+    fn a_right_click_beside_the_cues_opens_the_lists_menu(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let ids: Vec<CueId> = cues.iter().map(|cue| cue.id).collect();
+        let (store, window, _rx) = editing(cues, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(("cue", 0usize), cx);
+            window.render_frame(cx);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            // The middle of the rows' area is below both cues.
+            window.right_click("cue-rows", cx);
+            window.render_frame(cx);
+            let labels = menu_labels(window);
+            assert_eq!(labels, [t!("cuemenu.paste"), t!("cuemenu.select_all"), t!("cuemenu.renumber")]);
+        })
+        .unwrap();
+        assert!(store.read_with(cx, |store, _| store.selected()).is_empty());
+        cx.update_window(window.into(), |_, window, cx| {
+            // Add, paste, a separator.
+            window.click(("menu-item", 3usize), cx);
+        })
+        .unwrap();
+        assert_eq!(store.read_with(cx, |store, _| store.selected()), ids, "Select all");
+    }
+
     /// "Save as preset …" opens its dialog for the one cue right-clicked (a wait cue can become a preset).
     #[gpui_kit::test]
     fn the_cue_menu_saves_a_cue_as_a_preset(cx: &mut TestAppContext) {
@@ -2432,13 +2543,11 @@ mod tests {
                 }
             })
         });
-        // Above, below, a separator, copy, cut, paste, paste replacing, paste swapping, duplicate, group, link, a
-        // separator, disarm, flag, a separator, put on the soundboard.
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
-            window.click(("menu-item", 16usize), cx);
+            pick(&t!("cuemenu.save_preset"), window, cx);
         })
         .unwrap();
         assert_eq!(opened.take(), Some(crate::dialogs::DialogKind::SavePreset(id)));
@@ -2450,12 +2559,11 @@ mod tests {
         let cues = vec![cue("1", "One"), cue("2", "Two")];
         let id = cues[1].id;
         let (_store, window, _rx) = editing(cues, cx);
-        // After "Save as preset" (16) and "Load at a time".
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.right_click(("cue", 1usize), cx);
             window.render_frame(cx);
-            window.click(("menu-item", 18usize), cx);
+            pick(&t!("cuemenu.copy_id"), window, cx);
         })
         .unwrap();
         let copied = cx.read_from_clipboard().and_then(|item| item.text());

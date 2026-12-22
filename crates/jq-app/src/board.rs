@@ -374,13 +374,22 @@ pub fn paste(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
     }
 }
 
-/// Duplicates the selected button into the next free cell.
-pub fn duplicate(store: &mut Store, cx: &mut Context<Store>) {
+/// Whether the selected button's own cue can be linked to its copy.
+pub fn can_link(store: &Store) -> bool {
+    store.picked_button().and_then(|(_, button)| button.own_cue()).is_some_and(jq_show::Cue::can_link)
+}
+
+/// Duplicates the selected button into the next free cell. `linked`: the copy's cue is an instance of the original;
+/// a button without a cue of its own that can be linked is left alone.
+pub fn duplicate(store: &mut Store, linked: bool, cx: &mut Context<Store>) {
+    if linked && !can_link(store) {
+        return;
+    }
     let Some((page, button)) = store.picked_button() else {
         return;
     };
     let op = match &button.content {
-        ButtonContent::Cue(cue) => EditOp::Duplicate { id: cue.id, linked: false },
+        ButtonContent::Cue(cue) => EditOp::Duplicate { id: cue.id, linked },
         ButtonContent::Link(link) => {
             EditOp::Board(BoardOp::AddLinks { page: Some(page.id), cell: button.cell, cues: vec![link.cue] })
         }

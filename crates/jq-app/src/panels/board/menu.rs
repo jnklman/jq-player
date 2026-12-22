@@ -2,7 +2,7 @@
 //! page's. The add entries also open from the panel's add button.
 
 use gpui_kit::{App, Context, Entity, Window};
-use jq_show::{ButtonContent, Cue, PageId};
+use jq_show::{ButtonContent, PageId};
 
 use crate::assets::Icon;
 use crate::board::{self, BoardCell, Pick};
@@ -13,7 +13,8 @@ use crate::panels::cues::entries::ctrl;
 use crate::panels::cues::menu::type_actions;
 use crate::panels::cues::toolbar::add_groups_at;
 use crate::store::Store;
-use crate::widgets::{Menu, MenuItem, SubMenu};
+use crate::theme::space;
+use crate::widgets::{Menu, MenuEntries, MenuItem, SubMenu};
 
 /// The menu as the store is now (built each time it opens).
 pub fn board_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
@@ -48,21 +49,38 @@ fn cell_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let Some(at) = store.read(cx).picked_cell() else {
         return menu;
     };
-    add_entries(menu.item(paste_item(store, cx)).separator(), store, at, cx)
+    menu.submenu_of(
+        MenuItem::new(t!("cuemenu.add")).icon(Icon::Plus),
+        cue_entries(SubMenu::default(), store, at, cx),
+    )
+    .submenu_of(action_trigger(), action_entries(store, at, cx))
+    .separator()
+    .item(paste_item(store, cx))
 }
 
 /// What a button at `at` can hold, under the add menu's headings.
 pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell, cx: &App) -> Menu {
+    cue_entries(menu, store, at, cx).separator().submenu_of(action_trigger(), action_entries(store, at, cx))
+}
+
+/// The cues a button at `at` can hold.
+fn cue_entries<M: MenuEntries>(menu: M, store: &Entity<Store>, at: BoardCell, cx: &App) -> M {
     let place = Place::on_board(at);
+    let fits = |add| commands::fits(store.read(cx), add, place);
+    let store = store.clone();
+    entries::add_entries(menu, add_groups_at(place), fits, move |adds, window, cx| {
+        adds.add_at(&store, place, window, cx);
+    })
+}
+
+fn action_trigger() -> MenuItem {
+    MenuItem::new(t!("board.action")).icon(Icon::CursorClick)
+}
+
+/// The actions a button at `at` can do.
+fn action_entries(store: &Entity<Store>, at: BoardCell, cx: &App) -> SubMenu {
     let choices =
         store.read(cx).show.as_ref().map(|show| board::action_choices(show, at.page)).unwrap_or_default();
-    let fits = |add| commands::fits(store.read(cx), add, place);
-    let menu = {
-        let store = store.clone();
-        entries::add_entries(menu, add_groups_at(place), fits, move |adds, window, cx| {
-            adds.add_at(&store, place, window, cx);
-        })
-    };
     let mut actions = SubMenu::default();
     let mut group = None;
     for choice in choices {
@@ -77,28 +95,34 @@ pub fn add_entries(menu: Menu, store: &Entity<Store>, at: BoardCell, cx: &App) -
         let add = run(store, move |store, cx| board::add_action(store, at, action, cx));
         actions = actions.item(MenuItem::new(choice.name).on_click(add));
     }
-    menu.separator().submenu_of(MenuItem::new(t!("board.action")).icon(Icon::CursorClick), actions)
+    actions
 }
 
+/// A button's menu, the clipboard, duplicating and deleting as a row of buttons at its top: what it can't do (arming an action, saving a cue that is no preset) is left out.
 fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
     let now = store.read(cx);
     let (Some(show), Some((page, button))) = (now.show.as_ref(), now.picked_button()) else {
         return menu;
     };
     let (id, on) = (button.id, page.id);
-    let mut menu = menu;
+    let mut menu = menu.min_width(space(72.0)).buttons(vec![
+        entries::copy(button.cue_id().is_some()).on_click(run(store, commands::copy)),
+        entries::cut(board::can_cut(now)).on_click(run(store, |store, cx| commands::remove(store, true, cx))),
+        paste_item(store, cx),
+        entries::duplicate(true, ctrl("D"))
+            .on_click(run(store, |store, cx| board::duplicate(store, false, cx))),
+        entries::delete(true).on_click(run(store, |store, cx| commands::remove(store, false, cx))),
+    ]);
     match &button.content {
-        ButtonContent::Cue(cue) => menu = type_actions(menu, store, Cue::clone(cue), cx),
+        ButtonContent::Cue(cue) => menu = type_actions(menu, store, cue, cx),
         ButtonContent::Link(link) => {
             let cue = link.cue;
-            menu = menu
-                .item(
-                    MenuItem::new(t!("board.show_in_list"))
-                        .icon(Icon::ListNumbers)
-                        .disabled(show.cue(cue).is_none())
-                        .on_click(run(store, move |store, cx| store.show_cue(cue, cx))),
-                )
-                .separator();
+            menu = menu.separator().item(
+                MenuItem::new(t!("board.show_in_list"))
+                    .icon(Icon::ListNumbers)
+                    .disabled(show.cue(cue).is_none())
+                    .on_click(run(store, move |store, cx| store.show_cue(cue, cx))),
+            );
         }
         ButtonContent::Action(_) => {}
     }
@@ -112,31 +136,40 @@ fn button_menu(menu: Menu, store: &Entity<Store>, cx: &App) -> Menu {
                 .on_click(run(store, move |store, cx| board::move_to_page(store, id, to, cx))),
         );
     }
-    let can_save = crate::preset_draft::can_save_as_preset(button.own_cue());
-    let own = button.own_cue().map(|cue| cue.id);
-    menu.item(entries::copy(button.cue_id().is_some()).on_click(run(store, commands::copy)))
-        .item(
-            entries::cut(board::can_cut(now))
-                .on_click(run(store, |store, cx| commands::remove(store, true, cx))),
-        )
-        .item(paste_item(store, cx))
-        .item(entries::duplicate(true, ctrl("D")).on_click(run(store, board::duplicate)))
-        .submenu_of(
-            MenuItem::new(t!("board.move_to_page")).icon(Icon::SquaresFour).disabled(show.pages().len() < 2),
-            pages,
-        )
-        .item(entries::arm(commands::armed(now), now).on_click(run(store, commands::toggle_armed)))
-        .item(entries::flag(commands::flagged(now), now).on_click(run(store, commands::toggle_flag)))
-        .item(MenuItem::new(t!("cuemenu.save_preset")).icon(Icon::Books).disabled(!can_save).on_click(run(
-            store,
-            move |store, cx| {
-                if let Some(id) = own {
-                    commands::save_preset_from(store, id, cx);
-                }
-            },
-        )))
-        .separator()
-        .item(entries::delete(true).on_click(run(store, |store, cx| commands::remove(store, false, cx))))
+    let (can_link, armed, flagged) = (board::can_link(now), commands::armed(now), commands::flagged(now));
+    if can_link || armed.is_some() || flagged.is_some() {
+        menu = menu.separator();
+    }
+    if can_link {
+        menu = menu.item(
+            entries::duplicate_linked(true)
+                .icon(Icon::Link)
+                .on_click(run(store, |store, cx| board::duplicate(store, true, cx))),
+        );
+    }
+    if armed.is_some() {
+        menu = menu.item(entries::arm(armed, now).on_click(run(store, commands::toggle_armed)));
+    }
+    if flagged.is_some() {
+        menu = menu.item(entries::flag(flagged, now).on_click(run(store, commands::toggle_flag)));
+    }
+    let movable = show.pages().len() > 1;
+    let preset = button.own_cue().filter(|cue| crate::preset_draft::can_save_as_preset(Some(cue)));
+    if movable || preset.is_some() {
+        menu = menu.separator();
+    }
+    if movable {
+        menu = menu.submenu_of(MenuItem::new(t!("board.move_to_page")).icon(Icon::SquaresFour), pages);
+    }
+    if let Some(cue) = preset {
+        let id = cue.id;
+        menu = menu.item(
+            MenuItem::new(t!("cuemenu.save_preset"))
+                .icon(Icon::Books)
+                .on_click(run(store, move |store, cx| commands::save_preset_from(store, id, cx))),
+        );
+    }
+    menu
 }
 
 fn add_page_item(store: &Entity<Store>) -> MenuItem {
