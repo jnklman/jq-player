@@ -39,6 +39,11 @@ different in the app, not how the code changed). The Release workflow turns
 - The tooltips of the waveform dialog are much shorter.
 - A click on the waveform sets the cursor; parts are selected and moved by their blocks in the "Parts" lane.
 
+### Fixed
+
+- In show mode, a right click beside the cues (below them or on the header) no longer opens the menu of the selected
+  cue.
+
 ## 0.10.0 – 2026-12-22
 
 ### Added

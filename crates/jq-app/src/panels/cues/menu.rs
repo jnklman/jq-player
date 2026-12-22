@@ -155,9 +155,10 @@ fn paste(store: &Entity<Store>, cx: &App) -> MenuItem {
     entries::paste(can_paste).on_click(run(store, |store, cx| commands::paste(store, false, cx)))
 }
 
-/// The menu in show mode, for the cue `pointed` at, or else the selected one, named at its top: the waveform of a sound
-/// cue (its dialog only plays then), loading at a time, the cue's id, and its flag with the note. With several cues
-/// selected and none pointed at beside them it is for them all: their number at its top, and their flags.
+/// The menu in show mode, for the cue `pointed` at, or else (the Menu key) the selected one, named at its top: the
+/// waveform of a sound cue (its dialog only plays then), loading at a time, the cue's id, and its flag with the note.
+/// With several cues selected and none pointed at beside them it is for them all: their number at its top, and their
+/// flags.
 pub fn show_menu(menu: Menu, store: &Entity<Store>, pointed: Option<CueId>, cx: &App) -> Menu {
     let now = store.read(cx);
     let Some(show) = now.show.as_ref() else {

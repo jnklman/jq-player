@@ -1390,11 +1390,15 @@ impl Render for CueList {
         let empty = store.show.as_ref().is_none_or(|show| show.cues().is_empty());
         let frame = PanelFrame::new(PanelId::Cues.title()).panel(PanelId::Cues).actions(self.toolbar.clone());
         let header = rows::header(window);
-        // The context menu over the header, the rows and the empty list. Each mode's has an id of its own, so one open
+        // The context menu over the header, the rows and the empty list; in show mode, where the list has no menu of its
+        // own, only over the rows. Each mode's has an id of its own, so one open
         // when the mode changes closes.
         let menu_store = self.store.clone();
         let open_at = std::mem::take(&mut self.menu_key).then(|| self.menu_point(cx));
         let menu_cue = self.hooks.menu_cue.clone();
+        let (rows_bounds, list) = (self.rows_bounds.clone(), self.list.clone());
+        // Where the last cue ends, without the end row.
+        let cues_end = self.places.as_ref().map_or(0.0, |places| places.tops[places.count]);
         let menu_id = if editing { "cue-menu" } else { "cue-menu-show" };
         let area = context_menu(menu_id, move |menu, _, cx| {
             if editing && menu_cue.get().is_some() {
@@ -1407,6 +1411,10 @@ impl Render for CueList {
         })
         .enabled(editing || !empty)
         .open_at(open_at)
+        .except(move |at| {
+            let y = at.y - rows_bounds.get().top();
+            !editing && (y < Pixels::ZERO || y - list.offset().y >= px(cues_end))
+        })
         .relative()
         .flex()
         .flex_col()
@@ -2124,6 +2132,41 @@ mod tests {
         right_click(cx);
         let aimed = window.read_with(cx, |list, _| list.hooks.menu_cue.get()).unwrap();
         assert_eq!(aimed, Some(scene));
+    }
+
+    /// In show mode a right click beside the cues (the header, the room below them) opens nothing, and closes the menu
+    /// open on a cue.
+    #[gpui_kit::test]
+    fn only_the_cues_have_a_menu_in_show_mode(cx: &mut TestAppContext) {
+        let cues = vec![cue("1", "One"), cue("2", "Two")];
+        let first = cues[0].id;
+        let (store, window, _rx) = editing(cues, cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        store.update(cx, |store, cx| store.select(Some(first), cx));
+        to_show_mode(&store, cx);
+        // At a height from the rows' top.
+        let shown_after = |y: f32, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let rows = window.find("cue-rows").bounds();
+                let at = point(rows.left() + px(300.0), rows.top() + px(y));
+                window.pointer_down(at, MouseButton::Right, cx);
+                window.pointer_up(at, MouseButton::Right, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("menu").is_some()
+            })
+            .unwrap()
+        };
+        let end = CUE_ROW * 2.0;
+        for beside in [-HEADER / 2.0, end + 1.0, end + CUE_ROW * 2.0] {
+            assert!(!shown_after(beside, cx), "nothing opens at {beside}");
+            assert!(shown_after(end - 2.0, cx), "the last cue's menu");
+            assert!(!shown_after(beside, cx), "closed at {beside}");
+        }
     }
 
     /// The edit menu open when show mode starts closes: its entries would change the show.

@@ -1366,14 +1366,26 @@ pub struct ContextMenu {
     base: Div,
     /// Open at this point this frame ([`ContextMenu::open_at`]).
     open_at: Option<Point<Pixels>>,
+    /// Where a right press opens nothing ([`ContextMenu::except`]).
+    except: Option<Except>,
 }
+
+/// Whether a right press at this point (window coordinates) opens nothing.
+type Except = Rc<dyn Fn(Point<Pixels>) -> bool>;
 
 /// A [`ContextMenu`] area; style it and give it its children as a `div`.
 pub fn context_menu(
     id: impl Into<ElementId>,
     build: impl Fn(Menu, &mut Window, &mut Context<Menu>) -> Menu + 'static,
 ) -> ContextMenu {
-    ContextMenu { id: id.into(), enabled: true, build: Rc::new(build), base: div(), open_at: None }
+    ContextMenu {
+        id: id.into(),
+        enabled: true,
+        build: Rc::new(build),
+        base: div(),
+        open_at: None,
+        except: None,
+    }
 }
 
 impl ContextMenu {
@@ -1387,6 +1399,13 @@ impl ContextMenu {
     /// Whether a right click opens the menu (`disabled` on the trigger); turned off, an open one closes.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Where in the area a right press opens nothing (`except` gets its place in window coordinates); one already open
+    /// closes, as on any press outside it.
+    pub fn except(mut self, except: impl Fn(Point<Pixels>) -> bool + 'static) -> Self {
+        self.except = Some(Rc::new(except));
         self
     }
 }
@@ -1415,6 +1434,8 @@ struct ContextState {
     /// Windows) the open one stays, so it never vanishes in between, and its closing on the press (a press outside it)
     /// is ignored.
     moving: bool,
+    /// The last right press in the area was where none opens ([`ContextMenu::except`]).
+    refused: bool,
 }
 
 /// Opens the context menu of `state` at `at`. In place of one already open it is shown at once, without fading in:
@@ -1438,6 +1459,7 @@ fn open_context(
             menu: Some((menu.clone(), at)),
             restore,
             moving: false,
+            refused: false,
             leaving: state.leaving.take(),
         }
     });
@@ -1505,11 +1527,12 @@ impl RenderOnce for ContextMenu {
             window.defer(cx, move |window, cx| open_context(&state, &build, at, window, cx));
         }
         let open = state.read(cx).menu.clone();
-        let (build, enabled) = (self.build, self.enabled);
+        let (build, enabled, except) = (self.build, self.enabled, self.except);
         let opener = {
             let state = state.clone();
             move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
-                if enabled {
+                let refused = state.update(cx, |state, _| std::mem::take(&mut state.refused));
+                if enabled && !refused {
                     open_context(&state, &build, position, window, cx);
                 }
             }
@@ -1540,12 +1563,16 @@ impl RenderOnce for ContextMenu {
             window.request_animation_frame();
         }
         let leaving = leaving.map(|leaving| at_pointer(leaving, cx));
-        // Before the menu hears the press (outside it, a press closes it): the menu is to move. Not over the menu,
-        // which covers the area's hitbox there.
+        // Before the menu hears the press (outside it, a press closes it): the menu is to move, unless none opens
+        // there. Not over the menu, which covers the area's hitbox there.
         let marker = state.clone();
         let base = self.base.id(self.id).capture_any_mouse_down(move |e: &MouseDownEvent, _, cx| {
-            if enabled && e.button == MouseButton::Right && marker.read(cx).menu.is_some() {
-                marker.update(cx, |state, _| state.moving = true);
+            if enabled && e.button == MouseButton::Right {
+                let refused = except.as_ref().is_some_and(|except| except(e.position));
+                marker.update(cx, |state, _| {
+                    state.refused = refused;
+                    state.moving = !refused && state.menu.is_some();
+                });
             }
         });
         let base = if cfg!(windows) {
@@ -1555,6 +1582,7 @@ impl RenderOnce for ContextMenu {
                 opener(e.position, window, cx)
             })
             .on_mouse_up_out(MouseButton::Right, move |_, window, cx| {
+                left.update(cx, |state, _| state.refused = false);
                 if !left.read(cx).moving {
                     return;
                 }
