@@ -661,6 +661,7 @@ fn a_sound_cue_shows_its_file_range_vamps_and_marks(cx: &mut TestAppContext) {
     let id = cue.id;
     let info = CueInfo {
         file_duration: Some(30.0),
+        cue_length: Some(30.0),
         missing: true,
         timing: vec![jq_show::TimingIssue::EndPastFile],
         ..CueInfo::default()
@@ -774,6 +775,70 @@ fn the_waveform_drags_the_end_and_sets_marks(cx: &mut TestAppContext) {
         assert!(window.try_find("waveform").is_some());
         assert!(window.try_find("wave-start").is_none());
         assert!(window.try_find("wave-expand").is_none());
+    })
+    .unwrap();
+}
+
+/// A cue with parts: its waveform is its cue time (a dragged end lands there), and beside its volume how many parts it
+/// has and their levels.
+#[gpui_kit::test]
+fn a_cue_with_parts_shows_them_in_cue_time_and_beside_its_volume(cx: &mut TestAppContext) {
+    use crate::waveform::Stretch;
+    use crate::waveform::peaks::{Load, Peaks};
+
+    let cue = cue_of(
+        "1",
+        serde_json::json!({ "type": "sound", "file": "rain.wav", "end": 18.0, "parts": [
+            { "from": 0, "to": 10 }, { "from": 20, "to": 25, "gain_db": -6 }, { "from": 30, "to": 35 },
+        ] }),
+    );
+    let id = cue.id;
+    let info =
+        CueInfo { file_duration: Some(40.0), cue_length: Some(20.0), file_version: 3, ..CueInfo::default() };
+    let (window, store, rx) = harness(
+        vec![cue],
+        |view| {
+            view.media_dir = "media".into();
+            view.cue_info = HashMap::from([(id, info)]);
+        },
+        cx,
+    );
+    let peaks = Stretch { from: 0.0, to: 40.0, peaks: vec![0.5; 400] };
+    cx.update(|cx| {
+        Peaks::put(
+            std::path::Path::new("media"),
+            "rain.wav",
+            3,
+            crate::waveform::peaks::OVERVIEW_BUCKETS,
+            Load::Ready(std::sync::Arc::new(peaks)),
+            cx,
+        )
+    });
+    select(&store, &[id], cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let area = window.find("waveform").bounds();
+        let from = window.find("wave-end").bounds().center();
+        // Three quarters of 20 s of cue time.
+        let to = area.origin.x + px(1.0) + (area.size.width - px(2.0)) * 0.75;
+        window.drag(from, gpui_kit::point(to, from.y), cx);
+    })
+    .unwrap();
+    let sent = updated(&rx);
+    let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+    let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+    assert!(sound.end.is_some_and(|end| (end - 15.0).abs() < 0.2), "{:?}", sound.end);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("inspector-tab-sound", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let levels = t!(
+            "sound_tab.part_levels",
+            from = crate::format::db(Some(-6.0)),
+            to = crate::format::db(Some(0.0))
+        );
+        let summary = format!("{} · {levels}", t!("sound_tab.parts", count = 3));
+        assert_eq!(window.find("sound-parts").value(), Some(summary.as_str()));
     })
     .unwrap();
 }

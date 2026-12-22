@@ -12,8 +12,23 @@ different in the app, not how the code changed). The Release workflow turns
 
 ## Unreleased
 
+### Added
+
+- Sound cues can play parts of their file in any order, repeated, with silence between them and each at its own level,
+  without changing the file. The waveform dialog arranges them: split (S), remove (Del), duplicate (Ctrl+D), move
+  (Alt+←/→ or by dragging the part's header), trim their edges, insert a stretch of the file, and "Play the join".
+- Each join of two parts has a crossfade or, where the music runs on at another level, a level fade, whose length and
+  place around the split can be set; a yellow line sets a part's level. "Vamp this part" puts a vamp over a part.
+- Start, end, marks and vamps move with their material when parts are split, moved, repeated or removed. The waveform
+  dialog lists position cues that jump to a time or mark of the cue that has moved.
+- The inspector shows how many parts a cue plays and the range of their levels; its waveform shows the arranged sound.
+- `set parts 0 thru 16 + 24 thru 40 x2 + silence 1.5` on the command line sets the parts of a sound cue, `set parts
+  none` plays the file as it is again.
+
 ### Fixed
 
+- A long MP3 file could click once, about 1.4 s in, when its beginning had to be read from disk again while it was
+  open.
 - The progress bar of a running cue lines up with the volume and pan bars under it, also on the web remote.
 
 ## 0.9.1 – 2026-12-20

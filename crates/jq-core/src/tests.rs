@@ -7159,3 +7159,164 @@ fn the_playhead_and_jumps_take_the_group_of_a_cue() {
         assert!((before - elapsed(&rig, cue) - 0.5).abs() < 0.05, "{cue}");
     }
 }
+
+// Parts: a sound cue plays its file arranged, everything in cue time.
+
+fn arranged(number: &str, file: &str, parts: Vec<Part>) -> Cue {
+    let mut c = sound(number, file);
+    if let CueKind::Sound(s) = &mut c.kind {
+        s.parts = parts;
+    }
+    c
+}
+
+/// 1.3 s of a 2 s file: its last half second, 0.2 s of silence, its first 0.3 s twice.
+fn arrangement() -> Vec<Part> {
+    vec![Part::file(1.5, 2.0), Part::silence(0.2), Part::file(0.0, 0.3).times(2)]
+}
+
+#[test]
+fn a_cue_with_parts_plays_its_arrangement() {
+    let first = with_advance(arranged("1", "len2000.wav", arrangement()), AdvanceAt::End);
+    let mut rig = Rig::new(vec![first, sound("2", "len500.wav")]);
+    rig.act(Action::Go);
+    rig.run(50);
+    let a = active_state(&rig, "1").unwrap();
+    let left = a.remaining.unwrap();
+    assert!((left - 1.25).abs() < 0.03, "the arrangement's length: {left}");
+    assert!((a.progress - 0.05 / 1.3).abs() < 0.02, "{a:?}");
+    rig.run(1200);
+    assert_eq!(rig.active(), ["1"]);
+    rig.run(100);
+    assert_eq!(rig.active(), ["2"], "the next one follows the arrangement's end");
+
+    // "Before the end" counts from the arrangement's end too.
+    let first = with_advance(arranged("1", "len2000.wav", arrangement()), AdvanceAt::BeforeEnd { secs: 0.3 });
+    let mut rig = Rig::new(vec![first, sound("2", "len500.wav")]);
+    rig.act(Action::Go);
+    rig.run(950);
+    assert_eq!(rig.active(), ["1"]);
+    rig.run(100);
+    assert_eq!(rig.active(), ["1", "2"]);
+}
+
+#[test]
+fn start_end_vamps_and_marks_of_a_cue_with_parts_are_cue_time() {
+    // Start and end in cue time: 0.2 to 1.0 of the 1.3 s.
+    let mut cue = arranged("1", "len2000.wav", arrangement());
+    if let CueKind::Sound(s) = &mut cue.kind {
+        (s.start, s.end) = (0.2, Some(1.0));
+    }
+    let mut rig = Rig::new(vec![cue]);
+    rig.act(Action::Go);
+    rig.run(50);
+    let left = remaining(&rig).unwrap();
+    assert!((left - 0.75).abs() < 0.03, "{left}");
+
+    // A vamp over the repeat; a jump to a mark past it.
+    let mut cue = vamped("1", "len2000.wav", &[(0.7, 1.0)], &[1.1]);
+    if let CueKind::Sound(s) = &mut cue.kind {
+        s.parts = arrangement();
+    }
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue, position_cue("2", id, PositionTo::Mark { index: 1 })]);
+    rig.act(Action::Go);
+    rig.run(2000);
+    let a = active_state(&rig, "1").expect("held in the vamp");
+    assert_eq!((a.remaining, a.pass.and_then(|p| p.vamp)), (None, Some(1)));
+    rig.act(Action::ExitLoopCue(id));
+    rig.act(Action::Go);
+    rig.run(20);
+    let left = remaining(&rig).unwrap();
+    assert!((left - 0.18).abs() < 0.03, "from the mark at 1.1 s of 1.3 s: {left}");
+}
+
+#[test]
+fn a_load_at_a_time_counts_in_the_parts() {
+    let mut rig = Rig::new(vec![arranged("1", "len2000.wav", arrangement()), sound("2", "len2000.wav")]);
+    know_lengths(&mut rig, &["len2000.wav"]);
+    load_at(&mut rig, "1", 0.9, false);
+    let a = active_state(&rig, "1").expect("loaded");
+    assert!(a.paused && (a.elapsed - 0.9).abs() < 0.015, "{a:?}");
+    let left = a.remaining.unwrap();
+    assert!((left - 0.4).abs() < 0.02, "{left}");
+    rig.act(Action::Go);
+    rig.run(300);
+    assert_eq!(rig.active(), ["1"]);
+    rig.run(150);
+    assert!(rig.active().is_empty(), "over with the arrangement");
+}
+
+#[test]
+fn parts_play_at_their_levels_within_the_show_maximum() {
+    let parts = vec![Part::file(0.0, 1.0).gain(12.0), Part::file(1.0, 2.0).gain(-6.0)];
+    let mut rig = Rig::new(vec![arranged("1", "len2000.wav", parts)]);
+    rig.act(Action::Go);
+    rig.run(100);
+    assert!((level_db(&rig) - 6.0).abs() < 0.01, "capped at +6 with its loudest part: {}", level_db(&rig));
+    let mut out = vec![0.0; 2];
+    rig.mixer.process(&mut out);
+    let loud = out[0];
+    // Played at +6 dB: what the file's 0.5 gives at +6 dB.
+    rig.run(1200);
+    rig.mixer.process(&mut out);
+    let quiet = out[0];
+    let db = 20.0 * (quiet / loud).log10();
+    assert!((db + 18.0).abs() < 0.01, "18 dB below the first part: {db}");
+}
+
+#[test]
+fn a_draft_is_previewed_in_its_own_cue_time() {
+    let cue = sound("1", "len2000.wav");
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue]);
+    preview_on_main_pair(&mut rig);
+    let CueKind::Sound(mut draft) = rig.runner.show().cues[0].kind.clone() else { unreachable!() };
+    draft.parts = arrangement();
+    rig.runner.preview_draft(id, draft.clone(), 0.5, None);
+    wait_preview_playing(&mut rig);
+    rig.run(500);
+    let at = preview_position(&rig);
+    assert!((1.0..1.1).contains(&at), "cue time: {at}");
+    rig.run(400);
+    let p = rig.runner.state(rig.now()).preview;
+    assert!(p.is_none(), "ends with the draft's parts: {p:?}");
+    // Up to a time of the draft; the same draft moves the playing preview.
+    rig.runner.preview_draft(id, draft.clone(), 0.0, Some(1.2));
+    wait_preview_playing(&mut rig);
+    rig.runner.preview_draft(id, draft, 0.6, Some(1.2));
+    rig.run(100);
+    let at = preview_position(&rig);
+    assert!((0.65..0.75).contains(&at), "{at}");
+    assert_eq!(rig.mixer.active_voices(), 1, "the same voice moved");
+    rig.run(600);
+    assert!(rig.runner.state(rig.now()).preview.is_none(), "ends at 1.2 s");
+    assert!(rig.runner.take_notices().is_empty());
+    let sound = rig.runner.preview_sound(id).unwrap();
+    assert!(sound.arranged.is_none(), "the show's cue is unchanged");
+}
+
+/// A short first part on a streamed file: the next part's start is held loaded too, and the cue is armed only
+/// once both are.
+#[test]
+fn a_short_first_part_holds_the_next_ones_start_loaded() {
+    // Chunk 1 of `stream.wav` (from 65.5 s at 1000 Hz) is not read.
+    let cue = arranged("1", "stream.wav", vec![Part::file(1.0, 1.5), Part::file(70.0, 80.0)]);
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue]);
+    let hinted = |rig: &Rig| {
+        rig.loader.streams.lock().unwrap().iter().any(|d| sorted(d.hints()) == [1000, 70_000 - 5])
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !hinted(&rig) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+        rig.run(10);
+    }
+    assert!(hinted(&rig), "both starts held");
+    assert!(!rig.runner.is_armed(id), "the second part's start is not loaded");
+    let streams = rig.loader.streams.lock().unwrap().clone();
+    for data in &streams {
+        data.store(1, vec![0.5; jq_engine::stream::CHUNK_FRAMES * 2]);
+    }
+    assert!(rig.runner.is_armed(id));
+}

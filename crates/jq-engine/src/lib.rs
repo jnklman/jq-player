@@ -6,6 +6,7 @@
 //! per output. The [`Controller`] talks to the [`Mixer`] in the audio callback
 //! only through lock-free queues.
 
+mod arrange;
 mod buffer;
 mod loops;
 mod mixer;
@@ -15,6 +16,7 @@ mod resample;
 pub mod stream;
 mod voice;
 
+pub use arrange::{Arrangement, Join, Piece, join};
 pub use buffer::AudioBuffer;
 pub use loops::LoopState;
 pub use mixer::{

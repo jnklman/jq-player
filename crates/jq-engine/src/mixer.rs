@@ -343,16 +343,18 @@ impl Controller {
         let slot = stream.as_ref().and_then(|s| s.claim_slot(id.0));
         if let (Some(stream), Some(slot)) = (&stream, slot) {
             // Loops jump back, so their regions stay loaded; the reader
-            // starts loading at the start position right away.
+            // starts loading at the start position right away. On an
+            // arrangement the voice reports cue frames: the reader follows
+            // its route, and its loops are pinned where they read the file.
             let margin = self.frames(PIN_MARGIN) as usize;
-            stream.set_pins(
-                slot,
-                params
-                    .loops
-                    .iter()
-                    .flat_map(|l| loop_pins(l, margin, params.loop_crossfade_frames))
-                    .collect(),
-            );
+            let route = params.buffer.arrangement().map(|a| a.route().clone());
+            let pins = params.loops.iter().flat_map(|l| loop_pins(l, margin, params.loop_crossfade_frames));
+            let pins = match &route {
+                Some(route) => pins.flat_map(|cue| route.file_ranges(cue).collect::<Vec<_>>()).collect(),
+                None => pins.collect(),
+            };
+            stream.set_route(slot, route);
+            stream.set_pins(slot, pins);
             stream.report_position(slot, params.start);
         }
         if let Err(e) = self.send(Command::Play { id, params, slot }) {

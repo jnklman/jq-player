@@ -64,6 +64,7 @@ fn limited(limits: Limits) -> Fixture {
                 Request::RemotePreview(_, reply) => {
                     let sound = jq_core::PreviewSound {
                         path: preview_file(),
+                        arranged: None,
                         start: 0.0,
                         end: None,
                         gain: 1.0,

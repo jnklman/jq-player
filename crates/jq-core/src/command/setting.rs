@@ -4,10 +4,10 @@
 
 use jq_show::{
     Advance, AdvanceAt, AllKeyword, ControlKind, Cue, CueId, CueKind, DevampMode, ExitLoop, FadeCurve,
-    GroupMode, LevelLimits, LoopLevel, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
-    OthersAction, OthersScope, PanCurve, PauseAction, PlaylistCue, PlaylistItem, PositionTo, PreviousKeyword,
-    RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle, SoundCue,
-    StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
+    GroupMode, LevelLimits, LoopLevel, Material, MidiMessage, MidiTrigger, MscCommand, OscArg, OscMessage,
+    OthersAction, OthersScope, PanCurve, Part, PauseAction, PlaylistCue, PlaylistItem, PositionTo,
+    PreviousKeyword, RATE_MAX, RATE_MIN, RATE_STEP_MAX, Repeat, SILENCE_DB, SecondTrigger, Show, Shuffle,
+    SoundCue, StartStopAction, StopwatchAction, TRANSPOSE_MAX, Targets, Vamp, VolumeAction,
 };
 use rosc::OscType;
 
@@ -54,6 +54,8 @@ pub enum Field {
     LoopGap,
     Vamps,
     Marks,
+    /// The parts of its file a sound cue plays, in order.
+    Parts,
     Gap,
     Shuffle,
     SecondTrigger,
@@ -108,6 +110,8 @@ pub enum Kind {
     Color,
     Times,
     Ranges,
+    /// Ranges of the file, each played so many times, or silence: a sound cue's parts.
+    Parts,
     Targets,
     Jump,
     Follow,
@@ -160,6 +164,7 @@ const FIELDS: &[(Field, &str, Kind)] = {
         (F::LoopGap, "loop-gap", Kind::SignedTime),
         (F::Vamps, "vamps", Kind::Ranges),
         (F::Marks, "marks", Kind::Times),
+        (F::Parts, "parts", Kind::Parts),
         (F::Gap, "gap", Kind::Time),
         (F::Shuffle, "shuffle", Kind::Words(&["off", "start", "pass"])),
         (
@@ -240,6 +245,7 @@ impl Field {
                 | F::EndPoint
                 | F::Vamps
                 | F::Marks
+                | F::Parts
                 | F::Duration
                 | F::Targets
                 | F::Stopwatch
@@ -349,6 +355,8 @@ pub enum Given {
     Toggle,
     Times(Vec<f64>),
     Ranges(Vec<(f64, f64)>),
+    /// A sound cue's parts as typed: ranges of the file with how often each plays (at full level), and silences.
+    Parts(Vec<Material>),
     Text(String),
     Texts(Vec<String>),
     Jump(Leap),
@@ -469,10 +477,11 @@ impl Setting {
         Ok(Self { field: self.field, to })
     }
 
-    /// `cue` with it; `None` if it has no such property, or it cannot be this.
-    pub fn on(&self, cue: &Cue, show: &Show) -> Option<Cue> {
+    /// `cue` with it, `lengths` giving the length of a sound cue's file; `None` if it has no such property, or it
+    /// cannot be this.
+    pub fn on(&self, cue: &Cue, show: &Show, lengths: Lengths) -> Option<Cue> {
         let mut after = cue.clone();
-        access(self.field, &mut after, show, Some(&self.to))?;
+        access(self.field, &mut after, show, lengths, Some(&self.to))?;
         Some(after)
     }
 
@@ -486,8 +495,11 @@ impl Setting {
 
 /// What `field` is on `cue`; `None` if it has no such property.
 pub fn now(field: Field, cue: &Cue, show: &Show) -> Option<Given> {
-    access(field, &mut cue.clone(), show, None)
+    access(field, &mut cue.clone(), show, &|_| None, None)
 }
+
+/// The length of the file of a sound cue, seconds, where it is known.
+pub type Lengths<'a> = &'a dyn Fn(CueId) -> Option<f64>;
 
 /// What `field` is on item `at` of `playlist`.
 pub(super) fn now_of_item(field: Field, playlist: &PlaylistCue, at: usize) -> Option<Given> {
@@ -543,7 +555,7 @@ pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Res
         }
         let (mut from, mut to, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
         for (cue, before) in states.iter_mut().zip(before) {
-            let Some(after) = setting.on(cue, show) else {
+            let Some(after) = setting.on(cue, show, scene.lengths) else {
                 skipped.push(cue.id);
                 continue;
             };
@@ -565,10 +577,11 @@ pub(super) fn settle(settings: &[Setting], cues: &[CueId], scene: &Scene) -> Res
 }
 
 /// Those of `cues` that `settings` (as `settle` found them) change, as they are then.
-pub fn changed(settings: &[Setting], cues: &[CueId], show: &Show) -> Vec<Cue> {
+pub fn changed(settings: &[Setting], cues: &[CueId], show: &Show, lengths: Lengths) -> Vec<Cue> {
     let after = |id: &CueId| {
         let cue = show.cue(*id)?;
-        let after = settings.iter().fold(cue.clone(), |cue, setting| setting.on(&cue, show).unwrap_or(cue));
+        let after =
+            settings.iter().fold(cue.clone(), |cue, setting| setting.on(&cue, show, lengths).unwrap_or(cue));
         (after != *cue).then_some(after)
     };
     cues.iter().filter_map(after).collect()
@@ -1162,14 +1175,15 @@ fn is_of_sounds(field: Field) -> bool {
 
 /// Reads `field` of `cue`, or sets it to `to` and reads it then. `None`: the cue has no such property, or it cannot be
 /// that (the cue may be changed in part then).
-fn access(field: Field, cue: &mut Cue, show: &Show, to: Option<&Given>) -> Option<Given> {
+fn access(field: Field, cue: &mut Cue, show: &Show, lengths: Lengths, to: Option<&Given>) -> Option<Given> {
     use Field as F;
     let of_scenes = matches!(field, F::Title | F::Notes | F::Script | F::Color | F::Flag | F::FlagNote);
     if cue.is_scene() && !of_scenes {
         return None;
     }
-    let listed = show.index_of(cue.id).is_some();
-    let root = listed || show.is_root(cue.id);
+    let id = cue.id;
+    let listed = show.index_of(id).is_some();
+    let root = listed || show.is_root(id);
     let on_board = root && !listed;
     // A button starts no next cue.
     let has = match field {
@@ -1251,12 +1265,15 @@ fn access(field: Field, cue: &mut Cue, show: &Show, to: Option<&Given>) -> Optio
         F::ExitLevel => choice(&mut exit_of(cue)?.level, LEVELS, to),
         F::ExitStop => choice(&mut exit_of(cue)?.stop, ON_OFF, to),
         _ => match &mut cue.kind {
-            CueKind::Sound(sound) => of_sound(field, sound, show, to),
+            CueKind::Sound(sound) => {
+                let file_secs = || lengths(id).unwrap_or(f64::INFINITY);
+                of_sound(field, sound, show, file_secs, to)
+            }
             CueKind::Playlist(playlist) => of_playlist(field, playlist, show, to),
             CueKind::Group(group) if is_of_sounds(field) => {
                 let inside = group.cues.iter_mut().filter(|cue| sounds(cue));
                 // Collected: each takes it, also after one that differs.
-                shared(inside.map(|cue| access(field, cue, show, to)).collect::<Vec<_>>())
+                shared(inside.map(|cue| access(field, cue, show, lengths, to)).collect::<Vec<_>>())
             }
             kind => of_control(field, kind, show, to),
         },
@@ -1272,8 +1289,14 @@ fn output(slot: &mut String, show: &Show, to: Option<&Given>) -> Option<Given> {
     Some(known(slot, outputs(show)))
 }
 
-/// [`access`] to what only a sound cue has.
-fn of_sound(field: Field, sound: &mut SoundCue, show: &Show, to: Option<&Given>) -> Option<Given> {
+/// [`access`] to what only a sound cue has, `file_secs` giving the length of its file (unknown: infinite).
+fn of_sound(
+    field: Field,
+    sound: &mut SoundCue,
+    show: &Show,
+    file_secs: impl Fn() -> f64,
+    to: Option<&Given>,
+) -> Option<Given> {
     match field {
         Field::Volume => level(&mut sound.volume_db, show.level_limits, to),
         Field::Pan => ranged(&mut sound.pan, field, to),
@@ -1330,11 +1353,42 @@ fn of_sound(field: Field, sound: &mut SoundCue, show: &Show, to: Option<&Given>)
             let marks = sound.marks.clone();
             Some(if marks.is_empty() { Given::Word("none") } else { Given::Times(marks) })
         }
+        Field::Parts => {
+            // Marks, vamps, start and end move with their material, as the waveform's edits move them.
+            match to {
+                None => {}
+                Some(Given::Word("none")) => {
+                    sound.set_parts(Vec::new(), file_secs());
+                }
+                // Plain parts: levels and fades are the waveform's.
+                Some(Given::Parts(parts)) => {
+                    let parts = parts.iter().map(|material| Part {
+                        material: *material,
+                        fade: None,
+                        fade_before: None,
+                    });
+                    sound.set_parts(parts.collect(), file_secs());
+                }
+                Some(_) => return None,
+            }
+            Some(match &sound.parts[..] {
+                [] => Given::Word("none"),
+                parts => Given::Parts(parts.iter().map(|part| plain(part.material)).collect()),
+            })
+        }
         Field::EndFade => choice(&mut sound.end_fade, ON_OFF, to),
         Field::Curve => choice(&mut sound.curve, CURVES, to),
         Field::PreservePitch => choice(&mut sound.speed.preserve_pitch, ON_OFF, to),
         Field::Normalized => normalized(std::iter::once(&mut sound.normalize_db), to),
         _ => None,
+    }
+}
+
+/// A part as a command has it: without its level.
+fn plain(part: Material) -> Material {
+    match part {
+        Material::File { from, to, times, .. } => Material::File { from, to, times, gain_db: 0.0 },
+        silence => silence,
     }
 }
 

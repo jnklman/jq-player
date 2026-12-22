@@ -2,6 +2,9 @@
 //! a mark. Fades show but are set in the fields. A view of its own (it keeps the drag and asks for the peaks); the
 //! inspector hands it the cue's values with [`Waveform::show`] on every render.
 //!
+//! A cue with parts is drawn in its cue time, as the waveform dialog draws it (each pass in its part's colour, at its
+//! level), without the dialog's lane of the whole file; its positions are cue time too.
+//!
 //! Drawn with a `canvas` (the peaks one column per pixel, the fades as paths) and absolutely placed boxes for the
 //! regions, lines and handles. The handles are pointer only, no tab stops: the fields below set the same values.
 
@@ -17,8 +20,9 @@ use gpui_kit::{
     point, px, relative, rgb, size,
 };
 
-use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks};
-use super::timeline::{paint_diamond, paint_fade};
+use super::parts::{self as part_edit, passes, sound_of};
+use super::peaks::{Load, OVERVIEW_BUCKETS, Peaks, Tiles};
+use super::timeline::{cue_columns, paint_diamond, paint_fade};
 use super::{Handle, Stretch, Times, drag_handle, fade_segments, grip, level_of, settle_times, toggle_mark};
 use crate::assets::Icon;
 use crate::errors::detail_text;
@@ -199,8 +203,18 @@ impl Render for Waveform {
                     .child(area.child(message(detail_text(&detail), color::STOP_SOFT)));
             }
         };
-        let duration = peaks.to;
+        let file_duration = peaks.to;
         let times = self.dragging.as_ref().map_or(&shown.times, |(_, times)| times).clone();
+        // With parts: their arrangement, in cue time.
+        let duration = part_edit::length(&times, file_duration);
+        let arranged = (!times.parts.is_empty()).then(|| {
+            let spans = passes(&times.parts, file_duration);
+            let colours: Vec<Hsla> = spans
+                .iter()
+                .map(|span| part_edit::colour(&times.parts[span.part], span.pass, file_duration))
+                .collect();
+            (spans, sound_of(&times).resolve(file_duration), colours)
+        });
         let end = times.end.unwrap_or(duration).min(duration);
         let share =
             move |secs: f64| if duration > 0.0 { (secs / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
@@ -216,7 +230,12 @@ impl Render for Waveform {
             canvas(
                 move |bounds, _, _| bounds_cell.set(bounds),
                 move |bounds, _, window, _| {
-                    paint_peaks(&peaks, bounds, window);
+                    match &arranged {
+                        Some((spans, resolved, colours)) => {
+                            paint_arranged(&peaks, spans, resolved, colours, duration, bounds, window)
+                        }
+                        None => paint_peaks(&peaks, bounds, window),
+                    }
                     paint_fades(&fades, duration, bounds, window);
                     if dragging {
                         // The drag follows the pointer anywhere in the window.
@@ -389,6 +408,33 @@ fn paint_peaks(peaks: &Arc<Stretch>, bounds: Bounds<Pixels>, window: &mut Window
         let half = (level_of(peaks, since, since + per_column) * height * 0.48).max(0.5) as f32;
         let origin = point(bounds.origin.x + px(column as f32), middle - px(half));
         window.paint_quad(fill(Bounds::new(origin, size(px(1.0), px(half * 2.0))), rgb(color::FG_2)));
+    }
+}
+
+/// The passes of a cue with parts (`spans`, played as `resolved`, in `colours`) over `duration` seconds of cue time,
+/// one column per pixel, mirrored around the middle.
+fn paint_arranged(
+    peaks: &Stretch,
+    spans: &[jq_show::parts::Span],
+    resolved: &[jq_show::Pass],
+    colours: &[Hsla],
+    duration: f64,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let width = f32::from(bounds.size.width).floor() as usize;
+    if width == 0 || duration <= 0.0 {
+        return;
+    }
+    let height = f32::from(bounds.size.height);
+    let middle = bounds.origin.y + bounds.size.height / 2.0;
+    let per_sec = width as f64 / duration;
+    let columns = cue_columns(spans, resolved, colours, peaks, &Tiles::default(), None, per_sec, 0, width);
+    for (column, (peak, colour)) in columns.into_iter().enumerate() {
+        let Some(colour) = colour else { continue };
+        let half = (peak * height * 0.48).max(0.5);
+        let origin = point(bounds.origin.x + px(column as f32), middle - px(half));
+        window.paint_quad(fill(Bounds::new(origin, size(px(1.0), px(half * 2.0))), colour));
     }
 }
 

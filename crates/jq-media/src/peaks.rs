@@ -80,10 +80,20 @@ impl Peaks {
     /// The audible part of the file (see [`AUDIBLE`]), to the block;
     /// `None` if the file is silent throughout.
     pub fn audible(&self) -> Option<Audible> {
-        let loud = |block: &[u16; 2]| level(*block) >= AUDIBLE;
-        let first = self.blocks.iter().position(loud)?;
-        let last = self.blocks.iter().rposition(loud)?;
+        self.audible_in(0.0, f64::INFINITY)
+    }
+
+    /// Like [`Peaks::audible`] within `from`–`to` seconds of the file (to
+    /// the block, so it may begin a little before `from` or end a little
+    /// after `to`); `None` if that is silent throughout.
+    pub fn audible_in(&self, from: f64, to: f64) -> Option<Audible> {
         let rate = self.rate as f64;
+        let block = |secs: f64| (secs.max(0.0) * rate / BLOCK as f64).min(self.blocks.len() as f64);
+        let (lo, hi) = (block(from).floor() as usize, block(to).ceil() as usize);
+        let within = self.blocks.get(lo..hi.max(lo))?;
+        let loud = |block: &[u16; 2]| level(*block) >= AUDIBLE;
+        let first = lo + within.iter().position(loud)?;
+        let last = lo + within.iter().rposition(loud)?;
         let end = ((last + 1) as u64 * BLOCK as u64).min(self.frames);
         Some(Audible {
             start: (first * BLOCK) as f64 / rate,
@@ -151,6 +161,16 @@ mod tests {
     #[test]
     fn audible_to_the_end_of_the_file_leaves_the_end_open() {
         assert_eq!(peaks(&[0.1, 0.1], 400).audible(), Some(Audible { start: 0.0, end: None }));
+    }
+
+    #[test]
+    fn audible_within_a_stretch_of_the_file() {
+        // 0.01 s a block.
+        let p = peaks(&[0.0, 0.5, 0.0, 0.0, 0.2, 0.0, 0.0], 7 * 256);
+        assert_eq!(p.audible_in(0.025, 0.07), Some(Audible { start: 0.04, end: Some(0.05) }));
+        assert_eq!(p.audible_in(0.0, 0.03), Some(Audible { start: 0.01, end: Some(0.02) }));
+        assert_eq!(p.audible_in(0.02, 0.04), None, "silent there");
+        assert_eq!(p.audible_in(0.5, 0.9), None, "past the file");
     }
 
     #[test]

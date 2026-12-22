@@ -28,6 +28,9 @@ fn show() -> Show {
     }
 }
 
+/// How long the file of every sound cue is.
+const FILE_SECS: f64 = 100.0;
+
 /// What the tests change of a [`Scene`]: the cues by their place in the list.
 #[derive(Clone, Default)]
 struct Now {
@@ -49,6 +52,7 @@ impl Now {
             selected: &selected,
             active: &|| running.clone(),
             runs: &|id| running.contains(&id),
+            lengths: &|_| Some(FILE_SECS),
             edit: self.edit,
             undo: self.undo,
             redo: false,
@@ -367,6 +371,7 @@ const VALUES: &[&str] = &[
     "loop-gap -0.5",
     "vamps 10 thru 20 + 1:00 thru 1:15",
     "marks 4 + 8.5",
+    "parts 0 thru 16 + 24 thru 40 x2 + silence 1.5",
     "gap 2",
     "shuffle pass",
     "second-trigger fade",
@@ -423,7 +428,9 @@ fn the_tables_are_consistent() {
     for field in Field::all() {
         let Kind::Words(words) = field.kind() else { continue };
         for word in words {
-            let is = |cue: &&Cue| Setting { field, to: Given::Word(word) }.on(cue, &show).is_some();
+            let is = |cue: &&Cue| {
+                Setting { field, to: Given::Word(word) }.on(cue, &show, &|_| Some(FILE_SECS)).is_some()
+            };
             let mut kinds = show.all().into_iter().cloned().collect::<Vec<_>>();
             let exits = jq_show::SecondTrigger::ExitLoop { exit: jq_show::ExitLoop::default() };
             kinds[1].second_trigger = exits;
@@ -942,7 +949,7 @@ fn done(show: &mut Show, line: &str) -> Result<Plan, Problem> {
     let plan = with_scene().check(show, line)?;
     assert!(plan.edits && plan.incoming.is_empty(), "{line}");
     let cues = match &plan.edit {
-        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show),
+        Some(Edit::Set(settings)) => changed(settings, &plan.cues, show, &|_| Some(FILE_SECS)),
         Some(Edit::Items(cue)) => vec![(**cue).clone()],
         other => panic!("{line}: {other:?}"),
     };
@@ -966,6 +973,8 @@ fn properties_are_set_and_read_back() {
     let text = |text: &str| Given::Text(text.into());
     let texts = |texts: &[&str]| Given::Texts(texts.iter().map(|text| (*text).to_owned()).collect());
     let number = Given::Number;
+    let file = |from: f64, to: f64, times: u32| jq_show::Material::File { from, to, times, gain_db: 0.0 };
+    let silence = |silence: f64| jq_show::Material::Silence { silence };
     let cues = |show: &Show, numbers: &[&str]| {
         Given::Cues(numbers.iter().map(|number| numbered(show, number).id).collect())
     };
@@ -1066,6 +1075,14 @@ fn properties_are_set_and_read_back() {
         ("sound", "add marks 3", F::Marks, Given::Times(vec![2.0, 3.0, 4.0, 60.0])),
         ("sound", "remove marks 2 + 3", F::Marks, Given::Times(vec![4.0, 60.0])),
         ("sound", "set marks none", F::Marks, word("none")),
+        (
+            "sound",
+            "set parts 0 thru 16 + 40 thru 24 x2 + silence 1.5 + 1:00 thru 1:02.5 x 3",
+            F::Parts,
+            Given::Parts(vec![file(0.0, 16.0, 1), file(24.0, 40.0, 2), silence(1.5), file(60.0, 62.5, 3)]),
+        ),
+        ("sound", "set parts none", F::Parts, word("none")),
+        ("sound", "set parts 2 thru 4", F::Parts, Given::Parts(vec![file(2.0, 4.0, 1)])),
         ("sound", "set end-fade on", F::EndFade, word("on")),
         ("sound", "set curve db", F::Curve, word("db")),
         ("pan", "set curve linear", F::Curve, word("linear")),
@@ -1121,6 +1138,12 @@ fn properties_are_set_and_read_back() {
         ),
         ("midi", "set messages none", F::Messages, word("none")),
         ("group", "set group-mode sequence", F::GroupMode, word("sequence")),
+        (
+            "sound",
+            "set parts 1 thru 2 x2 + silence 3",
+            F::Parts,
+            Given::Parts(vec![file(1.0, 2.0, 2), silence(3.0)]),
+        ),
         ("group", "set number 99", F::GroupMode, word("sequence")),
     ];
     for (cue, rest, field, is) in lines {
@@ -1135,11 +1158,107 @@ fn properties_are_set_and_read_back() {
     for field in Field::all() {
         for cue in show.all() {
             let Some(to) = now(field, cue, &show) else { continue };
-            if let Some(after) = (Setting { field, to }).on(cue, &show) {
+            if let Some(after) = (Setting { field, to }).on(cue, &show, &|_| Some(FILE_SECS)) {
                 assert!(after == *cue || field == F::Others, "{field:?} of {}", cue.number);
             }
         }
     }
+}
+
+/// A sound cue's parts are typed as ranges of the file with how often each plays, and silences; read back, they are
+/// typed the same way, without the levels and fades of the parts (the waveform's), which a command does not set.
+#[test]
+fn parts_are_typed_as_ranges_and_silences() {
+    use jq_show::Part;
+
+    let mut show = all_types();
+    let sound = |show: &Show| match &numbered(show, "sound").kind {
+        CueKind::Sound(sound) => sound.clone(),
+        _ => unreachable!(),
+    };
+    let line = "0 thru 16 + 24 thru 40 x2 + silence 1.5 + 50.125 thru 52";
+    done(&mut show, &format!("cue sound set parts {line}")).unwrap();
+    let parts = |sound: &SoundCue| sound.parts.iter().map(|s| s.material).collect::<Vec<_>>();
+    assert_eq!(sound(&show).cue_length(100.0), 16.0 + 32.0 + 1.5 + 1.875);
+    let Some(Given::Parts(typed)) = now(Field::Parts, numbered(&show, "sound"), &show) else { panic!() };
+    assert_eq!(value::parts_typed(&typed), line, "read back as typed");
+    assert_eq!(typed, parts(&sound(&show)));
+
+    // A part's level and fade are not typed: read back without them, set again it plays plain.
+    let id = numbered(&show, "sound").id;
+    if let CueKind::Sound(s) = &mut show.cue_mut(id).unwrap().kind {
+        s.parts[1] = s.parts[1].gain(-6.0).fade(Some(1.0), Some(0.5));
+    }
+    let Some(Given::Parts(read)) = now(Field::Parts, numbered(&show, "sound"), &show) else { panic!() };
+    assert_eq!(read, typed, "without the level");
+    let edit = with_scene();
+    assert_eq!(edit.next(&show, "cue sound set parts "), [line, "none", "silence"], "the parts as they are");
+    assert_eq!(edit.next(&show, "cue sound set parts 1 thru 2 "), ["x", "+", "and"]);
+    done(&mut show, &format!("cue sound set parts {line}")).unwrap();
+    assert_eq!(sound(&show).parts[1], Part::file(24.0, 40.0).times(2), "plain again");
+
+    // Start, end, vamps and marks move with their material, as the waveform's edits move them.
+    done(&mut show, "cue sound set parts none").unwrap();
+    done(
+        &mut show,
+        "cue sound set start-point 20 and end-point 45 and vamps 30 thru 34 and marks 18 + 25 + 47",
+    )
+    .unwrap();
+    let mut editor = sound(&show);
+    editor.first_cut(FILE_SECS);
+    editor.trim_part(0, 24.0, 40.0, FILE_SECS);
+    editor.set_part_times(0, 2, FILE_SECS);
+    editor.insert_part(32.0, 0.0, 16.0, FILE_SECS);
+    done(&mut show, "cue sound set parts 24 thru 40 x2 + 0 thru 16").unwrap();
+    let s = sound(&show);
+    assert_eq!(s, editor);
+    assert_eq!(
+        (s.start, s.end, s.marks.clone()),
+        (0.0, None, vec![1.0, 17.0]),
+        "taken in, as by the first cut"
+    );
+    assert_eq!((s.vamps[0].start, s.vamps[0].end), (6.0, 10.0));
+    // Played once: the marks of both passes come to the one.
+    editor.set_part_times(0, 1, FILE_SECS);
+    done(&mut show, "cue sound set parts 24 thru 40 + 0 thru 16").unwrap();
+    assert_eq!(sound(&show), editor);
+    assert_eq!(sound(&show).marks, [1.0]);
+    // Without parts: the file from where the cue began to where it ended.
+    done(&mut show, "cue sound set parts 24 thru 40 + 50 thru 60 and start-point 2 and end-point 20")
+        .unwrap();
+    assert_eq!((sound(&show).start, sound(&show).end), (2.0, Some(20.0)));
+    done(&mut show, "cue sound set parts none").unwrap();
+    let s = sound(&show);
+    assert!(s.parts.is_empty());
+    assert_eq!((s.start, s.end, s.marks.clone()), (26.0, Some(54.0), vec![25.0]));
+    assert_eq!((s.vamps[0].start, s.vamps[0].end), (30.0, 34.0));
+
+    // What can't be.
+    let wrong = |line: &str| with_scene().check(&show, line).unwrap_err();
+    for value in [
+        "10 thru 10",
+        "10 thru 20 x0",
+        "10 thru 20 x",
+        "10 thru 20 x1000",
+        "silence 0",
+        "silence",
+        "10",
+        "10 thru 20 +",
+    ] {
+        let line = format!("cue sound set parts {value}");
+        assert!(
+            matches!(wrong(&line), Problem::Value { .. } | Problem::Incomplete { .. }),
+            "{line}: {:?}",
+            wrong(&line)
+        );
+    }
+    assert!(!matches!(wrong("cue sound add parts 1 thru 2"), Problem::NoneHas { .. }), "no list to add to");
+    assert!(matches!(
+        wrong("cue sound live parts 1 thru 2"),
+        Problem::Value { .. } | Problem::Unknown { .. }
+    ));
+    assert_eq!(wrong("cue list set parts 1 thru 2"), Problem::NoneHas { field: Field::Parts });
+    assert_eq!(wrong("cue wait set parts none"), Problem::NoneHas { field: Field::Parts });
 }
 
 #[test]

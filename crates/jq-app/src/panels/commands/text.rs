@@ -6,7 +6,7 @@ use jq_core::command::{
     Problem, Ui, help,
 };
 use jq_core::keys::ControlAction;
-use jq_show::{Cue, CueId, RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX};
+use jq_show::{Cue, CueId, Material, RATE_MAX, RATE_MIN, SILENCE_DB, TRANSPOSE_MAX};
 
 use crate::control::pan_label;
 use crate::cue::{others_label, rate_label, transpose_label};
@@ -260,7 +260,8 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (F::Type, "exit-loop") => t!("control.exit_loop"),
         (F::Type, "reset") => t!("control.reset"),
         (F::Type, "stopwatch") => t!("control.stopwatch"),
-        (F::Volume, "-inf") => t!("command.choice.silence"),
+        (F::Volume, "-inf") | (F::Parts, "silence") => t!("command.choice.silence"),
+        (F::Parts, "x") => t!("command.choice.times"),
         (F::Pan, "left") => t!("command.choice.left"),
         (F::Pan, "center") => t!("command.choice.center"),
         (F::Pan, "right") => t!("command.choice.right"),
@@ -270,6 +271,17 @@ fn choice_text(field: Field, word: &'static str) -> String {
         (_, "none") => t!("command.choice.none"),
         (_, "forever") => t!("command.choice.forever"),
         (_, word) => word.to_owned(),
+    }
+}
+
+/// A part a sound cue plays: a range of the file, how often it plays, or silence.
+fn part_text(part: &Material) -> String {
+    match *part {
+        Material::Silence { silence } => t!("command.part.silence", time = secs_text(silence)),
+        Material::File { from, to, times, .. } => {
+            let range = format!("{}–{}", secs_text(from), secs_text(to));
+            if times > 1 { format!("{range} \u{d7}{times}") } else { range }
+        }
     }
 }
 
@@ -302,6 +314,7 @@ fn given_text(field: Field, given: &Given, before: &Before, show: &ShowModel) ->
         Given::Ranges(ranges) => {
             list(ranges.iter().map(|(from, to)| format!("{}–{}", secs_text(*from), secs_text(*to))).collect())
         }
+        Given::Parts(parts) => list(parts.iter().map(part_text).collect()),
         Given::Text(text)
             if matches!(field, Field::Title | Field::Notes | Field::Script | Field::FlagNote) =>
         {
@@ -531,6 +544,7 @@ fn slot_text(expects: Expect) -> String {
             Kind::Time | Kind::SignedTime | Kind::Times => secs(),
             Kind::Color => "#rrggbb".to_owned(),
             Kind::Ranges => format!("{0} thru {0}", secs()),
+            Kind::Parts => format!("{0} thru {0} [x<{1}>]|silence {0}", secs(), t!("command.slot.number")),
             Kind::Targets => format!("previous|all|output {}|cue {}", name(), cue()),
             Kind::Jump => format!("to|by {}", secs()),
             Kind::Follow => "start|end|fade-in|fade-out|loop-exit|on|off".to_owned(),
@@ -591,6 +605,7 @@ fn value_expects(field: Field) -> String {
         Kind::Color => t!("command.expect.color"),
         Kind::Times => t!("command.expect.times"),
         Kind::Ranges => t!("command.expect.ranges"),
+        Kind::Parts => t!("command.expect.parts"),
         Kind::Targets => t!("command.expect.targets"),
         Kind::Jump => t!("command.expect.jump"),
         Kind::Follow => t!("command.expect.follow"),

@@ -529,7 +529,8 @@ export const SILENT_DEVICE = '@silent';
 export const DEFAULT_DEVICE = '@default';
 
 export interface CueInfo {
-  /** Seconds. */
+  /** Seconds a sound cue's time line lasts (its parts end to end, else its file), which its start, end and vamps
+   * count in. */
   file_duration: number | null;
   /** Including loops, real time at the cue's rate; null if unknown or endless. */
   duration: number | null;

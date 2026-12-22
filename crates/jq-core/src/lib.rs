@@ -11,6 +11,7 @@ pub mod midi;
 mod notice;
 mod order;
 pub mod osc;
+mod parts;
 pub mod peaks;
 mod preload;
 mod runner;

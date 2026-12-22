@@ -73,6 +73,23 @@ fn answer(store: &Entity<Store>, requests: &Receiver<Request>, cx: &mut TestAppC
     cx.run_until_parked();
 }
 
+/// A sound cue's parts are said one by one: a range of the file, how often it plays, silence.
+#[gpui_kit::test]
+fn parts_are_said_one_by_one(cx: &mut TestAppContext) {
+    let (window, _, _) = panel(cx);
+    let (_, (status, wrong)) =
+        press(window, "cue 1 set parts 0 thru 16 + 24 thru 40 x2 + silence 1.5", &[], cx);
+    assert!(!wrong, "{status}");
+    for part in [
+        translate("command.field.parts", &[]),
+        "0\u{a0}s–16\u{a0}s".into(),
+        "24\u{a0}s–40\u{a0}s \u{d7}2".into(),
+        translate("command.part.silence", &[("time", &"1.5\u{a0}s")]),
+    ] {
+        assert!(status.contains(&part), "{part} in {status}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_line_says_what_it_does_is_sent_and_logged(cx: &mut TestAppContext) {
     let (window, store, requests) = panel(cx);

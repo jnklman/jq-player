@@ -544,6 +544,10 @@ pub enum LearnTarget {
 pub struct CueInfo {
     /// Length of the file in seconds.
     pub file_duration: Option<f64>,
+    /// Length of a sound cue's time line in seconds, once its file's is
+    /// known: its parts end to end, or else the file's length. Start,
+    /// end, vamps and marks count in it.
+    pub cue_length: Option<f64>,
     /// Playing time including loops, in real time at the cue's rate; `None`
     /// if unknown or endless.
     pub duration: Option<f64>,
@@ -2364,6 +2368,7 @@ impl Session {
             selected,
             active: &|| runner.running_roots(),
             runs: &|cue| runner.runs(cue),
+            lengths: &|cue| self.file_length(runner.show(), cue),
             edit: !self.settings.show_mode,
             undo: self.editor.can_undo(),
             redo: self.editor.can_redo(),
@@ -2473,12 +2478,18 @@ impl Session {
         }
     }
 
+    /// The length of the file of sound cue `id` of `show`, seconds, where it is known.
+    fn file_length(&self, show: &Show, id: CueId) -> Option<f64> {
+        let Some(CueKind::Sound(sound)) = show.cue(id).map(|cue| &cue.kind) else { return None };
+        self.media.get(&sound.file)?.duration
+    }
+
     /// The edit that makes `settings` on `cues`, with only those it changes. Flags have one of their own, which show mode
     /// allows.
     fn set_op(&self, settings: &[command::Setting], cues: &[CueId], notices: &mut Vec<Notice>) -> EditOp {
         let show = self.editor.show();
         let on = command::Setting { field: Field::Normalized, to: command::Given::Word("on") };
-        let mut changed = command::changed(settings, cues, show);
+        let mut changed = command::changed(settings, cues, show, &|cue| self.file_length(show, cue));
         if settings.contains(&on) {
             // The offsets come from what was measured of the files.
             let mut after = show.clone();
@@ -3363,8 +3374,9 @@ impl Session {
         let CueKind::Sound(s) = &cue.kind else { return None };
         let file = self.media.get(&s.file);
         let file_duration = file.and_then(|f| f.duration);
-        let duration = file_duration.and_then(|d| {
-            // Real time at the cue's rate; the delay between passes is file time too.
+        let cue_length = file_duration.map(|d| s.cue_length(d));
+        let duration = cue_length.and_then(|d| {
+            // Real time at the cue's rate; the delay between passes is cue time too.
             let file_range = (s.end.unwrap_or(d).min(d) - s.start).max(0.0);
             let rate = s.speed.factors().0;
             let range = file_range / rate;
@@ -3381,6 +3393,7 @@ impl Session {
         let timing = self.timing(s);
         Some(CueInfo {
             file_duration,
+            cue_length,
             duration,
             missing,
             case_mismatch,
@@ -3388,7 +3401,12 @@ impl Session {
             timing,
             probing: probing(&s.file),
             importing: importing(&s.file),
-            level_capped: self.editor.show().level_limits.caps(s.volume_db, s.normalize_db.unwrap_or(0.0)),
+            // Its loudest part plays that much above the cue's level.
+            level_capped: self
+                .editor
+                .show()
+                .level_limits
+                .caps(s.volume_db, s.normalize_db.unwrap_or(0.0) + s.loudest_part_db()),
             level_silenced: self.editor.show().level_limits.silences(s.volume_db),
             loudness: vec![self.file_loudness(&s.file)],
             measuring: file.is_some_and(|f| f.measuring),
@@ -5326,6 +5344,45 @@ mod tests {
         };
         assert_eq!(check(&show, &stopwatch(None)), [CueProblem::NoStopwatch]);
         assert_eq!(check(&show, &stopwatch(Some("weg"))), [CueProblem::StopwatchDeleted]);
+    }
+
+    /// With parts a sound cue lasts as long as they do; the file keeps its own length, and the loudest part
+    /// counts into the show's maximum.
+    #[test]
+    fn a_cue_with_parts_lasts_as_long_as_they_do() {
+        let dir = tempdir("parts-length");
+        let (writer, _) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let parts = vec![jq_show::Part::file(2.0, 4.0).times(2), jq_show::Part::silence(1.0)];
+        let mut cue = Cue::new(CueKind::Sound(SoundCue { parts, ..SoundCue::new("a.wav") }));
+        cue.number = "1".into();
+        let id = cue.id;
+        let mut jump = Cue::new(CueKind::control(ControlKind::Position, Targets::Cues(vec![id])));
+        if let CueKind::Position(p) = &mut jump.kind {
+            p.to = PositionTo::Absolute { secs: 6.0 };
+        }
+        session.editor.change(|show| show.cues = vec![cue, jump.clone()]);
+        session.media.insert("a.wav".into(), MediaFile { duration: Some(30.0), ..MediaFile::new(false) });
+        let info = |session: &Session| session.cue_info(session.editor.show().cue(id).unwrap()).unwrap();
+        let i = info(&session);
+        assert_eq!((i.file_duration, i.cue_length, i.duration), (Some(30.0), Some(5.0), Some(5.0)));
+        assert!(!i.level_capped);
+        let problems = session.problems(session.editor.show().cue(jump.id).unwrap());
+        assert_eq!(
+            problems,
+            [Problem::Cue(CueProblem::PositionAfterEnd { time: 6.0, cue: number("1"), end: 5.0 })],
+            "past the end of the parts"
+        );
+        // Its loudest part at +12 dB: above the show's maximum of +6.
+        session.editor.change(|show| {
+            if let CueKind::Sound(s) = &mut show.cues[0].kind {
+                s.parts[0] = s.parts[0].gain(12.0);
+            }
+        });
+        assert!(info(&session).level_capped);
+        drop(session);
+        writer.flush_all();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

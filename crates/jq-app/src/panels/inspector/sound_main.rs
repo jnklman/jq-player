@@ -211,8 +211,8 @@ fn range_group(
 ) -> FieldGroup {
     let start = edit.value(|cue| sound(cue).map(|sound| sound.start));
     let end = edit.value(|cue| sound(cue).map(|sound| sound.end));
-    // Within the file, once its length is known (one cue: several have no length in common).
-    let length = info.and_then(|info| info.file_duration);
+    // Within the cue's time line, once its length is known (one cue: several have no length in common).
+    let length = info.and_then(|info| info.cue_length);
     let mixed_start = start.is_mixed();
     let mixed_end = end.is_mixed();
     let mixed: SharedString = t!("field.mixed").into();
@@ -315,7 +315,7 @@ fn loop_group(
         return group;
     };
     // The end it plays to, so that "+ Mark" and "+ Vamp" stay within it.
-    let play_end = sound.end.or(info.and_then(|info| info.file_duration));
+    let play_end = sound.end.or(info.and_then(|info| info.cue_length));
     group
         .row(vamp_rows(sound, play_end, rows, window, cx))
         .row(mark_row(edit, sound, play_end, rows, store, window, cx))

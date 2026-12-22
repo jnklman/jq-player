@@ -5,10 +5,13 @@
 //! and the waveform and loudness readers must read it too.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use jq_engine::{AudioBuffer, Piece};
 use jq_media::loudness::Loudness;
 use jq_media::peaks::Peaks;
-use jq_media::stream::StreamDecoder;
+use jq_media::stream::{StreamDecoder, open_stream_in_chunks};
 use jq_media::{decode_file, probe_duration};
 
 const LEFT: (f64, f64) = (441.0, 0.5);
@@ -213,7 +216,9 @@ fn every_format_seeks_to_the_same_samples() {
     for f in &FIXTURES {
         let straight = decode_all(f.file, f.rate);
         let frames = straight.len() / 2;
-        for target in [frames / 3, frames / 2 + 77] {
+        // Also back to the start, where the decoder trims the encoder delay
+        // off the first packet (an MP3's stands before 0).
+        for target in [0, 1, frames / 3, frames / 2 + 77] {
             let mut decoder = StreamDecoder::open(&path(f.file), Some(f.rate)).unwrap();
             decoder.seek(target).unwrap_or_else(|e| panic!("{}: {e}", f.file));
             let mut seeked = Vec::new();
@@ -251,6 +256,102 @@ fn every_format_has_a_waveform_and_a_loudness() {
             loudness.lufs
         );
     }
+}
+
+/// Chunks of the streams below: short files over many chunks, so the
+/// reader seeks (with its decoder pre-roll) at nearly every join.
+const SHORT_CHUNK: usize = 1024;
+
+/// An arrangement of a file of `frames` frames whose joins and jumps land in
+/// the middle of chunks: forward and back, a crossfade (linear and equal
+/// power), a level fade on a continuous join, silence, and a piece played
+/// twice (a jump back to its own start).
+fn scattered(frames: usize) -> Vec<Piece> {
+    let at = |part: f64, plus: usize| (frames as f64 * part) as usize + plus;
+    let (a, b) = (at(0.15, 11), at(0.10, 0));
+    vec![
+        Piece::file(at(0.40, 37), at(0.12, 0)),
+        Piece::file(a, b).with_fade(300, 300),
+        Piece::file(a + b, at(0.05, 3)).with_gain(0.5).with_fade(200, 200),
+        Piece::silence(at(0.05, 0)).with_fade(100, 0),
+        Piece::file(at(0.70, 5), at(0.08, 0)).with_fade(64, 64),
+        Piece::file(at(0.70, 5), at(0.08, 0)).with_fade(64, 0),
+        Piece { power: true, ..Piece::file(at(0.05, 0), at(0.10, 0)).with_fade(500, 0) },
+    ]
+}
+
+/// Plays the arrangement `buffer` of a stream as a voice would: it holds a
+/// position slot with the route and reports each block's cue frame. Waits
+/// until the reader loaded what a block reads (a slow test machine must not
+/// fail the test; the real-time case is `stream_parts.rs`).
+fn play_streamed(buffer: &AudioBuffer, what: &str) -> Vec<f32> {
+    let data = buffer.stream().unwrap();
+    let slot = data.claim_slot(1).unwrap();
+    data.set_route(slot, Some(buffer.arrangement().unwrap().route().clone()));
+    let mut out = Vec::with_capacity(buffer.frames() * 2);
+    for block in (0..buffer.frames()).step_by(256) {
+        data.report_position(slot, block);
+        let end = (block + 256).min(buffer.frames());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !(block..end).all(|n| buffer.is_ready_at(n)) {
+            assert!(Instant::now() < deadline, "{what}: cue frame {block} never loaded");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        out.extend((block..end).flat_map(|n| <[f32; 2]>::from(buffer.frame(n))));
+    }
+    data.release_slot(1);
+    out
+}
+
+/// Every format streams through an arrangement as it plays from memory: the
+/// reader loads along the route, chunk by chunk with a seek before most, so
+/// each join reads chunks decoded after a seek. Lossless formats give the
+/// very same samples. A lossy decoder starts cold after a seek and gets its
+/// first frames wrong without the pre-roll (MP3's bit reservoir, the
+/// overlap of AAC, Vorbis and MP2, Opus' prediction): they must match
+/// within the bound `every_format_seeks_to_the_same_samples` allows a single
+/// seek, and so does resampling (as in `stream_seek.rs`). Matching that
+/// closely, there is no silence (no frame went unloaded) and no click at a
+/// join that the file played from memory does not have.
+///
+/// Left out, as they cannot be streamed: AC-3, 5.1 AAC, WMA and WavPack are
+/// not decoded at all (`unsupported_formats_are_refused_by_name`), and
+/// Matroska states no length, which a stream needs (checked below).
+#[test]
+fn every_format_streams_through_an_arrangement() {
+    for f in &FIXTURES {
+        let other = if f.rate == 48_000 { 44_100 } else { 48_000 };
+        for rate in [f.rate, other] {
+            let what = format!("{} at {rate} Hz", f.file);
+            let whole = Arc::new(decode_file(&path(f.file), rate).unwrap_or_else(|e| panic!("{what}: {e}")));
+            let streamed = open_stream_in_chunks(&path(f.file), rate, SHORT_CHUNK)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            let pieces = scattered(whole.frames());
+            let reference = AudioBuffer::arranged(whole.clone(), &pieces);
+            let streamed = AudioBuffer::arranged(Arc::new(streamed), &pieces);
+            assert_eq!(streamed.frames(), reference.frames(), "{what}");
+            let got = play_streamed(&streamed, &what);
+            let data = streamed.stream().unwrap();
+            assert_eq!(data.underruns(), 0, "{what}");
+            let want: Vec<f32> =
+                (0..reference.frames()).flat_map(|n| <[f32; 2]>::from(reference.frame(n))).collect();
+            let worst = want
+                .iter()
+                .zip(&got)
+                .enumerate()
+                .map(|(i, (a, b))| (i / 2, (a - b).abs()))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            if f.exact.is_some() && rate == f.rate {
+                assert_eq!(got, want, "{what}: off by {} at cue frame {}", worst.1, worst.0);
+            } else {
+                let bound = f.seek.max(1e-4);
+                assert!(worst.1 < bound, "{what}: off by {} at cue frame {}", worst.1, worst.0);
+            }
+        }
+    }
+    // Without a length there is no stream (and the app does not offer it).
+    assert!(open_stream_in_chunks(&path("flac.mka"), 48_000, SHORT_CHUNK).is_err());
 }
 
 /// Damage in the middle of a file costs the packets it hits, not the file:

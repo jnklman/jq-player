@@ -1,9 +1,13 @@
 //! The big, zoomable waveform of one sound cue, with its time fields, for setting start, end, fades, vamps and marks by
-//! ear: the preview plays the file from any position. Edits stay in the dialog's draft until "Done" applies them as one
-//! undo step (`update_cue`); meanwhile undo and redo step through the draft ([`DraftHistory`]) and Space works the
-//! player instead of GO (where GO does not win: `crate::keys`), I, O and M set the start, the end and a mark where it
-//! plays or the cursor is. A cue deleted meanwhile closes it; closing it stops the
-//! cue's preview. In show mode nothing can be changed, but the file can be played.
+//! ear, and for arranging the parts of its file it plays: the preview plays the draft from any position. Edits stay in
+//! the dialog's draft until "Done" applies them as one undo step (`update_cue`); meanwhile undo and redo step through
+//! the draft ([`DraftHistory`]) and Space works the player instead of GO (where GO does not win: `crate::keys`), I, O
+//! and M set the start, the end and a mark where it plays or the cursor is; S splits the part there, Delete, Ctrl+D and
+//! Alt+Left/Right remove, copy and move the selected part. The selected part's level and the fade into it are set in
+//! fields (or on the waveform), and a line under them says how it joins the part before. Before "Done" notes say which
+//! position cues now land elsewhere in the cue and which fades shifted by hand lie inside a vamp. A cue deleted
+//! meanwhile closes it; closing it stops the cue's preview. In show mode nothing can be changed, but the cue can be
+//! played.
 
 use std::rc::Rc;
 
@@ -16,11 +20,12 @@ use gpui_kit::{
 use jq_backend::backend::Request;
 use jq_backend::session::EditOp;
 use jq_core::Action;
-use jq_show::{Cue, CueId, CueKind, SoundCue, Vamp};
+use jq_show::parts::{DEFAULT_LEVEL_FADE, Join, MIN_FADE, PART_GAIN_MAX, PART_GAIN_MIN, moved_position_cues};
+use jq_show::{Cue, CueId, CueKind, Material, Remap, SoundCue, Vamp};
 
 use super::edit::{Draft, edit_footer_with, leave, send_edit};
 use crate::assets::Icon;
-use crate::cue::rate_label;
+use crate::cue::{cue_label, rate_label};
 use crate::draft_history::DraftHistory;
 use crate::format::position as fmt_position;
 use crate::i18n::t;
@@ -29,6 +34,7 @@ use crate::keys::PlayerKey;
 use crate::options::curve_choices;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, font, radius, space, text};
+use crate::waveform::parts::{self as part_edit, bounds, part_at, sound_of};
 use crate::waveform::peaks::{Peaks, audible_range};
 use crate::waveform::timeline::{Shown, Timeline, TimelineEvent};
 use crate::waveform::{Edge, Times, trim_times};
@@ -40,6 +46,8 @@ use crate::widgets::{
 
 /// "Before the end" plays from this many seconds before the end.
 const END_LEAD: f64 = 5.0;
+/// "Play the join" plays from this many seconds before the selected part's start to as many after it.
+const JOIN_LEAD: f64 = 2.0;
 /// The dialog's width.
 const WIDTH: f32 = 1280.0;
 /// The dialog's height, at most the window less 32 px.
@@ -214,12 +222,182 @@ impl WaveformDialog {
 
     /// Into the draft only; "Done" sends it.
     fn commit(&mut self, next: Times, cx: &mut Context<Self>) {
+        self.commit_moved(next, None, cx);
+    }
+
+    /// Into the draft, which moved the cue's positions by `remap`.
+    fn commit_moved(&mut self, next: Times, remap: Option<&Remap>, cx: &mut Context<Self>) {
         if self.locked(cx) {
             return;
         }
+        let parts_changed = next.parts != self.draft.parts;
         let before = std::mem::replace(&mut self.draft, next);
         self.history.record(before, &self.draft, step_run(cx));
+        if parts_changed {
+            self.replay(remap, cx);
+        }
         cx.notify();
+    }
+
+    /// The file's length once read; 0 before.
+    fn file_secs(&self, cx: &App) -> f64 {
+        self.timeline.read(cx).file_duration(cx)
+    }
+
+    /// The selected part, if the draft has parts.
+    fn selected(&self, cx: &App) -> Option<usize> {
+        self.timeline.read(cx).selected().filter(|&part| part < self.draft.parts.len())
+    }
+
+    /// Changes the parts with `change` (given the draft and the file's length); the cursor goes along with its
+    /// material, and `select` says which part is selected after it.
+    fn edit_parts(
+        &mut self,
+        change: impl FnOnce(&Times, f64) -> (Times, Remap),
+        select: impl FnOnce(&Times, &Remap, f64) -> Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let file = self.file_secs(cx);
+        if self.locked(cx) || file <= 0.0 {
+            return;
+        }
+        let (next, remap) = change(&self.draft, file);
+        if next == self.draft {
+            return;
+        }
+        let selected = select(&next, &remap, file);
+        let length = part_edit::length(&next, file);
+        let cursor = self.timeline.read(cx).cursor().map(|at| remap.place(at).unwrap_or(at).min(length));
+        self.timeline.update(cx, |timeline, cx| {
+            timeline.select(selected, cx);
+            timeline.set_cursor(cursor.map(round_ms), cx);
+        });
+        self.commit_moved(next, Some(&remap), cx);
+    }
+
+    /// Splits the part at `at` (the first cut without parts); the part after the split is selected.
+    fn split(&mut self, at: f64, cx: &mut Context<Self>) {
+        self.edit_parts(
+            |times, file| part_edit::split(times, at, file),
+            |next, remap, file| remap.place(at).and_then(|at| part_at(&next.parts, at, file)),
+            cx,
+        );
+    }
+
+    /// Splits the parts at every mark (the first cut without parts).
+    fn split_at_marks(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected(cx);
+        self.edit_parts(
+            |times, file| part_edit::edit(times, |sound| sound.split_at_marks(file)),
+            |next, _, _| selected.map(|part| part.min(next.parts.len().saturating_sub(1))).or(Some(0)),
+            cx,
+        );
+    }
+
+    /// An edit of the selected part `edit` (given it and the file's length), after which part `then` (given it) is
+    /// selected.
+    fn on_selected(
+        &mut self,
+        edit: impl FnOnce(&mut SoundCue, usize, f64) -> Remap,
+        then: impl FnOnce(usize, usize) -> usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(part) = self.selected(cx) else { return };
+        self.edit_parts(
+            |times, file| part_edit::edit(times, |sound| edit(sound, part, file)),
+            |next, _, _| Some(then(part, next.parts.len()).min(next.parts.len().saturating_sub(1))),
+            cx,
+        );
+    }
+
+    fn remove_part(&mut self, cx: &mut Context<Self>) {
+        if self.draft.parts.len() > 1 {
+            self.on_selected(|sound, part, file| sound.remove_part(part, file), |part, _| part, cx);
+        }
+    }
+
+    fn silence_part(&mut self, cx: &mut Context<Self>) {
+        self.on_selected(|sound, part, file| sound.silence_part(part, file), |part, _| part, cx);
+    }
+
+    fn duplicate_part(&mut self, cx: &mut Context<Self>) {
+        self.on_selected(|sound, part, file| sound.duplicate_part(part, file), |part, _| part + 1, cx);
+    }
+
+    /// Moves the selected part one place earlier (`later` false) or later.
+    fn move_part(&mut self, later: bool, cx: &mut Context<Self>) {
+        let Some(part) = self.selected(cx) else { return };
+        let Some(to) = (if later { part.checked_add(1) } else { part.checked_sub(1) })
+            .filter(|&to| to < self.draft.parts.len())
+        else {
+            return;
+        };
+        self.on_selected(|sound, part, file| sound.move_part(part, to, file), |_, _| to, cx);
+    }
+
+    /// Inserts the stretch picked on the file lane where it plays or the cursor is (else at the end).
+    fn insert_pick(&mut self, cx: &mut Context<Self>) {
+        let Some((from, to)) = self.timeline.read(cx).pick() else { return };
+        let at = self.here(cx).unwrap_or_else(|| part_edit::length(&self.draft, self.file_secs(cx)));
+        self.edit_parts(
+            |times, file| part_edit::edit(times, |sound| sound.insert_part(at, from, to, file)),
+            // The new part: the one of that range ending where the material that was at `at` is now.
+            |next, remap, file| {
+                let end = remap.place(at).unwrap_or(0.0);
+                let inserted = jq_show::Part::file(from, to);
+                (0..next.parts.len()).filter(|&i| next.parts[i] == inserted).min_by(|&a, &b| {
+                    let off =
+                        |i| bounds(&next.parts, i, file).map_or(f64::INFINITY, |(_, e)| (e - end).abs());
+                    off(a).total_cmp(&off(b))
+                })
+            },
+            cx,
+        );
+    }
+
+    /// Puts a vamp over exactly the selected part (its first pass).
+    fn vamp_part(&mut self, cx: &mut Context<Self>) {
+        let (Some(part), file) = (self.selected(cx), self.file_secs(cx)) else { return };
+        self.change(|times| *times = part_edit::vamp_part(times, part, file), cx);
+    }
+
+    /// What to know before "Done": the position cues that now land elsewhere in this cue (they stay as they are), and
+    /// the parts whose fade, shifted by hand, lies inside a vamp.
+    fn warnings(&self, cx: &App) -> Vec<String> {
+        let file = self.file_secs(cx);
+        let store = self.store.read(cx);
+        let Some(show) = store.show.as_ref() else { return Vec::new() };
+        let Some(before) = show.cue(self.cue).and_then(sound) else { return Vec::new() };
+        let mut after = before.clone();
+        self.draft.apply_to(&mut after);
+        let mut notes = Vec::new();
+        if file > 0.0 && (before.parts != after.parts || before.marks != after.marks) {
+            // Where the material went, matched through the file.
+            let remap = before.clone().set_parts(after.parts.clone(), file);
+            let remap = if before.parts == after.parts { Remap::identity() } else { remap };
+            let moved = moved_position_cues(&show.view.show, self.cue, before, &after, &remap);
+            if !moved.is_empty() {
+                let names: Vec<String> = moved.iter().filter_map(|id| show.cue(*id)).map(cue_label).collect();
+                notes.push(t!("wave.moved_positions", cues = names.join(", "), count = names.len()));
+            }
+        }
+        if file > 0.0 {
+            for part in after.fades_in_vamps(file) {
+                notes.push(t!("wave.fade_in_vamp", number = part + 1));
+            }
+        }
+        notes
+    }
+
+    /// Plays from shortly before the selected part's start to shortly after it.
+    fn play_join(&mut self, cx: &mut Context<Self>) {
+        let file = self.file_secs(cx);
+        let Some((start, _)) = self.selected(cx).and_then(|part| bounds(&self.draft.parts, part, file))
+        else {
+            return;
+        };
+        let length = part_edit::length(&self.draft, file);
+        self.play_range((start - JOIN_LEAD).max(0.0), Some((start + JOIN_LEAD).min(length)), cx);
     }
 
     /// Changes the draft with `change`.
@@ -248,8 +426,37 @@ impl WaveformDialog {
         }
     }
 
+    /// The cue as the draft has it, which the preview plays.
+    fn draft_sound(&self, cx: &App) -> Option<SoundCue> {
+        let mut sound = self.store.read(cx).show.as_ref()?.cue(self.cue).and_then(sound)?.clone();
+        self.draft.apply_to(&mut sound);
+        Some(sound)
+    }
+
+    /// Plays the draft from `secs` to `until` (default: its end), in its cue time.
+    fn play_range(&self, secs: f64, until: Option<f64>, cx: &App) {
+        if let Some(sound) = self.draft_sound(cx) {
+            let request = Request::PreviewDraft(self.cue, Box::new(sound), secs.max(0.0), until);
+            self.store.read(cx).post(request);
+        }
+    }
+
     fn play_from(&self, secs: f64, cx: &App) {
-        self.store.read(cx).post(Request::PreviewAt(self.cue, secs.max(0.0), None));
+        self.play_range(secs, None, cx);
+    }
+
+    /// The parts changed while the preview plays: it goes on with the new draft where the material it played is now
+    /// (`remap`), else at the same time.
+    fn replay(&self, remap: Option<&Remap>, cx: &App) {
+        let Some(preview) = self.preview(cx).filter(|preview| preview.playing) else {
+            return;
+        };
+        let at = remap.and_then(|remap| remap.place(preview.position)).unwrap_or(preview.position);
+        if at < part_edit::length(&self.draft, self.file_secs(cx)) {
+            self.play_from(at, cx);
+        } else {
+            self.store.read(cx).act(Action::StopPreview);
+        }
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -261,8 +468,13 @@ impl WaveformDialog {
         }
     }
 
-    /// Moves the start or end onto the file's audible part (found from its peaks); a silent file says so.
+    /// Moves the start or end onto the file's audible part (found from its peaks); a silent file says so. With parts
+    /// it trims the first part's start or the last part's end onto what of the file is audible in that part.
     fn trim(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        let within = self.trimmed_part(edge);
+        if within.is_none() && !self.draft.parts.is_empty() {
+            return;
+        }
         let store = self.store.read(cx);
         let (Some(show), Some(file)) =
             (store.show.as_ref(), store.show.as_ref().and_then(|show| show.cue(self.cue)).and_then(sound))
@@ -273,19 +485,42 @@ impl WaveformDialog {
         let cache = Peaks::cache(cx);
         self.trimming = true;
         cx.notify();
-        let reading = cx.background_executor().spawn(async move { audible_range(&cache, &media_dir, &file) });
+        let range = within.map(|(_, range)| range);
+        let reading =
+            cx.background_executor().spawn(async move { audible_range(&cache, &media_dir, &file, range) });
         cx.spawn(async move |this, cx| {
             let audible = reading.await;
             let _ = this.update(cx, |this, cx| {
                 this.trimming = false;
                 match audible {
-                    Ok(Some(audible)) => {
-                        let duration = this.timeline.read(cx).duration(cx);
-                        let next = trim_times(&this.draft, edge, audible, duration);
-                        this.commit(next, cx);
-                    }
+                    Ok(Some(audible)) => match within {
+                        Some((index, (from, to))) => {
+                            let (from, to) = match edge {
+                                Edge::Start => (((audible.start * 1000.0).floor() / 1000.0).max(from), to),
+                                Edge::End => (
+                                    from,
+                                    audible.end.map_or(to, |end| ((end * 1000.0).ceil() / 1000.0).min(to)),
+                                ),
+                            };
+                            if to - from >= part_edit::MIN_PART {
+                                this.edit_parts(
+                                    |times, file| {
+                                        part_edit::edit(times, |s| s.trim_part(index, from, to, file))
+                                    },
+                                    |_, _, _| Some(index),
+                                    cx,
+                                );
+                            }
+                        }
+                        None => {
+                            let duration = this.timeline.read(cx).duration(cx);
+                            let next = trim_times(&this.draft, edge, audible, duration);
+                            this.commit(next, cx);
+                        }
+                    },
                     Ok(None) => {
-                        this.store.update(cx, |store, cx| store.note("wave.trim_silent", Vec::new(), cx))
+                        let key = if within.is_some() { "wave.trim_silent_part" } else { "wave.trim_silent" };
+                        this.store.update(cx, |store, cx| store.note(key, Vec::new(), cx))
                     }
                     Err(detail) => this.store.update(cx, |store, cx| store.fail(detail, cx)),
                 }
@@ -293,6 +528,19 @@ impl WaveformDialog {
             });
         })
         .detach();
+    }
+
+    /// The part trimming `edge` changes with parts: the first (or last), if it plays a stretch of the file; its index
+    /// and that stretch.
+    fn trimmed_part(&self, edge: Edge) -> Option<(usize, (f64, f64))> {
+        let index = match edge {
+            Edge::Start => 0,
+            Edge::End => self.draft.parts.len().checked_sub(1)?,
+        };
+        match self.draft.parts.get(index)?.material {
+            Material::File { from, to, .. } => Some((index, (from, to))),
+            Material::Silence { .. } => None,
+        }
     }
 
     fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -378,7 +626,7 @@ impl WaveformDialog {
                 .on_click(Self::on_press(
                     |this, cx| {
                         let (start, end) = (this.shown(cx).start, this.end(cx));
-                        this.store.read(cx).post(Request::PreviewAt(this.cue, start, Some(end)));
+                        this.play_range(start, Some(end), cx);
                     },
                     cx,
                 ))
@@ -386,11 +634,20 @@ impl WaveformDialog {
                     outline_content().child(icon(Icon::SpeakerHighFill, px(16.0))).child(t!("wave.range")),
                 ),
         );
-        let can_trim = !locked && !self.trimming && duration > 0.0;
+        // With parts the first part's start and the last part's end, where they play the file.
+        let has_parts = !self.draft.parts.is_empty();
+        let can_trim = |edge: Edge| {
+            !locked && !self.trimming && duration > 0.0 && (!has_parts || self.trimmed_part(edge).is_some())
+        };
+        let (start_tip, end_tip) = if has_parts {
+            (t!("wave.trim_part_start_tip"), t!("wave.trim_part_end_tip"))
+        } else {
+            (t!("wave.trim_start_tip"), t!("wave.trim_end_tip"))
+        };
         let trim_start = tipped(
             "wave-trim-start-tip",
-            t!("wave.trim_start_tip"),
-            outline("wave-trim-start", can_trim)
+            start_tip,
+            outline("wave-trim-start", can_trim(Edge::Start))
                 .accessibility_label(t!("wave.trim_start"))
                 .on_click(Self::on_press(|this, cx| this.trim(Edge::Start, cx), cx))
                 .child(outline_content().child(small(Icon::ArrowLineRight)).child(t!("wave.trim_start"))),
@@ -398,8 +655,8 @@ impl WaveformDialog {
         .ml(space(3.0));
         let trim_end = tipped(
             "wave-trim-end-tip",
-            t!("wave.trim_end_tip"),
-            outline("wave-trim-end", can_trim)
+            end_tip,
+            outline("wave-trim-end", can_trim(Edge::End))
                 .accessibility_label(t!("wave.trim_end"))
                 .on_click(Self::on_press(|this, cx| this.trim(Edge::End, cx), cx))
                 .child(outline_content().child(small(Icon::ArrowLineLeft)).child(t!("wave.trim_end"))),
@@ -530,6 +787,26 @@ impl WaveformDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<NumberField> {
+        let spec = NumberSpec { min: Some(0.0), max, step: 0.01, integer: false, optional: true };
+        let value = value.map(round_ms);
+        self.number(key, name, placeholder, spec, value, max, locked, set, window, cx)
+    }
+
+    /// A number field of `spec` bound to the draft by `set`; empty, a step starts at `step_from`.
+    #[allow(clippy::too_many_arguments)]
+    fn number(
+        &self,
+        key: &str,
+        name: String,
+        placeholder: String,
+        spec: NumberSpec,
+        value: Option<f64>,
+        step_from: Option<f64>,
+        locked: bool,
+        set: impl Fn(&mut Times, Option<f64>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<NumberField> {
         let name: SharedString = name.into();
         let field = window.use_keyed_state(SharedString::from(key.to_owned()), cx, |window, cx| {
             NumberField::new(name.clone(), NumberSpec::default(), window, cx)
@@ -540,13 +817,378 @@ impl WaveformDialog {
                 let set = &set;
                 let _ = this.update(cx, |this, cx| this.change(|times| set(times, secs), cx));
             });
-            let spec = NumberSpec { min: Some(0.0), max, step: 0.01, integer: false, optional: true };
             field.configure(spec, None, placeholder.into(), window, cx);
-            field.step_from(max);
+            field.step_from(step_from);
             field.set_name(name, cx);
-            field.show(value.map(round_ms), locked, window, cx);
+            field.show(value, locked, window, cx);
         });
         field
+    }
+
+    /// The parts: split (the first cut without parts), and with parts what the selected part can do, the list of
+    /// them to select one by the keyboard, and the selected part's place in the file and how often it plays.
+    fn parts_bar(
+        &self,
+        here: Option<f64>,
+        locked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let file = self.file_secs(cx);
+        let parts = self.shown(cx).parts;
+        let has_parts = !parts.is_empty();
+        let selected = self.selected(cx).filter(|_| has_parts);
+        let can = !locked && file > 0.0;
+        let tipped = |id: &'static str, tip: Tip, button: crate::widgets::Button| {
+            div().id(id).flex().with_tip(tip).child(button)
+        };
+        let action = |id: &'static str,
+                      tip: Tip,
+                      label: String,
+                      glyph: Option<Icon>,
+                      enabled: bool,
+                      run: fn(&mut Self, &mut Context<Self>)| {
+            let content =
+                outline_content().children(glyph.map(|glyph| icon(glyph, px(14.0)))).child(label.clone());
+            tipped(
+                id,
+                tip,
+                outline(SharedString::from(format!("{id}-button")), enabled)
+                    .accessibility_label(label)
+                    .on_click(Self::on_press(run, cx))
+                    .child(content),
+            )
+        };
+        let split = {
+            let enabled = can && here.is_some();
+            let this = cx.entity().downgrade();
+            let label = t!("wave.split");
+            tipped(
+                "wf-split",
+                Tip::new(t!("wave.split_tip")).keys(PlayerKey::Split.name()),
+                outline("wf-split-button", enabled)
+                    .accessibility_label(label.clone())
+                    .on_click(move |_, window, cx| {
+                        commit_typing(window, cx);
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(at) = this.here(cx) {
+                                this.split(at, cx);
+                            }
+                        });
+                    })
+                    .child(outline_content().child(icon(Icon::Scissors, px(14.0))).child(label)),
+            )
+        };
+        let split_marks = action(
+            "wf-split-marks",
+            Tip::new(t!("wave.split_marks_tip")),
+            t!("wave.split_marks"),
+            Some(Icon::ArrowsSplit),
+            can && !self.draft.marks.is_empty(),
+            Self::split_at_marks,
+        );
+        let mut row = div().flex().flex_wrap().items_center().gap(space(1.5)).child(split).child(split_marks);
+        if has_parts {
+            let on = can && selected.is_some();
+            let count = parts.len();
+            let first_or_last =
+                |later: bool| selected.is_some_and(|part| if later { part + 1 >= count } else { part == 0 });
+            row = row
+                .child(action(
+                    "wf-part-remove",
+                    Tip::new(t!("wave.remove_part_tip")).keys(PlayerKey::Remove.name()),
+                    t!("wave.remove_part"),
+                    Some(Icon::Trash),
+                    on && count > 1,
+                    Self::remove_part,
+                ))
+                .child(action(
+                    "wf-part-silence",
+                    Tip::new(t!("wave.silence_part_tip")),
+                    t!("wave.silence_part"),
+                    None,
+                    on && selected.is_some_and(|part| !parts[part].is_silence()),
+                    Self::silence_part,
+                ))
+                .child(action(
+                    "wf-part-duplicate",
+                    Tip::new(t!("wave.duplicate_part_tip")).keys(PlayerKey::Duplicate.name()),
+                    t!("wave.duplicate_part"),
+                    Some(Icon::Copy),
+                    on,
+                    Self::duplicate_part,
+                ))
+                .child(action(
+                    "wf-part-earlier",
+                    Tip::new(t!("wave.earlier_tip")).keys(PlayerKey::Earlier.name()),
+                    t!("wave.earlier"),
+                    None,
+                    on && !first_or_last(false),
+                    |this, cx| this.move_part(false, cx),
+                ))
+                .child(action(
+                    "wf-part-later",
+                    Tip::new(t!("wave.later_tip")).keys(PlayerKey::Later.name()),
+                    t!("wave.later"),
+                    None,
+                    on && !first_or_last(true),
+                    |this, cx| this.move_part(true, cx),
+                ))
+                .child(action(
+                    "wf-part-vamp",
+                    Tip::new(t!("wave.vamp_part_tip")),
+                    t!("wave.vamp_part"),
+                    None,
+                    on,
+                    Self::vamp_part,
+                ))
+                .child(action(
+                    "wf-play-join",
+                    Tip::new(t!("wave.play_join_tip", secs = JOIN_LEAD)),
+                    t!("wave.play_join"),
+                    Some(Icon::SpeakerHighFill),
+                    self.preview_set(cx) && selected.is_some_and(|part| part > 0),
+                    Self::play_join,
+                ))
+                .child(action(
+                    "wf-insert",
+                    Tip::new(t!("wave.insert_tip")),
+                    t!("wave.insert"),
+                    Some(Icon::Plus),
+                    can && self.timeline.read(cx).pick().is_some(),
+                    Self::insert_pick,
+                ));
+        }
+        let bar = div().flex().flex_col().gap(space(2.0)).child(row);
+        if !has_parts {
+            return bar;
+        }
+
+        let timeline = self.timeline.clone();
+        let list = div()
+            .id("wf-parts")
+            .flex()
+            .flex_wrap()
+            .gap(space(1.0))
+            .role(gpui_kit::Role::Group)
+            .aria_label(SharedString::from(t!("wave.parts")))
+            .children(parts.iter().enumerate().map(|(i, part)| {
+                let label = part_edit::label(i, part);
+                let on = selected == Some(i);
+                let timeline = timeline.clone();
+                let mut colour = part_edit::colour(part, 0, file);
+                colour.a = if on { 1.0 } else { 0.6 };
+                outline(("wf-part", i), true)
+                    .min_h(space(7.0))
+                    .px(space(2.0))
+                    .accessibility_label(label.clone())
+                    .toggled(on)
+                    .when(on, |this| this.bg(rgb(color::SELECTED)).border_color(rgb(color::PRIMARY)))
+                    .on_click(move |_, _, cx| {
+                        timeline.update(cx, |timeline, cx| timeline.select(Some(i), cx))
+                    })
+                    .child(
+                        outline_content()
+                            .gap(space(1.5))
+                            .text(text::XS)
+                            .child(div().w(space(1.0)).h(space(3.5)).rounded_full().bg(colour))
+                            .child(label),
+                    )
+                    .into_any_element()
+            }));
+
+        let fields = selected.map(|part| {
+            let item = parts[part];
+            let mut fields = div().flex().items_end().gap(space(3.0));
+            let column = |label: String, control: Entity<NumberField>| {
+                div().w(space(28.0)).child(field(div().child(label), control))
+            };
+            match item.material {
+                Material::File { from, to, times, .. } => {
+                    let from_field = self.seconds(
+                        "wf-part-from",
+                        t!("wave.part_from_s"),
+                        String::new(),
+                        Some(from),
+                        Some(file),
+                        locked,
+                        move |t, v| {
+                            if let Some(v) = v {
+                                *t = part_edit::edit(t, |s| s.trim_part(part, round_ms(v), to, file)).0;
+                            }
+                        },
+                        window,
+                        cx,
+                    );
+                    let to_field = self.seconds(
+                        "wf-part-to",
+                        t!("wave.part_to_s"),
+                        String::new(),
+                        Some(to),
+                        Some(file),
+                        locked,
+                        move |t, v| {
+                            if let Some(v) = v {
+                                *t = part_edit::edit(t, |s| s.trim_part(part, from, round_ms(v), file)).0;
+                            }
+                        },
+                        window,
+                        cx,
+                    );
+                    let spec = NumberSpec {
+                        min: Some(1.0),
+                        max: Some(999.0),
+                        step: 1.0,
+                        integer: true,
+                        optional: false,
+                    };
+                    let times_field = self.number(
+                        "wf-part-times",
+                        t!("wave.part_plays"),
+                        String::new(),
+                        spec,
+                        Some(f64::from(times)),
+                        None,
+                        locked,
+                        move |t, v| {
+                            if let Some(v) = v {
+                                let n = v.round().clamp(1.0, 999.0) as u32;
+                                *t = part_edit::edit(t, |s| s.set_part_times(part, n, file)).0;
+                            }
+                        },
+                        window,
+                        cx,
+                    );
+                    let spec = NumberSpec {
+                        min: Some(PART_GAIN_MIN),
+                        max: Some(PART_GAIN_MAX),
+                        step: 0.5,
+                        integer: false,
+                        optional: false,
+                    };
+                    let level_field = self.number(
+                        "wf-part-level",
+                        t!("wave.part_level"),
+                        String::new(),
+                        spec,
+                        Some(item.gain_db()),
+                        None,
+                        locked,
+                        move |t, v| {
+                            if let Some(v) = v {
+                                *t = part_edit::with_gain(t, part, v);
+                            }
+                        },
+                        window,
+                        cx,
+                    );
+                    fields = fields
+                        .child(column(t!("wave.part_from_s"), from_field))
+                        .child(column(t!("wave.part_to_s"), to_field))
+                        .child(column(t!("wave.part_plays"), times_field))
+                        .child(column(t!("wave.part_level"), level_field));
+                }
+                Material::Silence { silence } => {
+                    let length = self.seconds(
+                        "wf-part-length",
+                        t!("wave.part_length_s"),
+                        String::new(),
+                        Some(silence),
+                        None,
+                        locked,
+                        move |t, v| {
+                            if let Some(v) = v.filter(|v| *v > 0.0) {
+                                *t = part_edit::edit(t, |s| s.trim_part(part, 0.0, round_ms(v), file)).0;
+                            }
+                        },
+                        window,
+                        cx,
+                    );
+                    fields = fields.child(column(t!("wave.part_length_s"), length));
+                }
+            }
+            let (fade, before, status) = self.fade_fields(&parts, part, file, locked, window, cx);
+            let fields = fields.child(fade).child(before);
+            div().flex().flex_col().gap(space(2.0)).child(fields).child(status)
+        });
+        bar.child(list).children(fields)
+    }
+
+    /// The fields of the fade into part `part` (its length, empty the default, and how much of it lies before the
+    /// split, empty placed by itself; in ms, named by the kind of join, off where the file only goes on), and the line
+    /// saying how the part joins the one before.
+    fn fade_fields(
+        &self,
+        parts: &[jq_show::Part],
+        part: usize,
+        file: f64,
+        locked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (impl IntoElement, impl IntoElement, impl IntoElement) {
+        let shown = self.shown(cx);
+        let join = sound_of(&shown).join_into(part, file);
+        let item = parts[part];
+        let kind = join.map(|(kind, _)| kind);
+        let off = locked || matches!(kind, None | Some(Join::Same));
+        let (default, label) = match kind {
+            Some(Join::Level) => (DEFAULT_LEVEL_FADE, t!("wave.level_fade_ms")),
+            _ => (MIN_FADE, t!("wave.crossfade_ms")),
+        };
+        let ms = |secs: f64| (secs * 1000.0).round();
+        let spec =
+            NumberSpec { min: Some(0.0), max: Some(60_000.0), step: 1.0, integer: true, optional: true };
+        let auto = |value: f64| t!("wave.auto_ms", ms = ms(value));
+        let fade = self.number(
+            "wf-part-fade",
+            label.clone(),
+            auto(default),
+            spec,
+            item.fade.map(ms),
+            Some(ms(default)),
+            off,
+            move |t, v| {
+                let before = t.parts.get(part).and_then(|part| part.fade_before);
+                *t = part_edit::with_fade(t, part, v.map(|ms| ms / 1000.0), before);
+            },
+            window,
+            cx,
+        );
+        let resolved_before = join.map_or(0.0, |(_, pass)| pass.before);
+        let before = self.number(
+            "wf-part-fade-before",
+            t!("wave.fade_before_ms"),
+            auto(resolved_before),
+            spec,
+            item.fade_before.map(ms),
+            Some(ms(resolved_before)),
+            off,
+            move |t, v| {
+                let fade = t.parts.get(part).and_then(|part| part.fade);
+                *t = part_edit::with_fade(t, part, fade, v.map(|ms| ms / 1000.0));
+            },
+            window,
+            cx,
+        );
+        let column = |label: String, control: Entity<NumberField>| {
+            div().w(space(40.0)).child(field(div().child(label), control))
+        };
+        let message = match kind {
+            _ if part == 0 => t!("wave.join_first"),
+            Some(Join::Same) => t!("wave.join_same"),
+            Some(Join::Level) => t!("wave.join_level"),
+            Some(Join::Jump) => t!("wave.join_jump", number = part),
+            None => String::new(),
+        };
+        let status = div()
+            .id("wf-join")
+            .role(gpui_kit::Role::Status)
+            .aria_value(SharedString::from(message.clone()))
+            .text(text::XS)
+            .text_color(rgb(color::MUTED_FOREGROUND))
+            .child(message)
+            .test_support();
+        (column(label, fade), column(t!("wave.fade_before_ms"), before), status)
     }
 
     /// The fields: start, end, the fades, the end fade and curve; beside them vamps and marks.
@@ -900,7 +1542,11 @@ impl DialogView for WaveformDialog {
         let current = self.draft.clone();
         let next = if redo { self.history.redo(current) } else { self.history.undo(current) };
         if let Some(next) = next {
+            let parts_changed = next.parts != self.draft.parts;
             self.draft = next;
+            if parts_changed {
+                self.replay(None, cx);
+            }
             cx.notify();
         }
     }
@@ -910,23 +1556,35 @@ impl DialogView for WaveformDialog {
     }
 
     fn player(&mut self, key: PlayerKey, _: &mut Window, cx: &mut Context<Self>) {
-        if key == PlayerKey::Play {
-            if self.preview_set(cx) {
-                self.toggle_play(cx);
-            }
-            return;
-        }
-        let Some(at) = self.here(cx) else { return };
         let duration = self.timeline.read(cx).duration(cx);
-        self.change(
-            |times| match key {
-                PlayerKey::Play => {}
-                PlayerKey::Start => start_at(times, at, duration),
-                PlayerKey::End => end_at(times, at),
-                PlayerKey::Mark => times.marks = with_mark(&times.marks, at),
-            },
-            cx,
-        );
+        let here = self.here(cx);
+        match key {
+            PlayerKey::Play => {
+                if self.preview_set(cx) {
+                    self.toggle_play(cx);
+                }
+            }
+            PlayerKey::Start | PlayerKey::End | PlayerKey::Mark => {
+                let Some(at) = here else { return };
+                self.change(
+                    |times| match key {
+                        PlayerKey::Start => start_at(times, at, duration),
+                        PlayerKey::End => end_at(times, at),
+                        _ => times.marks = with_mark(&times.marks, at),
+                    },
+                    cx,
+                );
+            }
+            PlayerKey::Split => {
+                if let Some(at) = here {
+                    self.split(at, cx);
+                }
+            }
+            PlayerKey::Remove => self.remove_part(cx),
+            PlayerKey::Duplicate => self.duplicate_part(cx),
+            PlayerKey::Earlier => self.move_part(false, cx),
+            PlayerKey::Later => self.move_part(true, cx),
+        }
     }
 }
 
@@ -988,6 +1646,19 @@ impl Render for WaveformDialog {
             .child(t!("wave.hint_play"));
         let rate_hint = (rate != 100.0)
             .then(|| hint(t!("wave.rate_hint", rate = rate_label(rate))).text_color(rgb(color::FADE)));
+        let warnings = if locked { Vec::new() } else { self.warnings(cx) };
+        let warnings = (!warnings.is_empty()).then(|| {
+            let all = warnings.join(" ");
+            div()
+                .id("wf-warnings")
+                .role(gpui_kit::Role::Status)
+                .aria_value(SharedString::from(all))
+                .flex()
+                .flex_col()
+                .gap(space(1.0))
+                .children(warnings.into_iter().map(|line| hint(line).text_color(rgb(color::FADE))))
+                .test_support()
+        });
 
         let body = div()
             .flex()
@@ -998,9 +1669,11 @@ impl Render for WaveformDialog {
             .p(space(4.0))
             .child(self.toolbar(duration, locked, cx))
             .child(self.timeline.clone())
+            .child(self.parts_bar(here, locked, window, cx))
             .child(hints)
             .children(rate_hint)
-            .child(self.times(here, duration, locked, window, cx));
+            .child(self.times(here, duration, locked, window, cx))
+            .children(warnings);
         let height = (window.viewport_size().height - space(8.0)).min(px(HEIGHT));
         dialog_box("waveform-dialog", px(WIDTH), window)
             .track_focus(&self.focus)
@@ -1055,14 +1728,45 @@ mod tests {
         cx: &mut TestAppContext,
         show_mode: bool,
     ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId) {
-        crate::theme::init_test(cx);
         let kind =
             serde_json::json!({ "type": "sound", "file": "rain.wav", "end_fade": true, "fade_out": 2.0 });
+        dialog_of(cx, show_mode, kind)
+    }
+
+    /// The dialog on a sound cue of 40 s with 0–10, 20–30 and 30–40 s of the file as its parts.
+    fn dialog_with_parts(
+        cx: &mut TestAppContext,
+        show_mode: bool,
+    ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId) {
+        let kind = serde_json::json!({
+            "type": "sound",
+            "file": "rain.wav",
+            "parts": [{ "from": 0, "to": 10 }, { "from": 20, "to": 30 }, { "from": 30, "to": 40 }],
+        });
+        dialog_of(cx, show_mode, kind)
+    }
+
+    fn dialog_of(
+        cx: &mut TestAppContext,
+        show_mode: bool,
+        kind: serde_json::Value,
+    ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId) {
+        dialog_and(cx, show_mode, kind, |_| Vec::new())
+    }
+
+    /// [`dialog_of`] with the cues `others` gives (for the id of the sound cue) after it in the show.
+    fn dialog_and(
+        cx: &mut TestAppContext,
+        show_mode: bool,
+        kind: serde_json::Value,
+        others: impl FnOnce(CueId) -> Vec<Cue>,
+    ) -> (WindowHandle<WaveformDialog>, Receiver<Request>, CueId) {
+        crate::theme::init_test(cx);
         let cue = Cue::new(serde_json::from_value(kind).unwrap());
         let id = cue.id;
         let (tx, rx) = std::sync::mpsc::channel();
         let mut view = View { media_dir: "media".into(), ..View::default() };
-        view.show.cues = vec![cue];
+        view.show.cues = std::iter::once(cue).chain(others(id)).collect();
         view.settings.show_mode = show_mode;
         view.settings.preview_channel = Some(1);
         view.cue_info
@@ -1082,9 +1786,38 @@ mod tests {
         (window, rx, id)
     }
 
+    /// The middle of the file lane above a cue with parts, below the timeline's top border.
+    const FILE_LANE_MIDDLE: f32 = 22.0;
+
     /// Window x of `secs` on the whole file's timeline (inside its 1 px border).
     fn x_of(area: Bounds<Pixels>, secs: f32) -> Pixels {
         area.origin.x + px(1.0) + (area.size.width - px(2.0)) * (secs / 40.0)
+    }
+
+    /// Window x of cue time `secs` on the timeline of a cue `length` seconds long.
+    fn x_in(area: Bounds<Pixels>, secs: f32, length: f32) -> Pixels {
+        area.origin.x + px(1.0) + (area.size.width - px(2.0)) * (secs / length)
+    }
+
+    fn parts(window: WindowHandle<WaveformDialog>, cx: &mut TestAppContext) -> Vec<(f64, f64)> {
+        let parts = window.read_with(cx, |dialog, _| dialog.draft.parts.clone()).unwrap();
+        parts
+            .iter()
+            .map(|part| {
+                part.range(40.0)
+                    .map(|(from, to)| ((from * 100.0).round() / 100.0, (to * 100.0).round() / 100.0))
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    fn selected(window: WindowHandle<WaveformDialog>, cx: &mut TestAppContext) -> Option<usize> {
+        window.read_with(cx, |dialog, cx| dialog.timeline.read(cx).selected()).unwrap()
+    }
+
+    fn press(window: WindowHandle<WaveformDialog>, key: PlayerKey, cx: &mut TestAppContext) {
+        window.update(cx, |dialog, window, cx| dialog.player(key, window, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
     }
 
     fn updates(rx: &Receiver<Request>) -> Vec<Cue> {
@@ -1155,7 +1888,7 @@ mod tests {
         let played: Vec<_> = rx
             .try_iter()
             .filter_map(|request| match request {
-                Request::PreviewAt(cue, at, until) => Some((cue, at, until)),
+                Request::PreviewDraft(cue, _, at, until) => Some((cue, at, until)),
                 _ => None,
             })
             .collect();
@@ -1340,5 +2073,369 @@ mod tests {
         cx.run_until_parked();
         let vamps = window.read_with(cx, |dialog, _| dialog.draft.vamps.clone()).unwrap();
         assert_eq!(vamps, [Vamp { start: 2.0, end: 12.0 }]);
+    }
+
+    /// S splits where the cursor is (the first cut first), Ctrl+D copies the selected part, Alt+arrows move it,
+    /// Delete removes it; undo and redo step through it; the preview plays the draft; "Done" sends the parts once.
+    #[gpui_kit::test]
+    fn the_keys_split_copy_move_and_remove_parts(cx: &mut TestAppContext) {
+        let (window, rx, id) = dialog(cx, false);
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(window.try_find("wf-part-remove-button").is_none(), "no parts yet");
+            let area = window.find("timeline").bounds();
+            window.click_at("timeline", point(x_of(area, 10.0) - area.origin.x, area.size.height / 2.0), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        press(window, PlayerKey::Split, cx);
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (10.0, 40.0)]);
+        assert_eq!(selected(window, cx), Some(1), "the part after the split");
+        cx.update_window(window.into(), |_, window, _| {
+            for id in ["timeline-pick", "timeline-selected", "timeline-part-start", "timeline-part-end"] {
+                assert_eq!(window.try_find(id).is_some(), id != "timeline-pick", "{id}");
+            }
+            assert!(window.try_find(("timeline-header", 1usize)).is_some());
+            assert!(window.try_find(("wf-part", 1usize)).is_some(), "the list of parts");
+        })
+        .unwrap();
+        press(window, PlayerKey::Duplicate, cx);
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (10.0, 40.0), (10.0, 40.0)]);
+        assert_eq!(selected(window, cx), Some(2));
+        cx.update_window(window.into(), |_, window, cx| window.click(("wf-part", 0usize), cx)).unwrap();
+        assert_eq!(selected(window, cx), Some(0), "selected in the list");
+        press(window, PlayerKey::Later, cx);
+        assert_eq!(parts(window, cx), [(10.0, 40.0), (0.0, 10.0), (10.0, 40.0)]);
+        assert_eq!(selected(window, cx), Some(1));
+        press(window, PlayerKey::Earlier, cx);
+        press(window, PlayerKey::Earlier, cx);
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (10.0, 40.0), (10.0, 40.0)], "not before the first");
+        press(window, PlayerKey::Remove, cx);
+        assert_eq!(parts(window, cx), [(10.0, 40.0), (10.0, 40.0)]);
+        window.update(cx, |dialog, window, cx| dialog.undo(false, window, cx)).unwrap();
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (10.0, 40.0), (10.0, 40.0)]);
+        window.update(cx, |dialog, window, cx| dialog.undo(true, window, cx)).unwrap();
+        assert_eq!(parts(window, cx), [(10.0, 40.0), (10.0, 40.0)]);
+
+        rx.try_iter().for_each(drop);
+        press(window, PlayerKey::Play, cx);
+        let draft = window.read_with(cx, |dialog, _| dialog.draft.parts.clone()).unwrap();
+        let played: Vec<_> = rx
+            .try_iter()
+            .filter_map(|request| match request {
+                Request::PreviewDraft(cue, sound, _, _) => Some((cue, sound.parts)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(played, [(id, draft.clone())], "the draft plays");
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        let sent = updates(&rx);
+        let [cue] = sent.as_slice() else { panic!("one update: {sent:?}") };
+        let CueKind::Sound(sound) = &cue.kind else { panic!("a sound cue") };
+        assert_eq!(sound.parts, draft);
+    }
+
+    /// A part dragged by its header goes to the join nearest the pointer; an edge dragged trims it.
+    #[gpui_kit::test]
+    fn parts_move_by_their_header_and_trim_by_their_edges(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog_with_parts(cx, false);
+        cx.update_window(window.into(), |_, window, cx| {
+            let area = window.find("timeline").bounds();
+            let from = window.find(("timeline-header", 0usize)).bounds().center();
+            window.drag(from, point(x_in(area, 29.0, 30.0), from.y), cx);
+        })
+        .unwrap();
+        assert_eq!(parts(window, cx), [(20.0, 30.0), (30.0, 40.0), (0.0, 10.0)]);
+        assert_eq!(selected(window, cx), Some(2));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let area = window.find("timeline").bounds();
+            let from = window.find("timeline-part-start").bounds().center();
+            window.drag(from, point(x_in(area, 23.0, 30.0), from.y), cx);
+        })
+        .unwrap();
+        let trimmed = parts(window, cx);
+        assert!((trimmed[2].0 - 3.0).abs() < 0.1, "{trimmed:?}");
+        assert_eq!(trimmed[..2], [(20.0, 30.0), (30.0, 40.0)]);
+    }
+
+    /// A stretch dragged across the file lane is inserted at the cursor.
+    #[gpui_kit::test]
+    fn a_stretch_of_the_file_goes_in_at_the_cursor(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog_with_parts(cx, false);
+        cx.update_window(window.into(), |_, window, cx| {
+            let area = window.find("timeline").bounds();
+            window.click_at(
+                "timeline",
+                point(x_in(area, 5.0, 30.0) - area.origin.x, area.size.height - px(20.0)),
+                cx,
+            );
+            window.render_frame(cx);
+            let lane = area.origin.y + px(1.0 + FILE_LANE_MIDDLE);
+            window.drag(point(x_in(area, 12.0, 40.0), lane), point(x_in(area, 16.0, 40.0), lane), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("timeline-pick").is_some());
+            window.click("wf-insert-button", cx);
+        })
+        .unwrap();
+        let inserted = parts(window, cx);
+        assert_eq!(inserted.len(), 5, "{inserted:?}");
+        assert_eq!((inserted[0], inserted[2], inserted[3]), ((0.0, 5.0), (5.0, 10.0), (20.0, 30.0)));
+        assert!((inserted[1].0 - 12.0).abs() < 0.1 && (inserted[1].1 - 16.0).abs() < 0.1, "{inserted:?}");
+        assert_eq!(selected(window, cx), Some(1));
+    }
+
+    /// Show mode: the parts show and can be selected and played, but nothing changes.
+    #[gpui_kit::test]
+    fn show_mode_leaves_the_parts_alone(cx: &mut TestAppContext) {
+        let (window, rx, _) = dialog_with_parts(cx, true);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("wf-part", 1usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("timeline-selected").is_some());
+            assert!(window.try_find("timeline-part-start").is_none(), "no edges to drag");
+            let area = window.find("timeline").bounds();
+            let from = window.find(("timeline-header", 1usize)).bounds().center();
+            window.drag(from, point(x_in(area, 1.0, 30.0), from.y), cx);
+        })
+        .unwrap();
+        for key in [PlayerKey::Split, PlayerKey::Remove, PlayerKey::Duplicate, PlayerKey::Earlier] {
+            press(window, key, cx);
+        }
+        assert_eq!(parts(window, cx), [(0.0, 10.0), (20.0, 30.0), (30.0, 40.0)]);
+        cx.update_window(window.into(), |_, window, cx| window.click("dialog-apply", cx)).unwrap();
+        assert!(updates(&rx).is_empty());
+    }
+    /// Types `typed` into the field named `name` and presses Enter.
+    fn type_in(window: WindowHandle<WaveformDialog>, name: &str, typed: &str, cx: &mut TestAppContext) {
+        crate::dialogs::test_support::type_into_field(window, name, typed, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.press("enter", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    }
+
+    fn draft(window: WindowHandle<WaveformDialog>, cx: &mut TestAppContext) -> Times {
+        window.read_with(cx, |dialog, _| dialog.draft.clone()).unwrap()
+    }
+
+    /// The text field named `name`.
+    fn text_field(window: &mut Window, name: &str) -> gpui_kit::test::ElementSnapshot {
+        use gpui_kit::test::TestQueryExt;
+        window
+            .find_all_by_label(name)
+            .into_iter()
+            .find(|e| e.role() == Some(gpui_kit::Role::TextInput))
+            .expect(name)
+    }
+
+    /// The selected part's level: dragged on its line (near 0 dB onto it, beyond the top the highest level), typed in
+    /// its field; the waveform's line is only there for the selected part, and not in show mode.
+    #[gpui_kit::test]
+    fn a_parts_level_is_dragged_on_its_line_and_typed(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog_of(
+            cx,
+            false,
+            serde_json::json!({ "type": "sound", "file": "rain.wav",
+                "parts": [{ "from": 0, "to": 10 }, { "from": 20, "to": 30, "gain_db": -6 }] }),
+        );
+        cx.update_window(window.into(), |_, window, _| {
+            assert!(window.try_find("timeline-level").is_none(), "nothing selected");
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("wf-part", 1usize), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let line_y = |db: f64, cx: &mut TestAppContext| {
+            window.read_with(cx, |dialog, cx| dialog.timeline.read(cx).line_y(db)).unwrap()
+        };
+        let (near_zero, top, at) = (line_y(0.6, cx), line_y(30.0, cx), line_y(-6.0, cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            let area = window.find("timeline").bounds();
+            let line = window.find("timeline-level");
+            assert_eq!(line.label(), Some(t!("wave.part_level_line", number = 2).as_str()));
+            let from = line.bounds().center();
+            assert!((f32::from(from.y - area.origin.y) - 1.0 - at).abs() < 1.0, "on its level");
+            window.drag(from, point(from.x, area.origin.y + px(1.0 + near_zero)), cx);
+        })
+        .unwrap();
+        assert_eq!(draft(window, cx).parts[1].gain_db(), 0.0, "snapped to 0 dB");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let area = window.find("timeline").bounds();
+            let from = window.find("timeline-level").bounds().center();
+            window.drag(from, point(from.x, area.origin.y + px(top - 40.0)), cx);
+        })
+        .unwrap();
+        assert_eq!(draft(window, cx).parts[1].gain_db(), 12.0, "at most +12 dB");
+        assert_eq!(draft(window, cx).parts[0].gain_db(), 0.0, "the other part stays");
+        type_in(window, &t!("wave.part_level"), "-8", cx);
+        assert_eq!(draft(window, cx).parts[1].gain_db(), -8.0);
+        // Undo steps back through it.
+        window.update(cx, |dialog, window, cx| dialog.undo(false, window, cx)).unwrap();
+        assert_eq!(draft(window, cx).parts[1].gain_db(), 12.0);
+    }
+
+    /// The fade into the selected part: its fields are named by the kind of join and off where the file only goes on;
+    /// its bar shifts it around the split (snapping to the middle, never off the split); a line says how it joins.
+    #[gpui_kit::test]
+    fn the_fade_into_a_part_is_set_in_its_fields_and_shifted_on_its_bar(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog_of(
+            cx,
+            false,
+            serde_json::json!({ "type": "sound", "file": "rain.wav", "parts": [
+                { "from": 0, "to": 10 },
+                { "from": 10, "to": 20 },
+                { "from": 20, "to": 30, "gain_db": -6 },
+                { "from": 35, "to": 40, "fade": 2.0 },
+            ] }),
+        );
+        let select = |part: usize, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.click(("wf-part", part), cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        let join = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, _| window.find("wf-join").value().map(str::to_owned))
+                .unwrap()
+        };
+        select(0, cx);
+        assert_eq!(join(cx), Some(t!("wave.join_first")));
+        assert!(
+            cx.update_window(window.into(), |_, window, _| window.try_find("timeline-fade-bar").is_none())
+                .unwrap()
+        );
+        select(1, cx);
+        assert_eq!(join(cx), Some(t!("wave.join_same")));
+        cx.update_window(window.into(), |_, window, _| {
+            assert_eq!(
+                text_field(window, &t!("wave.crossfade_ms")).disabled(),
+                Some(true),
+                "nothing to fade"
+            );
+            assert!(window.try_find("timeline-fade-bar").is_none());
+        })
+        .unwrap();
+        select(2, cx);
+        assert_eq!(join(cx), Some(t!("wave.join_level")));
+        cx.update_window(window.into(), |_, window, _| {
+            let field = text_field(window, &t!("wave.level_fade_ms"));
+            assert_ne!(field.disabled(), Some(true));
+            assert_eq!(field.placeholder(), Some(t!("wave.auto_ms", ms = 300).as_str()));
+            assert!(window.try_find("timeline-fade-bar").is_some());
+        })
+        .unwrap();
+        type_in(window, &t!("wave.level_fade_ms"), "1000", cx);
+        assert_eq!(draft(window, cx).parts[2].fade, Some(1.0));
+
+        // A jump: a crossfade of 2 s, before the split; the bar dragged half its width later centres it.
+        select(3, cx);
+        assert_eq!(join(cx), Some(t!("wave.join_jump", number = 3)));
+        cx.update_window(window.into(), |_, window, cx| {
+            let bar = window.find("timeline-fade-bar").bounds();
+            let from = bar.center();
+            window.drag(from, point(from.x + bar.size.width * 0.45, from.y), cx);
+        })
+        .unwrap();
+        assert_eq!(draft(window, cx).parts[3].fade_before, Some(1.0), "snapped to the middle");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find("timeline-fade-bar").bounds().center();
+            window.drag(from, point(from.x + px(400.0), from.y), cx);
+        })
+        .unwrap();
+        assert_eq!(draft(window, cx).parts[3].fade_before, Some(0.0), "all after the split, no further");
+        type_in(window, &t!("wave.fade_before_ms"), "500", cx);
+        assert_eq!(draft(window, cx).parts[3].fade_before, Some(0.5));
+        assert_eq!(draft(window, cx).parts[3].fade, Some(2.0), "the length stays");
+    }
+
+    /// "Vamp this part" puts a vamp over exactly the selected part; a fade shifted into it is noted before "Done".
+    #[gpui_kit::test]
+    fn a_part_is_vamped_and_a_fade_inside_the_vamp_is_noted(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog_of(
+            cx,
+            false,
+            serde_json::json!({ "type": "sound", "file": "rain.wav", "parts": [
+                { "from": 0, "to": 10 },
+                { "from": 20, "to": 30, "fade": 1.0, "fade_before": 1.0 },
+            ] }),
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(window.try_find("wf-warnings").is_none());
+            window.click(("wf-part", 0usize), cx);
+            window.render_frame(cx);
+            window.click("wf-part-vamp-button", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(draft(window, cx).vamps, [Vamp { start: 0.0, end: 10.0 }]);
+        let note = cx
+            .update_window(window.into(), |_, window, _| {
+                window.find("wf-warnings").value().map(str::to_owned)
+            })
+            .unwrap();
+        assert_eq!(note, Some(t!("wave.fade_in_vamp", number = 2)));
+    }
+
+    /// Position cues that land elsewhere after the parts changed are named before "Done" (and stay as they are).
+    #[gpui_kit::test]
+    fn position_cues_that_now_land_elsewhere_are_named(cx: &mut TestAppContext) {
+        use jq_show::{PositionCue, PositionTo, Targets};
+        let (window, _rx, _) = dialog_and(
+            cx,
+            false,
+            serde_json::json!({ "type": "sound", "file": "rain.wav",
+                "parts": [{ "from": 0, "to": 10 }, { "from": 20, "to": 30 }, { "from": 30, "to": 40 }] }),
+            |id| {
+                let to = |secs: f64, number: &str| {
+                    let mut cue = Cue::new(CueKind::Position(PositionCue {
+                        targets: Targets::Cues(vec![id]),
+                        to: PositionTo::Absolute { secs },
+                        crossfade_ms: 20.0,
+                    }));
+                    cue.number = number.into();
+                    cue
+                };
+                vec![to(15.0, "7"), to(5.0, "8")]
+            },
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("wf-part", 1usize), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        press(window, PlayerKey::Later, cx);
+        let note = cx
+            .update_window(window.into(), |_, window, _| {
+                window.find("wf-warnings").value().map(str::to_owned)
+            })
+            .unwrap();
+        assert_eq!(note, Some(t!("wave.moved_positions", cues = "7", count = 1)));
+    }
+
+    /// With parts, trimming acts on the first part's start and the last part's end, where they play the file.
+    #[gpui_kit::test]
+    fn trimming_with_parts_takes_the_first_and_last_part(cx: &mut TestAppContext) {
+        let (window, _rx, _) = dialog_of(
+            cx,
+            false,
+            serde_json::json!({ "type": "sound", "file": "rain.wav",
+                "parts": [{ "from": 0, "to": 10 }, { "silence": 2 }] }),
+        );
+        let trimmed = window
+            .read_with(cx, |dialog, _| (dialog.trimmed_part(Edge::Start), dialog.trimmed_part(Edge::End)))
+            .unwrap();
+        assert_eq!(trimmed, (Some((0, (0.0, 10.0))), None), "a silence has nothing to trim");
+        cx.update_window(window.into(), |_, window, _| {
+            assert_ne!(window.find("wave-trim-start").disabled(), Some(true));
+            assert_eq!(window.find("wave-trim-end").disabled(), Some(true));
+        })
+        .unwrap();
     }
 }

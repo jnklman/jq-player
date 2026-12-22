@@ -109,12 +109,22 @@ impl Peaks {
     }
 }
 
-/// Where `file` is audible, from its peaks (decoded first if not cached); `Ok(None)` if it is silent throughout, `Err`
-/// with a `Detail` if it cannot be read. Blocks: run it on a background thread.
-pub fn audible_range(cache: &PeakCache, media_dir: &Path, file: &str) -> Result<Option<Audible>, Detail> {
+/// Where `file` is audible (within `range`, seconds of it, if given), from its peaks (decoded first if not cached);
+/// `Ok(None)` if it is silent throughout, `Err` with a `Detail` if it cannot be read. Blocks: run it on a background
+/// thread.
+pub fn audible_range(
+    cache: &PeakCache,
+    media_dir: &Path,
+    file: &str,
+    range: Option<(f64, f64)>,
+) -> Result<Option<Audible>, Detail> {
     let path = jq_show::paths::resolve(media_dir, file);
     let peaks = cache.peaks(&path, &|| true).map_err(|e| e.detail())?;
-    Ok(peaks.audible().map(|audible| Audible { start: audible.start, end: audible.end }))
+    let audible = match range {
+        Some((from, to)) => peaks.audible_in(from, to),
+        None => peaks.audible(),
+    };
+    Ok(audible.map(|audible| Audible { start: audible.start, end: audible.end }))
 }
 
 /// Peaks per detail tile.

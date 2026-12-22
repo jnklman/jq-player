@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jq_engine::AudioBuffer;
-use jq_engine::stream::{CHUNK_FRAMES, GRACE, Retired, StreamData};
+use jq_engine::stream::{CHUNK_FRAMES, GRACE, Retired, Route, StreamData};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
     Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
@@ -23,8 +23,17 @@ use symphonia::core::units::{Time, TimeBase};
 use crate::{MediaError, open_format, push_stereo, stated_secs};
 
 /// Chunks kept loaded ahead of a playing position (about 14 s at 48 kHz),
-/// so a slow or busy disk has time to catch up.
+/// so a slow or busy disk has time to catch up. Along a route: the chunks
+/// that this many chunks' worth of cue frames read.
 const AHEAD: usize = 10;
+/// Most chunks wanted ahead along one route. Short pieces scattered over the
+/// file can touch a chunk each; this bounds the memory and the reading such
+/// a route asks for (the most urgent come first, so it only shortens how far
+/// ahead a dense route is loaded).
+const ROUTE_CHUNKS: usize = 4 * (AHEAD + 1);
+/// Most pieces looked at ahead along one route, so a route of countless tiny
+/// pieces costs the reader a bounded walk.
+const ROUTE_LEGS: usize = 4096;
 /// How often the reader looks at the playing positions while a voice plays
 /// and everything wanted is loaded. With no voice it sleeps until the
 /// control thread changes something.
@@ -266,10 +275,13 @@ impl StreamDecoder {
         let frames = self.packet.len() / channels;
         // Placed by its own timestamp, not by where the seek landed: a
         // decoder may put out nothing for the first packets after a reset
-        // (Vorbis does, with gapless trimming).
+        // (Vorbis does, with gapless trimming). The timestamp is that of the
+        // packet before the decoder trimmed the encoder delay off its start
+        // (an MP3's first packet stands at minus the delay, its frames left
+        // begin at 0).
         let skip = match self.seek_to {
             Some(target) => {
-                let at = self.ts_frames(packet.pts.get());
+                let at = self.ts_frames(packet.pts.get().saturating_add_unsigned(packet.trim_start.get()));
                 let skip = (target as i64).saturating_sub(at).clamp(0, frames as i64) as usize;
                 if skip < frames {
                     self.seek_to = None;
@@ -359,11 +371,25 @@ pub fn open_stream(path: &Path, target_rate: u32) -> Result<AudioBuffer, MediaEr
     start(StreamDecoder::open(path, Some(target_rate))?)
 }
 
+/// [`open_stream`] in chunks of `chunk_frames` (a power of two) instead of
+/// [`CHUNK_FRAMES`]: for tests, which stream short files over many chunks.
+pub fn open_stream_in_chunks(
+    path: &Path,
+    target_rate: u32,
+    chunk_frames: usize,
+) -> Result<AudioBuffer, MediaError> {
+    start_in_chunks(StreamDecoder::open(path, Some(target_rate))?, chunk_frames)
+}
+
 /// [`open_stream`] with the file opened already (and nothing read yet).
 pub(crate) fn start(decoder: StreamDecoder) -> Result<AudioBuffer, MediaError> {
+    start_in_chunks(decoder, CHUNK_FRAMES)
+}
+
+fn start_in_chunks(decoder: StreamDecoder, chunk_frames: usize) -> Result<AudioBuffer, MediaError> {
     let (path, target_rate) = (decoder.path.clone(), decoder.target_rate);
     let Some(frames) = decoder.stated_frames() else { return Err(MediaError::NoAudioTrack { path }) };
-    let data = Arc::new(StreamData::new(frames));
+    let data = Arc::new(StreamData::with_chunk_frames(frames, chunk_frames));
     let reader_data = data.clone();
     let source = Source { stamp: stamp(&path), path: path.clone(), target_rate };
     std::thread::Builder::new()
@@ -422,6 +448,7 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
     let mut failed: HashMap<usize, Instant> = HashMap::new();
     // Chunk the decoder would deliver next without seeking.
     let mut next = Some(0);
+    let chunk_frames = data.chunk_frames();
     while !data.is_stopped() {
         let seen = data.changes();
         let now = Instant::now();
@@ -465,7 +492,7 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
             data.wait_for_change(seen, timeout);
             continue;
         };
-        let mut samples = Vec::with_capacity(CHUNK_FRAMES * 2);
+        let mut samples = Vec::with_capacity(chunk_frames * 2);
         // A decoder that panics fails the chunk like any error: what it leaves
         // behind is dropped below.
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -478,15 +505,15 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
                 }
             };
             if next != Some(chunk) {
-                decoder.seek(chunk * CHUNK_FRAMES)?;
+                decoder.seek(chunk * chunk_frames)?;
             }
-            decoder.read(&mut samples, CHUNK_FRAMES)
+            decoder.read(&mut samples, chunk_frames)
         }));
         match result {
             Ok(Ok(frames)) => {
-                if frames < CHUNK_FRAMES {
+                if frames < chunk_frames {
                     // The real end of the file; the header may have guessed.
-                    data.set_frames(chunk * CHUNK_FRAMES + frames);
+                    data.set_frames(chunk * chunk_frames + frames);
                 }
                 next = Some(chunk + 1);
                 // An empty first chunk (a header with no audio after it) counts
@@ -508,10 +535,18 @@ fn read_chunks(data: &StreamData, source: Source, decoder: StreamDecoder) {
 }
 
 /// Chunks to keep, most urgent first: around each playing position (ahead
-/// of it), the pinned loop regions, then where the next GO will start.
+/// of it, taking turns between the voices), the pinned loop regions, where
+/// the next GO will start, then one chunk behind each position for short
+/// jumps back.
+///
+/// A voice on an arrangement reports cue frames: ahead of it are the chunks
+/// that [`AHEAD`] chunks' worth of cue frames read along its route (both
+/// sides of each join's fade included, at most [`ROUTE_CHUNKS`] from at most
+/// [`ROUTE_LEGS`] pieces), and behind
+/// it the chunk before the one its position reads.
 fn wanted_chunks(data: &StreamData) -> Vec<usize> {
     let count = data.chunk_count();
-    let last = data.frames().div_ceil(CHUNK_FRAMES);
+    let last = data.frames().div_ceil(data.chunk_frames());
     let mut wanted = Vec::new();
     let mut seen = HashSet::new();
     let mut add = |c: usize, wanted: &mut Vec<usize>| {
@@ -519,33 +554,137 @@ fn wanted_chunks(data: &StreamData) -> Vec<usize> {
             wanted.push(c);
         }
     };
-    let positions: Vec<usize> = data.positions().map(|p| p / CHUNK_FRAMES).collect();
-    for step in 0..=AHEAD {
-        for &c in &positions {
-            add(c + step, &mut wanted);
+    let followed = data.followed();
+    let ahead: Vec<Vec<usize>> =
+        followed.iter().map(|(p, route)| chunks_ahead(data, *p, route.as_deref())).collect();
+    for step in 0..ahead.iter().map(Vec::len).max().unwrap_or(0) {
+        for chunks in &ahead {
+            if let Some(&c) = chunks.get(step) {
+                add(c, &mut wanted);
+            }
         }
     }
     for pin in data.pins() {
-        for c in pin.start / CHUNK_FRAMES..=(pin.end.saturating_sub(1) / CHUNK_FRAMES).min(count) {
+        for c in data.chunk_of(pin.start)..=data.chunk_of(pin.end.saturating_sub(1)).min(count) {
             add(c, &mut wanted);
         }
     }
     for hint in data.hints() {
-        add(hint / CHUNK_FRAMES, &mut wanted);
-        add(hint / CHUNK_FRAMES + 1, &mut wanted);
+        add(data.chunk_of(hint), &mut wanted);
+        add(data.chunk_of(hint) + 1, &mut wanted);
     }
-    // One chunk behind each position, for short jumps back.
-    for &c in &positions {
-        if c > 0 {
+    for (p, route) in &followed {
+        let file = match route {
+            Some(route) => route.file_at(*p),
+            None => Some(*p),
+        };
+        if let Some(c) = file.map(|f| data.chunk_of(f)).filter(|&c| c > 0) {
             add(c - 1, &mut wanted);
         }
     }
     wanted
 }
 
+/// The chunks a voice at `position` reads next, most urgent first: the
+/// [`AHEAD`] chunks after its own, or along its route.
+fn chunks_ahead(data: &StreamData, position: usize, route: Option<&Route>) -> Vec<usize> {
+    let Some(route) = route else {
+        let c = data.chunk_of(position);
+        return (c..=c + AHEAD).collect();
+    };
+    let horizon = position..position.saturating_add(AHEAD * data.chunk_frames());
+    let mut chunks = Vec::new();
+    for file in route.file_ranges(horizon).take(ROUTE_LEGS) {
+        for c in data.chunk_of(file.start)..=data.chunk_of(file.end - 1) {
+            if !chunks.contains(&c) {
+                if chunks.len() == ROUTE_CHUNKS {
+                    return chunks;
+                }
+                chunks.push(c);
+            }
+        }
+    }
+    chunks
+}
+
 #[cfg(test)]
 mod tests {
+    use jq_engine::Piece;
+
     use super::*;
+
+    const C: usize = 1024;
+
+    /// A stream of 100 short chunks (no reader) and a voice in slot 0 at cue
+    /// frame `at` of `pieces` arranged over it.
+    fn voice_on(pieces: &[Piece], at: usize) -> Arc<StreamData> {
+        let data = Arc::new(StreamData::with_chunk_frames(100 * C, C));
+        data.set_hints(Vec::new());
+        let source = Arc::new(AudioBuffer::streamed(48_000, data.clone()));
+        let arranged = AudioBuffer::arranged(source, pieces);
+        let slot = data.claim_slot(1).unwrap();
+        data.set_route(slot, Some(arranged.arrangement().unwrap().route().clone()));
+        data.report_position(slot, at);
+        data
+    }
+
+    #[test]
+    fn the_reader_follows_a_route_through_the_file() {
+        // Scattered, back by 40 chunks with a fade that reads 200 frames
+        // before the piece and 50 past the one before, then on.
+        let pieces = [
+            Piece::file(50 * C + 500, 2 * C),
+            Piece::file(10 * C + 100, C / 2).with_fade(200, 50),
+            Piece::file(80 * C, C),
+        ];
+        let data = voice_on(&pieces, 0);
+        assert_eq!(wanted_chunks(&data), [50, 51, 52, 9, 10, 80, 49], "ahead in cue order, then one behind");
+        // In the second piece: the first one is behind, only the rest ahead.
+        data.report_position(0, 2 * C + 100);
+        assert_eq!(wanted_chunks(&data), [10, 80, 9]);
+        // In the last piece: the route ends.
+        data.report_position(0, 3 * C);
+        assert_eq!(wanted_chunks(&data), [80, 79]);
+        data.report_position(0, 10 * C);
+        assert_eq!(wanted_chunks(&data), Vec::<usize>::new(), "past the end nothing is wanted");
+    }
+
+    #[test]
+    fn a_repeated_piece_is_wanted_once_and_silence_reads_nothing() {
+        let x3 = [Piece::file(5 * C, C / 2); 3];
+        let data = voice_on(&[x3[0], x3[1], x3[2], Piece::file(20 * C, C)], 0);
+        assert_eq!(wanted_chunks(&data), [5, 20, 4]);
+
+        // Silence longer than the look ahead: what follows it comes in time.
+        let pieces = [Piece::file(5 * C, C), Piece::silence(20 * C), Piece::file(30 * C + 7, C)];
+        let data = voice_on(&pieces, 0);
+        assert_eq!(wanted_chunks(&data), [5, 4]);
+        data.report_position(0, 12 * C);
+        assert_eq!(wanted_chunks(&data), [30, 31], "in silence: ahead, nothing behind");
+    }
+
+    #[test]
+    fn a_dense_route_wants_a_bounded_number_of_chunks() {
+        let pieces: Vec<Piece> = (0..99).map(|i| Piece::file(i * C, 10)).collect();
+        let data = voice_on(&pieces, 0);
+        assert_eq!(wanted_chunks(&data), (0..ROUTE_CHUNKS).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn voices_with_and_without_a_route_take_turns() {
+        let data = voice_on(&[Piece::file(60 * C, 3 * C), Piece::file(90 * C, C)], 0);
+        let plain = data.claim_slot(2).unwrap();
+        data.report_position(plain, 20 * C + 3);
+        data.set_pins(plain, std::iter::once(40 * C..40 * C + 10).collect());
+        let wanted = wanted_chunks(&data);
+        assert_eq!(wanted[..9], [60, 20, 61, 21, 62, 22, 90, 23, 24]);
+        assert_eq!(wanted[9..], [25, 26, 27, 28, 29, 30, 40, 59, 19], "the rest, pins, then behind");
+        // The route goes with the slot.
+        data.release_slot(1);
+        let slot = data.claim_slot(3).unwrap();
+        data.report_position(slot, 70 * C);
+        assert_eq!(wanted_chunks(&data)[..4], [70, 20, 71, 21], "a new voice without a route plays the file");
+    }
 
     #[test]
     fn a_decoder_that_panics_only_fails_the_chunk_once() {

@@ -27,6 +27,8 @@ pub fn timing_text(issue: &TimingIssue) -> String {
         TimingIssue::FadeInTooLong => t!("timing.fade_in_too_long"),
         TimingIssue::EndFadeTooLong => t!("timing.end_fade_too_long"),
         TimingIssue::LoopOverlapCut => t!("timing.loop_overlap_cut"),
+        TimingIssue::PartPastFile { index } => t!("timing.part_past_file", number = number(index)),
+        TimingIssue::PartEmpty { index } => t!("timing.part_empty", number = number(index)),
     }
 }
 
@@ -143,5 +145,7 @@ mod tests {
         assert!(unreadable.contains("broken"), "{unreadable}");
         // Counted from 1 in the text.
         assert!(timing_text(&TimingIssue::VampOverlap { index: 0, other: 1 }).contains('2'));
+        assert!(timing_text(&TimingIssue::PartPastFile { index: 2 }).contains('3'));
+        assert!(timing_text(&TimingIssue::PartEmpty { index: 3 }).contains('4'));
     }
 }
