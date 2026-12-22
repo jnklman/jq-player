@@ -38,12 +38,14 @@ impl Frame {
     /// The line of `shape`, a dot every few pixels.
     pub fn line(&self, shape: &FadeShape) -> Vec<Point<Pixels>> {
         let steps = ((f32::from(self.bounds.size.width) / 2.0).ceil() as usize).clamp(8, 400);
-        (0..=steps)
-            .map(|step| {
-                let t = step as f64 / steps as f64;
-                self.place(t, shape.at(t, self.way.rising()))
-            })
-            .collect()
+        let at = |step| shape.at(step as f64 / steps as f64, self.way.rising());
+        self.dots(&(0..=steps).map(at).collect::<Vec<_>>())
+    }
+
+    /// The line through `heights` (shares of the way) at even steps of the time.
+    pub fn dots(&self, heights: &[f64]) -> Vec<Point<Pixels>> {
+        let steps = heights.len().saturating_sub(1).max(1) as f64;
+        heights.iter().enumerate().map(|(step, y)| self.place(step as f64 / steps, *y)).collect()
     }
 }
 

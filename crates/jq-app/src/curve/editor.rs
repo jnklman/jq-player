@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -23,6 +24,7 @@ use uuid::Uuid;
 
 use super::button::{CurveHooks, CurveSpec, thumbnail};
 use super::edit::{self, Side};
+use super::morph::{Morph, Pose};
 use super::plot::{Frame, paint_handle, paint_line, paint_point, paint_under};
 use super::{DOMAINS, Way, curve_text, domain_hint, domain_text, level_of, presets, shape_text, share_of};
 use crate::assets::Icon;
@@ -84,6 +86,8 @@ pub struct CurveEditor {
     store: Entity<Store>,
     curve: FadeCurve,
     pull: Option<Pull>,
+    /// The line is still on its way to the shape chosen last.
+    morph: Option<Morph>,
     /// The point whose handles are shown.
     selected: Option<usize>,
     /// The points last drawn, which "Custom" brings back after a look at a made shape.
@@ -138,6 +142,7 @@ impl CurveEditor {
             store,
             curve,
             pull: None,
+            morph: None,
             selected: None,
             drawn: None,
             hovered: None,
@@ -182,6 +187,22 @@ impl CurveEditor {
         cx.notify();
     }
 
+    /// As [`Self::set`], for another curve chosen whole: the line moves there from where it is.
+    fn morph_to(&mut self, curve: FadeCurve, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.morph = Some(Morph::new(self.pose(now, cx), now));
+        self.set(curve, cx);
+    }
+
+    /// The curve as it is painted at `now`.
+    fn pose(&self, now: Instant, cx: &App) -> Pose {
+        let there = Pose::of(&self.curve.shape, self.way());
+        match self.morph.as_ref().filter(|morph| morph.moves(now, cx)) {
+            Some(morph) => morph.pose(there, now),
+            None => there,
+        }
+    }
+
     /// The curve changed by hand: it is no preset's any more.
     fn set_shape(&mut self, shape: FadeShape, cx: &mut Context<Self>) {
         self.set(FadeCurve::new(self.curve.domain, shape), cx);
@@ -200,7 +221,7 @@ impl CurveEditor {
             },
             shape => shape.clone(),
         };
-        self.set_shape(shape, cx);
+        self.morph_to(FadeCurve::new(self.curve.domain, shape), cx);
     }
 
     /// Which point is selected, if it can be moved.
@@ -314,6 +335,7 @@ impl CurveEditor {
 
     fn pressed(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.plot_focus.focus(window, cx);
+        self.morph = None;
         let grip = self.grip_at(e.position);
         let points = self.points();
         let start = self.frame().shares(e.position);
@@ -529,7 +551,7 @@ impl CurveEditor {
                     .child(content)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected = None;
-                        this.set(curve.clone(), cx);
+                        this.morph_to(curve.clone(), cx);
                     }))
             });
             let chips = div().flex().flex_wrap().gap(space(1.0)).children(chips);
@@ -542,7 +564,7 @@ impl CurveEditor {
         }
         if let (Some(now), Some(from)) = (changed, &self.curve.preset) {
             let update = small("curve-update", t!("curve.update"), true)
-                .on_click(cx.listener(move |this, _, _, cx| this.set(now.clone(), cx)));
+                .on_click(cx.listener(move |this, _, _, cx| this.morph_to(now.clone(), cx)));
             rows.push(
                 div()
                     .flex()
@@ -734,9 +756,14 @@ impl CurveEditor {
         found
     }
 
-    fn plot(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let points = self.points();
-        let shape = self.curve.shape.clone();
+    fn plot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let now = cx.background_executor().now();
+        self.morph = self.morph.take().filter(|morph| morph.moves(now, cx));
+        if self.morph.is_some() {
+            window.request_animation_frame();
+        }
+        let pose = self.pose(now, cx);
+        let points = pose.points.clone();
         let (way, selected, handles) = (self.way(), self.selected, self.shows_handles(&points));
         let (measured, entity, pulling) = (self.plot.clone(), cx.entity(), self.pull.is_some());
         let hovered = self.hovered;
@@ -751,7 +778,7 @@ impl CurveEditor {
             },
             move |_, inner, window, _| {
                 let frame = Frame { bounds: inner, way };
-                let line = frame.line(&shape);
+                let line = frame.dots(&pose.line);
                 paint_under(&frame, &line, window);
                 paint_line(&line, 2.0, color::FADE, window);
                 for i in handles {
@@ -769,7 +796,7 @@ impl CurveEditor {
                     paint_point(frame.place(point.x, point.y), end, selected == Some(i), window);
                 }
                 if let Some(x) = hovered.filter(|_| !pulling) {
-                    let at = frame.place(x, shape.at(x, way.rising()));
+                    let at = frame.place(x, pose.at(x));
                     let down = point(at.x, inner.bottom());
                     paint_line(&[at, down], 1.0, color::DIM, window);
                 }
@@ -901,7 +928,7 @@ impl CurveEditor {
         let reset = small("curve-reset", t!("curve.reset"), self.curve != default).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.selected = None;
-                this.set(default.clone(), cx);
+                this.morph_to(default.clone(), cx);
             },
         ));
         div()
