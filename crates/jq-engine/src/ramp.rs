@@ -213,6 +213,13 @@ pub struct Ramp {
 }
 
 impl Ramp {
+    /// At rest at 1.
+    pub(crate) const UNITY: Self = Self {
+        way: Way { from: 1.0, to: 1.0, curve: Curve::LINEAR, log_ratio: 0.0, travel: (0.0, 0.0) },
+        total: 0,
+        elapsed: 0,
+    };
+
     pub fn constant(gain: f32) -> Self {
         Self { way: Way::new(gain, gain, Curve::LINEAR), total: 0, elapsed: 0 }
     }

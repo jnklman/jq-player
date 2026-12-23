@@ -7,6 +7,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::buffer::AudioBuffer;
 use crate::bus::{BLOCK_FRAMES, Busses, Frame, Matrix, Sends, VoiceOut};
+use crate::duck::{DuckSettings, Ducks, Link, MIN_DUCK_HOLD};
 use crate::pool::StretchUnit;
 use crate::ramp::{Curve, Ramp};
 use crate::resample::kernel_table;
@@ -179,6 +180,24 @@ pub enum Command {
         frames: u32,
         curve: Curve,
     },
+    /// Changes the duck slots a voice feeds and obeys, a bit for each.
+    SetDuckLinks {
+        id: VoiceId,
+        feeds: u64,
+        obeys: u64,
+        frames: u32,
+    },
+    /// Takes a duck slot into use or changes it; `frames` is the time a changed
+    /// gain takes while the slot is down.
+    SetDuckSlot {
+        slot: usize,
+        settings: DuckSettings,
+        frames: u32,
+    },
+    /// Lets a duck slot return and then be free. Answered by [`Event::DuckFree`].
+    ReleaseDuckSlot {
+        slot: usize,
+    },
     /// Moves rate (file frames per output frame) and pitch (frequency
     /// factor) together; equal, the voice plays varispeed.
     SetSpeed {
@@ -330,6 +349,24 @@ pub enum Event {
         channel: usize,
         peak: f32,
     },
+    /// The loudest sample (linear, 1 = full scale, can be above) a duck slot
+    /// heard since its last report, behind its low cut, and whether it lowers
+    /// the voices that obey it or is on the way down now. Sent as often as
+    /// [`Event::Position`] while it hears something or is down, then once more
+    /// at rest (0, not down) and no longer; a slot let go may leave it at
+    /// [`Event::DuckFree`]. What the queue has no room for is part of the next
+    /// report.
+    DuckLevel {
+        slot: usize,
+        level: f32,
+        down: bool,
+    },
+    /// A duck slot let go ([`Controller::release_duck_slot`]) is back at 0 dB and
+    /// free. No voice feeds or obeys it any more. With the queue full it comes
+    /// later.
+    DuckFree {
+        slot: usize,
+    },
     /// The voice needed a stretcher (pitch apart from its rate) and none
     /// was free: it plays varispeed, its pitch following the rate.
     NoStretcher(VoiceId),
@@ -418,6 +455,8 @@ pub fn engine(config: EngineConfig) -> (Controller, Mixer) {
         old_matrices: old_tx,
         frames: vec![[0.0; 2]; BLOCK_FRAMES].into(),
         levels: vec![0.0; BLOCK_FRAMES].into(),
+        ducks: Ducks::new(config.sample_rate),
+        links: vec![Link::default(); BLOCK_FRAMES].into(),
     };
     (controller, mixer)
 }
@@ -620,6 +659,45 @@ impl Controller {
     pub fn set_duck(&mut self, id: VoiceId, gain: f32, d: Duration, curve: Curve) -> Result<(), EngineError> {
         let frames = self.frames(d);
         self.send(Command::SetDuck { id, gain, frames, curve })
+    }
+
+    /// Takes the duck slot `slot` into use: from now on it listens to the voices
+    /// that feed it and lowers those that obey it while they sound (see
+    /// [`DuckSettings`], whose values are brought into their range), always the
+    /// same 256 frames (5 ms at 48 kHz) after what it hears. Called again it
+    /// changes the slot, also while that is down: the gain then moves to the new
+    /// one over [`PARAM_SMOOTHING`] (or what is left of the attack), new times and
+    /// curves count from the next move on, and one on its way out after
+    /// [`Controller::release_duck_slot`] stays in use.
+    ///
+    /// A slot let go may be set for something else only after its
+    /// [`Event::DuckFree`]. One from [`crate::MAX_DUCKS`] on is ignored.
+    pub fn set_duck_slot(&mut self, slot: usize, settings: DuckSettings) -> Result<(), EngineError> {
+        let settings = settings.sane(self.frames(MIN_DUCK_HOLD));
+        let frames = self.frames(PARAM_SMOOTHING);
+        self.send(Command::SetDuckSlot { slot, settings, frames })
+    }
+
+    /// Lets go of a duck slot: it no longer listens, returns to 0 dB over its
+    /// release at once (without the hold) and is free then, which
+    /// [`Event::DuckFree`] tells. One that is not in use gives no answer.
+    pub fn release_duck_slot(&mut self, slot: usize) -> Result<(), EngineError> {
+        self.send(Command::ReleaseDuckSlot { slot })
+    }
+
+    /// Changes the duck slots that listen to a voice (`feeds`) and those that
+    /// lower it (`obeys`), a bit for each (`1 << slot`). Its level blends over
+    /// [`PARAM_SMOOTHING`]; a paused voice's, or one's not heard yet, is there at
+    /// once. Of several slots obeyed and the duck of [`Controller::set_duck`] the
+    /// strongest counts.
+    ///
+    /// The slots hear the voice with its fades, trim and pause, before its pan
+    /// and before anything ducks it; the voices that feed one slot are heard
+    /// summed. Slots not in use are left out, here and in [`VoiceParams`]: set the
+    /// slot first.
+    pub fn set_duck_links(&mut self, id: VoiceId, feeds: u64, obeys: u64) -> Result<(), EngineError> {
+        let frames = self.frames(PARAM_SMOOTHING);
+        self.send(Command::SetDuckLinks { id, feeds, obeys, frames })
     }
 
     /// Moves a voice's gains for the busses, smoothed over [`PARAM_SMOOTHING`]
@@ -854,6 +932,9 @@ pub struct Mixer {
     /// A voice's block and its level at each frame, before it is mixed.
     frames: Box<[Frame]>,
     levels: Box<[f32]>,
+    ducks: Ducks,
+    /// What passes between that voice and its duck slots.
+    links: Box<[Link]>,
 }
 
 impl Mixer {
@@ -883,8 +964,17 @@ impl Mixer {
         for block in out.chunks_mut(BLOCK_FRAMES * channels) {
             let length = block.len() / channels;
             self.busses.begin_block();
+            self.ducks.begin_block(length);
             for v in &mut self.voices {
-                let played = v.render(&mut self.frames[..length], &mut self.levels[..length], &ctx);
+                let links = &mut self.links[..length];
+                let linked = v.links.begin_block();
+                if linked {
+                    self.ducks.read(v.links.obeys(), links);
+                }
+                let played = v.render(&mut self.frames[..length], &mut self.levels[..length], links, &ctx);
+                if linked {
+                    self.ducks.feed(v.links.feeds(), &links[..played]);
+                }
                 let (frames, levels) = (&mut self.frames[..played], &self.levels[..played]);
                 match &mut v.out {
                     Out::Busses(sends) => sends.add(&mut self.busses.strips, frames, levels),
@@ -898,6 +988,7 @@ impl Mixer {
                     }
                 }
             }
+            self.ducks.finish_block(length);
             self.busses.finish_block(block, channels);
         }
         for v in &mut self.voices {
@@ -960,6 +1051,15 @@ impl Mixer {
             let _ = self.events.push(Event::BusFrozen { slot, gain });
         }
 
+        let room = self.events.slots().saturating_sub(self.reserve);
+        let used = self.ducks.used();
+        for slot in self.ducks.take_free().take(room) {
+            let _ = self.events.push(Event::DuckFree { slot });
+        }
+        if self.ducks.used() != used {
+            self.voices.iter_mut().for_each(|v| v.links.keep(self.ducks.used()));
+        }
+
         self.since_report += frames;
         // A control thread that has not polled for a while must not lose a
         // `Finished` (whose buffer would then be freed here) to reports.
@@ -969,7 +1069,7 @@ impl Mixer {
                 let _ = self.events.push(Event::Position {
                     id: v.id,
                     frame: v.position(),
-                    gain: v.gain(),
+                    gain: v.gain(&self.ducks),
                     looping: v.is_looping(),
                     pass: v.loop_pass(),
                     gap: v.loop_gap(),
@@ -987,6 +1087,10 @@ impl Mixer {
             let due = due.filter_map(|(channel, peak)| peak.report().map(|peak| (channel, peak)));
             for (channel, peak) in due.take(room) {
                 let _ = self.events.push(Event::ChannelPeak { channel, peak });
+            }
+            let room = self.events.slots().saturating_sub(self.reserve);
+            for (slot, level, down) in self.ducks.take_levels().take(room) {
+                let _ = self.events.push(Event::DuckLevel { slot, level, down });
             }
         }
     }
@@ -1006,7 +1110,7 @@ impl Mixer {
 
     fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { id, params, slot } => {
+            Command::Play { id, mut params, slot } => {
                 if self.voices.len() == self.voices.capacity() {
                     let _ = self.events.push(Event::Rejected {
                         id,
@@ -1015,6 +1119,8 @@ impl Mixer {
                         marks: params.marks,
                     });
                 } else {
+                    params.feeds &= self.ducks.used();
+                    params.obeys &= self.ducks.used();
                     let v =
                         Voice::new(id, params, slot, self.stop_frames, self.switch_frames, &mut self.pool);
                     self.voices.push(v);
@@ -1086,6 +1192,14 @@ impl Mixer {
                     v.set_duck(gain, frames, curve);
                 }
             }
+            Command::SetDuckLinks { id, feeds, obeys, frames } => {
+                let used = self.ducks.used();
+                if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
+                    v.set_links(feeds & used, obeys & used, frames, &self.ducks);
+                }
+            }
+            Command::SetDuckSlot { slot, settings, frames } => self.ducks.set(slot, settings, frames),
+            Command::ReleaseDuckSlot { slot } => self.ducks.let_go(slot),
             Command::Seek { id, frame, crossfade_frames, rearm } => {
                 if let Some(v) = self.voice(id) {
                     v.seek(frame, crossfade_frames, rearm);

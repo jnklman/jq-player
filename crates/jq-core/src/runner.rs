@@ -3288,6 +3288,8 @@ impl Runner {
                     self.meters.add(&MeterOf::Channel(channel + 1), [peak; 2]);
                 }
                 Event::BusFrozen { slot, gain } => self.bus_frozen(slot, gain),
+                // (Nothing takes a duck slot into use yet.)
+                Event::DuckLevel { .. } | Event::DuckFree { .. } => {}
                 Event::NoStretcher(v) => {
                     if let Some(cue) =
                         self.active.iter().find(|a| a.voice == v).and_then(|a| self.show.cue(a.cue))

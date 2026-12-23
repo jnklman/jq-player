@@ -92,12 +92,12 @@ impl Sends {
 
 /// `share` (0…1) of the way between two gains, at its end exactly the second.
 #[inline]
-fn between(from: f32, to: f32, share: f32) -> f32 {
+pub(crate) fn between(from: f32, to: f32, share: f32) -> f32 {
     if share >= 1.0 { to } else { from + (to - from) * share }
 }
 
 /// A ramp from 0 to 1: how much of a change is done.
-fn progress(frames: u32) -> Ramp {
+pub(crate) fn progress(frames: u32) -> Ramp {
     let mut share = Ramp::constant(0.0);
     share.start(1.0, frames, Curve::LINEAR);
     share

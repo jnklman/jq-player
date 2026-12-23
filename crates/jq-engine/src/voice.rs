@@ -4,6 +4,7 @@ use jq_stretch::CHANNELS;
 
 use crate::buffer::AudioBuffer;
 use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
+use crate::duck::{DuckLinks, Ducks, Link};
 use crate::edges::Edges;
 use crate::loops::LoopState;
 use crate::pool::{BLOCK, Heard, StretchUnit};
@@ -40,6 +41,13 @@ pub fn sane_pan(pan: f32) -> f32 {
 /// A rate or pitch factor the engine can play: NaN and infinity are 1.
 pub fn sane_rate(rate: f32) -> f32 {
     if rate.is_finite() { rate.clamp(MIN_RATE, MAX_RATE) } else { 1.0 }
+}
+
+/// A voice's duck from its own and that of the slots it obeys (at most 1): the stronger of the two. One of its own that
+/// raises it is no duck to choose from: it is lowered from there.
+#[inline]
+fn ducked(own: f32, slots: f32) -> f32 {
+    own.max(1.0) * own.min(slots)
 }
 
 /// The curve for a balance or a rate, which is no level: its shape in even steps of the value.
@@ -183,6 +191,10 @@ pub struct VoiceParams {
     /// that takes over where another one would be); its `repeats` are the
     /// jumps back still to come.
     pub pass: u32,
+    /// The duck slots that listen to it, a bit for each, and those that lower
+    /// it, from its first frame on (see [`crate::Controller::set_duck_links`]).
+    pub feeds: u64,
+    pub obeys: u64,
 }
 
 impl VoiceParams {
@@ -211,6 +223,8 @@ impl VoiceParams {
             pitch: 1.0,
             paused: false,
             pass: 1,
+            feeds: 0,
+            obeys: 0,
         }
     }
 
@@ -731,6 +745,8 @@ pub(crate) struct Voice {
     trim: Ramp,
     /// Lowering while another cue ducks this one, independent of fades and trim.
     duck: Ramp,
+    /// The duck slots it feeds and obeys.
+    pub(crate) links: DuckLinks,
     /// Pause blend: fades to 0 on pause, back to 1 on resume.
     hold: Ramp,
     /// Pause requested; once `hold` is down the voice stands still.
@@ -814,6 +830,7 @@ impl Voice {
             gain,
             trim: Ramp::constant(sane_gain(p.trim)),
             duck: Ramp::constant(1.0),
+            links: DuckLinks::new(p.feeds, p.obeys),
             hold: Ramp::constant(if p.paused { 0.0 } else { 1.0 }),
             paused: p.paused,
             stopping: false,
@@ -956,10 +973,12 @@ impl Voice {
         self.heard.filter(|_| self.path == Path::Stretched)
     }
 
-    /// Level of the voice: envelope times trim and duck. The pause blend is
-    /// left out, so a paused voice still reports the level it plays on at.
-    pub(crate) fn gain(&self) -> f32 {
-        self.gain.value() * self.trim.value() * self.duck.value() * self.feed.head.edge
+    /// Level of the voice: envelope times trim and duck (its own or that of the
+    /// slots). The pause blend is left out, so a paused voice still reports the
+    /// level it plays on at.
+    pub(crate) fn gain(&self, ducks: &Ducks) -> f32 {
+        let duck = ducked(self.duck.value(), self.links.gain(ducks));
+        self.gain.value() * self.trim.value() * duck * self.feed.head.edge
     }
 
     /// Fade envelope alone.
@@ -1107,6 +1126,12 @@ impl Voice {
 
     pub(crate) fn set_duck(&mut self, gain: f32, frames: u32, curve: Curve) {
         self.duck.start(sane_gain(gain), self.now_if_paused(frames), curve);
+    }
+
+    /// Changes the duck slots it feeds and obeys. Nothing to blend from in a voice not heard yet.
+    pub(crate) fn set_links(&mut self, feeds: u64, obeys: u64, frames: u32, ducks: &Ducks) {
+        let frames = if self.clock == 0 { 0 } else { self.now_if_paused(frames) };
+        self.links.set(feeds, obeys, frames, ducks);
     }
 
     /// Moves rate and pitch over `frames`. A pitch apart from the rate needs
@@ -1522,14 +1547,21 @@ impl Voice {
     }
 
     /// Renders the next block into `out`, the voice's level at each frame (see [`Voice::mix`]) into `levels`. Gives
-    /// how many frames it played, from the first on; what lies behind them in both is left as it was.
-    pub(crate) fn render(&mut self, out: &mut [Frame], levels: &mut [f32], ctx: &Context) -> usize {
+    /// how many frames it played, from the first on; what lies behind them in both is left as it was. `links` counts
+    /// only for a voice with duck slots: it holds their gain at each frame and takes what they hear.
+    pub(crate) fn render(
+        &mut self,
+        out: &mut [Frame],
+        levels: &mut [f32],
+        links: &mut [Link],
+        ctx: &Context,
+    ) -> usize {
         if !self.playing {
             return 0;
         }
         let frames = match self.path {
-            Path::Direct if self.switch.is_none() => self.render_direct(out, levels),
-            _ => self.render_through(out, levels, ctx),
+            Path::Direct if self.switch.is_none() => self.render_direct(out, levels, links),
+            _ => self.render_through(out, levels, links, ctx),
         };
         self.played += frames as i64;
         frames
@@ -1563,9 +1595,9 @@ impl Voice {
     /// Direct playback: per frame exactly what the engine did before rates
     /// existed (the bit-identical path), keeping the resampler's frames up
     /// to date for a later switch.
-    fn render_direct(&mut self, out: &mut [Frame], levels: &mut [f32]) -> usize {
+    fn render_direct(&mut self, out: &mut [Frame], levels: &mut [f32], links: &mut [Link]) -> usize {
         let mut played = 0;
-        for (frame, level) in out.iter_mut().zip(levels) {
+        for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
             if self.finished {
                 break;
             }
@@ -1586,7 +1618,7 @@ impl Voice {
             let pos = self.feed.head.pos;
             let (l, r) = self.feed.head.read(&self.buffer);
             self.feed.resampler.push((l, r), pos);
-            (*frame, *level) = self.mix(l * blend, r * blend);
+            (*frame, *level) = self.mix(l * blend, r * blend, link);
             self.clock += 1;
             played += 1;
         }
@@ -1594,9 +1626,15 @@ impl Voice {
     }
 
     /// Resampled or stretched playback, and the way over to the stretcher.
-    fn render_through(&mut self, out: &mut [Frame], levels: &mut [f32], ctx: &Context) -> usize {
+    fn render_through(
+        &mut self,
+        out: &mut [Frame],
+        levels: &mut [f32],
+        links: &mut [Link],
+        ctx: &Context,
+    ) -> usize {
         let mut played = 0;
-        for (frame, level) in out.iter_mut().zip(levels) {
+        for ((frame, level), link) in out.iter_mut().zip(levels).zip(links) {
             if self.finished {
                 break;
             }
@@ -1660,7 +1698,7 @@ impl Voice {
                     sw.fade_left = Some(left - 1);
                 }
             }
-            (*frame, *level) = self.mix(l * blend, r * blend);
+            (*frame, *level) = self.mix(l * blend, r * blend, link);
             self.clock += 1;
             played += 1;
             self.finish_switch();
@@ -1671,22 +1709,29 @@ impl Voice {
     /// The output stage: one frame at envelope, trim, duck, pause blend and
     /// pan, and the voice's level the sends are limited by: envelope and trim
     /// (and a duck that raises). What only lowers it is left out, so it lowers
-    /// a send held back at the maximum by its full amount.
+    /// a send held back at the maximum by its full amount: so do the duck slots
+    /// it obeys. Those it feeds hear it before pan and any duck.
     #[inline]
-    fn mix(&mut self, l: f32, r: f32) -> (Frame, f32) {
+    fn mix(&mut self, l: f32, r: f32, link: &mut Link) -> (Frame, f32) {
         if !self.speed_held {
             self.rate.tick();
             self.pitch.tick();
         }
         let envelope = if self.envelope_held { self.gain.value() } else { self.gain.tick() };
         let level = envelope * self.trim.tick();
-        let duck = self.duck.tick();
-        let g = level * duck * self.hold.tick();
+        let own = self.duck.tick();
+        let hold = self.hold.tick();
+        let mut duck = own;
+        if self.links.is_active() {
+            link.key = [l * level * hold, r * level * hold];
+            duck = ducked(own, self.links.next(link.gain));
+        }
+        let g = level * duck * hold;
         let pan = if self.pan_held { self.pan.value() } else { self.pan.tick() };
         let frame = [l * g * (1.0 - pan).clamp(0.0, 1.0), r * g * (1.0 + pan).clamp(0.0, 1.0)];
         if (self.stop_after_ramp && self.gain.is_done()) || (self.stopping && self.hold.is_done()) {
             self.finished = true;
         }
-        (frame, level * duck.max(1.0))
+        (frame, level * own.max(1.0))
     }
 }

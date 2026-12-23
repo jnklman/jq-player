@@ -189,6 +189,12 @@
   channel of the device as it goes out, with previews that play there) travel apart from `State` (`EventSink::meters`, a mailbox of their own in `bridge.rs`), or every panel would be drawn again
   at their rate; the web remote gets neither them nor the live levels.
 
+- **Ducking by level** (`crates/jq-engine/src/duck.rs`): 64 slots, each a detector and one gain. A voice carries two masks,
+  the slots it `feeds` (heard summed, before its pan and any duck) and those it `obeys` (the strongest counts, its own
+  `set_duck` among them). A slot acts exactly `BLOCK_FRAMES` after what it hears, so neither the order of the voices nor
+  the callback's length matters. Set a slot before links to it (bits of slots not in use are dropped), and use one that
+  was let go for something else only after its `Event::DuckFree`.
+
 - **Fade curves** (`FadeCurve`, `crates/jq-show/src/curve.rs`): a domain (fader, dB, amplitude), a shape (a made one or
   points with handles) and optionally the library's curve it was taken from (`CurveRef`, only to name it and to offer an
   update; playing uses the values). `FadeShape::at` is the one definition of a shape, which the engine's tables
