@@ -1,4 +1,4 @@
-//! The fields for how a show behaves ([`ShowPreset`]): what a starting cue does to the others, how cue numbers read, the
+//! The fields for how a show behaves ([`ShowPreset`]): its exclusive mode, how cue numbers read, the
 //! level limits and normalization. The show menu changes the open show with them, the new show dialog what the next one
 //! starts with; what a change does is the owner's ([`SettingsOwner`]).
 
@@ -6,15 +6,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, Subscription, WeakEntity, Window, div, font, px, rgb,
 };
-use jq_show::{LevelLimits, Numbering, OthersAction, OthersEffect, OthersScope, ShowPreset};
+use jq_show::{Exclusive, FadeCurve, LevelLimits, Numbering, OthersScope, ShowPreset};
 
+use crate::curve::Way;
 use crate::curve::button::{CurveHooks, CurveSpec, curve_button};
-use crate::curve::{others_way, set_others_curve};
 use crate::i18n::t;
-use crate::options::others_choices;
 use crate::store::Store;
-use crate::theme::{color, font as fonts, space};
-use crate::widgets::{Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, tracked};
+use crate::theme::{StyleExt, color, font as fonts, space, text};
+use crate::widgets::{
+    Choice, NumberEvent, NumberField, NumberSpec, checkbox, field, hint, select, switch, tracked,
+};
 
 /// A view with these fields.
 pub trait SettingsOwner: Sized + 'static {
@@ -28,7 +29,7 @@ pub trait SettingsOwner: Sized + 'static {
 /// What was changed, with its new value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    Others(OthersEffect),
+    Exclusive(Exclusive),
     Numbering(Numbering),
     Limits(LevelLimits),
     Normalization { target: f64, on_import: bool },
@@ -38,7 +39,7 @@ impl Change {
     /// Makes it in `settings`.
     pub fn apply(self, settings: &mut ShowPreset) {
         match self {
-            Self::Others(others) => settings.others = others,
+            Self::Exclusive(exclusive) => settings.exclusive = exclusive,
             Self::Numbering(numbering) => settings.numbering = numbering,
             Self::Limits(limits) => settings.level_limits = limits,
             Self::Normalization { target, on_import } => {
@@ -52,19 +53,17 @@ impl Change {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Number {
     Fade,
-    Duck,
     MinDb,
     MaxDb,
     Target,
 }
 
 impl Number {
-    const ALL: [Self; 5] = [Self::Fade, Self::Duck, Self::MinDb, Self::MaxDb, Self::Target];
+    const ALL: [Self; 4] = [Self::Fade, Self::MinDb, Self::MaxDb, Self::Target];
 
     fn label(self) -> String {
         match self {
             Self::Fade => t!("showmenu.fade_secs"),
-            Self::Duck => t!("showmenu.duck_db"),
             Self::MinDb => t!("showmenu.min_db"),
             Self::MaxDb => t!("showmenu.max_db"),
             Self::Target => t!("showmenu.target_loudness"),
@@ -74,7 +73,6 @@ impl Number {
     fn spec(self) -> NumberSpec {
         let (min, max, step) = match self {
             Self::Fade => (Some(0.0), None, 0.5),
-            Self::Duck => (Some(-60.0), Some(0.0), 1.0),
             Self::MinDb | Self::MaxDb => (None, None, 1.0),
             Self::Target => (Some(-40.0), Some(-6.0), 1.0),
         };
@@ -83,8 +81,7 @@ impl Number {
 
     fn value(self, settings: &ShowPreset) -> f64 {
         match self {
-            Self::Fade => settings.others.fade,
-            Self::Duck => settings.others.duck_db,
+            Self::Fade => settings.exclusive.fade,
             Self::MinDb => settings.level_limits.min_db,
             Self::MaxDb => settings.level_limits.max_db,
             Self::Target => settings.loudness_target,
@@ -92,10 +89,9 @@ impl Number {
     }
 
     fn change(self, value: f64, settings: ShowPreset) -> Change {
-        let (others, limits) = (settings.others, settings.level_limits);
+        let (exclusive, limits) = (settings.exclusive, settings.level_limits);
         match self {
-            Self::Fade => Change::Others(OthersEffect { fade: value, ..others }),
-            Self::Duck => Change::Others(OthersEffect { duck_db: value, ..others }),
+            Self::Fade => Change::Exclusive(Exclusive { fade: value, ..exclusive }),
             Self::MinDb => Change::Limits(LevelLimits { min_db: value, ..limits }),
             Self::MaxDb => Change::Limits(LevelLimits { max_db: value, ..limits }),
             Self::Target => Change::Normalization { target: value, on_import: settings.normalize_on_import },
@@ -146,49 +142,75 @@ impl SettingsFields {
         field(which.label(), input.clone())
     }
 
-    /// What a starting cue does to the others.
+    /// Exclusive mode, with its fade, curve and scope while it is on.
     pub fn cue_start<V: SettingsOwner>(
         &self,
         settings: &ShowPreset,
         locked: bool,
         lock: Option<AnyElement>,
-        window: &Window,
-        cx: &Context<V>,
+        window: &mut Window,
+        cx: &mut Context<V>,
     ) -> Div {
-        let others = &settings.others;
+        let exclusive = &settings.exclusive;
+        let on = exclusive.on;
+        let toggle = {
+            let owner = cx.entity().downgrade();
+            switch(
+                "exclusive",
+                on,
+                false,
+                t!("showmenu.exclusive").into(),
+                move |on, _, cx| set_exclusive(&owner, on, cx),
+                window,
+                cx,
+            )
+            .disabled(locked)
+        };
+        let owner = cx.entity().downgrade();
+        let row = div()
+            .id("exclusive-row")
+            .flex()
+            .items_center()
+            .gap(space(2.0))
+            .text(text::SM)
+            .text_color(rgb(color::FG_2))
+            .when(!locked, |this| {
+                this.cursor_pointer().on_click(move |_, _, cx| set_exclusive(&owner, !on, cx))
+            })
+            .child(toggle)
+            .child(t!("showmenu.exclusive"));
+        let section = section(2.5).child(heading(t!("showmenu.cue_start"), lock, window)).child(row);
+        let section = if on { section.child(self.exclusive_fields(settings, locked, cx)) } else { section };
+        section.child(hint(t!("showmenu.exclusive_hint")).mt(space(-1.0)))
+    }
+
+    /// The fade, curve and scope of exclusive mode.
+    fn exclusive_fields<V: SettingsOwner>(
+        &self,
+        settings: &ShowPreset,
+        locked: bool,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let exclusive = &settings.exclusive;
         let scopes = vec![
             Choice::new(OthersScope::All, t!("options.others_scope.all")),
             Choice::new(OthersScope::Bus, t!("options.others_scope.bus")),
         ];
-        let (set_effect, set_scope) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let effect = select(
-            "others",
-            others_choices(),
-            &others.effect,
-            locked,
-            t!("showmenu.other_cues"),
-            move |effect, _, cx| {
-                edit_from(
-                    &set_effect,
-                    |settings| Change::Others(OthersEffect { effect, ..settings.others }),
-                    cx,
-                );
-            },
-        );
+        let set_scope = cx.entity().downgrade();
         let scope =
-            select("scope", scopes, &others.scope, locked, t!("showmenu.scope"), move |scope, _, cx| {
+            select("scope", scopes, &exclusive.scope, locked, t!("showmenu.scope"), move |scope, _, cx| {
                 edit_from(
                     &set_scope,
-                    |settings| Change::Others(OthersEffect { scope, ..settings.others }),
+                    |settings| Change::Exclusive(Exclusive { scope, ..settings.exclusive }),
                     cx,
                 );
             });
         let spec = CurveSpec {
-            way: others_way(others),
+            way: Way::Out,
             name: t!("curve.others").into(),
-            secs: Some(others.fade),
+            secs: Some(exclusive.fade),
             floor_db: settings.level_limits.min_db,
-            default: others.default_curve(),
+            default: FadeCurve::FADE_OUT,
             compact: false,
         };
         let (writes, reads) = (cx.entity().downgrade(), cx.entity().downgrade());
@@ -196,34 +218,25 @@ impl SettingsFields {
             move |curve, cx| {
                 edit_from(
                     &writes,
-                    |mut settings| {
-                        set_others_curve(&mut settings.others, curve);
-                        Change::Others(settings.others)
+                    |settings| {
+                        // None of its own for the one it has anyway.
+                        let curve = (curve != FadeCurve::FADE_OUT).then_some(curve);
+                        Change::Exclusive(Exclusive { curve, ..settings.exclusive })
                     },
                     cx,
                 );
             },
-            move |cx| Some(reads.upgrade()?.read(cx).settings(cx)?.others.curve()),
+            move |cx| Some(reads.upgrade()?.read(cx).settings(cx)?.exclusive.curve()),
         );
-        let curve = curve_button("curve-show-others", spec, Some(others.curve()), locked, hooks, &self.store);
-        section(2.5)
-            .child(heading(t!("showmenu.cue_start"), lock, window))
-            .child(field(t!("showmenu.other_cues"), effect))
-            .when(others.effect != OthersAction::None, |this| {
-                this.child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap(space(2.0))
-                        .child(self.number(Number::Fade))
-                        .when(others.effect == OthersAction::Duck, |this| {
-                            this.child(self.number(Number::Duck))
-                        })
-                        .child(field(t!("curve.others"), div().flex().child(curve)).col_span(2))
-                        .child(field(t!("showmenu.scope"), scope).col_span(2)),
-                )
-            })
-            .child(hint(t!("showmenu.others_hint")).mt(space(-1.0)))
+        let curve =
+            curve_button("curve-show-others", spec, Some(exclusive.curve()), locked, hooks, &self.store);
+        div()
+            .grid()
+            .grid_cols(2)
+            .gap(space(2.0))
+            .child(self.number(Number::Fade))
+            .child(field(t!("curve.others"), div().flex().child(curve)))
+            .child(field(t!("showmenu.scope"), scope).col_span(2))
     }
 
     /// How cue numbers read.
@@ -304,6 +317,10 @@ fn edit<V: SettingsOwner>(owner: &mut V, make: impl FnOnce(ShowPreset) -> Change
     if let Some(settings) = owner.settings(cx) {
         owner.change(make(settings), cx);
     }
+}
+
+fn set_exclusive<V: SettingsOwner>(owner: &WeakEntity<V>, on: bool, cx: &mut App) {
+    edit_from(owner, |settings| Change::Exclusive(Exclusive { on, ..settings.exclusive }), cx);
 }
 
 fn edit_from<V: SettingsOwner>(owner: &WeakEntity<V>, make: impl FnOnce(ShowPreset) -> Change, cx: &mut App) {

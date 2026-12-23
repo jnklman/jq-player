@@ -575,7 +575,7 @@ impl SettingsFile {
         };
         let raw: Value = serde_json::from_str(&text).map_err(|e| error(&e))?;
         let mut readable = raw.clone();
-        rename_others(&mut readable, |now, stored| (stored, now));
+        read_exclusive(&mut readable);
         readable_part(&mut readable, &|value| Stored::deserialize(value).is_ok());
         let Stored { mut general, mut shows, startup_pending } =
             Stored::deserialize(&readable).map_err(|e| error(&e))?;
@@ -611,36 +611,61 @@ impl SettingsFile {
         if self.startup_pending {
             map.insert("startup_pending".into(), true.into());
         }
-        rename_others(&mut json, |now, stored| (now, stored));
+        write_exclusive(&mut json);
         json
     }
 
     fn write(&self, path: &Path) -> Result<(), String> {
         let mut json = self.raw.clone();
-        write_over(&mut json, &self.read_as, &self.to_value());
+        let new = self.to_value();
+        write_over(&mut json, &self.read_as, &new);
+        // A curve belongs to its effect: an installed program's duck curve does not become the exclusive mode's.
+        let effect = "/new_show/show/others/effect";
+        if new.pointer(effect) != self.read_as.pointer(effect)
+            && new.pointer("/new_show/show/others/curve").is_none()
+            && let Some(others) = json.pointer_mut("/new_show/show/others").and_then(Value::as_object_mut)
+        {
+            others.remove("curve");
+        }
         let text = serde_json::to_vec_pretty(&json).expect("settings serialize");
         jq_show::write_with_folder(path, &text)
     }
 }
 
-/// The values the settings store under an older name than a show file does, which installed programs read: all are of
-/// the effect on the other cues in the settings of the last new show. The field, [`jq_show::OthersAction::FadeOut`] or
-/// [`jq_show::OthersScope::Bus`] as a show file has it, and the stored name.
-const STORED_NAMES: [(&str, &str, &str); 2] =
-    [("effect", "fade_out", "fade_stop"), ("scope", "bus", "output")];
+/// The settings of the last new show as its exclusive mode is stored: as the effect on the other cues, which installed
+/// programs read, so under their names.
+const STORED_SHOW: &str = "/new_show/show";
 
-/// Renames these values, `way` giving what to look for and what to write of a value's name in a show file and the
-/// stored one.
-fn rename_others(settings: &mut Value, way: fn(&'static str, &'static str) -> (&'static str, &'static str)) {
-    let Some(others) = settings.pointer_mut("/new_show/show/others") else { return };
-    for (field, now, stored) in STORED_NAMES {
-        let (from, to) = way(now, stored);
-        if let Some(value) = others.get_mut(field)
-            && *value == from
-        {
-            *value = to.into();
-        }
+/// The exclusive mode of the last new show as stored, turned into this program's. An effect that is not fading the
+/// others out (a duck among them, whose curve goes) is off.
+fn read_exclusive(settings: &mut Value) {
+    let Some(show) = settings.pointer_mut(STORED_SHOW).and_then(Value::as_object_mut) else { return };
+    if !show.get("others").is_some_and(Value::is_object) {
+        return;
     }
+    let Some(Value::Object(mut others)) = show.remove("others") else { return };
+    let on = others.remove("effect").is_some_and(|effect| effect == "fade_stop" || effect == "fade_out");
+    others.remove("duck_db");
+    if !on {
+        others.remove("curve");
+    }
+    if others.get("scope").is_some_and(|scope| scope == "output") {
+        others.insert("scope".into(), "bus".into());
+    }
+    others.insert("on".into(), on.into());
+    show.insert("exclusive".into(), others.into());
+}
+
+/// The exclusive mode of the last new show in the form it is stored in.
+fn write_exclusive(settings: &mut Value) {
+    let Some(show) = settings.pointer_mut(STORED_SHOW).and_then(Value::as_object_mut) else { return };
+    let Some(Value::Object(mut others)) = show.remove("exclusive") else { return };
+    let on = others.remove("on").is_some_and(|on| on == true);
+    others.insert("effect".into(), if on { "fade_stop" } else { "none" }.into());
+    if others.get("scope").is_some_and(|scope| scope == "bus") {
+        others.insert("scope".into(), "output".into());
+    }
+    show.insert("others".into(), others.into());
 }
 
 /// Leaves of `value` only what can be read: `fits` says whether a value in
@@ -928,57 +953,65 @@ mod tests {
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), changed);
     }
 
-    /// The effect on others keeps the name earlier programs gave it, read and written.
+    /// The exclusive mode is stored as the effect on others, which earlier programs read, under their names.
     #[test]
-    fn the_last_new_shows_effect_keeps_its_stored_name() {
-        let path = tempdir("effect").join("settings.json");
-        let effect = |path: &Path| -> serde_json::Value {
+    fn the_last_new_shows_exclusive_mode_is_stored_as_an_effect() {
+        use jq_show::{FadeCurve, OthersScope};
+        let path = tempdir("exclusive").join("settings.json");
+        let stored = |path: &Path| -> serde_json::Value {
             let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            saved["new_show"]["show"]["others"]["effect"].clone()
+            saved["new_show"]["show"].clone()
         };
-        std::fs::write(&path, r#"{ "new_show": { "show": { "others": { "effect": "fade_stop" } } } }"#)
-            .unwrap();
-        let mut s = LocalSettings::load(&path, "a").unwrap();
-        assert_eq!(s.new_show.show.others.effect, jq_show::OthersAction::FadeOut);
-        s.end_warning = 5.0;
-        s.save(&path, "a").unwrap();
-        assert_eq!(effect(&path), "fade_stop");
-
-        s.new_show.show.others.effect = jq_show::OthersAction::Duck;
-        s.save(&path, "a").unwrap();
-        assert_eq!(effect(&path), "duck");
-        s.new_show.show.others.effect = jq_show::OthersAction::FadeOut;
-        s.save(&path, "a").unwrap();
-        assert_eq!(effect(&path), "fade_stop");
-        assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
-    }
-
-    /// So does its scope, the cues on the same bus.
-    #[test]
-    fn the_last_new_shows_scope_keeps_its_stored_name() {
-        use jq_show::OthersScope;
-        let path = tempdir("scope").join("settings.json");
-        let scope = |path: &Path| -> serde_json::Value {
-            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            saved["new_show"]["show"]["others"]["scope"].clone()
-        };
-        let others = r#"{ "effect": "duck", "duck_db": -7.0, "scope": "output" }"#;
+        let others = r#"{ "effect": "fade_stop", "duck_db": -7.0, "fade": 3.0, "scope": "output" }"#;
         std::fs::write(&path, format!(r#"{{ "new_show": {{ "show": {{ "others": {others} }} }} }}"#))
             .unwrap();
         let mut s = LocalSettings::load(&path, "a").unwrap();
-        let read = &s.new_show.show.others;
-        assert_eq!((read.scope, read.duck_db), (OthersScope::Bus, -7.0));
+        let read = &s.new_show.show.exclusive;
+        assert_eq!((read.on, read.fade, read.scope), (true, 3.0, OthersScope::Bus));
         s.end_warning = 5.0;
         s.save(&path, "a").unwrap();
-        assert_eq!(scope(&path), "output");
+        let saved = stored(&path);
+        assert!(saved.get("exclusive").is_none(), "{saved}");
+        assert_eq!(saved["others"]["effect"], "fade_stop");
+        assert_eq!(saved["others"]["scope"], "output");
+        assert_eq!(saved["others"]["duck_db"], -7.0, "what only they use stays");
 
-        s.new_show.show.others.scope = OthersScope::Board;
+        s.new_show.show.exclusive.on = false;
+        s.new_show.show.exclusive.scope = OthersScope::All;
+        s.new_show.show.exclusive.curve = Some(FadeCurve::LINEAR);
         s.save(&path, "a").unwrap();
-        assert_eq!(scope(&path), "board");
-        s.new_show.show.others.scope = OthersScope::Bus;
+        let saved = stored(&path);
+        assert_eq!((&saved["others"]["effect"], &saved["others"]["scope"]), (&"none".into(), &"all".into()));
+        assert!(!LocalSettings::load(&path, "a").unwrap().new_show.show.exclusive.on);
+        s.new_show.show.exclusive.on = true;
         s.save(&path, "a").unwrap();
-        assert_eq!(scope(&path), "output");
+        assert_eq!(stored(&path)["others"]["effect"], "fade_stop");
         assert_eq!(LocalSettings::load(&path, "a").unwrap(), s);
+    }
+
+    /// An installed program's duck reads as off, and stays stored as long as the mode is not changed.
+    #[test]
+    fn a_stored_duck_reads_as_off() {
+        let path = tempdir("duck").join("settings.json");
+        let others =
+            r#"{ "effect": "duck", "fade": 1.0, "curve": { "domain": "decibel", "shape": "s_curve" } }"#;
+        std::fs::write(&path, format!(r#"{{ "new_show": {{ "show": {{ "others": {others} }} }} }}"#))
+            .unwrap();
+        let stored = |path: &Path| -> serde_json::Value {
+            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            saved["new_show"]["show"]["others"].clone()
+        };
+        let mut s = LocalSettings::load(&path, "a").unwrap();
+        let read = &s.new_show.show.exclusive;
+        assert_eq!((read.on, read.fade, &read.curve), (false, 1.0, &None));
+        s.end_warning = 5.0;
+        s.save(&path, "a").unwrap();
+        assert_eq!(stored(&path)["effect"], "duck");
+        s.new_show.show.exclusive.on = true;
+        s.save(&path, "a").unwrap();
+        let saved = stored(&path);
+        assert_eq!(saved["effect"], "fade_stop");
+        assert!(saved.get("curve").is_none(), "{saved}");
     }
 
     #[test]

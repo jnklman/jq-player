@@ -11,7 +11,7 @@ const MAX_FADE: f64 = 600.0;
 
 /// Whether a new show can have these settings.
 pub(crate) fn check_preset(preset: &ShowPreset) -> Result<(), Error> {
-    check_others(&preset.others)?;
+    check_exclusive(&preset.exclusive)?;
     check_limits(preset.level_limits)?;
     check_loudness_target(preset.loudness_target)
 }
@@ -46,10 +46,19 @@ pub(super) fn limits_in_range(show: &mut Show, notices: &mut Vec<Notice>) {
     }
 }
 
-pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
-    if !others.fade.is_finite() || !(0.0..=MAX_FADE).contains(&others.fade) {
+fn check_fade(fade: f64) -> Result<(), Error> {
+    if !fade.is_finite() || !(0.0..=MAX_FADE).contains(&fade) {
         return Err(AppError::OthersFade { max: MAX_FADE }.into());
     }
+    Ok(())
+}
+
+pub(super) fn check_exclusive(exclusive: &Exclusive) -> Result<(), Error> {
+    check_fade(exclusive.fade)
+}
+
+pub(super) fn check_others(others: &OthersEffect) -> Result<(), Error> {
+    check_fade(others.fade)?;
     if !others.duck_db.is_finite() || !(-60.0..=0.0).contains(&others.duck_db) {
         return Err(AppError::OthersDuck.into());
     }

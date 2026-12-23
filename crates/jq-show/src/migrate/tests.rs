@@ -139,8 +139,10 @@ fn nothing_else_changes() {
         new["version"] = version.into();
         without_curves(&mut old);
         without_curves(&mut new);
+        // The show's effect on others is now its exclusive mode (see `the_shows_effect_becomes_its_exclusive_mode`).
+        old.as_object_mut().unwrap().remove("others");
+        new.as_object_mut().unwrap().remove("exclusive");
         // The new file with the old names again, told apart by where they are: every cue's own way back.
-        old_effect(&mut new, &mut renamed);
         old_outputs(&mut new, &mut renamed);
         every_cue(new.as_object_mut().unwrap(), &mut |cue| old_names(cue, &mut renamed));
         assert_eq!(new, old, "format {version}");
@@ -163,6 +165,48 @@ fn nothing_else_changes() {
         "when",
     ];
     assert_eq!(renamed.keys().copied().collect::<Vec<_>>(), all, "the fixtures have every one: {renamed:?}");
+}
+
+/// The show's effect on others of every old format: fading out is exclusive mode on, ducking and nothing are off. Cues
+/// keep theirs.
+#[test]
+fn the_shows_effect_becomes_its_exclusive_mode() {
+    for version in 1..=4 {
+        let exclusive = opened(version).exclusive;
+        assert_eq!((exclusive.on, &exclusive.curve), (false, &None), "duck, format {version}");
+    }
+    for version in 5..=6 {
+        let exclusive = opened(version).exclusive;
+        assert_eq!(
+            (exclusive.on, exclusive.fade, exclusive.scope),
+            (true, 2.5, OthersScope::All),
+            "{version}"
+        );
+    }
+    assert_eq!(opened(5).exclusive.curve, None);
+    // An old curve name.
+    let curve = Some(FadeCurve::new(FadeDomain::Decibel, FadeShape::EaseOut));
+    assert_eq!(opened(6).exclusive.curve, curve);
+
+    let converted = |others: Value| {
+        let mut file = json!({ "others": others });
+        show(&mut file);
+        file
+    };
+    let with_curve =
+        |effect: &str| json!({ "effect": effect, "fade": 1.0, "scope": "output", "curve": "linear" });
+    let linear = json!({ "domain": "amplitude", "shape": "linear" });
+    let on = json!({ "on": true, "fade": 1.0, "scope": "bus", "curve": linear });
+    assert_eq!(converted(with_curve("fade_stop")), json!({ "exclusive": on }));
+    for effect in ["duck", "none"] {
+        let off = json!({ "on": false, "fade": 1.0, "scope": "bus" });
+        assert_eq!(converted(with_curve(effect)), json!({ "exclusive": off }), "{effect}");
+    }
+
+    let cue = json!({ "type": "sound", "others": { "effect": "duck", "duck_db": -6.0, "fade": 1.0 } });
+    let mut file = json!({ "others": { "effect": "duck" }, "cues": [cue] });
+    show(&mut file);
+    assert_eq!(file, json!({ "exclusive": { "on": false }, "cues": [cue] }));
 }
 
 /// Puts the names of the old formats back into a cue of the present one and those in it, counting them by the new name.
@@ -252,7 +296,7 @@ fn outputs_become_busses_at_0_db() {
         let two = old.get("outputs").is_some();
         assert_eq!(two, version <= 4);
         assert_eq!(show.busses, if two { vec![main.clone(), foyer.clone()] } else { vec![main.clone()] });
-        assert_eq!(show.others.scope, if two { OthersScope::Bus } else { OthersScope::All }, "{version}");
+        assert_eq!(show.exclusive.scope, if two { OthersScope::Bus } else { OthersScope::All }, "{version}");
         let old_cues = raw_cues(&mut raw(version));
         let mut to_foyer = 0;
         for cue in show.all() {
@@ -373,14 +417,13 @@ fn names_change_wherever_a_cue_is() {
             { "type": "position", "to": { "kind": "mark", "index": 2 } },
         ],
     });
-    let file = |cue: &Value, effect: &str| {
-        json!({
-            "others": { "effect": effect }, "cues": [cue], "soundboard": [{ "buttons": [{ "cue": cue }] }],
-        })
-    };
-    let mut converted = file(&old, "fade_stop");
+    let file = |cue: &Value| json!({ "cues": [cue], "soundboard": [{ "buttons": [{ "cue": cue }] }] });
+    let mut converted = file(&old);
+    converted["others"] = json!({ "effect": "fade_stop" });
     show(&mut converted);
-    assert_eq!(converted, file(&new, "fade_out"));
+    let mut expected = file(&new);
+    expected["exclusive"] = json!({ "on": true });
+    assert_eq!(converted, expected);
 }
 
 /// A field the old programs did not know was ignored; under a name that means something now it must not come to life.
@@ -461,7 +504,7 @@ fn the_curves_of_format_6_are_kept_but_for_slow_bottom() {
     assert_eq!(volume("to fader top"), of(Fader, SlowTop));
     let others = &cue("others bottom").others;
     assert_eq!(others.as_ref().unwrap().curve, Some(of(Fader, EaseOut)));
-    assert_eq!(show.others.curve, Some(of(Decibel, EaseOut)));
+    assert_eq!(show.exclusive.curve, Some(of(Decibel, EaseOut)));
     let CueKind::Pan(pan) = &cue("pan ease").kind else { panic!() };
     assert_eq!(pan.curve, of(Amplitude, EaseIn));
     // A drawn one from a library, for one fade.

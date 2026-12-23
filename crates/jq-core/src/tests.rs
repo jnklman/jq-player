@@ -1535,7 +1535,7 @@ fn exclusive_mode_fades_earlier_cues_but_layers_its_own_chain() {
         sound("3", "len2000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
-    show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 0.1, ..Default::default() };
+    show.exclusive = Exclusive { on: true, fade: 0.1, ..Default::default() };
     rig.runner.set_show(show);
     rig.act(Action::Go);
     rig.run(50);
@@ -3375,6 +3375,22 @@ fn effect(effect: OthersAction, fade: f64) -> OthersEffect {
 }
 
 #[test]
+fn the_shows_exclusive_mode_acts_only_while_on() {
+    for on in [false, true] {
+        let mut rig = Rig::new(vec![sound("1", "len2000.wav"), sound("2", "len2000.wav")]);
+        let mut show = rig.runner.show().clone();
+        show.exclusive = Exclusive { on, fade: 0.1, ..Default::default() };
+        rig.runner.set_show(show);
+        rig.act(Action::Go);
+        rig.run(50);
+        rig.act(Action::Go);
+        rig.run(200);
+        let playing: &[&str] = if on { &["2"] } else { &["1", "2"] };
+        assert_eq!(sorted(rig.active()), playing, "on: {on}");
+    }
+}
+
+#[test]
 fn a_cue_of_its_own_overrides_the_shows_exclusive_mode() {
     let mut rig = Rig::new(vec![
         sound("1", "len2000.wav"),
@@ -3382,7 +3398,7 @@ fn a_cue_of_its_own_overrides_the_shows_exclusive_mode() {
         sound("3", "len2000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
-    show.others = effect(OthersAction::FadeOut, 0.1);
+    show.exclusive = Exclusive { on: true, fade: 0.1, ..Default::default() };
     rig.runner.set_show(show);
     rig.act(Action::Go);
     rig.run(50);
@@ -4235,7 +4251,7 @@ fn an_exclusive_go_to_target_spares_the_cues_of_the_same_go() {
         sound("4", "len2000.wav"),
     ]);
     let mut show = rig.runner.show().clone();
-    show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 0.1, ..Default::default() };
+    show.exclusive = Exclusive { on: true, fade: 0.1, ..Default::default() };
     show.cues[1].kind = CueKind::GoTo(GoToCue { target: Some(show.cues[3].id), start: true });
     rig.runner.set_show(show);
     rig.act(Action::Go);
@@ -6847,7 +6863,7 @@ fn a_button_plays_beside_the_list_and_restarts() {
 fn a_board_sound_leaves_others_alone_unless_it_says_so() {
     let (mut rig, first, _) = with_board(1);
     let mut show = rig.runner.show().clone();
-    show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 0.0, ..OthersEffect::default() };
+    show.exclusive = Exclusive { on: true, fade: 0.0, ..Default::default() };
     show.cues[0] = sound("1", "len5000.wav");
     rig.runner.set_show(show.clone());
     rig.act(Action::Go);
@@ -6855,7 +6871,7 @@ fn a_board_sound_leaves_others_alone_unless_it_says_so() {
     rig.act(Action::StartCue(first[0]));
     rig.run(50);
     assert_eq!(rig.runner.state(rig.now()).active.len(), 2);
-    show.cue_mut(first[0]).unwrap().others = Some(show.others.clone());
+    show.cue_mut(first[0]).unwrap().others = Some(show.exclusive.effect());
     rig.runner.set_show(show);
     rig.act(Action::StartCue(first[0]));
     rig.run(50);

@@ -23,9 +23,9 @@ use jq_midi::MidiIn;
 use jq_show::paths::{self, FileStamp, FileState, MediaIssue, NameCheck, real_path};
 use jq_show::{
     Bus, ButtonAction, ButtonContent, ButtonId, ButtonLink, Chord, ControlKind, Cue, CueId, CueKind,
-    DeviceTemplateRef, Editor, Follow, FollowWhen, GoToCue, GroupCue, LevelChanges, LevelLimits, MAX_BUSSES,
-    MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect, PageId,
-    ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SILENCE_DB, SceneCue,
+    DeviceTemplateRef, Editor, Exclusive, Follow, FollowWhen, GoToCue, GroupCue, LevelChanges, LevelLimits,
+    MAX_BUSSES, MAX_COUNTDOWN, MidiCue, MidiMessage, NetDevice, Numbering, OscCue, OscMessage, OthersEffect,
+    PageId, ParamValue, PlaylistCue, PositionTo, PresetRef, PreviousKeyword, Repeat, SILENCE_DB, SceneCue,
     SecondTrigger, Show, ShowError, ShowFile, ShowPreset, SoundCue, StartStopAction, Stopwatch, Targets,
     TimingIssue, ValueIssue, WaitCue, check_timing, check_values, new_numbers, number_inside, with_inner,
 };
@@ -241,10 +241,10 @@ pub enum EditOp {
         /// Into this group instead of the main list (groups nest three deep at most).
         group: Option<CueId>,
     },
-    /// What cues do to the others when they start, unless they have a
-    /// setting of their own.
-    SetOthers {
-        others: OthersEffect,
+    /// The show's exclusive mode: whether starting a cue fades out the
+    /// others, unless it has a setting of its own.
+    SetExclusive {
+        exclusive: Exclusive,
     },
     /// How cue numbers read, and so which number a new cue gets. Numbers
     /// already given stay.
@@ -3093,9 +3093,9 @@ impl Session {
                 let cue = titled(CueKind::GoTo(GoToCue::default()), t!("session.title.goto"));
                 self.place(group, index, vec![cue])?;
             }
-            EditOp::SetOthers { others } => {
-                check_others(&others)?;
-                self.editor.change(|s| s.others = others);
+            EditOp::SetExclusive { exclusive } => {
+                check_exclusive(&exclusive)?;
+                self.editor.change(|s| s.exclusive = exclusive);
             }
             EditOp::SetNumbering { numbering } => self.editor.change(|s| s.numbering = numbering),
             EditOp::Normalize { ids } => {
@@ -6891,8 +6891,14 @@ mod tests {
         let show = session.editor.show();
         assert_eq!((show.loudness_target, show.normalize_on_import), (-23.0, true));
 
-        let fade = OthersEffect { duck_db: 5.0, ..OthersEffect::default() };
-        assert!(edit(&mut session, EditOp::SetOthers { others: fade }).is_err(), "ducking lowers");
+        let fade = Exclusive { on: true, fade: -1.0, ..Exclusive::default() };
+        assert!(edit(&mut session, EditOp::SetExclusive { exclusive: fade }).is_err(), "no negative fade");
+        let mut cue = session.editor.show().cues.last().unwrap().clone();
+        cue.others = Some(jq_show::OthersEffect { duck_db: 5.0, ..Default::default() });
+        assert!(edit(&mut session, EditOp::UpdateCue { cue: Box::new(cue) }).is_err(), "ducking lowers");
+        let on = Exclusive { on: true, ..Exclusive::default() };
+        edit(&mut session, EditOp::SetExclusive { exclusive: on.clone() }).unwrap();
+        assert_eq!(session.editor.show().exclusive, on);
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

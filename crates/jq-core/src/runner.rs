@@ -2753,7 +2753,8 @@ impl Runner {
             let late = now.saturating_duration_since(at);
             let left = |d: f64| (d - late.as_secs_f64()).max(0.0);
             let top = self.show.index_of(id).is_some();
-            if let Some(mut effect) = cue.others.clone().or_else(|| top.then(|| self.show.others.clone())) {
+            if let Some(mut effect) = cue.others.clone().or_else(|| top.then(|| self.show.exclusive.effect()))
+            {
                 effect.fade = left(effect.fade);
                 self.affect_others(&Cue { others: Some(effect), ..cue.clone() }, now, go);
             }
@@ -4367,7 +4368,7 @@ impl Runner {
     /// cues act on the others by a setting of their own.
     fn affect_others(&mut self, cue: &Cue, now: Instant, go: u64) {
         let top = self.show.index_of(cue.id).is_some();
-        let Some(effect) = cue.others.clone().or_else(|| top.then(|| self.show.others.clone())) else {
+        let Some(effect) = cue.others.clone().or_else(|| top.then(|| self.show.exclusive.effect())) else {
             return;
         };
         if effect.effect == OthersAction::None || cue.media_files().is_empty() {

@@ -26,7 +26,8 @@ in English and German.
 - **Triggers per cue:** hotkey (optionally re-triggering on release, e.g. "play while held"),
   MIDI trigger, and a second-trigger action while the cue runs (pause, stop, fade out, restart,
   exit loop, next item).
-- **Other running cues** on start: leave alone, fade out (exclusive) or duck; set per show and per cue.
+- **Other running cues** on start: leave alone, fade out (exclusive) or duck, set per cue. The show's **Exclusive
+  mode** makes fading them out the default.
 - **Configurable keys:** up to two keys and a MIDI command per action (transport, playhead,
   selected cues, jumps, level/pan/rate steps); keys also for panels and views.
 - **Running cues** panel with elapsed/remaining time, level, loops and fades; rehearsal jumps

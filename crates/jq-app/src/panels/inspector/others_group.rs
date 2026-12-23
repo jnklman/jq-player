@@ -1,9 +1,9 @@
-//! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's default for
-//! that: the choice for every edited cue, and for one cue with an effect its fade, scope and (ducking) reduction.
+//! What a cue with media does to the other running cues when it starts (exclusive, ducking), or the show's exclusive
+//! mode for that: the choice for every edited cue, and for one cue with an effect its fade, scope and (ducking) reduction.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div};
-use jq_show::{Cue, CueId, OthersAction, OthersEffect, OthersScope};
+use jq_show::{Cue, CueId, Exclusive, OthersAction, OthersEffect, OthersScope};
 
 use super::curves::CurveField;
 use super::edit::{CueEdit, patch};
@@ -29,15 +29,19 @@ pub fn others_choice(cue: &Cue) -> OthersChoice {
     cue.others.as_ref().map_or(OthersChoice::Show, |others| OthersChoice::Own(others.effect))
 }
 
-/// The cue's own effect after choosing `next`: none for the show's default, else its own settings (the show's if it had
-/// none) with the effect chosen.
-pub fn others_after(cue: &Cue, next: OthersChoice, show: &OthersEffect) -> Option<OthersEffect> {
-    match next {
-        OthersChoice::Show => None,
-        OthersChoice::Own(effect) => {
-            Some(OthersEffect { effect, ..cue.others.clone().unwrap_or_else(|| show.clone()) })
+/// The cue's own effect after choosing `next`: none for the show's default, else its own settings with the effect
+/// chosen. A cue that had none starts with the fade and scope of the show's exclusive mode, and with its curve for a
+/// fade out.
+pub fn others_after(cue: &Cue, next: OthersChoice, show: &Exclusive) -> Option<OthersEffect> {
+    let OthersChoice::Own(effect) = next else { return None };
+    let own = cue.others.clone().unwrap_or_else(|| {
+        let mut own = show.effect();
+        if effect != OthersAction::FadeOut {
+            own.curve = None;
         }
-    }
+        own
+    });
+    Some(OthersEffect { effect, ..own })
 }
 
 /// The group. The show's default is for the cues of the main list: inside a group and on the soundboard it does nothing.
@@ -48,16 +52,18 @@ pub fn others_group(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldGroup {
-    let (show_others, top_level, buttons) =
-        store.read(cx).show.as_ref().map_or((OthersEffect::default(), true, false), |show| {
+    let (exclusive, top_level, buttons) =
+        store.read(cx).show.as_ref().map_or((Exclusive::default(), true, false), |show| {
             let all = |is: fn(&ShowModel, CueId) -> bool| edit.cues().iter().all(|cue| is(show, cue.id));
             let top_level = all(|show, id| show.position(id).is_some());
-            (show.view.show.others.clone(), top_level, !top_level && all(ShowModel::is_root))
+            (show.view.show.exclusive.clone(), top_level, !top_level && all(ShowModel::is_root))
         });
     let show_label = if buttons {
         t!("others_group.show_default_board")
     } else if top_level {
-        t!("others_group.show_default", effect = others_label(show_others.effect))
+        let effect =
+            if exclusive.on { t!("others_group.exclusive") } else { others_label(OthersAction::None) };
+        t!("others_group.show_default", effect = effect)
     } else {
         t!("others_group.show_default_group")
     };
@@ -75,7 +81,7 @@ pub fn others_group(
         rows.locked,
         t!("others_group.other_running"),
         move |next, _, cx| {
-            let show = show_others.clone();
+            let show = exclusive.clone();
             setter.set(patch(move |cue| cue.others = others_after(cue, next, &show)), false, cx)
         },
     );
@@ -177,17 +183,21 @@ pub fn others_group(
 
 #[cfg(test)]
 mod tests {
-    use jq_show::{CueKind, SoundCue};
+    use jq_show::{CueKind, FadeCurve, SoundCue};
 
     use super::*;
 
     #[test]
     fn a_choice_of_its_own_starts_from_the_show() {
         let mut cue = Cue::new(CueKind::Sound(SoundCue::new("a.wav")));
-        let show = OthersEffect { duck_db: -6.0, ..OthersEffect::default() };
+        let curve = Some(FadeCurve::LINEAR);
+        let show = Exclusive { on: true, fade: 3.0, scope: OthersScope::Bus, curve: curve.clone() };
         assert_eq!(others_choice(&cue), OthersChoice::Show);
         let own = others_after(&cue, OthersChoice::Own(OthersAction::Duck), &show).unwrap();
-        assert_eq!((own.effect, own.duck_db), (OthersAction::Duck, -6.0));
+        assert_eq!((own.effect, own.fade, own.scope), (OthersAction::Duck, 3.0, OthersScope::Bus));
+        assert_eq!(own.curve, None, "the show's curve is one of fading out");
+        let out = others_after(&cue, OthersChoice::Own(OthersAction::FadeOut), &show).unwrap();
+        assert_eq!((out.fade, out.curve), (3.0, curve));
         cue.others = Some(OthersEffect { duck_db: -20.0, ..own });
         let changed = others_after(&cue, OthersChoice::Own(OthersAction::FadeOut), &show).unwrap();
         assert_eq!(

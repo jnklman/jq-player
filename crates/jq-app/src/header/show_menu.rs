@@ -1,6 +1,6 @@
 //! The popover under the show's name: settings of the open show. Its name (renamed with Enter or the check button) and
-//! folder, the show-mode lock; the setup rows (busses, devices, stopwatches with their counts); what a starting cue
-//! does to the others; how cue numbers read; the level limits; normalization; tidying the media folder. Every change is
+//! folder, the show-mode lock; the setup rows (busses, devices, stopwatches with their counts); exclusive mode (what a
+//! starting cue does to the others); how cue numbers read; the level limits; normalization; tidying the media folder. Every change is
 //! an edit of the show, sent at once; show mode locks all but the lock.
 //!
 //! The setup rows open their dialogs (busses, devices, stopwatches); "clean up media folder" and new level limits that
@@ -100,7 +100,7 @@ impl SettingsOwner for ShowMenu {
 
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
         match change {
-            Change::Others(others) => self.edit(EditOp::SetOthers { others }, cx),
+            Change::Exclusive(exclusive) => self.edit(EditOp::SetExclusive { exclusive }, cx),
             Change::Numbering(numbering) => self.edit(EditOp::SetNumbering { numbering }, cx),
             Change::Limits(limits) => self.set_limits(limits, cx),
             Change::Normalization { target, on_import } => {
@@ -425,17 +425,16 @@ mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
     use jq_backend::channel::Backend;
-    use jq_show::OthersAction;
 
     use crate::model::{ShowModel, View};
 
-    /// Edit mode: the lock and "normalize all" send their edits; the scope only shows with an effect on the others.
+    /// Edit mode: exclusive mode, the lock and "normalize all" send their edits; the scope only shows with it on.
     #[gpui_kit::test]
     fn the_settings_send_their_edits(cx: &mut TestAppContext) {
         crate::theme::init_test(cx);
         let (tx, requests) = std::sync::mpsc::channel();
         let mut view = View { name: "Show".into(), ..View::default() };
-        view.show.others.effect = OthersAction::Duck;
+        view.show.exclusive.on = true;
         let store = cx.new(|_| Store::new(Backend::new(tx), Some(ShowModel::new(view))));
         let window = cx.add_window(|window, cx| ShowMenu::new(store, window, cx));
         // Tall enough for the whole menu.
@@ -445,6 +444,7 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("scope").is_some());
             assert!(window.try_find("numbering").is_some());
+            window.click("exclusive", cx);
             window.click("lock-mode", cx);
             window.click("normalize-all", cx);
         })
@@ -456,8 +456,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(matches!(ops[0], EditOp::LockShowMode { locked: true }), "{:?}", ops[0]);
-        assert!(matches!(ops[1], EditOp::Normalize { .. }), "{:?}", ops[1]);
+        assert!(matches!(&ops[0], EditOp::SetExclusive { exclusive } if !exclusive.on), "{:?}", ops[0]);
+        assert!(matches!(ops[1], EditOp::LockShowMode { locked: true }), "{:?}", ops[1]);
+        assert!(matches!(ops[2], EditOp::Normalize { .. }), "{:?}", ops[2]);
         cx.run_until_parked();
     }
 

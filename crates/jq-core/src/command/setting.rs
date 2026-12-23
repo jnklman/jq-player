@@ -1478,7 +1478,8 @@ fn second_trigger(cue: &mut Cue, to: Option<&Given>) -> Option<Given> {
 
 /// What the cue does to the others, read or set; as long as nothing differs from the show's it goes on following them.
 fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Option<Given> {
-    let mut others = cue.others.clone().unwrap_or_else(|| show.others.clone());
+    let shows = show.exclusive.effect();
+    let mut others = cue.others.clone().unwrap_or_else(|| shows.clone());
     let given = match (field, to) {
         (Field::Others, Some(Given::Word("default"))) => {
             cue.others = None;
@@ -1487,6 +1488,10 @@ fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Optio
         (Field::Others, None) if cue.others.is_none() => return Some(Given::Word("default")),
         (Field::Others, to) => {
             let given = choice(&mut others.effect, OTHERS, to)?;
+            // The show's curve is one of fading out; another effect keeps its own.
+            if cue.others.is_none() && others.effect != OthersAction::FadeOut {
+                others.curve = None;
+            }
             // Said by name it is the cue's own, also where the show's is the same.
             cue.others = Some(others);
             return Some(given);
@@ -1504,7 +1509,7 @@ fn others(cue: &mut Cue, field: Field, show: &Show, to: Option<&Given>) -> Optio
         (Field::OthersReduction, to) => ranged(&mut others.duck_db, field, to),
         (_, to) => choice(&mut others.scope, SCOPES, to),
     }?;
-    if cue.others.is_some() || others != show.others {
+    if cue.others.is_some() || others != shows {
         cue.others = Some(others);
     }
     Some(given)

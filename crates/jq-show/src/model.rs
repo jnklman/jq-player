@@ -83,10 +83,10 @@ pub struct Show {
     /// At most [`MAX_BUSSES`](crate::MAX_BUSSES).
     #[serde(default = "default_busses", skip_serializing_if = "omit_default_busses")]
     pub busses: Vec<Bus>,
-    /// What a cue with media does to the cues already running when it
+    /// Whether a cue with media fades out the cues already running when it
     /// starts, unless it has a setting of its own ([`Cue::others`]).
     #[serde(default, skip_serializing_if = "omit_in_file")]
-    pub others: OthersEffect,
+    pub exclusive: Exclusive,
     /// Keeps the show in show mode until unlocked (against slipping into
     /// edit mode during a performance).
     #[serde(default, skip_serializing_if = "omit_in_file")]
@@ -349,7 +349,7 @@ impl Default for Show {
             name: String::new(),
             media_root: default_media_root(),
             busses: default_busses(),
-            others: OthersEffect::default(),
+            exclusive: Exclusive::default(),
             show_mode_locked: false,
             level_limits: LevelLimits::default(),
             loudness_target: default_loudness_target(),
@@ -368,7 +368,7 @@ impl Default for Show {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShowPreset {
-    pub others: OthersEffect,
+    pub exclusive: Exclusive,
     pub numbering: Numbering,
     pub level_limits: LevelLimits,
     pub loudness_target: f64,
@@ -385,7 +385,7 @@ impl ShowPreset {
     /// The settings `show` has.
     pub fn of(show: &Show) -> Self {
         Self {
-            others: show.others.clone(),
+            exclusive: show.exclusive.clone(),
             numbering: show.numbering,
             level_limits: show.level_limits,
             loudness_target: show.loudness_target,
@@ -395,7 +395,7 @@ impl ShowPreset {
 
     /// Gives a new `show` these settings (cues in it are left as they are).
     pub fn apply(self, show: &mut Show) {
-        show.others = self.others;
+        show.exclusive = self.exclusive;
         show.numbering = self.numbering;
         show.level_limits = self.level_limits;
         show.loudness_target = self.loudness_target;
@@ -839,7 +839,7 @@ pub struct Cue {
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub keep_loaded: bool,
     /// Effect on the other running cues when this one starts; `None` = the
-    /// show's [`Show::others`].
+    /// show's [`Show::exclusive`].
     #[serde(default, skip_serializing_if = "omit_in_file")]
     pub others: Option<OthersEffect>,
     /// Cues with the same link share everything [`Cue::copy_shared`] copies.
@@ -1178,6 +1178,45 @@ impl OthersEffect {
 impl Default for OthersEffect {
     fn default() -> Self {
         Self { effect: OthersAction::None, duck_db: -10.0, fade: 2.0, scope: OthersScope::All, curve: None }
+    }
+}
+
+/// The show's exclusive mode: while on, a starting cue without a setting of its own fades out and stops the cues
+/// already running.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Exclusive {
+    pub on: bool,
+    /// Seconds of the fade out.
+    pub fade: f64,
+    pub scope: OthersScope,
+    /// The curve of the fade out; `None`: [`FadeCurve::FADE_OUT`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve: Option<FadeCurve>,
+}
+
+impl Exclusive {
+    /// The curve it fades the others out along.
+    pub fn curve(&self) -> FadeCurve {
+        self.curve.clone().unwrap_or(FadeCurve::FADE_OUT)
+    }
+
+    /// The same as a cue's effect on the others: what a cue without one of its own does, and where one of its own
+    /// starts from.
+    pub fn effect(&self) -> OthersEffect {
+        OthersEffect {
+            effect: if self.on { OthersAction::FadeOut } else { OthersAction::None },
+            fade: self.fade,
+            scope: self.scope,
+            curve: self.curve.clone(),
+            ..OthersEffect::default()
+        }
+    }
+}
+
+impl Default for Exclusive {
+    fn default() -> Self {
+        Self { on: false, fade: 2.0, scope: OthersScope::All, curve: None }
     }
 }
 

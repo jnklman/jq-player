@@ -26,6 +26,9 @@ different in the app, not how the code changed). The Release workflow turns
   fader and a meter of what it plays, and there is an overall fader for the whole matrix. They are added to the
   levels in the matrix. Crosspoints and faders are heard as you change them; "Apply" keeps them, closing without it takes
   them back.
+- Ducking is now set on each cue only. The show has "Exclusive mode" (show menu) in place of its choice of what other
+  running cues do when a cue starts: a show that faded them out has it on, one whose default was ducking opens with it
+  off.
 - "All running cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the
   place of the same choices by output. They reach every cue that shares any bus.
 - In the command line `output` is now `bus` (`cue 1 set bus "Main"`, `targets bus "Main"`, `others-scope bus`), and

@@ -615,7 +615,8 @@ mod tests {
             ],
             ..SoundCue::new("x.wav")
         })));
-        show.others = OthersEffect { effect: OthersAction::FadeOut, fade: 2.5, ..Default::default() };
+        show.exclusive =
+            Exclusive { on: true, fade: 2.5, scope: OthersScope::Bus, curve: Some(FadeCurve::DECIBEL) };
         show.show_mode_locked = true;
         show.level_limits = LevelLimits { max_db: 0.0, min_db: -50.0 };
         show.loudness_target = -16.0;
@@ -839,7 +840,7 @@ mod tests {
         show.media_root = String::new();
         show.busses.clear();
         show.loudness_target = -23.0;
-        show.others.duck_db = 0.0;
+        show.exclusive.fade = 0.0;
         show.cues[0].follow.when = FollowWhen::Start;
         let CueKind::Sound(cue) = &mut show.cues[0].kind else { unreachable!() };
         cue.busses[0].level_db = -4.0;
@@ -1172,6 +1173,7 @@ busses: bus id level_db name
 buttons: action column cue id link row
 curve: domain points preset shape
 devices: host id name port template
+exclusive: curve fade on scope
 exit: level mode stop
 exit_loop: level mode stop targets
 fade_in_curve: domain points preset shape
@@ -1201,7 +1203,7 @@ reset: duration targets
 scene: color disarmed flag follow hotkey id keep_loaded midi_trigger notes number others pre_wait preset release_trigger repeat script_ref second_trigger title type
 second_trigger: action exit
 sends: bus level_db
-show: busses cues devices format id level_limits loudness_target media_root name normalize_on_import numbering others show_mode_locked soundboard stopwatches version
+show: busses cues devices exclusive format id level_limits loudness_target media_root name normalize_on_import numbering show_mode_locked soundboard stopwatches version
 sound: busses end end_fade fade_in fade_in_curve fade_out fade_out_curve file loop loop_gap marks normalize_db pan parts start vamps volume_db
 soundboard: buttons color columns hotkey id midi_trigger name rows
 start_stop: action fade_in from start_fade targets

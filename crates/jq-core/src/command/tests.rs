@@ -1648,7 +1648,7 @@ fn properties_are_set_and_read_back() {
         ("sound", "set keep-loaded on", F::KeepLoaded, word("on")),
         ("sound", "set others duck", F::Others, word("duck")),
         ("sound", "set others-reduction -6 dB", F::OthersReduction, number(-6.0)),
-        ("sound", "set others-fade by 0.5", F::OthersFade, number(show.others.fade + 0.5)),
+        ("sound", "set others-fade by 0.5", F::OthersFade, number(show.exclusive.fade + 0.5)),
         ("sound", "set others-scope board", F::OthersScope, word("board")),
         ("sound", "set others default", F::Others, word("default")),
         ("sound", "set bus 'foyer'", F::Bus, Given::Sends(vec![send("o2", "Foyer", 0.0)])),

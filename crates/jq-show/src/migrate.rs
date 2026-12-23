@@ -21,6 +21,8 @@
 //! - A sound cue's `loop_gap` was `loop_delay`.
 //! - Where a position cue goes had its kind under `to`, inside a field `to`; now it is `kind`.
 //! - The volume action and the effect on others `fade_out` were `fade_stop`.
+//! - The show had an effect on others as a cue has, `others`, with `duck` among them. Now it has `exclusive`, on where
+//!   that was `fade_out`, with its fade, scope and curve, else off; a duck's reduction and curve go. A cue's stays.
 //! - A stopwatch cue's `stopwatch` was `watch`.
 //! - The show's `busses` were `outputs`, without a level. A sound or playlist cue had one `output`, the id of one of
 //!   them, where it has a list of `busses` now, each with a level: that is one, at 0 dB. The targets `{ bus }` were
@@ -32,6 +34,7 @@ use serde_json::{Map, Value, json};
 pub(crate) fn show(show: &mut Value) {
     let Some(fields) = show.as_object_mut() else { return };
     others(fields, &as_it_is);
+    exclusive(fields);
     busses(fields);
     every_cue(fields, &mut |found| cue(found, &as_it_is));
 }
@@ -87,6 +90,24 @@ fn others(fields: &mut Map<String, Value>, filled: &dyn Fn(&str) -> String) {
     {
         *scope = "bus".into();
     }
+}
+
+/// The show's effect on the other cues, now its exclusive mode. One without an effect was off, as a show without
+/// `exclusive` is.
+fn exclusive(show: &mut Map<String, Value>) {
+    let on = match show.get("others").and_then(|others| others.get("effect")).and_then(Value::as_str) {
+        Some("fade_out") => true,
+        Some("none" | "duck") => false,
+        _ => return,
+    };
+    let Some(Value::Object(mut others)) = show.remove("others") else { return };
+    others.remove("effect");
+    others.remove("duck_db");
+    if !on {
+        others.remove("curve");
+    }
+    others.insert("on".into(), on.into());
+    show.insert("exclusive".into(), others.into());
 }
 
 /// The show's outputs, now its busses.
