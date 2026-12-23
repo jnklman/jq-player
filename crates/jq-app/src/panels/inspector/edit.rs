@@ -127,11 +127,6 @@ impl CueEdit {
         self.locked
     }
 
-    /// Whether a slider is being dragged and has changed something so far.
-    pub fn dragging(&self) -> bool {
-        !self.dragged.is_empty()
-    }
-
     /// Show mode begins (`true`) or ends. It ends a drag, whose slider no longer tells: the draft is the show's cue
     /// again.
     pub fn lock(&mut self, locked: bool) {

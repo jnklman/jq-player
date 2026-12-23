@@ -194,7 +194,6 @@ impl<'a> FadeLevels<'a> {
             name: if by_step { t!("fade_levels.cue_step").into() } else { label.clone() },
             level: level.unwrap_or(Shared::Mixed),
             scale: if by_step { Scale::Step } else { Scale::Fader(self.limits) },
-            needed: true,
         };
         let write = move |level| set_cue_level(by_step, level);
         let level = control.draw(write, self.edit, self.rows, window, cx);

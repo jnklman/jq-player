@@ -159,10 +159,11 @@ fn type_level(rig: &Rig, at: usize, text: &str, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn one_bus_is_a_select_and_more_are_added_changed_and_removed(cx: &mut TestAppContext) {
+fn one_bus_has_a_level_and_more_are_added_changed_and_removed(cx: &mut TestAppContext) {
     let rig = rig(vec![on("1", &[send("main", 0.0)])], &["main", "side", "foyer"], cx);
     assert_eq!(shown(&rig, cx), [t!("sends.bus", bus = "MAIN")]);
-    for id in ["slider", "send-remove", "send-some"] {
+    assert!(has(&rig, 0, "slider", cx) && has(&rig, 0, "send-level-shown", cx), "also at 0 dB");
+    for id in ["send-remove", "send-some"] {
         assert!(!has(&rig, 0, id, cx), "{id}");
     }
     assert!(in_window(&rig, cx, |window, _| window.try_find("open-busses").is_none()));
@@ -183,12 +184,12 @@ fn one_bus_is_a_select_and_more_are_added_changed_and_removed(cx: &mut TestAppCo
     remove(&rig, 0, cx);
     assert_eq!(taken(&rig, cx), [[[send("side", 0.0)]]]);
     assert!(!has(&rig, 0, "send-remove", cx), "the last one stays");
-    assert!(!has(&rig, 0, "slider", cx));
+    assert!(has(&rig, 0, "slider", cx));
 }
 
-/// The only bus shows its level while that is not 0 dB, and keeps it on another bus.
+/// The only bus keeps its level when it is changed for another one.
 #[gpui_kit::test]
-fn another_level_of_the_only_bus_is_shown(cx: &mut TestAppContext) {
+fn the_only_bus_keeps_its_level_on_another(cx: &mut TestAppContext) {
     let rig = rig(vec![on("1", &[send("main", -6.0)])], &["main", "side"], cx);
     let shown = |rig: &Rig, cx: &mut TestAppContext| {
         in_window(rig, cx, |window, _| {
@@ -240,7 +241,7 @@ fn an_unknown_bus_is_named_by_its_id(cx: &mut TestAppContext) {
     assert_eq!(taken(&rig, cx), [[[send("main", 0.0)]]]);
 }
 
-/// A drag is heard as it goes, also across 0 dB, where the only bus's level would not show; it is one edit.
+/// A drag is heard as it goes, also across 0 dB; it is one edit.
 #[gpui_kit::test]
 fn a_dragged_level_is_heard_and_one_edit(cx: &mut TestAppContext) {
     let list = serde_json::json!({ "type": "playlist", "items": [{ "file": "a.wav" }],
@@ -297,8 +298,8 @@ fn a_dragged_level_is_heard_and_one_edit(cx: &mut TestAppContext) {
     assert_eq!(taken(&rig, cx), [[[send("main", BusSend::MAX_DB)]]]);
 }
 
-/// Typed levels stay within the range; one typed as its bus goes is not lost to another, and the field stays at 0 dB
-/// while it has the focus.
+/// Typed levels stay within the range; one typed as its bus goes is not lost to another, and the field stays at
+/// 0 dB.
 #[gpui_kit::test]
 fn a_level_is_typed_and_stepped(cx: &mut TestAppContext) {
     let rig = rig(vec![on("1", &[send("main", 0.0), send("side", 0.0)])], &["main", "side"], cx);
@@ -331,7 +332,7 @@ fn a_level_is_typed_and_stepped(cx: &mut TestAppContext) {
     in_window(&rig, cx, |window, cx| window.press("down", cx));
     taken(&rig, cx);
     in_window(&rig, cx, |window, cx| window.blur(cx));
-    assert!(!has(&rig, 0, "number-field", cx), "0 dB, and left");
+    assert!(has(&rig, 0, "number-field", cx), "also once left at 0 dB");
 }
 
 /// Cues on one bus each: one line, whatever the busses; a choice puts all on one bus, each at its level.
@@ -424,11 +425,11 @@ fn show_mode_locks_the_busses(cx: &mut TestAppContext) {
     assert!(rig.sent(cx).is_empty());
 }
 
-/// In a narrow inspector the level goes under the select; the button to remove stays beside them, inside.
+/// However wide the inspector is, the level is under the select, and the button to remove level with the select.
 #[gpui_kit::test]
-fn the_level_wraps_where_there_is_no_room(cx: &mut TestAppContext) {
+fn the_level_is_below_the_bus_and_its_remove_button(cx: &mut TestAppContext) {
     let rig = rig(vec![on("1", &[send("main", 0.0), send("side", 0.0)])], &["main", "side"], cx);
-    for (width, beside) in [(700.0, true), (260.0, false)] {
+    for width in [700.0, 260.0] {
         cx.simulate_window_resize(rig.window.into(), size(px(width), px(900.0)));
         frame(rig.window, cx);
         in_window(&rig, cx, |window, _| {
@@ -436,9 +437,11 @@ fn the_level_wraps_where_there_is_no_room(cx: &mut TestAppContext) {
             let line = window.within(line(0));
             let (bus, slider) = (line.find("select-bus").bounds(), line.find("slider").bounds());
             let remove = line.find("send-remove").bounds();
-            assert_eq!(slider.top() < bus.bottom(), beside, "{width}: {bus:?} {slider:?}");
+            assert!(slider.top() >= bus.bottom(), "{width}: {bus:?} {slider:?}");
+            let off = (remove.center().y - bus.center().y).abs();
+            assert!(off <= px(1.0), "{width}: {bus:?} {remove:?}");
             assert!(slider.size.width > px(40.0), "{width}: {slider:?}");
-            assert!(remove.left() >= slider.right() && remove.right() <= row.right() + px(0.5), "{remove:?}");
+            assert!(remove.left() >= bus.right() && remove.right() <= row.right() + px(0.5), "{remove:?}");
         });
     }
 }

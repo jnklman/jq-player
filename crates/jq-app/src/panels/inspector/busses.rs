@@ -1,8 +1,7 @@
 //! The busses sound and playlist cues go to, each with a level of its own (a send) that is added to the cue's.
 //!
-//! A cue on one bus at 0 dB is a select and "+ Send"; its level shows once it differs from 0 dB, so nothing makes a cue
-//! quieter unseen. From the second bus on each is a line of select, level and remove button, in the cue's order, which
-//! says nothing. A select offers the busses not in use yet and keeps the level; "+ Send" adds the show's first bus the
+//! Each bus is a line of select and level, from the second bus on also a remove button, in the cue's order, which says
+//! nothing. A select offers the busses not in use yet and keeps the level; "+ Send" adds the show's first bus the
 //! cue does not go to, at 0 dB. A bus the show does not have goes by its id, with a warning. With no bus left, a link in
 //! the title leads on to the show's busses.
 //!
@@ -275,7 +274,7 @@ impl<'a> SendLines<'a> {
         self.lines.len()
     }
 
-    /// The lines. `several`: there is another one beside a line, so it shows its level at 0 dB too and can be removed.
+    /// The lines. `several`: there is another one beside a line, so it can be removed.
     /// `note` gives what is said under the line of a bus (its id).
     pub(super) fn draw(
         &self,
@@ -286,7 +285,7 @@ impl<'a> SendLines<'a> {
     ) -> Vec<AnyElement> {
         let mut drawn = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
-            let level = self.level(line, several, window, cx);
+            let level = self.level(line, window, cx);
             let remove = line.bus.as_deref().filter(|_| several).map(|bus| self.remove_button(line, bus));
             let under = [some_cues(line.cues, self.all.len()), line.bus.as_deref().and_then(&note)];
             let label = bus_label(line, self.busses);
@@ -336,8 +335,8 @@ impl<'a> SendLines<'a> {
         )
     }
 
-    /// The level of a line, or its step. Not shown for the only bus of a sound at 0 dB.
-    fn level(&self, line: &Line, several: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    /// The level of a line, or its step.
+    fn level(&self, line: &Line, window: &mut Window, cx: &mut App) -> AnyElement {
         let by_step = self.sends == Sends::Faded { by_step: true };
         let name = match &line.bus {
             Some(bus) if by_step => t!("fade_levels.send_step", bus = bus_name(self.busses, bus)),
@@ -350,7 +349,6 @@ impl<'a> SendLines<'a> {
             name: name.into(),
             level: line.level.clone(),
             scale: if by_step { Scale::Step } else { Scale::Fader(TRAVEL) },
-            needed: several || self.sends != Sends::Own || line.level != Shared::Same(0.0),
         };
         // Changes by the bus's id, whatever the line shows by then.
         let (sends, bus) = (self.sends, line.bus.as_deref().map(Rc::from));
@@ -378,26 +376,16 @@ impl<'a> SendLines<'a> {
     }
 }
 
-/// A line: `head`, then its level, which goes under the head where there is no room beside it, and the button that
-/// removes it; `under` below them.
+/// A line: `head` with the button that removes it beside it, its level below them and `under` below that.
 pub(super) fn line_of(
     id: impl Into<ElementId>,
     label: SharedString,
     head: impl IntoElement,
-    level: Option<AnyElement>,
+    level: AnyElement,
     remove: Option<AnyElement>,
     under: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
-    let fields = div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap_x(space(2.0))
-        .gap_y(space(1.0))
-        .child(div().flex_1().min_w(space(28.0)).child(head))
-        .children(level);
+    let head = div().flex_1().min_w_0().child(head);
     div()
         .id(id)
         .role(Role::Group)
@@ -405,7 +393,8 @@ pub(super) fn line_of(
         .flex()
         .flex_col()
         .gap(space(1.0))
-        .child(div().flex().items_center().gap(space(1.5)).child(fields).children(remove))
+        .child(div().flex().items_center().gap(space(1.5)).child(head).children(remove))
+        .child(div().flex().child(level))
         .children(under)
         .test_support()
         .into_any_element()
@@ -454,9 +443,6 @@ pub(super) struct LevelControl {
     pub name: SharedString,
     pub level: Shared<f64>,
     pub scale: Scale,
-    /// Without it, it is only shown while the level is just being set: at 0 dB on its way, a slider or field that
-    /// went would take the drag or the keys with it.
-    pub needed: bool,
 }
 
 impl LevelControl {
@@ -467,8 +453,8 @@ impl LevelControl {
         rows: &Rows,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<AnyElement> {
-        let Self { key, name, level, scale, needed } = self;
+    ) -> AnyElement {
+        let Self { key, name, level, scale } = self;
         let mixed = level.is_mixed();
         let (min, max) = match scale {
             Scale::Fader(limits) => (SILENCE_DB, limits.max_db),
@@ -490,8 +476,7 @@ impl LevelControl {
                 field.configure(spec, Some("dB".into()), placeholder, window, cx);
                 field.show(level.shown(), rows.locked, window, cx);
             });
-            let shown = needed || field.read(cx).has_focus(window, cx);
-            return shown.then(|| div().w(space(28.0)).child(field).into_any_element());
+            return div().w(space(28.0)).child(field).into_any_element();
         };
         let slider = level_slider(&key, "send-level", name, limits, window, cx);
         let on_travel = move |db: f64| if db <= limits.min_db { SILENCE_DB } else { round_fader_db(db) };
@@ -502,9 +487,6 @@ impl LevelControl {
             slider.show(level.clamp(limits.min_db, limits.max_db), level, rows.locked, window, cx);
         });
         let field = slider.read(cx);
-        if !needed && !edit.dragging() && !field.has_focus(window, cx) {
-            return None;
-        }
         let shown = SharedString::from(db(Some(level)));
         let number = (!field.is_typing()).then(|| {
             div()
@@ -522,8 +504,8 @@ impl LevelControl {
                 .test_support()
         });
         let slider = div().flex_1().min_w_0().child(slider);
-        let field = div().flex().flex_1().min_w(space(44.0)).items_center().gap(space(2.0));
-        Some(field.children(number).child(slider).into_any_element())
+        let field = div().flex().flex_1().min_w_0().items_center().gap(space(2.0));
+        field.children(number).child(slider).into_any_element()
     }
 }
 

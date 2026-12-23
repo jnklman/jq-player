@@ -294,11 +294,6 @@ impl SliderField {
         self.typing
     }
 
-    /// Whether the slider or the number field has the focus.
-    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window) || self.number.read(cx).has_focus(window, cx)
-    }
-
     /// Swaps slider and number field, also while disabled (to read the exact value); an enabled number field comes
     /// with its text selected.
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
