@@ -103,30 +103,91 @@ fn progress(frames: u32) -> Ramp {
     share
 }
 
-/// A voice's sends as they move to new ones, all together.
-pub(crate) struct SendRamp {
-    from: Sends,
-    to: Sends,
-    share: Ramp,
-    /// Slots with a gain in `from` or `to`.
-    slots: u64,
+/// The way from a voice to one bus.
+#[derive(Clone, Copy)]
+struct SendRamp {
+    gain: Ramp,
+    /// The gain stands still (a paused volume cue) until it is let go or moved anew.
+    held: bool,
 }
 
 impl SendRamp {
-    pub(crate) fn new(sends: Sends) -> Self {
-        Self { from: sends, to: sends, share: Ramp::constant(1.0), slots: sends.slots() }
+    /// The gain stays as it is for now.
+    fn is_still(&self) -> bool {
+        self.held || self.gain.is_done()
     }
 
-    /// Moves to `to` over `frames`, from where the sends are now.
-    pub(crate) fn start(&mut self, to: Sends, frames: u32) {
-        let share = self.share.value();
-        for (from, to) in self.from.gains.iter_mut().zip(&self.to.gains) {
-            *from = between(*from, *to, share);
+    fn start(&mut self, gain: f32, frames: u32, curve: Curve) {
+        self.gain.start(sane_gain(gain), frames, curve);
+        self.held = false;
+    }
+}
+
+/// A voice's sends, each moving by itself, and the maximum they share.
+///
+/// They lie in the voice, by slot (about 5 KB); only those in `slots` are looked at while it plays.
+pub(crate) struct SendRamps {
+    sends: [SendRamp; MAX_BUSSES],
+    max: Ramp,
+    /// A bit for each slot that has a gain or is on its way to or from one, also while that is held.
+    slots: u64,
+}
+
+impl SendRamps {
+    pub(crate) fn new(sends: Sends) -> Self {
+        Self {
+            sends: sends.gains.map(|gain| SendRamp { gain: Ramp::constant(gain), held: false }),
+            max: Ramp::constant(sends.max),
+            slots: sends.slots(),
         }
-        self.from.max = between(self.from.max, self.to.max, share);
-        self.to = to;
-        self.share = progress(frames);
-        self.slots = self.from.slots() | to.slots();
+    }
+
+    /// The gain for the bus in `slot` as it is now.
+    pub(crate) fn gain(&self, slot: usize) -> f32 {
+        self.sends.get(slot).map_or(0.0, |send| send.gain.value())
+    }
+
+    /// Moves to `to` over `frames`, from where the sends are now. One that is there or on its way there already is left
+    /// alone, also held.
+    pub(crate) fn set(&mut self, to: Sends, frames: u32) {
+        for (slot, &gain) in to.gains.iter().enumerate() {
+            if self.sends[slot].gain.target() != gain {
+                self.move_to(slot, gain, frames, Curve::LINEAR);
+            }
+        }
+        if self.max.target() != to.max {
+            self.max.start(to.max, frames, Curve::LINEAR);
+        }
+    }
+
+    /// Moves the send in `slot` alone, also one that is held.
+    pub(crate) fn move_to(&mut self, slot: usize, gain: f32, frames: u32, curve: Curve) {
+        if let Some(send) = self.sends.get_mut(slot) {
+            send.start(gain, frames, curve);
+            self.track(slot);
+        }
+    }
+
+    /// Holds the send in `slot` where it is, or lets its move go on.
+    pub(crate) fn hold(&mut self, slot: usize, held: bool) {
+        if let Some(send) = self.sends.get_mut(slot) {
+            send.held = held;
+        }
+    }
+
+    /// Ends the move of the send in `slot` where it is; false if there is no such slot.
+    pub(crate) fn freeze(&mut self, slot: usize) -> bool {
+        let Some(send) = self.sends.get_mut(slot) else { return false };
+        *send = SendRamp { gain: Ramp::constant(send.gain.value()), held: false };
+        self.track(slot);
+        true
+    }
+
+    /// Notes whether `slot` (below [`MAX_BUSSES`]) is in use: not once it is silent for good.
+    fn track(&mut self, slot: usize) {
+        let gain = &self.sends[slot].gain;
+        let used = !gain.is_done() || gain.target() > 0.0;
+        self.slots = self.slots & !(1 << slot) | u64::from(used) << slot;
     }
 
     /// Adds the voice's `frames` to its busses and steps the sends ahead by as many. `levels` is the voice's level at
@@ -142,36 +203,35 @@ impl SendRamp {
             *frame = frame.map(sane_sample);
         }
         let loudest = levels.iter().copied().fold(0.0, f32::max);
-        let steady = self.share.is_done();
         let mut left = self.slots;
         while left != 0 {
             let slot = left.trailing_zeros() as usize;
             left &= left - 1;
             let Some(strip) = strips.get_mut(slot) else { continue };
             let bus = strip.open().iter_mut().zip(frames.iter());
-            let (from, to) = (self.from.gains[slot], self.to.gains[slot]);
-            if steady && loudest * to <= self.to.max {
+            let send = self.sends[slot];
+            let (still, gain) = (send.is_still(), send.gain.value());
+            if still && self.max.is_done() && loudest * gain <= self.max.value() {
                 for (sum, frame) in bus {
-                    sum[0] += frame[0] * to;
-                    sum[1] += frame[1] * to;
+                    sum[0] += frame[0] * gain;
+                    sum[1] += frame[1] * gain;
                 }
                 continue;
             }
-            let mut share = self.share;
+            let (mut moving, mut max) = (send.gain, self.max);
             for ((sum, frame), &level) in bus.zip(levels) {
-                let share = share.tick();
-                let (gain, max) = (between(from, to, share), between(self.from.max, self.to.max, share));
+                let gain = if still { gain } else { moving.tick() };
+                let max = max.tick();
                 let gain = if level * gain > max { max / level } else { gain };
                 sum[0] += frame[0] * gain;
                 sum[1] += frame[1] * gain;
             }
-        }
-        if !steady {
-            self.share.skip(frames.len() as u64);
-            if self.share.is_done() {
-                self.slots = self.to.slots();
+            if !still {
+                self.sends[slot].gain.skip(frames.len() as u64);
+                self.track(slot);
             }
         }
+        self.max.skip(frames.len() as u64);
     }
 }
 

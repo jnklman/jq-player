@@ -3601,6 +3601,241 @@ fn changed_sends_move_smoothly_from_where_they_are() {
     assert_eq!(out[11 * 4 + 2], 0.5);
 }
 
+/// The next `frames` of the first `N` busses, each on a pair of its own (see [`pairs`]).
+fn heard<const N: usize>(mixer: &mut Mixer, frames: usize) -> Vec<[f32; N]> {
+    let mut out = vec![0.0; frames * mixer.channels()];
+    mixer.process(&mut out);
+    out.chunks(mixer.channels()).map(|f| std::array::from_fn(|bus| f[bus * 2])).collect()
+}
+
+/// Each frame of `got` is close to what `want` gives for it.
+#[track_caller]
+fn assert_heard<const N: usize>(got: &[[f32; N]], want: impl Fn(f32) -> [f32; N]) {
+    for (i, got) in got.iter().enumerate() {
+        let want = want(i as f32);
+        assert!(got.iter().zip(want).all(|(&g, w)| close(g, w)), "{i}: {got:?}, not {want:?}");
+    }
+}
+
+/// Slot and gain of the sends frozen, among the pending events.
+fn frozen_sends(ctl: &mut Controller) -> Vec<(usize, f32)> {
+    ctl.poll_events()
+        .filter_map(|e| match e {
+            Event::Frozen { ramp: Held::Send(slot), send, .. } => Some((slot, send)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_send_moves_along_its_curve() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0).with(1, 0.5))).unwrap();
+    // In dB down to the floor, then silence; over blocks of any length.
+    ctl.send_to(id, 0, 0.0, Duration::from_millis(400), Curve::decibel(-60.0, Shape::Linear)).unwrap();
+    let down = [heard::<2>(&mut mix, 100), heard(&mut mix, 310)].concat();
+    assert_heard(&down, |i| [if i < 400.0 { 0.5 * 10f32.powf(-3.0 * i / 400.0) } else { 0.0 }, 0.25]);
+    assert_eq!(down[400][0], 0.0, "silence exactly at the end");
+    // Up again with a gentle start and end.
+    ctl.send_to(id, 0, 2.0, Duration::from_millis(40), Curve::S).unwrap();
+    let up = heard::<2>(&mut mix, 50);
+    assert_heard(&up, |i| {
+        let t = (i / 40.0).min(1.0);
+        [t * t * (3.0 - 2.0 * t), 0.25]
+    });
+    assert_eq!(up[40], [1.0, 0.25], "exactly there");
+}
+
+#[test]
+fn two_sends_move_over_times_of_their_own() {
+    let (mut ctl, mut mix) = setup(6);
+    ctl.set_matrix(pairs(3));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0).with(2, 0.5))).unwrap();
+    ctl.send_to(id, 0, 0.0, Duration::from_millis(10), Curve::LINEAR).unwrap();
+    let first = heard::<3>(&mut mix, 5);
+    assert_heard(&first, |i| [0.5 - 0.05 * i, 0.0, 0.25]);
+    // To a bus it did not go to, begun later and longer.
+    ctl.send_to(id, 1, 1.0, Duration::from_millis(20), Curve::LINEAR).unwrap();
+    let both = heard::<3>(&mut mix, 30);
+    assert_heard(&both, |i| [(0.25 - 0.05 * i).max(0.0), (0.025 * i).min(0.5), 0.25]);
+}
+
+#[test]
+fn a_new_move_of_a_send_goes_on_from_where_it_is() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+    ctl.send_to(id, 0, 0.0, Duration::from_millis(20), Curve::LINEAR).unwrap();
+    left(&mut mix, 10);
+    ctl.send_to(id, 0, 1.5, Duration::from_millis(10), Curve::LINEAR).unwrap();
+    let up = left(&mut mix, 15);
+    assert!(all_close(&up, |i| 0.25 + 0.05 * i.min(10) as f32), "{up:?}");
+    // A changed send does as well, in its own short time.
+    ctl.send_to(id, 0, 0.5, Duration::from_millis(20), Curve::LINEAR).unwrap();
+    left(&mut mix, 10);
+    ctl.set_sends(id, Sends::to(0, 0.0)).unwrap();
+    let down = left(&mut mix, 25);
+    assert!(all_close(&down, |i| 0.5 - 0.025 * i.min(20) as f32), "{down:?}");
+}
+
+#[test]
+fn a_held_send_stands_still_until_it_is_let_go_or_moved() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0).with(1, 1.0))).unwrap();
+    for slot in [0, 1] {
+        ctl.send_to(id, slot, 0.0, Duration::from_millis(20), Curve::LINEAR).unwrap();
+    }
+    heard::<2>(&mut mix, 5);
+    ctl.hold_send(id, 0, true).unwrap();
+    let held = heard::<2>(&mut mix, 10);
+    assert_heard(&held, |i| [0.375, 0.375 - 0.025 * i]);
+    ctl.hold_send(id, 0, false).unwrap();
+    let on = heard::<2>(&mut mix, 20);
+    assert_heard(&on, |i| [(0.375 - 0.025 * i).max(0.0), (0.125 - 0.025 * i).max(0.0)]);
+    // Held at the very start of its way up; a new move releases it.
+    ctl.send_to(id, 0, 1.0, Duration::from_millis(20), Curve::LINEAR).unwrap();
+    ctl.hold_send(id, 0, true).unwrap();
+    assert_heard(&heard::<2>(&mut mix, 5), |_| [0.0, 0.0]);
+    ctl.send_to(id, 0, 1.0, Duration::from_millis(10), Curve::LINEAR).unwrap();
+    assert_heard(&heard::<2>(&mut mix, 15), |i| [(0.05 * i).min(0.5), 0.0]);
+}
+
+#[test]
+fn a_frozen_send_stays_and_tells_its_gain() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let mut p = sent(0.5, Sends::to(0, 1.0).with(1, 1.0));
+    p.gain = 0.5;
+    let id = ctl.play(p).unwrap();
+    for slot in [0, 1] {
+        ctl.send_to(id, slot, 0.0, Duration::from_millis(20), Curve::LINEAR).unwrap();
+    }
+    heard::<2>(&mut mix, 5);
+    ctl.freeze(id, Held::Send(0)).unwrap();
+    assert_heard(&heard::<2>(&mut mix, 10), |i| [0.1875, 0.1875 - 0.0125 * i]);
+    let told = frozen_sends(&mut ctl);
+    assert!(matches!(told[..], [(0, gain)] if close(gain, 0.75)), "without the voice's level: {told:?}");
+    // One that is held as well; nothing is left to go on.
+    ctl.hold_send(id, 1, true).unwrap();
+    ctl.freeze(id, Held::Send(1)).unwrap();
+    ctl.hold_send(id, 1, false).unwrap();
+    assert_heard(&heard::<2>(&mut mix, 30), |_| [0.1875, 0.0625]);
+    let told = frozen_sends(&mut ctl);
+    assert!(matches!(told[..], [(1, gain)] if close(gain, 0.25)), "{told:?}");
+    // Of another move there is no send to tell of.
+    ctl.freeze(id, Held::Pan).unwrap();
+    heard::<2>(&mut mix, 1);
+    let pan = ctl.poll_events().find_map(|e| match e {
+        Event::Frozen { ramp: Held::Pan, send, .. } => Some(send),
+        _ => None,
+    });
+    assert_eq!(pan, Some(0.0));
+}
+
+#[test]
+fn a_changed_send_leaves_the_moves_of_the_others_alone() {
+    let (mut ctl, mut mix) = setup(6);
+    ctl.set_matrix(pairs(3));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0).with(1, 1.0).with(2, 1.0))).unwrap();
+    for slot in [0, 2] {
+        ctl.send_to(id, slot, 0.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
+    }
+    heard::<3>(&mut mix, 10);
+    ctl.hold_send(id, 2, true).unwrap();
+    // The first and the last are on their way to silence already.
+    ctl.set_sends(id, Sends::to(1, 0.5)).unwrap();
+    let out = heard::<3>(&mut mix, 50);
+    assert_heard(&out, |i| [0.45 - 0.005 * i, 0.5 - 0.0125 * i.min(20.0), 0.45]);
+    // Another gain than they are on their way to: smoothly there, released.
+    ctl.set_sends(id, Sends::to(0, 1.0).with(1, 0.5).with(2, 1.0)).unwrap();
+    let out = heard::<3>(&mut mix, 30);
+    assert_heard(&out, |i| {
+        let done = (i / 20.0).min(1.0);
+        [0.2 + 0.3 * done, 0.25, 0.45 + 0.05 * done]
+    });
+}
+
+#[test]
+fn a_paused_voices_send_is_moved_at_once() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let id = ctl.play(sent(0.5, Sends::to(0, 1.0).with(1, 1.0))).unwrap();
+    ctl.send_to(id, 1, 0.0, Duration::from_millis(100), Curve::LINEAR).unwrap();
+    heard::<2>(&mut mix, 10);
+    ctl.pause(id).unwrap();
+    // 10 frames of blend, in which the voice still plays.
+    heard::<2>(&mut mix, 30);
+    ctl.send_to(id, 0, 0.5, Duration::from_millis(100), Curve::S).unwrap();
+    heard::<2>(&mut mix, 30);
+    ctl.resume(id).unwrap();
+    let out = heard::<2>(&mut mix, 30);
+    assert_heard(&out, |i| {
+        let blend = (i / 10.0).min(1.0);
+        [0.25 * blend, 0.5 * blend * (0.8 - 0.01 * i)]
+    });
+}
+
+#[test]
+fn the_maximum_holds_back_a_moving_send() {
+    let (mut ctl, mut mix) = setup(4);
+    ctl.set_matrix(pairs(2));
+    let sends = Sends::to(0, 1.0).with(1, 0.5);
+    let id = ctl.play(sent(0.125, sends.with_max(2.0))).unwrap();
+    ctl.send_to(id, 0, 4.0, Duration::from_millis(30), Curve::LINEAR).unwrap();
+    ctl.ramp(id, 2.0, Duration::from_millis(20), Curve::LINEAR, false).unwrap();
+    let out = heard::<2>(&mut mix, 15);
+    let level = |i: f32| 1.0 + 0.05 * i.min(20.0);
+    assert_heard(&out, |i| [0.125 * (level(i) * (1.0 + 0.1 * i)).min(2.0), 0.0625 * level(i)]);
+    assert!(close(out[14][0], 0.25), "it was held back: {out:?}");
+    // The maximum moves by itself, the send goes on.
+    ctl.set_sends(id, sends.with(0, 4.0).with_max(6.0)).unwrap();
+    let out = heard::<2>(&mut mix, 30);
+    assert_heard(&out, |i| {
+        let (send, max) = ((2.5 + 0.1 * i).min(4.0), (2.0 + 0.2 * i).min(6.0));
+        let level = level(15.0 + i);
+        [0.125 * (level * send).min(max), 0.0625 * level]
+    });
+}
+
+/// A mute takes effect at once on a bus nothing goes to, which tells whether a voice still does.
+#[test]
+fn a_voice_goes_to_a_bus_until_its_send_has_reached_silence() {
+    let muted_at_once = |frames: usize, held: bool| {
+        let (mut ctl, mut mix) = setup(2);
+        ctl.set_matrix(pairs(1));
+        let id = ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+        ctl.send_to(id, 0, 0.0, Duration::from_millis(10), Curve::LINEAR).unwrap();
+        left(&mut mix, frames);
+        ctl.hold_send(id, 0, held).unwrap();
+        left(&mut mix, 1);
+        ctl.mute_bus(0, true).unwrap();
+        ctl.play(sent(0.5, Sends::to(0, 1.0))).unwrap();
+        left(&mut mix, 1)[0] == 0.0
+    };
+    assert!(!muted_at_once(8, false) && !muted_at_once(9, true), "still on its way");
+    assert!(!muted_at_once(9, false), "the last frame of the way");
+    assert!(muted_at_once(10, false) && muted_at_once(10, true), "silent");
+}
+
+#[test]
+fn a_send_that_cannot_move_is_ignored() {
+    let (mut ctl, mut mix) = setup(2);
+    ctl.set_matrix(pairs(1));
+    let id = ctl.play(sent(0.25, Sends::to(0, 1.0))).unwrap();
+    let mut p = VoiceParams::new(constant_buffer(100, 0.5));
+    p.out = VoiceOut::Direct(0);
+    let direct = ctl.play(p).unwrap();
+    for (id, slot) in [(id, MAX_BUSSES), (id, usize::MAX), (direct, 0)] {
+        ctl.send_to(id, slot, 0.0, Duration::ZERO, Curve::LINEAR).unwrap();
+        ctl.hold_send(id, slot, true).unwrap();
+        ctl.freeze(id, Held::Send(slot)).unwrap();
+    }
+    assert_eq!(left(&mut mix, 10), [0.75; 10]);
+    assert_eq!(frozen_sends(&mut ctl), []);
+}
+
 #[test]
 fn fader_moves_and_a_new_one_goes_on_from_there() {
     let (mut ctl, mut mix) = setup(2);
@@ -3857,6 +4092,7 @@ fn long_buffers_give_the_samples_of_short_ones() {
         ctl.mute_bus(1, true).unwrap();
         ctl.set_matrix(Matrix::new([point(0, Side::Left, 4, 0.8), point(1, Side::Right, 1, 1.0)]));
         ctl.set_sends(ids[0], Sends::to(1, 1.0)).unwrap();
+        ctl.send_to(ids[1], 0, 1.0, Duration::from_millis(777), Curve::fader(-60.0, Shape::S)).unwrap();
         ctl.ramp(ids[1], 2.0, Duration::from_millis(700), Curve::S, false).unwrap();
         ctl.fade_out(ids[0], Duration::from_millis(1111), Curve::LINEAR).unwrap();
         let mut out = vec![0.0; 6 * 6000];
@@ -3884,6 +4120,14 @@ fn busses_never_allocate_on_the_audio_thread() {
             ctl.mute_bus(slot, round % 2 == 0).unwrap();
         }
         ctl.set_sends(ids[round % 8], Sends::to(round, 3.0).with_max(0.2)).unwrap();
+        for slot in 0..MAX_BUSSES {
+            let (id, gain) = (ids[(round + 1) % 8], (slot % 3) as f32);
+            ctl.send_to(id, slot, gain, Duration::from_millis(50), Curve::decibel(-60.0, Shape::S)).unwrap();
+            ctl.hold_send(id, slot, slot % 4 == 0).unwrap();
+            if slot % 5 == 0 {
+                ctl.freeze(id, Held::Send(slot)).unwrap();
+            }
+        }
         for frames in [5, 700] {
             total += counting::allocations(|| mix.process(&mut out[..frames * 8]));
         }

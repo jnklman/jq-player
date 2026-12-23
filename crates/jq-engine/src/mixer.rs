@@ -138,8 +138,8 @@ pub enum Command {
         ramp: Ramp,
         stop: bool,
     },
-    /// Holds a running fade or pan move where it is (`held`), or lets it
-    /// go on; the voice plays on. A new fade (pan move) releases it.
+    /// Holds one of a voice's moves where it is (`held`), or lets it go on;
+    /// the voice plays on. A new move of the same kind releases it.
     Hold {
         id: VoiceId,
         ramp: Held,
@@ -188,11 +188,21 @@ pub enum Command {
         frames: u32,
         curve: Curve,
     },
-    /// Moves a voice's gains for the busses, all together.
+    /// Moves a voice's gains for the busses. One whose target is the given gain
+    /// already is left alone: its move goes on in its own time, or stays held.
     SetSends {
         id: VoiceId,
         sends: Sends,
         frames: u32,
+    },
+    /// Moves a voice's gain for one bus along `curve`, apart from its others,
+    /// also one that is held.
+    MoveSend {
+        id: VoiceId,
+        slot: usize,
+        gain: f32,
+        frames: u32,
+        curve: Curve,
     },
     /// Moves a bus's fader, also one that is held.
     SetBus {
@@ -234,6 +244,8 @@ pub enum Held {
     Pan,
     /// Rate and pitch.
     Speed,
+    /// The gain for the bus in this slot.
+    Send(usize),
 }
 
 /// Audio thread → control thread.
@@ -273,7 +285,8 @@ pub enum Event {
     },
     /// A move was ended where it was ([`Controller::freeze`]), with the
     /// voice's values from then on: the fade envelope (without trim and
-    /// duck), balance, rate and pitch.
+    /// duck), balance, rate and pitch, and the gain of the send that was ended
+    /// (without the maximum; 0 for [`Held`] of another kind).
     Frozen {
         id: VoiceId,
         ramp: Held,
@@ -281,6 +294,7 @@ pub enum Event {
         pan: f32,
         rate: f32,
         pitch: f32,
+        send: f32,
     },
     /// A bus's fader was ended where it was ([`Controller::freeze_bus`]) and
     /// stands at `gain` (linear, without the mute) from then on. With the
@@ -588,7 +602,8 @@ impl Controller {
 
     /// Ends a move of the voice where it is (a stopped volume, pan or rate
     /// cue); the voice plays on at the value reached, which
-    /// [`Event::Frozen`] tells.
+    /// [`Event::Frozen`] tells. A send that cannot move (of a voice straight to
+    /// the device, or in a slot from [`crate::MAX_BUSSES`] on) gives no answer.
     pub fn freeze(&mut self, id: VoiceId, ramp: Held) -> Result<(), EngineError> {
         self.send(Command::Freeze { id, ramp })
     }
@@ -600,11 +615,35 @@ impl Controller {
     }
 
     /// Moves a voice's gains for the busses, smoothed over [`PARAM_SMOOTHING`]
-    /// (a paused voice's at once). Without effect on a voice that goes straight
-    /// to the device.
+    /// (a paused voice's at once). A send whose target is the given gain
+    /// already is left alone, also during a [`Controller::send_to`]. Without
+    /// effect on a voice that goes straight to the device.
     pub fn set_sends(&mut self, id: VoiceId, sends: Sends) -> Result<(), EngineError> {
         let frames = self.frames(PARAM_SMOOTHING);
         self.send(Command::SetSends { id, sends, frames })
+    }
+
+    /// Moves a voice's gain for the bus in `slot` to `gain` (linear) over `d`
+    /// (a volume cue), from where it is now, apart from its other sends; a
+    /// paused voice's at once. Zero jumps. A bus the voice does not go to is
+    /// faded in from silence. Without effect on a voice that goes straight to
+    /// the device and for a slot from [`crate::MAX_BUSSES`] on.
+    pub fn send_to(
+        &mut self,
+        id: VoiceId,
+        slot: usize,
+        gain: f32,
+        d: Duration,
+        curve: Curve,
+    ) -> Result<(), EngineError> {
+        let frames = self.frames(d);
+        self.send(Command::MoveSend { id, slot, gain, frames, curve })
+    }
+
+    /// Holds the voice's running move of its send to the bus in `slot` (a
+    /// paused volume cue), or lets it go on for the time it had left.
+    pub fn hold_send(&mut self, id: VoiceId, slot: usize, held: bool) -> Result<(), EngineError> {
+        self.send(Command::Hold { id, ramp: Held::Send(slot), held })
     }
 
     /// Moves the fader of the bus in `slot` to `gain` (linear) over `d`, from
@@ -1009,6 +1048,7 @@ impl Mixer {
                         Held::Gain => v.hold_envelope(held),
                         Held::Pan => v.hold_pan(held),
                         Held::Speed => v.hold_speed(held),
+                        Held::Send(slot) => v.hold_send(slot, held),
                     }
                 }
             }
@@ -1020,10 +1060,12 @@ impl Mixer {
                     Held::Gain => v.freeze_envelope(),
                     Held::Pan => v.freeze_pan(),
                     Held::Speed => v.freeze_speed(),
+                    Held::Send(slot) => v.freeze_send(slot),
                 };
+                let send = if let Held::Send(slot) = ramp { v.send(slot) } else { 0.0 };
                 let (envelope, pan, (rate, pitch)) = (v.envelope(), v.pan(), v.speed());
                 if frozen && room {
-                    let _ = self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch });
+                    let _ = self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch, send });
                 }
             }
             Command::SetDuck { id, gain, frames, curve } => {
@@ -1054,6 +1096,11 @@ impl Mixer {
             Command::SetSends { id, sends, frames } => {
                 if let Some(v) = self.voice(id) {
                     v.set_sends(sends, frames);
+                }
+            }
+            Command::MoveSend { id, slot, gain, frames, curve } => {
+                if let Some(v) = self.voice(id) {
+                    v.move_send(slot, gain, frames, curve);
                 }
             }
             Command::SetBus { slot, gain, frames, curve } => self.busses.set_fader(slot, gain, frames, curve),

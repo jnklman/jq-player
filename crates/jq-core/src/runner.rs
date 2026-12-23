@@ -2859,6 +2859,7 @@ impl Runner {
                 Held::Gain => e.hold_fade(v, pause),
                 Held::Pan => e.hold_pan(v, pause),
                 Held::Speed => e.hold_speed(v, pause),
+                Held::Send(_) => Ok(()),
             });
         }
     }
@@ -3027,7 +3028,7 @@ impl Runner {
                     }
                     self.preview_event(&event, now);
                 }
-                Event::Frozen { id, ramp, envelope, pan, rate, pitch } => {
+                Event::Frozen { id, ramp, envelope, pan, rate, pitch, .. } => {
                     self.frozen_at(id, ramp, envelope, pan, (rate, pitch));
                 }
                 Event::BusPeak { slot, left, right } => {
@@ -4666,6 +4667,7 @@ impl Runner {
                     transpose: unless_own(12.0 * shift.max(0.01).log2(), own.transpose, 1e-3),
                 };
             }
+            Held::Send(_) => {}
         }
     }
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use jq_stretch::CHANNELS;
 
 use crate::buffer::AudioBuffer;
-use crate::bus::{Frame, SendRamp, Sends, VoiceOut};
+use crate::bus::{Frame, SendRamps, Sends, VoiceOut};
 use crate::edges::Edges;
 use crate::loops::LoopState;
 use crate::pool::{BLOCK, Heard, StretchUnit};
@@ -666,7 +666,7 @@ struct Switch {
 // Boxing the sends would free memory on the audio thread.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Out {
-    Busses(SendRamp),
+    Busses(SendRamps),
     /// The first channel of a stereo pair of the device.
     Direct(usize),
 }
@@ -825,7 +825,7 @@ impl Voice {
             end_blend: p.end_blend_frames,
             pan: Ramp::constant(sane_pan(p.pan)),
             out: match p.out {
-                VoiceOut::Busses(sends) => Out::Busses(SendRamp::new(sends)),
+                VoiceOut::Busses(sends) => Out::Busses(SendRamps::new(sends)),
                 VoiceOut::Direct(channel) => Out::Direct(channel),
             },
             playing: false,
@@ -972,6 +972,14 @@ impl Voice {
         self.pan.value()
     }
 
+    /// The gain for the bus in `slot` as it is now; 0 for a voice straight to the device.
+    pub(crate) fn send(&self, slot: usize) -> f32 {
+        match &self.out {
+            Out::Busses(sends) => sends.gain(slot),
+            Out::Direct(_) => 0.0,
+        }
+    }
+
     /// Rate and pitch as they are now.
     pub(crate) fn speed(&self) -> (f32, f32) {
         (self.rate.value(), self.pitch.value())
@@ -1068,11 +1076,20 @@ impl Voice {
         self.trim.start(sane_gain(gain), self.now_if_paused(frames), Curve::LINEAR);
     }
 
-    /// Moves the gains for the busses; a voice straight to the device stays there.
+    /// Moves the gains for the busses that are not on their way to those of `sends` already; a voice straight to the
+    /// device stays there.
     pub(crate) fn set_sends(&mut self, sends: Sends, frames: u32) {
         let frames = self.now_if_paused(frames);
-        if let Out::Busses(ramp) = &mut self.out {
-            ramp.start(sends, frames);
+        if let Out::Busses(ramps) = &mut self.out {
+            ramps.set(sends, frames);
+        }
+    }
+
+    /// Moves the gain for the bus in `slot` alone.
+    pub(crate) fn move_send(&mut self, slot: usize, gain: f32, frames: u32, curve: Curve) {
+        let frames = self.now_if_paused(frames);
+        if let Out::Busses(ramps) = &mut self.out {
+            ramps.move_to(slot, gain, frames, curve);
         }
     }
 
@@ -1144,6 +1161,13 @@ impl Voice {
         self.pan_held = held;
     }
 
+    /// Holds the move of the send in `slot` where it is, or lets it go on.
+    pub(crate) fn hold_send(&mut self, slot: usize, held: bool) {
+        if let Out::Busses(ramps) = &mut self.out {
+            ramps.hold(slot, held);
+        }
+    }
+
     /// Ends a running fade where it is, also one to a stop (the fade-in and
     /// end fade go on: they are the file's).
     pub(crate) fn freeze_envelope(&mut self) -> bool {
@@ -1157,6 +1181,14 @@ impl Voice {
         self.pan = Ramp::constant(self.pan.value());
         self.pan_held = false;
         true
+    }
+
+    /// Ends the move of the send in `slot` where it is; false if the voice has no such send to move.
+    pub(crate) fn freeze_send(&mut self, slot: usize) -> bool {
+        match &mut self.out {
+            Out::Busses(ramps) => ramps.freeze(slot),
+            Out::Direct(_) => false,
+        }
     }
 
     /// Ends the move of rate and pitch where it is; one still waiting for the

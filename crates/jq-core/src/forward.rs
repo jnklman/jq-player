@@ -340,11 +340,12 @@ impl Voices for VirtualEngine {
                 v.speed_held = false;
                 true
             }
+            Held::Send(_) => false,
         };
         if frozen {
             let (envelope, pan, rate, pitch) =
                 (v.gain.value(), v.pan.value(), v.rate.value(), v.pitch.value());
-            self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch });
+            self.events.push(Event::Frozen { id, ramp, envelope, pan, rate, pitch, send: 0.0 });
         }
         Ok(())
     }
