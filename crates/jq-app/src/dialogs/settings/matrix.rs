@@ -47,6 +47,9 @@ const COLUMN: f32 = 48.0;
 const HEAD: f32 = 32.0;
 /// The width of the bus names with the sides.
 const NAMES: f32 = 168.0;
+/// What the box is wider than names and columns: its border, and room for what the display's scale rounds that and the
+/// widths up to, or there would be a fraction of a pixel to scroll.
+const FRAME: f32 = 4.0;
 /// The most lines in view; the half one shows that there are more.
 const MOST_LINES: f32 = 12.5;
 /// Lines and columns drawn beyond those in view on either side, for the frames of a glide.
@@ -461,7 +464,7 @@ pub fn matrix(
         .flex()
         .flex_col()
         .w_full()
-        .max_w(px(NAMES + width + 2.0))
+        .max_w(px(NAMES + width + FRAME))
         .rounded(radius::LG)
         .border_1()
         .border_color(rgb(color::LINE_STRONG))

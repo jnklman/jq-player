@@ -20,8 +20,8 @@ different in the app, not how the code changed). The Release workflow turns
   neither shows nor libraries saved by this version, only the kept copy, once its name no longer ends in `.bak`.
 - A show has busses instead of outputs (show menu › "Busses"), up to 64, in an order you choose. Existing shows keep their
   routing: each output becomes a bus at 0 dB on the same channels.
-- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Busses & preview") instead of one
-  channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
+- Which channels of the audio device a bus plays on is set in a matrix (Settings › "Output matrix")
+  instead of one channel pair: the left and the right of each bus go to any channels, each at a level of its own, also as mono on one
   channel. As before, it is kept per computer and show.
 - "All cues of a bus" as a cue's target, and "same bus" for what a starting cue does to the others, take the place of the
   same choices by output. They reach every cue that shares any bus.
@@ -52,10 +52,11 @@ different in the app, not how the code changed). The Release workflow turns
 
 ### Added
 
-- Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Bus" in the inspector).
-- A mixer panel with a strip for each bus: fader, level meter, mute and the way back to the saved level. In edit mode a
-  fader sets the level saved in the show; in show mode it only changes what is heard now, as muting always does. The
-  panel is hidden at first; it is switched on in the layout menu, and a key for it can be set in the settings.
+- Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
+- A mixer panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
+  show (a double-click: 0 dB); in show mode it only changes what is heard now, as muting always does, and a
+  double-click brings it back to the saved level. The panel is hidden at first; it is switched on in the
+  layout menu, and a key for it can be set in the settings.
 - Volume cues can fade the fader of a bus, to a level or by a step. The saved level stays as it is; a paused cue holds the
   fader, and a stopped one leaves it where it is.
 - OSC addresses for the busses: `/bus/{name}/volume` (also by a step and over a time), `/bus/{name}/mute` and
@@ -85,6 +86,8 @@ different in the app, not how the code changed). The Release workflow turns
 
 - In show mode, a right click beside the cues (below them or on the header) no longer opens the menu of the selected
   cue.
+- A slider pressed with the mouse no longer takes the keyboard: the keys go on doing what they do in the window. Tab still
+  brings you to it.
 
 ## 0.10.0 – 2026-12-22
 

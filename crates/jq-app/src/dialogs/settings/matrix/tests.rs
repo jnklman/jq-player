@@ -368,3 +368,19 @@ fn keys_that_are_the_matrixs_after_a_click() {
     assert!(["6", "-", "enter", "delete"].iter().all(|key| keeps_key(key, true) && !keeps_key(key, false)));
     assert!(["space", "escape", "a", "f5", "12"].iter().all(|key| !keeps_key(key, true)));
 }
+
+/// A matrix that is in view as a whole has nothing to scroll, however the display's scale rounds its lines and widths.
+#[gpui_kit::test]
+fn a_matrix_that_fits_does_not_scroll(cx: &mut TestAppContext) {
+    for channels in [2, 8] {
+        let (window, _rx) = matrix_with(cx, two_busses(), Some(channels), |_| {});
+        // 100 % to 300 % in steps of 5 %.
+        for scale in (20..=60).map(|step| step as f32 / 20.0) {
+            cx.update_window(window.into(), |_, window, _| window.set_scale_factor(scale)).unwrap();
+            draw(window, cx);
+            let max =
+                window.update(cx, |dialog, _, _| dialog.fields.routing.matrix.scroll.max_offset()).unwrap();
+            assert_eq!(max, point(px(0.0), px(0.0)), "{channels} channels at {scale}");
+        }
+    }
+}

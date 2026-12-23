@@ -1,8 +1,8 @@
 //! A bus's fader: vertical, in dB on the fader's taper ([`crate::fader`]) with a scale beside it, the bottom silence.
 //!
 //! - The mouse takes the cap where it is pressed, and moves it from there: a press alone never changes a level that is
-//!   heard. A press beside the cap brings it to the pointer. A double click puts it to 0 dB. The wheel does nothing
-//!   here; it scrolls what is around.
+//!   heard. A press beside the cap brings it to the pointer. A double click puts it to the level its owner names
+//!   ([`Fader::show`]). The wheel does nothing here; it scrolls what is around. Only the cap has the hand as cursor.
 //! - The keys, once Tab brought the focus here: arrows a tenth of a dB, Page Up and Page Down ten of them, Home silence
 //!   and End the top. The window leaves them to it by [`FADER`] (`window_base.rs`). A click takes no focus.
 //!
@@ -28,7 +28,7 @@ use gpui_kit::{
 };
 use jq_show::{LevelLimits, SILENCE_DB};
 
-use super::{focus_outline, focus_visible, reveal_focus};
+use super::{commit_typing, focus_outline, focus_visible, reveal_focus};
 use crate::fader::{FADER_STEP_DB, db_to_fader, fader_to_db, round_fader_db};
 use crate::format::number;
 use crate::theme::{StyleExt, color, radius};
@@ -80,6 +80,8 @@ struct Grab {
 pub struct Fader {
     state: Entity<SliderState>,
     limits: LevelLimits,
+    /// Where a double click puts it.
+    home: f64,
     name: SharedString,
     pub focus: FocusHandle,
     grab: Option<Grab>,
@@ -96,6 +98,7 @@ impl Fader {
         Self {
             state,
             limits,
+            home: 0.0,
             name,
             focus: cx.focus_handle().tab_stop(true),
             grab: None,
@@ -134,11 +137,13 @@ impl Fader {
         if db <= self.limits.min_db { SILENCE_DB } else { db }
     }
 
-    /// Its accessible name, its limits and the level to show, as of now; the level waits while it is dragged.
+    /// Its accessible name, its limits, the level a double click puts it to and the one to show, as of now; the last
+    /// waits while it is dragged.
     pub fn show(
         &mut self,
         name: SharedString,
         limits: LevelLimits,
+        home: f64,
         level: f64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -152,6 +157,7 @@ impl Fader {
             (self.state, self._subscription) = Self::state(limits, cx);
             cx.notify();
         }
+        self.home = home;
         if self.grab.is_none() {
             self.put(level, window, cx);
         }
@@ -183,12 +189,11 @@ impl Fader {
     }
 
     fn pressed(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // No focus: the keys stay the window's.
-        window.prevent_default();
         cx.stop_propagation();
         if e.click_count == 2 {
             self.grab = None;
-            let level = self.level_of(0.0);
+            // As it is, not in the fader's steps: a saved level may lie between them.
+            let level = self.home;
             self.put(level, window, cx);
             cx.emit(FaderEvent::Set(level));
             return;
@@ -330,6 +335,8 @@ impl Render for Fader {
             .rounded(radius::SM)
             .border_1()
             .border_color(rgb(if dragged { color::PRIMARY } else { color::DIM }))
+            // While it is dragged the whole window has the closed one.
+            .cursor(CursorStyle::OpenHand)
             .bg(rgb(color::MODE))
             // The line that points at the scale.
             .child(div().w_full().h(px(2.0)).bg(rgb(color::FG)))
@@ -378,8 +385,13 @@ impl Render for Fader {
             .key_context(FADER)
             .h_full()
             .w(px(FADER_WIDTH))
-            .cursor(if dragged { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
             .touch_drag()
+            // No focus: the keys stay the window's. Before the slider in it, which would take it. A field being typed
+            // into, which loses none then, is done.
+            .capture_any_mouse_down(|_, window, cx| {
+                commit_typing(window, cx);
+                window.prevent_default();
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::pressed))
             .child(reveal_focus(&self.focus, slider))
             .test_support()

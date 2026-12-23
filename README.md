@@ -36,7 +36,7 @@ in English and German.
 - **Stopwatches and countdowns** of the show in the header and in a panel of their own, controlled
   by click, cue or OSC.
 - **Mixer** panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
-  show, in show mode it only changes what is heard now; one button brings a bus back to its saved level.
+  show, in show mode it only changes what is heard now, and a double-click brings it back to the saved level.
 - **Panels** can be moved and resized, placed in their own window or as an overlay, with separate
   layouts for edit and show mode.
 - Keep-alive (no sleep or screen saver while a show is open), focus warning, autosave with crash

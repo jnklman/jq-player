@@ -30,7 +30,7 @@ use gpui_kit::{
 use gpui_kit::{Corners, Edges};
 
 use super::controls::{EASE_IN_OUT, focus_outline, focus_visible, ghost, scrim};
-use super::{NumberField, NumberSpec, Tip, TipExt, icon, pinned, reveal_focus};
+use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, icon, pinned, reveal_focus};
 use crate::assets::Icon;
 use crate::i18n::t;
 use crate::theme::{color, radius, space};
@@ -398,12 +398,15 @@ impl SliderField {
             }))
             // A double click resets; its second press must not move the thumb to the pointer first.
             .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                // Only Tab brings the focus here: after a press the keys stay the window's. A field being typed into,
+                // which loses none then, is done.
+                commit_typing(window, cx);
+                window.prevent_default();
                 if e.button != MouseButton::Left || this.disabled {
                     return;
                 }
                 if e.click_count == 2 && this.spec.reset.is_some() {
                     cx.stop_propagation();
-                    window.prevent_default();
                     this.reset(window, cx);
                 } else {
                     this.held = true;
@@ -502,6 +505,28 @@ mod tests {
         assert_eq!(show(0.2, true, cx), (0.2, false));
         drag_to(0.6, cx);
         assert_eq!(sent.get(), 1, "a locked slider sends nothing");
+    }
+
+    /// A press beside the thumb moves it there and leaves the keys to the window.
+    #[gpui_kit::test]
+    fn a_press_takes_no_focus(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        crate::theme::init_test(cx);
+        let spec = SliderSpec { min: 0.0, max: 1.0, step: 0.01, reset: None };
+        let window =
+            cx.add_window(|window, cx| SliderField::new("Pan", spec, NumberSpec::default(), window, cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("slider-bar-container", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |field, window, cx| {
+                assert!(field.state.read(cx).value().end() > 0.3, "it moved");
+                assert!(!field.focus.is_focused(window));
+            })
+            .unwrap();
     }
 
     /// A finger moves a slider that can be moved, unless something lies over it.

@@ -1,8 +1,8 @@
 //! The busses sound and playlist cues go to, each with a level of its own (a send) that is added to the cue's.
 //!
-//! A cue on one bus at 0 dB is a select and "+ Bus"; its level shows once it differs from 0 dB, so nothing makes a cue
+//! A cue on one bus at 0 dB is a select and "+ Send"; its level shows once it differs from 0 dB, so nothing makes a cue
 //! quieter unseen. From the second bus on each is a line of select, level and remove button, in the cue's order, which
-//! says nothing. A select offers the busses not in use yet and keeps the level; "+ Bus" adds the show's first bus the
+//! says nothing. A select offers the busses not in use yet and keeps the level; "+ Send" adds the show's first bus the
 //! cue does not go to, at 0 dB. A bus the show does not have goes by its id, with a warning. With no bus left, a link in
 //! the title leads on to the show's busses.
 //!
@@ -14,7 +14,7 @@
 //!   two sends of a cue ever become one.
 //! - Removing takes the bus from the cues that have another one; the others stay on it. If that is all of them, the
 //!   button is disabled.
-//! - "+ Bus" adds the show's first bus that not all of them go to, to those that lack it; its tooltip names it.
+//! - "+ Send" adds the show's first bus that not all of them go to, to those that lack it; its tooltip names it.
 //!
 //! Every change names the bus rather than the line, so one that comes late (a number still being typed as its bus
 //! goes) never reaches another bus.
@@ -147,8 +147,7 @@ pub fn busses_group(
     window: &mut Window,
     cx: &mut App,
 ) -> FieldGroup {
-    let label: SharedString = t!("field.bus").into();
-    let group = FieldGroup::new(label.clone());
+    let group = FieldGroup::new(t!("field.bus"));
     let Some(busses) = store.read(cx).show.as_ref().map(|show| show.view.show.busses.clone()) else {
         return group;
     };
@@ -203,7 +202,7 @@ pub fn busses_group(
         None => t!("sends.only_bus"),
     };
     let (setter, bus) = (rows.setter.clone(), next.map(|bus| bus.id.clone()));
-    let add = small_button("send-add", t!("busses.add"), !rows.locked && bus.is_some()).on_click(
+    let add = small_button("send-add", t!("sends.add"), !rows.locked && bus.is_some()).on_click(
         move |_, window, cx| {
             commit_typing(window, cx);
             if let Some(bus) = bus.clone() {
@@ -213,7 +212,7 @@ pub fn busses_group(
     );
     // The tooltip explains the disabled button too, so it sits on a wrapper.
     let add = div().id("send-add-wrap").flex().child(add).with_tip(Tip::new(tip));
-    let row = FieldRow::new(label)
+    let row = FieldRow::new(t!("sends.title"))
         .children(drawn)
         .children(unknown.into_iter().map(|bus| warning(t!("value.bus_unknown", bus = bus))))
         .child(div().flex().child(add));

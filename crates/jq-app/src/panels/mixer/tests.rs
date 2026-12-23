@@ -425,11 +425,22 @@ fn the_keys_step_the_level(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_double_click_goes_to_0_db(cx: &mut TestAppContext) {
-    let rig = rig(&["main"], true, cx);
-    rig.state(&[("main", -20.0, false, true)], cx);
-    rig.act(cx, |window, cx| window.within(("bus-strip", 0usize)).double_click("fader-cap", cx));
-    assert_eq!(rig.sent(cx), [moved("main", 0.0)]);
+fn a_double_click_goes_to_0_db_or_back(cx: &mut TestAppContext) {
+    for show_mode in [false, true] {
+        let rig = rig(&["main"], show_mode, cx);
+        // Between the fader's steps, as it can be typed.
+        rig.change(cx, |view| view.show.busses[0].level_db = -3.25);
+        rig.state(&[("main", -20.0, true, true)], cx);
+        rig.act(cx, |window, cx| window.within(("bus-strip", 0usize)).double_click("fader-cap", cx));
+        let sent = rig.sent(cx);
+        if show_mode {
+            // Only the level: a muted bus must not be heard for it.
+            assert_eq!(sent, [moved("main", -3.25)]);
+            assert_eq!(rig.shown("main", cx), -3.25);
+        } else {
+            assert!(matches!(&sent[..], [Sent::Saved(bus, 0.0, _)] if bus == "main"), "{sent:?}");
+        }
+    }
 }
 
 /// The wheel is the panel's, not the fader's.
@@ -465,29 +476,72 @@ fn mute_says_what_it_does(cx: &mut TestAppContext) {
     assert_eq!(rig.sent(cx), [Sent::Mute("side".into(), Some(false))]);
 }
 
-/// The way back shows only on a bus that was moved, and leaves its mute; the one for all takes the mutes off too.
+/// In edit mode a drag is on its way into the show: nothing offers to take it back. In show mode the button for all does.
 #[gpui_kit::test]
-fn a_moved_bus_goes_back_to_its_saved_level(cx: &mut TestAppContext) {
-    let rig = rig(&["main", "side"], true, cx);
-    rig.change(cx, |view| view.show.busses[1].level_db = -3.0);
-    let has = |at: usize, cx: &mut TestAppContext| {
-        rig.act(cx, |window, _| window.within(("bus-strip", at)).try_find("reset").is_some())
+fn a_drag_in_edit_mode_is_nothing_to_take_back(cx: &mut TestAppContext) {
+    for show_mode in [false, true] {
+        let rig = rig(&["main"], show_mode, cx);
+        let offered = |cx: &mut TestAppContext| {
+            rig.act(cx, |window, _| window.find("mixer-reset").disabled() != Some(true))
+        };
+        assert!(!offered(cx));
+        let level = rig.pull(0, 40.0, cx);
+        rig.state(&[("main", level, false, true)], cx);
+        assert_eq!(offered(cx), show_mode, "dragged");
+        let cap = rig.cap(0, 0.0, cx);
+        rig.up(cap, cx);
+        assert_eq!(offered(cx), show_mode, "let go");
+        rig.state(&[("main", level, true, false)], cx);
+        assert!(offered(cx), "muted");
+    }
+}
+
+/// Only Tab brings the keyboard to a fader: after a drag the keys are still the window's.
+#[gpui_kit::test]
+fn a_drag_takes_no_focus(cx: &mut TestAppContext) {
+    let rig = rig(&["main"], true, cx);
+    rig.pull(0, 40.0, cx);
+    let cap = rig.cap(0, 0.0, cx);
+    rig.up(cap, cx);
+    let fader = rig.window.read_with(cx, |mixer, _| mixer.strips["main"].fader.clone()).unwrap();
+    assert!(!rig.act(cx, |window, cx| fader.read(cx).focus.is_focused(window)));
+    rig.sent(cx);
+    rig.act(cx, |window, cx| window.press("up", cx));
+    assert_eq!(rig.sent(cx), []);
+}
+
+/// The mute is in the middle under the fader and the level, and muting does not move it.
+#[gpui_kit::test]
+fn the_mute_stays_where_it_is(cx: &mut TestAppContext) {
+    let rig = rig(&["main"], true, cx);
+    let place = |cx: &mut TestAppContext| {
+        rig.act(cx, |window, _| {
+            let strip = window.find(("bus-strip", 0usize)).bounds();
+            (strip, window.within(("bus-strip", 0usize)).find("mute").bounds())
+        })
     };
-    let all_disabled =
-        |cx: &mut TestAppContext| rig.act(cx, |window, _| window.find("mixer-reset").disabled());
-    rig.state(&[("main", 0.0, false, false), ("side", -3.0, false, false)], cx);
-    assert!(!has(0, cx) && !has(1, cx));
-    assert_eq!(all_disabled(cx), Some(true));
-    rig.state(&[("main", 0.0, false, false), ("side", -10.0, true, true)], cx);
-    assert!(!has(0, cx) && has(1, cx));
-    rig.act(cx, |window, cx| window.within(("bus-strip", 1usize)).click("reset", cx));
-    assert_eq!(rig.sent(cx), [moved("side", -3.0)]);
-    assert_eq!(rig.shown("side", cx), -3.0);
-    // Only muted.
-    rig.state(&[("main", 0.0, false, false), ("side", -3.0, true, false)], cx);
-    assert!(!has(1, cx));
-    rig.act(cx, |window, cx| window.click("mixer-reset", cx));
-    assert_eq!(rig.sent(cx), [Sent::Reset(None)]);
+    let (strip, mute) = place(cx);
+    // (The line on the strip's right is part of it.)
+    assert!((mute.center().x - strip.center().x).abs() <= px(1.0), "{mute:?} in {strip:?}");
+    assert_eq!(mute.size.height, space(7.0));
+    for (muted, differs) in [(true, false), (true, true), (false, true)] {
+        rig.state(&[("main", -5.0, muted, differs)], cx);
+        assert_eq!(place(cx).1, mute, "muted {muted}, moved {differs}");
+    }
+}
+
+/// The way back for all is there once a bus was moved or muted.
+#[gpui_kit::test]
+fn all_busses_go_back_to_their_saved_levels(cx: &mut TestAppContext) {
+    let rig = rig(&["main", "side"], true, cx);
+    let disabled = |cx: &mut TestAppContext| rig.act(cx, |window, _| window.find("mixer-reset").disabled());
+    for (muted, differs) in [(false, true), (true, false)] {
+        rig.state(&[("main", 0.0, false, false), ("side", -3.0, false, false)], cx);
+        assert_eq!(disabled(cx), Some(true));
+        rig.state(&[("main", 0.0, false, false), ("side", -10.0, muted, differs)], cx);
+        rig.act(cx, |window, cx| window.click("mixer-reset", cx));
+        assert_eq!(rig.sent(cx), [Sent::Reset(None)], "muted {muted}, moved {differs}");
+    }
 }
 
 #[gpui_kit::test]
@@ -542,11 +596,11 @@ fn a_low_panel_puts_the_parts_beside_the_fader(cx: &mut TestAppContext) {
         rig.act(cx, |window, _| {
             let strip = window.within(("bus-strip", 0usize));
             let (fader, meter) = (strip.find("fader").bounds(), strip.find("meter").bounds());
-            let (mute, reset) = (strip.find("mute").bounds(), strip.find("reset").bounds());
+            let mute = strip.find("mute").bounds();
             let strip = window.find(("bus-strip", 0usize)).bounds();
             assert_eq!(mute.right() < fader.left(), beside, "{height}");
             assert!(fader.size.height > px(80.0), "{height}: {fader:?}");
-            for part in [fader, meter, mute, reset] {
+            for part in [fader, meter, mute] {
                 assert!(part.top() >= strip.top() && part.bottom() <= strip.bottom(), "{height}: {part:?}");
                 assert!(part.left() >= strip.left() && part.right() <= strip.right(), "{height}: {part:?}");
             }

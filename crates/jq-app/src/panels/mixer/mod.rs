@@ -1,12 +1,11 @@
-//! The mixer: a strip for each bus of the show, in its order, with a fader, the level as a number, a meter, a mute
-//! button and, once the bus was moved away from it, the way back to the saved level. The strips are all one width and
-//! scroll sideways; a high panel stacks the parts of a strip, a low one puts them beside the fader ([`LOW`]). Only the
+//! The mixer: a strip for each bus of the show, in its order, with a fader, the level as a number, a meter and a
+//! mute button. The strips are all one width and scroll sideways; a high panel stacks the parts of a strip, a low one puts them beside the fader ([`LOW`]). Only the
 //! strips in view (and a few around them) are drawn, so 64 busses cost no more than a few.
 //!
 //! - Edit mode: moving a fader changes the show. While it is dragged the bus is only moved live
 //!   ([`Control::BusLevel`]), so it is heard at once and no show is copied for it; where it is let go becomes the saved
-//!   level, one edit and one undo step. Quick steps of the keys are one step too.
-//! - Show mode: a fader moves the bus live and nothing is saved.
+//!   level, one edit and one undo step. Quick steps of the keys are one step too. A double click goes to 0 dB.
+//! - Show mode: a fader moves the bus live and nothing is saved. A double click goes back to the saved level.
 //! - A mute is live in both modes.
 //!
 //! A drag whose end is not seen (the window loses the keyboard, the mode changes, the panel goes, the button came up
@@ -41,7 +40,6 @@ use super::frame::PanelFrame;
 use crate::assets::Icon;
 use crate::dialogs::DialogKind;
 use crate::dialogs::settings::SettingsTab;
-use crate::format::db;
 use crate::i18n::t;
 use crate::layout::Placement;
 use crate::store::{Store, StoreEvent};
@@ -54,8 +52,8 @@ use meter::MeterView;
 pub use meters::shared_meters;
 
 /// The width of a strip whose parts are stacked, and of one that has them beside the fader.
-const STACKED: f32 = 100.0;
-const BESIDE: f32 = 180.0;
+const STACKED: f32 = 110.0;
+const BESIDE: f32 = 184.0;
 /// The least height (px) of the strips that stacks their parts.
 const LOW: f32 = 250.0;
 /// The strips drawn beyond those in view on either side: Tab goes on to them.
@@ -308,6 +306,7 @@ impl Mixer {
             .map(|show| show.view.show.level_limits.of_busses())
             .unwrap_or_default();
         let level = self.level(bus, cx);
+        let home = if self.store.read(cx).editing() { 0.0 } else { bus.level_db };
         let name: SharedString = bus.name.clone().into();
         let label: SharedString = t!("mixer.fader", bus = &bus.name).into();
         let spec = NumberSpec {
@@ -332,7 +331,7 @@ impl Mixer {
             let meter = cx.new(|cx| MeterView::new(id.clone(), name.clone(), cx));
             Strip { fader, number, meter, _moved: moved }
         });
-        strip.fader.update(cx, |fader, cx| fader.show(label.clone(), limits, level, window, cx));
+        strip.fader.update(cx, |fader, cx| fader.show(label.clone(), limits, home, level, window, cx));
         strip.meter.update(cx, |meter, _| meter.set_name(&name));
         let silent = level <= SILENCE_DB;
         strip.number.update(cx, |field, cx| {
@@ -354,12 +353,18 @@ impl Mixer {
         let label =
             if muted { t!("mixer.unmute", bus = &bus.name) } else { t!("mixer.mute", bus = &bus.name) };
         let glyph = if muted { Icon::SpeakerSlash } else { Icon::SpeakerHigh };
-        let button = if muted { filled("mute", color::STOP_BG, color::FG) } else { outline("mute", true) };
+        // Both looks have a border and the same least height, so the button keeps its size.
+        let button = if muted {
+            filled("mute", color::STOP_BG, color::FG).border_1().border_color(rgb(color::STOP))
+        } else {
+            outline("mute", true)
+        };
         let (store, id) = (self.store.clone(), bus.id.clone());
-        div().flex_1().flex().min_w_0().child(
+        div().flex_none().flex().w_full().child(
             button
                 .w_full()
                 .h(space(7.0))
+                .min_h_0()
                 .p_0()
                 .rounded(radius::MD)
                 .toggled(muted)
@@ -373,27 +378,11 @@ impl Mixer {
         )
     }
 
-    /// The way back to the saved level; its place is kept while there is none.
-    fn reset_button(&self, bus: &Bus, shown: bool, cx: &mut Context<Self>) -> AnyElement {
-        if !shown {
-            return div().flex_none().size(space(7.0)).into_any_element();
-        }
-        let (id, saved) = (bus.id.clone(), bus.level_db);
-        let level = db(Some(saved));
-        outline("reset", true)
-            .flex_none()
-            .size(space(7.0))
-            .p_0()
-            .rounded(radius::MD)
-            .accessibility_label(t!("mixer.reset_name", bus = &bus.name, level = &level))
-            .with_tip(Tip::new(t!("mixer.reset", level = &level)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // Only the level: a muted bus must not be heard for it.
-                this.store.read(cx).control(live(&id, saved));
-                this.expect(&id, saved, cx);
-            }))
-            .child(icon(Icon::ArrowCounterClockwise, px(16.8)))
-            .into_any_element()
+    /// Whether a level of `bus` is on its way into the show: until it is there the bus differs only for a moment, which
+    /// is not to be taken back.
+    fn on_its_way(&self, bus: &str, cx: &gpui_kit::App) -> bool {
+        self.store.read(cx).editing()
+            && (self.sent.contains_key(bus) || self.drag.as_ref().is_some_and(|drag| drag.bus == bus))
     }
 
     /// The strip of `bus`, the `at`th, `width` wide.
@@ -406,17 +395,8 @@ impl Mixer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.store.read(cx).state.busses.iter().find(|state| state.id == bus.id);
-        let (muted, differs) = state.map_or((false, false), |state| (state.muted, state.differs));
-        // While a level is on its way into the show it only differs for a moment.
-        let on_its_way = self.store.read(cx).editing()
-            && (self.sent.contains_key(&bus.id) || self.drag.as_ref().is_some_and(|drag| drag.bus == bus.id));
-        let buttons = div()
-            .flex()
-            .flex_none()
-            .w_full()
-            .gap(space(1.0))
-            .child(self.mute_button(bus, muted))
-            .child(self.reset_button(bus, differs && !on_its_way, cx));
+        let muted = state.is_some_and(|state| state.muted);
+        let mute = self.mute_button(bus, muted);
         let name = div()
             .id("name")
             .flex_none()
@@ -458,17 +438,18 @@ impl Mixer {
                 .child(name)
                 .child(controls.flex_1().min_h_0())
                 .child(number)
-                .child(buttons)
+                .child(mute)
         } else {
             let beside = div().flex().flex_1().min_w_0().flex_col().gap(space(2.0));
-            frame.child(beside.child(name).child(number).child(buttons)).child(controls.h_full())
+            frame.child(beside.child(name).child(number).child(mute)).child(controls.h_full())
         };
         frame.test_support().into_any_element()
     }
 
     /// All back to the saved levels, the busses, their channels.
     fn actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let moved = self.store.read(cx).state.busses.iter().any(|bus| bus.differs || bus.muted);
+        let busses = &self.store.read(cx).state.busses;
+        let moved = busses.iter().any(|bus| bus.muted || (bus.differs && !self.on_its_way(&bus.id, cx)));
         let open = |id: &'static str, glyph: Icon, name: String, tip: String, kind: DialogKind| {
             let store = self.store.clone();
             outline_icon(id, glyph, true)
@@ -484,7 +465,7 @@ impl Mixer {
                 this.store.read(cx).control(Control::BusReset { bus: None });
                 cx.notify();
             }));
-        let busses = t!("busses.title");
+        let (busses, routing) = (t!("busses.title"), t!("mixer.routing"));
         div()
             .flex()
             .items_center()
@@ -494,8 +475,8 @@ impl Mixer {
             .child(open(
                 "mixer-routing",
                 Icon::SpeakerHifi,
-                t!("busses.routing"),
-                t!("busses.routing_tip"),
+                routing.clone(),
+                routing,
                 DialogKind::Settings(Some(SettingsTab::Routing)),
             ))
     }
