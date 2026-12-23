@@ -30,7 +30,7 @@ use crate::widgets::{FaderEvent, LevelStrip, StripLevel, StripLook, scroll_scope
 /// The height of a fader with its meter.
 const FADER_HEIGHT: f32 = 150.0;
 /// The bottom of a fader is silence, its top the most a level may be.
-const LIMITS: LevelLimits = LevelLimits { min_db: -60.0, max_db: Route::MAX_DB };
+pub(super) const LIMITS: LevelLimits = LevelLimits { min_db: -60.0, max_db: Route::MAX_DB };
 
 pub struct OutputFaders {
     store: Entity<Store>,

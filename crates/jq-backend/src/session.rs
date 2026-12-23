@@ -1717,7 +1717,8 @@ impl Session {
         if routes.clone().any(|route| route.channel == 0) || settings.preview_channel == Some(0) {
             return Err(AppError::ChannelsFromOne.into());
         }
-        if routes.any(|route| !(SILENCE_DB..=Route::MAX_DB).contains(&route.db)) {
+        let settable = |db: f64| (SILENCE_DB..=Route::MAX_DB).contains(&db);
+        if routes.any(|route| !settable(route.db)) || !settable(settings.preview_level) {
             return Err(AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB }.into());
         }
         if settings.channels.is_some_and(|c| c < 2) {
@@ -1833,6 +1834,11 @@ impl Session {
             self.save_settings();
         }
         Ok(())
+    }
+
+    /// See [`Runner::hear_preview_level`]; the settings stay as they are.
+    pub fn hear_preview_level(&mut self, db: Option<f64>) {
+        self.runner.hear_preview_level(db);
     }
 
     /// Stores the cue list's selection mode; like `set_audio_dir` it
@@ -4669,6 +4675,34 @@ mod tests {
         let settings = LocalSettings { preview_channel: Some(5), ..session.settings.clone() };
         assert!(session.set_settings(settings, &mut Vec::new()).is_err());
         assert_eq!(session.settings.preview_channel, Some(3));
+        drop(session);
+        writer.flush_all();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tried_preview_level_is_not_stored() {
+        let dir = tempdir("preview-level");
+        let (writer, _notices) = Writer::spawn();
+        let mut session = open_session(&dir, &writer);
+        let stored = || {
+            writer.flush_all();
+            LocalSettings::load_general(&dir.join("settings.json")).unwrap().preview_level
+        };
+        let at = |level: f64, session: &Session| LocalSettings {
+            preview_level: level,
+            ..session.settings.clone()
+        };
+        session.set_settings(at(-6.0, &session), &mut Vec::new()).unwrap();
+        assert_eq!(stored(), -6.0);
+        session.hear_preview_level(Some(-20.0));
+        // Something else is stored meanwhile.
+        session.set_output_level(OutputLevel::Overall, -3.0, true).unwrap();
+        assert_eq!((stored(), session.settings.preview_level), (-6.0, -6.0));
+        for db in [12.5, -121.0, f64::NAN] {
+            let refused = AppError::RouteLevel { min: SILENCE_DB, max: Route::MAX_DB };
+            assert_eq!(session.set_settings(at(db, &session), &mut Vec::new()), Err(refused.into()));
+        }
         drop(session);
         writer.flush_all();
         std::fs::remove_dir_all(dir).unwrap();

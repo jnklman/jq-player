@@ -99,9 +99,12 @@ impl SettingsDialog {
                 InputEvent::PressEnter { .. } => this.leave_search(window, cx),
                 _ => {}
             }),
-            // Leaving the dialog ends a pending learn.
+            // Leaving the dialog ends a pending learn and the preview level that was only tried.
             cx.on_release(|this, cx| {
                 let store = this.store.read(cx);
+                if this.fields.routing.level_tried {
+                    let _ = store.backend().send(Request::HearPreviewLevel(None));
+                }
                 if store.show.as_ref().is_some_and(|show| show.view.midi.learning.is_some()) {
                     store.send(|reply| Request::MidiLearn(None, reply), cx);
                 }

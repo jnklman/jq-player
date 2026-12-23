@@ -1865,6 +1865,54 @@ fn preview_needs_an_output() {
     assert!(matches!(&notices[..], [Notice::NoPreviewOutput | Notice::PreviewPlaceholder]), "{notices:?}");
 }
 
+/// The preview output's level is on a preview from its first sample, moves one that plays, and leaves the show alone.
+#[test]
+fn the_preview_level_moves_only_the_preview() {
+    let cue = sound("1", "len2000.wav");
+    let id = cue.id;
+    let mut rig = Rig::new(vec![cue]);
+    let mut settings = rig.runner.settings().clone();
+    (settings.preview_device, settings.preview_level) = (Some("Kopfhörer".into()), -6.0);
+    rig.runner.set_settings(settings.clone());
+    let (ctl, mut headphones) = engine(EngineConfig { report_rate_hz: 100, ..EngineConfig::new(RATE, 2) });
+    rig.runner.set_preview_engine(Some(ctl));
+    rig.act(Action::Go);
+    rig.run(50);
+    let show = rig.render(10)[0];
+    assert!(show > 0.0);
+    rig.act(Action::Preview(id));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut out = vec![0.0; 2];
+    while headphones.active_voices() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+        rig.run(10);
+        headphones.process(&mut out);
+    }
+    let at = |db: f32| show * jq_engine::db_to_gain(db);
+    assert!((out[0] - at(-6.0)).abs() < 1e-5, "{} from the first sample", out[0]);
+    for (level, heard) in [(3.0, at(3.0)), (jq_show::SILENCE_DB, 0.0)] {
+        settings.preview_level = level;
+        rig.runner.set_settings(settings.clone());
+        // Past the smoothing.
+        headphones.process(&mut vec![0.0; 100 * 2]);
+        headphones.process(&mut out);
+        assert!((out[0] - heard).abs() < 1e-5, "{} at {level}", out[0]);
+    }
+    // One that is tried lies over that of the settings until it is taken back, also when those are set.
+    let mut heard = |rig: &mut Rig, level: Option<f64>| {
+        rig.runner.hear_preview_level(level);
+        rig.runner.set_settings(settings.clone());
+        headphones.process(&mut vec![0.0; 100 * 2]);
+        headphones.process(&mut out);
+        out[0]
+    };
+    let tried = heard(&mut rig, Some(-12.0));
+    assert!((tried - at(-12.0)).abs() < 1e-5, "{tried}");
+    assert_eq!(rig.runner.settings().preview_level, jq_show::SILENCE_DB);
+    assert_eq!(heard(&mut rig, None), 0.0);
+    assert_eq!(rig.render(10)[0], show);
+}
+
 #[test]
 fn preview_plays_on_a_separate_device() {
     let cue = sound("1", "len2000.wav");

@@ -204,6 +204,8 @@ pub enum Request {
     /// Moves a level of the output matrix (dB). Without a reply it is that of a fader still being dragged: only heard,
     /// neither stored nor shown.
     SetOutputLevel(OutputLevel, f64, Option<Reply>),
+    /// Lets previews be heard at this level (dB) instead of the settings', without setting it; `None`: at theirs again.
+    HearPreviewLevel(Option<f64>),
     SetSelectionMode(SelectionMode, Reply),
     RescanMedia(Reply),
     /// Which cues new level limits would change; changes nothing.
@@ -720,6 +722,11 @@ fn handle<S: EventSink>(
         // The remote devices see nothing of it.
         Request::SetOutputLevel(level, db, Some(reply)) => {
             answer_to(out, session, reply, false, |s| s.set_output_level(level, db, true));
+        }
+        Request::HearPreviewLevel(db) => {
+            if let Some(s) = session.as_mut() {
+                s.hear_preview_level(db);
+            }
         }
         Request::CheckLevelLimits(limits, reply) => {
             let result = match session.as_ref() {

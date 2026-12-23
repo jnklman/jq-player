@@ -485,6 +485,22 @@ fn trim_ramps_without_disturbing_fade_out() {
 }
 
 #[test]
+fn a_voice_starts_with_its_trim() {
+    let (mut ctl, mut mix) = setup(2);
+    let mut p = VoiceParams::new(constant_buffer(100, 1.0));
+    (p.gain, p.trim) = (0.5, 0.5);
+    let id = ctl.play(p).unwrap();
+    let mut out = vec![0.0; 2];
+    mix.process(&mut out);
+    assert_eq!(out, [0.25, 0.25], "from the first frame");
+    ctl.set_trim(id, 1.0).unwrap();
+    let mut out = vec![0.0; 22 * 2];
+    mix.process(&mut out);
+    assert!((out[10 * 2] - 0.375).abs() < 1e-6, "{}", out[10 * 2]);
+    assert_eq!(out[21 * 2], 0.5);
+}
+
+#[test]
 fn trim_is_reported_in_position_gain() {
     let (mut ctl, mut mix) = setup(2);
     let mut p = VoiceParams::new(constant_buffer(5000, 1.0));

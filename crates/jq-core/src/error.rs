@@ -217,7 +217,7 @@ pub enum AppError {
         entry: String,
     },
     ChannelsFromOne,
-    /// A level of the matrix is out of range, dB.
+    /// A level of the matrix or of the preview is out of range, dB.
     RouteLevel {
         min: f64,
         max: f64,

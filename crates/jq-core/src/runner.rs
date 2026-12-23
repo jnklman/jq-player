@@ -1222,6 +1222,9 @@ pub struct Runner {
     preview: Option<Preview>,
     /// Engine of a separate preview device; `None` = the main engine.
     preview_engine: Option<Controller>,
+    /// Heard in place of the settings' level of the preview output
+    /// ([`Runner::hear_preview_level`]).
+    preview_level: Option<f64>,
     osc_out: Option<Box<dyn OscOut>>,
     midi_out: Option<Box<dyn MidiSink>>,
     /// Groups with auto-follow, until nothing in the group runs.
@@ -1336,6 +1339,7 @@ impl Runner {
             notices: Vec::new(),
             preview: None,
             preview_engine: None,
+            preview_level: None,
             osc_out: None,
             midi_out: None,
             group_follows: Vec::new(),
@@ -1865,6 +1869,7 @@ impl Runner {
             (self.last_go, self.go_rejected, self.panic_until);
         next.drawn = std::mem::take(&mut self.drawn);
         next.page = self.page;
+        next.preview_level = self.preview_level;
         next.played = std::mem::take(&mut self.played);
         next.importing = std::mem::take(&mut self.importing);
         next.arm();
@@ -1878,7 +1883,11 @@ impl Runner {
         let replan = settings.preload_memory_mb != self.settings.preload_memory_mb;
         let reroute = settings.routing != self.settings.routing
             || settings.output_levels != self.settings.output_levels;
+        let preview_moved = settings.preview_level != self.settings.preview_level;
         self.settings = settings;
+        if preview_moved {
+            self.trim_preview();
+        }
         if reroute {
             self.sync_busses();
         }
@@ -1906,6 +1915,22 @@ impl Runner {
             || self.stopwatches.values().any(|w| w.since.is_some())
             || self.cache.is_loading()
             || self.fading.iter().any(|f| f.paused_at.is_none())
+    }
+
+    /// Lets previews, also one that plays, be heard at `db` in place of the
+    /// settings' level of the preview output, to try it (settings dialog);
+    /// `None` = at the settings' again. Never part of the settings.
+    pub fn hear_preview_level(&mut self, db: Option<f64>) {
+        if self.preview_level != db {
+            self.preview_level = db;
+            self.trim_preview();
+        }
+    }
+
+    /// The level previews are heard at, linear.
+    fn preview_gain(&self) -> f32 {
+        let db = self.preview_level.unwrap_or(self.settings.preview_level);
+        if db <= SILENCE_DB { 0.0 } else { db_to_gain(db.min(crate::Route::MAX_DB) as f32) }
     }
 
     /// Uses a separate device's engine for previews (`None` = main engine);
@@ -5330,9 +5355,11 @@ impl Runner {
             ((loop_end - start) as f64 / rate + point.lead) / f64::from(sound.rate.max(0.01))
         });
         let channel = self.settings.preview_first_channel();
+        let trim = self.preview_gain();
         let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
         let fades_in = sound.fades_in(start, f64::from(buffer.sample_rate()));
         let mut params = sound.voice(buffer, start, end, channel, |d| engine.frames(d));
+        params.trim = trim;
         if let Some((point, loop_end)) = looped {
             params.loops =
                 Arc::from([LoopRegion { start: point.start, end: loop_end, repeats: None, delay: 0 }]);
@@ -5349,6 +5376,17 @@ impl Runner {
                 self.notices.push(Notice::PreviewFailed { error: e.detail() });
                 self.preview = None;
             }
+        }
+    }
+
+    /// Moves a playing preview to the level of the preview output; one still
+    /// loading starts at it.
+    fn trim_preview(&mut self) {
+        let Some(voice) = self.preview.as_ref().and_then(|p| p.voice) else { return };
+        let gain = self.preview_gain();
+        let engine = self.preview_engine.as_mut().unwrap_or(&mut self.engine);
+        if let Err(e) = engine.set_trim(voice, gain) {
+            self.notices.push(Notice::PreviewFailed { error: e.detail() });
         }
     }
 

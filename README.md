@@ -108,7 +108,7 @@ in English and German.
 - **Routing matrix**, kept per computer and show: the left and the right of each bus go to any channels of the audio
   device, each at a level. Each channel has a fader and a meter, and an overall fader is for the whole matrix. A cue that
   reaches no channel the device has plays on silently, with a warning.
-- A **preview output** on its own channels or device, past the busses.
+- A **preview output** on its own channels or device, past the busses, with a level of its own.
 - Normalisation to a target loudness (EBU R128, true peak) and per-show level limits; the files
   stay unchanged.
 - Long files are streamed and upcoming cues preloaded. If the device fails, cues keep running

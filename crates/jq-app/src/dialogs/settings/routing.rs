@@ -1,28 +1,35 @@
 //! The routing tab: on which channels of the audio device the show's busses play, as a matrix (`matrix.rs`) with the
-//! channels' faders under it (`outputs.rs`), and where
-//! the preview does. The preview's pair is given by its first channel, typed into the draft as it is typed; one the
-//! device lacks is named in red.
+//! channels' faders under it (`outputs.rs`), and where the preview does and how loud. The preview's pair is given by its
+//! first channel, typed into the draft as it is typed; one the device lacks is named in red. Its level is part of the
+//! draft too, but heard at once ([`Request::HearPreviewLevel`]) until the dialog goes.
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, rgb};
+use jq_backend::backend::Request;
+use jq_show::SILENCE_DB;
 
 use super::SettingsDialog;
 use super::crosspoints::Columns;
 use super::matrix::{MatrixFields, matrix, missing_text};
-use super::outputs::OutputFaders;
+use super::outputs::{LIMITS, OutputFaders};
 use super::search::{Badge, Panel};
-use super::tabs::{draft_select, live_input, show_live, with_hints};
+use super::tabs::{SELECT_WIDTH, draft_select, live_input, show_live, with_hints};
 use crate::audio_setup::{AudioSetup, PreviewMode, positive_or_none, preview_overlaps};
 use crate::errors::detail_text;
+use crate::fader::round_fader_db;
+use crate::format::db;
 use crate::i18n::t;
 use crate::store::Store;
 use crate::theme::{StyleExt, color, space, text};
-use crate::widgets::{Choice, stepping, text_input, with_missing};
+use crate::widgets::{Choice, NumberSpec, SliderField, stepping, text_input, with_missing};
 
-/// The routing tab's fields: the preview's first channel, what the matrix keeps, the faders under it.
+/// The routing tab's fields: the preview's first channel and level, what the matrix keeps, the faders under it.
 pub struct RoutingFields {
     pub(super) preview: Entity<InputState>,
+    pub(super) preview_level: Entity<SliderField>,
+    /// A level of the preview was heard that may not be the settings'.
+    pub(super) level_tried: bool,
     pub(super) matrix: MatrixFields,
     pub(super) outputs: Entity<OutputFaders>,
 }
@@ -46,9 +53,47 @@ impl RoutingFields {
             window,
             cx,
         );
+        let preview_level = preview_level(window, cx);
         let outputs = cx.new(|cx| OutputFaders::new(store, window, cx));
-        Self { preview, matrix: MatrixFields::new(subscriptions, window, cx), outputs }
+        Self {
+            preview,
+            preview_level,
+            level_tried: false,
+            matrix: MatrixFields::new(subscriptions, window, cx),
+            outputs,
+        }
     }
+}
+
+/// The slider of the preview's level: every value goes into the draft and is heard, its bottom as silence.
+fn preview_level(window: &mut Window, cx: &mut Context<SettingsDialog>) -> Entity<SliderField> {
+    let on_slider = |level: f64| if level <= LIMITS.min_db { SILENCE_DB } else { round_fader_db(level) };
+    let dialog = cx.weak_entity();
+    let set = move |level: f64, cx: &mut App| {
+        let _ = dialog.update(cx, |this, cx| {
+            this.draft.preview_level = level;
+            this.fields.routing.level_tried = true;
+            let _ = this.store.read(cx).backend().send(Request::HearPreviewLevel(Some(level)));
+            cx.notify();
+        });
+    };
+    cx.new(|cx| {
+        let mut slider = SliderField::level(t!("routing.preview_level"), LIMITS, window, cx);
+        let (live, commit, typed) = (set.clone(), set.clone(), set);
+        slider.on_change(move |level, _, cx| live(on_slider(level), cx));
+        slider.on_commit(move |level, _, cx| commit(on_slider(level), cx));
+        slider.on_number(move |level, _, cx| typed(level, cx), cx);
+        let number = NumberSpec {
+            min: Some(SILENCE_DB),
+            max: Some(LIMITS.max_db),
+            step: 0.5,
+            integer: false,
+            optional: false,
+        };
+        slider.number(number, Some("dB".into()), window, cx);
+        slider.format(move |level| db(Some(on_slider(level))));
+        slider
+    })
 }
 
 /// The field of the preview's first channel and the pair it makes beside it (`text::XS`, muted, or red where the device
@@ -162,6 +207,14 @@ pub fn routing_tab(
             let first = draft.preview_channel.unwrap_or(1);
             let pair = preview_pair(&input, first, preview_limit, window, cx);
             with_hints(pair, overlaps.then(|| warning(t!("routing.overlap"))))
+        });
+        panel.row(t!("routing.preview_level_row"), t!("routing.preview_level_keywords"), || {
+            let (slider, level) = (this.fields.routing.preview_level.clone(), draft.preview_level);
+            slider.update(cx, |slider, cx| {
+                slider.set_name(t!("routing.preview_level"), cx);
+                slider.show(level.clamp(LIMITS.min_db, LIMITS.max_db), level, false, window, cx);
+            });
+            div().w_full().max_w(space(SELECT_WIDTH)).child(slider).into_any_element()
         });
     }
 }

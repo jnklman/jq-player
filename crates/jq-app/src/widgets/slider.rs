@@ -28,10 +28,12 @@ use gpui_kit::{
     Subscription, TestSupportExt, Window, div, point, px, relative, rgb, size,
 };
 use gpui_kit::{Corners, Edges};
+use jq_show::LevelLimits;
 
 use super::controls::{EASE_IN_OUT, focus_outline, focus_visible, ghost, scrim};
 use super::{NumberField, NumberSpec, Tip, TipExt, commit_typing, icon, pinned, reveal_focus};
 use crate::assets::Icon;
+use crate::fader::{FADER_STEP_DB, db_to_fader, fader_to_db};
 use crate::i18n::t;
 use crate::theme::{color, radius, space};
 
@@ -170,6 +172,25 @@ impl SliderField {
         }
     }
 
+    /// A level slider: dB on the fader's taper between `limits` in tenths of a dB, the bottom silence, back to 0 dB
+    /// on a double click.
+    pub fn level(
+        name: impl Into<SharedString>,
+        limits: LevelLimits,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let spec =
+            SliderSpec { min: limits.min_db, max: limits.max_db, step: FADER_STEP_DB, reset: Some(0.0) };
+        let mapping = ValueMapping::custom(
+            move |db| db_to_fader(f64::from(db), limits) as f32,
+            move |position| fader_to_db(f64::from(position), limits).max(limits.min_db) as f32,
+        );
+        let number =
+            NumberSpec { min: None, max: Some(limits.max_db), step: 0.5, integer: false, optional: false };
+        Self::mapped(name, spec, Some(mapping), number, window, cx)
+    }
+
     /// The accessible name, also of the number field, as of now: set when drawing, it follows the language.
     pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
         let name = name.into();
@@ -250,6 +271,14 @@ impl SliderField {
             self.state.update(cx, |state, cx| state.set_value(shown, window, cx));
         }
         self.number.update(cx, |field, cx| field.show(Some(number), disabled, window, cx));
+    }
+
+    /// As if dragged to `value`, or let go there (`end`).
+    #[cfg(test)]
+    pub fn move_to(&self, value: f64, end: bool, cx: &mut Context<Self>) {
+        let value = (value as f32).into();
+        let event = if end { SliderEvent::Release(value) } else { SliderEvent::Change(value) };
+        self.state.update(cx, |_, cx| cx.emit(event));
     }
 
     /// Keeps the choice between slider and number field under `name`: the field starts with the one last chosen in

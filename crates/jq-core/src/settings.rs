@@ -182,6 +182,10 @@ pub struct LocalSettings {
     pub device_names: BTreeMap<String, String>,
     /// First channel (1-based) of the preview pair; both `None` = no preview.
     pub preview_channel: Option<usize>,
+    /// Level of the preview output, dB, up to [`Route::MAX_DB`];
+    /// [`SILENCE_DB`] is silence. [`crate::Runner::hear_preview_level`] tries
+    /// another.
+    pub preview_level: f64,
     /// MIDI input port (part of its name); `None` = no MIDI.
     pub midi_port: Option<String>,
     pub midi: Vec<MidiBinding>,
@@ -430,6 +434,7 @@ impl Default for LocalSettings {
             preview_device: None,
             device_names: BTreeMap::new(),
             preview_channel: None,
+            preview_level: 0.0,
             midi_port: None,
             midi: Vec::new(),
             msc_device: None,
@@ -552,6 +557,7 @@ impl SettingsFile {
         // Fewer than two channels cannot be set, and any change of the settings would be refused along with them: the
         // device's default instead.
         general.channels = general.channels.filter(|&channels| channels >= 2);
+        general.preview_level = general.preview_level.clamp(SILENCE_DB, Route::MAX_DB);
         // A key reserved since it was bound (Left and Right, for groups) does nothing, and any change of the settings
         // would be refused along with it: the binding goes.
         general.keys.retain(|binding| !crate::keys::is_fixed(&binding.chord));
@@ -1109,6 +1115,21 @@ mod tests {
         let read = LocalSettings::load(&path, "a").unwrap().output_levels;
         let channels = BTreeMap::from([(1, SILENCE_DB), (4, -3.0)]);
         assert_eq!(read, OutputLevels { overall: Route::MAX_DB, channels });
+    }
+
+    /// The preview's level goes with its device: for all shows.
+    #[test]
+    fn the_preview_level_is_per_computer_and_mended() {
+        let path = tempdir("preview-level").join("settings.json");
+        let settings = LocalSettings { preview_level: -12.5, ..LocalSettings::default() };
+        settings.save(&path, "a").unwrap();
+        assert_eq!(LocalSettings::load(&path, "b").unwrap().preview_level, -12.5);
+        for (stored, read) in [(40.0, Route::MAX_DB), (-500.0, SILENCE_DB)] {
+            std::fs::write(&path, serde_json::json!({ "preview_level": stored }).to_string()).unwrap();
+            assert_eq!(LocalSettings::load(&path, "a").unwrap().preview_level, read);
+        }
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(LocalSettings::load(&path, "a").unwrap().preview_level, 0.0);
     }
 
     #[test]

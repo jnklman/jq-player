@@ -1,7 +1,6 @@
 //! The "Sound" tab of sound and playlist cues: level and pan, normalization, rate and pitch. One cue gets sliders that
 //! running cues follow while dragged; several cues get number fields.
 
-use gpui_kit::base::ValueMapping;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, TestSupportExt, Window};
 use jq_show::{Cue, CueKind, LevelLimits, RATE_MAX, RATE_MIN, SILENCE_DB, Speed, TRANSPOSE_MAX};
@@ -11,7 +10,7 @@ use super::normalization::normalization;
 use super::rows::{FieldGroup, FieldRow, NumberRow, Rows, number_row, switch_row, warning};
 use crate::control::pan_label;
 use crate::cue::{rate_label, transpose_label};
-use crate::fader::{FADER_STEP_DB, db_to_fader, fader_to_db, round_fader_db};
+use crate::fader::round_fader_db;
 use crate::format::db;
 use crate::i18n::t;
 use crate::input::clamp;
@@ -300,8 +299,7 @@ fn speed_group(edit: &CueEdit, rows: &Rows, single: bool, window: &mut Window, c
     group
 }
 
-/// A level slider: dB on the fader's taper between `limits` in tenths of a dB, the bottom silence, back to 0 dB on a
-/// double click. Kept with the element tree under `key` and made anew when the limits change; the choice of the number
+/// A level slider ([`SliderField::level`]). Kept with the element tree under `key` and made anew when the limits change; the choice of the number
 /// field is `remembered` under a name of its own, whatever the limits.
 pub(super) fn level_slider(
     key: &str,
@@ -313,15 +311,7 @@ pub(super) fn level_slider(
 ) -> Entity<SliderField> {
     let key = format!("{key}-{}-{}", limits.min_db, limits.max_db);
     let slider = window.use_keyed_state(gpui_kit::ElementId::Name(key.into()), cx, |window, cx| {
-        let spec =
-            SliderSpec { min: limits.min_db, max: limits.max_db, step: FADER_STEP_DB, reset: Some(0.0) };
-        let mapping = ValueMapping::custom(
-            move |db| db_to_fader(f64::from(db), limits) as f32,
-            move |position| fader_to_db(f64::from(position), limits).max(limits.min_db) as f32,
-        );
-        let number =
-            NumberSpec { min: None, max: Some(limits.max_db), step: 0.5, integer: false, optional: false };
-        SliderField::mapped(label.clone(), spec, Some(mapping), number, window, cx).remembered(remembered, cx)
+        SliderField::level(label.clone(), limits, window, cx).remembered(remembered, cx)
     });
     slider.update(cx, |slider, cx| slider.set_name(label, cx));
     slider

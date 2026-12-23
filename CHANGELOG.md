@@ -57,6 +57,8 @@ different in the app, not how the code changed). The Release workflow turns
 ### Added
 
 - Sound and playlist cues can go to several busses at once, each at a level of its own ("+ Send" in the inspector).
+- The preview output has a level of its own (Settings › "Output matrix"): a preview that plays follows the
+  slider at once, and "Apply" keeps the level, per computer. It changes nothing in the show.
 - A mixer panel with a strip for each bus: fader, level meter and mute. In edit mode a fader sets the level saved in the
   show (a double-click: 0 dB); in show mode it only changes what is heard now, as muting always does, and a
   double-click brings it back to the saved level. The panel is hidden at first; it is switched on in the

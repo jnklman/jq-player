@@ -200,6 +200,57 @@ fn routes_the_preview(cx: &mut TestAppContext) {
         .unwrap();
 }
 
+/// The preview's level is heard as its slider moves, its bottom as silence, but only "Apply" sets it: a dialog that goes
+/// takes back what was tried.
+#[gpui_kit::test]
+fn the_preview_level_is_tried_until_applied(cx: &mut TestAppContext) {
+    let (window, rx) = dialog_with(cx, SettingsTab::Routing);
+    let row = format!("setting-{}", t!("routing.preview_level_row"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!found(window, &row), "no preview");
+    })
+    .unwrap();
+    let slider = window
+        .update(cx, |dialog, _, cx| {
+            dialog.draft.preview_channel = Some(3);
+            dialog.initial = dialog.draft.clone();
+            cx.notify();
+            dialog.fields.routing.preview_level.clone()
+        })
+        .unwrap();
+    let heard = || -> Vec<Option<f64>> {
+        let heard = rx.try_iter().filter_map(|request| match request {
+            Request::HearPreviewLevel(db) => Some(db),
+            Request::SetSettings(..) => panic!("set without “Apply”"),
+            _ => None,
+        });
+        heard.collect()
+    };
+    let moved = |cx: &mut TestAppContext, level: f64, end: bool| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(found(window, &row));
+            slider.update(cx, |slider, cx| slider.move_to(level, end, cx));
+        })
+        .unwrap();
+        heard()
+    };
+    assert_eq!(moved(cx, -60.0, false), [Some(jq_show::SILENCE_DB)]);
+    assert_eq!(moved(cx, -7.52, false), [Some(-7.5)]);
+    assert_eq!(moved(cx, -8.0, true), [Some(-8.0)]);
+    let draft = |cx: &mut TestAppContext| {
+        window.update(cx, |dialog, _, cx| (dialog.draft.preview_level, dialog.draft_state(cx).dirty)).unwrap()
+    };
+    assert_eq!(draft(cx), (-8.0, true));
+    window.update(cx, |dialog, window, cx| dialog.apply(window, cx)).unwrap();
+    // (Taken out unanswered: its reply goes, so nothing waits for it.)
+    let set: Vec<f64> = sent(&rx).iter().map(|settings| settings.preview_level).collect();
+    assert_eq!(set, [-8.0]);
+    window.update(cx, |_, window, _| window.remove_window()).unwrap();
+    assert_eq!(heard(), [None]);
+}
+
 /// The MIDI tab's description, which has a link in it, is a line as the other tabs' are, `space(1)` under the title.
 #[gpui_kit::test]
 fn a_description_with_a_link_sits_as_the_others(cx: &mut TestAppContext) {

@@ -132,6 +132,9 @@ pub struct VoiceParams {
     pub marks: Arc<[usize]>,
     /// Linear gain (the envelope's level; the fades below come on top).
     pub gain: f32,
+    /// The live level correction it starts with (linear), moved by
+    /// [`crate::Controller::set_trim`].
+    pub trim: f32,
     /// Fade-in in output frames at `rate`, from file frame `fade_in_at` (the
     /// cue's start) on: heard as part of the file (see [`crate::Edges`]), so
     /// a start or seek inside it is heard at its level there.
@@ -191,6 +194,7 @@ impl VoiceParams {
             loops: Arc::from([]),
             marks: Arc::from([]),
             gain: 1.0,
+            trim: 1.0,
             fade_in_frames: 0,
             fade_in_at: 0,
             fade_in_curve: Curve::LINEAR,
@@ -808,7 +812,7 @@ impl Voice {
             ready: 0,
             ready_last: false,
             gain,
-            trim: Ramp::constant(1.0),
+            trim: Ramp::constant(sane_gain(p.trim)),
             duck: Ramp::constant(1.0),
             hold: Ramp::constant(if p.paused { 0.0 } else { 1.0 }),
             paused: p.paused,
